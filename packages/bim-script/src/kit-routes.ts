@@ -87,7 +87,7 @@ export interface RouteSpec {
    * Absent: the system's minimum for the size (the kernel's slope rule).
    */
   readonly slope?: Slope;
-  /** Gravity drains: which way the water runs. Absent: into the trunk for a branch, else from the first point to the last. */
+  /** Gravity drains: which way the water runs. Absent: into the trunk for a branch (out of it when the trunk goes down and is capped below), else from the first point to the last. */
   readonly flow?: RouteRun["flow"];
   /**
    * Pressurized / lifted run on a gravity system (e.g. pump discharge rising to an overhead main):

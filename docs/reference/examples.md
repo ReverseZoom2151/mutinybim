@@ -930,6 +930,38 @@ export default defineScript({
 });
 ```
 
+## Drain a capped storm leader into a graded header
+
+An upper pickup falls into a vertical leader and the lower header falls away from it.
+
+Run it: `npm run example -- storm-leader-header`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/storm-leader-header.ts`](../../packages/bim-script/examples/storm-leader-header.ts).
+
+```ts
+/** Lower outlet and upper pickup on a vertical storm leader. See RD-1 on Showcase P-102. */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const point = (x: number) => ({ x: units.ft(x), y: units.ft(-100) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Show how two branch fittings on a capped storm leader handle opposite flow directions." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const pipe = { level, domain: "pipe" as const, size: routes.pipe(units.in(4), "pvc"),
+      system: { id: "storm-sample", kind: "storm" as const, name: "Sample storm drainage" } };
+    const leader = routes.along(ctx, { ...pipe, id: "sample-leader", height: units.ft(8), capEnd: true,
+      points: [{ ...point(40), height: units.ft(8) }, { ...point(40), height: units.ft(1) }] });
+    // The lower header falls away from the cap. The upper pickup falls toward the leader.
+    routes.branch(ctx, { ...pipe, id: "sample-header", trunk: leader.segment(1), height: units.ft(2),
+      points: [point(40), point(0)] });
+    routes.branch(ctx, { ...pipe, id: "sample-pickup", trunk: leader.segment(1), height: units.ft(6),
+      points: [point(40), point(55)] });
+  },
+});
+```
+
 ## Check an external author plot
 
 A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.
@@ -2720,6 +2752,41 @@ export default defineScript({
       ctx.note({ publicNote: "Checked the terrain at the exterior wall and compared the last 3 m with its design grade." });
     }
     ctx.label("Check terrain contact and design grade along an exterior wall");
+  },
+});
+```
+
+## Pitched storm network at Station 0
+
+Routes a catch basin through a two-invert manhole to an outfall with a straight off-axis pipe at 0.5% fall.
+
+Run it: `npm run example -- storm-layout`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/storm-layout.ts`](../../packages/bim-script/examples/storm-layout.ts).
+
+```ts
+/** Run with npm run example -- storm-layout. All dimensions in mm. */
+import { civil, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Station 0 storm network");
+    ctx.note({ publicNote: "Keep both surveyed pipe grades at 0.5% with a 35 mm drop at Station 0." });
+    // A clear staging area east of the Showcase buildings.
+    const station = 150000;
+    civil.layoutStorm(ctx, {
+      name: "Station 0",
+      structures: [
+        { name: "CB1", kind: "catchBasin", x: station - 12000, y: 5000, width: 1200, rim: 1800, sump: 500, orificeDiameter: 150 },
+        { name: "MH0", kind: "manhole", x: station, y: 0, width: 1500, rim: 1800 },
+        { name: "OF1", kind: "outfall", x: station + 8000, y: 0, width: 1200, rim: 1600 },
+      ],
+      pipes: [
+        { name: "P1", from: "CB1", to: "MH0", diameter: 300, startInvert: 1000, endInvert: 935 },
+        { name: "P2", from: "MH0", to: "OF1", diameter: 400, startInvert: 900, endInvert: 860 },
+      ],
+    });
   },
 });
 ```

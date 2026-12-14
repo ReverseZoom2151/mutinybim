@@ -772,10 +772,10 @@ export default defineScript({
   },
   {
     name: "routes.branch",
-    summary: "The kernel places a tap, tee or wye where the branch leaves the trunk (level run, sloped drain, or round/rectangular vertical riser). For a side branch on a level trunk, put the first point within its drawn width in plan (on single-line pipe, on the centreline). With `face: \"top\" | \"bottom\"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: \"duct.tee.rect_vanes\" | \"duct.tee.bullhead\" | \"duct.wye.pants\" | \"duct.tee.rect\" } }`. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.",
+    summary: "The kernel places a tap, tee or wye where the branch leaves the trunk (level run, sloped drain, or round/rectangular vertical riser). On a vertical gravity leader capped below, the header falls away unless a lower branch already drains the leader. See storm-leader-header. For a side branch on a level trunk, put the first point within its drawn width in plan (on single-line pipe, on the centreline). With `face: \"top\" | \"bottom\"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: \"duct.tee.rect_vanes\" | \"duct.tee.bullhead\" | \"duct.wye.pants\" | \"duct.tee.rect\" } }`. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.",
     signature: "branch(ctx: ScriptContext, spec: Omit<RouteSpec, \"points\" | \"turnAtStart\"> & { trunk: string; face?: \"top\" | \"bottom\"; offset?: Measure; angleDeg?: 45 | 90; points?: RouteSpec[\"points\"] }): RouteHandle",
     example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(24), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(12), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });\n    routes.branch(ctx, { trunk: main.segment(1), face: "bottom", level: "L1", domain: "duct", size: routes.rect(units.in(12), units.in(8)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), fittings: { branch_rect: { family: "duct.tee.rect_vanes", params: { vanes: "double" } } }, points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(10) }] });`),
-    topics: ["branch", "tee", "tap", "wye", "combo wye", "45 degree", "angleDeg", "takeoff", "vertical drop", "top face", "bottom face", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "pumped", "force main"],
+    topics: ["storm leader", "graded header", "branch", "tee", "tap", "wye", "combo wye", "45 degree", "angleDeg", "takeoff", "vertical drop", "top face", "bottom face", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "pumped", "force main"],
   },
   {
     name: "routes.trimExtend",
@@ -3300,7 +3300,7 @@ export default defineScript({
   },
   {
     name: "civil.stormNetwork",
-    summary: "Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).",
+    summary: "Reads per-pipe upstream and downstream inverts (mm), sump and orifice dimensions, chamber storage, storm runoff, Manning full-flow pipe capacity and upstream/downstream structure trace (`civil.storm_network`).",
     signature: "stormNetwork(ctx: ScriptContext, options?: { readonly elementId?: string }): unknown",
     example: layout(`    const net = civil.stormNetwork(ctx);\n    ctx.report("Storm network", net);`, '{ levels: true, kinds: ["part", "run_segment", "zone", "mep_system"] }'),
     topics: ["civil", "storm", "network", "runoff", "manning", "catchment", "inlet"],
@@ -3353,6 +3353,24 @@ export default defineScript({
     signature: "siteUtilities(ctx: ScriptContext, options?: CivilSiteUtilitiesSpec): unknown",
     example: layout(`    const util = civil.siteUtilities(ctx);\n    ctx.report("Site utilities", util);`, '{ levels: true, kinds: ["part", "run_segment", "mep_system", "civil.grading_surface"] }'),
     topics: ["civil", "site utilities", "water", "fire main", "sanitary", "separation", "cover", "handoff", "quantities"],
+  },
+  {
+    name: "civil.layoutStorm",
+    summary: "Design a pitched storm network at any bearing with per-connector inverts, a catch basin sump and orifice plate, manhole, tee, storage chamber and outfall. Model elevations and dimensions in mm or length measures. Use width as diameter or supply length for a box. Orifice size and gross storage describe geometry only.",
+    signature: "layoutStorm(ctx: ScriptContext, spec: CivilStormLayoutSpec): void",
+    example: layout(`    civil.layoutStorm(ctx, {
+      name: "Station 0",
+      structures: [
+        { name: "CB1", kind: "catchBasin", x: -12000, y: 5000, width: 1200, rim: 1800, sump: 500, orificeDiameter: 150 },
+        { name: "MH0", kind: "manhole", x: 0, y: 0, width: 1500, rim: 1800 },
+        { name: "OF1", kind: "outfall", x: 8000, y: 0, width: 1200, rim: 1600 },
+      ],
+      pipes: [
+        { name: "P1", from: "CB1", to: "MH0", diameter: 300, startInvert: 1000, endInvert: 935 },
+        { name: "P2", from: "MH0", to: "OF1", diameter: 400, startInvert: 900, endInvert: 860 },
+      ],
+    });`),
+    topics: ["civil", "storm network", "pitched storm", "any bearing", "pipe invert", "off-axis pipe", "catch basin", "manhole", "chamber storage"],
   },
   {
     name: "civil.importLandXmlPipeNetworks",

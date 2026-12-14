@@ -1,5 +1,5 @@
 import type { BimElement, MepSystem, RunFitting, RunPoint, RunSegment, FlowTurn, PipeRunCheckDef } from "@permitzip/bim-kernel";
-import { resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, minSlopeFor, serviceOf, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
+import { resolveSegmentFlowSign, fittingFamily, resolveFitting, type FittingFamily, segmentAxis, runLabel, inPerFtLabel, minSlopeFor, serviceOf, type DirectionAllowance, type DirectionRule, type PipeDesign, TURN_PHRASE, branchOrientation, isLeaderOutlet, isPitchedOrLevel, isVerticalLeg, nominalInOf, slopeInPerFt, turnOrientation } from "@permitzip/bim-kernel";
 
 /**
  * Drainage rules: slope on horizontal drains, which fittings may change the
@@ -74,6 +74,20 @@ function systemOf(elements: Elements, el: RunSegment | RunFitting): MepSystem | 
   return s?.kind === "mep_system" ? s : null;
 }
 
+/**
+ * Which way flow runs through a branch fitting (a tee or wye on a run), read
+ * from the runs joined to it: `into_host` when the branch drains into the run
+ * it joins, `out_of_host` when the run goes down and is capped below the
+ * fitting and no lower branch drains it. Null for any other
+ * fitting.
+ */
+export function branchFlow(elements: Elements, f: RunFitting): "into_host" | "out_of_host" | null {
+  if ((f.fittingType !== "tee" && f.fittingType !== "wye") || !f.host) return null;
+  const host = elements[f.host.segmentId];
+  if (host?.kind !== "run_segment") return null;
+  return isLeaderOutlet(elements, host, f.position.z) ? "out_of_host" : "into_host";
+}
+
 /** Drainage reasons a fitting is wrong where it is: direction change, flow direction through it, drains getting smaller. */
 export function drainageFittingIssue(elements: Elements, f: RunFitting): string | null {
   const system = systemOf(elements, f);
@@ -114,11 +128,18 @@ export function drainageFittingIssue(elements: Elements, f: RunFitting): string 
     if (f.host.downstreamSign !== undefined && f.host.downstreamSign !== resolveSegmentFlowSign(elements, host)) {
       return `The ${name} would direct flow upstream. Keep the current flow direction or reroute the lateral first.`;
     }
-    const turn = branchOrientation(segmentAxis(host), port.direction);
+    const out = branchFlow(elements, f) === "out_of_host";
+    const joins = branchOrientation(segmentAxis(host), port.direction);
+    // Flow that comes down a capped run and leaves by a level branch turns vertical to horizontal.
+    const turn = out && joins === "hv" ? "vh" : joins;
     const why = directionIssue(rf.family, turn, inches, design, "branch");
     if (why) return why;
     const b = linkedSegment(elements, f, port.id);
     const t = b ? drainsToward(b.seg, b.end) : null;
+    if (out) {
+      if (b && t === true) return `The ${runLabel(elements, b.seg)} slopes down into the ${name}, but the run it joins is capped below it, so nothing carries the flow away; slope it away from the ${name}`;
+      return null;
+    }
     if (b && t === false) return `The ${runLabel(elements, b.seg)} slopes away from the ${name}, so it can't drain into the run it joins; slope it down towards the ${name}`;
     return null;
   }

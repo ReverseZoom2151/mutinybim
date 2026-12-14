@@ -46,6 +46,23 @@ const transitionOn = (m: ModelState, segId: string): RunFitting => {
 };
 
 describe("a route continued through an eccentric transition", () => {
+  it("preserves the selected elbow and the inherited height through two turns after a flat-top transition", () => {
+    const m = ok(trunk(r(400, 300)), {
+      type: "route_run", idPrefix: "N", levelId: "lvl-1", domain: "duct", size: r(400, 200), system: SA,
+      from: { kind: "run_end", elementId: "T-s1", port: "end" }, fittings: ECC("top"),
+      points: [{ x: 10000, y: 0, fitting: { family: "duct.elbow.mitred" } }, { x: 10000, y: 4000 }, { x: 14000, y: 4000 }],
+    });
+    const elbows = Object.values(m.elements)
+      .filter((e): e is RunFitting => e.kind === "run_fitting" && e.fittingType === "elbow")
+      .sort((a, b) => a.position.y - b.position.y);
+    expect(elbows.map((e) => [e.position, e.family])).toEqual([
+      [{ x: 10000, y: 0, z: Z + 50 }, "duct.elbow.mitred"],
+      [{ x: 10000, y: 4000, z: Z + 50 }, "duct.elbow.radius"],
+    ]);
+    expect(seg(m, "N-s3").end.z + 100).toBe(Z + 150);
+    expect(validateModel(m)).toEqual([]);
+  });
+
   it("flat on one side: the run beyond moves sideways by the transition's shift, so that side stays flush", () => {
     const m = ok(trunk(r(600, 200)), { type: "route_run", idPrefix: "N", levelId: "lvl-1", domain: "duct", size: r(400, 200), system: SA, from: { kind: "run_end", elementId: "T-s1", port: "end" }, fittings: ECC("left"), points: [{ x: 10000, y: 100 }] });
     const n = seg(m, "N-s1");

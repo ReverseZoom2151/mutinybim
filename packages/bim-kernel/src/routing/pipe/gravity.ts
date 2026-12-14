@@ -57,6 +57,41 @@ export function isPitchedOrLevel(seg: Pick<RunSegment, "start" | "end">): boolea
   return plan > 0.01 && Math.abs(seg.end.z - seg.start.z) <= (plan * MAX_PITCH_IN_PER_FT) / 12 + 0.01;
 }
 
+/**
+ * A vertical leader needs an outlet at this junction if its base is capped
+ * and no lower branch already carries flow away. Follow the joined lengths
+ * down, independent of which way each was drawn.
+ */
+export function isLeaderOutlet(elements: Readonly<Record<string, BimElement>>, run: RunSegment, junctionZ: number): boolean {
+  let seg = run;
+  const seen = new Set<string>();
+  while (!seen.has(seg.id)) {
+    seen.add(seg.id);
+    if (!isVerticalLeg({ x: seg.end.x - seg.start.x, y: seg.end.y - seg.start.y, z: seg.end.z - seg.start.z })) return false;
+    for (const id of seg.branches) {
+      const fitting = elements[id];
+      if (fitting?.kind !== "run_fitting" || fitting.position.z >= junctionZ - 0.1) continue;
+      const port = fitting.ports[0]?.link;
+      if (!port || (port.port !== "start" && port.port !== "end")) continue;
+      const branch = elements[port.elementId];
+      if (branch?.kind !== "run_segment" || isPumpedSegment(branch)) continue;
+      const far = port.port === "start" ? branch.end : branch.start;
+      if (far.z < branch[port.port].z - 0.1) return false;
+    }
+    const low = seg.start.z < seg.end.z ? "start" : "end";
+    const link = seg.links[low];
+    const el = link ? elements[link.elementId] : undefined;
+    if (el?.kind === "run_fitting") return el.fittingType === "cap";
+    // The next straight length of the same run, joined end to end and carrying on down.
+    if (el?.kind !== "run_segment" || !link) return false;
+    const top = link.port === "start" ? el.start : el.end;
+    const bottom = link.port === "start" ? el.end : el.start;
+    if (bottom.z >= top.z) return false;
+    seg = el;
+  }
+  return false;
+}
+
 export function nominalInOf(size: RunSegment["size"]): number {
   return size.shape === "pipe" ? Math.round((size.nominalMm / IN) * 1000) / 1000 : 0;
 }

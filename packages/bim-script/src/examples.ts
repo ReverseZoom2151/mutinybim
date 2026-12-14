@@ -108,6 +108,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["duct dogleg", "waypoints", "drawn path", "connect into", "VAV inlet", "duct connection", "equipment connection", "route points"],
   },
   {
+    name: "storm-leader-header",
+    title: "Drain a capped storm leader into a graded header",
+    builds: "An upper pickup falls into a vertical leader and the lower header falls away from it.",
+    topics: ["storm leader", "graded header", "capped leader", "storm header", "drainage flow", "combination wye", "storm pickup", "branch flow"],
+  },
+  {
     name: "external-plot-review",
     title: "Check an external author plot",
     builds: "A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.",
@@ -263,6 +269,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check terrain against an exterior wall",
     builds: "Checks a 50 mm setback in the terrain along one stretch of wall and a 150 mm dip below a sloping design line along another.",
     topics: ["civil", "terrain", "grading", "tin", "exterior wall", "junctions"],
+  },
+  {
+    name: "storm-layout",
+    title: "Pitched storm network at Station 0",
+    builds: "Routes a catch basin through a two-invert manhole to an outfall with a straight off-axis pipe at 0.5% fall.",
+    topics: ["civil", "storm network", "pitched storm", "invert", "manhole", "catch basin"],
   },
   {
     name: "civil-site",

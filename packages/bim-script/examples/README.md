@@ -7,6 +7,8 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 | Example | What it builds |
 | --- | --- |
 | [`duct-dogleg.ts`](duct-dogleg.ts) | Follow two waypoints from a VAV inlet into the side of a supply duct 400 mm away. |
+| [storm-layout.ts](storm-layout.ts) | Routes a skew 0.5% pipe to the two-invert manhole at Station 0. See the pitched branch on Showcase C-101 and C-301. |
+| [`storm-leader-header.ts`](storm-leader-header.ts) | A lower outlet and an upper pickup on a capped storm leader. See RD-1 on P-102. |
 | [`inverse-trig-part-formulas.ts`](inverse-trig-part-formulas.ts) | Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show both atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters. |
 | [`issue-variants.ts`](issue-variants.ts) | Drafts a source floor plan and two explicit review selections. The script previews content without printing or issuing. |
 | [`small-office.ts`](small-office.ts) | Two floors of a 40 x 30 ft office. Exterior and interior walls, doors and windows, and rooms found from the walls around them (open office, conference room, office), each with a 9 ft ceiling. A plan of each floor on its own sheet, and a report of the level and room ids it made. |

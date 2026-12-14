@@ -1230,8 +1230,17 @@ function buildShowcase(modelId: string): ModelState {
   const sedimentTrap = mustBuiltin("builtin:plumbing-sediment-trap@1");
   const whGasTankless = withCutSheetParam(mustBuiltin("builtin:plumbing-water-heater-gas-tankless@1"));
   const condNeutralizer = mustBuiltin("builtin:plumbing-condensate-neutralizer@1");
-  const withCivilConcrete = (def: typeof MANHOLE_TYPE, defaultBarrelHeight: number) => ({
+  // Stationing is centre to centre. Preserve the 52 ft reach while rotating it west of north.
+  const skew = 7 * Math.PI / 180;
+  const branchX = -Math.sin(skew);
+  const branchY = Math.cos(skew);
+  const withCivilConcrete = (def: typeof MANHOLE_TYPE, defaultBarrelHeight: number, inverts: Record<string, number>) => ({
     ...def,
+    connectors: def.connectors.map(c => ({
+      ...c,
+      direction: c.id === "in_n" ? [branchX, branchY, 0] as [number, number, number] : c.direction,
+      position: [0, 0, 1900 + Math.round(inverts[c.id]! * FT) + Number(c.diameter) / 2] as [number, number, number],
+    })),
     typeParams: def.typeParams.some((p) => p.name === "material_id")
       ? def.typeParams
       : [...def.typeParams, { name: "material_id", label: "Material", kind: "text" as const }],
@@ -1263,9 +1272,10 @@ function buildShowcase(modelId: string): ModelState {
           typeId: t.id,
           definition: t.definition,
         })),
-        { typeId: "civil-inlet-grate", definition: withCivilConcrete(STORM_INLET_TYPE, 2094) },
-        { typeId: "civil-manhole-48", definition: withCivilConcrete(MANHOLE_TYPE, 1921) },
-        { typeId: "civil-outfall-hw", definition: withCivilConcrete(OUTFALL_TYPE, 1795) },
+        { typeId: "civil-inlet-grate", definition: withCivilConcrete(STORM_INLET_TYPE, 2094, { out: -4.40 }) },
+        { typeId: "civil-inlet-branch", definition: withCivilConcrete(STORM_INLET_TYPE, 2094, { out: -4.45 }) },
+        { typeId: "civil-manhole-48", definition: withCivilConcrete(MANHOLE_TYPE, 1921, { in_e: -4.85, in_n: -4.75, out: -4.95 }) },
+        { typeId: "civil-outfall-hw", definition: withCivilConcrete(OUTFALL_TYPE, 1795, { in: -5.25 }) },
         { typeId: "civil-fire-hydrant", definition: FIRE_HYDRANT_TYPE },
         { typeId: "civil-gate-valve", definition: GATE_VALVE_TYPE },
         {
@@ -2351,10 +2361,18 @@ function buildShowcase(modelId: string): ModelState {
       levelId: "L1",
       domain: "pipe",
       size: castIron(4),
-      elevationMm: -1000,
+      elevationMm: -1600,
       slopeInPerFt: 0.125,
       system: PLUMB_STORM_SYS,
       from: { kind: "part", partId: "rd-1", connectorId: "out" },
+      points: [{ x: Math.round(1.6 * FT), y: Math.round(17.5 * FT), elevationMm: -1600 }],
+      capEnd: true,
+    },
+    {
+      type: "route_run", idPrefix: "storm-rd1-header", levelId: "L1", domain: "pipe", size: castIron(4),
+      elevationMm: -1000, slopeInPerFt: 0.125, system: PLUMB_STORM_SYS,
+      // The leader splits at each level. The fourth length runs from Level 1 to the buried cap.
+      from: { kind: "run_branch", segmentId: "storm-rd1-s4" },
       points: [
         { x: Math.round(1.6 * FT), y: Math.round(17.5 * FT), elevationMm: -1000 },
         { x: Math.round(-10.0 * FT), y: Math.round(17.5 * FT), elevationMm: -1000 },
@@ -4377,7 +4395,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-dwv-enlarged", sheetId: "sheet-p102", viewId: "view-plumb-dwv-enlarged", center: { x: 145, y: 270 } },
     { type: "place_viewport", viewportId: "vp-dwv-l2", sheetId: "sheet-p102", viewId: "view-plumb-dwv-l2", center: { x: 145, y: 450 } },
     { type: "place_viewport", viewportId: "vp-riser-dwv", sheetId: "sheet-p102", viewId: "view-plumb-riser-dwv", center: { x: 560, y: 145 } },
-    { type: "place_viewport", viewportId: "vp-plumb-iso", sheetId: "sheet-p102", viewId: "view-plumb-iso", center: { x: 530, y: 440 } },
+    { type: "place_viewport", viewportId: "vp-plumb-iso", sheetId: "sheet-p102", viewId: "view-plumb-iso", center: { x: 530, y: 425 } },
     {
       type: "add_field_block",
       itemId: "calc-outfall-audit",
@@ -4400,6 +4418,7 @@ function buildShowcase(modelId: string): ModelState {
       width: 185,
       paragraphs: [
         { runs: [{ text: "DRAINAGE COORDINATION", bold: true }] },
+        { runs: [{ text: "RD-1   The storm leader is capped below its outlet. Its graded header falls west from the combination wye." }] },
         { runs: [{ text: "Metric routing messages show the drain grade as a percentage. Changing message units does not change the pipe slope." }] },
       ],
     },
@@ -4590,22 +4609,26 @@ function buildShowcase(modelId: string): ModelState {
   const pavedRimMm = (xFt: number, yFt: number, fallbackFt: number): number =>
     Math.max(proposedGradeMm(xFt, yFt, fallbackFt), -130);
   const ci1RimMm = pavedRimMm(40, -14, -1.33);
-  const ci2RimMm = pavedRimMm(-14, 38, -0.91);
+  const lineBXy = (station: number) => ({
+    x: -14 + (62 - station) * branchX, y: -14 + (62 - station) * branchY,
+  });
+  const ci2 = lineBXy(10);
+  const ci2RimMm = pavedRimMm(ci2.x, ci2.y, -0.91);
   const smh1RimMm = pavedRimMm(-14, -14, -1.77);
   const of1RimMm = proposedGradeMm(-32, -14, -2.20);
   // 3D cylinder center Z is offsetMm (-1900) + barrel_height/2 - 600, so top sits at offsetMm - 600 + barrel_height; solve barrel_height so 3D rim sits flush with proposed grade.
   const barrelHeightForRim = (rimMm: number) => Math.max(1200, Math.round(rimMm - (-1900 - 600)));
 
   m = runCmds(m, [
-    // Exterior precast gray concrete storm structures with rims dead-flush with proposed TIN grade and level -1600 mm pipe connections straight into barrels!
+    // Exterior precast gray concrete storm structures with rims dead-flush with proposed TIN grade and pitched pipe connections.
     { type: "place_part", partId: "ci-1", typeId: "civil-inlet-grate", levelId: "L1", discipline: "civil", position: pt(40 * FT, -14 * FT), offsetMm: -1900, rotationDeg: 0, mark: "CI-1", values: { barrel_height: barrelHeightForRim(ci1RimMm) } },
-    { type: "place_part", partId: "ci-2", typeId: "civil-inlet-grate", levelId: "L1", discipline: "civil", position: pt(-14 * FT, 38 * FT), offsetMm: -1900, rotationDeg: 90, mark: "CI-2", values: { barrel_height: barrelHeightForRim(ci2RimMm) } },
+    { type: "place_part", partId: "ci-2", typeId: "civil-inlet-branch", levelId: "L1", discipline: "civil", position: pt(ci2.x * FT, ci2.y * FT), offsetMm: -1900, rotationDeg: 97, mark: "CI-2", values: { barrel_height: barrelHeightForRim(ci2RimMm) } },
     { type: "place_part", partId: "smh-1", typeId: "civil-manhole-48", levelId: "L1", discipline: "civil", position: pt(-14 * FT, -14 * FT), offsetMm: -1900, rotationDeg: 0, mark: "SMH-1", values: { barrel_height: barrelHeightForRim(smh1RimMm) } },
     { type: "place_part", partId: "of-1", typeId: "civil-outfall-hw", levelId: "L1", discipline: "civil", position: pt(-32 * FT, -14 * FT), offsetMm: -1900, rotationDeg: 0, mark: "OF-1", values: { barrel_height: barrelHeightForRim(of1RimMm) } },
     // Reinforced concrete storm pipes routed connector-to-connector on sys-storm with positive gravity slope (>= 0.55% min)
-    { type: "route_run", idPrefix: "st-101", levelId: "L1", domain: "pipe", size: rcpSize(15), system: stormSys, points: [], slopeInPerFt: 0.125, from: { kind: "part", partId: "ci-1", connectorId: "out" }, to: { kind: "part", partId: "smh-1", connectorId: "in_e" } },
-    { type: "route_run", idPrefix: "st-102", levelId: "L1", domain: "pipe", size: rcpSize(15), system: stormSys, points: [], slopeInPerFt: 0.125, from: { kind: "part", partId: "ci-2", connectorId: "out" }, to: { kind: "part", partId: "smh-1", connectorId: "in_n" } },
-    { type: "route_run", idPrefix: "st-103", levelId: "L1", domain: "pipe", size: rcpSize(18), system: stormSys, points: [], slopeInPerFt: 0.125, from: { kind: "part", partId: "smh-1", connectorId: "out" }, to: { kind: "part", partId: "of-1", connectorId: "in" } },
+    { type: "route_run", idPrefix: "st-101", levelId: "L1", domain: "pipe", size: rcpSize(15), system: stormSys, points: [], from: { kind: "part", partId: "ci-1", connectorId: "out" }, to: { kind: "part", partId: "smh-1", connectorId: "in_e" } },
+    { type: "route_run", idPrefix: "st-102", levelId: "L1", domain: "pipe", size: rcpSize(15), system: stormSys, points: [], from: { kind: "part", partId: "ci-2", connectorId: "out" }, to: { kind: "part", partId: "smh-1", connectorId: "in_n" } },
+    { type: "route_run", idPrefix: "st-103", levelId: "L1", domain: "pipe", size: rcpSize(18), system: stormSys, points: [], from: { kind: "part", partId: "smh-1", connectorId: "out" }, to: { kind: "part", partId: "of-1", connectorId: "in" } },
     { type: "set_element_class", elementIds: ["ci-1", "ci-2"], classId: CIVIL_CLASS.stormInlet },
     { type: "set_element_class", elementIds: ["smh-1"], classId: CIVIL_CLASS.manhole },
     { type: "set_element_class", elementIds: ["of-1"], classId: CIVIL_CLASS.outfall },
@@ -4769,7 +4792,7 @@ function buildShowcase(modelId: string): ModelState {
   });
 
   // Sample real Existing Grade and Proposed Grade elevations along Storm Line A (CI-1 at STA 0+10 / x=40' -> SMH-1 at STA 0+64 / x=-14' -> OF-1 at STA 0+82 / x=-32', y=-14')
-  // and Storm Branch B (CI-2 at STA 0+10 / y=38' -> SMH-1 at STA 0+62 / y=-14', x=-14') via kernel `querySurfaceElevation`.
+  // and Storm Branch B (CI-2 at STA 0+10 -> SMH-1 at STA 0+62 / y=-14', x=-14') via kernel `querySurfaceElevation`.
   // Lead-in/lead-out padding keeps every structure barrel strictly inside the profile grid, and band elevations sample at exact major grid stations.
   const sampleProfileLine = (
     surfaceId: string,
@@ -4789,7 +4812,6 @@ function buildShowcase(modelId: string): ModelState {
   const lineAFg = sampleProfileLine(proposedTin.id, lineABandStations, lineAXy, -1.6);
 
   const lineBBandStations = [0, 20, 40, 60, 80] as const;
-  const lineBXy = (staFt: number) => ({ x: -14, y: Math.max(-22, Math.min(50, 48 - staFt)) });
   const lineBEg = sampleProfileLine(existingTin.id, lineBBandStations, lineBXy, -1.2);
   const lineBFg = sampleProfileLine(proposedTin.id, lineBBandStations, lineBXy, -1.4);
 
@@ -5397,7 +5419,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "1. HORIZONTAL DATUM: NAD83 / State Plane North (ftUS, EPSG:2283, Grid Factor 0.99995). VERTICAL DATUM: NAVD88 (BM-1 EL = 100.00')." }] },
         { runs: [{ text: "2. SCALES: 1\" = 10' H, 1\" = 2' V (5X EXAGGERATION). EG & FG SAMPLED LIVE FROM LANDXML TIN SURFACES." }] },
         { runs: [{ text: "3. LIVE 10-YR HGL & EGL OVERLAYS VIA FHWA HEC-22 BACKWATER ENERGY METHOD (SEE C-302 TABLES)." }] },
-        { runs: [{ text: "4. SMH-1 MULTI-PORT INVERTS: INV IN E (-4.85'), INV IN N (-4.75'), INV OUT (-4.95') WITH 0.10' DROP." }] },
+        { runs: [{ text: "4. BRANCH B N 7 W. SMH-1 INVERTS: INV IN E (-4.85'), INV IN N (-4.75'), INV OUT (-4.95') WITH 0.10'/0.20' DROPS." }] },
         { runs: [{ text: "5. CROSSING CLEARANCE: 4\" SANITARY CROSSING AT STA 0+42 ABOVE 15\" RCP CROWN; 8\" DIP FIRE MAIN MAINTAINS >= 3.5' FROST COVER." }] },
       ],
     },

@@ -41,7 +41,7 @@ import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, runLabel } from "./validate";
 import { pitchNodes } from "./pipe/commands";
 import { inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
 import { pipeBranchForAngle } from "./pipe/families";
-import { branchOrientation, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, turnOrientation } from "./pipe/gravity";
+import { branchOrientation, isLeaderOutlet, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
@@ -51,7 +51,7 @@ import { refitTouched } from "./fitting-follow";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
 import { chooseFitting } from "./follow-core";
 import { branchLabelOnFace, packFittingFamilyRow, type FittingFamilyRow } from "../registry/fitting-family-point";
-import { anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor } from "./route-angles";
+import { arbitraryPipeHeadings, anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor } from "./route-angles";
 import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn } from "./levels-across";
@@ -117,7 +117,7 @@ export const routingCommandSchemas = [
     fittings: z.partialRecord(z.enum(FITTING_SLOTS), fittingChoiceSchema).optional(),
     /** Gravity drains: inches of fall per foot on level legs (up to MAX_PITCH_IN_PER_FT). Absent: the system's minimum for the size. */
     slopeInPerFt: z.number().finite().min(0).max(MAX_PITCH_IN_PER_FT).optional(),
-    /** Gravity drains: which way the water runs. Absent: into the trunk for a branch, else from the first point to the last. */
+    /** Gravity drains: which way the water runs. Absent: into the trunk for a branch (out of it when the trunk goes down and is capped below), else from the first point to the last. */
     flow: z.enum(["with_points", "against_points"]).optional(),
     /** Lifted / pressurized run on a gravity system: skips gravity pitching and stamps `flow.pumped: true` on generated segments. Absent: auto-detected when starting from a pumped discharge or continuing a lifted run. */
     pumped: z.boolean().optional(),
@@ -575,7 +575,7 @@ interface LegIssue {
   readonly message: string;
 }
 
-function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0): LegIssue | null {
+function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0, arbitraryHeading = false): LegIssue | null {
   const geometry = (message: string): LegIssue => ({ code: "unsupported_geometry", message });
   // Pipe may be pitched off level up to MAX_PITCH_IN_PER_FT (a sloped drain).
   const flat = Math.abs(v.z) < 0.01 || (pipe && Math.abs(v.z) <= (Math.hypot(v.x, v.y) * MAX_PITCH_IN_PER_FT) / 12 + 0.01);
@@ -586,7 +586,7 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
     if (Math.abs(v.z) < 25.4) return geometry(`Leg ${i + 1} is ${fineLengthText(Math.abs(v.z), units)} off level, so it reads as a slope; legs run level, straight up and down, or ${at}. Meeting a connector, leave out elevation_ft and the route takes the connector's height`);
     return geometry(`Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`);
   }
-  if (!plumb) {
+  if (!plumb && !arbitraryHeading) {
     const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles, workFrameDeg, units, minStraight);
     if (planWhy) return geometry(planWhy);
   }
@@ -658,7 +658,11 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   // With no height given, the run takes the connector's height moved by a flat-top or flat-bottom transition.
   const heightShift = given.elevationMm !== undefined ? 0 : start ? (startShift?.z ?? 0) : (endShift?.z ?? 0);
   const routeElevation = cmd.elevationMm + heightShift;
-  let nodes = routeNodes(b, shifted(start, startShift), shifted(end, endShift), source, turnDepth, riseSlopes, routeElevation);
+  const freeHeading = arbitraryPipeHeadings(cmd.domain, system.systemKind);
+  // Two fixed ports determine the pitch and bearing of a straight reach.
+  let nodes = freeHeading && start && end && cmd.from?.kind === "part" && cmd.to?.kind === "part" && cmd.points.length === 0
+    ? [start.position, end.position]
+    : routeNodes(b, shifted(start, startShift), shifted(end, endShift), source, turnDepth, riseSlopes, routeElevation);
   const ownAt = (point: RunPoint | undefined) => {
     const index = point && source.get(point);
     return index === undefined ? undefined : cmd.points[index]?.fitting;
@@ -682,7 +686,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const need = minSlopeFor(inches, system.design?.pipe);
     const slope = cmd.slopeInPerFt ?? need;
     if (slope + 1e-9 < need) refuse("invalid_value", `${inPerFtLabel(slope, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
-    const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind !== "run_branch";
+    // A branch drains into the run it leaves, unless that run is capped below it: then the branch is the way out.
+    const outletOf = (a: Anchor | null) => a?.kind === "run_branch" && a.branch !== undefined && isLeaderOutlet(b.working, a.branch.host, a.position.z);
+    const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind === "run_branch" ? outletOf(start) : !outletOf(end);
     const kindOf = (a: Anchor | null): "rigid" | "slide" | "free" => (!a ? "free" : a.branch?.dir ? "slide" : "rigid");
     const down = flowWithPoints ? end : start;
     const up = flowWithPoints ? start : end;
@@ -724,7 +730,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const to = pts[i + 1];
     if (!from || !to) continue;
     const v = sub3(to, from);
-    const issue = legIssue(i, v, minStraight, pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg);
+    const issue = legIssue(i, v, minStraight, pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg, freeHeading);
     if (issue) {
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
@@ -928,7 +934,9 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     // Gravity lines pick turns and branches by flow direction change; lifted runs still pick a gravity branch when joining a gravity trunk.
     const [pa, pb] = f.ports;
     const hostGravity = host?.kind === "run_segment" && pipe && isGravity(system.systemKind) && !isPumpedSegment(host);
-    const orientation = !pa ? undefined : hostGravity ? branchOrientation(segmentAxis(host), pa.direction) : gravity && pb ? turnOrientation(pa.direction, pb.direction) : undefined;
+    const joins = !pa ? undefined : hostGravity ? branchOrientation(segmentAxis(host), pa.direction) : gravity && pb ? turnOrientation(pa.direction, pb.direction) : undefined;
+    // A branch out of a run capped below takes the flow coming down it out level: vertical to horizontal.
+    const orientation = joins === "hv" && hostGravity && isLeaderOutlet(b.working, host, f.position.z) ? "vh" : joins;
     const sizes = f.ports.map((p) => p.size);
     let effectiveSystem = fitSystem;
     if (pipe && (f.fittingType === "wye" || f.fittingType === "tee") && f.angleDeg !== undefined && Math.abs(f.angleDeg - 90) > 1) {
