@@ -280,7 +280,7 @@ export async function askStream(settings: AiSettings, input: AskInput): Promise<
       if (event.type === "text-delta" && event.delta) {
         text += event.delta;
         input.onText?.(event.delta, text);
-      } else if (event.type === "finish" && event.reason === "refused" && !text.trim()) {
+      } else if (event.type === "finish" && (event.reason === "refused" || event.reason === "content-filter")) {
         throw new AiError(`${name} declined to answer that question.`);
       }
     }

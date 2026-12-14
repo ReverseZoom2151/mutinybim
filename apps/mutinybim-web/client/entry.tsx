@@ -164,7 +164,7 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
         </CardDescription>
       ) : (
         <>
-          <CardDescription>Uses your {providerName(settings)} key, from this browser straight to {providerName(settings)}. It sees a summary of this model, not the drawing.</CardDescription>
+          <CardDescription>This browser sends your key, question and a summary of Main directly to {providerName(settings)}, even when a copy is open.</CardDescription>
           <Textarea
             ref={input}
             value={question}
