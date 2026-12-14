@@ -1,5 +1,6 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import type { ScriptReads } from "@permitzip/bim-library";
 import { serverProtocol } from "@permitzip/bim-sync";
 import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type PassageBottleneckEvidence, type PassageSection, type ScriptDefinition } from "../src";
@@ -58,6 +59,19 @@ async function compare(model: ModelState, sections: readonly PassageSection[], r
 describe("selected passage width evidence", () => {
   let model: ModelState;
   beforeAll(async () => { model = await fixture(); });
+
+  it("keeps the A-103 print room dimensions tied to the seeded space and door", async () => {
+    const seed = createShowcaseDemoModel();
+    const evidence = await compare(seed, [
+      { kind: "space_section", space: "sp-105", from: point(14326, 7400), to: point(17069, 7400) },
+      { kind: "door_opening", opening: "d-106" },
+    ]);
+    expect(evidence).toMatchObject({
+      status: "measured", limitingWidth: units.mm(914), limitingSectionIndexes: [1],
+      sections: [{ modeledWidth: units.mm(2743) }, { hostId: "w-l1-print-s" }],
+    });
+    expect(JSON.stringify(seed.elements["a103-passage-widths"])).toContain("914 mm");
+  });
 
   it("measures modeled widths with source ids and keeps each limiting selection in order", async () => {
     const door = model.elements.narrow;

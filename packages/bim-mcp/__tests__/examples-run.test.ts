@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
+import { evaluateClashReport, units, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample, type ExampleRun } from "../src/examples";
 
@@ -31,6 +31,14 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("passage-widths identifies the 900 mm door as the limiting modeled section", async () => {
+    const { report } = await run("passage-widths");
+    expect(report?.[0]?.value).toMatchObject({
+      status: "measured", limitingWidth: units.mm(900), limitingSectionIndexes: [1],
+      sections: [{ sourceId: "sample-passage", modeledWidth: units.mm(1200) }, { sourceId: "sample-narrow" }],
+    });
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);
