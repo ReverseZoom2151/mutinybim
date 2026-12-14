@@ -135,6 +135,8 @@ export const RULE_BASIS: { readonly [K in AnyOpeningsRuleId]: RuleBasis } = {
 
   // Layout rules (ids.ts LAYOUT_RULE_IDS). A leaf that can't open narrows the way out through the door.
   "openings.door_swing_plan_overlap": { tier: "coordination", citation: slot("Clear width and maneuvering clearance at doors; plan overlap only, height not checked") },
+  // Idea 354: a question, so the add-on leaves the decision undecided (an empty list: it stands for no other rule).
+  "openings.lock_function_question": { tier: "coordination", citation: slot("Owner and designer lock-function schedule by room use (project table)"), notChecked: { standsFor: [] } },
 
   // Opening-library rules (ids.ts LIBRARY_RULE_IDS, one per gate).
   // The four "record missing" rules (no door type, frame type, security type or weathering set) share one rule: each

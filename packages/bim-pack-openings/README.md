@@ -92,8 +92,8 @@ rule reads, so no existing rule's `version` moves.
   it draws. The Showcase adds OP-5, a 45 min rolling door in the 1-hour wall. The shape lives in this
   add-on for now; whether it belongs in the add-on contract, so another door add-on can fill it, is an open question.
 
-0.11.0 collects four Openings changes (ideas 309, 326, 354 and 367). Two rules are added, each version 1; no existing
-rule's `version` moves:
+0.11.0 collects four Openings changes (ideas 309, 326, 354 and 367). Three rules are added, each version 1; no
+existing rule's `version` moves:
 - `openings.printed_column` (idea 309, first step; entry point `openings.printedColumn`) adds one read.
   `openings.exit_clear_width` shares its lookup and comparison with the read (`exitWidthVerdict`) and decides exactly
   as before. A script gives one printed column read off an issued schedule (each door's mark and printed value, with
@@ -110,6 +110,10 @@ rule's `version` moves:
   `openings.vision_lite_area` and `openings.vision_lite_not_checked`. A rating table with a `max_lite_area` column
   that isn't an area, or with a cell that isn't an area of 0 or more, is now refused when it is saved. No existing
   rule decides differently; `openings.rating_not_checked` now also stands for the lite check in the tier table.
+- A door's lock function as typed data (idea 354, first step): the door field "Lock function (Openings)"
+  (`openings.lock_function`: PASSAGE, PRIVACY, STOREROOM, ENTRANCE or CLASSROOM), the lock-function table
+  (`openings.lock_function_table`, rows of a space use and a function it expects) and one layout rule, version 1:
+  `openings.lock_function_question`. No existing rule decides differently.
 
 The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
 accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
@@ -399,6 +403,17 @@ kept: a restraint is only a label and how it opens.
   `openings.egress_lock_key`'s claim, so the door gets one finding. The finding names the door and the set's record, so its id changes when the
   door names another set or the set is renamed: an acceptance of one set never covers another. An edit inside the
   same set that still needs more than one operation keeps the id (see "Accepting a finding").
+
+### A door's lock function, compared with the room uses beside it (0.11.0)
+
+- `openings.lock_function_question` (info): asks about a door whose lock function isn't one the saved lock-function
+  table expects for the use of a space on either side of it. The finding names the door, the space and the table, and
+  ends with a question: a difference is an owner and designer decision, never a pass or a fail.
+- The table is the designer's: rows of a space use (the pinned use's id or name, case ignored) and a lock function that
+  use expects; a use may have several rows. The add-on ships none and expects nothing of its own. A room's name never
+  changes a lock function: only a pinned use the table names does.
+- Not asked: a door with no lock function, a model with no usable table, a space with no use, or a use the table
+  doesn't name. The spaces read are the ones that hold a point 300 mm past each face of the wall at the door's centre.
 
 ### A door swing that overlaps furniture in plan
 

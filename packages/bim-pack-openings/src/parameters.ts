@@ -1,6 +1,7 @@
 /** The door field this add-on owns: the id of a hardware-set record, typed on each door. */
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
-import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, LITE_AREA_KEY, PARAMETER_SET_ID } from "./ids";
+import { LOCK_FUNCTIONS } from "./lock-function";
+import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, LITE_AREA_KEY, LOCK_FUNCTION_KEY, PARAMETER_SET_ID } from "./ids";
 
 export const OPENINGS_PARAMETER_SET: PackParameterSet = {
   id: PARAMETER_SET_ID,
@@ -25,6 +26,16 @@ export const OPENINGS_PARAMETER_SET: PackParameterSet = {
       unit: "m2",
       group: "Openings",
       description: "The glazed area of the door's vision lites, all leaves together, as the designer supplies it. Blank is not known, never no lite: write 0 for a door with none. Checked against the rating table's max_lite_area column.",
+    },
+    {
+      // Idea 354.
+      key: LOCK_FUNCTION_KEY,
+      label: "Lock function (Openings)",
+      classes: ["arch.door"],
+      valueType: "choice",
+      choices: [...LOCK_FUNCTIONS],
+      group: "Openings",
+      description: "What the lock does, as the owner and designer chose it. Compared with the lock-function table saved in this model, for the room uses on each side; a difference is asked about, never failed. Blank: not chosen yet.",
     },
   ],
 };

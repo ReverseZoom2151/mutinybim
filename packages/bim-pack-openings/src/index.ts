@@ -19,6 +19,8 @@ export { doorOf, doorName, resolveSet, withRecord, doorOperation, doorHanding, r
 export { clip, quoted, hoursText, MAX_MESSAGE } from "./text";
 export { EXIT_RULES, exitWidthVerdict, type ExitWidthVerdict } from "./rules/exit";
 export { EXIT_PARAMETER_SET, EXIT_TABLE_ROW, EXIT_TABLE_SCHEMA, EGRESS_DIRECTIONS, exitRow, occupantLoad, egressDirection, exitDesignation, isExitDoor, doorSwing, type ExitTableEntry, type ExitLookup, type LoadState, type EgressState, type DesignationState, type SwingState, type EgressDirection } from "./exit";
+export { LOCK_FUNCTIONS, LOCK_TABLE_ROW, LOCK_TABLE_SCHEMA, lockFunctionOf, lockTable, spacesBeside, expectedFunctions, type LockFunction, type LockFunctionState, type LockTableEntry } from "./lock-function";
+export { LOCK_RULES } from "./rules/lock";
 export { EGRESS_RULES } from "./rules/egress";
 export { LOCK_STATES, isLocked, blockedStates, whenBlocked, mechanicalBlock, passiveOperations, type LockState, type PassiveOperations, type MechanicalBlock } from "./egress";
 export { LIBRARY_RULES, usesLibrary, openingInputOf } from "./rules/library";
