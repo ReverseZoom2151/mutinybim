@@ -6,7 +6,9 @@
  * source connector, printed beside the unit's scheduled flow. Before this,
  * nothing reported it; it was found by hand.
  */
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { unitFlows } from "../src/kit-unit-flow";
+import { buildSheetSceneFor, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { defineScript, equipment, KIT_EXAMPLE_SOURCES, mechanical, parts, routes, runScript, sliceModel, units, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import example from "../examples/unit-terminal-flow";
@@ -61,6 +63,42 @@ function heatPump(options: { readonly scheduled?: Record<string, number>; readon
 }
 
 describe("mechanical.unitFlows", () => {
+  it("reports the real Showcase supply and return separately and updates M-101 when a diffuser changes", async () => {
+    const model = createShowcaseDemoModel("unit-flow-showcase");
+    const sheet = (m: ModelState) => buildSheetSceneFor(m, "sheet-m101", { projectName: "Flow check" })
+      .primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+    const output = await runScript(example, {
+      slice: sliceModel(model, example.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:terminal-flow-showcase",
+    });
+    expect(output.kind).toBe("edits");
+    if (output.kind !== "edits") throw new Error("Expected a read-only report");
+    expect(output.batches).toHaveLength(0);
+    const rows = Object.fromEntries((output.report ?? []).map((r) => [r.label, r.value]));
+    expect(rows.supply_air).toMatchObject({
+      scheduledFlow: 2000, connectedFlow: 1700, difference: -300, state: "under",
+      terminals: [{ partId: "sd-1", flow: 450 }, { partId: "sd-2", flow: 450 }, { partId: "sd-3", flow: 400 }, { partId: "sd-4", flow: 400 }],
+    });
+    expect(rows.return_air).toMatchObject({ connectedFlow: 1700, scheduledFlow: 2000, difference: -300 });
+    expect(sheet(model)).toEqual(expect.arrayContaining(["JOINED SUPPLY", "1700 CFM (300 short)", "2,000 CFM"]));
+    const result = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_parameters", id: "sd-3", scope: "instance", values: { airflow: 500 } }));
+    if (!result.ok) throw new Error(result.error.message);
+    expect(sheet(result.model)).toContain("1800 CFM (200 short)");
+    const after = unitFlows(result.model, { units: ["rtu-1"] });
+    expect(after.units.find((row) => row.connector === "supply")).toMatchObject({ difference: -200, connectedFlow: 1800 });
+    expect(after.units.find((row) => row.connector === "return")).toMatchObject({ difference: -300, connectedFlow: 1700 });
+    const partial = { ...model.elements };
+    delete partial["sd-1"];
+    const row = unitFlows({ ...model, elements: partial }, { units: ["RTU-1"] }).units.find((r) => r.connector === "supply");
+    expect(row).toMatchObject({ state: "unknown", difference: null, connectedFlow: 1250 });
+    expect(row?.line).toContain("incomplete network");
+  }, 120_000);
+
+  it("rejects malformed tolerance and schedule values before comparing", () => {
+    const model = emptyModel();
+    expect(() => unitFlows(model, { tolerance: -1 })).toThrow(/nonnegative/);
+    expect(() => unitFlows(model, { scheduled: { "HP-1": NaN } })).toThrow(/finite/);
+  });
+
   it("the worked example: four 500 CFM diffusers sum to HP-1's 2,000 CFM scheduled on its outlet", async () => {
     expect(KIT_EXAMPLE_SOURCES["unit-terminal-flow"]).toBeDefined();
     const r = await reports(example);

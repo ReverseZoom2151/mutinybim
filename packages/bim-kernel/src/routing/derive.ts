@@ -479,8 +479,9 @@ export function gravityOutfallNode(elements: Readonly<Elements>, nodes: readonly
   return best?.n;
 }
 
-/** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
-function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null): ElementId[] {
+/** The same connected nodes for derived flows and read-only terminal reports. */
+export function runComponentNodes(elements: Readonly<Elements>, start: Node, visited = new Set<Node>()) {
+  let incomplete = false;
   const nodes: Node[] = [];
   const stack: Node[] = [start];
   visited.add(start);
@@ -489,12 +490,22 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
     if (n === undefined) break;
     nodes.push(n);
     for (const m of runNeighbours(elements, n)) {
-      if (visited.has(m) || (!m.includes("#") && !elements[m])) continue;
+      if (visited.has(m)) continue;
+      if (!m.includes("#") && !elements[m]) {
+        incomplete = true;
+        continue;
+      }
       visited.add(m);
       stack.push(m);
     }
   }
   nodes.sort();
+  return { nodes, incomplete };
+}
+
+/** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
+function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null): ElementId[] {
+  const { nodes } = runComponentNodes(elements, start, visited);
   const sourceNode = nodes.find((n) => isSourceNode(elements, n));
   // Without a unit or panel, a run still carries load. For gravity systems, a high
   // open stub must not take the outlet's load just because its id sorts first.

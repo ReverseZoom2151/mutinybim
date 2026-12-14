@@ -6,7 +6,7 @@ Copy and adapt a script to build, export or check a model.
 
 ## Unit terminal flow
 
-A heat pump's supply joined to four 500 CFM diffusers, with their summed flow printed beside its 2,000 CFM scheduled flow.
+Read the supply and return shortfalls on Showcase RTU-1 (M-101), or build a heat pump's supply joined to four 500 CFM diffusers, with their summed flow printed beside its 2,000 CFM scheduled flow.
 
 Run it: `npm run example -- unit-terminal-flow`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/unit-terminal-flow.ts`](../../packages/bim-script/examples/unit-terminal-flow.ts).
 
@@ -21,6 +21,7 @@ Run it: `npm run example -- unit-terminal-flow`, or paste it to an assistant con
  * the sum beside the scheduled flow. A diffuser with no flow set would be
  * listed as unknown, never counted as zero.
  *
+ * On Showcase this reads RTU-1 on M-101 without changing the model.
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- unit-terminal-flow`.
  */
@@ -34,9 +35,14 @@ const SCHEDULED_CFM = 2000;
 
 export default defineScript({
   kind: "route",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "service_catalog", "load_point"] },
   parameters: {},
   run(ctx) {
+    if (ctx.model.find("rtu-1")?.kind === "part") {
+      const report = mechanical.unitFlows(ctx, { units: ["rtu-1"] });
+      for (const row of report.units) ctx.report(row.systemKind, row);
+      return;
+    }
     ctx.note({ publicNote: "Demonstrate a unit's terminal flow summed beside its scheduled flow on a synthetic heat pump." });
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
 

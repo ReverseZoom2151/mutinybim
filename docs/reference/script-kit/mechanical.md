@@ -189,7 +189,7 @@ export default defineScript({
 
 ## mechanical.unitFlows
 
-Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums the terminals' design flows and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value. A terminal with no flow is unknown, never zero. Each row has a printable `line`.
+Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums the terminals' design flows and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value. Read part, part_type, run_segment, run_fitting, load_point and service_catalog. Missing flows, incomplete joins and shared sources withhold the comparison. Each row has a printable `line`. See supply.terminal_flow on Showcase M-101.
 
 ```ts
 unitFlows(ctx: ScriptContext, options?: { units?: string[]; scheduled?: Record<string, number>; tolerance?: number }): UnitFlowsReport
@@ -210,6 +210,7 @@ Topics: mechanical, hvac, airflow, cfm, terminal flow, unit, schedule, air balan
  * the sum beside the scheduled flow. A diffuser with no flow set would be
  * listed as unknown, never counted as zero.
  *
+ * On Showcase this reads RTU-1 on M-101 without changing the model.
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- unit-terminal-flow`.
  */
@@ -223,9 +224,14 @@ const SCHEDULED_CFM = 2000;
 
 export default defineScript({
   kind: "route",
-  reads: { levels: true },
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "service_catalog", "load_point"] },
   parameters: {},
   run(ctx) {
+    if (ctx.model.find("rtu-1")?.kind === "part") {
+      const report = mechanical.unitFlows(ctx, { units: ["rtu-1"] });
+      for (const row of report.units) ctx.report(row.systemKind, row);
+      return;
+    }
     ctx.note({ publicNote: "Demonstrate a unit's terminal flow summed beside its scheduled flow on a synthetic heat pump." });
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
