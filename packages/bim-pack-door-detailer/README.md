@@ -21,7 +21,7 @@ Every example and test uses made-up openings. The output is design intent only, 
 
 ## Replay a model finding
 
-Open DD-305 in a Showcase with Openings and Door detailer pinned. In Coordination, open Clashes & Checklist and choose Checks. If the host has no Coordination service, use Check local replays to run default checks without linked models or saved acceptances. Choose Replay on the DD-3 model finding. Next shows the open leaf and the contact state. The view projects the door dimensions and hinge in local coordinates and represents the checked open and closed states schematically. It makes no edits. A changed model dismisses the replay.
+Open DD-305 in a Showcase with Openings and Door detailer pinned. In Coordination, open Clashes & Checklist and choose Checks. If the host has no Coordination service, use Check local replays to run default checks without linked models or saved acceptances. Choose Replay on the DD-3 model finding. Next shows the open leaf and the contact state. Orbit the native jambs, head, leaf and glazing in the isolated 3D viewport. The checker supplies a boolean opening state. A quarter turn represents open, without certifying a measured angle. Other operations show the verified states only. It makes no edits. A changed model dismisses the replay.
 
 The opt-in script read `door_detailer.finding_replay` takes `{ elementId, rule?, subject? }`. The default rule is egress_model. Use the complete rule id and finding subject to reject stale findings. The read checks the shortest witness against the complete graph generated on demand for the current model constants. Only the configurations covered by the graph tests have independent TLC evidence. See bim-script/examples/opt-in/door-detailer-finding-replay.ts.
 

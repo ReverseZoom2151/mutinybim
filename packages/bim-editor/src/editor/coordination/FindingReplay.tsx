@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useMutinyTheme } from '@permitzip/bim-ui'
 import { z } from 'zod'
 import type { ModelState } from '@permitzip/bim-kernel'
 import { PACK_READ_POINT, WHOLE_MODEL_READ_SCOPE, isPackRefusal, modelStatePackSet, withPackSet } from '@permitzip/bim-kernel/packs'
@@ -9,7 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 const replaySchema = z.object({
   mark: z.string(), property: z.string(), setId: z.string(), opening: z.string(),
-  width: z.number().positive(), height: z.number().positive(), right: z.boolean(), outward: z.boolean(),
+  nativeSwing: z.boolean().optional(), width: z.number().positive(), height: z.number().positive(), right: z.boolean(), outward: z.boolean(),
   frames: z.array(z.object({
     index: z.number().int().nonnegative(), label: z.string(), open: z.boolean(),
     state: z.record(z.string(), z.union([z.boolean(), z.string(), z.number()])),
@@ -17,28 +18,36 @@ const replaySchema = z.object({
 })
 type Replay = z.infer<typeof replaySchema>
 
-// Orthographic projection in the door's local coordinates. Only the two
-// discrete leaf positions represented by the checker are drawn.
-function Leaf({ replay, open }: { replay: Replay; open: boolean }) {
-  const scale = 150 / Math.max(replay.height, replay.width)
-  const w = replay.width * scale
-  const h = replay.height * scale
-  const hinge = replay.right ? w / 2 : -w / 2
-  const tip = open ? hinge : -hinge
-  const depth = open ? (replay.outward ? -w : w) : 0
-  const project = (x: number, y: number, z: number) => [170 + 0.82 * x - 0.55 * y, 144 + 0.18 * x + 0.32 * y + h / 2 - z].join(',')
-  const panel = (x: number, y: number) => [project(hinge, 0, 0), project(hinge, 0, h), project(x, y, h), project(x, y, 0)].join(' ')
+function DoorViewport({ source, replay, open }: { source: Source; replay: Replay; open: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const view = useRef<ReturnType<typeof import('@permitzip/bim-viewer-3d').createHingedPreview>>(null)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const { viewer } = useMutinyTheme()
+  const { model, id } = source
+  useEffect(() => {
+    let cancelled = false
+    setStatus('loading')
+    import('@permitzip/bim-viewer-3d').then(({ createHingedPreview }) => {
+      if (cancelled || !canvas.current) return
+      view.current = createHingedPreview(canvas.current, model, id, replay.right, replay.outward, viewer)
+      setStatus(view.current ? 'ready' : 'unavailable')
+    }).catch(() => { if (!cancelled) setStatus('unavailable') })
+    return () => { cancelled = true; view.current?.dispose(); view.current = null }
+  }, [model, id, replay.right, replay.outward, viewer])
+  useEffect(() => { if (status === 'ready') view.current?.show(open) }, [open, status])
   return (
-    <svg viewBox="0 0 340 288" role="img" aria-label={replay.mark + (open ? ' open' : ' closed')} className="h-52 w-full">
-      <polygon points={panel(-hinge, 0)} stroke="currentColor" strokeWidth="5" strokeLinejoin="round" fill="none" opacity=".45" />
-      <polygon points={panel(tip, depth)} stroke="currentColor" strokeWidth="2" fill="currentColor" fillOpacity=".15" />
-      <polyline points={[project(hinge, 0, 0), project(hinge, 0, h)].join(' ')} stroke="currentColor" strokeWidth="4" />
-      <polyline points={[0.78, 0.92].map(t => project(hinge + (tip - hinge) * t, depth * t, h * 0.47)).join(' ')} stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
-    </svg>
+    <div className="min-w-0">
+      <canvas ref={canvas} hidden={status === 'unavailable'} className="h-52 w-full" aria-label={replay.mark + (open ? ' open' : ' closed')} />
+      {status === 'ready' && <div className="flex flex-wrap gap-1">
+        <Button size="sm" variant="outline" onClick={() => view.current?.orbit(-Math.PI / 6)}>Orbit left</Button>
+        <Button size="sm" variant="outline" onClick={() => view.current?.orbit(Math.PI / 6)}>Orbit right</Button>
+      </div>}
+      {status === 'unavailable' && <p>Native 3D unavailable. Follow the verified state list.</p>}
+    </div>
   )
 }
-
-export function TracePlayer({ replay }: { replay: Replay }) {
+type Source = { model: ModelState; id: string }
+export function TracePlayer({ replay, source }: { replay: Replay; source?: Source }) {
   const [step, move] = useState(0)
   const [playing, play] = useState(false)
   const last = replay.frames.length - 1
@@ -53,7 +62,7 @@ export function TracePlayer({ replay }: { replay: Replay }) {
     <>
       <DialogDescription>{replay.opening} · {replay.property} · Set {replay.setId}</DialogDescription>
       <div className="grid grid-cols-2 items-center gap-2">
-        <Leaf replay={replay} open={frame.open} />
+        {source && replay.nativeSwing ? <DoorViewport source={source} replay={replay} open={frame.open} /> : <p>State trace only. This operation has no verified single-leaf pose.</p>}
         <dl className="grid gap-1 text-xs">
           {Object.entries(frame.state).map(([name, value]) => (
             <div className="flex flex-wrap items-center justify-between gap-1" key={name}>
@@ -69,7 +78,7 @@ export function TracePlayer({ replay }: { replay: Replay }) {
         <Button size="sm" disabled={!last} onClick={() => { if (step === last) move(0); play(!playing) }}>{playing ? 'Pause' : step === last ? 'Restart' : 'Play'}</Button>
         <Button size="sm" variant="outline" disabled={step === last} onClick={() => { play(false); move(step + 1) }}>Next</Button>
       </div>
-      <p className="text-xs text-muted-foreground">Read-only schematic · Timer counts are half-second ticks. Playback speed is illustrative.</p>
+      <p className="text-xs text-muted-foreground">Read-only replay (open shown at 90 degrees) · Timer counts are half-second ticks. Playback speed is illustrative.</p>
     </>
   )
 }
@@ -93,7 +102,7 @@ export function FindingReplay({ model, finding }: { model: ModelState; finding: 
       <Button size="sm" variant="outline" onClick={start}>Replay</Button>
       <DialogContent onEscapeKeyDown={e => e.stopPropagation()} className="max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>{result && typeof result !== 'string' ? result.mark + ' · Replay' : 'Replay unavailable'}</DialogTitle></DialogHeader>
-        {typeof result === 'string' ? <DialogDescription>{result}</DialogDescription> : result && <TracePlayer replay={result} />}
+        {typeof result === 'string' ? <DialogDescription>{result}</DialogDescription> : result && <TracePlayer replay={result} source={{ model, id: finding.elementIds[0]! }} />}
       </DialogContent>
     </Dialog>
   )

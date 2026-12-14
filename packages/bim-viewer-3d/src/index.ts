@@ -1,4 +1,5 @@
 export * from "./coords";
+export { createHingedPreview } from "./hinged-preview";
 export * from "./native-geometry";
 export * from "./viewer";
 export * from "./viewer-colors";

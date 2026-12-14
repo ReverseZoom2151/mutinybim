@@ -48,6 +48,7 @@ export const FINDING_REPLAY: PackReadDef = {
     return {
       mark: door.mark || door.id, property: first.property, setId, opening: verdict.opening, frames,
       width: door.width, height: door.height,
+      nativeSwing: (op === null || op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT") && swing.s === "one_way",
       right: op === null ? (doorHanding(model.elements, door) ?? "").startsWith("R") : op.endsWith("RIGHT"),
       outward: swing.s === "one_way" && swing.side === "OUTWARD",
     };
