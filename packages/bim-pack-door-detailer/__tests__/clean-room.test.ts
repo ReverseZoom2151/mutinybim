@@ -24,7 +24,7 @@ function walk(dir: string): string[] {
   });
 }
 
-const FILES = walk(ROOT).map((p) => ({ path: relative(ROOT, p), text: readFileSync(p, "utf8") }));
+const FILES = walk(ROOT).map((p) => ({ path: relative(ROOT, p).replaceAll("\\", "/"), text: readFileSync(p, "utf8") }));
 const tokens = (s: string) => s.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -78,7 +78,8 @@ describe("clean room", () => {
 
   it("ports no bibliography, receipts from another project, bills of materials, renders or CAD", () => {
     const formal = FILES.map((f) => f.path).filter((p) => p.startsWith("formal/"));
-    const allowed = /^formal\/(README\.md|parts\/\w+\.tla|openings\/[A-Z0-9-]+\/(\w[\w-]*\.cfg|cases\.json|results\.json|graph\/([\w-]+\.graph\.json|PENDING-TLC\.md)|proof\/[\w-]+(\.graph)?\.txt))$/;
+    const allowed = /^formal\/(README\.md|parts\/\w+\.tla|openings\/[A-Z0-9-]+\/(\w[\w-]*\.cfg|cases\.json|results\.json|graph\/([\w-]+\.graph\.json|PENDING-TLC\.md)|proof\/[\w-]+(\.(graph|fair))?\.txt))$/;
+    expect(formal).toContain("formal/openings/DLY-1/proof/approved-30.fair.txt");
     expect(formal.filter((p) => !allowed.test(p))).toEqual([]);
     expect(FILES.map((f) => f.path).filter((p) => /sources\.md|bom\.md|baseline|equivalence|\.dot$|\.gz$|\.png$|\.jpe?g$|cad\//i.test(p))).toEqual([]);
   });
