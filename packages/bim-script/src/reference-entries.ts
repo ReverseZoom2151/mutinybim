@@ -1333,7 +1333,7 @@ export default defineScript({
   },
   {
     name: "ctx.calcs",
-    summary: "The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, beams. Each has an id, a title and whether it reads the model.",
+    summary: "The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, beams, seismic and wind loads (ASCE 7), diaphragms, shear walls, footing bearing and settlement. Each has an id, a title and whether it reads the model.",
     signature: "calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean }[]",
     example: layout(`    const duct = ctx.calcs().find((c) => c.id === "mech.duct_friction");\n    if (!duct) throw new Error("No duct friction calc here.");\n    ctx.label(duct.title);\n    building.level(ctx, { name: "Roof", elevation: units.ft(30) });`),
     topics: ["calculation", "calcs", "list calculations", "engineering calc", "code calc"],

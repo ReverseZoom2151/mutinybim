@@ -93,6 +93,24 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("lateral-footing-calcs runs the structural and geotechnical calcs report-only, unknowns not checked", async () => {
+    const result = await run("lateral-footing-calcs");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.model.elements).toEqual({});
+    // Hand checks: Ta = 0.028 × 60^0.8 = 0.7408 s; Cs = min(1.0/8, 0.6/(0.7408 × 8) = 0.101247); V = 0.101247 × 2,000 = 202.49 kip.
+    // qh = 0.00256 × 0.98 × 115² = 33.18 psf. v = 24,000/2/30 = 400 plf (no capacity: not checked).
+    // Bearing (B = 6 ft): qu = 360 × 18.401 × 1.5774 × 1.1443 + 0.5 × 120 × 6 × 22.402 × 0.6 = 11,957 + 4,839 = 16,796 psf; /3 = 5,599 psf.
+    // Elastic: 2,000 × 6 × 0.91 × 1.12/300,000 × 12 = 0.489 in (no allowable: not checked).
+    expect(result.report).toEqual([{ label: "Lateral and footing calcs (needs licensed review)", value: expect.objectContaining({
+      seismic: expect.objectContaining({ t: "0.7408 s", cs: "0.101247 ratio", cs_governs: "Eq. 12.8-3", base_shear: "202.49 kip" }),
+      wind: expect.objectContaining({ qh: "33.18 psf" }),
+      diaphragm: expect.objectContaining({ unit_shear: "400 plf", chord_force: "6000 lbf", utilisation: "not checked" }),
+      bearing: expect.objectContaining({ ultimate: "16796 psf", allowable_gross: "5599 psf" }),
+      immediate: expect.objectContaining({ settlement: "0.489 in", utilisation: "not checked", warnings: [expect.stringMatching(/^Not checked: no allowable settlement/)] }),
+    }) }]);
+  }, 120_000);
+
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {
     const result = await run("inverse-trig-part-formulas");
     expect(result.report).toEqual([{

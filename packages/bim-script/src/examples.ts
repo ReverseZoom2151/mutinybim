@@ -141,6 +141,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change order", "cost", "price book", "quantity delta", "owner", "gc", "no price", "5d"],
   },
   {
+    name: "lateral-footing-calcs",
+    title: "Lateral footing calcs",
+    builds: "Runs seismic base shear (ASCE 7-22 §12.8), wind MWFRS pressures (Ch. 27), diaphragm and shear wall forces, then a footing's bearing capacity, consolidation and elastic settlement with ctx.calc. Every table or soil value goes in with its source; a value it can't work out is null and not checked. Report-only; needs licensed review.",
+    topics: ["structural calc", "seismic", "base shear", "wind", "diaphragm", "shear wall", "hold-down", "bearing capacity", "settlement", "geotechnical", "asce 7"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",

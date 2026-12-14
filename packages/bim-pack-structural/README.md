@@ -33,11 +33,23 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
 - **A lint rule** (`struct.footing_unsupported`) and **a calc**
   (`struct.simple_beam`: reactions, largest moment, utilisation and, given
   E and I, the largest elastic deflection and where it is).
+- **Lateral and footing calcs**, run with `ctx.calc` and needing no model:
+  `struct.asce7_seismic_base_shear` (ASCE 7-22 §12.8 equivalent lateral
+  force), `struct.asce7_wind_mwfrs_directional` (ASCE 7-22 Ch. 27 velocity
+  and design pressures), `struct.diaphragm_shear`,
+  `struct.shear_wall_unit_shear` (unit shear and hold-downs),
+  `struct.geo_bearing_capacity_general`, `struct.geo_consolidation_settlement`
+  and `struct.geo_immediate_settlement`. Site values and every coefficient
+  from a code table, map or soil report are inputs given with their source
+  (`{ value, source }`): none are built in. A value that can't be worked out
+  without an optional input is null with a "Not checked" warning. Each run
+  says it needs licensed review.
 
 ## Limits
 
 - One service-level load case. No load factors or combinations (scenarios,
-  round 6), no live-load reduction, no lateral loads.
+  round 6), no live-load reduction. The lateral calcs above take the forces
+  you give them; the model's load path carries gravity loads only.
 - Deflection only when both E and I are given (never a default): elastic
   bending, constant EI, small deflections, no shear deformation, positive
   down. Live deflection uses the modeled live load only; total deflection uses

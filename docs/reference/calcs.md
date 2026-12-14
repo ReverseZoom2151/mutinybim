@@ -2,7 +2,7 @@
 
 # Calcs (ctx.calc)
 
-The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 55 calcs. Each returns its values with their units. `ctx.calcs()` lists them from inside a script.
+The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 62 calcs. Each returns its values with their units. `ctx.calcs()` lists them from inside a script.
 
 | Calc | Title | Domain | What it does |
 | --- | --- | --- | --- |
@@ -60,4 +60,11 @@ The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 55 cal
 | `plumbing.water_friction` | Water pipe friction (Hazen–Williams) | plumbing | Friction loss per 100 ft and velocity for a water flow in a pipe of a given inside diameter and C factor. The same equation the pipe hydraulics report uses. |
 | `plumbing.water_heater` | Water heater capacity check | plumbing | Hot water demand (gal/h, from fixtures × the firm's per-fixture gph × demand factor) against a tank heater's recovery at the rise, or peak hot gpm against a gas or electric tankless heater's flow at the rise. Reports required capacity and pass/fail; never names a product. |
 | `plumbing.water_meter` | Water meter pressure loss | plumbing | Pressure loss through a water meter at the design flow, from its loss curve or by the square law from its rated maximum flow and loss there (manufacturer / AWWA data the engineer gives). Feeds plumbing.pressure_report. |
+| `struct.asce7_seismic_base_shear` | Seismic base shear, equivalent lateral force (ASCE 7-22 §12.8) | struct | V = Cs·W with Cs from SDS, SD1, R and Ie, its upper limit by period (Ta = Ct·hn^x, or a computed period capped at Cu·Ta) and its lower limits. Site values and table coefficients are inputs with their sources; none are built in. |
+| `struct.asce7_wind_mwfrs_directional` | Wind MWFRS pressures, directional procedure (ASCE 7-22 Ch. 27) | struct | Velocity pressure qz = 0.00256·Kz·Kzt·Ke·V² at h and at windward heights, and each surface's external and net design pressure p = q·Kd·G·Cp − qi·Kd·(±GCpi). V and every coefficient are inputs with their sources; none are built in. |
+| `struct.diaphragm_shear` | Diaphragm unit shear and chord force | struct | A flexible diaphragm spanning between two lines of lateral support under a lateral force spread along its span: reaction and unit shear (plf) at each line, midspan moment and chord force; compared with a capacity only when one is given with its source. |
+| `struct.geo_bearing_capacity_general` | Shallow footing bearing capacity (general equation) | struct | Ultimate and net bearing capacity of a strip or rectangular footing from c, φ and unit weights, with shape, depth and inclination factors and Nγ by Vesic, Meyerhof or Hansen; allowable gross and net pressures only when a factor of safety is given with its source. |
+| `struct.geo_consolidation_settlement` | Footing primary consolidation settlement | struct | Primary consolidation of clay layers under a footing's centre, per layer at mid-depth with Cc, Cr, e0 and OCR (given with their source), the stress increase by the 2:1 method or Boussinesq. Granular layers are declared, never counted as zero. |
+| `struct.geo_immediate_settlement` | Footing immediate (elastic) settlement | struct | Elastic settlement Se = q·B·(1 − ν²)·I/Es from the net pressure, width, soil modulus and Poisson's ratio, with the influence factor given with its source; compared with an allowable only when one is given. |
+| `struct.shear_wall_unit_shear` | Shear wall unit shear and hold-down force | struct | A wall line's unit shear (plf) shared by its full-height segments by length, and each segment's overturning moment, dead-load resisting moment (factor given with its source) and hold-down tension; compared with a capacity only when one is given. |
 | `struct.simple_beam` | Simple beam | struct | End reactions, the largest bending moment and its utilisation for a simply supported beam under a uniform load and point loads (one service-level case); given E and I, also the largest elastic deflection and where it is. |
