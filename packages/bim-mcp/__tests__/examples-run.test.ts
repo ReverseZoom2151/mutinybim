@@ -58,6 +58,28 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("station-evidence reads A-101 and carries the assumed stair through the exit result", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["station-evidence"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report?.[0]?.value).toMatchObject({
+      weakest: "inferred", assumptions: [], value: { heightMm: 3658 },
+      inputs: [
+        { elementId: "w-l1-s-west", key: "position", basis: { maturity: "observed", flags: { laidOut: true } } },
+        { elementId: "w-l1-s-west", key: "height", basis: { maturity: "inferred", flags: { byEye: true } } },
+      ],
+    });
+    expect(result.report?.[1]?.value).toMatchObject({
+      value: { modelledWidth: { kind: "length", value: 0.914 } }, weakest: "assumed",
+      assumptions: [{ elementId: "stair-main", key: "widthMm", basis: { flags: { standIn: true } } }],
+      summary: expect.stringContaining("depends on ASSUMED stair"),
+    });
+    const fresh = await run("station-evidence");
+    expect(fresh.report?.[1]?.value).toMatchObject({ value: { modelledWidth: { kind: "length", value: 1.1 } } });
+    expect(ofKind(fresh.model, "architecture.stair")[0]).toMatchObject({ provenance: { basis: { maturity: "assumed" } } });
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

@@ -1099,6 +1099,20 @@ export default defineScript({
     topics: ["wall", "walls", "architecture", "room", "building outline", "wall top", "top level", "floor to floor", "tied to level", "top", "base", "wall height", "structure above", "underside of slab", "deck", "ceiling", "roof", "sloped roof", "top offset", "base offset", "attach top"],
   },
   {
+    name: "building.recordEvidence",
+    summary: "Record the evidence basis for one element or attribute. Omit key for the record or pass basis null to clear that entry. Qualify the source with byEye, standIn or laidOut flags. See station-evidence.",
+    signature: "recordEvidence(ctx: ScriptContext, input: EvidenceWrite): void",
+    example: KIT_EXAMPLE_SOURCES["station-evidence"]!,
+    topics: ["assumptions", "attribute evidence", "valueBasis", "observed", "inferred", "assumed", "source", "byEye", "standIn", "laidOut"],
+  },
+  {
+    name: "building.evidenceResult",
+    summary: "Calculate with actual model fields and earlier evidence results. Lists sources and assumptions. Weakest wins across assumed, inferred and observed. Missing or unranked evidence yields null. A placeholder assumption stays even when its width was observed. See station-evidence.",
+    signature: "evidenceResult<T>(ctx: ScriptContext, dependencies: readonly (EvidenceRef | EvidenceResult)[], calculate: (values: readonly unknown[]) => T): EvidenceResult<T>",
+    example: KIT_EXAMPLE_SOURCES["station-evidence"]!,
+    topics: ["weakest wins", "assumptions", "attribute evidence", "exit width", "placeholder stair", "propagate assumptions", "source"],
+  },
+  {
     name: "building.wall",
     summary: "One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.",
     signature: "wall(ctx: ScriptContext, spec: WallSpec): string",

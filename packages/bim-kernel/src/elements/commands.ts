@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { basisTable, KNOWN_BASIS_SOURCE_KINDS, VALUES_BASIS_FEATURE } from "../basis/types";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type ExecuteResult } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf } from "../display-units";
@@ -33,7 +34,7 @@ import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
 import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
-import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
+import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ClassifiedCore, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
 import { CREATE_COMMAND_TYPES, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
@@ -134,6 +135,22 @@ export const elementCommandSchemas = strictCommands([
     typeId: idSchema.nullable(),
   }),
   z.object({
+    type: z.literal("set_element_basis"),
+    elementId: idSchema,
+    /** Omit for the entire record. A null basis removes only this entry. */
+    key: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(/^[a-zA-Z][a-zA-Z0-9_]*(?:[.:][a-zA-Z0-9_]+)*$/).optional(),
+    basis: z.object({
+      maturity: paramKey,
+      source: z.object({
+        kind: paramKey,
+        ref: z.string().trim().min(1).max(500).optional(),
+      }).strict().optional(),
+      confidence: z.enum(["high", "medium", "low"]).optional(),
+      at: z.string().datetime({ offset: true }).optional(),
+      flags: z.object({ byEye: z.boolean().optional(), standIn: z.boolean().optional(), laidOut: z.boolean().optional() }).strict().optional(),
+    }).strict().nullable(),
+  }),
+  z.object({
     type: z.literal("set_element_values"),
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
     /** By parameter key; null removes the value. Optional when `textReplace` is given. */
@@ -213,7 +230,7 @@ export const elementCommandSchemas = strictCommands([
 
 export type ElementCommand = z.infer<(typeof elementCommandSchemas)[number]>;
 
-const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "set_wall_end_attachment", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
+const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_basis", "set_element_values", "set_element_placement", "set_element_thickness", "set_wall_end_attachment", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
 
 export function isElementCommand(command: { readonly type: string }): command is ElementCommand {
   return TYPES.has(command.type);
@@ -711,6 +728,37 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         : `Cleared the intended ${command.end} join of wall ${wall.id}`;
       const edit = { elementId: wall.id, field: `endAttachments.${command.end}`, value: canonicalJson(attachments[command.end] ?? null) };
       return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
+    }
+    if (command.type === "set_element_basis") {
+      const { elementId, key, basis } = command;
+      const el = reader.get(asElementId(elementId));
+      if (!peerReads(VALUES_BASIS_FEATURE) || !elementCoreWritable()) {
+        refuse("invalid_value", "All connected peers must support value evidence before it can be changed.", [el.id]);
+      }
+      if (!isCoreElement(el) && !isClassifiedElement(el) && !(el.kind.includes(".") && kindRowOf(el.kind))) {
+        refuse("wrong_kind", "Choose a building element, classified record or registered add-on element for evidence.", [el.id]);
+      }
+      if (basis && !basisTable().row(basis.maturity)) refuse("invalid_value", "Choose a registered evidence maturity.", [el.id]);
+      if (basis?.source && !KNOWN_BASIS_SOURCE_KINDS.includes(basis.source.kind)) refuse("invalid_value", "Choose a known evidence source.", [el.id]);
+      const next: BimElement & ClassifiedCore = isCoreElement(el) ? current(el) : el;
+      let updated: BimElement & ClassifiedCore;
+      if (key !== undefined) {
+        const entries = { ...next.valueBasis };
+        if (basis) entries[key] = basis;
+        else delete entries[key];
+        if (Object.keys(entries).length > 256) refuse("invalid_value", "Keep at most 256 evidence entries on one element.", [el.id]);
+        const { valueBasis: _old, ...rest } = next;
+        updated = Object.keys(entries).length ? { ...rest, valueBasis: entries } : rest;
+      } else {
+        const { basis: _old, ...other } = next.provenance ?? {};
+        const provenance = basis ? { ...other, basis } : other;
+        const { provenance: _before, ...rest } = next;
+        updated = Object.keys(provenance).length ? { ...rest, provenance } : rest;
+      }
+      working[el.id] = updated;
+      return finish(reader, working, [el.id], [], () => [], {
+        summary: [`${basis ? "Recorded " + basis.maturity : "Cleared"} evidence for ${el.id}${key ? "." + key : ""}`],
+      });
     }
     if (command.type === "set_element_linked_copy") {
       if (!peerReads(ELEMENTS_LINKED_COPY_FEATURE)) refuse("invalid_value", "Copies of the linked model's elements can't be kept in step yet: the model server this model is open on is an older version. Try again once it is updated");

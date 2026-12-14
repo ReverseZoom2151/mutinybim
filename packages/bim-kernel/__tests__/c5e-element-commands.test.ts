@@ -65,6 +65,28 @@ function el(m: ModelState, id: string): CoreElement {
   return r.element;
 }
 
+describe("element evidence", () => {
+  const basis = { maturity: "observed", flags: { laidOut: true }, source: { kind: "survey", ref: "Station 0" } };
+  const set = { type: "set_element_basis", elementId: "w1", key: "position", basis };
+
+  it("refuses older peers, unknown rungs and misspelled qualifiers", () => {
+    const blocked = withUpgradePolicy((feature) => feature !== "values:basis", () => executeElementCommand(model(), parse(set)));
+    expect(blocked.ok ? "" : blocked.error.message).toMatch(/connected peers/);
+    const unknown = readsCore(() => executeElementCommand(model(), parse({ ...set, basis: { maturity: "typo" } })));
+    expect(unknown.ok).toBe(false);
+    expect(() => parse({ ...set, basis: { ...basis, flags: { byeye: true } } })).toThrow();
+  });
+
+  it("clears just the named attribute without changing geometry or other evidence", () => readsCore(() => {
+    let m = ok(executeElementCommand(model(), parse(set)));
+    m = ok(executeElementCommand(m, parse({ ...set, key: "height", basis: { maturity: "inferred" } })));
+    expect(el(m, "w1").valueBasis).toEqual({ position: basis, height: { maturity: "inferred" } });
+    m = ok(executeElementCommand(m, parse({ ...set, basis: null })));
+    expect(m.elements.w1).toMatchObject({ height: 3000, valueBasis: { height: { maturity: "inferred" } } });
+    expect(el(m, "w1").valueBasis).not.toHaveProperty("position");
+  }));
+});
+
 describe("the write gate", () => {
   it("refuses while the model server doesn't store element-core fields, in plain words", () => {
     const r = executeElementCommand(model(), parse({ type: "set_element_class", elementIds: ["w1"], classId: "arch.wall" }));

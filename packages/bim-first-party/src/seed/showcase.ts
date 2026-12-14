@@ -993,6 +993,14 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
 
+    // Station 0 evidence exercise. The wall location and height have different sources.
+    { type: "set_element_basis", elementId: "w-l1-s-west", key: "position",
+      basis: { maturity: "observed", source: { kind: "old_drawings", ref: "Station 0 plan geometry" }, flags: { laidOut: true } } },
+    { type: "set_element_basis", elementId: "w-l1-s-west", key: "height",
+      basis: { maturity: "inferred", source: { kind: "person", ref: "Station 0 section estimate" }, flags: { byEye: true } } },
+    { type: "set_element_basis", elementId: "stair-main",
+      basis: { maturity: "assumed", source: { kind: "person", ref: "Station 0 placeholder U-stair" }, flags: { standIn: true } } },
+
     // Architectural Roofs:
     // 1. East Studio flat concrete roof deck at L2 (12'-0", thickness 8" -> underside at 11'-4" — CLEAR above 10'-8" ductwork!)
     // 2. West Upper Wing standing-seam metal shed roof at ROOF (22'-0")
@@ -3161,6 +3169,15 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
 
+    {
+      type: "create_text_note", itemId: "note-a101-station-evidence", ownerId: "sheet-a101",
+      at: { x: 65, y: 510 }, width: 290, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "STATION 0   /   EVIDENCE REVIEW", bold: true }] },
+        { runs: [{ text: "Southwest wall w-l1-s-west has OBSERVED position and INFERRED height. Use the weaker grade when both matter." }] },
+        { runs: [{ text: "Exit width depends on ASSUMED stair stair-main. Run station-evidence for the model width and source notes before using this placeholder." }] },
+      ],
+    },
     { type: "create_sheet", sheetId: "sheet-a102", number: "A-102", name: "LEVEL 2 PLAN & ENLARGED RESTROOM", discipline: "architecture", group: "Architectural", sortOrder: 102 },
     { type: "place_viewport", viewportId: "vp-plan-l2", sheetId: "sheet-a102", viewId: "view-plan-l2", center: { x: 235, y: 305 } },
     { type: "place_viewport", viewportId: "vp-enlarged-rr", sheetId: "sheet-a102", viewId: "view-enlarged-rr", center: { x: 615, y: 305 } },

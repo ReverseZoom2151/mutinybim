@@ -7,6 +7,8 @@ Levels, grids, walls, doors, windows, floors, ceilings, roofs, stairs, rooms and
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
+- [`building.recordEvidence`](#buildingrecordevidence): Record the evidence basis for one element or attribute.
+- [`building.evidenceResult`](#buildingevidenceresult): Calculate with actual model fields and earlier evidence results.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
 - [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
@@ -91,6 +93,114 @@ export default defineScript({
     building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(8) });
     building.walls(ctx, { level: "L1", points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(20) }], thickness: units.in(5), top: "structure above" });
     building.walls(ctx, { level: "L1", points: [{ x: units.ft(20), y: units.ft(0) }, { x: units.ft(20), y: units.ft(20) }], thickness: units.in(5), top: { level: "L2", offset: units.in(-6) }, base: "slab below" });
+  },
+});
+```
+
+</details>
+
+## building.recordEvidence
+
+Record the evidence basis for one element or attribute. Omit key for the record or pass basis null to clear that entry. Qualify the source with byEye, standIn or laidOut flags. See station-evidence.
+
+```ts
+recordEvidence(ctx: ScriptContext, input: EvidenceWrite): void
+```
+
+Topics: assumptions, attribute evidence, valueBasis, observed, inferred, assumed, source, byEye, standIn, laidOut
+
+<details><summary>Example script</summary>
+
+```ts
+/** Read Showcase A-101 or build the Station 0 example on a fresh model. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "architecture.stair"] },
+  parameters: {},
+  run(ctx) {
+    let wall = "w-l1-s-west";
+    let stair = "stair-main";
+    if (!ctx.model.find(wall) && !ctx.model.find(stair)) {
+      ctx.note({ publicNote: "Station 0 exercise with an inferred wall height and a placeholder U-stair." });
+      const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      const topLevel = ctx.model.levels()[1]?.id ?? building.level(ctx, { name: "Level 2", elevation: units.mm(3600) });
+      wall = building.wall(ctx, { level, from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(6000), y: units.mm(0) },
+        thickness: units.mm(150), height: units.mm(3200) });
+      stair = building.stair(ctx, { level, topLevel, form: "u_shape", width: units.mm(1100), risers: 22,
+        from: { x: units.mm(500), y: units.mm(2000) }, to: { x: units.mm(3500), y: units.mm(2000) } });
+      building.recordEvidence(ctx, { elementId: wall, key: "position",
+        basis: { maturity: "observed", source: { kind: "old_drawings", ref: "Station 0 plan geometry" }, flags: { laidOut: true } } });
+      building.recordEvidence(ctx, { elementId: wall, key: "height",
+        basis: { maturity: "inferred", source: { kind: "person", ref: "Station 0 section estimate" }, flags: { byEye: true } } });
+      building.recordEvidence(ctx, { elementId: stair,
+        basis: { maturity: "assumed", source: { kind: "person", ref: "Station 0 placeholder U-stair" }, flags: { standIn: true } } });
+    }
+    const wallReview = building.evidenceResult(ctx, [{ elementId: wall, key: "position" }, { elementId: wall, key: "height" }],
+      ([position, height]) => ({ position, heightMm: height }));
+    ctx.report("Station 0 wall", wallReview);
+    const flight = building.evidenceResult(ctx, [{ elementId: stair, key: "widthMm" }], ([width]) => {
+      if (typeof width !== "number") throw new Error("The stair needs a model width.");
+      return units.mm(width);
+    });
+    // This is the modelled flight width only. Clearance deductions and code capacity are outside this review.
+    const exit = building.evidenceResult(ctx, [flight], ([width]) => ({ modelledWidth: width }));
+    ctx.report("Exit width", exit);
+  },
+});
+```
+
+</details>
+
+## building.evidenceResult
+
+Calculate with actual model fields and earlier evidence results. Lists sources and assumptions. Weakest wins across assumed, inferred and observed. Missing or unranked evidence yields null. A placeholder assumption stays even when its width was observed. See station-evidence.
+
+```ts
+evidenceResult<T>(ctx: ScriptContext, dependencies: readonly (EvidenceRef | EvidenceResult)[], calculate: (values: readonly unknown[]) => T): EvidenceResult<T>
+```
+
+Topics: weakest wins, assumptions, attribute evidence, exit width, placeholder stair, propagate assumptions, source
+
+<details><summary>Example script</summary>
+
+```ts
+/** Read Showcase A-101 or build the Station 0 example on a fresh model. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "architecture.stair"] },
+  parameters: {},
+  run(ctx) {
+    let wall = "w-l1-s-west";
+    let stair = "stair-main";
+    if (!ctx.model.find(wall) && !ctx.model.find(stair)) {
+      ctx.note({ publicNote: "Station 0 exercise with an inferred wall height and a placeholder U-stair." });
+      const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+      const topLevel = ctx.model.levels()[1]?.id ?? building.level(ctx, { name: "Level 2", elevation: units.mm(3600) });
+      wall = building.wall(ctx, { level, from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(6000), y: units.mm(0) },
+        thickness: units.mm(150), height: units.mm(3200) });
+      stair = building.stair(ctx, { level, topLevel, form: "u_shape", width: units.mm(1100), risers: 22,
+        from: { x: units.mm(500), y: units.mm(2000) }, to: { x: units.mm(3500), y: units.mm(2000) } });
+      building.recordEvidence(ctx, { elementId: wall, key: "position",
+        basis: { maturity: "observed", source: { kind: "old_drawings", ref: "Station 0 plan geometry" }, flags: { laidOut: true } } });
+      building.recordEvidence(ctx, { elementId: wall, key: "height",
+        basis: { maturity: "inferred", source: { kind: "person", ref: "Station 0 section estimate" }, flags: { byEye: true } } });
+      building.recordEvidence(ctx, { elementId: stair,
+        basis: { maturity: "assumed", source: { kind: "person", ref: "Station 0 placeholder U-stair" }, flags: { standIn: true } } });
+    }
+    const wallReview = building.evidenceResult(ctx, [{ elementId: wall, key: "position" }, { elementId: wall, key: "height" }],
+      ([position, height]) => ({ position, heightMm: height }));
+    ctx.report("Station 0 wall", wallReview);
+    const flight = building.evidenceResult(ctx, [{ elementId: stair, key: "widthMm" }], ([width]) => {
+      if (typeof width !== "number") throw new Error("The stair needs a model width.");
+      return units.mm(width);
+    });
+    // This is the modelled flight width only. Clearance deductions and code capacity are outside this review.
+    const exit = building.evidenceResult(ctx, [flight], ([width]) => ({ modelledWidth: width }));
+    ctx.report("Exit width", exit);
   },
 });
 ```

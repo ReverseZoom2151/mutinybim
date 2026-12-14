@@ -25,7 +25,7 @@ function reading(el: BimElement): unknown {
 describe("g11 five ladders read onto one scale", () => {
   it("built-in rungs are earliest first and every old ladder maps", () => {
     const t = basisTable(PackSet.create([]));
-    expect(t.rows.map((r) => r.id)).toEqual(["assumed", "rule_of_thumb", "calculated", "selected", "submitted", "installed", "measured", "field_verified"]);
+    expect(t.rows.map((r) => r.id)).toEqual(["assumed", "inferred", "rule_of_thumb", "calculated", "selected", "submitted", "installed", "observed", "measured", "field_verified"]);
     expect(basisRowProblems(BUILTIN_BASIS_ROWS)).toEqual([]);
     for (const ladder of KNOWN_BASIS_LADDERS) expect(BUILTIN_BASIS_ROWS.some((r) => (r.maps ?? []).some((m) => m.ladder === ladder))).toBe(true);
   });

@@ -1946,6 +1946,20 @@ export interface StarterType { readonly id: string; readonly definition: PartTyp
 export interface RegisteredSystemKind { readonly id: string; readonly label: string; readonly domain: string; readonly discipline: string; readonly lineCode: string | null }
 /** A coordination finding: the rule, the elements, where, and what to do. */
 export interface Finding { readonly id: string; readonly rule: string; readonly severity: string; readonly elementIds: readonly string[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }
+export interface EvidenceRef { readonly elementId: string; readonly key?: string }
+export interface AttributeBasis {
+  readonly maturity: string;
+  readonly source?: { readonly kind: string; readonly ref?: string };
+  readonly confidence?: string;
+  readonly at?: string;
+  readonly flags?: { readonly byEye?: boolean; readonly standIn?: boolean; readonly laidOut?: boolean };
+}
+export type EvidenceWrite = EvidenceRef & { readonly basis: (AttributeBasis & { readonly confidence?: "high" | "medium" | "low" }) | null };
+export interface EvidenceInput extends EvidenceRef { readonly version: number; readonly kind: string; readonly basis: AttributeBasis | null }
+export interface EvidenceResult<T = unknown> {
+  readonly value: T; readonly inputs: readonly EvidenceInput[]; readonly weakest: string | null;
+  readonly assumptions: readonly EvidenceInput[]; readonly summary: string;
+}
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
 export interface Level extends BimElement { readonly kind: "level"; readonly name: string; readonly elevationMm: number; readonly buildingStory?: boolean }
 export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean }

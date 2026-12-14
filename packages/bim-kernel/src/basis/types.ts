@@ -38,6 +38,8 @@ export const KNOWN_BASIS_CONFIDENCES: readonly BasisConfidence[] = ["high", "med
 export interface ValueBasis {
   /** How far along: a `BASIS_POINT` rung. */
   readonly maturity: BasisId;
+  /** How this evidence was obtained or represented. These qualifiers do not determine maturity. */
+  readonly flags?: { readonly byEye?: boolean; readonly standIn?: boolean; readonly laidOut?: boolean };
   /** Where it came from; `ref` is opaque (a calc id, a document, a person's name). */
   readonly source?: { readonly kind: BasisSourceKind; readonly ref?: string };
   readonly confidence?: BasisConfidence;
@@ -100,6 +102,9 @@ export const BUILTIN_BASIS_ROWS: readonly BasisRow[] = Object.freeze([
     ],
   },
   {
+    id: "inferred", label: "Inferred", order: 15,
+  },
+  {
     id: "rule_of_thumb",
     label: "Rule of thumb",
     order: 20,
@@ -135,6 +140,7 @@ export const BUILTIN_BASIS_ROWS: readonly BasisRow[] = Object.freeze([
     ],
   },
   { id: "installed", label: "Installed", order: 60, maps: [{ ladder: "product_layer", value: "field" }] },
+  { id: "observed", label: "Observed", order: 65 },
   { id: "measured", label: "Measured", order: 70, maps: [{ ladder: "cost_basis", value: "actual" }] },
   { id: "field_verified", label: "Field verified", order: 80 },
 ]);
