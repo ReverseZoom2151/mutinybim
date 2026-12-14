@@ -57,6 +57,7 @@ import {
   issuedSheetDeliverableReceipt,
   isCalibrated,
   fieldProviderRegistry,
+  SCHEDULE_CATEGORIES,
   layoutOneLine,
   modelAabb,
   normalizeBox,
@@ -816,8 +817,12 @@ export interface PlanViewSpec {
   readonly visualStyle?: VisualStyle;
   /** Print repeating inline service codes (CW, SAN, G…) inside single-line runs. Absent: on. */
   readonly showLineCodes?: boolean;
-  /** Automatically offset vertically stacked single-line runs laterally on plan with crossing jump gaps (default on for floor plans). */
+  /** Automatically offset vertically stacked single-line runs laterally on plan (clear of enclosing walls) without moving 3D geometry. Default on for floor plans, opt-in (`true`) for ceiling plans. */
   readonly offsetStackedRuns?: boolean;
+  /** Paper-space spacing between visually offset stacked single-line runs (paper mm, 0.6–6.0; default 1.6). */
+  readonly stackedRunSpacingMm?: number;
+  /** Draw a combined multi-line callout tag listing each stacked run's service code, size, and elevation (suppresses redundant per-segment labels on grouped runs). */
+  readonly stackedRunCallout?: boolean;
   /** Which vertical-view disciplines (`["architecture"]`, `["all"]`, …) display their section/elevation callout markers on this plan. */
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). Absent: 1. */
@@ -879,6 +884,8 @@ export interface ViewChanges {
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
   readonly offsetStackedRuns?: boolean;
+  readonly stackedRunSpacingMm?: number;
+  readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). */
   readonly symbolScale?: number;
@@ -1110,6 +1117,8 @@ export interface ViewTemplateSpec {
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
   readonly offsetStackedRuns?: boolean;
+  readonly stackedRunSpacingMm?: number;
+  readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
@@ -1151,6 +1160,8 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.visualStyle !== undefined ? { visualStyle: spec.visualStyle } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
     ...(spec.offsetStackedRuns !== undefined ? { offsetStackedRuns: spec.offsetStackedRuns } : {}),
+    ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
+    ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide !== undefined ? { hiddenCategories: spec.hide } : {}),
@@ -1183,6 +1194,8 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.visualStyle ? { visualStyle: spec.visualStyle } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
     ...(spec.offsetStackedRuns !== undefined ? { offsetStackedRuns: spec.offsetStackedRuns } : {}),
+    ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
+    ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide ? { hiddenCategories: spec.hide } : {}),
@@ -1308,6 +1321,27 @@ function classDefinition(spec: ClassScheduleSpec, title: string): ScheduleDefini
     ...(spec.footerNotes && spec.footerNotes.length > 0 ? { footerNotes: [...spec.footerNotes] } : {}),
   };
   return normalizeScheduleDefinitionV2(raw) as ScheduleDefinitionV2;
+}
+
+/**
+ * A one-category schedule takes one of the v1 categories. Anything else
+ * (`"door"`, a class name, nothing) is refused in words that give the
+ * `classes` form that would work, instead of failing on a schema path.
+ */
+function refuseScheduleCategory(category: unknown): void {
+  if (typeof category === "string" && (SCHEDULE_CATEGORIES as readonly string[]).includes(category)) return;
+  const want = typeof category === "string" ? category.trim().toLowerCase().replace(/[\s-]+/g, "_") : "";
+  const singular = want.replace(/s$/, "");
+  const named = (id: string, label: string) => [want, singular].some((w) => w.length > 0 && (id.split(".").pop() === w || id === w || label.toLowerCase().replace(/\s+/g, "_") === w));
+  const classes = want ? [...new Set(fieldProviderRegistry().listClasses().filter((c) => named(c.id, c.label)).map((c) => c.id))].sort() : [];
+  const what = typeof category === "string" ? `has no category ${JSON.stringify(category.slice(0, 80))}.` : "needs `classes` (any class: rooms, doors, spaces…) or `category`.";
+  const instead =
+    classes.length === 1
+      ? ` Use classes: [${JSON.stringify(classes[0])}] instead of category. documents.scheduleFields(ctx) lists the available columns.`
+      : classes.length > 1
+        ? ` Choose the intended class in documents.scheduleFields(ctx), then pass its id in classes: ${classes.map((c) => JSON.stringify(c)).join(", ")}.`
+        : " To list any other class, give classes instead; documents.scheduleFields(ctx) lists every class.";
+  throw new ScriptRunError(`documents.schedule ${what}${instead} category takes: ${SCHEDULE_CATEGORIES.join(", ")}.`);
 }
 
 function cellAt(values: ColumnValues | undefined, i: number): number | string | boolean | null {
@@ -1583,6 +1617,9 @@ export interface ViewSettingsReport {
   };
   readonly detailLevel: DetailLevel | null;
   readonly visualStyle: VisualStyle | null;
+  readonly offsetStackedRuns: boolean;
+  readonly stackedRunSpacingMm: number;
+  readonly stackedRunCallout: boolean;
   readonly hiddenCategories: readonly ViewCategory[];
   readonly hiddenElementIds: readonly string[];
   readonly categoryOverrides: CategoryOverrides;
@@ -2208,6 +2245,8 @@ export const documents = {
         ...(changes.visualStyle !== undefined ? { visualStyle: changes.visualStyle } : {}),
         ...(changes.showLineCodes !== undefined ? { showLineCodes: changes.showLineCodes } : {}),
         ...(changes.offsetStackedRuns !== undefined ? { offsetStackedRuns: changes.offsetStackedRuns } : {}),
+        ...(changes.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: changes.stackedRunSpacingMm } : {}),
+        ...(changes.stackedRunCallout !== undefined ? { stackedRunCallout: changes.stackedRunCallout } : {}),
         ...(changes.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...changes.showReferenceDisciplines] } : {}),
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
@@ -2367,6 +2406,9 @@ export const documents = {
         },
         detailLevel: props.detailLevel ?? null,
         visualStyle: props.visualStyle ?? null,
+        offsetStackedRuns: v.viewType === "ceiling_plan" ? props.offsetStackedRuns === true : props.offsetStackedRuns !== false,
+        stackedRunSpacingMm: props.stackedRunSpacingMm ?? 1.6,
+        stackedRunCallout: props.stackedRunCallout === true,
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
         categoryOverrides: props.categoryOverrides ?? {},
@@ -2442,6 +2484,7 @@ export const documents = {
    * `category` for a one-category list.
    */
   schedule(ctx: ScriptContext, spec: ScheduleSpec | ClassScheduleSpec): string {
+    if (!("classes" in spec)) refuseScheduleCategory(spec.category);
     const viewId = spec.id ?? ctx.id("schedule");
     const definition =
       "classes" in spec

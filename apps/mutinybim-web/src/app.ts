@@ -45,7 +45,10 @@ import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
 import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
 import { ModelCreator } from "./model-creation";
+import { parseModelReviews, parseReviewContext, parseReviewSelection, ReviewAccessDenied, ReviewContextChanged, type ModelReview, type ModelReviewProvider } from "./model-reviews";
 import { createModelFileStore } from "./model-file-store";
+import { createJsonFileLibraryAssetRepository, createLibraryAssetStore } from "./library-asset-store";
+import { createSiteContextHandler } from "./site-context-handler";
 import type { StoredObject } from "@permitzip/bim-object-store";
 import type { ObjectStoreError } from "@permitzip/bim-object-store/errors";
 import { valueOrThrow, type Result } from "@permitzip/bim-object-store/result";
@@ -126,7 +129,11 @@ function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   return req.socket.remoteAddress ?? "?";
 }
 
+export type { ModelReview, ModelReviewProvider, ModelReviewTarget } from "./model-reviews";
+
 export interface AppOptions {
+  /** Optional reader for the signed-in person's published reviews of this exact model head. */
+  readonly reviews?: ModelReviewProvider;
   /** Used by tests to answer the sign-in provider's addresses. */
   readonly fetchImpl?: Fetch;
   /** Skip the editor bundle (tests that only need accounts and sync). */
@@ -314,6 +321,7 @@ class Throttle {
 
 export function createApp(config: WebConfig, options: AppOptions = {}): App {
   installFirstPartyAddOns();
+  const reviews = options.reviews;
   const db: Db = config.supabase?.secretKey
     ? openSupabaseStore({ url: config.supabase.url, secretKey: config.supabase.secretKey, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) })
     : openDb(path.join(config.dataDir, "accounts.sqlite"));
@@ -332,6 +340,11 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       return (await models.headFor(baseModelOf(modelId), modelId))?.revision === revision;
     },
   });
+  const libraryAssetStore = createLibraryAssetStore({
+    store: diskObjectStore(path.join(config.dataDir, "library-blobs")),
+    repo: createJsonFileLibraryAssetRepository(path.join(config.dataDir, "library-index.json")),
+  });
+  const siteContextHandler = createSiteContextHandler();
   const throttle = new Throttle(20, 10 * 60_000);
   const mailer = options.mailer !== undefined ? options.mailer : config.mail ? smtpMailer(config.mail) : null;
   // A few reset emails per address per hour, so nobody can flood an inbox or keep replacing its link.
@@ -497,6 +510,19 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     if (!found) throw new Refusal(404, NOT_YOURS);
     return found;
   };
+
+  async function reviewRevision(user: UserRow, modelId: string, branch: string | null): Promise<number> {
+    const { model, access } = await reachableModel(user, modelId);
+    const requested = branch === null ? model.id : `${model.id}~${branch}`;
+    if (branch !== null && (!parseBranchModelId(requested) ||
+        !await models.copyAdmission(model.id, requested, user.id, access !== "view"))) {
+      throw new Refusal(404, NOT_YOURS);
+    }
+    const head = await models.headFor(model.id, requested);
+    if (!head) throw new Refusal(404, NOT_YOURS);
+    return head.revision;
+  }
+
   /** Renaming, deleting and sharing are the owner's alone. */
   const ownModel = async (user: UserRow, modelId: string): Promise<ModelRow> => {
     const found = await reachableModel(user, modelId);
@@ -1125,6 +1151,14 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       }
     }
 
+    if (user && pathname.startsWith("/api/library/")) {
+      if (await libraryAssetStore.handleNodeRequest(req, res, { actorUserId: user.id })) return;
+    }
+
+    if (user && pathname === "/api/site-context") {
+      if (await siteContextHandler(req, res, url)) return;
+    }
+
     if (user && pathname === "/models") {
       if (method === "GET") {
         const welcome = url.searchParams.get("welcome") === "1";
@@ -1433,7 +1467,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
 
     const filesRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files$/);
     if (user && method === "GET" && filesRoute?.[1]) {
-      const { model, access } = await reachableModel(user, filesRoute[1]);
+      const { model } = await reachableModel(user, filesRoute[1]);
       const branchId = url.searchParams.get("branch");
       if (branchId !== null) {
         const scope = `${model.id}~${branchId}`;
@@ -1444,7 +1478,10 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         return html(res, 200, filesPage(config, user, model, copy.canWrite ? "edit" : "view", files, new Map(), { id: branchId, name: copy.name }), { "cache-control": "private, no-store" });
       }
       const files = await db.files.of(model.id);
-      return html(res, 200, filesPage(config, user, model, access, files, await fileStore.describe(files)), { "cache-control": "private, no-store" });
+      const details = await fileStore.describe(files);
+      // The object store may take time to answer. Use the current model permission before disclosing history.
+      const current = await reachableModel(user, model.id);
+      return html(res, 200, filesPage(config, user, current.model, current.access, files, details), { "cache-control": "private, no-store" });
     }
     const copyFileRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files\/copy\/([A-Za-z0-9_-]{1,64})\/(f-[0-9a-f]{32})$/);
     if (user && method === "GET" && copyFileRoute?.[1] && copyFileRoute[2] && copyFileRoute[3]) {
@@ -1471,16 +1508,23 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     const fileRoute = pathname.match(/^\/files\/(f-[0-9a-f]{32})$/);
     if (user && method === "GET" && fileRoute?.[1]) {
       const file = await db.files.byId(fileRoute[1]);
-      const found = file ? await db.accessTo(user.id, file.model_id) : null;
-      if (!file || !found) throw new Refusal(404, NO_FILE);
+      if (!file || !await db.accessTo(user.id, file.model_id)) throw new Refusal(404, NO_FILE);
       const stored = openedOrRefuse(await fileStore.open(file), file.id);
       if (!stored) {
         console.error("[mutinybim-web] a listed file's contents are missing from the data folder", { fileId: file.id, modelId: file.model_id });
         throw new Refusal(404, "That file's contents are no longer stored on this server. Print or issue the set again.");
       }
+      // Like a copy export, a main-model file can lose its reader while it opens.
+      let current;
+      try {
+        current = await db.accessTo(user.id, file.model_id);
+      } finally {
+        if (!current) await stored.body.cancel().catch(() => undefined);
+      }
+      if (!current) throw new Refusal(404, NO_FILE);
       return sendStored(res, stored, {
         "content-type": file.content_type,
-        "content-disposition": `attachment; filename="${downloadName(found.model.name, file)}"`,
+        "content-disposition": `attachment; filename="${downloadName(current.model.name, file)}"`,
       });
     }
 
@@ -1762,6 +1806,60 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     // What is waiting for this person's answer (the editor's notice and the header count read it every few seconds).
     if (user && method === "GET" && pathname === "/api/hosted/approvals/waiting") return json(res, 200, { waiting: await approvals.waiting(user.id) });
 
+    const reviewRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/reviews$/);
+    if (user && reviewRoute?.[1]) {
+      if (!reviews) return json(res, 404, { error: "Reviews are not enabled." });
+      if (method !== "GET" && !(method === "POST" && reviews.context)) return json(res, 405, { error: "Method not allowed." });
+      // The page ID only detects an account switch. The session owns the identity.
+      if (!sameOrigin(req) || req.headers["x-review-user"] !== user.id) {
+        return json(res, 403, { error: "Reload the editor before reading reviews." });
+      }
+      const modelId = reviewRoute[1];
+      const branch = url.searchParams.get("branch");
+      if (url.searchParams.size !== (branch === null ? 0 : 1)) return json(res, 400, { error: "Invalid review request." });
+      // Two sign-ins for one account may have different review permissions.
+      // Legacy sessions can have a shortened token hash in place of an ID.
+      const token = sessionToken(req);
+      const loginHash = token ? digest(token) : null;
+      const login = loginHash ? await db.session(loginHash) : null;
+      if (!login || login.user.id !== user.id || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(login.id)) {
+        return json(res, 401, { error: "Sign in again to read reviews." });
+      }
+      let selection;
+      if (method === "POST") {
+        if (!req.headers.origin || req.headers["content-type"]?.split(";")[0] !== "application/json") {
+          return json(res, 400, { error: "Choose a firm from this editor." });
+        }
+        const body = await readBody(req);
+        try { selection = parseReviewSelection(JSON.parse(body)); }
+        catch { return json(res, 400, { error: "Choose a firm again." }); }
+      }
+      const revision = await reviewRevision(user, modelId, branch);
+      const target = { userId: user.id, sessionId: login.id, modelId, branch, revision };
+      let context;
+      let denied = false;
+      let items: readonly ModelReview[] = [];
+      try {
+        if (reviews.context) {
+          context = parseReviewContext(await reviews.context(target, selection));
+          if (selection && context.selected !== selection.key) throw new ReviewContextChanged();
+        }
+        // Pin the read to the displayed choice even if another tab changes firms.
+        if (!context || context.selected) items = parseModelReviews(await reviews(target, context?.version));
+      } catch (error) {
+        if (error instanceof ReviewContextChanged) return json(res, 409, { error: "Refresh and check the current firm." });
+        if (!(error instanceof ReviewAccessDenied)) return json(res, 503, { error: "Reviews are unavailable right now." });
+        denied = true;
+      }
+      // A provider call may outlast the sign-in, a share, or the revision it described.
+      const current = loginHash ? await db.session(loginHash) : null;
+      if (current?.user.id !== user.id || current.id !== login.id) return json(res, 401, { error: "You are signed out. Log in again." });
+      if (await reviewRevision(current.user, modelId, branch) !== revision || items.some(item => item.revision !== revision)) {
+        return json(res, 409, { error: "The reviews do not match this revision." });
+      }
+      if (denied) return json(res, 403, { context, error: "Check your access and reopen the model." });
+      return json(res, 200, { context, reviews: items });
+    }
     const summaryRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/summary$/);
     if (user && method === "GET" && summaryRoute?.[1]) {
       const { model } = await reachableModel(user, summaryRoute[1]);
@@ -1855,7 +1953,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (!editor) return html(res, 503, messagePage(config, user, "The editor is off", "This server was started without the editor."));
       const owner = access === "owner" ? null : ((await db.userById(model.owner_id))?.display_name ?? "its owner");
       const pageAccess = copy ? (copy.canWrite ? (access === "owner" ? "owner" : "edit") : "view") : access;
-      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, quoteLabel: config.quote?.label ?? null, access: pageAccess, owner, colorScheme: user.color_scheme }).replace(/</g, "\\u003c");
+      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, quoteLabel: config.quote?.label ?? null, access: pageAccess, owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
       return html(res, 200, editorHtml(model.name, pageData, user.color_scheme));
     }
 

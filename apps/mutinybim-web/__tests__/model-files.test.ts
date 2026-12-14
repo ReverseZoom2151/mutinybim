@@ -629,6 +629,11 @@ test("an issued set lists the sheets a later issued set issued again, and stays 
   expect(again.get(second.id)).toEqual({ every: true, later: [{ file: { id: third.id, name: third.name, created_at: third.created_at, revision: 1 }, sheets: ["A-102"] }] });
   expect(again.has(third.id)).toBe(false);
   expect(again.has(print.id)).toBe(false);
+  // The card and exact issue manifest must agree before the page describes those displayed sheets.
+  const conflicting = new Map(details);
+  conflicting.set(second.id, { ...sheets("A-104"), issueSheetNumbers: ["A-102"] });
+  expect(laterIssues([first, second], conflicting).size).toBe(0);
+  expect(laterIssues([second, third], conflicting).size).toBe(0);
   // A set whose record names no sheets, or one issued at the same instant, is never called issued again.
   expect(laterIssues([first, second], new Map([[second.id, sheets("A-102")]])).size).toBe(0);
   expect(laterIssues([first, { ...second, created_at: first.created_at }], details).size).toBe(0);
@@ -696,6 +701,20 @@ test("the Files page describes later exact issues only for model members, leavin
   const hidden = await get(`/models/${modelId}/files`, outsider);
   expect(hidden.status).toBe(404);
   expect(await hidden.text()).not.toMatch(/Issued for coordination|Reissued for coordination/);
+
+  // The reader had access at request start, then lost it during the object-store read.
+  const initial = await running.db.accessTo(userId(reviewerEmail), modelId);
+  expect(initial?.access).toBe("view");
+  const results: number[] = [];
+  for (const route of ["/models/" + modelId + "/files", "/files/" + String(firstRow?.id)]) {
+    const access = jest.spyOn(running.db, "accessTo").mockResolvedValueOnce(initial).mockResolvedValue(null);
+    try {
+      const response = await get(route, reviewer);
+      results.push(response.status);
+      expect(await response.text()).not.toMatch(/Issued for coordination|Reissued for coordination|%PDF-/);
+    } finally { access.mockRestore(); }
+  }
+  expect(results).toEqual([404, 404]);
 
   await issue("11111111-2222-4333-8444-555555555553", "Issued for construction", "2026-12-07T09:00:00.000Z", ["M-101", "M-102"]);
   const text = (await (await get(`/models/${modelId}/files`, reviewer)).text()).replace(/<!-- -->/g, "").replace(/\s+/g, " ");

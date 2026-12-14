@@ -200,10 +200,13 @@ export interface LaterIssues {
 export function laterIssues(files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail>): Map<string, LaterIssues> {
   const issued = files.flatMap((file) => {
     const time = Date.parse(file.created_at);
-    const numbers = details.get(file.id)?.issueSheetNumbers;
-    return file.kind === "issued_set" && Number.isFinite(time) && numbers?.length
-      ? [{ file, time, numbers: new Set(numbers) }]
-      : [];
+    const detail = details.get(file.id);
+    const numbers = detail?.issueSheetNumbers;
+    if (file.kind !== "issued_set" || !Number.isFinite(time) || !detail || !numbers?.length) return [];
+    // The notice describes the sheets displayed on the card. Do not mix conflicting records.
+    const displayed = new Set(detail.sheets.map((sheet) => sheet.number));
+    if (displayed.size !== detail.sheets.length || displayed.size !== numbers.length || numbers.some((number) => !displayed.has(number))) return [];
+    return [{ file, time, numbers: displayed }];
   }).sort((a, b) => a.time - b.time || a.file.id.localeCompare(b.file.id));
   const result = new Map<string, LaterIssues>();
   issued.forEach(({ file: set, time, numbers: own }, at) => {
