@@ -49,7 +49,8 @@ describe("hardware-set records", () => {
 
 describe("the door field", () => {
   it("registers Hardware set (Openings) on arch.door as text", () => {
-    expect(OPENINGS_PARAMETER_SET.parameters.map((p) => p.key)).toEqual([HARDWARE_SET_KEY]);
+    // Idea 326 adds the vision lite area beside it.
+    expect(OPENINGS_PARAMETER_SET.parameters.map((p) => p.key)).toEqual([HARDWARE_SET_KEY, "openings.lite_area"]);
     const f = withPackSet(set, () => packFieldRegistry(set).field("arch.door", HARDWARE_SET_KEY));
     expect(f?.label).toBe("Hardware set (Openings)");
     expect(f?.valueType).toBe("text");

@@ -20,6 +20,13 @@ export const RATING_TABLE_PREFIX = "openings_rt";
 export const RATING_TABLE_SLOT = "openings.fire_rating_matrix";
 export const RATING_TABLE_WALL_COLUMN = "wall_rating_hr";
 export const RATING_TABLE_DOOR_COLUMN = "min_door_rating_hr";
+/**
+ * Idea 326: an optional rating-table column, the largest vision lite area a door in a wall of the row's rating may have
+ * (an area; m2 unless the column names another unit). The designer saves the numbers; the add-on ships none.
+ */
+export const RATING_TABLE_LITE_COLUMN = "max_lite_area";
+/** Idea 326: the door's vision lite area, all leaves together, as the designer supplies it (m2). */
+export const LITE_AREA_KEY = "openings.lite_area";
 
 /** OP-7: exit door fields and the exit table record. */
 export const OCCUPANT_LOAD_KEY = "openings.occupant_load";
@@ -103,6 +110,10 @@ export const RULE_IDS = {
   egressSingleMotion: "openings.egress_single_motion",
   /** Batch 13 (P5 F4): a door's operation doesn't read, or doesn't say how many leaves it has, so leaf checks don't run. */
   operationNotChecked: "openings.door_operation_not_checked",
+  /** Idea 326: a rated door's vision lite area is over the saved limit for its wall's rating. */
+  visionLiteArea: "openings.vision_lite_area",
+  /** Idea 326: a rated door has a vision lite area written, but it can't be compared with a saved limit. */
+  visionLiteNotChecked: "openings.vision_lite_not_checked",
 } as const;
 
 /**

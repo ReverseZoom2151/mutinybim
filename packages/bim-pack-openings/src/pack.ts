@@ -13,6 +13,7 @@ import { OPENINGS_READS } from "./reads";
 import { CLOSING_RULES } from "./rules/closing";
 import { EGRESS_RULES } from "./rules/egress";
 import { EXIT_RULES } from "./rules/exit";
+import { GLAZING_RULES } from "./rules/glazing";
 import { HARDWARE_RULES } from "./rules/hardware";
 import { LIBRARY_RULES } from "./rules/library";
 import { RATING_RULES } from "./rules/rating";
@@ -24,7 +25,7 @@ export const OPENINGS_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(CATALOG_ENTRY_POINT, [HARDWARE_SET_ROW, ...RATING_TABLE_ROWS, EXIT_TABLE_ROW]),
   contribute(LIBRARY_ROWS_POINT, [DOOR_SCHEDULE]),
   contribute(FORM_SCHEDULE_POINT, [HARDWARE_SET_FORM]),
-  contribute(LINT_RULE_POINT, [...RATING_RULES, ...CLOSING_RULES, ...HARDWARE_RULES, ...EXIT_RULES, ...EGRESS_RULES, ...LIBRARY_RULES, ...SWING_RULES]),
+  contribute(LINT_RULE_POINT, [...RATING_RULES, ...CLOSING_RULES, ...HARDWARE_RULES, ...EXIT_RULES, ...EGRESS_RULES, ...LIBRARY_RULES, ...SWING_RULES, ...GLAZING_RULES]),
   // Batch 20 (#447): the script entry points as add-on reads, for ctx.read in a sealed script.
   contribute(PACK_READ_POINT, OPENINGS_READS),
 ];

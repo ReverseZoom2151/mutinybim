@@ -9,7 +9,7 @@ import type { ModelState } from "@permitzip/bim-kernel";
 import { RULE_IDS, type OpeningsRuleId } from "../../src";
 import { apply, door, emptyModel, level, saveSet, setValues, wall, type SetFields } from "../helpers/model";
 import { saveExitTable } from "./exit-table";
-import { saveTable } from "./rating-table";
+import { GATE_RATING_TABLE, saveTable } from "./rating-table";
 
 /** A gate door's set: every slice-1 field written out; the OP-6 and batch 7 lock fields only where a door has one. */
 export type GateSet = Required<Omit<SetFields, "name" | "electrifiedLock" | "egressSide" | "mechanicalLock" | "closingLeaves" | "egressRestraints">> & Pick<SetFields, "electrifiedLock" | "egressSide" | "mechanicalLock" | "closingLeaves" | "egressRestraints">;
@@ -24,6 +24,8 @@ export interface GateDoor {
   readonly set: GateSet | null;
   /** OP-7: the occupant load the door serves and its egress direction (exit doors only). */
   readonly exit?: { readonly load: number; readonly egress: string | null; readonly widthMm?: number };
+  /** Idea 326: Vision lite area (Openings), in m², where a door has one. */
+  readonly lite?: number;
   /** Batch 12: Designated exit (Openings), where a door has one. */
   readonly designated?: boolean;
   /** The one rule a miswired door raises; null for a clean door. */
@@ -167,6 +169,10 @@ export const GATE_DOORS: readonly GateDoor[] = [
   { id: "D-F19", wallHours: null, rating: null, operation: "USERDEFINED", handing: "LH", pair: false, set: STD, expect: RULE_IDS.operationNotChecked, fix: [setValues(["D-F19"], { "architecture.door_operation": "SINGLE_SWING_LEFT" })] },
   // Batch 14: the pair check split one claim per rule (Dot's batch 13 check, F1); D-F6 is the pair without pair hardware.
   { id: "D-F20", wallHours: null, rating: null, operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: S("closer", "positive_latch", "none", "coordinator", "non_handed"), expect: RULE_IDS.pairHardwareOnSingle, fix: [saveSet("HW-F20", { ...STD }, "HW-F20")] },
+  // Idea 326: D-F21's 0.8 m² lite is over the 0.5 m² the gate's table allows a door in a 1-hour wall; D-F22's lite area
+  // doesn't read (stored as -1), so it can't be compared.
+  { id: "D-F21", wallHours: 1, rating: "45 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, lite: 0.8, expect: RULE_IDS.visionLiteArea, fix: [setValues(["D-F21"], { "openings.lite_area": 0.3 })] },
+  { id: "D-F22", wallHours: 1, rating: "45 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, lite: -1, expect: RULE_IDS.visionLiteNotChecked, fix: [setValues(["D-F22"], { "openings.lite_area": 0.3 })] },
 ];
 
 export const wallOf = (doorId: string) => doorId.replace(/^D-/, "W-");
@@ -174,7 +180,7 @@ export const setOf = (doorId: string) => doorId.replace(/^D-/, "HW-");
 
 /** Every command that builds the facility. */
 export function gateCommands(): unknown[] {
-  const raws: unknown[] = [level, saveTable(), saveExitTable()];
+  const raws: unknown[] = [level, saveTable(GATE_RATING_TABLE), saveExitTable()];
   GATE_DOORS.forEach((d, i) => {
     raws.push(wall(wallOf(d.id), i, d.wallHours === null ? {} : { values: { "arch.fire_resistance": d.wallHours } }));
     const values: Record<string, unknown> = { "architecture.door_operation": d.operation };
@@ -185,6 +191,7 @@ export function gateCommands(): unknown[] {
       if (d.exit.egress !== null) values["openings.egress_direction"] = d.exit.egress;
     }
     if (d.designated !== undefined) values["openings.egress_door"] = d.designated;
+    if (d.lite !== undefined) values["openings.lite_area"] = d.lite;
     raws.push(door(d.id, wallOf(d.id), values, d.exit?.widthMm ?? (d.pair ? 1800 : 900)));
     if (d.set) raws.push(saveSet(setOf(d.id), d.set));
     if (d.set && d.expect !== RULE_IDS.hardwareSetMissing) raws.push(setValues([d.id], { "openings.hardware_set": setOf(d.id) }));
