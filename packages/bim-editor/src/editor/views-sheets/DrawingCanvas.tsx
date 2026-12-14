@@ -1097,6 +1097,17 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
   const targetViewId = target.kind === 'detail' ? target.viewId : null
 
   useEffect(() => {
+    // The navigator also listens on window. Give the open dimension buffer
+    // first refusal, including a leading zero and the space in a fraction.
+    const onLengthKey = (e: KeyboardEvent) => {
+      if (!draftInput.active || noteEdit || tracing || (placing && modelView) || plineSketch || boundary ||
+          e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      if (e.target instanceof HTMLElement && (e.target.matches('input, textarea, select') || e.target.isContentEditable)) return
+      if (draftInput.handleKey(e.key) || (draftInput.preview.typedLength && e.key.length === 1)) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
     const onKey = (e: KeyboardEvent) => {
       const tag = e.target instanceof HTMLElement ? e.target.tagName : ''
       if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target instanceof HTMLElement && e.target.isContentEditable) || noteEdit) {
@@ -1134,10 +1145,6 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
           if (boundary.points.length <= 3) toast('A boundary needs at least three corners.')
           else setBoundary({ ...boundary, points: boundary.points.filter((_, i) => i !== boundary.picked), picked: null })
         }
-        return
-      }
-      if (draftInput.active && !e.metaKey && !e.ctrlKey && !e.altKey && draftInput.handleKey(e.key)) {
-        e.preventDefault()
         return
       }
       if (e.key === 'Enter' && draftInput.finish()) {
@@ -1357,8 +1364,12 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
         }
       }
     }
+    if (draftInput.active) window.addEventListener('keydown', onLengthKey, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onLengthKey, true)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [drag, setDrag, cancelMarkupSession, noteEdit, tool, setTool, selection, canEdit, send, active, finishEditing, items, editNote, draftInput, draft, selectedIds, selectedViewportIds, modelEdit, boundary, finishBoundary, cancelBoundary, plineSketch, finishPlineSketch, cancelPlineSketch, tracing, placing, modelView, startTagLike, activeAutoMark, tagSpecFromAutoMark, blockedReason, toStored, itemHitBox, target.kind, targetViewId, model, onOpenSheet, markupBrush, hoveredItemId, tabPreview, chainLocked, onCreateSimilar])
 
   /** Paper point under a pointer event on the overlay or anything in it. */

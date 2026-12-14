@@ -110,6 +110,10 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check outdoor air with and without zone splits",
     builds: "Compares Appendix A outdoor air checks for a two-zone system with and without people and area airflow components.",
     topics: ["zone splits", "insufficient data", "occupant diversity", "multi-zone ventilation", "outdoor air"],
+    name: "typed-detail-lengths",
+    title: "Draw exact detail lengths",
+    builds: "Two full-scale lines match the 150 mm and 204 mm checks on Showcase G-024.",
+    topics: ["typed length", "150mm", "204mm", "line length", "detail lines", "exact length", "millimetres", "drawing line"],
   },
   {
     name: "external-plot-review",

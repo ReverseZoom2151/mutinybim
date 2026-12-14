@@ -903,35 +903,28 @@ export default defineScript({
 });
 ```
 
-## Check outdoor air with and without zone splits
+## Draw exact detail lengths
 
-Compares Appendix A outdoor air checks for a two-zone system with and without people and area airflow components.
+Two full-scale lines match the 150 mm and 204 mm checks on Showcase G-024.
 
-Run it: `npm run example -- zone-airflow-splits`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/zone-airflow-splits.ts`](../../packages/bim-script/examples/zone-airflow-splits.ts).
+Run it: `npm run example -- typed-detail-lengths`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/typed-detail-lengths.ts`](../../packages/bim-script/examples/typed-detail-lengths.ts).
 
 ```ts
-// Run with npm run example -- zone-airflow-splits. All flows are in cfm.
-import { defineScript, mechanical } from "@permitzip/bim-script";
+/** Match the 1:1 line lengths on Showcase G-024. */
+import { defineScript, drafting, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
 
 export default defineScript({
   kind: "layout",
-  reads: { calc: ["mech.ventilation_multi_zone"] },
+  reads: {},
   parameters: {},
   run(ctx) {
-    const zones = [
-      { zoneId: "west", name: "West", voz: 200, primaryAirflow: 500 },
-      { zoneId: "east", name: "East", voz: 300, primaryAirflow: 1000 },
-    ];
-    const split = zones.map((zone, i) => ({ ...zone, rpPzCfm: (i + 1) * 100, raAzCfm: 100 }));
-    for (const complete of [true, false]) {
-      const result = mechanical.ventilationMultiZone(ctx, {
-        method: "appendix_a", occupantDiversityD: 0.8, systemPrimaryAirflow: 1400,
-        unitOutdoorAir: 470, zones: complete ? split : zones,
-      });
-      ctx.report(complete ? "With splits" : "Missing splits", {
-        unitComparison: result.unitComparison, votCfm: result.votCfm, issues: result.issues,
-      });
-    }
+    ctx.note({ publicNote: "Draw the 150 mm and 204 mm reference lines at full scale." });
+    const view = drafting.view(ctx, { name: "Typed detail lengths", scale: 1 });
+    drafting.line(ctx, { id: "length-150", view, from: point(0, 0), to: point(150, 0) });
+    drafting.line(ctx, { id: "length-204", view, from: point(0, 23), to: point(204, 23) });
+    drafting.fitCrop(ctx, view);
   },
 });
 ```
