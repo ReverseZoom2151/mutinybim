@@ -29,6 +29,7 @@ export function scriptExportManifest(
         ...(r.unit === undefined ? {} : { unit: r.unit }),
         ...(r.upAxis === undefined ? {} : { up_axis: r.upAxis }),
         ...(r.schema === undefined ? {} : { schema: r.schema }),
+        ...(r.schema === "IFC4" ? { ifc4_profile: r.ifc4Profile ?? "architecture" } : {}),
       },
     })),
   };
@@ -42,7 +43,7 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
       : r.scope.kind === "view" ? `view ${r.scope.viewId}`
       : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
-    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.schema, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
+    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.schema, r.schema === "IFC4" && (r.ifc4Profile ?? "architecture"), r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
   });
 }

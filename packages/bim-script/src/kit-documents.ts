@@ -1649,6 +1649,8 @@ export interface ExportModelSpec {
   readonly mode?: "3d" | "2d";
   /** IFC schema for IFC exports: `"IFC4X3"` (IFC 4.3 ADD2, default) or `"IFC4"` (IFC4 ADD2 TC1, for deliverables and checkers that require it). */
   readonly schema?: "IFC4X3" | "IFC4";
+  /** IFC4 only. Architecture refuses unsupported data. Compatible permits reported substitutions. */
+  readonly ifc4Profile?: "architecture" | "compatible";
 }
 
 /** Where a linked CAD (`.dwg` / `.dxf`) or scaled vector PDF underlay sits in 3D model space. */
@@ -4326,6 +4328,7 @@ export const documents = {
         ...(spec.version !== undefined ? { version: spec.version } : {}),
         ...(spec.mode !== undefined ? { mode: spec.mode } : {}),
         ...(spec.schema !== undefined ? { schema: spec.schema } : {}),
+        ...(spec.ifc4Profile !== undefined ? { ifc4Profile: spec.ifc4Profile } : {}),
       };
     });
     ctx.export(req);

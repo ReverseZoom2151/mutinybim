@@ -2528,6 +2528,8 @@ export interface ScriptExportRequest {
   readonly unit?: "m" | "mm" | "in" | "ft";
   readonly upAxis?: "y" | "z";
   readonly schema?: "IFC4X3" | "IFC4";
+  /** IFC4 only. Architecture refuses unsupported data. Compatible permits reported substitutions. */
+  readonly ifc4Profile?: "architecture" | "compatible";
 }
 export interface ExportModelSpec {
   readonly format?: string;
@@ -2542,6 +2544,8 @@ export interface ExportModelSpec {
   readonly mode?: "3d" | "2d";
   /** IFC exports: "IFC4X3" (IFC 4.3, default) or "IFC4" (IFC4 ADD2 TC1). */
   readonly schema?: "IFC4X3" | "IFC4";
+  /** IFC4 only. Architecture refuses unsupported data. Compatible permits reported substitutions. */
+  readonly ifc4Profile?: "architecture" | "compatible";
 }
 export type CadUnit = "mm" | "cm" | "m" | "in" | "ft";
 export type UnderlayDisplayMode = "background" | "foreground";

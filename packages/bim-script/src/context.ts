@@ -741,6 +741,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         throw new ScriptRunError('ctx.export elements scope requires at least one non-empty id.');
       }
       const schema: unknown = request.schema;
+      const profile = request.ifc4Profile;
+      if (profile !== undefined && (schema !== "IFC4" || (profile !== "architecture" && profile !== "compatible")))
+        throw new ScriptRunError("ifc4Profile requires IFC4 and takes architecture or compatible.");
       if (schema !== undefined && schema !== "IFC4X3" && schema !== "IFC4") {
         throw new ScriptRunError(`ctx.export schema must be "IFC4X3" (IFC 4.3, the default) or "IFC4", not ${JSON.stringify(schema)}.`);
       }
@@ -760,6 +763,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
         ...(request.schema !== undefined ? { schema: request.schema } : {}),
+        ...(request.schema === "IFC4" ? { ifc4Profile: profile ?? "architecture" } : {}),
       });
     },
     analyze(request) {

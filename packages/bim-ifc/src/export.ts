@@ -96,6 +96,7 @@ import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_
 import { ANALYSIS_MODEL_TYPES } from "./ifc4-downgrade";
 import { isIfcSchemaId, schemaFacts, type IfcSchemaFacts, type IfcSchemaId } from "./schema";
 import type { StatedEnumAttribute } from "./schema-ifc4x3";
+import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
 
@@ -167,9 +168,8 @@ export interface IfcExportCounts {
   readonly quantitySets: number;
 }
 
-export interface IfcExportReport {
-  /** FILE_SCHEMA as written. */
-  readonly schema: typeof IFC_SCHEMA | typeof IFC4_FILE_SCHEMA;
+export interface IfcExportReport<Schema extends string = typeof IFC_SCHEMA | typeof IFC4_FILE_SCHEMA> {
+  readonly schema: Schema;
   readonly counts: IfcExportCounts;
   /** Building elements by IFC entity. */
   readonly byEntity: Readonly<Record<string, number>>;
@@ -181,10 +181,10 @@ export interface IfcExportReport {
   readonly globalIds: Readonly<Record<string, string>>;
 }
 
-export interface IfcExportResult {
+export interface IfcExportResult<Schema extends string = typeof IFC_SCHEMA | typeof IFC4_FILE_SCHEMA> {
   readonly text: string;
   readonly bytes: Uint8Array;
-  readonly report: IfcExportReport;
+  readonly report: IfcExportReport<Schema>;
 }
 
 /** Records the exporter writes in their own way (spatial tree, groups, ports). */
@@ -373,8 +373,6 @@ function byId<T extends { readonly id: string }>(a: T, b: T): number {
 }
 
 /** IfcLabel and IfcIdentifier (a Tag) hold up to 255 characters; the model's MARK_MAX_LENGTH is the same, so a mark is written whole. */
-const IFC_LABEL_MAX = 255;
-
 function str255(s: string): StepValue {
   return s === "" ? $ : str(s.length > IFC_LABEL_MAX ? s.slice(0, IFC_LABEL_MAX) : s);
 }
@@ -625,6 +623,17 @@ const SPACE_DISPLAY_HEIGHT_MM = 2743.2;
 
 /** Export a model to IFC 4.3 ADD2 STEP text. Throws only on a writer defect; anything odd in the model is a warning in the report. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
+  return writeIfc(opts, false);
+}
+
+/** Export a bounded IFC4 architecture profile, refusing unsupported native data. */
+export function exportIfc4Architecture(opts: Omit<IfcExportOptions, "schema">): IfcExportResult<typeof IFC4_ARCHITECTURE_SCHEMA> {
+  assertIfc4ArchitectureSource(opts.model);
+  const result = writeIfc({ ...opts, schema: "IFC4" }, true);
+  return { ...result, report: { ...result.report, schema: IFC4_ARCHITECTURE_SCHEMA } };
+}
+
+function writeIfc(opts: IfcExportOptions, strictArchitecture: boolean): IfcExportResult {
   const { model } = opts;
   const schemaId: unknown = opts.schema ?? "IFC4X3";
   if (!isIfcSchemaId(schemaId)) throw new Error(`IFC export can write schema "IFC4X3" or "IFC4", not ${JSON.stringify(schemaId)}`);
@@ -2265,10 +2274,20 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const unitAssignment = units.write(g, ifc4);
   g.fill(projectHandle, "IFCPROJECT", [str(projectGuid), $, str255(opts.project.name || "Project"), opt(opts.project.description), $, opt(opts.project.number), $, list([context]), unitAssignment]);
 
+  for (const [classId, count] of missingProxyClasses) {
+    warn(`IFC export used ${PROXY} for ${count} building element${count === 1 ? "" : "s"} because class "${classId}" is unavailable. Check that the export host has the add-on or library that provides this class.`);
+  }
+  // Only fittings that are in the file: one whose writer failed was taken back with its covering.
+  const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
+  if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
+  for (const [note, ids] of schemaNotes) {
+    const shown = [...new Set(ids)].sort();
+    warn(`${note}: ${shown.length} record${shown.length === 1 ? "" : "s"} (${shown.slice(0, 5).join(", ")}${shown.length > 5 ? ", ..." : ""}). The IFC 4.3 export keeps it as it is.`);
+  }
+  if (strictArchitecture) assertIfc4ArchitectureGraph(model, g, warnings, guids.byRecord);
   const text = serializeStep(
     {
-      // The IFC4 Reference View is published as ReferenceView_V1.2.
-      description: [ifc4 ? "ViewDefinition [ReferenceView_V1.2]" : "ViewDefinition [ReferenceView]"],
+      description: [strictArchitecture ? "MutinyBIM IFC4 architectural subset" : ifc4 ? "ViewDefinition [ReferenceView_V1.2]" : "ViewDefinition [ReferenceView]"],
       implementationLevel: "2;1",
       fileName: opts.fileName ?? `${model.modelId}.ifc`,
       timeStamp: opts.timeStamp,
@@ -2281,16 +2300,6 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     },
     g,
   );
-  for (const [classId, count] of missingProxyClasses) {
-    warn(`IFC export used ${PROXY} for ${count} building element${count === 1 ? "" : "s"} because class "${classId}" is unavailable. Check that the export host has the add-on or library that provides this class.`);
-  }
-  // Only fittings that are in the file: one whose writer failed was taken back with its covering.
-  const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
-  for (const [note, ids] of schemaNotes) {
-    const shown = [...new Set(ids)].sort();
-    warn(`${note}: ${shown.length} record${shown.length === 1 ? "" : "s"} (${shown.slice(0, 5).join(", ")}${shown.length > 5 ? ", …" : ""}). The IFC 4.3 export keeps it as it is.`);
-  }
-  if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
   return {
     text,
     bytes: new TextEncoder().encode(text),

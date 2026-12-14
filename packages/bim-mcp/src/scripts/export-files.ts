@@ -154,6 +154,7 @@ export async function exportScriptRequests(
         ...(req.version !== undefined ? { version: req.version } : {}),
         ...(req.mode !== undefined ? { mode: req.mode } : {}),
         ...(req.schema !== undefined ? { schema: req.schema } : {}),
+        ...(req.ifc4Profile !== undefined ? { ifc4Profile: req.ifc4Profile } : {}),
       },
     });
     built.push({ req, artifact });

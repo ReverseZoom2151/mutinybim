@@ -13,8 +13,8 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { danglingReferences, entityCounts, readStep } from "@permitzip/bim-ifc";
-import { asRevision, executeCommand, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
+import { danglingReferences, entityCounts, importIfc, readStep } from "@permitzip/bim-ifc";
+import { asRevision, commandSchema, executeCommand, withUpgradePolicy, type Command, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { CORE_TOOL_BUDGET } from "@permitzip/bim-mcp";
 import { starterModel } from "@permitzip/bim-mcp/local";
 import { KIT_EXAMPLES } from "@permitzip/bim-script";
@@ -244,8 +244,14 @@ describe("mutiny export ifc and render sheet", () => {
     expect(readFileSync(at("office.ifc"), "utf8")).toContain("2026-12-01T00:00:00");
   });
 
-  it("writes IFC4 when asked (--schema IFC4), and refuses a schema it can't write", async () => {
-    const r = await mutiny("export", "ifc", at("office.model.json"), "--out", at("office-ifc4.ifc"), "--schema", "IFC4");
+  it("writes a full office only with explicit compatible IFC4, and refuses a schema it can't write", async () => {
+    const args = ["export", "ifc", at("office.model.json"), "--out", at("office-ifc4.ifc")];
+    writeFileSync(at("office-ifc4.ifc"), "previous");
+    expect((await mutiny(...args, "--schema", "IFC4")).code).toBe(1);
+    expect((await mutiny(...args, "--schema", "IFC4", "--ifc4-profile", "unknown")).code).toBe(2);
+    expect((await mutiny(...args, "--ifc4-profile", "compatible")).code).toBe(2);
+    expect(readFileSync(at("office-ifc4.ifc"), "utf8")).toBe("previous");
+    const r = await mutiny(...args, "--schema", "IFC4", "--ifc4-profile", "compatible");
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/^Wrote .*office-ifc4\.ifc \(IFC4\): /);
     const file = readStep(readFileSync(at("office-ifc4.ifc"), "utf8"));
@@ -253,6 +259,141 @@ describe("mutiny export ifc and render sheet", () => {
     expect(danglingReferences(file)).toEqual([]);
     expect(entityCounts(file)).toMatchObject({ IFCBUILDINGSTOREY: 2, IFCWALL: 12, IFCSPACE: 6 });
     expect((await mutiny("export", "ifc", at("office.model.json"), "--out", at("office-2x3.ifc"), "--schema", "IFC2X3")).code).toBe(2);
+  });
+
+  it("writes an explicit bounded IFC4 graph from the native architecture example", async () => {
+    const file = at("interchange.model.json");
+    const output = at("interchange.ifc");
+    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    const result = await mutiny("export", "ifc", file, "--schema", "IFC4", "--out", output, "--json");
+    expect(result.err).toBe("");
+    expect(result.code).toBe(0);
+    expect(json(result)).toMatchObject({ status: "written", report: { schema: "IFC4", counts: { elements: 3 }, warnings: [] } });
+    const parsed = readStep(readFileSync(output, "utf8"));
+    expect(parsed.schemas).toEqual(["IFC4"]);
+    expect(danglingReferences(parsed)).toEqual([]);
+    expect(entityCounts(parsed)).toMatchObject({ IFCWALL: 1, IFCDOOR: 1, IFCWINDOW: 1, IFCOPENINGELEMENT: 2, IFCRELVOIDSELEMENT: 2, IFCRELFILLSELEMENT: 2 });
+  }, 120_000);
+
+  it("never writes or replaces a target when the selected IFC4 profile can't cover the source", async () => {
+    const file = at("office.model.json");
+    const output = at("unsupported.ifc");
+    const result = await mutiny("export", "ifc", file, "--schema", "IFC4", "--out", output);
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(/outside the wall, hosted door and hosted window profile/);
+    expect(existsSync(output)).toBe(false);
+    writeFileSync(output, "previous report");
+    expect((await mutiny("export", "ifc", file, "--schema", "IFC4", "--out", output)).code).toBe(1);
+    expect(readFileSync(output, "utf8")).toBe("previous report");
+    expect((await mutiny("export", "ifc", file, "--schema", "IFC2X3", "--out", output)).code).toBe(2);
+  });
+
+  it("keeps supported imported storey names exact and refuses truncation before replacing the output", async () => {
+    const source = at("interchange.model.json");
+    if (!existsSync(source)) expect((await mutiny("new", source, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    const template = modelAt(source);
+    const prefix = "S".repeat(254);
+    const dest = at("imported-storeys.ifc");
+    const model = { ...template, elements: {} };
+    const createSnapshot = (name: string, names: readonly [string, string]) => {
+      // The import planner accepts long names on saved native levels; create_level has a shorter editor-input limit.
+      const text = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Synthetic'),'2;1');
+FILE_NAME('storeys.ifc','2026-12-12T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCBUILDINGSTOREY('08lMWXZ8bGBuAnmcrzAktd',$,'${names[0]}',$,$,$,$,$,.ELEMENT.,$);
+#2=IFCCARTESIANPOINT((0.,0.,8.4));
+#3=IFCAXIS2PLACEMENT3D(#2,$,$);
+#4=IFCLOCALPLACEMENT($,#3);
+#5=IFCBUILDINGSTOREY('0vvnr_qUrT9v3o$r7mbA7X',$,'${names[1]}',$,$,#4,$,$,.ELEMENT.,$);
+ENDSEC;
+END-ISO-10303-21;`;
+      const plan = importIfc(text, { model, referenceId: "storey-source", sourceKey: "storeys", sourceId: "storeys", label: "Synthetic storeys", disciplines: ["architecture"] });
+      const levels = plan.records.filter((el) => el.kind === "level");
+      expect(levels.map((level) => level.name)).toEqual(names);
+      let snapshot: ModelState = { ...model, elements: Object.fromEntries(levels.map((level) => [level.id, level])) };
+      for (const [i, level] of levels.entries()) {
+        const wall = withUpgradePolicy(() => true, () => executeCommand(snapshot, commandSchema.parse({
+          type: "create_element", elementId: `wall-${i}`, levelId: level.id, kind: "wall",
+          placement: { kind: "line", start: { x: 0, y: i * 4000 }, end: { x: 3000, y: i * 4000 } },
+          size: { heightMm: 2700, thicknessMm: 150 },
+        })));
+        if (!wall.ok) throw new Error(wall.error.message);
+        snapshot = wall.model;
+      }
+      writeFileSync(at(name), JSON.stringify(snapshot));
+      return at(name);
+    };
+    const storeyNames = () => Array.from(readFileSync(dest, "utf8").matchAll(/IFCBUILDINGSTOREY\('[^']+',\$,'([^']+)'/g), (match) => match[1]);
+    const long = createSnapshot("imported-long.model.json", [prefix + "ZX", prefix + "ZY"]);
+    const sentinel = Buffer.from([0x00, 0x49, 0x46, 0x43, 0xff]);
+    writeFileSync(dest, sentinel);
+    const result = await mutiny("export", "ifc", long, "--schema", "IFC4", "--out", dest);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("cannot be written without truncating its name");
+    expect(readFileSync(dest)).toEqual(sentinel);
+
+    const boundary = createSnapshot("imported-boundary.model.json", [prefix + "A", prefix + "B"]);
+    expect((await mutiny("export", "ifc", boundary, "--schema", "IFC4", "--out", dest)).code).toBe(0);
+    expect(storeyNames()).toEqual([prefix + "A", prefix + "B"]);
+    expect(entityCounts(readStep(readFileSync(dest, "utf8")))).toMatchObject({ IFCBUILDINGSTOREY: 2, IFCWALL: 2 });
+
+    expect((await mutiny("export", "ifc", long, "--out", dest)).code).toBe(0);
+    expect(readStep(readFileSync(dest, "utf8")).schemas).toEqual(["IFC4X3_ADD2"]);
+    expect(storeyNames()).toEqual([prefix + "Z", prefix + "Z"]);
+  }, 120_000);
+
+  it("refuses to silently drop surrounding site massing in the bounded IFC4 profile", async () => {
+    const source = at("interchange.model.json");
+    if (!existsSync(source)) expect((await mutiny("new", source, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    const model = modelAt(source);
+    const site = model.elements.site;
+    if (site?.kind !== "site") throw new Error("Missing synthetic site.");
+    const file = at("interchange-massing.model.json");
+    const output = at("interchange-massing.ifc");
+    const visualContext = { surroundingMassing: [{
+      id: "adjacent", outline: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 0, y: 4000 }], heightMm: 3000,
+    }] };
+    writeFileSync(file, JSON.stringify({ ...model, elements: { ...model.elements, site: { ...site, visualContext } } }));
+    const result = await mutiny("export", "ifc", file, "--schema", "IFC4", "--out", output);
+    expect(result.code).toBe(1);
+    expect(result.err).toMatch(/site data beyond the local.shared transform/);
+    expect(existsSync(output)).toBe(false);
+  });
+
+  it("refuses an IFC 4.3-only door operation even though the default writer supports it", async () => {
+    if (!existsSync(at("interchange.model.json"))) expect((await mutiny("new", at("interchange.model.json"), "--example", "ifc-interchange-architecture")).code).toBe(0);
+    const model = modelAt(at("interchange.model.json"));
+    const door = model.elements["exchange-door"];
+    if (door?.kind !== "opening") throw new Error("Missing synthetic door.");
+    const file = at("interchange-ifc43-only.model.json");
+    const output = at("interchange-ifc43-only.ifc");
+    writeFileSync(file, JSON.stringify({
+      ...model,
+      elements: { ...model.elements, [door.id]: { ...door, values: { ...door.values, "architecture.door_operation": "LIFTING_VERTICAL_LEFT" } } },
+    }));
+    const bounded = await mutiny("export", "ifc", file, "--schema", "IFC4", "--out", output);
+    expect(bounded.code).toBe(1);
+    expect(bounded.err).toContain('door operation "LIFTING_VERTICAL_LEFT" outside the IFC4 profile');
+    expect(existsSync(output)).toBe(false);
+    expect((await mutiny("export", "ifc", file, "--schema", "IFC4X3_ADD2", "--out", output)).code).toBe(0);
+    expect(readFileSync(output, "utf8")).toContain(".LIFTING_VERTICAL_LEFT.");
+  });
+
+  it("does not silently re-home an otherwise valid wall whose storey is missing", async () => {
+    if (!existsSync(at("interchange.model.json"))) expect((await mutiny("new", at("interchange.model.json"), "--example", "ifc-interchange-architecture")).code).toBe(0);
+    const model = modelAt(at("interchange.model.json"));
+    const elements = Object.fromEntries(Object.entries(model.elements).filter(([id]) => id !== "exchange-level"));
+    const file = at("interchange-missing-storey.model.json");
+    const output = at("interchange-missing-storey.ifc");
+    writeFileSync(file, JSON.stringify({ ...model, elements }));
+    const result = await mutiny("export", "ifc", file, "--schema", "IFC4", "--out", output);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("does not name an existing storey");
+    expect(existsSync(output)).toBe(false);
   });
 
   it("renders a sheet, by number or id, to SVG, PNG and PDF", async () => {

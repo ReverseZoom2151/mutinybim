@@ -699,6 +699,46 @@ export default defineScript({
 });
 ```
 
+## Native and IFC interchange witness
+
+One elevated wall with a hosted door and window, an authored shared frame, and explicit sizes and opening metadata for independent IFC readback.
+
+Run it: `npm run example -- ifc-interchange-architecture`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/ifc-interchange-architecture.ts`](../../packages/bim-script/examples/ifc-interchange-architecture.ts).
+
+```ts
+/**
+ * Synthetic wall, door and window for independent native/IFC comparison.
+ * All dimensions and site coordinates are authored witness inputs.
+ */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["site", "organization"] },
+  run(ctx) {
+    ctx.note({ publicNote: "Authored a synthetic wall, opening and shared coordinate witness for IFC readback." });
+    const level = building.level(ctx, { id: "exchange-level", name: "Synthetic upper storey", elevation: mm(3200) });
+    ctx.edit({ type: "set_true_north", angleDeg: 90 });
+    ctx.edit({ type: "set_survey_point", mode: "relocate_project", shared: { northSouth: 456000, eastWest: 123000, elevation: 7000 } });
+    const wall = building.wall(ctx, {
+      id: "exchange-wall", level, from: { x: mm(300), y: mm(200) }, to: { x: mm(300), y: mm(6200) },
+      thickness: mm(200), height: mm(3000), label: "Synthetic interchange wall", values: { "architecture.is_external": true },
+    });
+    const door = building.door(ctx, {
+      id: "exchange-door", wall, mark: "D-IFC-WITNESS", along: mm(1400), width: mm(900), height: mm(2100), operation: "SINGLE_SWING_RIGHT", external: true,
+    });
+    const window = building.window(ctx, {
+      id: "exchange-window", wall, mark: "W-IFC-WITNESS", along: mm(4100), width: mm(1200), height: mm(1100), sill: mm(800), partitioning: "DOUBLE_PANEL_VERTICAL", external: true,
+    });
+    ctx.edit({ type: "set_element_phases", ids: [wall], phaseCreated: "phase-existing" });
+    ctx.report("Native interchange witness", { level, wall, door, window });
+  },
+});
+```
+
 ## Preview nested schedule baselines
 
 A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.
@@ -3772,7 +3812,7 @@ Run it: `npm run example -- export-ifc4`, or paste it to an assistant connected 
  * (`schema: "IFC4"`). Many engineering deliverables, and checkers built on
  * IfcOpenShell, still ask for IFC4.
  *
- * In the IFC4 file, anything IFC 4.3 has that IFC4 lacks (an IfcKerb, an
+ * With the compatible profile selected here, anything IFC 4.3 has that IFC4 lacks (an IfcKerb, an
  * IfcBuiltSystem, a 4.3-only type such as a RESERVATION zone) is written as
  * its nearest IFC4 equivalent, USERDEFINED with the original word in
  * ObjectType, and the export's warnings name each one. Nothing is written
@@ -3805,7 +3845,7 @@ export default defineScript({
     // The default: IFC 4.3 ADD2.
     documents.exportModel(ctx, { format: "ifc", scope: "model", fileName: "room-ifc43.ifc", label: "Room (IFC 4.3)" });
     // The same model as IFC4 ADD2 TC1: FILE_SCHEMA(('IFC4')).
-    documents.exportModel(ctx, { format: "ifc", scope: "model", schema: "IFC4", fileName: "room-ifc4.ifc", label: "Room (IFC4)" });
+    documents.exportModel(ctx, { format: "ifc", scope: "model", schema: "IFC4", ifc4Profile: "compatible", fileName: "room-ifc4.ifc", label: "Room (IFC4)" });
 
     ctx.note({ publicNote: "Built a 20 x 15 ft room and queued IFC 4.3 and IFC4 exports of the model." });
     ctx.label("Built a room and queued IFC 4.3 and IFC4 exports");

@@ -69,6 +69,8 @@ export interface ScriptExportRequest {
   readonly mode?: "3d" | "2d";
   /** IFC schema for IFC exports: `"IFC4X3"` (IFC 4.3 ADD2, default) or `"IFC4"` (IFC4 ADD2 TC1, for deliverables and checkers that require it). */
   readonly schema?: "IFC4X3" | "IFC4";
+  /** IFC4 only. Architecture refuses unsupported data. Compatible permits reported substitutions. */
+  readonly ifc4Profile?: "architecture" | "compatible";
 }
 
 /** At most this many reports per run. */
@@ -209,6 +211,7 @@ const exportRequestSchema = z
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
     schema: z.enum(["IFC4X3", "IFC4"]).optional(),
+    ifc4Profile: z.enum(["architecture", "compatible"]).optional(),
   })
   .strict();
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();

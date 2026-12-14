@@ -1,5 +1,5 @@
 import { registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
-import { exportIfc, type IfcExportReport } from "./export";
+import { exportIfc, exportIfc4Architecture, type IfcExportReport } from "./export";
 import { readIfcSource } from "./import";
 import { isIfcSchemaId } from "./schema";
 
@@ -35,15 +35,20 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
     // `options.schema`: "IFC4X3" (default) or "IFC4" (a script's `documents.exportModel({ format: "ifc", schema })`).
     const schema = input.options?.schema;
     if (schema !== undefined && !isIfcSchemaId(schema)) throw new Error(`IFC export can write schema "IFC4X3" or "IFC4", not ${JSON.stringify(schema)}`);
-    const result = exportIfc({
+    const profile = input.options?.ifc4Profile;
+    if (profile !== undefined && (schema !== "IFC4" || (profile !== "architecture" && profile !== "compatible")))
+      throw new Error("ifc4Profile requires IFC4 and takes architecture or compatible.");
+    const options = {
       model: input.model,
       project: input.project,
       timeStamp: input.timeStamp,
       ...(input.fileName !== undefined ? { fileName: input.fileName } : {}),
       ...(input.author !== undefined ? { author: input.author } : {}),
       ...(input.organization !== undefined ? { organization: input.organization } : {}),
-      ...(schema !== undefined ? { schema } : {}),
-    });
+    };
+    const result = schema === "IFC4" && profile !== "compatible"
+      ? exportIfc4Architecture(options)
+      : exportIfc({ ...options, ...(schema !== undefined ? { schema } : {}) });
     const c = result.report.counts;
     return {
       bytes: result.bytes,
