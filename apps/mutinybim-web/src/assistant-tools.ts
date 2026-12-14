@@ -133,10 +133,6 @@ function linkedChangeDetails(args: Record<string, unknown>): string[] {
   return [text.length > 1500 ? `${text.slice(0, 1500)}…` : text];
 }
 
-function resultText(result: { content?: readonly { type: string; text?: string }[] }): string {
-  return (result.content ?? []).map((c) => (c.type === "text" ? (c.text ?? "") : "")).join(" ").slice(0, 400);
-}
-
 const BODY_LIMIT = 4 * 1024 * 1024;
 /** Sessions kept open in memory per person; older ones close and come back from the database when used. */
 const SESSIONS_PER_PERSON = 10;
@@ -256,7 +252,7 @@ function notApplied(result: unknown): { readonly reason: string; readonly unconf
 }
 
 function editOutcome(result: AgentEditResult): LandingOutcome {
-  return { applied: result.status === "saved" || result.status === "not_saved_yet", words: editWords(result) };
+  return { applied: result.status === "saved", words: editWords(result) };
 }
 
 function editWords(result: AgentEditResult): string {
@@ -507,7 +503,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     if (inCall) inCall.add(item.id);
     else {
       console.warn("[mutinybim-web] a change was approved outside a tool call, so its end can't be followed", { userId: person.id });
-      await approvals.settle(person.id, item.id, true, "Approved. Your assistant went on to apply it.");
+      await approvals.settle(person.id, item.id, false, "Approved. The save could not be confirmed. Check the model before asking again.");
     }
     return { answer: "approved", item };
   }
@@ -578,7 +574,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
             if (now.access === "view") return no("forbidden", viewOnlyWords(now.model.name));
             const asked = await askPerson(server(), extra, person, grant.clientName, { modelId, modelName: now.model.name, summary: commandSummary(command), details: commandDetails(command), kind: "edit", key: null });
             if (asked.answer === "approved") {
-              const result = await send(command, opts);
+              // Access may have changed during the wait for consent.
+              const permitted = await db.assistantGrantExists(grant.grantId) ? await accessTo(modelId) : null;
+              const result = !permitted || permitted.access === "view"
+                ? no("forbidden", permitted ? viewOnlyWords(permitted.model.name) : NOT_YOURS)
+                : await send(command, opts);
               if (asked.item) {
                 const ended = editOutcome(result);
                 await approvals.settle(person.id, asked.item.id, ended.applied, ended.words);
@@ -629,7 +629,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         }
         const prior = await reviewReturned();
         if (prior) return prior;
-        const inCall = proposal.previewBinding ? approvedInCall.getStore() : undefined;
+        const inCall = approvedInCall.getStore();
         const retry = await inTurn(person.id, () => approvals.takeApprovedRetry(person.id, key, inCall !== undefined));
         if (retry) {
           inCall?.add(retry.id);
@@ -741,7 +741,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       if (!row.can_edit) return no(`You can only view “${row.label}” in ${hostName}, so nothing changed.`);
       const linked = options.linked;
       const result = await inTurn(person.id, () => linked.call(person, row, tool, args, { agentName: item.clientName, runId: `web-approved-${randomUUID().slice(0, 8)}` }).catch((err: unknown) => linkedRefusal(err, alias)));
-      return result.isError ? no(`Approved, but ${hostName} didn't apply it: ${resultText(result)}`) : { applied: true, words: `Approved and applied in ${hostName}.` };
+      const failure = notApplied(result);
+      if (failure?.unconfirmed) return no(`Approved, but ${hostName} has not confirmed the save. Check the linked model before asking again.`);
+      return failure ? no(`Approved, but ${hostName} didn't apply it: ${failure.reason}`) : { applied: true, words: `Approved and applied in ${hostName}.` };
     }
     if (!isLanding(item.landing)) throw new Error("the approved change wasn't kept in a form that can be applied");
     const found = await accessToCopy(person.id, item.modelId);

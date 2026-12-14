@@ -625,7 +625,10 @@ class MemoryState {
 
 /** Creates an in-memory library metadata repository (ideal for tests and ephemeral runs). */
 export function createInMemoryLibraryAssetRepository(): LibraryAssetRepository {
-  const state = new MemoryState();
+  return memoryRepository(new MemoryState());
+}
+
+function memoryRepository(state: MemoryState): LibraryAssetRepository {
   return {
     async getBlob(sha256) {
       return state.blobs.get(sha256.toLowerCase()) ?? null;
@@ -718,98 +721,49 @@ export function createJsonFileLibraryAssetRepository(filePath: string): LibraryA
           const parsed: unknown = JSON.parse(text);
           state.load(parseRepositorySnapshot(parsed));
         } catch (err) {
-          if (!isEnoent(err)) throw err;
+          if (!isEnoent(err)) {
+            loadPromise = null;
+            throw err;
+          }
         }
       })();
     }
     return loadPromise;
   }
 
-  function persist(): Promise<void> {
+  // A failed rename must leave no cached entry for a retry to mistake for a durable row.
+  function write<T>(mutate: (repo: LibraryAssetRepository) => Promise<T>): Promise<T> {
     const task = writeQueue.then(async () => {
+      await ensureLoaded();
+      const draft = new MemoryState();
+      draft.load(state.snapshot());
+      const result = await mutate(memoryRepository(draft));
       const dir = path.dirname(resolved);
       await mkdir(dir, { recursive: true });
       const tmp = path.join(dir, `.${path.basename(resolved)}.${randomUUID()}.tmp`);
-      const serialized = `${JSON.stringify(state.snapshot(), null, 2)}\n`;
-      await writeFile(tmp, serialized, "utf8");
+      const snapshot = draft.snapshot();
+      await writeFile(tmp, `${JSON.stringify(snapshot, null, 2)}\n`, "utf8");
       await rename(tmp, resolved);
+      state.load(snapshot);
+      return result;
     });
-    writeQueue = task.catch(() => undefined);
+    writeQueue = task.then(() => undefined, () => undefined);
     return task;
   }
 
+  const read = memoryRepository(state);
   return {
-    async getBlob(sha256) {
-      await ensureLoaded();
-      return state.blobs.get(sha256.toLowerCase()) ?? null;
-    },
-    async getBlobByStorageKey(storageKey) {
-      await ensureLoaded();
-      return state.blobsByKey.get(storageKey) ?? null;
-    },
-    async saveBlob(blob) {
-      await ensureLoaded();
-      const existing = state.blobs.get(blob.sha256);
-      if (existing) return existing;
-      state.blobs.set(blob.sha256, blob);
-      state.blobsByKey.set(blob.storageKey, blob);
-      await persist();
-      return blob;
-    },
-    async getVisualAsset(id) {
-      await ensureLoaded();
-      return state.visualAssets.get(id) ?? null;
-    },
-    async listVisualAssets(filter) {
-      await ensureLoaded();
-      return filterVisualAssets(state.visualAssets.values(), filter);
-    },
-    async saveVisualAsset(asset) {
-      await ensureLoaded();
-      state.visualAssets.set(asset.id, asset);
-      await persist();
-      return asset;
-    },
-    async incrementVisualAssetDownload(id) {
-      await ensureLoaded();
-      const existing = state.visualAssets.get(id);
-      if (!existing) return null;
-      const nextCount = existing.downloadCount + 1;
-      state.visualAssets.set(id, {
-        ...existing,
-        downloadCount: nextCount,
-        updatedAt: new Date().toISOString(),
-      });
-      await persist();
-      return nextCount;
-    },
-    async getMaterial(id) {
-      await ensureLoaded();
-      return state.materials.get(id) ?? null;
-    },
-    async listMaterials(filter) {
-      await ensureLoaded();
-      return filterMaterials(state.materials.values(), filter);
-    },
-    async saveMaterial(material) {
-      await ensureLoaded();
-      state.materials.set(material.id, material);
-      await persist();
-      return material;
-    },
-    async incrementMaterialDownload(id) {
-      await ensureLoaded();
-      const existing = state.materials.get(id);
-      if (!existing) return null;
-      const nextCount = existing.downloadCount + 1;
-      state.materials.set(id, {
-        ...existing,
-        downloadCount: nextCount,
-        updatedAt: new Date().toISOString(),
-      });
-      await persist();
-      return nextCount;
-    },
+    async getBlob(hash) { await ensureLoaded(); return read.getBlob(hash); },
+    async getBlobByStorageKey(key) { await ensureLoaded(); return read.getBlobByStorageKey(key); },
+    async getVisualAsset(id) { await ensureLoaded(); return read.getVisualAsset(id); },
+    async listVisualAssets(filter) { await ensureLoaded(); return read.listVisualAssets(filter); },
+    async getMaterial(id) { await ensureLoaded(); return read.getMaterial(id); },
+    async listMaterials(filter) { await ensureLoaded(); return read.listMaterials(filter); },
+    saveBlob: blob => write(repo => repo.saveBlob(blob)),
+    saveVisualAsset: asset => write(repo => repo.saveVisualAsset(asset)),
+    incrementVisualAssetDownload: id => write(repo => repo.incrementVisualAssetDownload(id)),
+    saveMaterial: material => write(repo => repo.saveMaterial(material)),
+    incrementMaterialDownload: id => write(repo => repo.incrementMaterialDownload(id)),
   };
 }
 
