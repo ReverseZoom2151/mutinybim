@@ -43,7 +43,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
     name: "gas-pressure-pair",
-    title: "Gas sizing pressure checks",
+    title: "Gas pressure pair",
     builds: "Runs a synthetic equation control and two rejected pressure pairs without changing the model.",
     topics: ["gas pressure pair", "fuel gas", "sizing", "pressure drop"],
   },

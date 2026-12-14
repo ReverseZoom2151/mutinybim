@@ -447,7 +447,7 @@ export default defineScript({
 });
 ```
 
-## Gas sizing pressure checks
+## Gas pressure pair
 
 Runs a synthetic equation control and two rejected pressure pairs without changing the model.
 
