@@ -53,6 +53,6 @@ describe("checks.blockingInputs (IDEA-432)", () => {
     });
     const model: ModelState = { modelId: "blocking", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], Object.values(PROTOCOL_FEATURES)), values: {}, scriptHash: "blocking" });
-    expect(out.reports?.[0]?.value).toBe('Every one of the 2 results waits on "pad height". Enter it first: ranking them before it is known would mean nothing.');
+    expect(out.report?.[0]?.value).toBe('Every one of the 2 results waits on "pad height". Enter it first: ranking them before it is known would mean nothing.');
   });
 });

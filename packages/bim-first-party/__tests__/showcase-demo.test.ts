@@ -649,6 +649,8 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Section drawing: candidate");
         expect(plainSvg).toContain("Supplier reactions: missing");
         expect(plainSvg).toContain("Unseen instructions were not reviewed.");
+        expect(plainSvg).toContain("ASK FOR THE INPUT EVERY OPTION WAITS ON");
+        expect(plainSvg).toContain("Run the blocking-input script.");
       }
       if (sh.number === "G-700") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

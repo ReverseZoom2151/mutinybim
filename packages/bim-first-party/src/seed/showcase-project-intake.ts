@@ -74,5 +74,18 @@ export function showcaseIntakeBriefs(): readonly Command[] {
         { runs: [{ text: `Next decision: ${brief.decisions[0]?.label ?? "No next decision."}` }] },
       ],
     },
+    {
+      type: "create_text_note",
+      itemId: "note-q005-blocking-input",
+      ownerId: sheetId,
+      at: { x: 28, y: 160 },
+      width: 290,
+      textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: ASK FOR THE INPUT EVERY OPTION WAITS ON", bold: true }] },
+        { runs: [{ text: "Run the blocking-input script. Six synthetic options all miss the pad height, so it asks for the pad height and ranks none." }] },
+        { runs: [{ text: "With pad_height_known, it asks for the breaker rating (2 of 6 options) and ranks the other four." }] },
+      ],
+    },
   ];
 }
