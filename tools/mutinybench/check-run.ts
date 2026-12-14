@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { parseRequestSet } from "./plan";
 import { effectiveAttribution } from "./attribution";
 import { artifactExpectations, checkArtifacts } from "./artifacts";
 import { controlGate, controlKindOf } from "./controls";
@@ -58,6 +60,8 @@ export interface CheckRunOptions {
   /** A request set whose lines replace the ones the runs were started with, by id; ids it lacks keep the trace's line. */
   readonly requests: readonly Record<string, unknown>[] | null;
   readonly requestsLabel: string | null;
+  /** The replacement set's sha256, saved in each `checks.json` whose checks came from it. */
+  readonly requestsSha256?: string | null;
 }
 
 /**
@@ -142,6 +146,7 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
     request_id: summary.request_id,
     rep: summary.rep,
     checks_from: fromSet ? (options.requestsLabel ?? "request set") : "trace",
+    ...(fromSet && options.requestsSha256 ? { checks_from_sha256: options.requestsSha256 } : {}),
     attribution: effectiveAttribution(summary, events).attribution,
     verdict: ordinaryVerdict !== "fail" && requiredUnread ? "unchecked" : ordinaryVerdict,
     counts: counts(items),
@@ -203,4 +208,99 @@ export function checkReport(results: readonly CheckedRun[], agent: { readonly na
     lines.push(`Gate for the ${agent.name} agent (${agent.name === "noop" ? "every request whose do_nothing_passes is false must fail" : "every check that could be read must pass; checks on the reply's wording don't apply, its reply is the script's raw report"}): ${gateProblems.length === 0 ? "holds" : `${gateProblems.length} problems`}.`);
   }
   return { lines, gateProblems };
+}
+
+/** One request set a score was checked against: where it is, its hash and its size. */
+export interface ScoreSource {
+  /** The set's path in the repository, or the label of a set kept outside it. */
+  readonly name: string;
+  /** Null when the run's manifest didn't record it: never assumed. */
+  readonly sha256: string | null;
+  readonly count: number | null;
+}
+
+/**
+ * What a score was checked against: the bank the runs were started with (the
+ * manifest's request set) and the overlay given to `check --requests`, whose
+ * lines replace the bank's by id. Both hashes go in every score, so a score
+ * made with a repaired overlay stays apart from one made with the bank alone.
+ */
+export interface ScoreSources {
+  readonly bank: ScoreSource;
+  /** Null when no overlay was given: the checks are the bank's lines saved in each trace. */
+  readonly overlay: (ScoreSource & { readonly replaced: number }) | null;
+}
+
+function sha256Of(bytes: string | Buffer): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** The score's sources from the manifest's request set and the overlay's lines; `replaced` counts the requests of these runs it replaced. */
+export function scoreSources(
+  bank: { readonly file?: string | null; readonly label?: string; readonly sha256?: string; readonly count?: number } | undefined,
+  overlay: { readonly name: string; readonly sha256: string; readonly ids: readonly string[] } | null,
+  results: readonly CheckedRun[],
+): ScoreSources {
+  const ids = new Set(overlay?.ids ?? []);
+  return {
+    bank: {
+      name: bank?.file ?? bank?.label ?? "request set not recorded in the manifest",
+      sha256: typeof bank?.sha256 === "string" ? bank.sha256 : null,
+      count: typeof bank?.count === "number" ? bank.count : null,
+    },
+    overlay: overlay
+      ? { name: overlay.name, sha256: overlay.sha256, count: overlay.ids.length, replaced: new Set(results.filter((r) => ids.has(r.request_id)).map((r) => r.request_id)).size }
+      : null,
+  };
+}
+
+const short = (sha: string | null) => (sha ? sha.slice(0, 12) : "hash not recorded");
+
+/** The line `check` prints first: what the score was checked against. */
+export function scoreSourcesLine(s: ScoreSources): string {
+  const size = (n: number | null) => (n === null ? "" : `, ${n} requests`);
+  const bank = `bank ${s.bank.name} (sha256 ${short(s.bank.sha256)}${size(s.bank.count)})`;
+  const overlay = s.overlay
+    ? `overlay ${s.overlay.name} (sha256 ${short(s.overlay.sha256)}, ${s.overlay.count} requests, ${s.overlay.replaced} of them in these runs)`
+    : "no overlay";
+  return `Checked against ${bank} and ${overlay}.`;
+}
+
+/**
+ * `check <run-id>` after its sealed-set guard: checks every run (with the
+ * overlay's lines when one is given), writes each `checks.json` and
+ * `pass_k.json` with both hashes, and returns the lines to print, the
+ * sources first.
+ */
+export function scoreRunFolder(
+  dir: string,
+  manifest: { readonly agent_name: string; readonly agent_builtin: boolean; readonly request_set?: Parameters<typeof scoreSources>[0]; readonly request_set_sha256?: string; readonly planned_reps?: Record<string, number> },
+  overlay: { readonly text: string | Buffer; readonly name: string } | null,
+): { readonly lines: string[]; readonly gateProblems: string[]; readonly sources: ScoreSources } {
+  // The runner records the same bank in its resume identity and request set.
+  // Reject inconsistent provenance before replacing any existing checks.
+  const recorded = manifest.request_set?.sha256;
+  const identity = manifest.request_set_sha256;
+  for (const hash of [recorded, identity]) {
+    if (hash != null && (typeof hash !== "string" || !/^[0-9a-f]{64}$/i.test(hash))) {
+      throw new Error("Invalid bank hash in manifest.json. Restore the original manifest before grading.");
+    }
+  }
+  if (recorded && identity && recorded.toLowerCase() !== identity.toLowerCase()) {
+    throw new Error("The bank hashes in manifest.json disagree. Restore the original manifest before grading.");
+  }
+  const bank = { ...manifest.request_set, sha256: recorded ?? identity };
+  const set = overlay ? parseRequestSet(overlay.text.toString()) : null;
+  const sha = overlay ? sha256Of(overlay.text) : null;
+  const results = checkRunFolder(dir, { requests: set, requestsLabel: overlay?.name ?? null, requestsSha256: sha });
+  const lines = new Map<string, Record<string, unknown>>();
+  for (const r of results) {
+    const trace = path.join(dir, r.request_id, String(r.rep), "trace.jsonl");
+    const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
+    lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
+  }
+  const sources = scoreSources(bank, overlay && sha ? { name: overlay.name, sha256: sha, ids: (set ?? []).map((x) => String(x.id)) } : null, results);
+  const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines, manifest.planned_reps);
+  writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify({ ...passKOf(results, lines, manifest.planned_reps), sources }, null, 2)}\n`);
+  return { lines: [scoreSourcesLine(sources), ...report.lines], gateProblems: report.gateProblems, sources };
 }
