@@ -108,7 +108,7 @@ describe("DLY-1 through the rules: the approved delay is the project's, not a fi
   it("a 30 s setting against a 15 s approval is an error naming the deadline and its steps (TLC's delay-over-approval case)", () => {
     const out = ours(model({ egressDelayTicks: 60 }));
     expect(out.map((f) => [f.rule, f.severity, f.message])).toEqual([
-      [E, "error", "D-1: DLY-1 model fails ReleaseByDeadline (door still locked when the approved delay runs out) in 31 steps: exit device pushed, 0.5 s passes x30; set HW-1."],
+      [E, "error", "D-1: DLY-1 model fails ReleaseByDeadline (door still locked when the approved delay runs out) in 31 steps: exit device pushed, 0.5 s passes 30 times; set HW-1."],
     ]);
   });
 

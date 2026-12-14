@@ -59,6 +59,8 @@ Rules:
   property with the shortest counterexample, and counts any others. For example, `D-1: STR-1 model fails
   AuthorizedRelease (strike released without a card or inside exit) in 2 steps: outside plate, controller releases
   strike; set HW-1.`
+  A step repeated in a row is written once with its count (`0.5 s passes 30 times`), so a long wait still fits the
+  message with every step and the set id.
 - `door_detailer.model_not_checked` (warning): the set has a detailing, but STR-1 can't be applied, so nothing was
   checked. The reasons are: no electrified lock, a fail-safe lock (STR-1 drives its strike energize-to-release and
   the detailing has no field for the output's mode), no latch, a powered operator, a lock that needs more than the

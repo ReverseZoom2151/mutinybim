@@ -18,19 +18,21 @@ export const isFireReentry = (v: Violation<State>): boolean => FIRE_REENTRY_PROP
 export const at = (ctx: RuleContext, el: Door) => ({ level: ctx.levelNameOf(el), x_ft: el.position.x / 304.8, y_ft: el.position.y / 304.8, z_ft: 0 });
 
 /**
- * "in its starting state" or "in 2 steps: outside plate, controller releases strike". A run of one step is written
- * once with its count ("0.5 s passes x30"), so a long delay still fits the message.
+ * "in its starting state" or "in 2 steps: outside plate, controller releases strike". The same step repeated is written
+ * once with its count ("0.5 s passes 30 times"), so a trace that waits out a long timer still fits the message cap with
+ * every step and the set id after it. The step count stays the full number of steps.
  */
 export function whereText(v: Violation<State>, opening: OpeningId = "STR-1"): string {
   const steps = v.trace.slice(1).map((s) => stepWords(s.action ?? "", opening));
   if (steps.length === 0) return "in its starting state";
-  const runs: [string, number][] = [];
-  for (const w of steps) {
-    const last = runs[runs.length - 1];
-    if (last && last[0] === w) last[1]++;
-    else runs.push([w, 1]);
+  const runs: string[] = [];
+  for (let i = 0; i < steps.length; ) {
+    let j = i + 1;
+    while (j < steps.length && steps[j] === steps[i]) j++;
+    runs.push(j - i === 1 ? steps[i]! : `${steps[i]} ${j - i} times`);
+    i = j;
   }
-  return `in ${steps.length} step${steps.length === 1 ? "" : "s"}: ${runs.map(([w, n]) => (n === 1 ? w : `${w} x${n}`)).join(", ")}`;
+  return `in ${steps.length} step${steps.length === 1 ? "" : "s"}: ${runs.join(", ")}`;
 }
 
 /** The finding's message for a rule's share of the verdict, or null when that share is empty. */
