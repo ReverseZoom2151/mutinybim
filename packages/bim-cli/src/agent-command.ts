@@ -5,7 +5,8 @@
  * preview and apply them.
  *
  * - The AI endpoint comes from a config file (`--endpoint`, or the path in
- *   MUTINYBIM_AI_ENDPOINT). Keys come from environment variables named in it
+ *   MUTINYBIM_AI_ENDPOINT), or for one locked OpenAI-compatible address from
+ *   MUTINYBIM_AI_BASE_URL and MUTINYBIM_AI_MODEL. Keys come from environment variables named in it
  *   (`"secretRef": "env:NAME"`), never from the command line or the file.
  * - Approval: `--approve ask` (the default) asks you at the terminal before
  *   each edit lands; with no terminal nothing lands. `--approve checks` lands
@@ -105,6 +106,27 @@ export function parseEndpointFile(text: string, where: string): AgentEndpointFil
   return file;
 }
 
+/**
+ * One locked OpenAI-compatible endpoint from the environment, for a single allowed address (a firm proxy, a local
+ * server): MUTINYBIM_AI_BASE_URL and MUTINYBIM_AI_MODEL, with the key in MUTINYBIM_AI_KEY when it needs one, and
+ * MUTINYBIM_AI_STACK naming its profile family (default "openai-compatible"). Nothing falls back elsewhere.
+ * null when MUTINYBIM_AI_BASE_URL is not set.
+ */
+export function endpointFromEnv(env: Readonly<Record<string, string | undefined>>): AgentEndpointFile | null {
+  const baseUrl = env.MUTINYBIM_AI_BASE_URL?.trim();
+  if (!baseUrl) return null;
+  const model = env.MUTINYBIM_AI_MODEL?.trim();
+  if (!model) throw new AgentRefusal("MUTINYBIM_AI_BASE_URL is set; also set MUTINYBIM_AI_MODEL to the model name that address serves.");
+  const stack = env.MUTINYBIM_AI_STACK?.trim() || "openai-compatible";
+  if (stack === "anthropic") throw new AgentRefusal("MUTINYBIM_AI_BASE_URL is for OpenAI-compatible addresses. For Anthropic's own API, use an endpoint file (--endpoint).");
+  const endpoint = {
+    id: "env", label: "MUTINYBIM_AI_BASE_URL", stack, dialects: ["openai-chat"], baseUrl,
+    auth: env.MUTINYBIM_AI_KEY ? { scheme: "bearer", secretRef: "env:MUTINYBIM_AI_KEY" } : { scheme: "none" },
+    models: { main: { upstreamId: model } }, locked: true,
+  };
+  return parseEndpointFile(JSON.stringify(endpoint), "MUTINYBIM_AI_BASE_URL");
+}
+
 /** The bim-ai client options for an endpoint file: routes default to the first endpoint's first model for every task. */
 export function aiOptionsFor(file: AgentEndpointFile, env: Readonly<Record<string, string | undefined>>): AiClientOptions {
   const first = file.endpoints[0] as AiEndpoint;
@@ -175,21 +197,43 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
   const maxSteps = maxStepsText === undefined ? undefined : Number(maxStepsText);
   if (maxSteps !== undefined && (!Number.isSafeInteger(maxSteps) || maxSteps < 1)) throw new AgentUsageError(`--max-steps is a whole number of 1 or more, not ${maxStepsText}.`);
   const endpointPath = named.get("endpoint") ?? env.MUTINYBIM_AI_ENDPOINT;
-  if (!endpointPath) throw new AgentRefusal("Name the AI endpoint file with --endpoint <file.json> or MUTINYBIM_AI_ENDPOINT. It holds the address and models, and names the key's environment variable; never the key.");
-  const bytes = await io.readFileIfExists(endpointPath);
-  if (!bytes) throw new AgentRefusal(`There is no endpoint file ${endpointPath}.`);
-  const file = parseEndpointFile(new TextDecoder().decode(bytes), endpointPath);
+  let file: AgentEndpointFile;
+  if (endpointPath) {
+    const bytes = await io.readFileIfExists(endpointPath);
+    if (!bytes) throw new AgentRefusal(`There is no endpoint file ${endpointPath}.`);
+    file = parseEndpointFile(new TextDecoder().decode(bytes), endpointPath);
+  } else {
+    const fromEnv = endpointFromEnv(env);
+    if (!fromEnv) {
+      throw new AgentRefusal("Name the AI endpoint file with --endpoint <file.json> or MUTINYBIM_AI_ENDPOINT. It holds the address and models, and names the key's environment variable; never the key. For one OpenAI-compatible address, set MUTINYBIM_AI_BASE_URL and MUTINYBIM_AI_MODEL instead (and MUTINYBIM_AI_KEY if it needs a key).");
+    }
+    file = fromEnv;
+  }
 
   const { askPerson, checksGated, localRehearsal, runAgent, startLocalAgent, agentAiClient } = await import("@permitzip/bim-agent");
   const { remoteModelServer } = await import("@permitzip/bim-mcp/local");
-  const progress = (line: string) => io.stderr(terminalText(`[agent] ${line}`));
+  let streaming = false;
+  const progress = (line: string) => {
+    if (streaming) io.agentText?.("\n");
+    streaming = false;
+    io.stderr(terminalText(`[agent] ${line}`));
+  };
   progress(`model ${modelId} on ${url.replace(/\/\/[^@/]*@/, "//")}; AI ${file.endpoints.map((e) => e.id).join(", ")}; approve: ${approve}`);
   const agent = await startLocalAgent({
     server: remoteModelServer(url, [modelId]),
     repoRoot: io.repoRoot,
     ...(env.USER || env.USERNAME ? { person: env.USER || env.USERNAME } : {}),
     agentName: "mutiny agent",
-    approval: (host) => (approve === "checks" ? checksGated(localRehearsal(host)) : askPerson(io.ask ? (question) => io.ask!(terminalText(question)) : undefined)),
+    approval: (host) => {
+      const gate = approve === "checks" ? checksGated(localRehearsal(host)) : askPerson(io.ask ? (question) => io.ask!(terminalText(question)) : undefined);
+      return {
+        mode: gate.mode,
+        async decide(review) {
+          const decision = io.agentSignal?.aborted ? undefined : await gate.decide(review);
+          return !decision || io.agentSignal?.aborted ? { approved: false, message: "Cancelled before approval." } : decision;
+        },
+      };
+    },
   });
   let result: AgentResult;
   try {
@@ -197,7 +241,15 @@ export async function runAgentCommand(rest: readonly string[], io: MutinyIo): Pr
     result = await runAgent({
       task, modelId, ai, tools: agent.tools, state: agent.state,
       ...(maxSteps !== undefined ? { maxSteps } : {}),
-      onEvent: (e) => progress(e.type === "text" ? `says: ${e.line.split("\n")[0]?.slice(0, 200)}` : e.line),
+      ...(io.agentSignal ? { signal: io.agentSignal } : {}),
+      ...(io.agentText ? { onText: (delta: string) => {
+        io.agentText?.((streaming ? "" : "[agent] ") + terminalText(delta).replaceAll("\n", "\n[agent] "));
+        streaming = true;
+      } } : {}),
+      onEvent: (e) => {
+        if (io.agentText && e.type === "text") return;
+        progress(e.type === "text" ? `says: ${e.line.split("\n")[0]?.slice(0, 200)}` : e.line);
+      },
     });
   } finally {
     await agent.close();

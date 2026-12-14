@@ -58,6 +58,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("ai-summary-check compares against the saved Showcase without any provider", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["ai-summary-check"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Check the AI summary", value: {
+      levelNames: ofKind(result.model, "level").map((l) => field<string>(l, "name")).sort(),
+      walls: ofKind(result.model, "wall").length,
+    } }]);
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

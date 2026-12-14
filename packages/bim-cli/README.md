@@ -30,10 +30,21 @@ preview with your user permissions. Approval controls saving an edit.
 For a bearer token, set the environment variable and use
 `"auth": { "scheme": "bearer", "secretRef": "env:MUTINYBIM_AI_KEY" }`.
 
+Without an endpoint file, `MUTINYBIM_AI_BASE_URL` and `MUTINYBIM_AI_MODEL`
+name one OpenAI-compatible address (a firm proxy or a local server), with
+the key in `MUTINYBIM_AI_KEY` if it needs one. Every call goes there and
+nothing falls back to another address.
+
 The default `--approve ask` requires a terminal and a yes for each edit.
 With `--approve checks`, an unattended save requires a verified rehearsal
 of the same output on a copy. Builds without verification refuse the save.
 Use ask mode for exports and external analysis.
+
+For a read-only comparison on Showcase G-025, ask the agent to run the
+`ai-summary-check` example and report level names and the wall count.
+Provider text streams to stderr. Press Ctrl+C to cancel the current reply
+or pending approval. A cancellation or provider refusal exits 1 and leaves
+earlier saved changes in place. A refusal during planning stops the run.
 
 Read the Edits line or the `applies` array in `--json` to see what landed.
 Exit code 0 means the conversation finished, including a declined proposal.

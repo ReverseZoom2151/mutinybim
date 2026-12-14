@@ -13,7 +13,7 @@
 // Every apply carries the run's AgentRun in its request `_meta`; the host's approval gate decides (see approval.ts).
 // The loop never approves anything itself.
 
-import { isLlmError, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
+import { isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
 import { verificationOf, type AgentScript } from "./approval";
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
@@ -67,7 +67,7 @@ export interface AgentApply {
 export interface AgentResult {
   /** done: the LLM finished; stopped: a limit or a cancel ended it; failed: an error did. */
   readonly status: "done" | "stopped" | "failed";
-  readonly reason: "finished" | "budget" | "steps" | "aborted" | "error";
+  readonly reason: "finished" | "budget" | "steps" | "aborted" | "refused" | "error";
   /** The LLM's final answer, or why the run ended. */
   readonly message: string;
   readonly steps: number;
@@ -93,6 +93,8 @@ export interface AgentOptions {
   /** Longest tool answer passed to the LLM, in characters (default 12,000). */
   readonly resultChars?: number;
   readonly signal?: AbortSignal;
+  /** Live answer text only. Tool arguments and reasoning stay out of progress output. */
+  readonly onText?: (delta: string) => void;
   readonly onEvent?: (event: AgentEvent) => void;
 }
 
@@ -196,11 +198,15 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
           task, system, messages: extra.messages ?? messages, tools: specs, toolChoice: extra.toolChoice ?? "auto",
           maxOutputTokens: options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
           ...(options.signal ? { signal: options.signal } : {}), tag: { purpose: `agent:${task}`, runId: state.runId },
-        });
+        }, options.onText);
         if (!state.receipts.some((r) => r.id === reply.receipt.id)) state.addReceipt(reply.receipt);
         const u = reply.usage;
         emit({ type: "llm", step: steps, receipt: reply.receipt,
           line: `${task}: ${reply.receipt.endpointId}/${reply.receipt.llmModel ?? reply.receipt.upstreamId}, ${(u.inputTokens ?? 0) + (u.outputTokens ?? 0)} tokens${reply.toolCalls.length ? `, calls ${reply.toolCalls.map((c) => c.name).join(", ")}` : ""}` });
+        if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
+        if (reply.finish === "refused" || reply.finish === "content-filter") {
+          return end("stopped", "refused", "The provider declined this request.");
+        }
         return reply;
       } catch (err) {
         if (isLlmError(err) && err.kind === "context_overflow" && !shortened) {
@@ -209,7 +215,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         }
         if (isLlmError(err) && err.kind === "budget") return end("stopped", "budget", `Stopped: ${err.message}`);
         if (options.signal?.aborted || (isLlmError(err) && err.kind === "aborted")) return end("stopped", "aborted", "Stopped: the run was cancelled.");
-        return end("failed", "error", `The AI call failed: ${err instanceof Error ? err.message : String(err)}`);
+        return end("failed", "error", `The AI call failed: ${isLlmError(err) ? PLAIN_WORDS[err.kind] : "Unexpected provider error."}`);
       }
     }
   }
