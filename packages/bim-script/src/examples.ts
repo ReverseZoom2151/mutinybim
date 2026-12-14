@@ -219,6 +219,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change type", "panelboard", "disconnect", "single line", "equipment"],
   },
   {
+    name: "play-4d-schedule",
+    title: "Play the planned 4D schedule",
+    builds: "Compare planned work and linked phases across the two site stages on Showcase sheet C-103. Read only.",
+    fixture: "showcase",
+    topics: ["4d", "playback", "schedule", "construction stage", "planned progress", "phase", "showcase"],
+  },
+  {
     name: "undo-delete-keeps-phase",
     title: "Undo a deletion in a different group and phase",
     builds: "On Showcase E-001, prepare and inspect an isolated review wall, delete it in another active group and phase, then undo your own delete. Check the implicit defaults and explicitly authored membership.",

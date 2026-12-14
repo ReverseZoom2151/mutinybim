@@ -40,7 +40,8 @@ function staged(withStages = true, phased = false): ModelState {
 
 function Harness({ model, start, onDate }: { model: ModelState; start: string; onDate?: (d: string) => void }) {
   const [date, setDate] = useState(start)
-  return <ConstructionPlaybackBar model={model} date={date} onDate={(d) => { setDate(d); onDate?.(d) }} onClose={() => {}} />
+  const [follow, setFollow] = useState(false)
+  return <ConstructionPlaybackBar followPhase={follow} onFollowPhase={setFollow} model={model} date={date} onDate={(d) => { setDate(d); onDate?.(d) }} onClose={() => {}} />
 }
 
 const status = () => screen.getByTestId('construction-playback-status').textContent
@@ -58,13 +59,13 @@ test.each(['light', 'dark'] as const)('steps through planned stage dates in %s a
   expect(status()).toContain('0 due')
   expect(status()).toContain('1 in progress')
   expect(status()).toContain('1 not started')
-  expect(status()).toContain('1 element hidden until planned to start')
+  expect(status()).toContain('1 element pending')
   expect((screen.getByTestId('construction-playback-previous') as HTMLButtonElement).disabled).toBe(true)
 
   fireEvent.click(screen.getByTestId('construction-playback-next'))
   expect((screen.getByLabelText('Planned as of') as HTMLInputElement).value).toBe('2027-04-15')
   expect(status()).toContain('1 due')
-  expect(status()).toContain('0 elements hidden')
+  expect(status()).toContain('0 elements pending')
 
   fireEvent.click(screen.getByTestId('construction-playback-next'))
   expect(status()).toContain('2 due')
@@ -98,14 +99,19 @@ test('a model with no dated stage says how to add dates', () => {
 
 test('names the phase the model is drawn at when stages are linked to phases', () => {
   render(<Harness model={staged(true, true)} start="2027-03-01" />)
-  expect(screen.getByTestId('construction-playback-phase').textContent).toBe('Drawn at phase New construction, which the stage schedule links to this date.')
+  const toggle = screen.getByTestId('construction-playback-follow')
+  expect(toggle.getAttribute('aria-pressed')).toBe('false')
+  expect(screen.getByTestId('construction-playback-phase').textContent).toContain('Keeping view phase')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByTestId('construction-playback-phase').textContent).toContain('Drawn at phase New construction')
   fireEvent.click(screen.getByTestId('construction-playback-next'))
   expect(screen.getByTestId('construction-playback-phase').textContent).toContain('Drawn at phase Later building')
-  expect(screen.getByRole('region', { name: '4D playback' }).textContent).toContain('Elements in no dated stage show as that phase draws them')
+  expect(screen.getByRole('region', { name: '4D playback' }).textContent).toContain('Other visibility filters still apply')
 })
 
 test('without phase links the bar names no phase', () => {
   render(<Harness model={staged()} start="2027-03-01" />)
   expect(screen.queryByTestId('construction-playback-phase')).toBeNull()
-  expect(screen.getByRole('region', { name: '4D playback' }).textContent).toContain('Elements in no dated stage always show')
+  expect(screen.getByRole('region', { name: '4D playback' }).textContent).toContain('Other visibility filters still apply')
 })

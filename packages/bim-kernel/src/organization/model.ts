@@ -644,6 +644,8 @@ export interface DisplayContext {
    * (`plannedStateResolver`). Drawings and saved views never read it.
    */
   readonly plannedDate?: string;
+  /** Opt in to following linked phases during live playback. Otherwise keep the view phase. */
+  readonly followPlannedPhase?: boolean;
 }
 
 export function displayContextOf(view: ViewElement | null | undefined): DisplayContext {

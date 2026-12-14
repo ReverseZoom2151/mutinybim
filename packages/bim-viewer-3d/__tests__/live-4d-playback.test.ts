@@ -100,25 +100,38 @@ describe("live 4D playback: the 3D model follows the planned date", () => {
     for (const id of ["w-shell", "w-enclosure", "w-unstaged"]) expect(notADay?.(el(m, id))).toEqual(SHOW);
   });
 
+  it("keeps the view phase unless opted in and restores it when playback ends", () => {
+    const m = phased();
+    const before = JSON.stringify(m);
+    const later = el(m, "w-later");
+    const day = { plannedDate: "2027-06-01" };
+    expect(liveDisplayOf(m, day, null)?.(later).visible).toBe(false);
+    expect(liveDisplayOf(m, { ...day, followPlannedPhase: true }, null)?.(later)).toEqual(TONE);
+    for (const plannedDate of [undefined, "", "2027-02-29"]) {
+      expect(liveDisplayOf(m, { plannedDate, followPlannedPhase: true }, null)?.(later).visible).toBe(false);
+    }
+    expect(JSON.stringify(m)).toBe(before);
+  });
+
   it("work in a later phase than the view's appears as its stage starts", () => {
     const m = phased();
     // The view shows New construction (the active phase): without playback the later wall is not built yet.
     expect(liveDisplayOf(m, {}, null)?.(el(m, "w-later")).visible).toBe(false);
-    const under = liveDisplayOf(m, { plannedDate: "2027-06-01" }, null);
+    const under = liveDisplayOf(m, { followPlannedPhase: true, plannedDate: "2027-06-01" }, null);
     expect(under?.(el(m, "w-later"))).toEqual(TONE);
     // Earlier work still shows, drawn as the phase filter draws existing work.
     expect(under?.(el(m, "w-unstaged")).visible).toBe(true);
-    expect(liveDisplayOf(m, { plannedDate: "2027-08-27" }, null)?.(el(m, "w-later"))).toEqual(SHOW);
+    expect(liveDisplayOf(m, { followPlannedPhase: true, plannedDate: "2027-08-27" }, null)?.(el(m, "w-later"))).toEqual(SHOW);
   });
 
   it("work removed in a later phase shows while its earlier stage runs", () => {
     const m = phased();
-    const early = liveDisplayOf(m, { plannedDate: "2027-01-11" }, null);
+    const early = liveDisplayOf(m, { followPlannedPhase: true, plannedDate: "2027-01-11" }, null);
     expect(early?.(el(m, "w-fence"))).toEqual(TONE);
     // New construction work has not started on that day.
     expect(early?.(el(m, "w-unstaged")).visible).toBe(false);
     expect(early?.(el(m, "w-later")).visible).toBe(false);
     // Once the later stage is under way, the site wall is gone, as its phases say.
-    expect(liveDisplayOf(m, { plannedDate: "2027-06-01" }, null)?.(el(m, "w-fence")).visible).toBe(false);
+    expect(liveDisplayOf(m, { followPlannedPhase: true, plannedDate: "2027-06-01" }, null)?.(el(m, "w-fence")).visible).toBe(false);
   });
 });

@@ -28,7 +28,7 @@ export interface PlannedProgressAt {
   readonly date: string;
   /** Stages with planned dates, in sequence order. */
   readonly stages: readonly PlannedStageProgress[];
-  /** Stages missing a planned start or finish; their elements always show. */
+  /** Stages missing a planned start or finish; their elements keep the normal view filters. */
   readonly undatedStageIds: readonly string[];
   /** Ids per state, over every element in a dated stage. */
   readonly elementIds: Readonly<Record<PlannedStageState, readonly string[]>>;
@@ -111,7 +111,7 @@ export function plannedStateResolver(elements: Elements, date: string): (el: Bim
 }
 
 /**
- * The phase the live model is drawn at on `date` during playback: the latest
+ * The optional linked phase for `date` during playback: the latest
  * phase linked to a dated stage that has started by then, or, before any has
  * started, the earliest linked phase. So work in a later phase than the
  * view's appears as its stage starts, and work removed in a later phase

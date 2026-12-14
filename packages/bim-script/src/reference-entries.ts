@@ -306,6 +306,24 @@ export default defineScript({
 `,
   },
   {
+    name: "schedule.playback",
+    summary: "Read a planned 4D playback frame for YYYY-MM-DD. Returns start and finish dates, assigned element IDs by planned state, undated stages, and the optional linked phase (latest started phase or earliest link before work begins). Use reads.all for full membership. The live view keeps its phase until Follow linked phases is selected. Other visibility filters still apply. Leaves recorded progress unchanged.",
+    signature: "playback(ctx: ScriptContext, on: string): SchedulePlayback",
+    topics: ["schedule", "4d", "playback", "phase", "planned progress", "construction stage"],
+    example: `import { defineScript, schedule } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const frame = schedule.playback(ctx, "2026-06-20");
+    ctx.report("Linked phase", frame.linkedPhase);
+    ctx.report("Planned active elements", frame.elementIds["in-progress"]);
+  },
+});
+`,
+  },
+  {
     name: "schedule.stages",
     summary: "List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete. With `{ on: \"YYYY-MM-DD\" }` each dated stage also gets `plannedState` (not-started, in-progress or complete): what the schedule plans that day, as the editor's Play 4D schedule shows it. Planned dates only, never site progress.",
     signature: "stages(ctx: ScriptContext, options?: { readonly on?: string }): readonly ScheduleStageSummary[]",

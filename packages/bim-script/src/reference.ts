@@ -3801,6 +3801,13 @@ export interface CascadeShiftItem {
 export interface CascadeShiftPreview {
   readonly rootStageId: string; readonly requestedDeltaDays: number; readonly updates: readonly CascadeShiftItem[];
 }
+export interface SchedulePlayback {
+  readonly date: string;
+  readonly dates: readonly string[];
+  readonly linkedPhase: { readonly id: string; readonly name: string } | null;
+  readonly elementIds: Readonly<Record<PlannedStageState, readonly string[]>>;
+  readonly undatedStageIds: readonly string[];
+}
 export type PlannedStageState = "not-started" | "in-progress" | "complete";
 export type PackSet = unknown;
 export interface Money { readonly minor: number; readonly currency: string; }

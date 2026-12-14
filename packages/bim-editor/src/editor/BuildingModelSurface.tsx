@@ -518,7 +518,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** The free 3D model's phase, filter and group visibility (this tab only; saved views keep their own). Defaults to Show complete so multi-phase models open solid rather than halftoned. */
   const [freeDisplay, setFreeDisplay] = useState<DisplayContext>({ phaseFilterId: 'pf-complete' })
   /** 4D playback: the planned day the live model shows (Manage, then Play 4D schedule); null when playback is closed. */
-  const [playbackDate, setPlaybackDate] = useState<string | null>(null)
+  const [playback, setPlayback] = useState<{ scope: string; date: string; followPhase: boolean } | null>(null)
   // Start with the same visible geometry the first view will show, even on reconnect.
   const freeDisplayRef = useRef(freeDisplay)
   freeDisplayRef.current = freeDisplay
@@ -1305,10 +1305,16 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   // The live model draws by the open view's phase, phase filter and groups (or the free model's own choices).
   // 4D playback narrows the live model only, on top of the view's own choices; drawings never read it.
+  const playbackScope = (key: string) => JSON.stringify([projectId, pageBranch, key])
+  const scope = playbackScope(showDrawing ? 'drawing' : openKey)
+  const frame = playback?.scope === scope ? playback : null
+  useEffect(() => {
+    if (playback && !frame) setPlayback(null)
+  }, [playback, frame])
   const displayContext = useMemo<DisplayContext>(() => {
     const base = openView ? displayContextOf(openView) : freeDisplay
-    return playbackDate === null ? base : { ...base, plannedDate: playbackDate }
-  }, [openView, freeDisplay, playbackDate])
+    return frame ? { ...base, plannedDate: frame.date, followPlannedPhase: frame.followPhase } : base
+  }, [openView, freeDisplay, frame])
   useEffect(() => {
     sessionRef.current?.setDisplayContext(displayContext)
   }, [viewer, displayContext])
@@ -3895,7 +3901,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       openConstructionStages: () => openItem({ kind: 'hub', section: 'schedule' }),
       openConstructionPlayback: () => {
         const model = currentModel()
-        setPlaybackDate((open) => open ?? (model ? firstPlannedDate(model) : null) ?? new Date().toISOString().slice(0, 10))
+        const live3d = !showDrawing && ((open.kind === 'model' && open.mode === '3d') || openView?.viewType === 'three_d')
+        if (!live3d) openItem({ kind: 'model', mode: '3d' })
+        const date = (model ? firstPlannedDate(model) : null) ?? new Date().toISOString().slice(0, 10)
+        setPlayback(frame ?? { scope: live3d ? scope : playbackScope('model:3d'), date, followPhase: false })
       },
       openPricing: () => openItem({ kind: 'hub', section: 'pricing' }),
       openAddons: () => setOrganizationDialog('addons'),
@@ -4542,9 +4551,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               }
             </ModelFromStore>
           )}
-          {playbackDate !== null && !showDrawing && (
+          {frame && !showDrawing && (
             <ModelFromStore store={modelStore}>
-              {(shown) => shown && <ConstructionPlaybackBar model={shown} date={playbackDate} onDate={setPlaybackDate} onClose={() => setPlaybackDate(null)} />}
+              {(shown) => shown && <ConstructionPlaybackBar model={shown} date={frame.date} followPhase={frame.followPhase}
+                onDate={(date) => setPlayback({ ...frame, date })} onFollowPhase={(followPhase) => setPlayback({ ...frame, followPhase })} onClose={() => setPlayback(null)} />}
             </ModelFromStore>
           )}
           {pickingNorth && !showDrawing && (

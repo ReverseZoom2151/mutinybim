@@ -16,14 +16,12 @@ const HIDDEN: ElementDisplay = { visible: false, halftone: false, dashed: false 
 /**
  * Null when nothing narrows the live model (no open view and no display
  * choices). With a 4D playback date (`ctx.plannedDate`), work planned to
- * start later hides and work under way draws halftone. When dated stages are
- * linked to phases, the model is drawn at the phase of the latest stage
- * started by then instead of the view's phase.
+ * start later hides and work under way draws halftone. Follow the latest
+ * linked phase only when explicitly selected for this playback session.
  */
 export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, view: CategoryView | null): ((el: BimElement) => ElementDisplay) | null {
   const plannedDate = ctx?.plannedDate && isPlannedDate(ctx.plannedDate) ? ctx.plannedDate : null;
-  // Playback draws at the phase of the latest stage under way (`plannedPhaseAt`), not the view's own.
-  const playbackPhase = plannedDate ? plannedPhaseAt(model, plannedDate) : null;
+  const playbackPhase = plannedDate && ctx?.followPlannedPhase === true ? plannedPhaseAt(model, plannedDate) : null;
   const shown = ctx && playbackPhase ? { ...ctx, phaseId: playbackPhase.id } : ctx;
   const resolve = shown ? displayResolver(model, shown) : null;
   const lookView = view?.props ? view : null;

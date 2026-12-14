@@ -11,6 +11,8 @@ export interface ConstructionPlaybackBarProps {
   /** The day the live model shows (YYYY-MM-DD), or what the person is typing. */
   readonly date: string
   readonly onDate: (date: string) => void
+  readonly followPhase: boolean
+  readonly onFollowPhase: (follow: boolean) => void
   readonly onClose: () => void
 }
 
@@ -25,12 +27,11 @@ export function firstPlannedDate(model: ModelState): string | null {
  * work under way draws halftone. Planned dates only, never site progress. It
  * changes nothing in the model and drawings do not follow it.
  */
-export function ConstructionPlaybackBar({ model, date, onDate, onClose }: ConstructionPlaybackBarProps) {
+export function ConstructionPlaybackBar({ model, date, onDate, followPhase, onFollowPhase, onClose }: ConstructionPlaybackBarProps) {
   const [playing, setPlaying] = useState(false)
   const dates = useMemo(() => plannedStageDates(model.elements), [model.elements])
   const valid = isPlannedDate(date)
   const progress = useMemo(() => (valid ? plannedProgressAt(model.elements, date) : null), [model.elements, date, valid])
-  // Stages linked to phases: the live model is drawn at the latest started stage's phase (`liveDisplayOf`).
   const phase = useMemo(() => (valid ? plannedPhaseAt(model, date) : null), [model, date, valid])
   const next = valid ? dates.find((d) => d > date) : dates[0]
   const previous = valid ? dates.findLast((d) => d < date) : undefined
@@ -80,16 +81,20 @@ export function ConstructionPlaybackBar({ model, date, onDate, onClose }: Constr
               <Badge variant="outline">{count('complete')} due</Badge>
               <Badge variant="outline">{count('in-progress')} in progress (halftone)</Badge>
               <Badge variant="outline">{count('not-started')} not started</Badge>
-              <span className="text-(--mutiny-muted)">{hidden === 1 ? '1 element' : `${hidden} elements`} hidden until planned to start.</span>
+              <span className="text-(--mutiny-muted)">{hidden === 1 ? '1 element' : `${hidden} elements`} pending by schedule.</span>
             </p>
           ) : (
             <p className="text-xs text-(--mutiny-danger)" role="alert">Pick a date to see what the schedule plans for it.</p>
           )}
           {phase && (
-            <p className="text-xs" data-testid="construction-playback-phase">Drawn at phase {phase.name}, which the stage schedule links to this date.</p>
+            <div className="flex items-center gap-2 text-xs" data-testid="construction-playback-phase">
+              <Button size="sm" variant={followPhase ? 'default' : 'outline'} aria-pressed={followPhase}
+                onClick={() => onFollowPhase(!followPhase)} data-testid="construction-playback-follow">Follow linked phases</Button>
+              <span>{followPhase ? 'Drawn at phase' : 'Keeping view phase. Linked phase is'} {phase.name}.</span>
+            </div>
           )}
           <p className="text-xs text-(--mutiny-muted)">
-            Planned dates only, not site progress. Elements in no dated stage {phase ? 'show as that phase draws them' : 'always show'}{progress && progress.undatedStageIds.length > 0 ? `; ${progress.undatedStageIds.length === 1 ? '1 stage has' : `${progress.undatedStageIds.length} stages have`} no planned dates` : ''}. Drawings and the model do not change.
+            Planned dates only, not site progress. Other visibility filters still apply{progress && progress.undatedStageIds.length > 0 ? `; ${progress.undatedStageIds.length === 1 ? '1 stage has' : `${progress.undatedStageIds.length} stages have`} incomplete dates` : ''}. Drawings and the model do not change.
           </p>
         </>
       )}

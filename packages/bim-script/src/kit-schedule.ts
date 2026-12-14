@@ -4,6 +4,8 @@ import {
   constructionStages,
   organizationOf,
   plannedProgressAt,
+  plannedPhaseAt,
+  plannedStageDates,
   previewStageCascadeShift,
   stageMembersOf,
   type CascadeShiftPreview,
@@ -101,6 +103,15 @@ const PLACEHOLDER_DATA_DATE = "2000-01-01";
  * cascading date-shift previews. Every edit writes clean kernel `construction_stage` commands.
  */
 export const schedule = {
+  /** Planned playback dates, element states and the optional phase link. Does not change the view. */
+  playback(ctx: ScriptContext, on: string) {
+    return onWorking(ctx, "schedule.playback", (model) => {
+      const { date, elementIds, undatedStageIds } = plannedProgressAt(model.elements, on);
+      return { date, dates: plannedStageDates(model.elements), linkedPhase: plannedPhaseAt(model, on), elementIds, undatedStageIds };
+    });
+  },
+
+
   /**
    * List all construction stages and milestones in sequence order with element counts and CPM metadata.
    * With `on` (YYYY-MM-DD), each dated stage also says what the schedule plans for it that day

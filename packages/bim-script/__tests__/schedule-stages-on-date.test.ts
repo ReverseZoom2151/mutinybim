@@ -53,3 +53,13 @@ it("says what the schedule plans for each dated stage on a date", async () => {
 it("refuses a date that is not YYYY-MM-DD, saying how to write it", async () => {
   await expect(report((ctx) => schedule.stages(ctx, { on: "2027-02-30" }))).rejects.toThrow('"2027-02-30" is not a date. Write it as YYYY-MM-DD');
 });
+
+it("reports the shared milestone once and separates pending, active and undated work", async () => {
+  const out = await report((ctx) => schedule.playback(ctx, "2027-03-10"));
+  if (out.kind !== "edits") throw new Error("Missing frame");
+  expect(out.report?.[0]?.value).toEqual({
+    date: "2027-03-10", dates: ["2027-03-01", "2027-04-15", "2027-06-01"], linkedPhase: null,
+    elementIds: { "in-progress": ["south-1"], "not-started": ["north-1"], complete: [] },
+    undatedStageIds: ["undated"],
+  });
+});
