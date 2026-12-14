@@ -3,7 +3,7 @@ import { link, lstat, mkdir, readdir, realpath, unlink, writeFile } from "node:f
 import path from "node:path";
 import { canonicalize, reviewSourceIntake, sha256HexOf, sourceAliasKey, type SourceIntakeReview } from "@permitzip/bim-kernel";
 import { drawings } from "@permitzip/bim-mcp-packs";
-import { hashBytes, osCode, probeCandidate, readBounded, readManifest, readPin, SourceIntakeError,
+import { hashBytes, isDenied, osCode, probeCandidate, readBounded, readManifest, readPin, SourceIntakeError,
   SourceReadBudget, SourceReadBudgetError, withinOrSame, type Manifest, type Mount, type SourceReadLimits } from "./source-intake-probe";
 
 type Binding = Pick<Mount, "id" | "sentinel" | "files"> & { readonly root: string; readonly candidateId: string };
@@ -223,7 +223,7 @@ async function saveCopies(store: string, projectId: string, copies: ReadonlyMap<
   }
 }
 
-async function verifyAlias(store: string, ledger: Ledger, name?: string) {
+async function verifyAlias(manifest: Manifest, store: string, ledger: Ledger, name?: string) {
   const key = name ? sourceAliasKey(name) : undefined;
   const live = key ? ledger.aliases.get(key) : undefined;
   if (!live) return fail("There is no current alias by that name.");
@@ -238,10 +238,20 @@ async function verifyAlias(store: string, ledger: Ledger, name?: string) {
       const binding = ledger.bindings.get(row.mountId);
       const pin = binding?.files.find(({ id, sha256 }) => id === row.fileId && sha256 === row.sha256);
       if (!binding || !pin) return { ...result, status: "stale" };
+      // A receipt identifies previously approved bytes. Only the current
+      // manifest grants access to a candidate and its declared paths.
+      const mounts = manifest.mounts.filter(({ id }) => id === binding.id);
+      const mount = mounts[0];
+      const candidates = mount?.candidates.filter(({ id }) => id === binding.candidateId) ?? [];
+      const files = mount?.files.filter(({ id }) => id === pin.id) ?? [];
+      if (mounts.length !== 1 || !mount || candidates.length !== 1 || files.length !== 1 ||
+          mount.sentinel.path !== binding.sentinel.path || files[0]!.path !== pin.path) return { ...result, status: "denied" };
+      if (mount.sentinel.sha256 !== binding.sentinel.sha256 || files[0]!.sha256 !== pin.sha256) return { ...result, status: "stale" };
+      if (await realpath(candidates[0]!.root) !== binding.root) return { ...result, status: "denied" };
       await readPin(binding.root, binding.sentinel);
       await readPin(binding.root, pin);
     }
-  } catch { return { ...result, status: "stale" }; }
+  } catch (error) { return { ...result, status: isDenied(error) ? "denied" : "stale" }; }
   return { ...result, status: "verified" };
 }
 
@@ -259,9 +269,8 @@ async function executeLocalSourceIntake(action: string, manifestFile: string, op
   const store = await checkStore(manifest);
   const ledger = await readLedger(store, manifest.projectId, budget);
   for (const { root } of ledger.bindings.values()) {
-    let actual = root;
-    try { actual = await realpath(root); } catch { /* The recorded inactive binding still counts. */ }
-    if ([root, actual].some((value) => withinOrSame(store, value) || withinOrSame(value, store))) {
+    // The receipt already stores a canonical root. Never probe a withdrawn root.
+    if (withinOrSame(store, root) || withinOrSame(root, store)) {
       return fail("Use a separate private receipt store outside every recorded source root.");
     }
   }
@@ -270,7 +279,7 @@ async function executeLocalSourceIntake(action: string, manifestFile: string, op
     return { status: "history", head: ledger.head, receipts: ledger.entries.map(({ receipt, kind, reverses, ordinal }) => ({ receipt, kind, reverses, ordinal })),
       aliases: Array.from(ledger.aliases.values(), ({ row, receipt }) => ({ destination: row.destination, transfer: row.transfer, receipt, sha256: row.sha256 })) };
   }
-  if (action === "verify") return verifyAlias(store, ledger, options.get("alias"));
+  if (action === "verify") return verifyAlias(manifest, store, ledger, options.get("alias"));
   if (action === "undo-preview" || action === "undo") {
     const reverses = options.get("receipt");
     const event = ledger.entries.find(({ receipt, kind }) => receipt === reverses && kind === "apply");

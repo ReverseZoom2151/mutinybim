@@ -69,6 +69,7 @@ export class SourceReadBudget {
 const message = (text: string): never => { throw new SourceIntakeError(text); };
 export const osCode = (error: unknown) =>
   typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+export const isDenied = (error: unknown) => osCode(error) === "EACCES" || osCode(error) === "EPERM";
 export const hashBytes = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 function record(value: unknown): Record<string, unknown> {
@@ -175,12 +176,13 @@ export async function probeCandidate(mount: Mount, candidate: Candidate, store: 
   try {
     root = await realpath(candidate.root);
     if (!(await stat(root)).isDirectory()) return { status: "wrong" };
-  } catch { return { status: "disconnected" }; }
+  } catch (error) { return { status: isDenied(error) ? "denied" : "disconnected" }; }
   if (withinOrSame(root, store) || withinOrSame(store, root)) return { status: "wrong" };
   try {
     for (const pin of [mount.sentinel, ...mount.files]) await readPin(root, pin, budget);
   } catch (error) {
     if (error instanceof SourceReadBudgetError) return { status: "not-checked" };
+    if (isDenied(error)) return { status: "denied" };
     const code = osCode(error);
     return { status: code === "ENOENT" || code === "ENOTDIR" ? "missing" : code ? "disconnected" : "wrong" };
   }

@@ -1,5 +1,5 @@
 /** Mount states come from a trusted host's exact read probes, not a path or name guess. */
-export type SourceCandidateStatus = "available" | "read-only" | "missing" | "disconnected" | "wrong" | "not-checked";
+export type SourceCandidateStatus = "available" | "read-only" | "missing" | "denied" | "disconnected" | "wrong" | "not-checked";
 export type SourceMountStatus = SourceCandidateStatus | "ambiguous";
 
 export interface SourceCandidateWitness {
@@ -64,7 +64,7 @@ export function sourceAliasKey(name: string): string | undefined {
   return normal.toLowerCase().normalize("NFC");
 }
 
-const states: ReadonlySet<SourceCandidateStatus> = new Set(["available", "read-only", "missing", "disconnected", "wrong", "not-checked"]);
+const states: ReadonlySet<SourceCandidateStatus> = new Set(["available", "read-only", "missing", "denied", "disconnected", "wrong", "not-checked"]);
 
 function uniqueIds(rows: readonly { readonly id: string }[], label: string): void {
   const ids = new Set<string>();
@@ -84,6 +84,8 @@ function selectMount(mount: SourceMountWitness): SourceMountReview {
   if (verified.length > 1) return { id: mount.id, candidates, status: "ambiguous" };
   // An unexamined candidate could also match the pins. A known match is not a unique one.
   if (candidates.some(({ status }) => status === "not-checked")) return { id: mount.id, candidates, status: "not-checked" };
+  // An inaccessible candidate cannot establish a unique match.
+  if (!candidates.length || candidates.some(({ status }) => status === "denied")) return { id: mount.id, candidates, status: "denied" };
   const proven = verified[0];
   if (proven) return { id: mount.id, candidates, status: proven.status, candidateId: proven.id };
   return { id: mount.id, candidates,

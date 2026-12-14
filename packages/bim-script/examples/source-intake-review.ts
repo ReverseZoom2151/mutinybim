@@ -12,6 +12,7 @@ export default defineScript({
   run(ctx, values) {
     const report = documents.reviewSourceIntake({
       mounts: [
+        { id: "withdrawn", pinnedFileIds: ["base"], candidates: [] },
         { id: "survey", pinnedFileIds: ["base", "notes"], candidates: [{ id: "old", status: "disconnected" }, { id: "relink", status: "read-only" }] },
         { id: "structural", pinnedFileIds: ["grid"], candidates: [{ id: "a", status: "available" }, { id: "b", status: "available" }] },
       ],

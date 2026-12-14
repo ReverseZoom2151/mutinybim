@@ -563,7 +563,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         }
         const result = await runLocalSourceIntake(action, manifest, parsed.named);
         out(result, JSON.stringify(result, null, 2));
-        return "status" in result && (result.status === "stale" || result.status === "not-checked") ? 1 : 0;
+        return "status" in result && (result.status === "denied" || result.status === "stale" || result.status === "not-checked") ? 1 : 0;
       }
       case "federation":
         try {

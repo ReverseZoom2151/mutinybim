@@ -29,7 +29,7 @@ Prefix each relative file path with its declared root, with forward slashes. Roo
 }
 ```
 
-The sample digests are placeholders. `health` distinguishes a disconnected or inaccessible root, a missing pinned file under a reachable root, wrong bytes, an exact read-only or writable root, and multiple exact candidates. When the local read limit prevents a complete inventory, it reports Not checked; a candidate it has not verified cannot be ruled out. It does not prefer writable over read-only, pick among multiple candidates, or silently change an established mount's sentinel.
+The sample digests are placeholders. `health` distinguishes a disconnected root, denied access, a missing pinned file under a reachable root, wrong bytes, an exact read-only or writable root, and multiple exact candidates. When the local read limit prevents a complete inventory, it reports Not checked; a candidate it has not verified cannot be ruled out. It does not prefer writable over read-only, pick among multiple candidates, or silently change an established mount's sentinel.
 
 ## Review, approve and reverse
 
@@ -46,6 +46,8 @@ mutiny source undo source-intake.json --receipt sha256:<apply-receipt> --approve
 A preview writes nothing. It reports conflicting destinations individually, including aliases equal across case or Unicode spelling and aliases that overlap as file and parent. A partial batch applies only ready rows. Any changed source pin, scope or approval history invalidates the old digest. When a root is successfully rechecked, apply can record that binding independently of blocked alias rows.
 
 An alias is a logical project destination, not an operating-system symlink or an exported file. A copy stores the reviewed bytes once under their SHA-256 in `objects/`. A link records the logical source and pin, and verify checks them against the exact currently bound root. The private receipt retains the original name and physical source evidence. Preview, history and verify do not list those paths. The actual object or receipt stays local and is not shared or issued.
+
+The current manifest grants source access for each command. Removing the candidate or its pinned path withdraws that access on the next invocation. A historical receipt cannot authorize a probe. Link verification returns `denied` on withdrawal or permission refusal and `stale` for changed pinned bytes. Private copies remain independently verifiable. An empty candidate list or a permission refusal blocks automatic selection, including when another candidate matches. Review a new manifest to authorize a replacement root. Another operator's recorded binding change invalidates all pending approval digests, even if the earlier source bytes are restored.
 
 Undo appends a receipt withdrawing aliases still owned by that original apply receipt. It leaves the binding, old receipts, copies and originals untouched. To change the binding, declare another root under the same logical source, verify the same sentinel and expected file hashes, then review and apply the new plan. The store is append-only from the command, not a signed log or hosted access-control mechanism.
 

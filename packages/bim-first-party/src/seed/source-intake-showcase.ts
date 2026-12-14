@@ -3,6 +3,7 @@ import { reviewSourceIntake, type Command } from "@permitzip/bim-kernel";
 export function sourceIntakeShowcaseCommands(): readonly Command[] {
   const intake = reviewSourceIntake({
     mounts: [
+      { id: "withdrawn", pinnedFileIds: ["base"], candidates: [] },
       { id: "survey", pinnedFileIds: ["base", "notes"], candidates: [{ id: "old", status: "disconnected" }, { id: "relink", status: "read-only" }] },
       { id: "structure", pinnedFileIds: ["grid"], candidates: [{ id: "a", status: "available" }, { id: "b", status: "available" }] },
       { id: "enclosure", pinnedFileIds: ["details"], candidates: [{ id: "candidate", status: "wrong" }] },

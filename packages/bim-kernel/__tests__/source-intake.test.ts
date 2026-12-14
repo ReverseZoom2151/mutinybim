@@ -7,10 +7,11 @@ describe("source intake review", () => {
       { id: "missing", pinnedFileIds: [], candidates: [{ id: "a", status: "missing" }] },
       { id: "disconnected", pinnedFileIds: [], candidates: [{ id: "a", status: "disconnected" }] },
       { id: "wrong", pinnedFileIds: [], candidates: [{ id: "a", status: "wrong" }] },
+      { id: "blocked", pinnedFileIds: [], candidates: [{ id: "one", status: "available" }, { id: "two", status: "denied" }] },
       { id: "bound", pinnedFileIds: [], candidates: [{ id: "a", status: "available", physical: "secret-root" } as never] },
     ] });
     expect(out.mounts.map(({ status, candidateId }) => [status, candidateId])).toEqual([
-      ["ambiguous", undefined], ["missing", undefined], ["disconnected", undefined], ["wrong", undefined], ["available", "a"],
+      ["ambiguous", undefined], ["missing", undefined], ["disconnected", undefined], ["wrong", undefined], ["denied", undefined], ["available", "a"],
     ]);
     expect(JSON.stringify(out)).not.toContain("secret-root");
   });

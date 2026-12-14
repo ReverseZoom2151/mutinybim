@@ -698,6 +698,7 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "G-708") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("withdrawn: denied");
         expect(plainSvg).toContain("survey: read-only");
         expect(plainSvg).toContain("structure: ambiguous");
         expect(plainSvg).toContain("Review/Base.dxf: ready (copy)");

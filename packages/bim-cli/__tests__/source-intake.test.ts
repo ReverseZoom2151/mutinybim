@@ -127,6 +127,55 @@ describe("private local source intake", () => {
     expect(await call("health")).toMatchObject({ identityChanged: ["survey"], bindingChanges: [] });
   });
 
+  it("uses only the current grant and refuses a superseded relink without probing historical roots", async () => {
+    const link = option(["alias", "Drawings/Notes.txt"]);
+    const record = async () => call("apply", option(["approve-digest", approval(await call("preview"))]));
+    await record();
+    const config = contents();
+    const mount = config.mounts[0]!;
+    const configure = () => writeFile(manifest, JSON.stringify(config));
+    mount.candidates = [];
+    await configure();
+    const paths = jest.spyOn(require("node:fs/promises"), "realpath");
+    try {
+      expect(await call("verify", link)).toMatchObject({ status: "denied" });
+      expect(await call("verify", option(["alias", "Drawings/Issued.dxf"]))).toMatchObject({ status: "verified" });
+      expect(await call("health")).toMatchObject({ mounts: [{ status: "denied" }] });
+      await call("history");
+      expect(paths.mock.calls.filter(([name]) => String(name).startsWith(file("new")))).toEqual([]);
+    } finally { paths.mockRestore(); }
+
+    await mkdir(file("mirror"));
+    await writeFile(file("mirror/identity.txt"), sentinel);
+    await writeFile(file("mirror/Original drawing.dxf"), drawing);
+    await writeFile(file("mirror/Original note.txt"), "changed");
+    mount.candidates = [{ id: "mirror", root: "mirror", readOnly: true }];
+    await configure();
+    expect(await call("health")).toMatchObject({ mounts: [{ status: "wrong" }], bindingChanges: [] });
+    await writeFile(file("mirror/Original note.txt"), original);
+    expect(await call("health")).toMatchObject({ mounts: [{ status: "read-only" }] });
+    const pending = await call("preview");
+    expect(await call("verify", link)).toMatchObject({ status: "denied" });
+    mount.candidates.push({ id: "new", root: "new" });
+    await configure();
+    expect(await call("health")).toMatchObject({ mounts: [{ status: "ambiguous" }], bindingChanges: [] });
+    mount.candidates.pop();
+    mount.files[1]!.sha256 = hash("replacement");
+    await writeFile(file("mirror/Original note.txt"), "replacement");
+    await configure();
+    await record();
+    expect(await call("verify", link)).toMatchObject({ status: "stale" });
+    // Restore the losing client's exact bytes and manifest. Only the ledger changed.
+    mount.files[1]!.sha256 = hash(original);
+    await writeFile(file("mirror/Original note.txt"), original);
+    await configure();
+    await expect(call("apply", option(["approve-digest", approval(pending)]))).rejects.toThrow("exact digest");
+    expect(await readdir(file("private/receipts"))).toHaveLength(2);
+    await record();
+    expect(await call("verify", link)).toMatchObject({ status: "verified" });
+    expect(await readFile(file("new/Original note.txt"), "utf8")).toBe(original);
+  });
+
   it("reports incomplete inventory without selecting the first match or issuing a preview approval", async () => {
     const config = contents();
     config.mounts[0]!.candidates = [{ id: "new", root: "new", readOnly: true }, { id: "mirror", root: "mirror" }];
