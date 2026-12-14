@@ -46,7 +46,7 @@ import { refitTouched } from "./fitting-follow";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
 import { chooseFitting } from "./follow-core";
 import { branchLabelOnFace, packFittingFamilyRow, type FittingFamilyRow } from "../registry/fitting-family-point";
-import { anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor } from "./route-angles";
+import { arbitraryPipeHeadings, anyAngleTurnLimit, ductLegPlanIssue, elbowTurnFor } from "./route-angles";
 import { workingAngleOf } from "../work-frame";
 import { isSlopeAt, pipeTurnAngles, runSlopeAngles, turnAnglesWords } from "./pipe/turn-angles";
 import { floorForPiece, floorsBetween, frameShiftMm, heightFrameOf, leavesStorey, levelsByHeight, partitionOnFloor, portInfoIn } from "./levels-across";
@@ -478,7 +478,7 @@ interface LegIssue {
   readonly message: string;
 }
 
-function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0): LegIssue | null {
+function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pipeAngles?: readonly number[], riseSlopes?: readonly number[], units: UnitSystem = DEFAULT_UNIT_SYSTEM, workFrameDeg = 0, arbitraryHeading = false): LegIssue | null {
   const geometry = (message: string): LegIssue => ({ code: "unsupported_geometry", message });
   // Pipe may be pitched off level up to MAX_PITCH_IN_PER_FT (a sloped drain).
   const flat = Math.abs(v.z) < 0.01 || (pipe && Math.abs(v.z) <= (Math.hypot(v.x, v.y) * MAX_PITCH_IN_PER_FT) / 12 + 0.01);
@@ -489,7 +489,7 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
     if (Math.abs(v.z) < 25.4) return geometry(`Leg ${i + 1} is ${fineLengthText(Math.abs(v.z), units)} off level, so it reads as a slope; legs run level, straight up and down, or ${at}. Meeting a connector, leave out elevation_ft and the route takes the connector's height`);
     return geometry(`Leg ${i + 1} climbs at an angle; legs run level, straight up and down, or ${at}`);
   }
-  if (!plumb) {
+  if (!plumb && !arbitraryHeading) {
     const planWhy = ductLegPlanIssue(i, v, pipe, pipeAngles, workFrameDeg, units, minStraight);
     if (planWhy) return geometry(planWhy);
   }
@@ -551,7 +551,11 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const maxTurn = anyAngleTurnLimit(cmd.domain) ?? undefined;
   // Rises slope at the angles the run's elbow families are made for (`runSlopeAngles`).
   const riseSlopes = runSlopeAngles(cmd.domain, system.systemKind, cmd.size);
-  let nodes = routeNodes(b, start, end, turnDepth, riseSlopes);
+  const freeHeading = arbitraryPipeHeadings(cmd.domain, system.systemKind);
+  // Two fixed ports determine the pitch and bearing of a straight reach.
+  let nodes = freeHeading && start && end && cmd.from?.kind === "part" && cmd.to?.kind === "part" && cmd.points.length === 0
+    ? [start.position, end.position]
+    : routeNodes(b, start, end, turnDepth, riseSlopes);
   if (nodes.length < 2) refuse("invalid_value", "A route needs at least two points far enough apart");
   if (profile && (b.otherLevels.size > 0 || nodes.some((point) => Math.abs(point.z - (nodes[0]?.z ?? point.z)) > 0.001))) {
     refuse("unsupported_geometry", "A profile path stays level. Use separate level runs instead of a riser or slope");
@@ -608,7 +612,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const to = pts[i + 1];
     if (!from || !to) continue;
     const v = sub3(to, from);
-    const issue = legIssue(i, v, minStraight, pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg);
+    const issue = legIssue(i, v, minStraight, pipe, pipeAngles, riseSlopes, unitSystemOf(model), workDeg, freeHeading);
     if (issue) {
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
