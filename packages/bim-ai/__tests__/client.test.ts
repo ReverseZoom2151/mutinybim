@@ -277,3 +277,37 @@ describe("endpoint config", () => {
     await expect(t.c.complete(ASK)).rejects.toMatchObject({ kind: "unsupported", message: expect.stringMatching(/does not speak anthropic-messages/) });
   });
 });
+
+describe("refusals, live text and cancelling", () => {
+  it("reads an OpenAI refusal field as refused, even when the finish reason is stop", async () => {
+    const t = client([{ status: 200, body: chatSse([{ choices: [{ index: 0, delta: { content: "partial " } }] },
+      { choices: [{ index: 0, delta: { refusal: "declined" }, finish_reason: "stop" }] }]) }]);
+    const r = await t.c.complete(ASK);
+    expect(r.finish).toBe("refused");
+    expect(r.receipt.finish).toBe("refused");
+  });
+
+  it("hands complete()'s text to an observer as it arrives, and then no longer retries a cut stream", async () => {
+    const seen: string[] = [];
+    const t = client([{ status: 200, body: chatSse(chatText("hello there")) }]);
+    const r = await t.c.complete(ASK, (delta) => seen.push(delta));
+    expect(seen.join("")).toBe("hello there");
+    expect(seen.length).toBeGreaterThan(1);
+    expect(r.text).toBe("hello there");
+
+    const cut = [{ choices: [{ index: 0, delta: { content: "par" } }] }];
+    const u = client([{ status: 200, body: chatSse(cut, false) }, { status: 200, body: chatSse(chatText("whole")) }]);
+    await expect(u.c.complete(ASK, () => undefined)).rejects.toMatchObject({ kind: "network" });
+    expect(u.sent).toHaveLength(1);
+  });
+
+  it("stops reading a stream as soon as the caller cancels", async () => {
+    const abort = new AbortController();
+    const seen: string[] = [];
+    const t = client([{ status: 200, body: chatSse(chatText("one two three")) }]);
+    await expect(t.c.complete({ ...ASK, signal: abort.signal }, (delta) => { seen.push(delta); abort.abort(); }))
+      .rejects.toMatchObject({ kind: "aborted" });
+    expect(seen).toHaveLength(1);
+    expect(t.sent).toHaveLength(1);
+  });
+});
