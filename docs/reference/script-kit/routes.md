@@ -23,7 +23,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.removeBranch`](#routesremovebranch): Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors.
 - [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.
 - [`routes.drop`](#routesdrop): The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.
-- [`routes.connectInto`](#routesconnectinto): Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope.
+- [`routes.connectInto`](#routesconnectinto): Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. `points` (one end, a named run) makes it follow the drawn path: through the points, then square onto the run.
 - [`routes.legalAngles`](#routeslegalangles): Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
 - [`routes.planLRoute`](#routesplanlroute): Computes a clean in-plane orthogonal route (1 straight leg, 2-leg L-bend, or 3-leg Z-jog) between two plan points, optionally honoring connector exit/entry directions.
 - [`routes.setSystemGraphics`](#routessetsystemgraphics): Overrides a system's colour, line pattern, line weight, or repeating inline service code ("CW", "SAN", "G"; "" hides the code, null resets to default).
@@ -681,13 +681,13 @@ export default defineScript({
 
 ## routes.connectInto
 
-Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. For non-gravity runs (ducts and pressure pipes) positioned below or above a level trunk, automatically taps the trunk's bottom or top face instead of jogging out to the side. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).
+Connects open ends (fixture connectors, pump discharges, run ends) into a run or the nearest one, with the system's fittings and slope. `points` (one end, a named run) makes it follow the drawn path: through the points, then square onto the run. Without points, non-gravity runs below or above a level trunk can tap its bottom or top face automatically. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).
 
 ```ts
-connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean }): string
+connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean; points?: readonly { x: Measure; y: Measure; height?: Measure }[] }): string
 ```
 
-Topics: connect fixtures, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, lifted discharge
+Topics: connect fixtures, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, lifted discharge, drawn path, dog-leg
 
 <details><summary>Example script</summary>
 
@@ -699,6 +699,8 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     routes.connectInto(ctx, { from: [{ elementId: "wc-1", port: "waste" }, { elementId: "lav-1", port: "waste" }], into: "nearest" });
+    // The drawing's dog-leg from one end into a named run: through the points, then square onto the run.
+    routes.connectInto(ctx, { from: [{ elementId: "vav-1", port: "inlet" }], into: "sa-trunk-s1", points: [{ x: units.mm(2950), y: units.mm(800) }, { x: units.mm(2550), y: units.mm(400) }] });
   },
 });
 ```
