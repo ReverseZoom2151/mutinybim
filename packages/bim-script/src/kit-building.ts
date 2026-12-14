@@ -92,6 +92,10 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
+import { previewSpaceDelete, type SpaceDeletePreview } from "./space-delete-preview";
+export type { SpaceImpact } from "./space-impact";
+export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDeleteReference, SpaceDeleteRelationship } from "./space-delete-preview";
+import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
@@ -790,6 +794,10 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
 }
 
 export const building = {
+  /** Read the exact native delete outcome and known direct relationships without deleting anything. */
+  previewSpaceDelete(ctx: ScriptContext, spaceId: string, expected?: SpaceRejoinSnapshot): SpaceDeletePreview {
+    return previewSpaceDelete(ctx, spaceId, expected);
+  },
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
   setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
     if (unitSystem !== "imperial" && unitSystem !== "metric") {
@@ -1713,6 +1721,11 @@ export const building = {
     ctx.edit({ type: "create_space", spaces: [space] });
     return spaceId;
   },
+  /** Review what rejoining a saved native split would do, without editing it. */
+  previewSpaceRejoin(ctx: ScriptContext, spec: SpaceRejoinSpec): SpaceRejoinReview {
+    return previewSpaceRejoin(ctx, spec);
+  },
+
   /** Edits an existing space's number, name, level, outline, pinned use (`null` clears), occupants (`null` reverts to use default), heights, or note. */
   editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void {
     const use = changes.use === undefined ? undefined : changes.use === null ? null : resolveSpaceUse(ctx, changes.use);
