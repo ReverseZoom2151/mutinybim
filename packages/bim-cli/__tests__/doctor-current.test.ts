@@ -16,7 +16,7 @@ function harness(overrides: Partial<MutinyIo> = {}) {
   const writeNewFile = jest.fn();
   const io: MutinyIo = {
     repoRoot: root, readFile: jest.fn(), readFileIfExists, writeFile, writeNewFile,
-    stdout, stderr: jest.fn(), ...overrides,
+    stdout, stderr: jest.fn(), env: {}, ...overrides,
   };
   return { io, readFileIfExists, writeFile, writeNewFile, answer: () => JSON.parse(stdout.mock.calls[0]?.[0] ?? "{}") };
 }
@@ -63,7 +63,7 @@ it("opens a real snapshot through the bin without changes and diagnoses an isola
     const model = path.join(dir, "snapshot.model.json");
     const original = JSON.stringify({ modelId: "synthetic", revision: 3, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
     await writeFile(model, original);
-    const run = spawnSync(process.execPath, [bin, "doctor", model, "--require-tool-packs", "--json"], { encoding: "utf8", cwd: dir, timeout: 60000 });
+    const run = spawnSync(process.execPath, [bin, "doctor", model, "--require-tool-packs", "--expect-revision", "3", "--json"], { env: { ...process.env, MUTINYBIM_OPT_IN_ADDONS: "" }, encoding: "utf8", cwd: dir, timeout: 60000 });
     expect({ status: run.status, error: run.error, stderr: run.stderr }).toEqual({ status: 0, error: undefined, stderr: "" });
     expect(JSON.parse(run.stdout).checks).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "model", status: "ok", message: expect.stringContaining("revision 3") }),
@@ -82,6 +82,58 @@ it("opens a real snapshot through the bin without changes and diagnoses an isola
     // Both names are created by this test in its newly allocated temporary directory.
     await rm(path.join(dir, "snapshot.model.json"), { force: true });
     await rm(path.join(dir, "mutiny.mjs"), { force: true });
+    await (await import("node:fs/promises")).rmdir(dir);
+  }
+}, 120000);
+
+it("compares the supplied revision on single snapshots and saved Main without attempting a write", async () => {
+  const snapshot = { modelId: "synthetic", revision: 3, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const host = { main: { head: snapshot, history: [] }, registry: {}, copies: {} };
+  for (const raw of [snapshot, host, { format: "mutinybim-web/model@2", host }]) {
+    for (const [expected, cause] of [["4", "stale"], ["2", "newer"], ["3", undefined]] as const) {
+      const h = harness({ env: {} });
+      h.readFileIfExists.mockResolvedValueOnce(new TextEncoder().encode(JSON.stringify(raw)));
+      expect(await runMutiny(["doctor", "non-reportable-path", "--expect-revision", expected, "--json"], h.io)).toBe(cause ? 1 : 0);
+      expect(h.answer().checks).toContainEqual(expect.objectContaining({ id: "model", status: cause ? "failed" : "ok", ...(cause ? { cause } : {}) }));
+      expect(JSON.stringify(h.answer())).not.toContain("non-reportable-path");
+      expect(h.writeFile).not.toHaveBeenCalled();
+      expect(h.writeNewFile).not.toHaveBeenCalled();
+    }
+  }
+});
+
+it("rejects ambiguous revisions before file or database access", async () => {
+  const h = harness({ env: {}, probeSqliteFile: jest.fn() });
+  for (const args of [
+    ["--expect-revision", "0"], ["--sqlite-file", "db", "--expect-revision", "1"],
+    ["m", "--expect-revision", "1", "--expect-revision", "2"],
+    ...["-1", "3.5", "1e2", "9007199254740992", ""].map(n => ["m", "--expect-revision", n]),
+  ]) expect(await runMutiny(["doctor", ...args], h.io)).toBe(2);
+  expect(h.readFileIfExists).not.toHaveBeenCalled();
+  expect(h.io.probeSqliteFile).not.toHaveBeenCalled();
+});
+
+it("cold-starts the bin with a denied manifest, missing package and stale snapshot as distinct results", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "mutiny-doctor-probe-"));
+  const file = path.join(dir, "snapshot.model.json");
+  try {
+    const original = JSON.stringify({ modelId: "synthetic", revision: 3, elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+    await writeFile(file, original);
+    // Installed core library without an opt-in pack export. The second name intentionally does not resolve.
+    const env = { ...process.env, MUTINYBIM_OPT_IN_ADDONS: "@permitzip/bim-kernel,bim-pack-missing-synthetic-123" };
+    const run = spawnSync(process.execPath, [bin, "doctor", file, "--expect-revision", "4", "--probe-opt-in-addons", "--json"],
+      { env, encoding: "utf8", cwd: dir, timeout: 90000 });
+    expect(run.status).toBe(1);
+    expect(JSON.parse(run.stdout).checks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "opt-in-addons", package: "@permitzip/bim-kernel", cause: "denied" }),
+      expect.objectContaining({ id: "opt-in-addons", package: "bim-pack-missing-synthetic-123", cause: "missing" }),
+      expect.objectContaining({ id: "model", cause: "stale" }),
+    ]));
+    expect(run.stdout + run.stderr).not.toContain(file);
+    expect(await readFile(file, "utf8")).toBe(original);
+    expect(await readdir(dir)).toEqual(["snapshot.model.json"]);
+  } finally {
+    await rm(file, { force: true });
     await (await import("node:fs/promises")).rmdir(dir);
   }
 }, 120000);

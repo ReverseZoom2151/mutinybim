@@ -5,12 +5,21 @@
 ```sh
 mutiny doctor
 mutiny doctor model.model.json --json
+mutiny doctor model.model.json --expect-revision 42 --json
 mutiny doctor --sqlite-file offline-library.sqlite --json
 mutiny doctor --require-tool-packs
 mutiny doctor --probe-opt-in-addons
 ```
 
 In a source checkout, use `npm run mutiny -- doctor`. The output distinguishes a missing CLI or TypeScript loader, optional MCP pack adapter availability, and a missing, unreadable or unsupported model file. An unavailable adapter is skipped unless `--require-tool-packs` is set. JSON output contains one object with `checks`. Each check gives an ID, a status and a message. The command exits with 1 for a failed check and 2 for invalid usage.
+
+With `--expect-revision`, supply the exact nonnegative revision you expect
+in the snapshot or saved Main. A readable older file reports `stale` and a
+later one reports `newer`. Both fail the check. Missing files, read failures
+and malformed models report `missing`, `unreadable` and `invalid_model`
+respectively. A revision alone does not establish model identity or freshness
+relative to a server. This option requires a model file and cannot be used with
+the SQLite header check.
 
 The doctor does not start a server, enable tools, run an agent or script, read
 credentials, or write a test file. It checks a single-model snapshot or an

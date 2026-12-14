@@ -61,7 +61,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 
   new <file> [--example <name>] [--force]       make a model file: one empty level, or what an example script builds
   info <file>                                   what the model holds: levels, sheets, element counts, open issues
-  doctor [<file> | --sqlite-file <file>] [--require-tool-packs] [--probe-opt-in-addons]
+  doctor [<file> [--expect-revision <n>] | --sqlite-file <file>] [--require-tool-packs] [--probe-opt-in-addons]
                                                 check the startup and an optional saved model or SQLite header without changes
   query <file> [--kind a,b] [--level <name>] [--ids a,b] [--limit n]
                                                 elements with the facts an agent plans an edit from
@@ -548,12 +548,16 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
     if (command === "doctor") {
       const p = parseFlags(rest);
       const sqliteFile = p.named.get("sqlite-file");
-      if (p.positional.length > 1 || [...p.named.keys()].some((flag) => flag !== "sqlite-file") ||
+      const expected = p.named.get("expect-revision");
+      if (p.positional.length > 1 || [...p.named.keys()].some((flag) => flag !== "sqlite-file" && flag !== "expect-revision") ||
+          (expected !== undefined && (p.positional.length !== 1 || rest.filter(arg => arg === "--expect-revision").length !== 1 ||
+            !/^(0|[1-9]\d*)$/.test(expected) || !Number.isSafeInteger(Number(expected)))) ||
           (sqliteFile !== undefined && (p.positional.length !== 0 || rest.filter((arg) => arg === "--sqlite-file").length !== 1)) ||
           [...p.on].some((flag) => flag !== "json" && flag !== "require-tool-packs" && flag !== "probe-opt-in-addons")) {
-        throw new UsageError("Use mutiny doctor [<model file> | --sqlite-file <saved SQLite file>] [--require-tool-packs] [--probe-opt-in-addons] [--json].");
+        throw new UsageError("Use mutiny doctor [<model file> [--expect-revision <n>] | --sqlite-file <saved SQLite file>] [--require-tool-packs] [--probe-opt-in-addons] [--json].");
       }
       const startup = await inspectLocalInstall((file) => io.readFileIfExists(file), p.positional[0], {
+        ...(expected !== undefined ? { expectedRevision: Number(expected) } : {}),
         toolPacks: !!io.packsFor, requireToolPacks: p.on.has("require-tool-packs"),
         optIn: {
           env: io.env ?? { MUTINYBIM_OPT_IN_ADDONS: process.env.MUTINYBIM_OPT_IN_ADDONS },

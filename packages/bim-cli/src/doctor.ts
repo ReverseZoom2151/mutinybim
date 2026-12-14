@@ -9,8 +9,8 @@ export interface DoctorCheck {
   readonly message: string;
   /** For an opt-in add-on: the package named in the list, which says nothing private. */
   readonly package?: string;
-  /** For a failed opt-in add-on: not installed, broke while loading, or loaded and refused by the hosts. */
-  readonly cause?: "missing" | "load_error" | "denied";
+  /** Failure category for an add-on or model file, without input paths or loader details. */
+  readonly cause?: "missing" | "load_error" | "denied" | "unreadable" | "invalid_model" | "stale" | "newer";
 }
 
 /** How the doctor reaches the opt-in add-on list and the packages it names. */
@@ -98,6 +98,7 @@ export async function inspectLocalInstall(
   read: (file: string) => Promise<Uint8Array | null>,
   modelFile: string | undefined,
   options: {
+    readonly expectedRevision?: number;
     readonly toolPacks: boolean;
     readonly requireToolPacks: boolean;
     /** Absent: the opt-in add-on list is not checked. */
@@ -121,20 +122,31 @@ export async function inspectLocalInstall(
       : { id: "tool-packs", status: options.requireToolPacks ? "failed" : "skipped", message: "The optional MCP tool-pack adapter is unavailable. Check that the matching package and its peers are installed." },
     ...(options.optIn ? await optInChecks(options.optIn) : []),
   ];
+  const mismatch = (revision: number): DoctorCheck | null => {
+    const expected = options.expectedRevision;
+    if (!Number.isSafeInteger(revision) || revision < 0) {
+      return { id: "model", status: "failed", cause: "invalid_model", message: "The revision cannot be read exactly. Export a supported snapshot from its source." };
+    }
+    if (expected === undefined || revision === expected) return null;
+    return {
+      id: "model", status: "failed", cause: revision < expected ? "stale" : "newer",
+      message: `Opened revision ${revision}, ${revision < expected ? "older" : "newer"} than expected revision ${expected}. Check the intended model and export the requested revision.`,
+    };
+  };
   const modelCheck = async (): Promise<DoctorCheck> => {
     if (!modelFile) return { id: "model", status: "skipped", message: "No file was given. Run mutiny doctor <file> to check a model." };
     let bytes: Uint8Array | null;
     try {
       bytes = await read(modelFile);
     } catch {
-      return { id: "model", status: "failed", message: "The file could not be read. Check the file or mount permissions and try again." };
+      return { id: "model", status: "failed", cause: "unreadable", message: "The file could not be read. Check the file or mount permissions and try again." };
     }
-    if (!bytes) return { id: "model", status: "failed", message: "There is no readable model file at that path. Check the path and try again." };
+    if (!bytes) return { id: "model", status: "failed", cause: "missing", message: "There is no readable model file at that path. Check the path and try again." };
     let text: string;
     try {
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
-      return { id: "model", status: "failed", message: "The file is not a readable single-model snapshot. Open it with the version that saved it and check the file." };
+      return { id: "model", status: "failed", cause: "invalid_model", message: "The file is not a readable single-model snapshot. Open it with the version that saved it and check the file." };
     }
     let saved: ReturnType<typeof savedServer> = null;
     try {
@@ -143,20 +155,20 @@ export async function inspectLocalInstall(
       // Not JSON: the snapshot reader below says so.
     }
     if (saved) {
-      if (!saved.recognized) return { id: "model", status: "failed", message: "This appears to be a saved model server, but its Main, history, or copies envelope is incomplete. Use the version that saved it." };
+      if (!saved.recognized) return { id: "model", status: "failed", cause: "invalid_model", message: "This appears to be a saved model server, but its Main, history, or copies envelope is incomplete. Use the version that saved it." };
       try {
         const { revision, elementCount } = summarizeModel(parseModelFile(JSON.stringify(saved.head), "The saved Main"));
-        return { id: "model", status: "ok", message: `This is ${saved.kind}: Main is at revision ${revision} with ${countOf(elementCount, "element")}, ${countOf(saved.history, "saved change")} and ${countOf(saved.copies, "copy", "copies")}. This reads Main and counts records; it does not restore or validate the history or copies. Other mutiny commands open one model: export Main's head to a model file to use them. This does not check the design.` };
+        return mismatch(revision) ?? { id: "model", status: "ok", message: `This is ${saved.kind}: Main is at revision ${revision} with ${countOf(elementCount, "element")}, ${countOf(saved.history, "saved change")} and ${countOf(saved.copies, "copy", "copies")}. This reads Main and counts records; it does not restore or validate the history or copies. Other mutiny commands open one model: export Main's head to a model file to use them. This does not check the design.` };
       } catch {
-        return { id: "model", status: "failed", message: `This is ${saved.kind}, but its Main is not a readable model. Open it with the version that saved it.` };
+        return { id: "model", status: "failed", cause: "invalid_model", message: `This is ${saved.kind}, but its Main is not a readable model. Open it with the version that saved it.` };
       }
     }
     try {
       const state = parseModelFile(text, "The supplied file");
       const { revision, elementCount } = summarizeModel(state);
-      return { id: "model", status: "ok", message: `Opened revision ${revision} with ${elementCount} ${elementCount === 1 ? "element" : "elements"}. This does not check the design.` };
+      return mismatch(revision) ?? { id: "model", status: "ok", message: `Opened revision ${revision} with ${elementCount} ${elementCount === 1 ? "element" : "elements"}. This does not check the design.` };
     } catch {
-      return { id: "model", status: "failed", message: "The file is not a readable single-model snapshot. Open it with the version that saved it and check the file." };
+      return { id: "model", status: "failed", cause: "invalid_model", message: "The file is not a readable single-model snapshot. Open it with the version that saved it and check the file." };
     }
   };
   const model = await modelCheck();
