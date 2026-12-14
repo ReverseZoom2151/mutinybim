@@ -30,6 +30,9 @@ export const ROUTING_TAP_FACES_FEATURE = "routing:tap_faces";
  */
 export const ROUTING_TAP_OFFSET_FEATURE = "routing:tap_offset";
 
+/** Hosted tap with the terminal connector flush against the face. */
+export const ROUTING_FACE_TERMINAL_FEATURE = "routing:face_terminal";
+
 /** The ids old left / right taps read as. */
 export const SIDE_FACE_IDS = { left: "side_left", right: "side_right" } as const;
 

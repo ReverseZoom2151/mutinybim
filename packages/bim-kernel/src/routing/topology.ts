@@ -82,6 +82,10 @@ function analyzeFittingComponent(
       if (target.kind === "run_segment" || target.kind === "load_point") {
         hasRunOrLoadAnchor = true;
       } else if (target.kind === "part") {
+        // A flush neck has the trunk as its other end, with no branch segment.
+        if (cur.host?.faceTerminal && !excluded?.has(cur.host.segmentId) && elements[cur.host.segmentId]?.kind === "run_segment") {
+          hasRunOrLoadAnchor = true;
+        }
         partConnectorAnchors.add(`${target.id}:${link.port}`);
       } else if (target.kind === "run_fitting" && !seen.has(target.id)) {
         seen.add(target.id);

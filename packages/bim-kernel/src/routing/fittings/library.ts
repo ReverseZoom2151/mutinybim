@@ -227,7 +227,8 @@ export interface ResolvedFitting {
   readonly defaulted: boolean;
 }
 
-export function resolveFitting(system: Pick<MepSystem, "systemKind" | "domain" | "fittingDefaults"> | null, f: Pick<RunFitting, "fittingType" | "family" | "params" | "ports" | "domain" | "angleDeg">): ResolvedFitting | null {
+export function resolveFitting(system: Pick<MepSystem, "systemKind" | "domain" | "fittingDefaults"> | null, f: Pick<RunFitting, "fittingType" | "family" | "params" | "ports" | "domain" | "angleDeg" | "host">): ResolvedFitting | null {
+  if (f.host?.faceTerminal) return null;
   const authored = f.family ? fittingFamily(f.family) : null;
   if (authored) return { family: authored, params: resolveParams(authored, f.params), defaulted: false };
   if (!system) return null;

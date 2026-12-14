@@ -219,6 +219,24 @@ function runCmds(model: ModelState, commands: readonly Command[]): ModelState {
   return cur;
 }
 
+// Evaluate a separate example so its extra load never enters the building totals.
+function flushTerminalStudy(): string {
+  const diffuser = mustBuiltin("builtin:supply-diffuser-24@1");
+  const system = { id: "study-air", kind: "supply_air" as const, name: "Terminal study" };
+  const study = runCmds({ modelId: "terminal-study", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+    { type: "create_level", levelId: "floor", name: "Floor", elevationMm: 0 },
+    { type: "route_run", idPrefix: "trunk", levelId: "floor", domain: "duct", system, elevationMm: 3000,
+      size: { shape: "rect", width: 600, height: 400 }, points: [pt(0, 0), pt(4000, 0)] },
+    { type: "place_part", partId: "terminal", typeId: diffuser.id, partType: diffuser.definition, levelId: "floor", position: pt(2000, 0), offsetMm: 2650 },
+    { type: "route_run", faceTerminal: true, idPrefix: "neck", levelId: "floor", domain: "duct", system, size: { shape: "round", diameter: 8 * IN },
+      points: [pt(2000, 0)], from: { kind: "run_branch", segmentId: "trunk-s1", face: "bottom" }, to: { kind: "part", partId: "terminal", connectorId: "neck" } },
+  ]);
+  const trunk = study.elements["trunk-s1"];
+  if (trunk?.kind !== "run_segment") throw new Error("Missing study duct");
+  const segments = Object.values(study.elements).filter(e => e.kind === "run_segment").length;
+  return `FLUSH TERMINAL STUDY (separate from building loads) - ${trunk.flow} CFM, ${segments} duct segment. Try duct-face-grille for a side mount.`;
+}
+
 function mustBuiltin(id: string) {
   const entry = builtinPartType(id);
   if (!entry) throw new Error(`showcase: missing built-in part type ${id}`);
@@ -3569,6 +3587,9 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-m201", number: "M-201", name: "ROOF PLAN & AIR SCHEMATIC", discipline: "mechanical", group: "Mechanical", sortOrder: 402 },
     { type: "place_viewport", viewportId: "vp-mech-roof", sheetId: "sheet-m201", viewId: "view-mech-roof", center: { x: 245, y: 305 } },
     { type: "place_viewport", viewportId: "vp-diag-air", sheetId: "sheet-m201", viewId: "view-diag-air", center: { x: 620, y: 305 } },
+
+    { type: "create_text_note", itemId: "note-m201-terminal-study", ownerId: "sheet-m201", at: { x: 45, y: 38 }, width: 420,
+      textSize: 2.5, paragraphs: [{ runs: [{ text: flushTerminalStudy() }] }] },
 
     // ---- Typical Unit Load Template + Synced Load Points (#656) ----
     {

@@ -2,7 +2,7 @@ import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../di
 import type { KernelErrorCode } from "../model";
 import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
-import { angleBetween, connectorAccepts, dist3, partConnector, segmentLength3 } from "./geometry";
+import { angleBetween, connectorAccepts, dist3, hostedPoints, hostHalfHeight, hostHalfWidth, partConnector, segmentLength3 } from "./geometry";
 import { segmentWidthAxis } from "./fittings/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
 import { branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
@@ -291,6 +291,23 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
         return;
       }
       const rules = systemRules(system.systemKind);
+      if (el.host.faceTerminal) {
+        const terminal = a.link && elements[a.link.elementId];
+        const type = terminal?.kind === "part" ? elements[terminal.typeId] : undefined;
+        const neck = terminal?.kind === "part" && type?.kind === "part_type" && a.link ? partConnector(terminal, type, a.link.port) : null;
+        const halfAlong = el.host.face ? hostHalfHeight(a.size) : hostHalfWidth(a.size);
+        const halfAcross = el.host.face ? hostHalfWidth(a.size) : hostHalfHeight(a.size);
+        const edge = el.host.face ? hostHalfWidth(host.size) : hostHalfHeight(host.size);
+        if (el.host.s < halfAlong || el.host.s + halfAlong > segmentLength3(host) || Math.abs(el.host.t ?? 0) + halfAcross > edge + 0.001) {
+          issues.push({ code: "profile_incompatible", message: "Keep the whole terminal neck inside the duct face", elementIds: [el.id, host.id] });
+        }
+        const at = hostedPoints(host, el.host.s, el.host.side, undefined, el.host.face, el.host.t);
+        if (el.host.dir || host.start.z !== host.end.z || !neck || type?.kind !== "part_type" || type.definition.category !== "air_terminal" || terminal?.kind !== "part" ||
+            terminal.levelId !== host.levelId || host.size.shape !== "rect" || host.domain !== "duct" || el.systemId !== host.systemId ||
+            dist3(at.branch, neck.position) > settings.connectorToleranceMm || angleBetween(at.outward, neck.direction) < 179.5) {
+          issues.push({ code: "disconnected", message: "Keep the terminal neck flush against the duct face and pointing into it", elementIds: [el.id, host.id] });
+        }
+      }
       const riserTarget = el.host.dir ? riserBranchFitTarget(host.size, el.host.dir, segmentWidthAxis(elements, host)) : null;
       const fitProblem = branchFitMessage(a.size, riserTarget?.trunk ?? host.size, riserTarget?.face ?? el.host.face, rules.branchMayEqualTrunk, "its", el.host.t);
       if (fitProblem) {
