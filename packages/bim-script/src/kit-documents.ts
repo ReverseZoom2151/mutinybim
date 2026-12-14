@@ -96,8 +96,10 @@ import {
   type AutoTagCategory,
   type CadUnit,
   type Command,
+  type CategoryLineWeights,
   type CategoryOverrides,
   type CropBox3d,
+  type CutPattern,
   type DeliverableEvidence,
   type DeliverableMatrix,
   type DeliverableTemplate,
@@ -817,8 +819,12 @@ export interface PlanViewSpec {
   readonly visualStyle?: VisualStyle;
   /** Print repeating inline service codes (CW, SAN, G…) inside single-line runs. Absent: on. */
   readonly showLineCodes?: boolean;
-  /** Automatically offset vertically stacked single-line runs laterally on plan with crossing jump gaps (default on for floor plans). */
+  /** Automatically offset vertically stacked single-line runs laterally on plan (clear of enclosing walls) without moving 3D geometry. Default on for floor plans, opt-in (`true`) for ceiling plans. */
   readonly offsetStackedRuns?: boolean;
+  /** Paper-space spacing between visually offset stacked single-line runs (paper mm, 0.6–6.0; default 1.6). */
+  readonly stackedRunSpacingMm?: number;
+  /** Draw a combined multi-line callout tag listing each stacked run's service code, size, and elevation (suppresses redundant per-segment labels on grouped runs). */
+  readonly stackedRunCallout?: boolean;
   /** Which vertical-view disciplines (`["architecture"]`, `["all"]`, …) display their section/elevation callout markers on this plan. */
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). Absent: 1. */
@@ -880,6 +886,8 @@ export interface ViewChanges {
   readonly visualStyle?: VisualStyle;
   readonly showLineCodes?: boolean;
   readonly offsetStackedRuns?: boolean;
+  readonly stackedRunSpacingMm?: number;
+  readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
   /** Multiplier for annotative paper-space symbols and `minPaperMm` floors in this plan (0.5–3.0). */
   readonly symbolScale?: number;
@@ -1089,6 +1097,12 @@ function planPolyMm(pts: readonly { readonly x: Measure; readonly y: Measure }[]
   return pts.map((p, i) => ({ x: mm(p.x, `${what}[${i}].x`), y: mm(p.y, `${what}[${i}].y`) }));
 }
 
+/** Options for detaching a bound view template from a view (`documents.detachViewTemplate` or `documents.applyViewTemplate(ctx, view, null, opts)`). */
+export interface DetachViewTemplateOptions {
+  /** When true, discard the bound template's locked settings and revert to the view's prior local values instead of baking them in. */
+  readonly reset?: boolean;
+}
+
 /** Spec for creating or updating a first-class reusable `view_template`. */
 export interface ViewTemplateSpec {
   readonly id?: string;
@@ -1109,8 +1123,14 @@ export interface ViewTemplateSpec {
   readonly showFloorUnderlay?: boolean;
   readonly detailLevel?: DetailLevel;
   readonly visualStyle?: VisualStyle;
+  readonly showHiddenLines?: boolean;
+  readonly hiddenLineCategories?: ViewProps["hiddenLineCategories"];
+  readonly cutPattern?: CutPattern;
+  readonly lineWeights?: Readonly<Partial<Record<ViewCategory, CategoryLineWeights>>>;
   readonly showLineCodes?: boolean;
   readonly offsetStackedRuns?: boolean;
+  readonly stackedRunSpacingMm?: number;
+  readonly stackedRunCallout?: boolean;
   readonly showReferenceDisciplines?: readonly string[];
   readonly symbolScale?: number;
   readonly hide?: ViewProps["hiddenCategories"];
@@ -1150,8 +1170,14 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
     ...(spec.showFloorUnderlay !== undefined ? { showFloorUnderlay: spec.showFloorUnderlay } : {}),
     ...(spec.detailLevel !== undefined ? { detailLevel: spec.detailLevel } : {}),
     ...(spec.visualStyle !== undefined ? { visualStyle: spec.visualStyle } : {}),
+    ...(spec.showHiddenLines !== undefined ? { showHiddenLines: spec.showHiddenLines } : {}),
+    ...(spec.hiddenLineCategories !== undefined ? { hiddenLineCategories: [...spec.hiddenLineCategories] } : {}),
+    ...(spec.cutPattern !== undefined ? { cutPattern: spec.cutPattern } : {}),
+    ...(spec.lineWeights !== undefined ? { lineWeights: spec.lineWeights } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
     ...(spec.offsetStackedRuns !== undefined ? { offsetStackedRuns: spec.offsetStackedRuns } : {}),
+    ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
+    ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide !== undefined ? { hiddenCategories: spec.hide } : {}),
@@ -1184,6 +1210,8 @@ function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: Ceilin
     ...(spec.visualStyle ? { visualStyle: spec.visualStyle } : {}),
     ...(spec.showLineCodes !== undefined ? { showLineCodes: spec.showLineCodes } : {}),
     ...(spec.offsetStackedRuns !== undefined ? { offsetStackedRuns: spec.offsetStackedRuns } : {}),
+    ...(spec.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: spec.stackedRunSpacingMm } : {}),
+    ...(spec.stackedRunCallout !== undefined ? { stackedRunCallout: spec.stackedRunCallout } : {}),
     ...(spec.showReferenceDisciplines ? { showReferenceDisciplines: [...spec.showReferenceDisciplines] } : {}),
     ...(spec.symbolScale !== undefined ? { symbolScale: spec.symbolScale } : {}),
     ...(spec.hide ? { hiddenCategories: spec.hide } : {}),
@@ -1605,6 +1633,9 @@ export interface ViewSettingsReport {
   };
   readonly detailLevel: DetailLevel | null;
   readonly visualStyle: VisualStyle | null;
+  readonly offsetStackedRuns: boolean;
+  readonly stackedRunSpacingMm: number;
+  readonly stackedRunCallout: boolean;
   readonly hiddenCategories: readonly ViewCategory[];
   readonly hiddenElementIds: readonly string[];
   readonly categoryOverrides: CategoryOverrides;
@@ -2230,6 +2261,8 @@ export const documents = {
         ...(changes.visualStyle !== undefined ? { visualStyle: changes.visualStyle } : {}),
         ...(changes.showLineCodes !== undefined ? { showLineCodes: changes.showLineCodes } : {}),
         ...(changes.offsetStackedRuns !== undefined ? { offsetStackedRuns: changes.offsetStackedRuns } : {}),
+        ...(changes.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: changes.stackedRunSpacingMm } : {}),
+        ...(changes.stackedRunCallout !== undefined ? { stackedRunCallout: changes.stackedRunCallout } : {}),
         ...(changes.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...changes.showReferenceDisciplines] } : {}),
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
@@ -2322,15 +2355,42 @@ export const documents = {
     });
     return viewTemplateId;
   },
-  /** Binds a view template (by id or name) to one or many views, or passes `null` to detach. */
-  applyViewTemplate(ctx: ScriptContext, viewRef: string | readonly string[], templateRef: string | null): void {
+  /** Binds a view template (by id or name) to one or many views, or passes `null` to detach (preserving resolved template settings by default; pass `{ reset: true }` to discard them). */
+  applyViewTemplate(
+    ctx: ScriptContext,
+    viewRef: string | readonly string[],
+    templateRef: string | null,
+    opts?: DetachViewTemplateOptions,
+  ): void {
     const refs = typeof viewRef === "string" ? [viewRef] : [...viewRef];
     const resolved = onWorking(ctx, "documents.applyViewTemplate", (m) => ({
       viewIds: refs.map((r) => viewIn(m, r, "view").id),
       templateId: templateRef === null ? null : viewTemplateIn(m, templateRef).id,
     }));
     for (const viewId of resolved.viewIds) {
-      ctx.edit({ type: "set_view_properties", viewId, props: { viewTemplateId: resolved.templateId } });
+      ctx.edit({
+        type: "set_view_properties",
+        viewId,
+        props: { viewTemplateId: resolved.templateId },
+        ...(resolved.templateId === null && opts?.reset === true ? { resetTemplateProps: true } : {}),
+      });
+    }
+  },
+  /** Detaches any bound view template from one or many views. Preserves the view's resolved template settings by default; pass `{ reset: true }` to discard them and revert to prior local values. */
+  detachViewTemplate(
+    ctx: ScriptContext,
+    viewRef: string | readonly string[],
+    opts?: DetachViewTemplateOptions,
+  ): void {
+    const refs = typeof viewRef === "string" ? [viewRef] : [...viewRef];
+    const viewIds = onWorking(ctx, "documents.detachViewTemplate", (m) => refs.map((r) => viewIn(m, r, "view").id));
+    for (const viewId of viewIds) {
+      ctx.edit({
+        type: "set_view_properties",
+        viewId,
+        props: { viewTemplateId: null },
+        ...(opts?.reset === true ? { resetTemplateProps: true } : {}),
+      });
     }
   },
   /** Lists all active view templates in the model along with their locked groups and bound views. */
@@ -2389,6 +2449,9 @@ export const documents = {
         },
         detailLevel: props.detailLevel ?? null,
         visualStyle: props.visualStyle ?? null,
+        offsetStackedRuns: v.viewType === "ceiling_plan" ? props.offsetStackedRuns === true : props.offsetStackedRuns !== false,
+        stackedRunSpacingMm: props.stackedRunSpacingMm ?? 1.6,
+        stackedRunCallout: props.stackedRunCallout === true,
         hiddenCategories: props.hiddenCategories ?? [],
         hiddenElementIds: props.hiddenElementIds ?? [],
         categoryOverrides: props.categoryOverrides ?? {},
