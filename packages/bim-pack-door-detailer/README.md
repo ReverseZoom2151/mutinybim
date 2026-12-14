@@ -8,8 +8,8 @@ Every example and test uses made-up openings. The output is design intent only, 
 
 - It needs the Openings add-on (`requires: openings ^0.8.0`). It reads the Openings door field
   `openings.hardware_set` and the hardware-set record, and never edits either.
-- It is built only through the add-on contract: one catalog record type, three lint rules and one read
-  (`door_detailer.showcase_commands`). The opt-in Showcase uses seven synthetic doors.
+- It is built only through the add-on contract: one catalog record type, three lint rules and two reads
+  (`door_detailer.showcase_commands` and `door_detailer.verdict_source`). The opt-in Showcase uses seven synthetic doors.
 
 | Opening | Detailer rules | Showcase findings and clean controls |
 | --- | --- | --- |
@@ -138,6 +138,14 @@ supply, sensor-event and leaf-motion assumptions. Detection reliability, one-ope
 latency and persistence of the timed hold across total power loss are outside that claim. Openings retains its own
 `openings.egress_held_fail_safe` warning where applicable. The Detailer reads the saved Openings data through the
 existing contract. It caches each verdict by model and constants. The largest supported timers reach 79,104 states.
+
+## First-edit checks
+
+The pack registers the full verdicts for all 16 MAG-1 switch combinations at design timer values before any edit. These immutable results survive runtime cache eviction. Each includes the counts, failures and shortest traces from the same explorer as a runtime check. The tests compare every prepared verdict to a fresh exploration. The committed TLC graphs cover only their listed configurations.
+
+Run `node --import tsx tools/precompute-mag1.mjs` from the repository root after changing the machine or its design constants. Add `--check` to verify the generated file without writing it. Other timer values run the exact explorer on a cache miss, so their first edit can exceed the lint budget.
+
+On opt-in Showcase sheet DD-378, compare DD-6 and DD-7 with `door_detailer.verdict_source` by passing `{ elementId }`. The read-only example in bim-script/examples/opt-in/door-detailer-verdict-source.ts includes DD-1 as a runtime control.
 
 ## Why the lint result can be trusted, and how far
 

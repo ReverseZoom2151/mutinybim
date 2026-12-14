@@ -5,7 +5,6 @@
  * equal to TLC's for every committed config (formal/README.md).
  */
 import { CATALOG_ENTRY_POINT, LINT_RULE_POINT, PACK_READ_POINT, contribute, definePack, type ErasedContribution, type Pack, type RuleDef } from "@permitzip/bim-pack/runtime";
-import { warmDesignVerdicts } from "./check-door";
 import { DETAILING_ROW } from "./detailing";
 import { OPENINGS_PACK_ID, OPENINGS_RANGE, PACK_ID, PACK_VERSION } from "./ids";
 import { DOOR_DETAILER_READS } from "./reads";
@@ -32,12 +31,3 @@ export const DOOR_DETAILER_PACK: Pack = definePack(
   },
   DOOR_DETAILER_CONTRIBUTIONS,
 );
-
-/**
- * Warm MAG-1's design verdict once the host that loaded this add-on goes idle, off the edit path: a timer, not the
- * import, so loading the add-on never blocks, and unref'd, so it never keeps a process alive. See warmDesignVerdicts.
- */
-if (typeof setTimeout === "function") {
-  const warm: unknown = setTimeout(warmDesignVerdicts, 0);
-  (warm as { unref?: () => void }).unref?.();
-}

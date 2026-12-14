@@ -1,9 +1,10 @@
 /**
- * The add-on's script and host reads. One for now: the commands that add its Showcase doors (`showcase_commands`),
+ * The add-on's script and host reads. Precomputed verdict coverage and the commands that add its Showcase doors (`showcase_commands`),
  * which a Showcase host runs when the add-on is opted in. Reads never edit the model; they return data or a refusal.
  */
 import type { PackReadDef, PackRefusal } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
+import { checkDoor, precomputed } from "./check-door";
 import { PACK_ID } from "./ids";
 import { doorDetailerShowcaseCommands } from "./showcase";
 
@@ -16,6 +17,25 @@ const SHOWCASE_INPUT = z.strictObject({
 const refuse = (refused: string): PackRefusal => ({ refused });
 
 export const DOOR_DETAILER_READS: readonly PackReadDef[] = [
+  {
+    id: "door_detailer.verdict_source",
+    label: "Precomputed MAG-1 verdict or runtime check for { elementId }, with explored state counts and broken properties",
+    run(model, input, scope) {
+      const parsed = z.strictObject({ elementId: z.string().min(1) }).safeParse(input);
+      if (!parsed.success) return refuse("Specify a door elementId.");
+      if (!scope?.holdsAll?.("service_catalog") || !scope.holdsAll("element_type")) return refuse("Include service_catalog and element_type in reads.kinds.");
+      const el = model.elements[parsed.data.elementId];
+      if (!el) return refuse("No door in scope. Include opening in reads.kinds.");
+      const result = checkDoor(model.elements, el);
+      if (result.s !== "checked") return result;
+      const { verdict } = result;
+      return {
+        s: result.s, setId: result.setId, opening: verdict.opening,
+        source: precomputed(verdict) ? "precomputed" : "runtime",
+        states: verdict.distinct, violations: verdict.violations.map((v) => v.property),
+      };
+    },
+  },
   {
     id: `${PACK_ID}.showcase_commands`,
     label: "Door detailer: the commands that add its Showcase doors on a level",

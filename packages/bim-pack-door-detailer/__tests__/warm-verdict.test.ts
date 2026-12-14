@@ -2,16 +2,16 @@
  * @jest-environment node
  *
  * MAG-1's design verdict explores 35,184 states (about 0.3 s), several times the 50 ms an edit's lint block may take.
- * Loading the add-on warms that verdict once the host goes idle (#378 in the idea bank), so the first edit that wires a
- * door as MAG-1 is designed gets its lint block in budget instead of a skipped one. Made-up doors and sets only.
- *
- * This file must stay the only one here that times a cold MAG-1 edit: jest gives each file its own module registry, so
- * its verdict cache starts empty, and the only MAG-1 verdict here is the one the edit below asks for.
+ * The add-on registers precomputed default-timer verdicts at load. The first
+ * edit must work before an idle callback and before a runtime MAG-1 lookup.
  */
 import { withPackSet } from "@permitzip/bim-pack";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LINT_BUDGET_MS, LintEngine, lintEdit } from "@permitzip/bim-lint";
-import { RULE_IDS } from "../src";
+import { exactVerdict } from "../src/exact-verdict";
+import { MAG1_VERDICTS } from "../src/mag1-verdicts.generated";
+import { precomputed } from "../src/check-door";
+import { RULE_IDS, MAG1_SWITCHES, modelVerdict, OPENING_MODELS } from "../src";
 import { apply, detailerSet, door, emptyModel, level, saveDetailing, saveSet, setValues, wall } from "./helpers/model";
 
 const set = detailerSet();
@@ -37,9 +37,7 @@ const assign = (before: ModelState, doorId: string, setId: string) => {
 };
 
 describe("MAG-1's design verdict is warmed when the add-on loads", () => {
-  it("the first edit that wires a door as MAG-1 is designed gets its lint block within the budget, and it is clean", async () => {
-    // The host goes idle after loading the add-on: the warm-up scheduled at load runs now.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+  it("the first edit that wires a door as MAG-1 is designed gets its lint block within the budget, and it is clean", () => {
     withPackSet(set, () => {
       const engine = new LintEngine();
       engine.build(base);
@@ -51,5 +49,33 @@ describe("MAG-1's design verdict is warmed when the add-on loads", () => {
       expect([block.status, block.reason, block.ms <= LINT_BUDGET_MS]).toEqual(["ok", undefined, true]);
       expect(block.new.filter((f) => OURS.has(f.rule))).toEqual([]);
     });
+  });
+});
+
+describe("MAG-1 prepared verdicts", () => {
+  it("checks every switch combination against an independent full exploration", () => {
+    expect(MAG1_VERDICTS).toHaveLength(2 ** MAG1_SWITCHES.length);
+    const masks = new Set<string>();
+    for (const row of MAG1_VERDICTS) {
+      masks.add(MAG1_SWITCHES.map(k => Number(row.constants[k])).join(""));
+      const reordered = Object.fromEntries(Object.entries(row.constants).reverse());
+      expect(modelVerdict("MAG-1", reordered)).toBe(row);
+      expect(row).toEqual(exactVerdict("MAG-1", row.constants));
+      expect(Object.isFrozen(row.violations)).toBe(true);
+    }
+    expect(masks.size).toBe(2 ** MAG1_SWITCHES.length);
+  }, 120_000);
+
+  it("never substitutes a prepared result for different timers and survives runtime cache eviction", () => {
+    const design = OPENING_MODELS["MAG-1"].design;
+    const pre = modelVerdict("MAG-1", design);
+    const different = modelVerdict("MAG-1", { ...design, PushTicks: 1 });
+    expect(precomputed(different)).toBe(false);
+    expect(different.distinct).not.toBe(pre.distinct);
+    for (let i = 0; i < 65; i++) {
+      modelVerdict("STR-1", { ...OPENING_MODELS["STR-1"].design, StrikeTime: 1 + i % 10, EntryWindow: 1 + Math.floor(i / 10) });
+    }
+    expect(modelVerdict("MAG-1", design)).toBe(pre);
+    expect(precomputed(pre)).toBe(true);
   });
 });
