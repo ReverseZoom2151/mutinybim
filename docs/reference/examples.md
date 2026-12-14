@@ -122,7 +122,7 @@ export default defineScript({
 });
 ```
 
-## Check a device's circuit load
+## Effective device load
 
 Report R-01 on Showcase E-001 beside the connected load its circuit counts, including any connection type override.
 
