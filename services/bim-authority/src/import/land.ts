@@ -22,6 +22,7 @@ import {
   type ImportSource,
   type ModelState,
 } from "@permitzip/bim-kernel";
+import type { FinalAttempt } from "./runs";
 import type { Sequencer } from "@permitzip/bim-sync";
 
 /**
@@ -55,6 +56,7 @@ export interface ImportLandInput {
   readonly actor: Actor;
   readonly chunkSize?: number;
   readonly isCancelled?: () => boolean;
+  readonly beforeFinalSubmit?: (branchModelId: string, attempt: FinalAttempt) => Promise<void>;
   readonly onProgress?: (p: { readonly landed: number; readonly total: number; readonly branch: BranchRef | null }) => void;
 }
 
@@ -101,9 +103,30 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
     let pending: BimElement[] = initial.kept;
     for (let attempt = 0; pending.length > 0; attempt++) {
       const head = await sequencer.head();
+      const idempotencyKey = `${session}-${i}-${attempt}`.slice(0, 128);
+      if (i === chunks.length - 1 && input.beforeFinalSubmit) {
+        // The committed head does not exist yet. Never claim a successful
+        // readback of fields, geometry or source ambiguity in this fallback.
+        const summary = withDropped(plan.report, dropped, plan.records, lostLinks, needing);
+        const report = withObjectEvidence(plan, summary, [dropped, lostLinks, needing], true);
+        try {
+          await input.beforeFinalSubmit(branch.modelId, {
+            key: idempotencyKey, sourceId: input.source.id.slice(0, 200), chunk: i + 1,
+            landed: landed + pending.length, total: plan.records.length,
+            report: { ...report, notes: [...report.notes, "Recovered from the final saved change. Field and geometry comparisons were unavailable."] },
+          });
+        } catch (error) {
+          await closeQuietly(deps, branch.modelId);
+          throw error;
+        }
+        if (input.isCancelled?.()) {
+          await closeQuietly(deps, branch.modelId);
+          return { status: "cancelled", report: summary, landed };
+        }
+      }
       const outcome = await sequencer.submit(
         {
-          idempotencyKey: `${session}-${i}-${attempt}`.slice(0, 128),
+          idempotencyKey,
           baseRevision: head.revision,
           actor: input.actor,
           clientSessionId: session,

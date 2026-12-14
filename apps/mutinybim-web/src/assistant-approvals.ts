@@ -308,7 +308,7 @@ export class ApprovalBook {
           // Consume the approval now, but say it landed only when the model confirms it.
           this.applying.add(item.id);
         } else {
-          if (!await this.db.updateAssistantApproval(toRow({ ...item, state: "landed", outcome: "Approved and sent again by your assistant." }), "approved")) continue;
+          if (!await this.db.updateAssistantApproval(toRow({ ...item, state: "failed", outcome: "Approved, but the save could not be confirmed. Check the model before asking again." }), "approved")) continue;
           this.changed(userId);
         }
         return item;

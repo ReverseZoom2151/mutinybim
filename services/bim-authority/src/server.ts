@@ -181,6 +181,7 @@ const lineageCheckpoints = new PgLineageCheckpointStore(sql);
 const importRuns = new PgImportRuns(sql);
 const imports = new ImportService({
   runs: importRuns,
+  branchById: (id) => pgBranches.get(id),
   verify: async (token) => {
     try {
       return { userId: (await verifier.verify(token)).userId };

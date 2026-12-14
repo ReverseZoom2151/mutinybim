@@ -49,6 +49,46 @@ async function settle(): Promise<void> {
 }
 
 describe("i9-import-on-branch", () => {
+  it("stages only the last change, before it lands, without claiming verified geometry", async () => {
+    const host = await InMemoryBranchHost.start(main());
+    const before = await host.main.store.head();
+    const keys: string[] = [];
+    const result = await landImportOnBranch(depsFor(host), {
+      main: before, source: source(), referenceId: "ref", sourceKey: "v1", branchName: "Final", actor: rao, chunkSize: 3,
+      beforeFinalSubmit: async (id, attempt) => {
+        keys.push(attempt.key);
+        const branch = await host.open(id);
+        expect(await branch?.store.changesSince(before.revision)).toHaveLength(3);
+        expect(attempt).toMatchObject({ chunk: 4, sourceId: "ver-arch-1", landed: 10, total: 10 });
+        expect(attempt.report.objectEvidence?.landing).toBeUndefined();
+        expect(attempt.report.notes.at(-1)).toMatch(/unavailable/);
+      },
+    });
+    if (result.status !== "done") throw new Error(result.status);
+    const branch = await host.open(result.branch.modelId);
+    const changes = await branch?.store.changesSince(before.revision);
+    expect(keys).toEqual([changes?.[3]?.idempotencyKey]);
+    expect(result.report.notes).not.toContainEqual(expect.stringMatching(/unavailable/));
+  });
+
+  it.each(["cancel", "failure"])("closes the proposal when staging ends in %s", async (mode) => {
+    const host = await InMemoryBranchHost.start(main());
+    const deps = depsFor(host);
+    const closeBranch = jest.fn(deps.closeBranch);
+    let cancel = false;
+    const run = landImportOnBranch({ ...deps, closeBranch }, {
+      main: await host.main.store.head(), source: source(), referenceId: "ref", sourceKey: "v1", branchName: "Final", actor: rao,
+      isCancelled: () => cancel,
+      beforeFinalSubmit: async () => {
+        if (mode === "failure") throw new Error("storage failure");
+        cancel = true;
+      },
+    });
+    if (mode === "failure") await expect(run).rejects.toThrow("storage failure");
+    else await expect(run).resolves.toMatchObject({ status: "cancelled", landed: 0 });
+    expect(closeBranch).toHaveBeenCalledTimes(1);
+  });
+
   it("lands every converted record on a new branch in chunks, as the person; Main is unchanged", async () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();
@@ -299,6 +339,7 @@ describe("i9 import service", () => {
     const host = await InMemoryBranchHost.start(main());
     const runs = new InMemoryImportRuns();
     const service = new ImportService({
+      branchById: (key: string) => host.registry.get(key),
       runs, verify: async (token) => ({ userId: token }), canRead: async () => true,
       servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
       convert: ({ sha256: expected, read }) => {
@@ -349,11 +390,110 @@ describe("i9 import service", () => {
     expect(await host.main.store.head()).toEqual(before);
   });
 
+  it("does not submit any records if the branch cannot be recorded before the first chunk", async () => {
+    const host = await InMemoryBranchHost.start(main());
+    const runs = new InMemoryImportRuns();
+    const update = runs.update.bind(runs);
+    const base = depsFor(host);
+    const openBranch = jest.fn(base.openBranch);
+    const closeBranch = jest.fn(base.closeBranch);
+    runs.update = async (id, patch) => {
+      if (patch.branchModelId) throw new Error("cannot store the proposal id");
+      await update(id, patch);
+    };
+    const open = () => new ImportService({
+      branchById: (key: string) => host.registry.get(key),
+      runs,
+      verify: async (token) => ({ userId: token }),
+      canRead: async () => true,
+      servedModelId: (m) => m,
+      mainHead: () => host.main.store.head(),
+      landDeps: () => ({ ...base, openBranch, closeBranch }),
+      convert: ({ read }): RunningConvert => ({
+        result: Promise.resolve(source(read.collectObjectEvidence ?? false)), cancel: () => {},
+      }),
+      allowedSource: () => true,
+    });
+    const owner = { userId: rao.id };
+    const id = await open().start("site-1", owner, {
+      name: "Proposal", personName: "J. Rao", referenceId: "ref-arch", versionId: "ver-arch-1", label: "Main St shell",
+      disciplines: ["architecture"], sourceUrl: "https://example.invalid/storage/v1/object/sign/x", sha256: "b".repeat(64),
+    });
+    for (let i = 0; i < 20 && runs.rows.get(id)?.status !== "failed"; i++) await settle();
+    expect(openBranch).not.toHaveBeenCalled();
+    expect(closeBranch).toHaveBeenCalledTimes(1);
+    expect(await runs.get(id)).toMatchObject({ status: "failed", landed: 0, branchModelId: null });
+    expect(await runs.ownsProposal(closeBranch.mock.calls[0]![0], owner.userId)).toBe(false);
+  });
+
+  it.each([1, 2, 3])("recovers a completed proposal after %i missed final writes without replaying it", async (failures) => {
+    const host = await InMemoryBranchHost.start(main());
+    const runs = new InMemoryImportRuns();
+    const update = runs.update.bind(runs);
+    let attempts = 0;
+    runs.update = async (id, patch) => {
+      if (patch.status === "done" && ++attempts <= failures) throw new Error("receipt unavailable");
+      await update(id, patch);
+    };
+    const open = () => new ImportService({
+      branchById: (key: string) => host.registry.get(key),
+      runs,
+      verify: async (token) => ({ userId: token }),
+      canRead: async () => true,
+      servedModelId: (m) => m,
+      mainHead: () => host.main.store.head(),
+      landDeps: () => depsFor(host),
+      convert: ({ read }): RunningConvert => ({
+        result: Promise.resolve(source(read.collectObjectEvidence ?? false)), cancel: () => {},
+      }),
+      allowedSource: () => true,
+    });
+    const owner = { userId: rao.id };
+    const id = await open().start("site-1", owner, {
+      name: "Proposal", personName: "J. Rao", referenceId: "ref-arch", versionId: "ver-arch-1", label: "Main St shell",
+      disciplines: ["architecture"], sourceUrl: "https://example.invalid/storage/v1/object/sign/x", sha256: "b".repeat(64),
+    });
+    for (let i = 0; i < 20 && attempts < 2; i++) await settle();
+    expect(attempts).toBe(2);
+    const modelId = runs.rows.get(id)?.branchModelId ?? "";
+    expect(await runs.ownsProposal(modelId, rao.id)).toBe(failures === 1);
+    const reopened = open();
+    expect(await reopened.progress(id, { userId: "other" })).toBeNull();
+    expect(await reopened.progress(id, owner, "different-project")).toBeNull();
+    const reference = (await host.registry.get(modelId))!;
+    if (failures === 2) {
+      // A stale row alone cannot recreate a proposal or confer edit rights.
+      for (const other of [null, { ...reference, createdBy: "unrelated" }, { ...reference, baseModelId: "another" },
+        { ...reference, modelId: "site-1~another" }, { ...reference, branchId: "another" }]) {
+        const lookup = jest.spyOn(host.registry, "get").mockResolvedValueOnce(other);
+        try {
+          expect(await reopened.progress(id, owner)).toMatchObject({ status: "failed", branch: null, report: null });
+          expect(await runs.ownsProposal(modelId, owner.userId)).toBe(false);
+          expect(attempts).toBe(2);
+        } finally { lookup.mockRestore(); }
+      }
+    }
+    if (failures === 3) {
+      expect(await reopened.progress(id, owner)).toMatchObject({ status: "landing", report: null });
+      expect(await runs.ownsProposal(modelId, rao.id)).toBe(false);
+    }
+    expect(await reopened.progress(id, owner)).toMatchObject({ status: "done", landed: 10, branch: { modelId }, report: { converted: 9 } });
+    expect(await runs.get(id)).toMatchObject({ status: "done", branchModelId: modelId, report: { converted: 9 } });
+    expect((await reopened.progress(id, owner))?.branch).toEqual(reference);
+    expect(await proposalOwnerCanWrite(runs, { modelId, ...owner, canRead: true, canWrite: false })).toBe(true);
+    expect(await proposalOwnerCanWrite(runs, { modelId, ...owner, canRead: false, canWrite: false })).toBe(false);
+    expect(await proposalOwnerCanWrite(runs, { modelId, userId: "other", canRead: true, canWrite: false })).toBe(false);
+    expect(await host.registry.list("site-1")).toHaveLength(1);
+    const closed = await host.registry.close(modelId, "test");
+    expect((await open().progress(id, owner))?.branch).toEqual(closed);
+  });
+
   it("runs a conversion to a branch, reports progress to its starter only, and Cancel during conversion makes no branch", async () => {
     const host = await InMemoryBranchHost.start(main());
     const runs = new InMemoryImportRuns();
     let release: (() => void) | null = null;
     const service = new ImportService({
+      branchById: (key: string) => host.registry.get(key),
       runs,
       verify: async (token) => ({ userId: token }),
       canRead: async () => true,
@@ -386,6 +526,9 @@ describe("i9 import service", () => {
     expect(runs.rows.get(runId)?.report?.objectEvidence).toEqual(done?.report?.objectEvidence);
 
     expect(runs.rows.get(runId)?.hostJobId).toBeNull();
+    expect(service.cancel(runId, { userId: rao.id })).toBe(false);
+    const closed = await host.registry.close(done!.branch!.modelId, "test");
+    expect((await service.progress(runId, { userId: rao.id }))?.branch).toEqual(closed);
 
     // The host's own record of the import is kept with the run, under its current or its earlier wire name.
     const second = await service.start("site-1", { userId: rao.id }, { ...body, name: "Second", hoursJobId: "job-earlier-name" });
