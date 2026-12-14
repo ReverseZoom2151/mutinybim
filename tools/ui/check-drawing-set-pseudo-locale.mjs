@@ -60,6 +60,7 @@ async function run(theme) {
   const temp = await realpath(tmpdir());
   const profile = await mkdtemp(path.join(temp, "mutiny-drawing-layout-"));
   const chrome = spawn(browser, [
+    "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows",
     "--headless=new", "--disable-gpu", "--no-first-run", "--disable-background-networking", "--remote-debugging-port=0",
     "--remote-debugging-address=127.0.0.1", ...(process.env.BIM_UI_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
     `--user-data-dir=${profile}`, "about:blank",
@@ -70,8 +71,12 @@ async function run(theme) {
   try {
     const port = await eventually(async () => (await readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]?.trim(), "Chrome debugger did not start.");
     if (browserError) throw browserError;
-    const tab = await request(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
-    socket = new WebSocket(tab.find((target) => target.type === "page").webSocketDebuggerUrl);
+    // Chromium can publish the debugging port before it creates the initial page.
+    const pageUrl = await eventually(async () => {
+      const tabs = await request(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
+      return tabs.find((target) => target.type === "page" && target.url === "about:blank")?.webSocketDebuggerUrl;
+    }, "Chrome did not create its blank page.");
+    socket = new WebSocket(pageUrl);
     await once(socket, "open", { signal: AbortSignal.timeout(10_000) });
     let id = 0;
     const call = (method, params = {}, timeoutMs = 12_000) => new Promise((ok, fail) => {
@@ -107,7 +112,8 @@ async function run(theme) {
       await call("Input.dispatchKeyEvent", { type: "keyUp", ...args });
     };
     await viewport(1440, 850);
-    await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+    const emulateTheme = () => call("Emulation.setEmulatedMedia", { media: "screen", features: [{ name: "prefers-color-scheme", value: theme }] });
+    await emulateTheme();
     await call("Emulation.setLocaleOverride", { locale: "en_XA" });
     // A fresh local Showcase may compile the editor before sending the page.
     await call("Page.navigate", { url: new URL("/m/showcase-demo?view=sheet", base).href }, 60_000);
@@ -117,21 +123,35 @@ async function run(theme) {
     const dialog = "[data-testid=print-set-dialog]";
     const primary = "[data-testid=print-set-confirm]:not(:disabled)";
     await eventually(() => evaluate((s) => Boolean(document.querySelector(s)), sheetsTab), "Open the served Showcase editor.", 90_000);
+    // A renderer swap during navigation can clear the initial media override.
+    await emulateTheme();
+    await eventually(() => evaluate((s, mode) =>
+      document.querySelector(s)?.closest("[data-mutiny-scheme]")?.getAttribute("data-mutiny-scheme") === mode,
+    sheetsTab, theme), "The editor did not adopt the " + theme + " scheme.");
     await evaluate((s) => document.querySelector(s).click(), sheetsTab);
     await eventually(() => evaluate((s) => Boolean(document.querySelector(s)), print), "The live synthetic Showcase has no reachable Print set command.");
     await evaluate((s) => document.querySelector(s).click(), print);
     await eventually(() => evaluate((s) => Boolean(document.querySelector(s)), dialog), "The live Print set dialog did not open.");
-    await evaluate(async (s) => {
+    const otherSheets = await evaluate((s) => {
       const pane = document.querySelector(s);
       const picks = [...pane.querySelectorAll("[data-testid=set-sheet-picker] [role=checkbox][aria-checked=true]")];
       if (picks.length < 2) throw new Error("Use a dense synthetic drawing set, not a component fixture.");
       const target = picks.find(box => box.id === "set-sheet-sheet-g025-title");
       if (!target) throw new Error("Open Showcase with G-025 selected.");
-      for (const box of picks) {
-        if (box === target) continue;
+      return picks.filter(box => box !== target).map(box => box.id);
+    }, dialog);
+    // Each selection renders the quality gate again. Reacquire the live checkbox
+    // and give each interaction its own bounded call, even on a large Showcase.
+    for (const id of otherSheets) {
+      await evaluate(async (id) => {
+        const box = document.getElementById(id);
+        if (box?.getAttribute("aria-checked") !== "true") throw new Error("Missing selected sheet " + id);
         box.click();
         await new Promise((done) => requestAnimationFrame(done));
-      }
+      }, id);
+    }
+    await evaluate(async (s) => {
+      const pane = document.querySelector(s);
       const detail = pane.querySelector("[data-testid=preprint-quality-gate] button[aria-expanded=false]");
       if (!detail) throw new Error("The live Showcase lint summary must include reviewable findings.");
       detail.click();
