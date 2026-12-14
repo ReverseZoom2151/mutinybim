@@ -8,7 +8,7 @@ Every example and test uses made-up openings. The output is design intent only, 
 
 - It needs the Openings add-on (`requires: openings ^0.8.0`). It reads the Openings door field
   `openings.hardware_set` and the hardware-set record, and never edits either.
-- It is built only through the add-on contract: one catalog record type, three lint rules and one read
+- It is built only through the add-on contract: one catalog record type, three lint rules and two reads
   (`door_detailer.showcase_commands`). The opt-in Showcase uses seven synthetic doors.
 
 | Opening | Detailer rules | Showcase findings and clean controls |
@@ -18,6 +18,12 @@ Every example and test uses made-up openings. The output is design intent only, 
 | STA-1 | `egress_model`, `fire_reentry`, `model_not_checked` | Covered by package fixtures. |
 | CLS-1 | `egress_model`, `model_not_checked` | DD-4 fails `LockdownBlocksElectricalEntry`, DD-5 is clean. |
 | MAG-1 | `egress_model`, `model_not_checked` | DD-6 fails `FireRelease`, DD-7 is clean. |
+
+## Replay a model finding
+
+Open DD-305 in a Showcase with Openings and Door detailer pinned. In Coordination, open Clashes & Checklist and choose Checks. If the host has no Coordination service, use Check local replays to run default checks without linked models or saved acceptances. Choose Replay on the DD-3 model finding. Next shows the open leaf and the contact state. The view projects the door dimensions and hinge in local coordinates and represents the checked open and closed states schematically. It makes no edits. A changed model dismisses the replay.
+
+The opt-in script read `door_detailer.finding_replay` takes `{ elementId, rule?, subject? }`. The default rule is egress_model. Use the complete rule id and finding subject to reject stale findings. The read checks the shortest witness against the complete graph generated on demand for the current model constants. Only the configurations covered by the graph tests have independent TLC evidence. See bim-script/examples/opt-in/door-detailer-finding-replay.ts.
 
 ## Licence and provenance
 
