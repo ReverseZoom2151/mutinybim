@@ -50,7 +50,9 @@ export const AEC_LIBRARY: LibraryBundleInput = {
       label: "Sprinkler heads",
       discipline: "fire_protection",
       ifc: { entity: "IfcFireSuppressionTerminal", predefinedType: "SPRINKLER" },
-      description: "No part category is a sprinkler yet; a firm library or the fire protection provider adds the recognition rule.",
+      // A sprinkler is a pipe accessory part; its type saying how the head is mounted is what makes it one (the IFC export reads the same value).
+      recognize: { partCategories: ["pipe_accessory"], where: [{ path: "type.param.sprinkler_orientation", op: "present" }] },
+      description: "A pipe accessory whose type sets Orientation (pendent, upright, sidewall or concealed).",
     },
     { id: "aec:class:civil.structure", revision: 1, key: "civil.structure", label: "Civil structures", discipline: "civil", ifc: { entity: "IfcDistributionChamberElement" }, description: "Manholes, inlets, catch basins and headwalls." },
     { id: "aec:class:gc.takeoff_item", revision: 1, key: "gc.takeoff_item", label: "Takeoff items", discipline: "general_contracting", description: "A counted or measured line of a quantity takeoff." },
@@ -65,6 +67,7 @@ export const AEC_LIBRARY: LibraryBundleInput = {
     { id: "aec:field:civil.structure.invert_elevation", revision: 1, key: "invert_elevation", label: "Invert elevation", appliesTo: ["civil.structure"], valueType: "quantity", kind: "length", unit: "ft", group: "Elevations", editable: true, storage: param("invert_elevation") },
     { id: "aec:field:fp.sprinkler_head.k_factor", revision: 1, key: "k_factor", label: "K-factor", appliesTo: ["fp.sprinkler_head"], valueType: "quantity", kind: "k_factor", unit: "gpm/psi^0.5", group: "Performance", editable: true, storage: param("k_factor") },
     { id: "aec:field:fp.sprinkler_head.temperature_rating", revision: 1, key: "temperature_rating", label: "Temperature rating", appliesTo: ["fp.sprinkler_head"], valueType: "quantity", kind: "temperature", unit: "degF", group: "Performance", editable: true, storage: param("temperature_rating") },
+    { id: "aec:field:fp.sprinkler_head.sprinkler_orientation", revision: 1, key: "sprinkler_orientation", label: "Orientation", appliesTo: ["fp.sprinkler_head"], valueType: "choice", choices: ["Pendent", "Upright", "Sidewall", "Concealed"], group: "Identity", editable: true, storage: { kind: "parameter", scope: "type", name: "sprinkler_orientation" } },
     { id: "aec:field:fp.sprinkler_head.response", revision: 1, key: "response", label: "Response", appliesTo: ["fp.sprinkler_head"], valueType: "choice", choices: ["Standard", "Quick"], group: "Performance", editable: true, storage: param("response") },
     { id: "aec:field:gc.takeoff_item.cost_code", revision: 1, key: "cost_code", label: "Cost code", appliesTo: ["gc.takeoff_item"], valueType: "text", group: "Cost", editable: true, storage: param("cost_code") },
     { id: "aec:field:gc.takeoff_item.unit_cost", revision: 1, key: "unit_cost", label: "Unit cost", appliesTo: ["gc.takeoff_item"], valueType: "quantity", kind: "money", unit: "USD", group: "Cost", editable: true, storage: param("unit_cost") },

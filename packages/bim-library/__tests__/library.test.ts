@@ -5,7 +5,7 @@
  * and pinning, plain-words refusals (cycles, failing examples, bad hashes) that
  * refuse the whole bundle, and library classes and fields reaching the registry.
  */
-import { builtinRegistry } from "@permitzip/bim-kernel";
+import { asElementId, buildClassIndex, builtinRegistry } from "@permitzip/bim-kernel";
 import {
   AEC_LIBRARY,
   bundleItems,
@@ -84,6 +84,28 @@ describe("mutinybim-library v1", () => {
     for (const id of ["mep.water_heater", "fp.sprinkler_head", "struct.footing", "civil.structure", "gc.takeoff_item"]) expect(registry.getClass(id)).toBeDefined();
     expect(registry.fieldsFor("arch.door").map((f) => f.path)).toEqual(expect.arrayContaining(["arch.fire_rating", "hardware_set"]));
     expect(registry.field("fp.sprinkler_head", "k_factor")).toMatchObject({ valueType: "quantity", kind: "k_factor", writer: { kind: "parameter", scope: "instance", name: "k_factor" } });
+  });
+
+  it("recognises a pipe accessory whose type sets an orientation as a sprinkler head, and a plain one as not (idea 59)", () => {
+    const { registry } = loadOk(AEC_LIBRARY);
+    const partType = (id: string, orientation: string | null) => ({
+      id,
+      kind: "part_type" as const,
+      definition: {
+        familyName: orientation ? "Sprinkler head, synthetic" : "Ball valve, synthetic",
+        typeName: "T",
+        category: "pipe_accessory" as const,
+        typeParams: orientation ? [{ name: "sprinkler_orientation", label: "Orientation", kind: "text" as const }] : [],
+        typeValues: orientation ? { sprinkler_orientation: orientation } : {},
+        instanceParams: [],
+      },
+    });
+    const part = (id: string, typeId: string) => ({ id, kind: "part" as const, typeId, levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: id, values: {} });
+    const elements = Object.fromEntries([partType("t-sh", "Pendent"), partType("t-v", null), part("SH-1", "t-sh"), part("V-1", "t-v")].map((e) => [e.id, e])) as unknown as Parameters<typeof buildClassIndex>[1]["elements"];
+    const index = buildClassIndex(registry, { elements });
+    expect(index.elementsOf("fp.sprinkler_head").map((e) => e.id)).toEqual(["SH-1"]);
+    expect(index.classesOf(asElementId("V-1"))).toEqual(["mep.pipe_accessory"]);
+    expect(registry.field("fp.sprinkler_head", "sprinkler_orientation")).toMatchObject({ valueType: "choice", writer: { kind: "parameter", scope: "type", name: "sprinkler_orientation" } });
   });
 
   it("round-trips a bundle: export, reload, the same items and hashes", () => {

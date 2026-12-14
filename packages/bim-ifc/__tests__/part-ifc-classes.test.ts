@@ -178,6 +178,40 @@ describe("a part is written as what it is (#258 item 6)", () => {
   });
 });
 
+describe("a sprinkler head is a fire suppression terminal (idea 59)", () => {
+  // 213 heads in a real model were pipe accessories and exported as IfcValve. A pipe accessory whose type says how
+  // the head is mounted is a sprinkler head; one that doesn't stays a valve.
+  const accessory = activePackSet()
+    .items(PART_TYPE_POINT)
+    .find((row) => row.entry.id === "builtin:plumbing-trap-primer@1");
+  if (!accessory) throw new Error("expected the first-party trap primer");
+  const base = { version: 1, authoredRev: {} };
+  const head = { ...accessory.entry.definition, familyName: "Sprinkler head, synthetic", typeValues: { ...accessory.entry.definition.typeValues, sprinkler_orientation: "Pendent" } };
+  const records = [
+    { ...base, id: asElementId("pt-head"), kind: "part_type", definition: head },
+    { ...base, id: asElementId("pt-valve"), kind: "part_type", definition: accessory.entry.definition },
+    { ...base, id: asElementId("head-1"), kind: "part", typeId: asElementId("pt-head"), levelId: asElementId("lvl-1"), position: { x: 0, y: 0 }, offsetMm: 2700, rotationDeg: 0, mark: "SH-1", values: {} },
+    { ...base, id: asElementId("valve-1"), kind: "part", typeId: asElementId("pt-valve"), levelId: asElementId("lvl-1"), position: { x: 2000, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "V-1", values: {} },
+  ] as BimElement[];
+  const model = syntheticModel(records);
+  const out = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
+  const file = readStep(out.text);
+
+  it("writes the head as IfcFireSuppressionTerminal .SPRINKLER. with its own type object, and the plain accessory as a valve", () => {
+    expect(written(file, guidOf("head-1"))).toEqual({ entity: "IfcFireSuppressionTerminal", predefinedType: "SPRINKLER", objectType: null });
+    expect(written(file, guidOf("valve-1")).entity).toBe("IfcValve");
+    const types = [...file.entities.values()].filter((e) => e.type === "IFCFIRESUPPRESSIONTERMINALTYPE");
+    expect(types).toHaveLength(1);
+    expect(out.report.warnings.filter((w) => /is not a .* type/.test(w))).toEqual([]);
+  });
+
+  it("is read back as a fire suppression terminal, as any file's heads are (the reader is unchanged)", () => {
+    const plan = importIfc(out.text, { model: { modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }, referenceId: "ref", sourceKey: "sh", sourceId: "sh", label: "Heads", disciplines: ["plumbing"] });
+    expect(plan.records.some((r) => r.kind === "part" && r.provenance?.ifcGlobalId === guidOf("valve-1"))).toBe(true);
+    expect(plan.records.some((r) => r.kind === "part" && r.provenance?.ifcGlobalId === guidOf("head-1"))).toBe(false);
+  });
+});
+
 describe("our own export brings every part back as the class it had", () => {
   const FEATURES = [...new Set([...Object.values(PROTOCOL_FEATURES), ...gatedRecordFeatures()])];
   const SOURCE = { referenceId: "ref", sourceKey: "rt", sourceId: "rt", label: "Round trip", disciplines: ["architecture", "mechanical", "electrical", "plumbing", "civil"] };

@@ -9,6 +9,9 @@ import type { ParamValue } from "@permitzip/bim-kernel";
  *
  * - `heater_kind`: a water heater (the AEC library's water heater class reads
  *   the same value and names the same `IfcBoiler` `WATER`);
+ * - `sprinkler_orientation`: a sprinkler head, a pipe accessory whose type
+ *   says how it is mounted (the AEC library's sprinkler head class reads the
+ *   same value and names the same `IfcFireSuppressionTerminal` `SPRINKLER`);
  * - `drainage_role`: a building-sewer part the drainage checks read;
  * - `default_connection_type`: its starter connection type's designator.
  *
@@ -35,6 +38,9 @@ const row = (entity: string, predefinedType = "USERDEFINED"): PartEntity => ({ e
 
 /** Water heaters: a vessel in which water is heated (?), whatever heats it. */
 const WATER_HEATER = row("IfcBoiler", "WATER");
+
+/** Sprinkler heads: a pipe accessory whose type says how the head is mounted. */
+const SPRINKLER_HEAD = row("IfcFireSuppressionTerminal", "SPRINKLER");
 
 /** Plumbing fixtures, by starter connection type. */
 const FIXTURES: ReadonlyMap<string, PartEntity> = new Map(
@@ -108,15 +114,19 @@ interface HomeSpec {
   readonly entity: string;
   readonly byConnectionType: ReadonlyMap<string, PartEntity>;
   readonly byDrainageRole: ReadonlyMap<string, PartEntity>;
-  readonly heater: PartEntity | null;
+  /**
+   * A type value that, when set, says what the part is whatever its other values say. `readBack: false`: the
+   * reader doesn't bring that entity back to this home, so a file's own sprinkler heads stay as they are read today.
+   */
+  readonly marked: readonly { readonly key: string; readonly entity: PartEntity; readonly readBack?: false }[];
 }
 
 const NO_ROWS: ReadonlyMap<string, PartEntity> = new Map();
 
 /** The category homes this reads under (upper case), with what places a part there. */
 const HOMES: ReadonlyMap<string, HomeSpec> = new Map([
-  ["IFCSANITARYTERMINAL", { entity: "IfcSanitaryTerminal", byConnectionType: FIXTURES, byDrainageRole: NO_ROWS, heater: WATER_HEATER }],
-  ["IFCVALVE", { entity: "IfcValve", byConnectionType: ACCESSORIES, byDrainageRole: DRAINAGE, heater: null }],
+  ["IFCSANITARYTERMINAL", { entity: "IfcSanitaryTerminal", byConnectionType: FIXTURES, byDrainageRole: NO_ROWS, marked: [{ key: "heater_kind", entity: WATER_HEATER }] }],
+  ["IFCVALVE", { entity: "IfcValve", byConnectionType: ACCESSORIES, byDrainageRole: DRAINAGE, marked: [{ key: "sprinkler_orientation", entity: SPRINKLER_HEAD, readBack: false }] }],
 ]);
 
 const text = (v: ParamValue | undefined): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
@@ -128,7 +138,7 @@ const text = (v: ParamValue | undefined): string | null => (typeof v === "string
 export function partEntity(home: string, typeValues: Readonly<Record<string, ParamValue>>): PartEntity | null {
   const at = HOMES.get(home.toUpperCase());
   if (!at) return null;
-  if (at.heater && text(typeValues.heater_kind)) return at.heater;
+  for (const m of at.marked) if (text(typeValues[m.key])) return m.entity;
   const role = text(typeValues.drainage_role);
   const byRole = role ? at.byDrainageRole.get(role) : undefined;
   if (byRole) return byRole;
@@ -138,7 +148,7 @@ export function partEntity(home: string, typeValues: Readonly<Record<string, Par
 
 const homesOf = new Map<string, Array<{ readonly home: string; readonly predefinedType: string }>>();
 for (const at of HOMES.values()) {
-  for (const r of [...at.byConnectionType.values(), ...at.byDrainageRole.values(), ...(at.heater ? [at.heater] : [])]) {
+  for (const r of [...at.byConnectionType.values(), ...at.byDrainageRole.values(), ...at.marked.filter((m) => m.readBack !== false).map((m) => m.entity)]) {
     if (r.entity === at.entity) continue;
     const key = r.entity.toUpperCase();
     const list = homesOf.get(key) ?? [];
