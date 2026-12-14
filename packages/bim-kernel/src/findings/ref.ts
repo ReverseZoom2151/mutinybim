@@ -1,3 +1,5 @@
+import { payloadDigest, utf8Bytes } from "../authorship/canonical";
+
 /**
  * The one read shape every "something is wrong or unresolved" producer
  * emits (round 11, D2): lint (clash, clearance, systems, documents), code
@@ -71,6 +73,25 @@ export function localFindingId(sourceId: string, subjects: readonly string[]): s
 /** The finding id: `<source kind>:<local id>`. */
 export function findingRefId(kind: FindingSourceKind, localId: string): string {
   return `${kind}:${localId}`;
+}
+
+/**
+ * The id of one observation of a finding: what it said, by whom, on which
+ * copy. Kept apart from the finding id. The finding id names the problem and
+ * never moves (dispositions cite it); the observation id names the evidence and
+ * changes whenever the evidence does (the words, severity, subjects, the
+ * check or its version). The same evidence read again, after a host rebuild
+ * or at a later revision, gets the same observation id, so regenerated
+ * evidence can be matched with what was seen before.
+ */
+export function findingObservationId(f: FindingRef): string {
+  // Encode the fields and subjects separately. Delimiters can occur in
+  // add-on ids and in free text. Revision is intentionally excluded.
+  const evidence = JSON.stringify([
+    f.id, f.lineageId, f.source.kind, f.source.id, f.source.version,
+    f.severity, [...new Set(f.subjects)].sort(), f.words, f.fix?.commandHint ?? null,
+  ]);
+  return `obs:${payloadDigest(utf8Bytes(evidence))}`;
 }
 
 /** The source kind of a finding id (the part before the first colon). */
