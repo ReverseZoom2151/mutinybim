@@ -310,6 +310,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["stair", "arrival", "slab", "opening", "junctions", "coordination"],
   },
   {
+    name: "roof-drains",
+    title: "Roof falling to a drain",
+    builds: "A 12 m square low-slope roof in four slope zones, each falling 2 percent to one drain in the middle. Reads the roof's underside back at the drain and toward each edge.",
+    topics: ["roof", "slope zones", "drain", "low slope", "taper"],
+  },
+  {
     name: "drawing-evidence",
     title: "Exact drawing and worksheet evidence",
     builds: "Two distinct readings pinned to a synthetic PDF page region and worksheet cell. A separate OCR draft remains in the Storybook review queue.",

@@ -1121,10 +1121,10 @@ export default defineScript({
   },
   {
     name: "building.roof",
-    summary: "A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id. Form, slope and base offset are read only when the roof is made: a later set_element_values on them is refused, so make the roof again to change them.",
-    signature: "roof(ctx: ScriptContext, spec: Omit<ChainSpec, \"closed\" | \"topLevel\" | \"topOffset\" | \"top\" | \"base\"> & { readonly form?: \"flat\" | \"shed\" | \"gable\" | \"hip\"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure }): string",
+    summary: "A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id. `zones` makes a roof that falls to its drains: zones that tile the outline, each with its own `slopeRise` and `slopeDirectionDeg` from its low corner (see the roof-drains example). Form, slope, zones and base offset are read only when the roof is made: a later set_element_values on them is refused, so make the roof again to change them.",
+    signature: "roof(ctx: ScriptContext, spec: Omit<ChainSpec, \"closed\" | \"topLevel\" | \"topOffset\" | \"top\" | \"base\"> & { readonly form?: \"flat\" | \"shed\" | \"gable\" | \"hip\"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure; readonly zones?: readonly { readonly points: readonly PlanPoint[]; readonly slopeRise: number; readonly slopeDirectionDeg: number }[] }): string",
     example: layout(`    building.roof(ctx, { level: "L2", form: "gable", slopeRise: 0.5, slopeDirectionDeg: 90, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(8), material: "architecture.asphalt_shingle" });`),
-    topics: ["roof", "gable", "hip", "shed", "slope", "metal roof", "architecture", "material"],
+    topics: ["roof", "gable", "hip", "shed", "slope", "slope zones", "drain", "metal roof", "architecture", "material"],
   },
   {
     name: "building.stair",
