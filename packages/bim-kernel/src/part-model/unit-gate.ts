@@ -290,10 +290,17 @@ function checkPartHosts(base: ModelState, working: Readonly<Record<string, BimEl
     if (next?.kind !== "part" || next.host?.kind !== "part") continue;
     const name = next.mark || "The part";
     const carrier = working[next.host.elementId];
+    const prior = base.elements[id];
+    // Deleting the carrier keeps the reference for repair or undo. A mark,
+    // service or other metadata edit must not try to mount the guest again.
+    if (!carrier && prior?.kind === "part" && prior.host?.kind === "part" &&
+        prior.host.elementId === next.host.elementId && prior.host.heightMm === next.host.heightMm &&
+        prior.host.at.x === next.host.at.x && prior.host.at.y === next.host.at.y && prior.host.turnDeg === next.host.turnDeg &&
+        prior.position.x === next.position.x && prior.position.y === next.position.y && prior.levelId === next.levelId &&
+        prior.rotationDeg === next.rotationDeg && prior.offsetMm === next.offsetMm) continue;
     if (carrier?.kind !== "part" || carrier.planned !== undefined) refuse("element_not_found", `${name} can't mount on ${next.host.elementId}: it isn't a placed part in this model`, [id]);
     if (carrier.id === next.id) refuse("invalid_value", `${name} can't be mounted on itself`, [id]);
     if (carrier.host?.kind === "part") refuse("invalid_value", `${name} can't mount on ${carrier.mark || carrier.id}: that part is itself mounted on ${carrier.host.elementId}. Mount it on ${carrier.host.elementId} instead`, [id, carrier.id]);
-    const prior = base.elements[id];
     if (prior?.kind === "part" && prior.host?.kind === "part" && prior.host.elementId === next.host.elementId) continue;
     // Check both directions. An existing carrier cannot itself become a guest.
     const child = partsHostedOnParts(base.elements, working, new Set([id]), touchedIds)[0];
