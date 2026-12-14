@@ -7,7 +7,7 @@ Placing parts (equipment, fixtures, devices) by type, and their connectors.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`equipment.setPosition`](#equipmentsetposition): Moves placed parts into the parked position with this id in each part's type.
-- [`equipment.place`](#equipmentplace): Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`).
+- [`equipment.place`](#equipmentplace): Pass definition from a custom part builder alongside its type ID.
 - [`equipment.hostOnWall`](#equipmenthostonwall): Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits.
 - [`equipment.changeType`](#equipmentchangetype): Points placed equipment at another type.
 - [`equipment.controlZone`](#equipmentcontrolzone): Binds switches (single-pole, 3-way/4-way travelers), 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924).
@@ -58,13 +58,13 @@ export default defineScript({
 
 ## equipment.place
 
-Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `"nearest"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.
+Pass definition from a custom part builder alongside its type ID. On a wall face, the origin is the back of the part and local +Y faces the room. Centre a box at y equal to half its width to keep it outside the wall. Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `"nearest"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.
 
 ```ts
-place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | "nearest"; zone?: string; id?: string }): PlacedPart
+place(ctx: ScriptContext, spec: { level: string; type: string; definition?: PartTypeDefinition; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | "nearest"; zone?: string; id?: string }): PlacedPart
 ```
 
-Topics: place equipment, rooftop unit, rtu, water heater, panel, fixture, device, wall mount, wall host, onWall, receptacle, switch, connect equipment, library part, built-in part
+Topics: inline definition, pull station, place equipment, rooftop unit, rtu, water heater, panel, fixture, device, wall mount, wall host, onWall, receptacle, switch, connect equipment, library part, built-in part
 
 <details><summary>Example script</summary>
 

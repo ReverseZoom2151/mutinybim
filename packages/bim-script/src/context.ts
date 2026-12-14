@@ -192,6 +192,12 @@ export interface ScriptContext {
    * `includePrivateNotes: true` when building the slice.
    */
   readonly model: SliceReader;
+  /** One local trial on the working copy. No access to saved history or other authors' edits. */
+  readonly history: {
+    begin(): void;
+    commit(): void;
+    undo(): void;
+  };
   /** A new id, the same on every run with the same script, values and slice revision. */
   id(prefix?: string): string;
   /** Seeded randomness in [0, 1): use this, never Math.random. */
@@ -494,7 +500,46 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     const issue = decisionReadIssue(input.slice, working, call, ask);
     if (issue) throw new ScriptReadError(issue);
   };
+  // Keep only the most recent trial. The working models are immutable and
+  // share untouched records. Restoring a trial must also restore its authority
+  // to amend determinations and discard queued outputs referring to the trial.
+  let trial: { restore(): void; committedAt?: number } | undefined;
+  const history: ScriptContext["history"] = {
+    begin() {
+      if (kind === "part" || branchAction !== null) throw new ScriptRunError("A local edit trial needs a layout or route script without a branch action.");
+      if (trial && trial.committedAt === undefined) throw new ScriptRunError("Commit or undo the open trial before starting another.");
+      const model = working;
+      const lengths = [steps, reports, renders, exportsList, analysesList].map(items => items.length);
+      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun];
+      const saved = sets.map(set => [...set]);
+      const superseded = [...supersededInRun];
+      const metadata = { label, publicNote, privateNote, reportBytes, reportsCut };
+      trial = { restore() {
+        working = model;
+        calcKeys.clear();
+        [steps, reports, renders, exportsList, analysesList].forEach((items, i) => { items.length = lengths[i]!; });
+        sets.forEach((set, i) => {
+          set.clear();
+          for (const id of saved[i]!) set.add(id);
+        });
+        supersededInRun.clear();
+        for (const [from, to] of superseded) supersededInRun.set(from, to);
+        ({ label, publicNote, privateNote, reportBytes, reportsCut } = metadata);
+      } };
+    },
+    commit() {
+      if (!trial || trial.committedAt !== undefined) throw new ScriptRunError("Begin a local trial before committing it.");
+      trial.committedAt = steps.length;
+    },
+    undo() {
+      if (!trial) throw new ScriptRunError("No local trial to undo. Saved revisions stay in the author's editor history.");
+      if (trial.committedAt !== undefined && steps.length !== trial.committedAt) throw new ScriptRunError("Later edits depend on that trial. Undo it before making another edit.");
+      trial.restore();
+      trial = undefined;
+    },
+  };
   const ctx: ScriptContext = {
+    history,
     kind,
     model: sliceReader(input.slice, () => working),
     id: (prefix) => deterministicId(seed, counter++, prefix),
@@ -933,7 +978,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     // Removing a named target can leave a finding on the record that referred to it.
     packs: input.packs, touchedIds: () => [...touched, ...deletedModelIds], features, slice: input.slice,
     recordBranchAction(action) {
-      if (steps.length > 0 || types.length > 0) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
+      if (trial || steps.length > 0 || types.length > 0) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
       if (branchAction !== null) {
         throw new ScriptBuildError("A script can emit at most one branch action per run. Create, switch, rebase, or merge a branch in separate scripts.");
       }
@@ -942,6 +987,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   });
   try {
     await definition.runWith(ctx, input.values);
+    if (trial && trial.committedAt === undefined) throw new ScriptRunError("A local trial is still open. Call ctx.history.commit() to keep its edits in the preview or ctx.history.undo() to discard them.");
   } catch (err) {
     throw withReports(err, reports);
   }

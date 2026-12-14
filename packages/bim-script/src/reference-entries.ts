@@ -636,6 +636,27 @@ export default defineScript({
     topics: ["random", "deterministic"],
   },
   {
+    name: "ctx.history.begin",
+    summary: "Start a single working-copy checkpoint for layout or route edits. A new trial replaces the prior committed checkpoint. Close it before returning.",
+    signature: "history.begin(): void",
+    example: KIT_EXAMPLE_SOURCES["wall-device-trial"]!,
+    topics: ["undo", "local history", "checkpoint", "trial placement"],
+  },
+  {
+    name: "ctx.history.commit",
+    summary: "Keep trial edits in the working copy for normal approval. This never saves a revision. Undo remains available until the next edit or trial.",
+    signature: "history.commit(): void",
+    example: KIT_EXAMPLE_SOURCES["wall-device-trial"]!,
+    topics: ["undo", "local history", "checkpoint", "trial placement"],
+  },
+  {
+    name: "ctx.history.undo",
+    summary: "Discard the open or last committed local trial, including its queued reports, notes and exports. Generated IDs stay consumed. Saved revisions can only be undone separately by their author in the editor.",
+    signature: "history.undo(): void",
+    example: KIT_EXAMPLE_SOURCES["wall-device-trial"]!,
+    topics: ["undo", "local history", "checkpoint", "trial placement"],
+  },
+  {
     name: "ctx.edit",
     summary: "One kernel command, applied at once to the script's working copy (later steps see it). Every command a person or the agent can send is accepted; bim_script_reference({ command }) shows a command's fields.",
     signature: "edit(command: EditCommand): void",
@@ -1424,10 +1445,10 @@ export default defineScript({
   },
   {
     name: "equipment.place",
-    summary: "Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.",
-    signature: "place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
+    summary: "Pass definition from a custom part builder alongside its type ID. On a wall face, the origin is the back of the part and local +Y faces the room. Centre a box at y equal to half its width to keep it outside the wall. Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.",
+    signature: "place(ctx: ScriptContext, spec: { level: string; type: string; definition?: PartTypeDefinition; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
     example: route(`    const rtu = equipment.place(ctx, { level: "L1", type: "acme.rtu.10t", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });\n    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, from: rtu.connector("supply"), points: [{ x: units.ft(20), y: units.ft(0) }] });`),
-    topics: ["place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall host", "onWall", "receptacle", "switch", "connect equipment", "library part", "built-in part"],
+    topics: ["inline definition", "pull station", "place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall host", "onWall", "receptacle", "switch", "connect equipment", "library part", "built-in part"],
   },
   {
     name: "equipment.hostOnWall",
