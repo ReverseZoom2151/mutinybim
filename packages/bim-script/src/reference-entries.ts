@@ -2089,6 +2089,13 @@ export default defineScript({
     topics: ["survey", "underlay", "control points", "benchmark", "datum", "alignment"],
   },
   {
+    name: "documents.readDrawingSchedule",
+    summary: "Read a calibrated vector plan schedule by source column edges (left inclusive, right exclusive) and inclusive y range without the header. Use PDF points or CAD drawing units. Read one text per cell. Check notes for omitted incomplete or ambiguous rows before placing anything.",
+    signature: "readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead",
+    example: KIT_EXAMPLE_SOURCES["plumbing-plan-tags"]!,
+    topics: ["fixture schedule", "linked drawing", "vector PDF", "CAD", "plumbing", "schedule rows"],
+  },
+  {
     name: "documents.readDrawingTags",
     summary: "Reads tags like WC-1 from a scaled plan linked on a level: mark, model position and layer of each, and a count per mark. Places nothing.",
     signature: "readDrawingTags(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingTagsSpec): DrawingTagRead",

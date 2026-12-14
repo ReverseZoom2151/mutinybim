@@ -5,7 +5,7 @@
  */
 import { DEFAULT_SETTINGS, UNDERLAYS_CAD_3D_FEATURE, asRevision, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import { building, defineScript, documents, equipment, runScript, sliceModel, units, type ScriptContext, type DrawingTagRead } from "../src";
+import { building, defineScript, documents, equipment, runScript, sliceModel, units, type ScriptContext, type DrawingTagRead, type DrawingScheduleRead } from "../src";
 
 const MM_PER_PT = (25.4 / 72) * 50;
 const pt = (mm: number) => mm / MM_PER_PT;
@@ -154,5 +154,35 @@ describe("documents.readDrawingTags", () => {
     await expect(run((ctx, id) => void documents.readDrawingTags(ctx, id, { prefixes: ["WC"], layers: ["P-FIXT"] }))).rejects.toThrow(/has no layer "P-FIXT"/);
     await expect(run((ctx, id) => void documents.readDrawingTags(ctx, id, { prefixes: ["WC-"] }))).rejects.toThrow(/not a tag prefix/);
     await expect(run((ctx) => void documents.readDrawingTags(ctx, "M-101", { prefixes: ["WC"] }))).rejects.toThrow(/no linked drawing is called "M-101"/);
+  });
+});
+
+describe("documents.readDrawingSchedule", () => {
+  const spec = { edges: [0, 60, 200], minY: 10, maxY: 70, rowTolerance: 1, layers: ["PDF-TEXT"] };
+  it("uses source coordinates, ignores headers and other layers, and reports incomplete and ambiguous rows", async () => {
+    let result: DrawingScheduleRead | undefined;
+    await run(ctx => {
+      const cell = (x: number, y: number, text: string, layer = "PDF-TEXT") => ({ x, y, text, layer, height: 7 });
+      const table = documents.linkCad(ctx, {
+        name: "Schedule.pdf", format: "pdf", host: { kind: "level", level: "L1" }, paperScale: "1:50", rotationDeg: 90,
+        vectors: { ...PLAN, texts: [
+          cell(10, 80, "HEADER"), cell(60, 60, "Sink"), cell(10, 60.5, "SK"), cell(10, 60, "note", "PDF-NOTES"),
+          cell(10, 50, "LAV"), cell(10, 40, "WC"), cell(70, 40, "Water"), cell(80, 40, "closet"),
+          cell(10, 31, "A"), cell(75, 30, "B"), cell(10, 29, "C"), cell(80, 28, "D"),
+          cell(0, 10, "FD"), cell(60, 10, "Drain"), cell(200, 10, "outside"),
+        ] },
+      });
+      result = documents.readDrawingSchedule(ctx, table, spec);
+    });
+    expect(result?.sourceUnit).toBe("pdf-point");
+    expect(result?.rows).toEqual([{ y: 60.5, cells: ["SK", "Sink"] }, { y: 10, cells: ["FD", "Drain"] }]);
+    expect(result?.notes).toEqual([expect.stringMatching(/Missing.*50/), expect.stringMatching(/Ambiguous.*40/), expect.stringMatching(/Ambiguous.*31/)]);
+  });
+  it("refuses bad column and row limits and reports empty reads", async () => {
+    await expect(run((ctx, id) => void documents.readDrawingSchedule(ctx, id, { ...spec, edges: [0, 5, 5] }))).rejects.toThrow(/increasing/);
+    await expect(run((ctx, id) => void documents.readDrawingSchedule(ctx, id, { ...spec, rowTolerance: -1 }))).rejects.toThrow(/tolerance/);
+    let read: DrawingScheduleRead | undefined;
+    await run((ctx, id) => { read = documents.readDrawingSchedule(ctx, id, { ...spec, minY: 800, maxY: 900 }); });
+    expect(read?.notes).toEqual([expect.stringMatching(/No schedule text/)]);
   });
 });

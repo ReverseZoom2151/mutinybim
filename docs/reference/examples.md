@@ -3651,7 +3651,7 @@ export default defineScript({
 
 ## Fixtures from plumbing plan tags
 
-A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each from the plan's schedule. A tag prefix not asked for is reported, not counted.
+A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each using a second linked schedule. A model schedule checks the resulting marks. A tag prefix not asked for is reported, not counted.
 
 Run it: `npm run example -- plumbing-plan-tags`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plumbing-plan-tags.ts`](../../packages/bim-script/examples/plumbing-plan-tags.ts).
 
@@ -3660,14 +3660,14 @@ Run it: `npm run example -- plumbing-plan-tags`, or paste it to an assistant con
  * Fixture tags read from a plumbing plan and placed as fixtures.
  *
  * A synthetic vector PDF plumbing plan of a 4 x 3 m toilet room, at 1:50,
- * is linked onto Level 1. Its text carries four fixture tags (WC-1, WC-2,
+ * is linked onto its own exercise level. Its text carries four fixture tags (WC-1, WC-2,
  * LAV-1, SK-1) and a floor drain tag, FD-1, that this script does not ask
  * for. `documents.readDrawingTags` reads the tags asked for, with where each
  * sits in the model and how many times each mark appears. The script then
  * places one fixture per tag, with the tag as its mark.
  *
- * Which type each prefix means is the plan's fixture schedule, so it is
- * written here, not guessed. A fixture lands where its tag's text sits: the
+ * A second linked sheet maps each prefix to a fixture description. The
+ * project maps those descriptions to approved part types. A fixture lands where its tag's text sits: the
  * read does not look for the fixture's symbol yet.
  *
  * Run with `bim_run_script` or `npm run example -- plumbing-plan-tags`.
@@ -3691,20 +3691,19 @@ const box = (x: number, y: number, w: number, h: number) => [
 ];
 const text = (s: string, xMm: number, yMm: number) => ({ ...pt(xMm, yMm), text: s, height: 7, layer: "PDF-TEXT" });
 
-/** The fixture schedule: what each tag prefix on this plan is. */
-const SCHEDULE: Readonly<Record<string, string>> = {
-  WC: "builtin:plumbing-wc-flush-tank@1",
-  LAV: "builtin:plumbing-lavatory@1",
-  SK: "builtin:plumbing-sink-1@1",
+/** Project-approved types by description from the second sheet. */
+const TYPES: Readonly<Record<string, string>> = {
+  "Water closet": "builtin:plumbing-wc-flush-tank@1",
+  Lavatory: "builtin:plumbing-lavatory@1",
+  Sink: "builtin:plumbing-sink-1@1",
 };
 
 export default defineScript({
   kind: "layout",
   parameters: {},
-  reads: { levels: true, kinds: ["drawing_underlay", "part_type"] },
-  notes: { publicNote: "Read four fixture tags from a linked plumbing plan and placed a fixture at each." },
+  reads: { levels: true, kinds: ["drawing_underlay", "part_type", "part", "view"] },
   run(ctx) {
-    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const level = building.level(ctx, { name: "Fixture exercise", elevation: units.mm(30000) });
     const plan = documents.linkCad(ctx, {
       name: "P-101 Plumbing Plan.pdf",
       format: "pdf",
@@ -3732,15 +3731,39 @@ export default defineScript({
       },
     });
 
-    const read = documents.readDrawingTags(ctx, plan, { prefixes: Object.keys(SCHEDULE) });
+    const cell = (x: number, y: number, value: string) => ({ x, y, text: value, height: 7, layer: "TABLE" });
+    const table = documents.linkCad(ctx, {
+      name: "P-601 Fixture Schedule.pdf", format: "pdf", page: 1, host: { kind: "level", level },
+      modelAt: { x: units.mm(6000), y: units.mm(0) }, paperScale: "1:50",
+      vectors: { layers: [{ name: "TABLE" }], segments: [{ x1: 0, y1: 0, x2: 200, y2: 0, layer: "TABLE" }],
+        texts: [cell(10, 80, "PREFIX"), cell(70, 80, "FIXTURE"), cell(10, 60, "WC"), cell(70, 60, "Water closet"),
+          cell(10, 40, "LAV"), cell(70, 40, "Lavatory"), cell(10, 20, "SK"), cell(70, 20, "Sink")] },
+    });
+    const source = documents.readDrawingSchedule(ctx, table, { edges: [0, 60, 200], minY: 10, maxY: 70, rowTolerance: 1 });
+    if (source.notes.length) throw new Error(source.notes.join(" "));
+    const schedule = new Map<string, string>();
+    for (const { cells } of source.rows) {
+      const prefix = cells[0]!.toUpperCase();
+      const type = TYPES[cells[1]!];
+      if (!Object.hasOwn(TYPES, cells[1]!) || !type || schedule.has(prefix)) throw new Error("Check fixture mapping for " + prefix);
+      schedule.set(prefix, type);
+    }
+    const read = documents.readDrawingTags(ctx, plan, { prefixes: Array.from(schedule.keys()) });
     const placed = read.tags.map((tag) => {
-      const type = SCHEDULE[tag.prefix];
+      const type = schedule.get(tag.prefix);
       if (!type) throw new Error(`No schedule type for ${tag.mark}.`);
       return equipment.place(ctx, { level: read.levelId, type, at: tag.at, mark: tag.mark }).id;
     });
 
+    const view = documents.schedule(ctx, { name: "Linked fixture review", classes: ["mep.plumbing_fixture"],
+      levels: ["Fixture exercise"], columns: ["mark", "family", "type_name"], sort: ["mark"] });
+    const scheduled = documents.scheduleRows(ctx, view).rows.filter(row => row.element && placed.includes(row.element)).map(row => row.cells.mark);
+    if (scheduled.length !== placed.length || read.counts.some(c => scheduled.filter(mark => mark === c.mark).length !== c.count)) {
+      throw new Error("Check fixture marks against the linked plan before applying.");
+    }
+    ctx.note({ publicNote: "Place the scheduled fixtures at their plan tags and report unmapped prefixes." });
     ctx.label("Place fixtures from the tags on a plumbing plan");
-    ctx.report("Fixture tags read", { counts: read.counts, placed: placed.length, notes: read.notes });
+    ctx.report("Fixture tags read", { counts: read.counts, placed: placed.length, scheduled, notes: read.notes });
   },
 });
 ```

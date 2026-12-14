@@ -331,7 +331,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
 
   it("plumbing-plan-tags: four fixture tags on a linked plan become four placed fixtures with their marks", async () => {
     const { model: m, report } = await run("plumbing-plan-tags");
-    expect(ofKind(m, "drawing_underlay")).toHaveLength(1);
+    expect(ofKind(m, "drawing_underlay")).toHaveLength(2);
     const fixtures = ofKind(m, "part").map((p) => [field<string>(p, "mark"), field<string>(p, "typeId")]).sort();
     expect(fixtures).toEqual([
       ["LAV-1", "builtin:plumbing-lavatory@1"],
@@ -341,7 +341,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     ]);
     expect(report).toEqual([{ label: "Fixture tags read", value: {
       counts: [{ mark: "LAV-1", count: 1 }, { mark: "SK-1", count: 1 }, { mark: "WC-1", count: 1 }, { mark: "WC-2", count: 1 }],
-      placed: 4,
+      placed: 4, scheduled: ["LAV-1", "SK-1", "WC-1", "WC-2"],
       notes: ['1 tag with the prefix FD (FD-1) was not read. Add "FD" to prefixes to read it.'],
     } }]);
   }, 120_000);
