@@ -37,7 +37,8 @@ export interface RunSummary {
   readonly request_id: string;
   readonly rep: number;
   readonly agent: { readonly name: string; readonly command: string };
-  readonly request: { readonly id: string; readonly task: string; readonly discipline: string; readonly clarity: string; readonly model: string; readonly setup_script: string | null; readonly text: string };
+  readonly required_checks?: readonly string[];
+  readonly request: Pick<BenchRequest, "artifact_expectations" | "require_unchanged_model" | "do_nothing_passes"> & { readonly id: string; readonly task: string; readonly discipline: string; readonly clarity: string; readonly model: string; readonly setup_script: string | null; readonly text: string };
   readonly started_at: string;
   readonly ended_at: string;
   readonly wall_ms: number;
@@ -173,7 +174,8 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     emit({ type: "harness_fault", t_ms: now(), stage, message: err instanceof Error ? (err.stack ?? err.message) : String(err) });
   };
 
-  emit({ type: "run_start", t_ms: 0, schema: TRACE_SCHEMA, at: startedAt.toISOString(), run_id: options.runId, request_id: request.id, rep, agent: options.agentName, request, required_checks: requiredCheckIds(request as unknown as Record<string, unknown>) });
+  const required = requiredCheckIds(request);
+  emit({ type: "run_start", t_ms: 0, schema: TRACE_SCHEMA, at: startedAt.toISOString(), run_id: options.runId, request_id: request.id, rep, agent: options.agentName, request, required_checks: required });
 
   let before: ModelState | null = null;
   let session: Session | null = null;
@@ -310,7 +312,13 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     request_id: request.id,
     rep,
     agent: { name: options.agentName, command },
-    request: { id: request.id, task: request.task, discipline: String(request.discipline ?? ""), clarity: String(request.clarity ?? ""), model: request.model, setup_script: request.setup_script, text: request.request },
+    required_checks: required,
+    request: {
+      id: request.id, task: request.task, discipline: String(request.discipline ?? ""), clarity: String(request.clarity ?? ""),
+      model: request.model, setup_script: request.setup_script, text: request.request,
+      artifact_expectations: request.artifact_expectations, require_unchanged_model: request.require_unchanged_model,
+      do_nothing_passes: request.do_nothing_passes,
+    },
     started_at: startedAt.toISOString(),
     ended_at: endedAt.toISOString(),
     wall_ms: now(),

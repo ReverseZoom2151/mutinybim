@@ -20,6 +20,7 @@ export interface BenchRequest {
   readonly reference_script?: string | null;
   readonly expected_outcome?: string;
   readonly applies_edit?: boolean;
+  readonly do_nothing_passes?: boolean;
   readonly notes?: string;
   readonly artifact_expectations?: readonly ArtifactExpectation[];
   readonly require_unchanged_model?: boolean;

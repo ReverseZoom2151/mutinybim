@@ -62,6 +62,8 @@ export interface CheckRunOptions {
   readonly requestsLabel: string | null;
   /** The replacement set's sha256, saved in each `checks.json` whose checks came from it. */
   readonly requestsSha256?: string | null;
+  /** Report from the same parsed request as the checks, including when a trace was lost. */
+  readonly onRequest?: (id: string, request: Record<string, unknown>) => void;
 }
 
 /**
@@ -93,14 +95,13 @@ function unchangedModelItems(request: Record<string, unknown>, summary: RunSumma
 }
 
 /**
- * The ids a run must answer: the ones saved in its trace when it started, else (a trace from before they
- * were saved) the ones its trace's own request line declares. Never the replacement set's: a set that
- * drops a check can't make a run complete.
+ * Use the original required IDs recorded at startup or copied to the summary.
+ * For older runs, derive them from the original request, never from an overlay.
  */
-function requiredOf(start: Record<string, unknown> | undefined, fromTrace: Record<string, unknown> | null, request: Record<string, unknown>): string[] {
-  const saved = start?.required_checks;
+function requiredOf(start: Event | undefined, summary: RunSummary, original: Record<string, unknown>): string[] {
+  const saved = start?.required_checks ?? summary.required_checks;
   if (Array.isArray(saved) && saved.every((id) => typeof id === "string")) return saved;
-  return requiredCheckIds(fromTrace ?? request);
+  return requiredCheckIds(original);
 }
 
 /** Checks one run folder. Pure apart from reading the run's files. */
@@ -112,13 +113,17 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
   const start = events.find((e) => e.type === "run_start");
   const fromTrace = (start?.request ?? null) as Record<string, unknown> | null;
   const fromSet = options.requests?.find((r) => r.id === summary.request_id) ?? null;
-  const request = fromSet ?? fromTrace ?? {};
+  const original = (fromTrace ?? summary.request ?? {}) as Record<string, unknown>;
+  if (summary.artifacts?.length && !original.artifact_expectations) {
+    throw new Error("Missing original artifact rules. Restore the original trace before grading this run.");
+  }
+  const request = fromSet ?? original;
+  options.onRequest?.(summary.request_id, request);
   const model = String(request.model ?? summary.request.model);
   const setup = request.setup_script ?? summary.request.setup_script;
   const baseFile = path.join(runDir, "_models", `${setup ? `${model}+setup-${summary.request_id}` : model}.model.json`);
   // Output files and the unchanged model count toward the run only as the run was started: a replacement
   // line may keep `artifacts[0]` while changing what it proves, so it gets a separate recheck instead.
-  const original = (fromTrace ?? summary.request ?? {}) as Record<string, unknown>;
   const artifactItems = checkArtifacts(requestDir, artifactExpectations(original.artifact_expectations), summary.artifacts);
   const modelItems = evaluateRun({
     request,
@@ -145,13 +150,13 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
     run_id: summary.run_id,
     request_id: summary.request_id,
     rep: summary.rep,
-    checks_from: fromSet ? (options.requestsLabel ?? "request set") : "trace",
+    checks_from: fromSet ? (options.requestsLabel ?? "request set") : fromTrace ? "trace" : "summary",
     ...(fromSet && options.requestsSha256 ? { checks_from_sha256: options.requestsSha256 } : {}),
     attribution: effectiveAttribution(summary, events).attribution,
     verdict: ordinaryVerdict !== "fail" && requiredUnread ? "unchecked" : ordinaryVerdict,
     counts: counts(items),
     items,
-    required: requiredCoverage(requiredOf(start, fromTrace, request), items),
+    required: requiredCoverage(requiredOf(start, summary, original), items),
     ...(recheck ? { recheck } : {}),
   };
 }
@@ -292,13 +297,11 @@ export function scoreRunFolder(
   const bank = { ...manifest.request_set, sha256: recorded ?? identity };
   const set = overlay ? parseRequestSet(overlay.text.toString()) : null;
   const sha = overlay ? sha256Of(overlay.text) : null;
-  const results = checkRunFolder(dir, { requests: set, requestsLabel: overlay?.name ?? null, requestsSha256: sha });
   const lines = new Map<string, Record<string, unknown>>();
-  for (const r of results) {
-    const trace = path.join(dir, r.request_id, String(r.rep), "trace.jsonl");
-    const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
-    lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
-  }
+  const results = checkRunFolder(dir, {
+    requests: set, requestsLabel: overlay?.name ?? null, requestsSha256: sha,
+    onRequest: (id, request) => lines.set(id, request),
+  });
   const sources = scoreSources(bank, overlay && sha ? { name: overlay.name, sha256: sha, ids: (set ?? []).map((x) => String(x.id)) } : null, results);
   const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines, manifest.planned_reps);
   writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify({ ...passKOf(results, lines, manifest.planned_reps), sources }, null, 2)}\n`);

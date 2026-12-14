@@ -54,6 +54,12 @@ runs them on the same captured bytes and writes them to `checks.json` under
 `recheck`, with ids starting `recheck:`. A recheck does not change the run's
 verdict and cannot answer the run's required checks.
 
+The runner also saves the original artifact rules, unchanged-model requirement
+and required check IDs in the summary. If the trace is missing, grading uses
+those saved rules. Checks that need the missing calls still lack that evidence.
+For older summaries with captured artifacts but no original rules, grading
+requires the original trace. An overlay cannot replace it.
+
 To try the same file request against a model-free writer and the no-op from
 the repository root on Bash:
 
