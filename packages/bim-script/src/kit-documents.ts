@@ -34,6 +34,7 @@ import {
   coordinationRecordsForSheet,
   checkUnderlayAlignment,
   compareUnderlayLinework,
+  readRegisteredPlan, type PlanFrame, type RegisteredPlan,
   reviewUnderlayOpeningImpacts,
   createTagStyleFromPreset,
   defaultCamera,
@@ -4640,6 +4641,14 @@ export const documents = {
         return impactedSheetsForDiff(beforeModel, afterModel, synthetic);
       }
       return impactedSheetsForDiff(beforeModel, afterModel);
+    });
+  },
+  /** Read candidate walls, doors and labels from a checked window on a linked sheet. */
+  readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan {
+    return onWorking(ctx, "documents.readPlan", (model) => {
+      const underlay = allUnderlays(model.elements).find(u => u.id === id);
+      if (!underlay?.vectors) throw new Error("Read drawing_underlay and choose a linked sheet with stored vectors.");
+      return readRegisteredPlan(underlay.vectors, frame, unitSystemOf(model));
     });
   },
   /** Compares the stored linework of two placed drawing underlays, without editing either. */
