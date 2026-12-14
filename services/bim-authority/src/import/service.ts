@@ -26,6 +26,8 @@ export interface ImportLogin {
 
 export interface ImportServiceDeps {
   readonly runs: ImportRunStore;
+  /** Current proposal identity and state, including closed and merged branches. */
+  branchById(modelId: string): Promise<BranchRef | null>;
   /** The verified login behind a bearer token, or null. */
   verify(token: string): Promise<ImportLogin | null>;
   /** Whether that login may read the model (its base for a branch). */
@@ -243,6 +245,9 @@ export class ImportService {
         await this.deps.runs.update(live.run.id, receipt);
       }
       Object.assign(live, patch);
+      // A finished proposal can be renamed, rebased or closed while this server
+      // is still up. Use the same durable lookup as after a restart.
+      this.live.delete(live.run.id);
       console.log("[bim-authority/import] finished", { runId: live.run.id, status: live.status, landed: live.landed, total: live.total, branch: live.branch?.modelId ?? null });
     };
     let source: ImportSource;
@@ -325,16 +330,25 @@ export class ImportService {
     }
     const row = await this.deps.runs.get(runId);
     if (!row || row.createdBy !== login.userId || (baseModelId !== undefined && row.baseModelId !== baseModelId)) return null;
-    if (row.status === "landing" && row.report && row.branchModelId && branchRefOf(row)) {
+    const parsed = row.branchModelId && parseBranchModelId(row.branchModelId);
+    const branch = parsed && parsed.baseModelId === row.baseModelId && row.branchModelId
+      ? await this.deps.branchById(row.branchModelId) : null;
+    if (row.branchModelId && (!branch || !parsed || branch.modelId !== row.branchModelId ||
+        branch.branchId !== parsed.branchId || branch.baseModelId !== row.baseModelId || branch.createdBy !== row.createdBy)) {
+      // Preserve the checkpoint. The registry may become readable again, but
+      // this lookup must not publish the receipt or finish the pending grant.
+      return { runId, status: "failed", total: row.total, landed: row.landed, branch: null, report: null,
+        error: "The proposal could not be verified. Check its branch before starting another import.", feature: BRANCHES_IMPORT_FEATURE };
+    }
+    if (row.status === "landing" && row.report && branch) {
       try {
         await this.deps.runs.update(runId, { status: "done" });
-        return { runId, status: "done", total: row.total, landed: row.landed, branch: branchRefOf(row), report: row.report, error: null, feature: BRANCHES_IMPORT_FEATURE };
+        return { runId, status: "done", total: row.total, landed: row.landed, branch, report: row.report, error: null, feature: BRANCHES_IMPORT_FEATURE };
       } catch {
-        return { runId, status: "landing", total: row.total, landed: row.landed, branch: branchRefOf(row), report: null, error: "The branch was created. Waiting to confirm the report. Check again without starting another import.", feature: BRANCHES_IMPORT_FEATURE };
+        return { runId, status: "landing", total: row.total, landed: row.landed, branch, report: null, error: "The branch was created. Waiting to confirm the report. Check again without starting another import.", feature: BRANCHES_IMPORT_FEATURE };
       }
     }
     const stale = row.status === "converting" || row.status === "landing";
-    const branch = row.branchModelId ? branchRefOf(row) : null;
     return { runId, status: stale ? "failed" : row.status, total: row.total, landed: row.landed, branch, report: row.report, error: stale ? STOPPED_ON_RESTART : row.error, feature: BRANCHES_IMPORT_FEATURE };
   }
 
@@ -346,11 +360,4 @@ export class ImportService {
     console.log("[bim-authority/import] cancel asked", { runId, status: live.status });
     return true;
   }
-}
-
-/** A minimal branch reference from a finished run's row (the page only needs its id to open it). */
-function branchRefOf(row: ImportRunRow): BranchRef | null {
-  const parsed = row.branchModelId ? parseBranchModelId(row.branchModelId) : null;
-  if (!parsed || parsed.baseModelId !== row.baseModelId || !row.branchModelId) return null;
-  return { branchId: parsed.branchId, modelId: row.branchModelId, baseModelId: row.baseModelId, baseRevision: 0, name: "Proposal", createdBy: row.createdBy, createdAt: "", state: "open" };
 }

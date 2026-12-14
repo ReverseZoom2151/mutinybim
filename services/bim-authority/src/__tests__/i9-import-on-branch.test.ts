@@ -299,6 +299,7 @@ describe("i9 import service", () => {
     const host = await InMemoryBranchHost.start(main());
     const runs = new InMemoryImportRuns();
     const service = new ImportService({
+      branchById: (key: string) => host.registry.get(key),
       runs, verify: async (token) => ({ userId: token }), canRead: async () => true,
       servedModelId: (m) => m, mainHead: () => host.main.store.head(), landDeps: () => depsFor(host),
       convert: ({ sha256: expected, read }) => {
@@ -361,6 +362,7 @@ describe("i9 import service", () => {
       await update(id, patch);
     };
     const open = () => new ImportService({
+      branchById: (key: string) => host.registry.get(key),
       runs,
       verify: async (token) => ({ userId: token }),
       canRead: async () => true,
@@ -394,6 +396,7 @@ describe("i9 import service", () => {
       await update(id, patch);
     };
     const open = () => new ImportService({
+      branchById: (key: string) => host.registry.get(key),
       runs,
       verify: async (token) => ({ userId: token }),
       canRead: async () => true,
@@ -417,16 +420,32 @@ describe("i9 import service", () => {
     const reopened = open();
     expect(await reopened.progress(id, { userId: "other" })).toBeNull();
     expect(await reopened.progress(id, owner, "different-project")).toBeNull();
+    const reference = (await host.registry.get(modelId))!;
+    if (failures === 2) {
+      // A stale row alone cannot recreate a proposal or confer edit rights.
+      for (const other of [null, { ...reference, createdBy: "unrelated" }, { ...reference, baseModelId: "another" },
+        { ...reference, modelId: "site-1~another" }, { ...reference, branchId: "another" }]) {
+        const lookup = jest.spyOn(host.registry, "get").mockResolvedValueOnce(other);
+        try {
+          expect(await reopened.progress(id, owner)).toMatchObject({ status: "failed", branch: null, report: null });
+          expect(await runs.ownsProposal(modelId, owner.userId)).toBe(false);
+          expect(attempts).toBe(2);
+        } finally { lookup.mockRestore(); }
+      }
+    }
     if (failures === 3) {
       expect(await reopened.progress(id, owner)).toMatchObject({ status: "landing", report: null });
       expect(await runs.ownsProposal(modelId, rao.id)).toBe(false);
     }
     expect(await reopened.progress(id, owner)).toMatchObject({ status: "done", landed: 10, branch: { modelId }, report: { converted: 9 } });
     expect(await runs.get(id)).toMatchObject({ status: "done", branchModelId: modelId, report: { converted: 9 } });
+    expect((await reopened.progress(id, owner))?.branch).toEqual(reference);
     expect(await proposalOwnerCanWrite(runs, { modelId, ...owner, canRead: true, canWrite: false })).toBe(true);
     expect(await proposalOwnerCanWrite(runs, { modelId, ...owner, canRead: false, canWrite: false })).toBe(false);
     expect(await proposalOwnerCanWrite(runs, { modelId, userId: "other", canRead: true, canWrite: false })).toBe(false);
     expect(await host.registry.list("site-1")).toHaveLength(1);
+    const closed = await host.registry.close(modelId, "test");
+    expect((await open().progress(id, owner))?.branch).toEqual(closed);
   });
 
   it("runs a conversion to a branch, reports progress to its starter only, and Cancel during conversion makes no branch", async () => {
@@ -434,6 +453,7 @@ describe("i9 import service", () => {
     const runs = new InMemoryImportRuns();
     let release: (() => void) | null = null;
     const service = new ImportService({
+      branchById: (key: string) => host.registry.get(key),
       runs,
       verify: async (token) => ({ userId: token }),
       canRead: async () => true,
@@ -466,6 +486,9 @@ describe("i9 import service", () => {
     expect(runs.rows.get(runId)?.report?.objectEvidence).toEqual(done?.report?.objectEvidence);
 
     expect(runs.rows.get(runId)?.hostJobId).toBeNull();
+    expect(service.cancel(runId, { userId: rao.id })).toBe(false);
+    const closed = await host.registry.close(done!.branch!.modelId, "test");
+    expect((await service.progress(runId, { userId: rao.id }))?.branch).toEqual(closed);
 
     // The host's own record of the import is kept with the run, under its current or its earlier wire name.
     const second = await service.start("site-1", { userId: rao.id }, { ...body, name: "Second", hoursJobId: "job-earlier-name" });
