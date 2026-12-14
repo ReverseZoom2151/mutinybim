@@ -6,6 +6,7 @@ IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress chec
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`electrical.deviceLoadVa`](#electricaldeviceloadva): Read a device's effective circuit load in VA, including its connection type.
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.
 - [`electrical.runPhotometrics`](#electricalrunphotometrics): Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model.
 - [`electrical.runDaylightAnalysis`](#electricalrundaylightanalysis): Runs a CIE Sky Dome + direct solar beam daylighting and Daylight Factor (DF%) study across active spaces/rooms with 4-bounce diffuse patch radiosity, glazing visible transmittance (T_vis), and 3D wall/ceiling/roof/furniture occlusion (skyModel: "cie_overcast" | "cie_clear" | "cie_intermediate").
@@ -16,6 +17,47 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
 - [`electrical.setDisconnectRequirement`](#electricalsetdisconnectrequirement): Marks whether a piece of equipment requires a local disconnect switch (set required: false for integral factory disconnects or lockable breakers per NEC 430.102(B) Exception to silence equipment-missing-disconnect warnings).
+
+## electrical.deviceLoadVa
+
+Read a device's effective circuit load in VA, including its connection type. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. Read part, part_type, service_link and service_catalog.
+
+```ts
+deviceLoadVa(ctx: ScriptContext, partId: string): number | null
+```
+
+Topics: device load, circuit load, effective load, connection type, receptacle, VA, Needs
+
+<details><summary>Example script</summary>
+
+```ts
+/** Read the load shown under Needs after choosing a connection type on Showcase R-01. */
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "part_type", "service_link", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    const device = ctx.model.find("rec-105");
+    if (device?.kind !== "part") {
+      ctx.report("Device load", "Open Showcase to check R-01 on E-001.");
+      return;
+    }
+    const panel = ctx.read<{ links: { linkId: string; members: { elementId: string; va: number }[] }[] }>("electrical.loads", { panel: "lp-1" });
+    const circuit = panel.links.find((l) => l.members.some((m) => m.elementId === device.id));
+    const member = circuit?.members.find((m) => m.elementId === device.id);
+    ctx.report("R-01 load", {
+      device: device.id,
+      needsVa: electrical.deviceLoadVa(ctx, device.id),
+      circuitId: circuit?.linkId ?? null,
+      memberVa: member?.va ?? null,
+    });
+  },
+});
+```
+
+</details>
 
 ## electrical.setLuminaireIes
 

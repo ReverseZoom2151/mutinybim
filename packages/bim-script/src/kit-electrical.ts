@@ -1,4 +1,4 @@
-import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { resolveField, builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { PlacedPart } from "./kit-building";
@@ -260,6 +260,15 @@ function resolveLuminaireIds(
 }
 
 export const electrical = {
+  /** Connected VA on the first power connector, as shown in Properties and schedules. */
+  deviceLoadVa(ctx: ScriptContext, partId: string): number | null {
+    return onWorking(ctx, "electrical.deviceLoadVa", (model) => {
+      if (model.elements[partId]?.kind !== "part") throw new Error("Read a device part before checking its load.");
+      const load = resolveField(model.elements, partId, "load").value;
+      return typeof load === "number" ? load : null;
+    });
+  },
+
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to
