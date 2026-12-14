@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { exportIfc } from "@permitzip/bim-ifc";
+import { exportIfc, isIfcSchemaId } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, canonicalJson, elementValues, FederationError, payloadDigest, sceneToSvg, type ElementKind, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
@@ -65,7 +65,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   site-clashes <first.model.json> <second.model.json> --first-sha256 <sha256:hash> --second-sha256 <sha256:hash>
     --first-ids <id,id,...> --second-ids <id,id,...> --search-mm <n> [--section-z-mm <n>]
                                                 inspect selected cross-source clashes in the common saved datum, without model edits
-  export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
+  export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>] [--schema IFC4X3|IFC4]
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
@@ -438,15 +438,17 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
+  const schema = p.named.get("schema")?.toUpperCase();
+  if (schema !== undefined && !isIfcSchemaId(schema)) throw new UsageError("--schema is IFC4X3 (IFC 4.3, the default) or IFC4.");
   const model = await readModel(io, file);
   const fileName = target.split(/[\\/]/).pop() ?? target;
-  const result = exportIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
+  const result = exportIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName, ...(schema !== undefined ? { schema } : {}) });
   await io.writeFile(target, result.bytes);
   const c = result.report.counts;
   const warnings = result.report.warnings;
   out(
     { status: "written", file: target, bytes: result.bytes.length, report: result.report },
-    [`Wrote ${target}: ${c.elements} elements on ${plural(c.storeys, "storey")}, ${plural(c.spaces, "space")}, ${plural(c.zones, "zone")}, ${plural(c.systems, "system")}.`, ...(warnings.length > 0 ? [`  ${plural(warnings.length, "thing")} to look at:`, ...warnings.slice(0, 20).map((w) => `    ${w}`)] : [])].join("\n"),
+    [`Wrote ${target}${schema === "IFC4" ? " (IFC4)" : ""}: ${c.elements} elements on ${plural(c.storeys, "storey")}, ${plural(c.spaces, "space")}, ${plural(c.zones, "zone")}, ${plural(c.systems, "system")}.`, ...(warnings.length > 0 ? [`  ${plural(warnings.length, "thing")} to look at:`, ...warnings.slice(0, 20).map((w) => `    ${w}`)] : [])].join("\n"),
   );
   return 0;
 }

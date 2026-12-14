@@ -67,6 +67,8 @@ export interface ScriptExportRequest {
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
   readonly mode?: "3d" | "2d";
+  /** IFC schema for IFC exports: `"IFC4X3"` (IFC 4.3 ADD2, default) or `"IFC4"` (IFC4 ADD2 TC1, for deliverables and checkers that require it). */
+  readonly schema?: "IFC4X3" | "IFC4";
 }
 
 /** At most this many reports per run. */
@@ -206,6 +208,7 @@ const exportRequestSchema = z
     upAxis: z.enum(["y", "z"]).optional(),
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
+    schema: z.enum(["IFC4X3", "IFC4"]).optional(),
   })
   .strict();
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();

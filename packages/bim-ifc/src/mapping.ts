@@ -1,7 +1,8 @@
 import type { BimElement, ClassId, ClassIndex, ObjectClass, ObjectClassIfc, PartTypeDefinition, Registry } from "@permitzip/bim-kernel";
 import { kindRowOf } from "@permitzip/bim-kernel";
 import { partEntity, partHomes } from "./part-entities";
-import { ifcEntityName, isInstantiableEntity, predefinedTypes } from "./schema-ifc4x3";
+import { IFC4_EQUIVALENT } from "./ifc4-downgrade";
+import { schemaFacts, type IfcSchemaFacts } from "./schema";
 
 /**
  * Which IFC entity an element is written as, read from the class registry
@@ -30,6 +31,8 @@ export interface ResolvedIfcClass {
   readonly typeEntity: string | null;
   /** Why the element is a proxy or its hint was adjusted; null when the hint was used as written. */
   readonly note: string | null;
+  /** What the target schema changed (an IFC 4.3 entity or member IFC4 lacks); absent or null when nothing. */
+  readonly schemaNote?: string | null;
 }
 
 export const PROXY = "IfcBuildingElementProxy";
@@ -125,17 +128,19 @@ function refine(entity: string, el: BimElement, hint: ObjectClassIfc, partType: 
   return { entity, ...(hint.predefinedType ? { predefinedType: hint.predefinedType } : {}), ...(hint.objectType ? { objectType: hint.objectType } : {}) };
 }
 
-function typeEntityFor(entity: string, hinted: string | undefined): string | null {
-  if (hinted && isInstantiableEntity(hinted)) return ifcEntityName(hinted);
+function typeEntityFor(entity: string, hinted: string | undefined, facts: IfcSchemaFacts): string | null {
+  if (hinted && facts.isInstantiableEntity(hinted)) return facts.ifcEntityName(hinted);
   const guess = `${entity}Type`;
-  return isInstantiableEntity(guess) ? ifcEntityName(guess) : null;
+  return facts.isInstantiableEntity(guess) ? facts.ifcEntityName(guess) : null;
 }
+
+const IFC4X3 = schemaFacts("IFC4X3");
 
 /**
  * Resolve the entity, predefined type, object type and type entity one element is written as. `partType`: a part's
  * type, read when its class is a part category's built-in one, so the part is written as what it is.
  */
-export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimElement, partType: PartTypeFacts | null = null, routeHint?: ObjectClassIfc): ResolvedIfcClass {
+export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimElement, partType: PartTypeFacts | null = null, routeHint?: ObjectClassIfc, facts: IfcSchemaFacts = IFC4X3): ResolvedIfcClass {
   const cls = primaryClass(registry, index, el);
   const home = cls ? hintOf(registry, cls) : null;
   const hint = routeHint ?? home?.hint;
@@ -144,21 +149,39 @@ export function resolveIfcClass(registry: Registry, index: ClassIndex, el: BimEl
     return { ...base, entity: PROXY, predefinedType: "USERDEFINED", objectType: cls?.label ?? el.kind, typeEntity: "IfcBuildingElementProxyType", note: cls ? `class ${cls.id} has no IFC entity` : `no class recognises a ${el.kind}` };
   }
   const refined = refine(hint.entity, el, hint, home?.owner.source === "builtin" ? partType : null);
-  const entity = ifcEntityName(refined.entity);
-  if (!entity || !isInstantiableEntity(entity)) {
+  const asWritten = IFC4X3.ifcEntityName(refined.entity);
+  if (!asWritten || !IFC4X3.isInstantiableEntity(asWritten)) {
     return { ...base, entity: PROXY, predefinedType: "USERDEFINED", objectType: cls?.label ?? el.kind, typeEntity: "IfcBuildingElementProxyType",
       note: `${cls ? `class ${cls.id}` : "the route profile"} names ${hint.entity}, which IFC4X3_ADD2 has no element entity called` };
   }
-  const members = predefinedTypes(entity);
   const byKind = home && kindRowOf(el.kind)?.ifcPredefinedType?.(el, home.owner);
-  let predefinedType: string | null = byKind && ifcEntityName(byKind.entity) === entity ? byKind.predefinedType : refined.predefinedType ?? null;
+  let predefinedType: string | null = byKind && IFC4X3.ifcEntityName(byKind.entity) === asWritten ? byKind.predefinedType : refined.predefinedType ?? null;
   let objectType: string | null = refined.objectType ?? null;
   let note: string | null = null;
+  let schemaNote: string | null = null;
+  let entity = asWritten;
+  let ownType = refined.ownType === true;
+  // An IFC 4.3 entity the target schema lacks: its IFC4 equivalent, USERDEFINED unless one member fits exactly.
+  const instead = facts.id !== IFC4X3.id && !facts.isInstantiableEntity(asWritten) ? IFC4_EQUIVALENT[asWritten] : undefined;
+  if (instead) {
+    const stated = predefinedType !== null && predefinedType !== "USERDEFINED" && predefinedType !== "NOTDEFINED" ? predefinedType : null;
+    schemaNote = `${facts.label} has no ${asWritten}; written as ${instead.entity}${instead.predefinedType ? ` ${instead.predefinedType}` : ""}`;
+    entity = instead.entity;
+    const kept = instead.predefinedType ?? (stated && facts.predefinedTypes(entity).has(stated) ? stated : null);
+    predefinedType = kept ?? (facts.predefinedTypes(entity).has("USERDEFINED") ? "USERDEFINED" : null);
+    if (!kept) objectType = objectType ?? (stated ? `${asWritten.slice(3)} ${stated}` : asWritten.slice(3));
+    ownType = true;
+  } else if (!facts.isInstantiableEntity(asWritten)) {
+    return { ...base, entity: PROXY, predefinedType: "USERDEFINED", objectType: cls?.label ?? el.kind, typeEntity: "IfcBuildingElementProxyType",
+      note: `${cls ? `class ${cls.id}` : "the route profile"} names ${hint.entity}, which ${facts.label} has no element entity called` };
+  }
+  const members = facts.predefinedTypes(entity);
   if (predefinedType !== null && !members.has(predefinedType)) {
-    note = `${predefinedType} is not a ${entity} type; written as USERDEFINED`;
+    if (facts.id !== IFC4X3.id && IFC4X3.predefinedTypes(entity).has(predefinedType)) schemaNote = `${facts.label} has no ${entity} ${predefinedType}; written as USERDEFINED`;
+    else note = `${predefinedType} is not a ${entity} type; written as USERDEFINED`;
     objectType = objectType ?? predefinedType;
     predefinedType = members.has("USERDEFINED") ? "USERDEFINED" : null;
   }
   if (predefinedType === "USERDEFINED" && !objectType) objectType = cls?.label ?? el.kind;
-  return { ...base, entity, predefinedType, objectType, typeEntity: typeEntityFor(entity, refined.ownType ? undefined : hint.typeEntity), note };
+  return { ...base, entity, predefinedType, objectType, typeEntity: typeEntityFor(entity, ownType ? undefined : hint.typeEntity, facts), note, ...(schemaNote ? { schemaNote } : {}) };
 }

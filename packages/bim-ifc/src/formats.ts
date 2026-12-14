@@ -1,6 +1,7 @@
 import { registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { exportIfc, type IfcExportReport } from "./export";
 import { readIfcSource } from "./import";
+import { isIfcSchemaId } from "./schema";
 
 /**
  * IFC on the kernel's format points (round 11 C11): the first reader on
@@ -31,6 +32,9 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
   mediaType: "application/x-step",
   scopes: ["model"],
   write: (input) => {
+    // `options.schema`: "IFC4X3" (default) or "IFC4" (a script's `documents.exportModel({ format: "ifc", schema })`).
+    const schema = input.options?.schema;
+    if (schema !== undefined && !isIfcSchemaId(schema)) throw new Error(`IFC export can write schema "IFC4X3" or "IFC4", not ${JSON.stringify(schema)}`);
     const result = exportIfc({
       model: input.model,
       project: input.project,
@@ -38,6 +42,7 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       ...(input.fileName !== undefined ? { fileName: input.fileName } : {}),
       ...(input.author !== undefined ? { author: input.author } : {}),
       ...(input.organization !== undefined ? { organization: input.organization } : {}),
+      ...(schema !== undefined ? { schema } : {}),
     });
     const c = result.report.counts;
     return {

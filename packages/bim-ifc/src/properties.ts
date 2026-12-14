@@ -207,7 +207,7 @@ const QUANTITY_OF_MEASURE: Readonly<Record<string, { readonly entity: string }>>
   IFCTIMEMEASURE: { entity: "IFCQUANTITYTIME" },
 };
 
-function quantityEntity(g: StepGraph, units: UnitSet, q: PropertyInput & { readonly kind: "number" }): StepRef {
+function quantityEntity(g: StepGraph, units: UnitSet, q: PropertyInput & { readonly kind: "number" }, ifc4: QuantityOptions | null): StepRef | null {
   const m = measureOf(q.value, q.unit);
   const known = QUANTITY_OF_MEASURE[m.measure];
   units.note(m.unitType);
@@ -216,8 +216,19 @@ function quantityEntity(g: StepGraph, units: UnitSet, q: PropertyInput & { reado
   // instead of being rounded, and so is a negative one.
   const whole = known ? wholeCount(m.value) : null;
   if (known && whole !== null && whole >= 0) return g.add(known.entity, [str(q.name), $, $, int(whole), $]);
+  if (ifc4) {
+    // IFC4 has no IfcQuantityNumber. IfcQuantityCount takes any number there (IfcCountMeasure is a NUMBER), but not one below zero.
+    if (m.value >= 0) return g.add("IFCQUANTITYCOUNT", [str(q.name), $, $, real(m.value), $]);
+    ifc4.dropped?.(q.name, m.value);
+    return null;
+  }
   // IfcQuantityNumber (new in 4.3): a code's own units (fixture units) and any other number, in the project unit of its type.
   return g.add("IFCQUANTITYNUMBER", [str(q.name), $, $, real(m.value), $]);
+}
+
+/** How quantities are written for an IFC4 file: IfcQuantityCount for a plain number, and `dropped` told of one IFC4 can't hold. */
+export interface QuantityOptions {
+  readonly dropped?: (name: string, value: number) => void;
 }
 
 export interface WrittenSet {
@@ -225,15 +236,19 @@ export interface WrittenSet {
   readonly ref: StepRef;
 }
 
-/** Write a bag's property and quantity sets, sorted by name, each property sorted by name. `guidOf` names each set's GlobalId. */
-export function writeSets(g: StepGraph, units: UnitSet, bag: PropertyBag, guidOf: (setName: string) => string): WrittenSet[] {
+/**
+ * Write a bag's property and quantity sets, sorted by name, each property sorted by name. `guidOf` names each set's
+ * GlobalId. `ifc4`: quantities as IFC4 has them; a quantity set left with nothing in it is not written.
+ */
+export function writeSets(g: StepGraph, units: UnitSet, bag: PropertyBag, guidOf: (setName: string) => string, ifc4: QuantityOptions | null = null): WrittenSet[] {
   const out: WrittenSet[] = [];
   for (const [name, props] of [...bag.psets].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     const items = [...props.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((p) => (p.kind === "number" && p.bounded ? g.add("IFCPROPERTYBOUNDEDVALUE", [str(p.name), $, $, $, $, nominal(units, p)]) : g.add("IFCPROPERTYSINGLEVALUE", [str(p.name), $, nominal(units, p), $])));
     out.push({ name, ref: g.add("IFCPROPERTYSET", [str(guidOf(name)), $, str(name), $, list(items)]) });
   }
   for (const [name, qs] of [...bag.qtos].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const items = [...qs.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((q) => quantityEntity(g, units, q));
+    const items = [...qs.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).map((q) => quantityEntity(g, units, q, ifc4)).filter((r): r is StepRef => r !== null);
+    if (items.length === 0) continue;
     out.push({ name, ref: g.add("IFCELEMENTQUANTITY", [str(guidOf(name)), $, str(name), $, $, list(items)]) });
   }
   return out;

@@ -244,6 +244,17 @@ describe("mutiny export ifc and render sheet", () => {
     expect(readFileSync(at("office.ifc"), "utf8")).toContain("2026-12-01T00:00:00");
   });
 
+  it("writes IFC4 when asked (--schema IFC4), and refuses a schema it can't write", async () => {
+    const r = await mutiny("export", "ifc", at("office.model.json"), "--out", at("office-ifc4.ifc"), "--schema", "IFC4");
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/^Wrote .*office-ifc4\.ifc \(IFC4\): /);
+    const file = readStep(readFileSync(at("office-ifc4.ifc"), "utf8"));
+    expect(file.schemas).toEqual(["IFC4"]);
+    expect(danglingReferences(file)).toEqual([]);
+    expect(entityCounts(file)).toMatchObject({ IFCBUILDINGSTOREY: 2, IFCWALL: 12, IFCSPACE: 6 });
+    expect((await mutiny("export", "ifc", at("office.model.json"), "--out", at("office-2x3.ifc"), "--schema", "IFC2X3")).code).toBe(2);
+  });
+
   it("renders a sheet, by number or id, to SVG, PNG and PDF", async () => {
     expect((await mutiny("render", "sheet", "A-101", "--model", at("office.model.json"), "--out", at("a101.svg"))).code).toBe(0);
     expect(readFileSync(at("a101.svg"), "utf8")).toMatch(/^<svg[\s\S]*A-101[\s\S]*<\/svg>\s*$/);
