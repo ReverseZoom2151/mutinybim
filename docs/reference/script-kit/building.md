@@ -1020,7 +1020,7 @@ Reads an exact saved native spaces-zone and compares its rooms' authored hosted 
 zoneCeilingAssembly(ctx: ScriptContext, spec: ZoneCeilingAssemblySpec): ZoneCeilingAssemblyReport
 ```
 
-Topics: room, zone, ceiling, assembly, material references, authored source
+Topics: room, zone, ceiling, assembly, zone ceiling, ceiling evidence, material references, authored source
 
 <details><summary>Example script</summary>
 
@@ -1679,7 +1679,7 @@ Read a native space's plan area, level datum and stated heights, plus elevations
 roomAssemblyProvenance(ctx: ScriptContext, spec: RoomAssemblySpec): RoomAssemblyReport
 ```
 
-Topics: room assembly, ceiling height, floor slab, structure above, room materials, source provenance, room finish, floor finish, linked copy
+Topics: room assembly, layer sets, finish layers, layer catalogue, room provenance, ceiling height, floor slab, structure above, room materials, source provenance, room finish, floor finish, linked copy
 
 <details><summary>Example script</summary>
 

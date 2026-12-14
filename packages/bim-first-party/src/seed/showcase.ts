@@ -3159,6 +3159,16 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-plan-l1", sheetId: "sheet-a101", viewId: "view-plan-l1", center: { x: 410, y: 305 } },
 
     {
+      type: "create_text_note", itemId: "note-a101-studio-finish", ownerId: "sheet-a101",
+      at: { x: 220, y: 144 }, width: 160, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "DESIGN STUDIO 104 / FLOOR SAMPLE", bold: true }] },
+        { runs: [{ text: "Registered slab build-up: terrazzo on concrete." }] },
+        { runs: [{ text: "Sample catalogue: 3 mm sheet vinyl over 25 mm levelling screed." }] },
+        { runs: [{ text: "Run zone-ceiling-evidence with showcase=true to trace both sources." }] },
+      ],
+    },
+    {
       type: "create_text_note", itemId: "note-a101-print-corner", ownerId: "sheet-a101",
       at: { x: 520, y: 144 }, width: 130, textSize: 2.5,
       paragraphs: [

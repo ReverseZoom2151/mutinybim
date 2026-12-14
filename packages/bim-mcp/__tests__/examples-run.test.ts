@@ -334,6 +334,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const { createShowcaseDemoModel } = await import("@permitzip/bim-first-party/seed");
     const model = createShowcaseDemoModel("room-assembly-showcase");
     expect(model.elements["sheet-a101"]).toMatchObject({ number: "A-101" });
+    expect(model.elements["note-a101-studio-finish"]).toMatchObject({ ownerId: "sheet-a101" });
     const checked = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["zone-ceiling-evidence"]!, {
       repoRoot: REPO_ROOT, apply: false, values: { showcase: true },
     });

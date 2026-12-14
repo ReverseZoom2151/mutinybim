@@ -21,8 +21,7 @@ async function seeded(): Promise<ModelState> {
 }
 
 async function review(m: ModelState, spec: ZoneCeilingAssemblySpec = { zoneId }, options?: { readonly partial?: boolean; readonly edited?: boolean }) {
-  const script = defineScript({ kind: "layout", reads: { levels: true,
-    kinds: options?.partial ? ["wall", "space", "zone"] : ["wall", "space", "ceiling", "zone", "element_type", "part_type", "organization"] },
+  const script = defineScript({ kind: "layout", reads: options?.partial ? { levels: true, kinds: ["wall", "space", "zone"] } : { all: true },
     parameters: {}, run(ctx) {
       if (options?.edited) building.editSpace(ctx, "zone-alpha", { name: "Working update" });
       ctx.report("Ceiling provenance", building.zoneCeilingAssembly(ctx, spec));
@@ -81,7 +80,11 @@ it("refuses to pick overlapping hosts or substitute a ceiling whose opening excl
     { roomId: "zone-alpha", status: "ambiguous", ceilingCandidates: { total: 2, shown: [{ id: "alpha-ceiling" }, { id: "alpha-other" }] } },
     { roomId: "zone-beta", status: "read_at_seed" }, { roomId: "zone-gamma", status: "missing" },
   ] });
-  const withHole = apply(m, { type: "edit_ceiling", ceilingId: alpha.id, holes: [[{ x: 1000, y: 1000 }, { x: 1000, y: 3000 }, { x: 3000, y: 3000 }, { x: 3000, y: 1000 }]] });
+  const x = Math.min(...alpha.outline.map(p => p.x)) + 500;
+  const y = Math.min(...alpha.outline.map(p => p.y)) + 500;
+  const withHole = apply(m, { type: "edit_ceiling", ceilingId: alpha.id, holes: [[
+    { x, y }, { x, y: y + 2000 }, { x: x + 2000, y: y + 2000 }, { x: x + 2000, y },
+  ]] });
   expect((await review(withHole)).report).toMatchObject({ status: "reviewed", rooms: [{ roomId: "zone-alpha", status: "not_checked", reason: expect.stringMatching(/covers/) },
     { roomId: "zone-beta" }, { roomId: "zone-gamma" }], heightAboveLevel: { status: "partial", notReadRoomIds: ["zone-alpha", "zone-gamma"] } });
 });
