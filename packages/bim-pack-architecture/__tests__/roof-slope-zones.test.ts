@@ -104,6 +104,12 @@ describe("a roof made of slope zones (#258)", () => {
     expect(refusal({ ...zoneValues(fourToDrain), "architecture.roof_form": "gable" })).toMatch(/A gable roof has its own planes/);
   });
 
+  it("rejects a step along a shared edge and a self-crossing zone", () => {
+    expect(refusal(zoneValues([{ ...fourToDrain[0]!, rise: 0.03 }, ...fourToDrain.slice(1)]))).toMatch(/meet at different heights/);
+    const crossed = [outline[0]!, outline[2]!, outline[3]!, outline[1]!];
+    expect(refusal(zoneValues([{ ...fourToDrain[0]!, outline: crossed }]))).toMatch(/crosses itself/);
+  });
+
   it("refuses setting zones on a roof after it is made, as other made-once values are", () => {
     const set = run(() => executeCommand(zoned(), { type: "set_element_values", elementIds: ["roof"], values: zoneValues(fourToDrain.slice(0, 1)) }));
     expect(set.ok).toBe(false);

@@ -204,6 +204,17 @@ const GUARD_H = Math.round(3.5 * FT);
 
 const pt = (x: number, y: number): Vec2 => ({ x: Math.round(x), y: Math.round(y) });
 
+// A-102. Keep the perimeter level so the four planes meet on the diagonals.
+const eastRoof = [pt(W_MAIN, 0), pt(W_ALL, 0), pt(W_ALL, D_ALL), pt(W_MAIN, D_ALL)] as const;
+const eastDrain = { x: (eastRoof[0].x + eastRoof[1].x) / 2, y: eastRoof[2].y / 2 };
+const eastRoofZones = Object.fromEntries(eastRoof.map((corner, i) => {
+  const next = eastRoof[(i + 1) % eastRoof.length]!;
+  const run = i % 2 === 0 ? eastDrain.y : eastDrain.x - eastRoof[0].x;
+  return [`architecture.slope_zone_${i + 1}`, JSON.stringify({
+    outline: [corner, next, eastDrain], rise: 0.02 * eastDrain.y / run, directionDeg: (270 + 90 * i) % 360,
+  })];
+}));
+
 const SHOWCASE_SEED_ACTOR = { actorId: "campus-eor", actor: { id: "campus-eor", name: "Campus EOR", kind: "human" as const } };
 
 function runCmds(model: ModelState, commands: readonly Command[]): ModelState {
@@ -994,16 +1005,16 @@ function buildShowcase(modelId: string): ModelState {
     },
 
     // Architectural Roofs:
-    // 1. East Studio flat concrete roof deck at L2 (12'-0", thickness 8" -> underside at 11'-4" — CLEAR above 10'-8" ductwork!)
+    // 1. East Studio low-slope concrete roof at L2, falling to the centre drain.
     // 2. West Upper Wing standing-seam metal shed roof at ROOF (22'-0")
     {
       type: "create_element",
       kind: "architecture.roof",
       elementId: "roof-east-flat",
       levelId: "L2",
-      placement: { kind: "area", outline: [pt(W_MAIN, 0), pt(W_ALL, 0), pt(W_ALL, D_ALL), pt(W_MAIN, D_ALL)] },
+      placement: { kind: "area", outline: eastRoof },
       size: { thicknessMm: Math.round(8 * IN) },
-      values: { "architecture.assembly_name": 'Flat Concrete Roof Deck — 8" Polyiso (R-31)', "architecture.roof_form": "flat", "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.18, "architecture.r_value": 5.38 },
+      values: { ...eastRoofZones, "architecture.assembly_name": 'Low-Slope Concrete Roof Deck — 8" Polyiso (R-31)', "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.18, "architecture.r_value": 5.38 },
     },
     {
       type: "create_element",
@@ -3167,7 +3178,7 @@ function buildShowcase(modelId: string): ModelState {
 
     {
       type: "create_text_note", itemId: "note-a102-stair-arrival", ownerId: "view-plan-l2",
-      at: pt(39 * FT, 10.1 * FT), width: 65, textSize: 2.5,
+      at: pt(39 * FT, 10.1 * FT), width: 65, textSize: 2.5, mask: true,
       paragraphs: [
         { runs: [{ text: "STAIR 1 • LEVEL 2", bold: true }] },
         { runs: [{ text: "Keep the south edge of the opening flush across the full exit width." }] },

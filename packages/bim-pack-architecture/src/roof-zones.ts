@@ -1,4 +1,4 @@
-import { clipPolygonToPieces, decomposePolygonConvex, pointInPolygon, signedPolygonArea, type Vec2 } from "@permitzip/bim-kernel";
+import { clipPolygonToPieces, decomposePolygonConvex, pointInPolygon, selfIntersects, signedPolygonArea, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * A roof made of slope zones (idea #258 in Mike's idea bank): each zone is a
@@ -105,11 +105,17 @@ export function parseSlopeZones(given: readonly { readonly key: string; readonly
     if ("refused" in zone) return zone;
     if (zone.rise < 0 || zone.rise > MAX_ZONE_RISE) return { refused: `${name}'s rise is ${zone.rise}; give a rise from 0 to ${MAX_ZONE_RISE} per unit run (0.02 is a 2 percent fall), and point directionDeg the way it rises` };
     const outlineMm = zone.outline.map(round);
+    if (selfIntersects(outlineMm)) return { refused: `${name} crosses itself. Draw a simple outline` };
     if (areaOf(outlineMm) <= 0) return { refused: `${name} has no area; give at least three corners that enclose something` };
     zones.push({ outline: outlineMm, directionDeg: zone.directionDeg, rise: zone.rise });
   }
   const roofArea = areaOf(outline);
   const roofPieces = decomposePolygonConvex(outline);
+  const planes = zones.map(zonePlane);
+  const height = (i: number, p: Vec2) => {
+    const { low, rise } = planes[i]!;
+    return (p.x - low.x) * rise.x + (p.y - low.y) * rise.y;
+  };
   let total = 0;
   for (let i = 0; i < zones.length; i++) {
     const zone = zones[i] as RoofSlopeZone;
@@ -118,6 +124,13 @@ export function parseSlopeZones(given: readonly { readonly key: string; readonly
     if (a - inside > AREA_SLACK_MM2) return { refused: `Slope zone ${i + 1} runs outside the roof's outline; keep every zone inside the roof` };
     for (let j = 0; j < i; j++) {
       if (overlapArea(zone.outline, (zones[j] as RoofSlopeZone).outline) > AREA_SLACK_MM2) return { refused: `Slope zones ${j + 1} and ${i + 1} overlap; a point of the roof is in one zone only` };
+      // A plane is linear along a seam. Check both sets of vertices to include T junctions.
+      const other = zones[j]!;
+      const mismatch = (p: Vec2) => Math.abs(height(i, p) - height(j, p)) > 0.1;
+      if (zone.outline.some(p => distanceToOutline(p, other.outline) < 1e-6 && mismatch(p)) ||
+          other.outline.some(p => distanceToOutline(p, zone.outline) < 1e-6 && mismatch(p))) {
+        return { refused: `Slope zones ${j + 1} and ${i + 1} meet at different heights. Adjust their rise or direction so the planes join` };
+      }
     }
     total += a;
   }

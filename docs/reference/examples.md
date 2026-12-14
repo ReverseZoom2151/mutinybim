@@ -4303,15 +4303,15 @@ Run it: `npm run example -- roof-drains`, or paste it to an assistant connected 
 import { building, defineScript, units } from "@permitzip/bim-script";
 
 const { mm } = units;
-const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+const at = (x: number, y: number) => ({ x: mm(60000 + x), y: mm(y) });
 
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["architecture.roof"] },
   parameters: {},
   run(ctx) {
-    building.level(ctx, { name: "Level 1", elevation: mm(0) });
-    const roofLevel = building.level(ctx, { name: "Roof", elevation: mm(4000) });
+    ctx.note({ publicNote: "Check that four roof planes fall to a common drain and meet at the same perimeter height." });
+    const roofLevel = building.level(ctx, { name: "Drainage example roof", elevation: mm(4000), buildingStory: false });
 
     // A 12 m by 12 m low-slope roof with one drain in the middle. Four slope zones, one per edge,
     // each rising 2 percent away from the drain, so the drain is the low point of every zone.

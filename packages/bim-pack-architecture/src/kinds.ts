@@ -419,11 +419,11 @@ export function roofBlocks(outline: readonly Vec2[], holes: readonly (readonly V
 const centroid = (pts: readonly Vec2[]): Vec2 => ({ x: pts.reduce((s, p) => s + p.x, 0) / Math.max(1, pts.length), y: pts.reduce((s, p) => s + p.y, 0) / Math.max(1, pts.length) });
 
 /** A slope arrow from `c` pointing up the slope, with its pitch callout offset behind it (never on the shaft). */
-function slopeArrow(c: Vec2, directionDeg: number, text: string): PlanGraphic[] {
+function slopeArrow(c: Vec2, directionDeg: number, text: string, length = 1200): PlanGraphic[] {
   const a = (directionDeg * Math.PI) / 180;
   const dx = Math.cos(a);
   const dy = Math.sin(a);
-  const tip = { x: c.x + dx * 1200, y: c.y + dy * 1200 };
+  const tip = { x: c.x + dx * length, y: c.y + dy * length };
   const nx = -dy;
   const ny = dx;
   return [
@@ -504,7 +504,15 @@ export const ROOF_KIND_ROW: ElementKindItem = {
     if (r.zones) {
       for (const zone of r.zones) {
         out.push({ form: "polyline", points: zone.outline, closed: true, pen: "thin" });
-        if (zone.rise !== 0) out.push(...slopeArrow(centroid(zone.outline), zone.directionDeg, `${Math.round(zone.rise * 1000) / 10}%`));
+        if (zone.rise === 0) continue;
+        const c = centroid(zone.outline);
+        const box = boxOf(zone.outline);
+        const width = box.x1 - box.x0;
+        const depth = box.y1 - box.y0;
+        // Leave the horizontal centreline free for grid lines and the low point.
+        const y = c.y + Math.abs(Math.cos(zone.directionDeg * Math.PI / 180)) * Math.min(300, depth / 16);
+        const length = Math.min(1200, width / 5, depth / 5);
+        out.push(...slopeArrow({ x: c.x, y }, zone.directionDeg, `${Math.round(zone.rise * 10000) / 100}%`, length));
       }
       return out;
     }
