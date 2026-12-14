@@ -58,6 +58,10 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "One elevation datum for runs and parts",
     builds: "Places a duct and part 8 ft above a level at +14 ft and labels both at +22 ft.",
     topics: ["spot elevation", "project datum", "pipe", "duct", "annotation"],
+    name: "gas-pressure-pair",
+    title: "Gas sizing pressure checks",
+    builds: "Runs a synthetic equation control and two rejected pressure pairs without changing the model.",
+    topics: ["gas pressure pair", "fuel gas", "sizing", "pressure drop"],
   },
   {
     name: "audience-calendar-review",

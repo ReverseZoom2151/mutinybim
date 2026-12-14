@@ -544,30 +544,33 @@ export default defineScript({
 });
 ```
 
-## One elevation datum for runs and parts
+## Gas sizing pressure checks
 
-Places a duct and part 8 ft above a level at +14 ft and labels both at +22 ft.
+Runs a synthetic equation control and two rejected pressure pairs without changing the model.
 
-Run it: `npm run example -- spot-elevation`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/spot-elevation.ts`](../../packages/bim-script/examples/spot-elevation.ts).
+Run it: `npm run example -- gas-pressure-pair`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/gas-pressure-pair.ts`](../../packages/bim-script/examples/gas-pressure-pair.ts).
 
 ```ts
-/** Synthetic coordination plan. Run with npm run example -- spot-elevation. */
-import { building, defineScript, documents, equipment, routes, units } from "@permitzip/bim-script";
+/** Synthetic input validation only. Run with npm run example -- gas-pressure-pair. */
+import { defineScript, plumbing } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["part_type"] },
+  reads: { calc: ["plumbing.size_gas"] },
   parameters: {},
   run(ctx) {
-    const { ft } = units;
-    const level = building.level(ctx, { name: "Spot datum sample", elevation: ft(14) });
-    const view = documents.planView(ctx, { name: "Project elevations", level, scale: 48 });
-    const duct = routes.along(ctx, { domain: "duct", level, system: { id: ctx.id("supply"), kind: "supply_air", name: "Spot sample" },
-      size: routes.rect(ft(1), ft(1)), height: ft(8), points: [{ x: ft(0), y: ft(0) }, { x: ft(20), y: ft(0) }] });
-    const part = equipment.place(ctx, { type: "builtin:supply-diffuser-24@1", level, at: { x: ft(10), y: ft(10) }, height: ft(8) });
-    ctx.report("Duct midpoint", documents.spotElevation(ctx, { elementId: duct.segment(1), label: { view, head: { x: ft(15), y: ft(3) } } }));
-    ctx.report("Part insertion", documents.spotElevation(ctx, { elementId: part.id, label: { view, head: { x: ft(15), y: ft(13) } } }));
-    ctx.note({ publicNote: "Synthetic spot labels share project zero. Both elements sit 8 ft above the sample floor." });
+    const inlet = { value: 2, unit: "psi" } as const;
+    for (const value of [1, 20, 40]) {
+      const drop = { value, unit: "psi" } as const;
+      const pair = plumbing.gasPressurePair(inlet, drop);
+      // Exercise the calculation independently, including its own input refusal.
+      const result = ctx.calc({ calc: "plumbing.size_gas", state: "VA", inputs: {
+        gas: "natural", material: "sch40", basis: "equation", inlet, drop,
+        segments: [{ id: "sample", parent: null, length_ft: 80, load_mbh: 150 }],
+      } });
+      ctx.report(value + " psi drop", { pair, sizing: result.ok ? "calculated" : "refused",
+        reason: result.ok ? null : result.reason });
+    }
   },
 });
 ```
