@@ -109,5 +109,14 @@ export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): 
       { runs: [{ text: "Run door_detailer.counterexamples for " + mark(1) + " and compare with " + mark(2) + ". These checks describe design intent only." }] },
     ] },
   );
+  const sourceSheet = p + "-verdict-sheet";
+  commands.push(
+    { type: "create_sheet", sheetId: sourceSheet, number: p === "dd" ? "DD-378" : "DD-378-" + p, name: "DOOR DETAILER / VERDICT SOURCE", discipline: "architecture", group: "Openings (add-on)", sortOrder: 904 },
+    { type: "create_text_note", itemId: p + "-verdict-note", ownerId: sourceSheet, at: { x: 35, y: 35 }, width: 540, textSize: 4, paragraphs: [
+      { runs: [{ text: "MAG-1 / PRECOMPUTED VERDICTS", bold: true }] },
+      { runs: [{ text: "Compare " + mark(6) + " and " + mark(7) + " with door_detailer.verdict_source. Both use the design timers. The first fails FireRelease and the second passes." }] },
+      { runs: [{ text: "The checker precomputes all 16 switch combinations at these timers. Custom timers use the runtime explorer. These checks describe synthetic design intent only." }] },
+    ] },
+  );
   return commands;
 }

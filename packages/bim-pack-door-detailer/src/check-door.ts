@@ -6,7 +6,8 @@
  * STR-1, MOR-1, STA-1 and CLS-1 stay under a few thousand states even at their largest timers. MAG-1 is bigger:
  * 35,184 states as designed (about 0.3 s on a laptop) and at most 79,104 at the largest timers the mapping passes, so
  * its first verdict for a set of constants can take longer than one edit's lint budget; the kernel then skips that
- * lint block (never the save), and the cached verdict answers the next call.
+ * lint block (never the save), and the cached verdict answers the next call. All 16 MAG-1 switch combinations with
+ * design timers are explored at build time and retained separately from the bounded runtime cache.
  *
  * DLY-1 is always explored with ResetOnRelease FALSE: no detailing field says the initiating contact also resets, so
  * that fault is a case TLC checked (formal/openings/DLY-1/reset-on-release), not a per-door finding.
@@ -19,21 +20,15 @@
 import { catalogEntryOf, elementTypeValue, type BimElement } from "@permitzip/bim-kernel";
 import { doorOf, doorOperation, HARDWARE_SET_TYPE, OPERATION_KEY, quoted, resolveSet, type HardwareSetEntry } from "bim-pack-openings";
 import { DEFAULT_TIMERS, DETAILING_DEFAULTS, DETAILING_SCHEMA, MAG1_DEFAULT_TIMERS, REQUIREMENT_FIELDS, TIMER_FIELDS, type DetailingEntry } from "./detailing";
-import { explore, StateBudgetExceeded, type State, type Violation } from "./explore";
+import { StateBudgetExceeded } from "./explore";
+import { exactVerdict, type ModelVerdict } from "./exact-verdict";
+import { MAG1_VERDICTS } from "./mag1-verdicts.generated";
+export type { ModelVerdict } from "./exact-verdict";
 import { DETAILING_TYPE, type OpeningId } from "./ids";
 import { OPENING_MODELS, type ModelConstants } from "./models";
 import type { Str1Constants } from "./models/str1";
 
 type Elements = Readonly<Record<string, BimElement>>;
-
-export interface ModelVerdict {
-  readonly opening: OpeningId;
-  readonly constants: ModelConstants;
-  readonly generated: number;
-  readonly distinct: number;
-  /** Every broken property with a shortest counterexample, shortest first (ties in design.cfg's order). */
-  readonly violations: readonly Violation<State>[];
-}
 
 export type DoorCheck =
   /** Not this add-on's door: no door, no readable hardware set (Openings reports that), or no detailing for the set. */
@@ -212,19 +207,45 @@ export function constantsFor(set: HardwareSetEntry, detailing: DetailingEntry): 
 const CACHE_LIMIT = 64;
 const cache = new Map<string, ModelVerdict>();
 
-/** The opening explored under `c`, every design.cfg check made. */
+// Keys cover every constant and are independent of object construction order.
+function verdictKey(opening: OpeningId, constants: ModelConstants): string {
+  return opening + " " + JSON.stringify(Object.keys(constants).sort().map((k) => [k, constants[k]]));
+}
+
+const prepared = new Map<string, ModelVerdict>();
+
+/** Register the generated results once. The first edit need not wait for an idle callback. */
+export function warmDesignVerdicts(): void {
+  if (prepared.size) return;
+  for (const verdict of MAG1_VERDICTS) {
+    for (const v of verdict.violations) {
+      for (const step of v.trace) {
+        Object.freeze(step.state);
+        Object.freeze(step);
+      }
+      Object.freeze(v.trace);
+      Object.freeze(v);
+    }
+    Object.freeze(verdict.constants);
+    Object.freeze(verdict.violations);
+    prepared.set(verdictKey(verdict.opening, verdict.constants), Object.freeze(verdict));
+  }
+}
+warmDesignVerdicts();
+
+/** The opening explored under exactly these constants, every design.cfg check made. */
 export function modelVerdict(opening: OpeningId, c: ModelConstants): ModelVerdict {
-  const key = `${opening} ${JSON.stringify(c)}`;
-  const hit = cache.get(key);
+  const key = verdictKey(opening, c);
+  const hit = prepared.get(key) ?? cache.get(key);
   if (hit) return hit;
-  const model = OPENING_MODELS[opening];
-  const order: readonly string[] = [...model.designInvariants, ...model.designProperties];
-  const x = explore(model.spec(c), { maxStates: model.maxStates });
-  const violations = [...x.violations].sort((a, b) => a.trace.length - b.trace.length || order.indexOf(a.property) - order.indexOf(b.property));
-  const verdict: ModelVerdict = { opening, constants: c, generated: x.generated, distinct: x.distinct, violations };
+  const verdict = exactVerdict(opening, c);
   if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
   cache.set(key, verdict);
   return verdict;
+}
+
+export function precomputed(verdict: ModelVerdict): boolean {
+  return prepared.get(verdictKey(verdict.opening, verdict.constants)) === verdict;
 }
 
 /** STR-1 explored under `c`, every design.cfg property checked. */

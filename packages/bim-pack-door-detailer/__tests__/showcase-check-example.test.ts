@@ -13,6 +13,19 @@ import { addOnPack as OPENINGS } from "bim-pack-openings";
 import { RULE_IDS, addOnPack } from "../src";
 
 describe("examples/opt-in/showcase-check.ts on a model that pins the Door detailer", () => {
+  it("reports both precomputed verdicts and a runtime control on DD-378", async () => {
+    const { default: script } = (await import("../../bim-script/examples/opt-in/door-detailer-verdict-source")) as { default: ScriptDefinition };
+    const model = createShowcaseDemoModel("dd-sources", { optIn: [OPENINGS, addOnPack] });
+    expect(model.elements["dd-verdict-sheet"]).toMatchObject({ number: "DD-378" });
+    const packs = PackSet.create([OPENINGS, addOnPack]);
+    const out = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:dd-sources", packs } as never)) as ScriptOutput;
+    expect(out.report?.map(r => r.value)).toMatchObject([
+      { setId: "dd-hw-6", source: "precomputed", violations: ["FireRelease"] },
+      { setId: "dd-hw-7", source: "precomputed", states: 35184, violations: [] },
+      { setId: "dd-hw-1", source: "runtime", violations: ["AuthorizedRelease"] },
+    ]);
+  }, 120_000);
+
   it("reports all counterexamples on a checked door and an empty list on the clean control", async () => {
     const { default: script } = (await import("../../bim-script/examples/opt-in/door-detailer-counterexamples")) as { default: ScriptDefinition };
     const model = createShowcaseDemoModel("dd-read", { optIn: [OPENINGS, addOnPack] });

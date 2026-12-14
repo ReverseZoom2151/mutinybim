@@ -10,8 +10,8 @@ Every example and test uses made-up openings. The output is design intent only, 
 
 - It needs the Openings add-on (`requires: openings ^0.8.0`). It reads the Openings door field
   `openings.hardware_set` and the hardware-set record, and never edits either.
-- It is built only through the add-on contract: one catalog record type, three lint rules and two reads.
-  `door_detailer.showcase_commands` seeds DD-001. `door_detailer.counterexamples` takes `{ elementId }` and reports each broken property with its full step summary and set id. See `examples/opt-in/door-detailer-counterexamples.ts` in bim-script. The opt-in Showcase uses nine synthetic doors.
+- It is built only through the add-on contract: one catalog record type, three lint rules and three reads.
+  `door_detailer.showcase_commands` seeds DD-001. `door_detailer.counterexamples` takes `{ elementId }` and reports each broken property with its full step summary and set id. See `examples/opt-in/door-detailer-counterexamples.ts` in bim-script. The opt-in Showcase uses nine synthetic doors. Use `door_detailer.verdict_source` to see how each result was computed.
 
 | Opening | Detailer rules | Showcase findings and clean controls |
 | --- | --- | --- |
@@ -169,6 +169,14 @@ the door is released by the approved delay (`ReleaseByDeadline`), the alarm soun
 (`AlarmWhileCommitted`), a fire alarm releases the door (`FireRelease`), and a started delay ends only once the door
 has released (`IrrevocableOnceCommitted`). A controller set to 30 s against an approved 30 s passes; the same setting
 against an approved 15 s is an `egress_model` error for `ReleaseByDeadline`. TLC checked seven configurations, including a four-tick qualifying interval at its bound and a five-tick interval over it. For the four passing configurations, TLC separately checks eventual release under weak clock fairness. The TypeScript checker only evaluates safety properties. The opt-in DD-001 sheet and door_detailer.counterexamples example compare the two 30-second settings and report both requirements alongside the controller settings.
+
+## First-edit checks
+
+The pack registers the full verdicts for all 16 MAG-1 switch combinations at design timer values before any edit. These immutable results survive runtime cache eviction. Each includes the counts, failures and shortest traces from the same explorer as a runtime check. The tests compare every prepared verdict to a fresh exploration. The committed TLC graphs cover only their listed configurations.
+
+Run `node --import tsx tools/precompute-mag1.mjs` from the repository root after changing the machine or its design constants. Add `--check` to verify the generated file without writing it. Other timer values run the exact explorer on a cache miss, so their first edit can exceed the lint budget.
+
+On opt-in Showcase sheet DD-378, compare DD-6 and DD-7 with `door_detailer.verdict_source` by passing `{ elementId }`. The read-only example in bim-script/examples/opt-in/door-detailer-verdict-source.ts includes DD-1 as a runtime control.
 
 ## Why the lint result can be trusted, and how far
 
