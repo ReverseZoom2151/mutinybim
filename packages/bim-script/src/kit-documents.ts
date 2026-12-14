@@ -1647,6 +1647,8 @@ export interface ExportModelSpec {
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
   readonly mode?: "3d" | "2d";
+  /** IFC schema for IFC exports: `"IFC4X3"` (IFC 4.3 ADD2, default) or `"IFC4"` (IFC4 ADD2 TC1, for deliverables and checkers that require it). */
+  readonly schema?: "IFC4X3" | "IFC4";
 }
 
 /** Where a linked CAD (`.dwg` / `.dxf`) or scaled vector PDF underlay sits in 3D model space. */
@@ -4323,6 +4325,7 @@ export const documents = {
         ...(spec.upAxis !== undefined ? { upAxis: spec.upAxis } : {}),
         ...(spec.version !== undefined ? { version: spec.version } : {}),
         ...(spec.mode !== undefined ? { mode: spec.mode } : {}),
+        ...(spec.schema !== undefined ? { schema: spec.schema } : {}),
       };
     });
     ctx.export(req);

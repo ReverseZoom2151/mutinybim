@@ -89,6 +89,8 @@ export class GeometryWriter {
   constructor(
     private readonly g: StepGraph,
     private readonly body: StepRef,
+    /** IFC4's IfcCartesianPointList3D has no TagList (new in 4.3): false leaves the attribute out. */
+    private readonly pointListTags = true,
   ) {}
 
   point(p: Vec3): StepRef {
@@ -190,7 +192,7 @@ export class GeometryWriter {
     for (let i = 0; i + 2 < positions.length; i += 3) coords.push(list([r(positions[i] ?? 0), r(positions[i + 1] ?? 0), r(positions[i + 2] ?? 0)]));
     const tris: StepValue[] = [];
     for (let t = 0; t + 2 < indices.length; t += 3) tris.push(list([int((indices[t] ?? 0) + 1), int((indices[t + 1] ?? 0) + 1), int((indices[t + 2] ?? 0) + 1)]));
-    const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords), $]);
+    const pts = this.g.add("IFCCARTESIANPOINTLIST3D", this.pointListTags ? [list(coords), $] : [list(coords)]);
     return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), list(tris), $]);
   }
 

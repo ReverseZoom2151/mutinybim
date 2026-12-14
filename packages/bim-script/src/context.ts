@@ -740,6 +740,13 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (cleanScope.kind === "elements" && cleanScope.ids.length === 0) {
         throw new ScriptRunError('ctx.export elements scope requires at least one non-empty id.');
       }
+      const schema: unknown = request.schema;
+      if (schema !== undefined && schema !== "IFC4X3" && schema !== "IFC4") {
+        throw new ScriptRunError(`ctx.export schema must be "IFC4X3" (IFC 4.3, the default) or "IFC4", not ${JSON.stringify(schema)}.`);
+      }
+      if (schema !== undefined && target !== "ifc") {
+        throw new ScriptRunError(`ctx.export schema is for IFC exports; leave it out for target "${target}".`);
+      }
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
       exportsList.push({
         target,
@@ -752,6 +759,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.upAxis !== undefined ? { upAxis: request.upAxis } : {}),
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
+        ...(request.schema !== undefined ? { schema: request.schema } : {}),
       });
     },
     analyze(request) {

@@ -153,6 +153,7 @@ export async function exportScriptRequests(
         ...(req.upAxis !== undefined ? { upAxis: req.upAxis } : {}),
         ...(req.version !== undefined ? { version: req.version } : {}),
         ...(req.mode !== undefined ? { mode: req.mode } : {}),
+        ...(req.schema !== undefined ? { schema: req.schema } : {}),
       },
     });
     built.push({ req, artifact });

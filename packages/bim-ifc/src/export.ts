@@ -91,14 +91,17 @@ import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGui
 import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
-import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
+import { ParameterHomes, PropertyBag, UNMAPPED_PARAMETER_SET, type QuantityOptions, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
-import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
+import { ANALYSIS_MODEL_TYPES } from "./ifc4-downgrade";
+import { isIfcSchemaId, schemaFacts, type IfcSchemaFacts, type IfcSchemaId } from "./schema";
+import type { StatedEnumAttribute } from "./schema-ifc4x3";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
 
 /**
- * Kernel model → IFC 4.3 ADD2 (KERNEL-FOUNDATION §4.3).
+ * Kernel model → IFC 4.3 ADD2 (KERNEL-FOUNDATION §4.3), or IFC4 ADD2 TC1 when
+ * the caller asks for it (`schema: "IFC4"`; what changes: `ifc4-downgrade.ts`).
  *
  * Everything trade-specific is read from registries: element entities from
  * the class registry, systems from the service registry, parameters from
@@ -112,6 +115,8 @@ import { UnitSet } from "./units";
  */
 
 export const IFC_SCHEMA = "IFC4X3_ADD2";
+/** FILE_SCHEMA of an IFC4 file (`schema: "IFC4"`). */
+export const IFC4_FILE_SCHEMA = "IFC4";
 export const BIM_IFC_VERSION = "0.1.0";
 
 export interface IfcZoneHome {
@@ -137,6 +142,12 @@ export interface IfcExportOptions {
   readonly fileName?: string;
   readonly author?: string;
   readonly organization?: string;
+  /**
+   * The schema to write: `"IFC4X3"` (IFC 4.3 ADD2, the default) or `"IFC4"` (IFC4 ADD2 TC1, for deliverables and
+   * checkers that still require it). In IFC4, an IFC 4.3 entity or member IFC4 lacks is written as its nearest IFC4
+   * equivalent and named in the report's warnings.
+   */
+  readonly schema?: IfcSchemaId;
 }
 
 export interface IfcExportCounts {
@@ -157,7 +168,8 @@ export interface IfcExportCounts {
 }
 
 export interface IfcExportReport {
-  readonly schema: typeof IFC_SCHEMA;
+  /** FILE_SCHEMA as written. */
+  readonly schema: typeof IFC_SCHEMA | typeof IFC4_FILE_SCHEMA;
   readonly counts: IfcExportCounts;
   /** Building elements by IFC entity. */
   readonly byEntity: Readonly<Record<string, number>>;
@@ -376,11 +388,11 @@ const USER_DEFINED_ATTRIBUTE: Readonly<Record<StatedEnumAttribute, string>> = { 
  * with the stored words beside it. Null when nothing is stated (blank, or not
  * text). Nothing a model stores here can stop the export.
  */
-function statedEnum(attribute: StatedEnumAttribute, raw: unknown): Readonly<Record<string, StepValue>> | null {
+function statedEnum(attribute: StatedEnumAttribute, raw: unknown, facts: IfcSchemaFacts): Readonly<Record<string, StepValue>> | null {
   if (typeof raw !== "string" || raw.trim() === "") return null;
   const stated = raw.trim();
   const member = stated.toUpperCase();
-  if (statedEnumMembers(attribute).has(member)) return { [attribute]: en(member) };
+  if (facts.statedEnumMembers(attribute).has(member)) return { [attribute]: en(member) };
   return { [attribute]: en("USERDEFINED"), [USER_DEFINED_ATTRIBUTE[attribute]]: str255(stated) };
 }
 
@@ -614,6 +626,13 @@ const SPACE_DISPLAY_HEIGHT_MM = 2743.2;
 /** Export a model to IFC 4.3 ADD2 STEP text. Throws only on a writer defect; anything odd in the model is a warning in the report. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const { model } = opts;
+  const schemaId: unknown = opts.schema ?? "IFC4X3";
+  if (!isIfcSchemaId(schemaId)) throw new Error(`IFC export can write schema "IFC4X3" or "IFC4", not ${JSON.stringify(schemaId)}`);
+  const facts = schemaFacts(schemaId);
+  const ifc4 = schemaId === "IFC4";
+  const { predefinedTypes, ownAttributes } = facts;
+  const ifc4x3 = schemaFacts("IFC4X3");
+  const ifc4x3Types = ifc4x3.predefinedTypes;
   const registry = opts.registry ?? activeClassRegistry();
   const fields = opts.registry ?? fieldProviderRegistry();
   const services = opts.services ?? activeServiceRegistry();
@@ -638,6 +657,20 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const warnings: string[] = [];
   const missingProxyClasses = new Map<string, number>();
   const warn = (s: string) => warnings.push(s);
+  /** What writing IFC4 changed, by message, with the records it changed: one line each in the report, at the end. */
+  const schemaNotes = new Map<string, string[]>();
+  const schemaNote = (note: string, id: string) => push(schemaNotes, note, id);
+  /** A member IFC 4.3 has for `entity` that the target schema lacks. */
+  const lostMember = (entity: string, member: string | undefined): member is string => ifc4 && member !== undefined && !predefinedTypes(entity).has(member) && ifc4x3Types(entity).has(member);
+  /** A door's operation or a window's partitioning as the target schema takes it, noting a 4.3-only member written as USERDEFINED. */
+  const statedIn = (attribute: StatedEnumAttribute, raw: unknown, id: string): Readonly<Record<string, StepValue>> | null => {
+    const member = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+    if (ifc4 && ifc4x3.statedEnumMembers(attribute).has(member) && !facts.statedEnumMembers(attribute).has(member)) schemaNote(`IFC4 has no ${attribute} ${member}; written as USERDEFINED with the words beside it`, id);
+    return statedEnum(attribute, raw, facts);
+  };
+  /** Whose quantities are being written, for a note about one IFC4 can't hold. */
+  let quantityOwner = "";
+  const quantityOptions: QuantityOptions | null = ifc4 ? { dropped: (name, value) => schemaNote(`IFC4 has no quantity for a number below zero, so ${name} (${value}) is left out`, quantityOwner) } : null;
   /**
    * The width axis a body is swept with, found by walking what the record joins. A neighbour a store holds in a shape
    * no command would write can make that walk throw: the record itself is sound, so its body is still written, turned
@@ -735,7 +768,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const north = northKnown ? statedNorth : { x: 0, y: 1 };
   const context = g.add("IFCGEOMETRICREPRESENTATIONCONTEXT", [$, str("Model"), { int: 3 }, real(1e-5), world, g.add("IFCDIRECTION", [list([real(north.x), real(north.y)])])]);
   const bodyContext = g.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", [str("Body"), str("Model"), { derived: true }, { derived: true }, { derived: true }, { derived: true }, context, $, en("MODEL_VIEW"), $]);
-  const geo = new GeometryWriter(g, bodyContext);
+  const geo = new GeometryWriter(g, bodyContext, !ifc4);
   const siteRecord = els["site"];
   if (siteRecord?.kind === "site") {
     if (!northKnown) warn(`${siteRecord.id}: the site's true north is not a number, so the file is written with plan north as true north. Set true north again, then export again.`);
@@ -876,7 +909,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     // Parts and load points have their own value schemas and exporters.
     if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
     if (bag.empty) return [];
-    const written = writeSets(g, units, bag, (name) => guids.derived(`set:${key}:${name}`));
+    quantityOwner = key;
+    const written = writeSets(g, units, bag, (name) => guids.derived(`set:${key}:${name}`), quantityOptions);
     for (const w of written) {
       const setGuid = derivedIfcGuid(ns, `set:${key}:${w.name}`);
       g.add("IFCRELDEFINESBYPROPERTIES", [str(guids.rel("IfcRelDefinesByProperties", [objectGuid, setGuid])), $, $, $, list([objectRef]), w.ref]);
@@ -932,8 +966,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const guid = guids.record(room);
     const levelId = levelOf(room);
     const placement = geo.placement(frameOf(placementLevelOf(room)), geo.axis({ x: 0, y: 0, z: 0 }));
-    const cls = resolveIfcClass(registry, index, room);
+    const cls = resolveIfcClass(registry, index, room, null, undefined, facts);
     const pt = cls.entity === "IfcSpace" && cls.predefinedType && predefinedTypes("IfcSpace").has(cls.predefinedType) ? cls.predefinedType : "INTERNAL";
+    if (cls.entity === "IfcSpace" && lostMember("IfcSpace", cls.predefinedType ?? undefined)) schemaNote(`IFC4 has no IfcSpace ${cls.predefinedType}; written as INTERNAL`, room.id);
     const height = bodyHeight(undefined, placementLevelOf(room), room.id);
     // Shafts and other holes in an area-placed room stay open, so the body matches its net area.
     const placed: unknown = Reflect.get(room, "placement");
@@ -1024,7 +1059,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const existing = typeObjects.get(key);
     if (existing) return existing;
     const guid = guids.derived(`type:${key}`);
-    const sets = bag && !bag.empty ? writeSets(g, units, bag, (n) => guids.derived(`set:type:${key}:${n}`)) : [];
+    quantityOwner = key;
+    const sets = bag && !bag.empty ? writeSets(g, units, bag, (n) => guids.derived(`set:type:${key}:${n}`), quantityOptions) : [];
     if (bag) {
       counts.propertySets += bag.psets.size;
       counts.quantitySets += bag.qtos.size;
@@ -1068,6 +1104,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
     if (cls.note && cls.entity === PROXY) warn(`${el.id}: written as ${PROXY} (${cls.note})`);
     else if (cls.note) warn(`${el.id}: ${cls.note}`);
+    if (cls.schemaNote) schemaNote(cls.schemaNote, el.id);
     const p = { ref, guid, placement, missingClass };
     products.set(el.id, p);
     return p;
@@ -1141,7 +1178,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const system = (el.kind === "run_segment" || el.kind === "run_fitting") && el.domain === "profile" ? els[el.systemId] : undefined;
     const profile = system?.kind === "mep_system" ? services.byId.get(system.systemKind)?.ifc.routeProfile : undefined;
     const routeHint = el.kind === "run_segment" ? profile?.segment : el.kind === "run_fitting" && el.fittingType === "elbow" ? profile?.elbow : undefined;
-    const resolved = resolveIfcClass(registry, index, el, el.kind === "part" ? (partTypeOf(el)?.definition ?? null) : null, routeHint);
+    const resolved = resolveIfcClass(registry, index, el, el.kind === "part" ? (partTypeOf(el)?.definition ?? null) : null, routeHint, facts);
     // A separation line bounds rooms and is never built.
     const cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
     const levelId = levelOf(el);
@@ -1244,7 +1281,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         body ??= geo.box({ x: -el.width / 2, y: -depth / 2, z: 0 }, { x: el.width / 2, y: depth / 2, z: el.height });
       }
       const resolveIfcDoorOp = (): Readonly<Record<string, StepValue>> => {
-        const stated = statedEnum("OperationType", elementTypeValue(els, el, "architecture.door_operation"));
+        const stated = statedIn("OperationType", elementTypeValue(els, el, "architecture.door_operation"), el.id);
         if (stated) return stated;
         const hand = elementTypeValue(els, el, "architecture.door_handing");
         const h = typeof hand === "string" ? hand.trim().toUpperCase() : "";
@@ -1258,7 +1295,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         OverallWidth: el.width,
         OverallHeight: el.height,
         ...(el.openingType === "door" ? resolveIfcDoorOp() : {}),
-        ...(el.openingType === "window" ? statedEnum("PartitioningType", elementTypeValue(els, el, "architecture.window_partitioning")) : {}),
+        ...(el.openingType === "window" ? statedIn("PartitioningType", elementTypeValue(els, el, "architecture.window_partitioning"), el.id) : {}),
       };
       product = writeElement(el, cls, openingName, mark, placement, body, extraOpening);
     } else if (el.kind === "run_segment") {
@@ -1474,8 +1511,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       parameterValues(tb, elementType.values ?? {}, "MutinyBIM_Type", cls.typeEntity ?? undefined);
       // A door type has no partitioning attribute and a window type no operation, so the one that doesn't apply is never written.
       const extraEnums: Record<string, StepValue> = {
-        ...statedEnum("OperationType", elementType.values?.["architecture.door_operation"]),
-        ...statedEnum("PartitioningType", elementType.values?.["architecture.window_partitioning"]),
+        ...statedIn("OperationType", elementType.values?.["architecture.door_operation"], elementType.id),
+        ...statedIn("PartitioningType", elementType.values?.["architecture.window_partitioning"], elementType.id),
       };
       writeType(`etype:${elementType.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, elementType.name, null, tb, extraEnums, cls.objectType).members.push(product.ref);
     }
@@ -1689,7 +1726,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         guarded(gl, (line) => {
           const curve = g.add("IFCPOLYLINE", [list([point(line.start), point(line.end)])]);
           const shape = g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([g.add("IFCSHAPEREPRESENTATION", [context, str("Annotation"), str("Curve2D"), list([curve])])])]);
-          const ref = g.add("IFCANNOTATION", [str(guids.record(line)), $, str255(`Grid ${line.label.trim() || line.id}`), $, str("Grid line"), geo.placement(frameOf(lowest), geo.axis({ x: 0, y: 0, z: 0 })), shape, en("USERDEFINED")]);
+          const ref = g.add("IFCANNOTATION", [str(guids.record(line)), $, str255(`Grid ${line.label.trim() || line.id}`), $, str("Grid line"), geo.placement(frameOf(lowest), geo.axis({ x: 0, y: 0, z: 0 })), shape, ...(ifc4 ? [] : [en("USERDEFINED")])]);
           tally("IfcAnnotation");
           containIn(lowest, null, ref);
           written.push(line);
@@ -1810,6 +1847,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const guid = guids.derived(`port:${key}`);
     const sys = systemKind ? services.byId.get(systemKind)?.ifc : undefined;
     const sysType = sys && sys.system === "IfcDistributionSystem" && predefinedTypes("IfcDistributionSystem").has(sys.predefinedType) ? en(sys.predefinedType) : $;
+    if (sys?.system === "IfcDistributionSystem" && lostMember("IfcDistributionSystem", sys.predefinedType)) schemaNote(`IFC4 has no distribution system type ${sys.predefinedType}, so its ports name no SystemType`, hostId);
     const kind = PORT_DOMAIN[domain ?? ""];
     const ref = g.add("IFCDISTRIBUTIONPORT", [str(guid), $, str255(name), $, objectType ? str(objectType) : $, placement ?? $, $, en(FLOW_DIRECTION[flow ?? ""] ?? "NOTDEFINED"), en(kind ?? "NOTDEFINED"), sysType]);
     ports.set(key, { ref, guid });
@@ -2002,6 +2040,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const service = lp.service ? services.byId.get(lp.service) : undefined;
     const carried = service?.carriedBy ? services.byId.get(service.carriedBy) : service;
     const sysType = carried?.ifc.system === "IfcDistributionSystem" && predefinedTypes("IfcDistributionSystem").has(carried.ifc.predefinedType) ? en(carried.ifc.predefinedType) : $;
+    if (carried?.ifc.system === "IfcDistributionSystem" && lostMember("IfcDistributionSystem", carried.ifc.predefinedType)) schemaNote(`IFC4 has no distribution system type ${carried.ifc.predefinedType}, so its ports name no SystemType`, lp.id);
     const ref = g.add("IFCDISTRIBUTIONPORT", [str(guid), $, str255(name), $, str("Load point"), $, $, en("SINK"), en(PORT_DOMAIN[carried?.connector ?? ""] ?? "NOTDEFINED"), sysType]);
     counts.ports++;
     const bag = new PropertyBag();
@@ -2059,6 +2098,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const rulePt = bounds.kind === "derived" ? derivedRules.get(bounds.rule)?.ifcPredefinedType : undefined;
     const statedPt = rulePt ?? (home.entity === "IfcSpatialZone" ? home.predefinedType : undefined);
     const pt = statedPt && predefinedTypes("IfcSpatialZone").has(statedPt) ? statedPt : "USERDEFINED";
+    if (lostMember("IfcSpatialZone", statedPt)) schemaNote(`IFC4 has no IfcSpatialZone ${statedPt}; written as USERDEFINED`, z.id);
     const objectType = pt === "USERDEFINED" ? (home.objectType ?? rawRegistryWords(z.purpose)) : null;
     let levelId: string | null = null;
     let placement: StepRef | null = null;
@@ -2091,20 +2131,32 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const b = zoneBoundsOf(z);
     if (b.kind === "spaces") zonesServedBy.set(z.servedBy, [...(zonesServedBy.get(z.servedBy) ?? []), ...b.spaceIds]);
   }
+  /** The system or circuit being written, for a note about what IFC4 changed. */
+  let systemOwner = "";
   const writeSystem = (guid: string, name: string, row: ServiceRow | undefined, fallbackType: string, circuit: boolean): StepRef => {
     const ifc = row?.ifc;
     if (circuit || !ifc || ifc.system === "IfcDistributionSystem") {
       const entity = circuit ? "IFCDISTRIBUTIONCIRCUIT" : "IFCDISTRIBUTIONSYSTEM";
       const valid = ifc && ifc.system === "IfcDistributionSystem" && predefinedTypes("IfcDistributionSystem").has(ifc.predefinedType);
       const pt = valid ? ifc.predefinedType : "USERDEFINED";
-      const objectType = pt === "USERDEFINED" ? (ifc?.objectType ?? fallbackType) : null;
+      if (ifc?.system === "IfcDistributionSystem" && lostMember("IfcDistributionSystem", ifc.predefinedType)) schemaNote(`IFC4 has no distribution system type ${ifc.predefinedType}; written as USERDEFINED`, systemOwner);
+      const objectType = pt === "USERDEFINED" ? (ifc?.objectType ?? (lostMember("IfcDistributionSystem", ifc?.predefinedType) ? ifc?.predefinedType : undefined) ?? fallbackType) : null;
       return g.add(entity, [str(guid), $, str255(name), $, opt(objectType), $, en(pt)]);
+    }
+    if (ifc.system === "IfcBuiltSystem" && ifc4) {
+      // IFC4 calls it IfcBuildingSystem, with fewer members (IfcBuildingSystemTypeEnum); same attributes.
+      const pt = predefinedTypes("IfcBuildingSystem").has(ifc.predefinedType) ? ifc.predefinedType : "USERDEFINED";
+      const lost = lostMember("IfcBuiltSystem", ifc.predefinedType) && !predefinedTypes("IfcBuildingSystem").has(ifc.predefinedType);
+      schemaNote(`IFC4 has no IfcBuiltSystem; written as IfcBuildingSystem${lost ? ` (${ifc.predefinedType} as USERDEFINED)` : ""}`, systemOwner);
+      return g.add("IFCBUILDINGSYSTEM", [str(guid), $, str255(name), $, opt(pt === "USERDEFINED" ? (ifc.objectType ?? (lost ? ifc.predefinedType : fallbackType)) : null), en(pt), $]);
     }
     if (ifc.system === "IfcBuiltSystem") {
       const pt = predefinedTypes("IfcBuiltSystem").has(ifc.predefinedType) ? ifc.predefinedType : "USERDEFINED";
       return g.add("IFCBUILTSYSTEM", [str(guid), $, str255(name), $, opt(pt === "USERDEFINED" ? (ifc.objectType ?? fallbackType) : null), en(pt), $]);
     }
-    return g.add("IFCSTRUCTURALANALYSISMODEL", [str(guid), $, str255(name), $, opt(ifc.objectType ?? null), en(/^[A-Z_0-9]+$/.test(ifc.predefinedType) ? ifc.predefinedType : "NOTDEFINED"), $, $, $, $]);
+    // IfcAnalysisModelTypeEnum: in IFC4, a word it lacks is NOTDEFINED rather than written as is.
+    const analysisType = ifc4 ? (ANALYSIS_MODEL_TYPES.has(ifc.predefinedType) ? ifc.predefinedType : "NOTDEFINED") : /^[A-Z_0-9]+$/.test(ifc.predefinedType) ? ifc.predefinedType : "NOTDEFINED";
+    return g.add("IFCSTRUCTURALANALYSISMODEL", [str(guid), $, str255(name), $, opt(ifc.objectType ?? null), en(analysisType), $, $, $, $]);
   };
   const servesSpaces = (sysRef: StepRef, sysGuid: string, spaceIds: Iterable<string>) => {
     const refs = [...new Set(spaceIds)].sort().map((id) => spaceRefs.get(id)?.ref).filter((r): r is StepRef => !!r);
@@ -2128,6 +2180,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
   }
   const writeMepSystem = (sys: MepSystem): void => {
+    systemOwner = sys.id;
     const guid = guids.record(sys);
     const row = services.byId.get(sys.systemKind);
     if (!row) warn(`${sys.id}: system kind "${sys.systemKind}" is not in the service registry; written as a USERDEFINED distribution system`);
@@ -2150,6 +2203,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   };
   for (const sys of elements) if (sys.kind === "mep_system") guarded(sys, writeMepSystem);
   const writeCircuit = (link: ServiceLink): void => {
+    systemOwner = link.id;
     const guid = guids.record(link);
     const adapter = linkAdapterId(link);
     const row = services.rows.find((r) => r.asSystem && r.adapter === adapter);
@@ -2208,12 +2262,13 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const missing = g.missingReferences();
     if (missing.length > 0) throw new Error(`IFC export left out a record that the file still points at (#${missing.slice(0, 5).join(", #")})`);
   }
-  const unitAssignment = units.write(g);
+  const unitAssignment = units.write(g, ifc4);
   g.fill(projectHandle, "IFCPROJECT", [str(projectGuid), $, str255(opts.project.name || "Project"), opt(opts.project.description), $, opt(opts.project.number), $, list([context]), unitAssignment]);
 
   const text = serializeStep(
     {
-      description: ["ViewDefinition [ReferenceView]"],
+      // The IFC4 Reference View is published as ReferenceView_V1.2.
+      description: [ifc4 ? "ViewDefinition [ReferenceView_V1.2]" : "ViewDefinition [ReferenceView]"],
       implementationLevel: "2;1",
       fileName: opts.fileName ?? `${model.modelId}.ifc`,
       timeStamp: opts.timeStamp,
@@ -2222,7 +2277,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       preprocessor: `MutinyBIM bim-ifc ${BIM_IFC_VERSION}`,
       originatingSystem: "MutinyBIM",
       authorization: "",
-      schemas: [IFC_SCHEMA],
+      schemas: [facts.fileSchema],
     },
     g,
   );
@@ -2231,11 +2286,15 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   }
   // Only fittings that are in the file: one whose writer failed was taken back with its covering.
   const shapeless = [...shapelessInsulation].filter((id) => guids.byRecord[id] !== undefined).length;
+  for (const [note, ids] of schemaNotes) {
+    const shown = [...new Set(ids)].sort();
+    warn(`${note}: ${shown.length} record${shown.length === 1 ? "" : "s"} (${shown.slice(0, 5).join(", ")}${shown.length > 5 ? ", …" : ""}). The IFC 4.3 export keeps it as it is.`);
+  }
   if (shapeless > 0) warn(`Insulation on ${shapeless} fitting${shapeless === 1 ? " is" : "s is"} in the file with its thickness and material but no shape: a shape around a fitting isn't written yet.`);
   return {
     text,
     bytes: new TextEncoder().encode(text),
-    report: { schema: IFC_SCHEMA, counts, byEntity, skipped, warnings, globalIds: guids.byRecord },
+    report: { schema: facts.fileSchema, counts, byEntity, skipped, warnings, globalIds: guids.byRecord },
   };
 }
 

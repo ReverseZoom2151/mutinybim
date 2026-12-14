@@ -154,13 +154,13 @@ export class UnitSet {
     if (type) this.used.add(type);
   }
 
-  /** Written last so it covers every value; the project points at it. Order is fixed (unit type name). */
-  write(g: StepGraph): StepRef {
+  /** Written last so it covers every value; the project points at it. Order is fixed (unit type name). `ifc4`: IfcDerivedUnit as IFC4 has it, without the Name 4.3 added. */
+  write(g: StepGraph, ifc4 = false): StepRef {
     const units: StepValue[] = [];
     for (const type of [...this.used].sort()) {
       const code = cachedProjectUnit(type);
       const ref = code ? UNITS[code].ifc : undefined;
-      const unit = ref ? writeUnit(g, ref) : null;
+      const unit = ref ? writeUnit(g, ref, ifc4) : null;
       if (unit) units.push(unit);
     }
     return g.add("IFCUNITASSIGNMENT", [list(units)]);
@@ -211,7 +211,7 @@ function derivedFactors(name: string): Array<{ readonly word: string; readonly b
  * IfcDerivedUnit for "X PER Y" and "X Y" names. Null for a unit type IFC
  * writes without a unit (counts).
  */
-function writeUnit(g: StepGraph, ref: IfcUnitRef): StepRef | null {
+function writeUnit(g: StepGraph, ref: IfcUnitRef, ifc4: boolean): StepRef | null {
   const words = ref.name.split(" ");
   const first = words[0] ?? "";
   if (NAMED_UNIT_TYPES.has(ref.type) && (SI_NAMES.has(ref.name) || (words.length === 2 && SI_PREFIXES.has(first) && SI_NAMES.has(words[1] ?? "")))) {
@@ -224,5 +224,6 @@ function writeUnit(g: StepGraph, ref: IfcUnitRef): StepRef | null {
     return null;
   }
   const elements: StepValue[] = factors.map((f) => g.add("IFCDERIVEDUNITELEMENT", [siUnit(g, SI_UNIT_TYPE[f.base] ?? "USERDEFINED", f.word).ref, int(f.exponent)]));
+  if (ifc4) return g.add("IFCDERIVEDUNIT", [list(elements), en(ref.type), ref.type === "USERDEFINED" ? str(ref.name) : $]);
   return g.add("IFCDERIVEDUNIT", [list(elements), en(ref.type), $, str(ref.name)]);
 }

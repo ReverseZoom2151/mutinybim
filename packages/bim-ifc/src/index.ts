@@ -1,15 +1,17 @@
 /**
- * `@permitzip/bim-ifc`: IFC 4.3 ADD2 export of a MutinyBIM model (Apache-2.0,
- * pure TypeScript, deterministic). It reads the kernel's registries, so a
- * class, parameter, service or zone purpose a pack defines exports with no
+ * `@permitzip/bim-ifc`: IFC 4.3 ADD2 export of a MutinyBIM model, or IFC4 ADD2
+ * TC1 on request (`schema: "IFC4"`) (Apache-2.0, pure TypeScript,
+ * deterministic). It reads the kernel's registries, so a class, parameter, service or zone purpose a pack defines exports with no
  * change here. Must not import any host app's code.
  */
-export { BIM_IFC_VERSION, IFC_SCHEMA, exportIfc, type IfcExportCounts, type IfcExportOptions, type IfcExportReport, type IfcExportResult, type IfcZoneHome } from "./export";
+export { BIM_IFC_VERSION, IFC4_FILE_SCHEMA, IFC_SCHEMA, exportIfc, type IfcExportCounts, type IfcExportOptions, type IfcExportReport, type IfcExportResult, type IfcZoneHome } from "./export";
 export { IFC_GUID_PATTERN, MUTINYBIM_IFC_NAMESPACE, derivedIfcGuid, ifcGuidToUuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, sha1, uuidToIfcGuid, uuidV5 } from "./guid";
 export { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 export { ParameterHomes, UNMAPPED_PARAMETER_SET, baselineParameterHomes, registryParameterHomes, type ParameterHome } from "./properties";
 export { danglingReferences, decodeStepString, entityCounts, readStep, rootedEntities, type ReadEntity, type StepFile, type StepToken } from "./read";
 export { ifcEntityName, isInstantiableEntity, ownAttributes, predefinedTypes } from "./schema-ifc4x3";
+export { IFC_SCHEMA_IDS, isIfcSchemaId, schemaFacts, type IfcSchemaFacts, type IfcSchemaId } from "./schema";
+export { IFC4X3_ONLY_ENTITIES, IFC4_EQUIVALENT, type Ifc4Equivalent } from "./ifc4-downgrade";
 export { serializeStep, stepReal, stepString, StepGraph, type StepEntity, type StepHeader, type StepValue } from "./step";
 export { measureOf, type IfcMeasure } from "./units";
 export { GeometryReader, IfcReadCancelled, boundsOf, hostFrame, importIfc, lengthScale, readIfcSource, schemaEntity, type Frame, type IfcImportInput, type IfcReadOptions } from "./import";
