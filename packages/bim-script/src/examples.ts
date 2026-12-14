@@ -264,7 +264,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "storey-wall-face-part-copy",
     title: "Copy one selected wall-face part between storeys",
-    builds: "Review an exact native part and host remap without edits. Run on a saved model after selecting both walls and a type-default, unconnected device. A matching digest stages one part copy for approval.",
+    builds: "Review an exact native part and host remap without edits. Select a type-default isolated device, or set showcase=true for the E-101 dedicated circuit. A matching digest stages the exact remap for approval.",
     topics: ["wall face", "storey", "part", "remap", "approval"],
   },
   {

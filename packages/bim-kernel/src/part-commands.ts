@@ -68,6 +68,8 @@ import { PACK_PARAMETER_KEY, resolveConnectors, type ResolvedConnector } from ".
 import { topTieOf } from "./placement/top-tie";
 import { hostedIds } from "./qto/hosted";
 
+import { executeSteps } from "./commands/batch";
+import { executeServiceLinkCommand } from "./connections/commands";
 import { copyWallFacePartCommandSchema, planWallFacePartCopy } from "./part-model/storey-wall-face-copy";
 import { elementClass } from "./categories/element";
 
@@ -643,6 +645,11 @@ function copyWallFacePart(model: ModelState, command: Extract<PartCommand, { typ
     created.rotationDeg !== plan.basis.rotationDeg || created.offsetMm !== plan.basis.offsetMm ||
     elementClass(placed.model.elements, created) !== elementClass(model.elements, source)) {
     refuse("unsupported_geometry", "The copy would not land as one isolated, exact mounted part. Nothing was copied.");
+  }
+  if (plan.branch) {
+    return executeSteps<typeof plan.place | typeof plan.branch>(model, [plan.place, plan.branch],
+      (current, step) => step.type === "place_part" ? placed : executeServiceLinkCommand(current, step),
+      "Copy one mounted device and its selected branch");
   }
   return placed;
 }

@@ -1191,10 +1191,10 @@ export default defineScript({
   },
   {
     name: "building.storeyWallFacePartCopy",
-    summary: "Review one isolated, type-default native wall-face part on a selected wall on another storey. Use exact source, host and new IDs, a target station and a face. Read the complete saved model. Omit the digest for review. Supply that exact digest in a follow-up to stage for normal approval. No connections, group membership, marks, private data or other edits are copied.",
+    summary: "Review one type-default native wall-face part, optionally with its dedicated single-device electrical branch, on a selected wall on another storey. Use exact source, host and new IDs, a target station and a face. Read the complete saved model. Omit the digest for review. Supply that exact digest in a follow-up to stage for normal approval. Select a source link, unused link ID and free position on the same panel for a branch. The report lists other wall parts and openings omitted. Marks and descriptions start blank.",
     signature: "storeyWallFacePartCopy(ctx: ScriptContext, spec: StoreyWallFacePartCopySpec): StoreyWallFacePartCopyReview",
     example: layout(`    ctx.report("Mounted part remap", building.storeyWallFacePartCopy(ctx, { sourcePartId: "review-receptacle", sourceWallId: "lower-wall", targetWallId: "upper-wall", copyId: "upper-receptacle", targetStation: units.mm(900), targetSide: -1 }));`, '{ all: true }'),
-    topics: ["storey", "wall", "wall face", "part", "copy", "remap", "approval"],
+    topics: ["storey", "wall", "wall face", "part", "copy", "remap", "approval", "copy circuit", "selected system", "storey copy", "copy receptacle", "host remap", "electrical branch"],
   },
   {
     name: "building.compareWallAlternatives",

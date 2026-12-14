@@ -6,6 +6,7 @@ import type { ScriptContext } from "./context";
 import { onUneditedInput } from "./working";
 
 export interface StoreyWallFacePartCopySpec {
+  readonly circuit?: { readonly sourceLinkId: string; readonly copyLinkId: string; readonly panelId: string; readonly position: number };
   readonly sourcePartId: string;
   readonly sourceWallId: string;
   readonly targetWallId: string;
@@ -24,7 +25,7 @@ export function storeyWallFacePartCopy(ctx: ScriptContext, spec: StoreyWallFaceP
   return onUneditedInput(ctx, "building.storeyWallFacePartCopy", (model, slice) => {
     if (!model || slice?.complete !== true) return { state: "not_checked", reason: "Read the complete saved model before staging mounted parts. Review it before proposing any other edits." };
     if (spec.targetStation.kind !== "length") return { state: "refused", reason: "Supply a destination station as a length." };
-    const selection = { sourcePartId: spec.sourcePartId, sourceWallId: spec.sourceWallId, targetWallId: spec.targetWallId,
+    const selection = { ...(spec.circuit ? { circuit: spec.circuit } : {}), sourcePartId: spec.sourcePartId, sourceWallId: spec.sourceWallId, targetWallId: spec.targetWallId,
       copyId: spec.copyId, targetSide: spec.targetSide, targetStationMm: measureIn(spec.targetStation, "mm") };
     const plan = planWallFacePartCopy(model, selection);
     if (!plan.ok) return { state: "refused", reason: plan.error.message };

@@ -93,6 +93,8 @@ it("refuses a missing required host or type, opened or occupied station, wrong l
   fixture.save({ type: "place_part", partId: "upper-stopper", typeId: "builtin:duplex-receptacle@1", levelId: "L2",
     position: { x: 0, y: 0 }, offsetMm: 500, host: { kind: "wall_face", elementId: "upper-wall", stationMm: 1800, side: -1 } });
   expect(check(fixture.read(), { ...selection, targetStationMm: 1800 })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/occupies this destination/) } });
+  expect(check(fixture.read(), { ...selection, targetStationMm: 1810 })).toMatchObject({ ok: false });
+  expect(check(fixture.read(), { ...selection, targetStationMm: 1310 })).toMatchObject({ ok: false });
   fixture.save({ type: "record_determination", determinationId: "source-review-note",
     subject: { kind: "element", id: "review-receptacle" }, key: "place.review",
     value: "kept", reasoning: "Synthetic review", decidedBy: "Reviewer", confidence: "medium", privateNote: "private test token" });
@@ -126,3 +128,47 @@ it("the core recipe reports a full saved remap, withholds partial or stale reque
   for (const [id, original] of Object.entries(model.elements)) expect(saved.model.elements[id]).toEqual(original);
   expect(saved.model.connections).toEqual(model.connections);
 }, 120_000);
+
+const circuit = { sourceLinkId: "ckt-lp-remap", copyLinkId: "ckt-lp-remap-l2", panelId: "lp-1", position: 19 };
+const onShowcase = { sourcePartId: "rec-remap", sourceWallId: "w-l1-studio-div", targetWallId: "w-l2-core",
+  copyId: "rec-remap-l2", targetStationMm: 900, targetSide: -1 as const, circuit };
+
+it("copies one selected native branch with exact host, shared type, member, panel, connector and position", async () => {
+  const { createShowcaseDemoModel } = await import("@permitzip/bim-first-party/seed");
+  const model = createShowcaseDemoModel("storey-remap");
+  expect(model.elements["note-e101-remap"]).toMatchObject({ ownerId: "sheet-e101" });
+  const review = (input = onShowcase) => withUpgradePolicy(() => true, () => planWallFacePartCopy(model, input));
+  const result = review();
+  if (!result.ok) throw new Error(result.error.message);
+  expect(Object.isFrozen(result.basis.circuit)).toBe(true);
+  expect(result.basis).toMatchObject({
+    remap: { sourceLevelId: "L1", targetLevelId: "L2", sharedTypeId: "builtin:duplex-receptacle@1" },
+    circuit: { ...circuit, sourcePosition: 17, panelTypeId: "builtin:panelboard-225@1" },
+    omittedHostIds: expect.arrayContaining(["d-104", "rec-106"]),
+  });
+  for (const change of [{ position: 17 }, { panelId: "hp-1" }, { sourceLinkId: "ckt-lp-rec" }, { copyLinkId: "lp-1" }]) {
+    expect(review({ ...onShowcase, circuit: { ...circuit, ...change } })).toMatchObject({ ok: false });
+  }
+  expect(review({ ...onShowcase, targetStationMm: 3048 })).toMatchObject({ ok: false });
+  expect(review({ ...onShowcase, sourcePartId: "rec-106", circuit: { ...circuit, sourceLinkId: "ckt-lp-rec" } })).toMatchObject({ ok: false });
+  const command = commandSchema.parse({ type: "copy_wall_face_part_to_storey", selection: onShowcase,
+    expected: { modelId: model.modelId, revision: model.revision }, reviewDigest: result.reviewDigest });
+  const apply = withUpgradePolicy(() => true, () => executeCommand(model, command));
+  if (!apply.ok) throw new Error(apply.error.message);
+  expect([...apply.changedIds].sort()).toEqual([circuit.copyLinkId, circuit.panelId, onShowcase.copyId]);
+  expect(apply.model.elements[circuit.copyLinkId]).toMatchObject({ kind: "service_link", role: "branch", source: { elementId: "lp-1", positions: [19] },
+    members: [{ elementId: onShowcase.copyId, connector: result.basis.circuit!.connector }] });
+  expect(apply.model.elements[onShowcase.copyId]).toMatchObject({ typeId: result.basis.remap.sharedTypeId, host: { elementId: "w-l2-core" },
+    served: { [result.basis.circuit!.connector]: circuit.copyLinkId } });
+  for (const [id, original] of Object.entries(model.elements)) if (id !== circuit.panelId) expect(apply.model.elements[id]).toEqual(original);
+});
+
+it("requires the host's write authorization before the remap can be built or saved", async () => {
+  const { editAs } = await import("../src/caller");
+  const build = jest.fn();
+  const resolveCaller = jest.fn(async () => { throw new Error("Write access denied"); });
+  const denied = await editAs(resolveCaller, "bim_apply_output", {}, { project_id: "local", model_id: "storey-remap" }, onShowcase, build);
+  expect(resolveCaller).toHaveBeenCalledWith({}, "local", true);
+  expect(denied.isError).toBe(true);
+  expect(build).not.toHaveBeenCalled();
+});

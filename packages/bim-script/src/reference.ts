@@ -1725,6 +1725,7 @@ export type FloorRoomCoverage =
   | { readonly status: "not_checked"; readonly slabId: string; readonly reason: string; readonly excluded: readonly FloorRoomCoverageExclusion[] }
   | { readonly status: "checked"; readonly scope: "supplied_rooms_only"; readonly slabId: string; readonly levelId: string; readonly checkedRoomIds: readonly string[]; readonly excluded: readonly FloorRoomCoverageExclusion[]; readonly floorArea: Measure; readonly coveredArea: Measure; readonly unclaimed: FloorRoomCoverageAreas; readonly overlap: FloorRoomCoverageAreas };
 export interface StoreyWallFacePartCopySpec {
+  readonly circuit?: { readonly sourceLinkId: string; readonly copyLinkId: string; readonly panelId: string; readonly position: number };
   readonly sourcePartId: string;
   readonly sourceWallId: string;
   readonly targetWallId: string;
@@ -1734,6 +1735,8 @@ export interface StoreyWallFacePartCopySpec {
   readonly reviewDigest?: string;
 }
 export interface WallFacePartCopyBasis {
+  readonly omittedHostIds: readonly string[];
+  readonly circuit?: Readonly<{ sourceLinkId: string; copyLinkId: string; panelId: string; panelTypeId: string; sourcePosition: number; position: number; connector: string; port: string; startsUndescribed: true }>;
   readonly modelId: string;
   readonly revision: number;
   readonly remap: { readonly sourcePartId: string; readonly copyId: string; readonly sharedTypeId: string; readonly sourceWallId: string;

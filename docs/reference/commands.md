@@ -480,7 +480,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## copy_wall_face_part_to_storey
 
-- selection: { sourcePartId: string; sourceWallId: string; targetWallId: string; copyId: string; targetStationMm: number; targetSide: 1 | -1 }
+- selection: { circuit?: { sourceLinkId: string; copyLinkId: string; panelId: string; position: number }; sourcePartId: string; sourceWallId: string; targetWallId: string; copyId: string; targetStationMm: number; targetSide: 1 | -1 }
 - expected: { modelId: string; revision: number }
 - reviewDigest: string
 

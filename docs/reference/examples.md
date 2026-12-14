@@ -3651,7 +3651,7 @@ export default defineScript({
 
 ## Copy one selected wall-face part between storeys
 
-Review an exact native part and host remap without edits. Run on a saved model after selecting both walls and a type-default, unconnected device. A matching digest stages one part copy for approval.
+Review an exact native part and host remap without edits. Select a type-default isolated device, or set showcase=true for the E-101 dedicated circuit. A matching digest stages the exact remap for approval.
 
 Run it: `npm run example -- storey-wall-face-part-copy`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/storey-wall-face-part-copy.ts`](../../packages/bim-script/examples/storey-wall-face-part-copy.ts).
 
@@ -3663,6 +3663,7 @@ export default defineScript({
   kind: "layout",
   reads: { all: true },
   parameters: {
+    showcase: { type: "boolean", label: "Review the single-device branch on E-101", default: false },
     source: { type: "text", label: "Source mounted part ID", default: "review-receptacle", maxLength: 160 },
     sourceWall: { type: "text", label: "Exact source wall ID", default: "lower-wall", maxLength: 160 },
     targetWall: { type: "text", label: "Exact destination wall ID", default: "upper-wall", maxLength: 160 },
@@ -3672,14 +3673,19 @@ export default defineScript({
     digest: { type: "text", label: "Exact remap digest (blank to review only)", default: "", maxLength: 71 },
   },
   run(ctx, values) {
-    const result = building.storeyWallFacePartCopy(ctx, {
+    const result = building.storeyWallFacePartCopy(ctx, values.showcase ? {
+      sourcePartId: "rec-remap", sourceWallId: "w-l1-studio-div", targetWallId: "w-l2-core", copyId: "rec-remap-l2",
+      targetStation: units.mm(900), targetSide: -1,
+      circuit: { sourceLinkId: "ckt-lp-remap", copyLinkId: "ckt-lp-remap-l2", panelId: "lp-1", position: 19 },
+      ...(values.digest ? { reviewDigest: values.digest } : {}),
+    } : {
       sourcePartId: values.source, sourceWallId: values.sourceWall, targetWallId: values.targetWall, copyId: values.copyId,
       targetStation: units.mm(values.stationMm), targetSide: values.leftFace ? 1 : -1,
       ...(values.digest ? { reviewDigest: values.digest } : {}),
     });
     if (result.state === "staged") {
       ctx.label("Copy the reviewed wall-face part");
-      ctx.note({ publicNote: "Place only the reviewed device on the destination wall. No connection or circuit is copied." });
+      ctx.note({ publicNote: values.showcase ? "Remap the reviewed receptacle and its dedicated branch to Level 2 on LP-1." : "Place only the reviewed device on the destination wall. No connection or circuit is copied." });
     }
     ctx.report("Mounted part remap", result);
   },
