@@ -3,6 +3,42 @@
 Run `node packages/bim-cli/bin/mutiny.mjs help` from the repository to see
 the commands.
 
+## Ask an agent to work on a running model
+
+Start a disposable Showcase with `npm run demo`. For a local OpenAI-compatible
+server, save this example as `endpoint.json` and substitute the address and
+model name your server uses.
+
+```json
+{
+  "id": "local",
+  "stack": "openai-compatible",
+  "dialects": ["openai-chat"],
+  "baseUrl": "http://127.0.0.1:8000/v1",
+  "auth": { "scheme": "none" },
+  "models": { "main": { "upstreamId": "my-local-model" } }
+}
+```
+
+```sh
+node packages/bim-cli/bin/mutiny.mjs agent "Use the grouped lengths example to add a sample window. Report its width." --model-server ws://127.0.0.1:3095/sync --model showcase-demo --endpoint endpoint.json --max-steps 12
+```
+
+Use a trusted endpoint. It receives the task and tool results, which may
+contain model data. The local script runner executes generated scripts during
+preview with your user permissions. Approval controls saving an edit.
+For a bearer token, set the environment variable and use
+`"auth": { "scheme": "bearer", "secretRef": "env:MUTINYBIM_AI_KEY" }`.
+
+The default `--approve ask` requires a terminal and a yes for each edit.
+With `--approve checks`, an unattended save requires a verified rehearsal
+of the same output on a copy. Builds without verification refuse the save.
+Use ask mode for exports and external analysis.
+
+Read the Edits line or the `applies` array in `--json` to see what landed.
+Exit code 0 means the conversation finished, including a declined proposal.
+See [bim-agent](../bim-agent/README.md) for routing and receipts.
+
 ## Export a quantity handoff from a saved revision
 
 ```sh

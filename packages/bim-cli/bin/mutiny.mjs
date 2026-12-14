@@ -63,6 +63,20 @@ const io = {
       process.once("SIGINT", resolve);
       process.once("SIGTERM", resolve);
     }),
+  // `mutiny agent` reads its endpoint file path and keys from here, never from argv.
+  env: process.env,
+  // `mutiny agent --approve ask`: a yes from the person at this terminal; with no terminal nobody is asked.
+  ask: async (question) => {
+    if (!process.stdin.isTTY || !process.stderr.isTTY) return "unavailable";
+    const { createInterface } = await import("node:readline/promises");
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    try {
+      const answer = await rl.question(`\n${question} [y/N] `);
+      return /^y(es)?$/i.test(answer.trim()) ? "yes" : "no";
+    } finally {
+      rl.close();
+    }
+  },
 };
 
 process.exitCode = await runMutiny(process.argv.slice(2), io);
