@@ -122,7 +122,7 @@ export default defineScript({
 });
 ```
 
-## List view annotations by owner
+## View annotations
 
 Read annotation IDs and shapes on one view or sheet. On Showcase compare view-plan-l1 with its A-101 sheet using sheet-a101.
 

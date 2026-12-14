@@ -28,7 +28,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["duct", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "rectangular tee", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "branch"] },
   {
     name: "view-annotations",
-    title: "List view annotations by owner",
+    title: "View annotations",
     builds: "Read annotation IDs and shapes on one view or sheet. On Showcase compare view-plan-l1 with its A-101 sheet using sheet-a101.",
     fixture: "showcase",
     topics: ["list view annotations", "drawing items", "ownerId", "sheet annotations", "detail lines", "tags", "dimensions", "notes", "bim_list_view_annotations"],
