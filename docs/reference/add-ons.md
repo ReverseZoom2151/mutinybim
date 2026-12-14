@@ -226,7 +226,7 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | --- | --- |
 | Add-on library rows | 11 |
 | Calculations | 16 |
-| Commands | 5 |
+| Commands | 6 |
 | Element classes | 45 |
 | Element kinds | 3 |
 | Field providers | 1 |
