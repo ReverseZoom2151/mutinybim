@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
-import { finish, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
+import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { TrackedReader, requireKind } from "../model";
 import { systemKindSchema, type SystemKind } from "../parts";
 import { DISCIPLINES_REGISTRY_FEATURE } from "../disciplines/types";
@@ -29,8 +29,8 @@ import {
   sub3,
   withLink,
 } from "./geometry";
-import { elbowTakeoffMm, portWidthAxis, straightPiece, takeoffDepth } from "./fittings/geometry";
-import { domainHasFamilies, fittingFamilies, resolveFitting, slotFor, systemDefault } from "./fittings/library";
+import { elbowFrame, elbowTakeoffMm, portWidthAxis, straightPiece, takeoffDepth } from "./fittings/geometry";
+import { domainHasFamilies, fittingFamilies, resolveFitting, resolveParams, slotFor, systemDefault } from "./fittings/library";
 import { hasSides, onItsSide, planDuctFrames } from "./orientation";
 import { RunPropagator, linkAt } from "./propagate";
 import { branchFitMessage, branchFitsTrunk, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
@@ -483,7 +483,7 @@ export function gripRoutesDomain(domain: RunSegment["domain"]): boolean {
   return connectorDomainOf(domain) !== connectorDomainOf("profile");
 }
 
-function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "route_run" }>): ExecuteResult {
+function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "route_run" }>, probe = false): ExecuteResult {
   const cmd = withRouteHeight(model, given);
   if (!sizeFitsDomain(cmd.size, cmd.domain)) refuse("invalid_value", `${sizeLabel(cmd.size)} isn't a ${domainWord(cmd.domain)} size`);
   const profile = cmd.domain === "profile";
@@ -589,7 +589,10 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
       const turn = at && at.kind !== "run_branch" && isVertical(at.outward) ? ` ${at.label} faces ${at.outward.z < 0 ? "down" : "up"}: leave about ${lengthText(turnDepth(at), unitSystemOf(model), { round: "up" })} between it and the level run (a 90° elbow plus the shortest straight piece)` : "";
-      refuse(issue.code, turn ? `${issue.message}.${turn}` : issue.message);
+      const deficit = issue.code === "min_straight_length" && cmd.domain === "duct"
+        ? ". Increase the leg by " + lengthText(minStraight - len3(v), unitSystemOf(model), { round: "up" }) + " to reach the straight minimum before fitting checks"
+        : "";
+      refuse(issue.code, issue.message + deficit + (turn ? "." + turn : ""));
     }
     legs.push(dir3(v));
   }
@@ -876,7 +879,10 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   // Real fittings take real length: a leg too short for the fittings at its ends is refused, and nothing is created.
   segments.forEach((s, i) => {
     const short = legTooShort(b.working, s, legOf[i] ?? i, unitSystemOf(b.model));
-    if (short) refuse("min_straight_length", short, [s.id]);
+    if (short) {
+      const advice = cmd.domain === "duct" && !probe ? ductLegAdvice(model, given, b.working, s) : " Move the point or pick a shorter fitting.";
+      refuse("min_straight_length", short + advice, [s.id]);
+    }
   });
   if (turnOn && start) {
     const piece = b.working[turnOn.elementId];
@@ -907,9 +913,39 @@ function runTurnLimitIssue(fittings: readonly RunFitting[]): string | null {
   return `This run turns ${Math.round(total * 10) / 10}° in all, more than ${limit.maxDeg}°: ${limit.reason}`;
 }
 
+/** Explain the local deficit and name a catalog alternative only if the
+ * unchanged route succeeds with that one slot override. Probes never commit,
+ * recurse or change system defaults. Bound the work on third-party catalogs. */
+function ductLegAdvice(model: ModelState, command: Extract<RoutingCommand, { type: "route_run" }>, elements: ModelState["elements"], seg: RunSegment): string {
+  const piece = straightPiece(elements, seg);
+  const deficit = " Increase this leg by " + lengthText(-piece.lengthMm, unitSystemOf(model), { round: "up" }) + " to clear those fittings.";
+  const frames = [seg.links.start, seg.links.end].flatMap(link => {
+    const fitting = link && elements[link.elementId];
+    if (fitting?.kind !== "run_fitting" || fitting.fittingType !== "elbow") return [];
+    const frame = elbowFrame(fitting, elements);
+    return frame ? [frame] : [];
+  });
+  const shape = command.size.shape;
+  if (!frames.length || (shape !== "rect" && shape !== "round" && shape !== "oval")) return deficit;
+  const slot = slotFor("elbow", [command.size]);
+  const candidates = fittingFamilies().filter(family => family.domain === "duct" && family.fittingTypes.includes("elbow") && family.shapes.includes(shape))
+    .map(family => {
+      const resolved = { family, params: resolveParams(family, undefined), defaulted: false };
+      const reach = frames.reduce((sum, frame) => sum + elbowTakeoffMm(resolved, frame.planeDim, frame.turnDeg), 0);
+      return { family, reach };
+    })
+    .sort((a, b) => a.reach - b.reach || (a.family.id < b.family.id ? -1 : a.family.id > b.family.id ? 1 : 0));
+  for (const { family } of candidates.slice(0, 8)) {
+    const fittings = { ...command.fittings, [slot]: { family: family.id } };
+    const trial = guard(() => routeRun(model, { ...command, fittings }, true));
+    if (trial.ok) return deficit + " The same route fits with " + family.name + " (set fittings." + slot + " to " + JSON.stringify(fittings[slot]) + "). Review the change in loss before choosing it.";
+  }
+  return deficit;
+}
+
 const FITTING_WORD: Readonly<Record<RunFitting["fittingType"], string>> = { elbow: "elbow", transition: "transition", tap: "tap", tee: "tee", wye: "wye", cap: "cap", offset: "offset", accessory: "accessory" };
 
-/** "Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4". Move the point or pick a shorter fitting." — or null when it fits. */
+/** "Leg 3 is 0'-6 1/8" long, but the elbow and transition there need 1'-3 1/4"." — or null when it fits. */
 function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSegment, i: number, units: UnitSystem): string | null {
   const piece = straightPiece(elements, seg);
   if (piece.lengthMm >= -0.5) return null;
@@ -920,7 +956,7 @@ function legTooShort(elements: Readonly<Record<string, BimElement>>, seg: RunSeg
   }
   const what = words.length === 2 && words[0] === words[1] ? `two ${words[0]}s` : words.join(" and ");
   const need = piece.cutStart + piece.cutEnd;
-  return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}. Move the point or pick a shorter fitting.`;
+  return `Leg ${i + 1} is ${lengthText(need + piece.lengthMm, units)} long, but the ${what} there ${words.length > 1 ? "need" : "needs"} ${lengthText(need, units, { round: "up" })}.`;
 }
 
 /** Null when a segment's straight piece is long enough for the fittings at its ends; else the reason, starting with a verb. */
