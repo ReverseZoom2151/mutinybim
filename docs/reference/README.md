@@ -11,7 +11,7 @@ Generated from the code on every change, for people and for agents. For guides a
 - Script kit: 477 functions
   - [ctx: the script context](script-kit/ctx.md): 33 functions
   - [units](script-kit/units.md): 11 functions
-  - [building](script-kit/building.md): 58 functions
+  - [building](script-kit/building.md): 59 functions
   - [routes](script-kit/routes.md): 22 functions
   - [equipment](script-kit/equipment.md): 5 functions
   - [parts](script-kit/parts.md): 12 functions

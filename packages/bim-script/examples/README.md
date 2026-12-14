@@ -7,6 +7,7 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 | Example | What it builds |
 | --- | --- |
 | [`fixture-symbols.ts`](fixture-symbols.ts) | Read five fixture symbols, connect their waste ports and count lockers separately. |
+| [`finish-schedule-join.ts`](finish-schedule-join.ts) | Join a linked specification table to selected rooms and list unmatched rows. |
 | [`plumbing-plan-tags.ts`](plumbing-plan-tags.ts) | Read a linked fixture schedule and plan, place the tagged fixtures and compare their marks in a model schedule. |
 | [`inverse-trig-part-formulas.ts`](inverse-trig-part-formulas.ts) | Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show both atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters. |
 | [`issue-variants.ts`](issue-variants.ts) | Drafts a source floor plan and two explicit review selections. The script previews content without printing or issuing. |
