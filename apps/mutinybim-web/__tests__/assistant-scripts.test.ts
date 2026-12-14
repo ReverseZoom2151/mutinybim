@@ -167,7 +167,8 @@ async function approveInEditor(cookie: string, modelId: string, modelName: strin
     return network(url, { ...init, headers });
   });
   try {
-    const ui = render(createElement(ApprovalNotices, { modelId, modelName }));
+    const onSignedOut = jest.fn();
+    const ui = render(createElement(ApprovalNotices, { modelId, modelName, onSignedOut }));
     const button = await ui.findByRole("button", { name: "Approve" });
     expect(ui.getByRole("region", { name: "Waiting for your approval" }).textContent).toContain("to change this model");
     expect(ui.getByRole("link", { name: "See exactly what changes" }).getAttribute("href")).toBe(`/approvals/${requestId}`);
@@ -177,6 +178,7 @@ async function approveInEditor(cookie: string, modelId: string, modelName: strin
     // The disabled button contains a spinner while the answer is being sent. Wait for the notice itself to leave.
     await waitFor(() => expect(ui.queryByTestId("approval-notice")).toBeNull());
     expect(answers).toEqual(["decision=approve"]);
+    expect(onSignedOut).not.toHaveBeenCalled();
   } finally {
     cleanup();
     // React's scheduler can still hold a setImmediate task that reads `window`.
@@ -840,6 +842,66 @@ test("a deferred approval belongs to one exact selection preview and is marked a
   } finally { await client.close(); }
 }, 120_000);
 
+test("concurrent first calls after a restart keep both tool families through the next restart", async () => {
+  const sam = await signUp("sam@example.com", "Sam Example");
+  const access = await signInAssistant(sam);
+  // Keep the MCP session across restarts without reusing a closed HTTP socket.
+  const client = new Client({ name: "test-assistant", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), {
+    requestInit: { headers: { authorization: `Bearer ${access}`, connection: "close" } },
+  }));
+  const tools = async () => {
+    const names: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await client.listTools({ cursor });
+      names.push(...page.tools.map((tool) => tool.name));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return names;
+  };
+  const restart = async () => {
+    await app?.close();
+    await start();
+    if (!app) throw new Error("no app");
+    return app;
+  };
+  try {
+    const expected = ["bim_list_view_annotations", "bim_schedule_read"];
+    const initial = await tools();
+    for (const name of expected) expect(initial).not.toContain(name);
+
+    const { db, server } = await restart();
+    // Hold the first SQLite read until both enable requests have arrived.
+    const bothPosted = new Promise<void>((resolve) => {
+      let posts = 0;
+      server.on("request", (req) => {
+        if (req.method === "POST" && req.url === "/mcp" && ++posts === 2) setImmediate(resolve);
+      });
+    });
+    const read = db.assistantSession;
+    const save = db.saveAssistantSession;
+    const reads = jest.spyOn(db, "assistantSession").mockImplementationOnce(async (id) => {
+      const row = await read(id);
+      await bothPosted;
+      return row;
+    });
+    // A slower first write must not overwrite the combined list.
+    jest.spyOn(db, "saveAssistantSession").mockImplementationOnce(async (row) => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await save(row);
+    });
+    const replies = await Promise.all(["drafting", "model"].map((family) => call(client, "bim_enable_pack", { family })));
+    for (const reply of replies) expect(reply.message).toContain("Turned on");
+    expect(await tools()).toEqual(expect.arrayContaining(expected));
+    expect(reads).toHaveBeenCalledTimes(1);
+    await restart();
+    expect(await tools()).toEqual(expect.arrayContaining(expected));
+  } finally {
+    await client.close();
+  }
+}, 30_000);
+
 test("after a restart the assistant's session carries on, with its family on, and an approval still lands", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");
   const modelId = await makeModel(sam, "Sample Warehouse");
@@ -1166,3 +1228,80 @@ test.each([
   expect(await app!.models.head(modelId)).toEqual(mainBefore);
   expect(await branchHead(other.modelId)).toEqual(otherBefore);
 }, 120_000);
+
+test("bim_run_script attaches inline MCP PNG image blocks for view, sheet and markup renders", async () => {
+  const sam = await signUp("render-sam@example.com", "Render Sam");
+  const modelId = await makeModel(sam, "Rendered Warehouse");
+  const access = await signInAssistant(sam);
+  const client = await connect(access);
+  try {
+    const source = `import { building, defineScript, documents, markups, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "view", "sheet", "viewport", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]!.id;
+    building.walls(ctx, {
+      level,
+      points: [
+        { x: units.ft(0), y: units.ft(0) },
+        { x: units.ft(20), y: units.ft(0) },
+        { x: units.ft(20), y: units.ft(14) },
+        { x: units.ft(0), y: units.ft(14) },
+      ],
+      closed: true,
+      thickness: units.in(6),
+      height: units.ft(10),
+    });
+    const plan = documents.planView(ctx, { name: "Level 1 Plan", level });
+    const sheet = documents.sheet(ctx, { number: "A-101", name: "Floor Plan" });
+    documents.place(ctx, sheet, plan, { x: units.mm(250), y: units.mm(250) });
+    markups.callout(ctx, sheet, {
+      at: { x: 250, y: 250 },
+      text: "Verify clearance",
+      color: "#dc2626",
+    });
+    documents.renderView(ctx, plan, { maxPx: 512 });
+    markups.renderSheet(ctx, sheet, { maxPx: 512 });
+  },
+});`;
+    const raw = await client.callTool({
+      name: "bim_run_script",
+      arguments: {
+        project_id: HOSTED_PROJECT_ID,
+        model_id: modelId,
+        script: { source, reads: { levels: true, kinds: ["wall", "view", "sheet", "viewport", "drawing_item"] } },
+      },
+    });
+    const content = (raw.content ?? []) as { type: string; text?: string; data?: string; mimeType?: string }[];
+    const textPart = content.find((c) => c.type === "text");
+    expect(textPart?.text).toBeTruthy();
+    const parsed = JSON.parse(textPart!.text!) as {
+      status?: string;
+      render_note?: string;
+      rendered_images?: { kind: string; width_px: number; height_px: number }[];
+    };
+    if (parsed.status !== "previewed") throw new Error(`Expected previewed: ${JSON.stringify(parsed)}`);
+    expect(parsed.status).toBe("previewed");
+    expect(parsed.render_note).toBeUndefined();
+    expect(parsed.rendered_images).toHaveLength(2);
+    expect(parsed.rendered_images?.map((im) => im.kind)).toEqual(["view", "sheet"]);
+    for (const im of parsed.rendered_images ?? []) {
+      expect(im.width_px).toBeGreaterThan(0);
+      expect(im.height_px).toBeGreaterThan(0);
+    }
+    const imageParts = content.filter((c) => c.type === "image");
+    expect(imageParts).toHaveLength(2);
+    for (const img of imageParts) {
+      expect(img.mimeType).toBe("image/png");
+      expect(typeof img.data).toBe("string");
+      const bytes = Buffer.from(img.data ?? "", "base64");
+      // PNG magic header: 89 50 4E 47 0D 0A 1A 0A
+      expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+      expect(bytes.length).toBeGreaterThan(500);
+    }
+  } finally {
+    await client.close();
+  }
+}, 60_000);

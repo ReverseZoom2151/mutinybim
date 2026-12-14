@@ -1,6 +1,7 @@
 import {
   ForkHistoryError,
   HISTORY_MAIN_LINEAGE_ID,
+  asElementId,
   branchAcceptsEdits,
   branchClosedMessage,
   branchModelId,
@@ -9,6 +10,7 @@ import {
   summarizeChangeset,
   type BranchRef,
   type HistoryCommitSummary,
+  type MergeResolution,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { lineageChain, lineageLookup, lineageModelId } from "@permitzip/bim-kernel/lineages";
@@ -44,8 +46,11 @@ export interface BranchServiceOptions {
   readonly branch?: BranchRef | null;
   /** The model as it stands (round 9 `coverage_check` reads classes, systems and sheets from it). Absent: coverage isn't served. */
   readonly head?: () => Promise<ModelState>;
-  /** On a branch: pull/rebase Main's latest changes into this open branch without overwriting conflicts. */
-  readonly rebase?: (who: BranchCaller) => Promise<Omit<Extract<BranchServerMessage, { type: "branch_rebase_result" }>, "type" | "requestId">>;
+  /** On a branch: pull/rebase Main's latest changes into this open branch, optionally resolving conflicts. */
+  readonly rebase?: (
+    who: BranchCaller,
+    resolutions?: readonly MergeResolution[],
+  ) => Promise<Omit<Extract<BranchServerMessage, { type: "branch_rebase_result" }>, "type" | "requestId">>;
 }
 
 /** Round 8b words, no longer said by this service (a branch session makes a copy of itself, round 11); kept for callers that still read it. */
@@ -139,8 +144,11 @@ export class BranchService {
         const from = msg.fromRevision ?? head;
         if (from < head) forkSteps(head, from, await this.opts.history.changesBetween(from, head));
         else if (from > head) throw new BranchRefusal(`Version ${from} is newer than this model (it is at version ${head}).`);
+        const forkSettings = this.opts.history.settingsAt ? await this.opts.history.settingsAt(from) : undefined;
         // Round 11 (L11): any copy can be a parent; a branch session makes a copy of itself.
-        const branch = this.branch ? await createChildLineage(registry, { parent: this.branch, name: msg.name, baseRevision: from, createdBy: who.actorId }) : await registry.create({ baseModelId: this.baseModelId, name: msg.name, baseRevision: from, createdBy: who.actorId });
+        const branch = this.branch
+          ? await createChildLineage(registry, { parent: this.branch, name: msg.name, baseRevision: from, createdBy: who.actorId })
+          : await registry.create({ baseModelId: this.baseModelId, name: msg.name, baseRevision: from, createdBy: who.actorId, ...(forkSettings ? { settings: forkSettings } : {}) });
         return { type: "branch_saved", requestId, branch };
       }
       case "branch_close": {
@@ -158,7 +166,13 @@ export class BranchService {
         if (!who.canWrite && !who.lineage) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
         if (who.lineage && isLineageStore(registry)) await this.requireEditOn(registry, who.lineage, branch.branchId);
         if (!this.opts.rebase) throw new BranchRefusal("Rebasing from Main isn't available on this model server yet.");
-        const result = await this.opts.rebase(who);
+        const resolutions: readonly MergeResolution[] | undefined = msg.resolutions?.map((r) => ({
+          elementId: asElementId(r.elementId),
+          ...(r.field !== undefined ? { field: r.field } : {}),
+          choose: r.choose,
+          ...(r.value !== undefined ? { value: r.value } : {}),
+        }));
+        const result = await this.opts.rebase(who, resolutions);
         if (result.status === "rebased") this.setCurrent(result.branch);
         return { type: "branch_rebase_result", requestId, ...result };
       }

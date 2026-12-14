@@ -1,3 +1,4 @@
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   asElementId,
   collectBranchElements,
@@ -26,6 +27,7 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
+import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { onWorking } from "./working";
 
 /**
@@ -56,10 +58,19 @@ export interface RouteSpec {
   readonly system: RouteRun["system"];
   /** Centreline height above the level. Absent: the height of what the route starts or ends on. */
   readonly height?: Measure;
+  /** For a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan. */
   readonly points: readonly RoutePoint[];
   readonly from?: Endpoint;
   readonly to?: Endpoint;
   readonly riseStyle?: RouteRun["riseStyle"];
+  /**
+   * Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), a first leg that turns gets its
+   * elbow right on that end, with no straight piece first. The kernel refuses a turn it can't make there
+   * and says why (for example a piece too short for the elbow, a size change, or a rectangular duct turning
+   * up or down). No effect on any other start. Absent: the first leg has to leave the end straight out,
+   * and a turning one is refused.
+   */
+  readonly turnAtStart?: boolean;
   readonly capEnd?: boolean;
   readonly zone?: string;
   readonly fittings?: RouteRun["fittings"];
@@ -70,6 +81,12 @@ export interface RouteSpec {
   readonly slope?: Slope;
   /** Gravity drains: which way the water runs. Absent: into the trunk for a branch, else from the first point to the last. */
   readonly flow?: RouteRun["flow"];
+  /**
+   * Pressurized / lifted run on a gravity system (e.g. pump discharge rising to an overhead main):
+   * skips gravity slope pitching and stamps `flow.pumped: true` on generated segments.
+   * Absent: auto-detected when starting from a pumped discharge or continuing a pumped run.
+   */
+  readonly pumped?: boolean;
   /** New element ids start with this; absent: a fresh id from the run's seed (`ctx.id("run")`). */
   readonly id?: string;
 }
@@ -114,11 +131,13 @@ function command(ctx: ScriptContext, spec: RouteSpec, overrides: Partial<RouteRu
     ...(spec.from ? { from: spec.from } : {}),
     ...(spec.to ? { to: spec.to } : {}),
     ...(spec.riseStyle ? { riseStyle: spec.riseStyle } : {}),
+    ...(spec.turnAtStart ? { turnAtStart: true } : {}),
     ...(spec.capEnd ? { capEnd: true } : {}),
     ...(spec.zone ? { zone: spec.zone } : {}),
     ...(spec.fittings ? { fittings: spec.fittings } : {}),
     ...(spec.slope ? { slopeInPerFt: slopeInPerFt(spec.slope) } : {}),
     ...(spec.flow ? { flow: spec.flow } : {}),
+    ...(spec.pumped !== undefined ? { pumped: spec.pumped } : {}),
     ...overrides,
   };
 }
@@ -211,7 +230,24 @@ function levelHeightMm(ctx: ScriptContext, levelId: string): number {
   return h;
 }
 
+const ROUTE_OPTIONS = knownOptionKeys<RouteSpec>({
+  level: true, domain: true, size: true, system: true, height: true, points: true,
+  from: true, to: true, riseStyle: true, capEnd: true, zone: true, fittings: true,
+  slope: true, flow: true, pumped: true, turnAtStart: true, id: true,
+});
+
 export const routes = {
+  /**
+   * Every part, segment and fitting reachable from `seeds`, and the segments
+   * and fittings (of `system`, when given) none of them reaches. The walk
+   * follows `part.links`, `run_fitting.ports[].link`, `run_fitting.host` and
+   * `run_segment.links` / `branches` both ways, so equipment joined to a run
+   * through a fitting port counts as connected. Reads: `part`, `run_segment`,
+   * `run_fitting` (and `mep_system` to name a system).
+   */
+  reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability {
+    return onWorking(ctx, "routes.reachableFrom", (model) => runReachability(model, options));
+  },
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
     return onWorking(ctx, "routes.reviewSelection", (model) => reviewRouteSelection(model, input, (id) => { ctx.model.get(id); }));
@@ -242,18 +278,28 @@ export const routes = {
 
   /** A run through the points in order (the kernel puts elbows at the turns); `slope` makes a drain fall along it. */
   along(ctx: ScriptContext, spec: RouteSpec): RouteHandle {
+    assertKnownOptions(spec, ROUTE_OPTIONS, "routes.along");
     return send(ctx, command(ctx, spec));
   },
 
   /**
-   * A branch off a trunk: its first point is on the trunk's centreline, and
-   * the kernel places the tap, tee or wye there. `face` top or bottom leaves
+   * The kernel places a tap, tee or wye where the branch leaves the trunk.
+   * For a side branch on a level trunk, put the first point on the trunk in plan.
+   * The connector tolerance applies at the trunk's edges, or at its centreline
+   * for single-line pipe. `face` top or bottom leaves
    * a level trunk straight up or down (points may be omitted when dropping or
    * rising straight to a vertically aligned connector); absent, it leaves from
    * the side the next point is on.
    */
-  branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points"> & { readonly trunk: string; readonly face?: "top" | "bottom"; readonly points?: readonly RoutePoint[] }): RouteHandle {
-    return send(ctx, command(ctx, { ...spec, points: spec.points ?? [] }, { from: { kind: "run_branch", segmentId: spec.trunk, ...(spec.face ? { face: spec.face } : {}) } }));
+  branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points" | "turnAtStart"> & { readonly trunk: string; readonly face?: "top" | "bottom"; readonly points?: readonly RoutePoint[] }): RouteHandle {
+    // A branch starts on its trunk, never on a run end, so turnAtStart never applies (a spread RouteSpec may still carry it).
+    const { turnAtStart: _never, ...rest } = spec as typeof spec & { readonly turnAtStart?: boolean };
+    return send(ctx, command(ctx, { ...rest, points: spec.points ?? [] }, { from: { kind: "run_branch", segmentId: spec.trunk, ...(spec.face ? { face: spec.face } : {}) } }));
+  },
+
+  /** Continue an existing open run end into the side of another run with a takeoff. */
+  continueToSide(ctx: ScriptContext, spec: { readonly segment: string; readonly end: "start" | "end"; readonly trunk: string; readonly id?: string }): void {
+    ctx.edit({ type: "stretch_to_side", from: { elementId: spec.segment, port: spec.end }, onto: spec.trunk, idPrefix: spec.id ?? ctx.id("takeoff") });
   },
 
   /**
@@ -334,9 +380,24 @@ export const routes = {
    * segment's id, or "nearest". The kernel picks the fittings from the
    * system's preferences and slopes drains by its rule.
    */
-  connectInto(ctx: ScriptContext, spec: { readonly from: readonly { readonly elementId: string; readonly port: string }[]; readonly into: string; readonly id?: string }): string {
+  connectInto(
+    ctx: ScriptContext,
+    spec: {
+      readonly from: readonly { readonly elementId: string; readonly port: string }[];
+      readonly into: string;
+      readonly id?: string;
+      /** Pressurized / lifted connection on a gravity system (`flow.pumped: true`). Absent: auto-detected from pumped endpoints. */
+      readonly pumped?: boolean;
+    },
+  ): string {
     const idPrefix = spec.id ?? ctx.id("into");
-    ctx.edit({ type: "connect_into", from: spec.from.map((f) => ({ elementId: f.elementId, port: f.port })), into: spec.into, idPrefix });
+    ctx.edit({
+      type: "connect_into",
+      from: spec.from.map((f) => ({ elementId: f.elementId, port: f.port })),
+      into: spec.into,
+      idPrefix,
+      ...(spec.pumped !== undefined ? { pumped: spec.pumped } : {}),
+    });
     return idPrefix;
   },
 

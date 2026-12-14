@@ -16,7 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { activePackSet, PACK_READ_POINT, type Pack } from "@permitzip/bim-kernel/packs";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
-import { KIT_ENTRIES, KIT_EXAMPLES, KIT_EXAMPLES_PATH, KIT_RECIPES, commandFields, connectorEndTypesByDomain, connectorEndTypesRecipe, kitDeclarations, scriptCommands, type KitEntry } from "@permitzip/bim-script";
+import { KIT_ENTRIES, KIT_EXAMPLES, KIT_EXAMPLES_PATH, allKitRecipes, commandFields, connectorEndTypesByDomain, kitDeclarations, scriptCommands, type KitEntry } from "@permitzip/bim-script";
 import { BIM_TOOL_PACKS } from "@permitzip/bim-plugin";
 import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, toolFamily } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer, starterModel } from "@permitzip/bim-mcp/local";
@@ -48,7 +48,9 @@ const KIT_PAGES: readonly { readonly ns: string; readonly file: string; readonly
   { ns: "electrical", file: "electrical", title: "electrical", about: "IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress checks, and 2D plan overlays." },
   { ns: "plumbing", file: "plumbing", title: "plumbing", about: "Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical stacks, combustion vents, schedules, risers, and calc sheets." },
   { ns: "mechanical", file: "mechanical", title: "mechanical", about: "Pack-decoupled HVAC & mechanical design, duct/hydronic sizing, dampers, diffusers, balance reports, and mechanical schedules." },
+  { ns: "thermal", file: "thermal", title: "thermal", about: "Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host-executed native thermal simulation with approval-gated per-space load writeback." },
   { ns: "civil", file: "civil", title: "civil", about: "Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constrained Delaunay TIN building, topsoil/shrink-swell earthwork, Kirpich/TR-55 hydrology, FHWA HEC-22 HGL/EGL backwater, inlet capacity & curves, and Modified Puls detention routing." },
+  { ns: "rendering", file: "rendering", title: "rendering", about: "Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries." },
   { ns: "branches", file: "branches", title: "branches", about: "Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, and propose merges back to Main." },
   { ns: "", file: "define-script", title: "defineScript", about: "The one top-level function: a script's kind, what it reads, its parameters and its `run`." },
 ];
@@ -130,7 +132,7 @@ function kitPages(files: Files): void {
 }
 
 function recipesPage(): string {
-  const body = [...KIT_RECIPES, connectorEndTypesRecipe()].flatMap((r) => [
+  const body = allKitRecipes().flatMap((r) => [
     `## ${r.name}`,
     "",
     `Task: ${r.task}`,
@@ -298,7 +300,7 @@ function indexPage(tools: readonly ListedTool[]): string {
       "## Writing scripts",
       "",
       `- [Example scripts](examples.md): ${KIT_EXAMPLES.length} whole scripts to copy`,
-      `- [Recipes](recipes.md): ${KIT_RECIPES.length} worked tasks`,
+      `- [Recipes](recipes.md): ${allKitRecipes().length} worked tasks`,
       `- Script kit: ${KIT_ENTRIES.length} functions`,
       ...kitLinks,
       `- [Edit commands](commands.md): ${scriptCommands().length} commands \`ctx.edit\` takes`,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type ExecuteResult } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
@@ -9,28 +10,30 @@ import { kindRowOf } from "../kinds/rows";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
+import { isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
 import { applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import "../part-model/unit-gate";
 import "./discipline-gate";
 import "./class-refresh";
 import "../routing/pipe/materials";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
-import { TrackedReader } from "../model";
+import { TrackedReader, requireKind } from "../model";
 import type { GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
 import { areaHolesProblem } from "../placement/area-holes";
 import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/top-tie";
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
 import "../placement/surface-follow";
-import { starterElementType, starterTypeRecord } from "./starter-types";
-import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
+import { WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "../joins/end-commands";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_SILL_KEY, openingSillProblem } from "../hosting/rows";
-import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ModelState, type ParamValue, type PartInstance, type Vec2 } from "../types";
+import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "../hosting/rows";
+import { hostedIds } from "../qto/hosted";
+import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
 import { CREATE_COMMAND_TYPES, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
@@ -147,6 +150,13 @@ export const elementCommandSchemas = strictCommands([
     heightMm: z.number().positive().max(100_000).optional(),
   }),
   z.object({
+    type: z.literal("set_wall_end_attachment"),
+    wallId: idSchema,
+    end: z.enum(["start", "end"]),
+    /** The intended counterpart. Null clears only this end. Neither wall moves. */
+    target: z.object({ wallId: idSchema, part: z.enum(["start", "end", "face"]) }).strict().nullable(),
+  }),
+  z.object({
     type: z.literal("set_element_thickness"),
     /** Floors (slabs) and walls. A floor's top stays on its level and its underside moves; what runs to that underside follows. */
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
@@ -171,6 +181,16 @@ export const elementCommandSchemas = strictCommands([
     /** Kinds it may type (ceilings take types too: an acoustic tile, gypsum board, a rated assembly). Absent: any building or structure kind. */
     forKinds: z.array(z.enum([...ELEMENT_CORE_KINDS, "ceiling"])).min(1).max(9).optional(),
     values: z.record(paramKey, paramValue).refine((v) => Object.keys(v).length <= 80, { message: "at most 80 values" }).optional(),
+    /** Drawn dimensions for elements of this type, mm (applied when creating or retyping an element). */
+    size: z
+      .object({
+        thicknessMm: z.number().finite().positive().max(10_000).optional(),
+        widthMm: z.number().finite().positive().max(20_000).optional(),
+        heightMm: z.number().finite().positive().max(50_000).optional(),
+        depthMm: z.number().finite().positive().max(20_000).optional(),
+      })
+      .strict()
+      .optional(),
   }),
   z.object({
     type: z.literal("set_element_linked_copy"),
@@ -193,7 +213,7 @@ export const elementCommandSchemas = strictCommands([
 
 export type ElementCommand = z.infer<(typeof elementCommandSchemas)[number]>;
 
-const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
+const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "set_wall_end_attachment", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
 
 export function isElementCommand(command: { readonly type: string }): command is ElementCommand {
   return TYPES.has(command.type);
@@ -255,6 +275,9 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
     if (value === null) return null;
     if (typeof value !== "string") return "Keynote must be text";
     return value.length <= 24 ? null : "Keynote must be at most 24 characters";
+  }
+  if (isKernelMaterialValueKey(key)) {
+    return validateKernelMaterialValue(key, value);
   }
   if (!PACK_PARAMETER_KEY.test(key)) return `${key} is a parameter of ${elementName(part)}'s type; set it with set_parameters`;
   const registry = withPackParameters(builtinRegistry());
@@ -399,6 +422,127 @@ function classRefusal(classId: string, el: CoreElement | ClassifiedElement): str
 
 const sameVec = (a: Vec2, b: Vec2): boolean => a.x === b.x && a.y === b.y;
 
+/** A dimension as stored: to 0.1 mm. */
+const roundDim = (mm: number): number => Math.round(mm * 10) / 10;
+
+/** A wall at a new thickness, rounded to 0.1 mm. A wall placed by a face keeps that face where it is; its centreline moves with the new thickness. */
+function withWallThickness(wall: Extract<CoreElement, { kind: "wall" }>, thicknessMm: number): CoreElement {
+  const thick = { ...wall, thickness: roundDim(thicknessMm) };
+  return thick.placement ? placed(thick, thick.placement) : thick;
+}
+
+/** Check that a resized opening still fits inside its host wall and doesn't overlap another opening in the same wall. */
+function checkResizedOpening(opening: Opening, nextWidth: number, nextHeight: number, working: Readonly<Record<string, BimElement>>, model: ModelState): void {
+  const host = working[opening.hostId];
+  const line = host ? hostLineOf(host, working) : null;
+  if (!host || !line) return;
+  const units = unitSystemOf(model);
+  const what = opening.openingType.replace(/_/g, " ");
+  const len = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
+  if (opening.offset - nextWidth / 2 < 0 || opening.offset + nextWidth / 2 > len) {
+    refuse("invalid_value", `The ${what} would be ${lengthText(nextWidth, units)} wide and wouldn't fit on its wall (${lengthText(len, units)} long). Move it along the wall or pick a narrower type`, [opening.id, host.id]);
+  }
+  const sillVal = opening.values?.[OPENING_SILL_KEY];
+  if (typeof sillVal === "number" && host.kind === "wall") {
+    const why = openingSillProblem(what, sillVal, nextHeight, `wall ${host.id}`, host.height, units);
+    if (why) refuse("invalid_value", why, [opening.id, host.id]);
+  }
+  const newLo = openingSillMm(opening, working);
+  const newHi = newLo + nextHeight;
+  for (const siblingId of hostedIds(working, host.id)) {
+    if (siblingId === opening.id) continue;
+    const other = working[siblingId];
+    if (other?.kind !== "opening") continue;
+    const otherLo = openingSillMm(other, working);
+    const otherHi = otherLo + other.height;
+    const horizOverlap = Math.abs(other.offset - opening.offset) < (other.width + nextWidth) / 2;
+    const vertOverlap = newLo < otherHi && otherLo < newHi;
+    if (horizOverlap && vertOverlap) {
+      refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} next to it`} in this wall; move one of them or pick a narrower type`, [opening.id, other.id]);
+    }
+  }
+}
+
+/** Apply a new ElementType (its name and stated drawn size, when changing type) to any typed core element. */
+function applyElementType(
+  base: CoreElement,
+  typeId: ElementId,
+  newType: ElementTypeElement | null,
+  size: ElementTypeSize | undefined,
+  working: Readonly<Record<string, BimElement>>,
+  model: ModelState,
+): { readonly next: CoreElement; readonly resized: boolean; readonly wallThicknessMm?: number } {
+  const typed = { ...base, typeId };
+  const label = newType ? newType.name : null;
+  const sameType = base.typeId === typeId;
+  switch (typed.kind) {
+    case "wall": {
+      const named = label === null ? typed : { ...typed, wallType: label };
+      if (size?.thicknessMm === undefined || sameType) return { next: named, resized: false };
+      const t = roundDim(size.thicknessMm);
+      return { next: withWallThickness(named, t), resized: t !== typed.thickness, wallThicknessMm: t };
+    }
+    case "slab": {
+      if (size?.thicknessMm === undefined || sameType) return { next: typed, resized: false };
+      const t = roundDim(size.thicknessMm);
+      return { next: { ...typed, thickness: t }, resized: t !== typed.thickness };
+    }
+    case "beam": {
+      const named = label === null ? typed : { ...typed, sectionName: label };
+      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
+      const widthMm = size.widthMm !== undefined ? roundDim(size.widthMm) : named.widthMm;
+      const depthMm = size.depthMm !== undefined ? roundDim(size.depthMm) : named.depthMm;
+      const resized = widthMm !== named.widthMm || depthMm !== named.depthMm;
+      return {
+        next: {
+          ...named,
+          ...(widthMm !== undefined ? { widthMm } : {}),
+          ...(depthMm !== undefined ? { depthMm } : {}),
+        },
+        resized,
+      };
+    }
+    case "component": {
+      const named = label === null ? typed : { ...typed, typeName: label };
+      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined)) return { next: named, resized: false };
+      const x = size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.x;
+      const y = size.depthMm !== undefined ? roundDim(size.depthMm) : size.widthMm !== undefined ? roundDim(size.widthMm) : named.size.y;
+      return { next: { ...named, size: { x, y } }, resized: x !== named.size.x || y !== named.size.y };
+    }
+    case "column": {
+      if (sameType || (size?.widthMm === undefined && size?.depthMm === undefined && size?.heightMm === undefined)) return { next: typed, resized: false };
+      const x = size.widthMm !== undefined ? roundDim(size.widthMm) : typed.size.x;
+      const y = size.depthMm !== undefined ? roundDim(size.depthMm) : size.widthMm !== undefined ? roundDim(size.widthMm) : typed.size.y;
+      const tiedTop = typed.placement?.kind === "point" && typed.placement.topLevelId !== undefined;
+      const height = !tiedTop && size.heightMm !== undefined ? roundDim(size.heightMm) : typed.height;
+      const resized = x !== typed.size.x || y !== typed.size.y || height !== typed.height;
+      return { next: { ...typed, size: { x, y }, ...(height !== undefined ? { height } : {}) }, resized };
+    }
+    case "opening": {
+      if (sameType || (size?.widthMm === undefined && size?.heightMm === undefined)) return { next: typed, resized: false };
+      const nextWidth = size.widthMm !== undefined ? roundDim(size.widthMm) : typed.width;
+      const nextHeight = size.heightMm !== undefined ? roundDim(size.heightMm) : typed.height;
+      if (nextWidth !== typed.width || nextHeight !== typed.height) {
+        checkResizedOpening(typed, nextWidth, nextHeight, working, model);
+        return { next: { ...typed, width: nextWidth, height: nextHeight }, resized: true };
+      }
+      return { next: typed, resized: false };
+    }
+    default:
+      return { next: typed, resized: false };
+  }
+}
+
+/** Restore default type-derived label when an element's type is cleared with `typeId: null`. */
+function clearElementType(base: CoreElement): CoreElement {
+  const cleared = without(base, "typeId");
+  if (base.typeId === undefined) return cleared;
+  if (cleared.kind === "wall") return { ...cleared, wallType: "Wall" };
+  if (cleared.kind === "beam") return { ...cleared, sectionName: "Beam" };
+  if (cleared.kind === "component") return { ...cleared, typeName: "Component" };
+  return cleared;
+}
+
 /** The element with `placement` written and its flat fields mirrored, so a reader that knows only the flat fields sees the same geometry. */
 function placed(el: CoreElement, p: GeometricPlacement): CoreElement {
   const r = (v: Vec2): Vec2 => roundVec(v);
@@ -525,6 +669,7 @@ function createElementType(reader: TrackedReader, working: Record<string, BimEle
     name: command.name,
     ...(command.forKinds ? { forKinds: command.forKinds } : {}),
     ...(command.values ? { values: command.values } : {}),
+    ...(command.size && Object.keys(command.size).length > 0 ? { size: command.size } : {}),
   };
   if (command.classId !== undefined) {
     const why = classRefusal(command.classId, type);
@@ -546,6 +691,27 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
     if (command.type === "create_element_type") return createElementType(reader, working, command);
     if (isCreateCommand(command)) return executeCreateCommand(reader, working, command);
     if (isLineEndCommand(command)) return executeLineEndCommand(reader, working, command);
+    if (command.type === "set_wall_end_attachment") {
+      const wall = requireKind(reader.get(asElementId(command.wallId)), "wall");
+      writable(wall);
+      if (!peerReads(WALLS_END_ATTACHMENT_FEATURE)) refuse("invalid_value", "This model server does not support wall-end attachments yet.", [wall.id]);
+      const { endAttachments: saved, ...base } = current(wall);
+      const attachments = { ...saved };
+      if (command.target) {
+        const target = requireKind(reader.get(asElementId(command.target.wallId)), "wall");
+        if (wall.id === target.id) refuse("invalid_value", "Choose another wall as the end attachment.", [wall.id]);
+        if (wall.placement?.kind === "path" || target.placement?.kind === "path") refuse("unsupported_geometry", "End attachments currently support straight walls only.", [wall.id, target.id]);
+        attachments[command.end] = { wallId: target.id, part: command.target.part };
+      } else {
+        delete attachments[command.end];
+      }
+      write(wall, Object.keys(attachments).length ? { ...base, endAttachments: attachments } : base);
+      const summary = command.target
+        ? `Set the intended ${command.end} join of wall ${wall.id} to the ${command.target.part} of wall ${command.target.wallId}`
+        : `Cleared the intended ${command.end} join of wall ${wall.id}`;
+      const edit = { elementId: wall.id, field: `endAttachments.${command.end}`, value: canonicalJson(attachments[command.end] ?? null) };
+      return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
+    }
     if (command.type === "set_element_linked_copy") {
       if (!peerReads(ELEMENTS_LINKED_COPY_FEATURE)) refuse("invalid_value", "Copies of the linked model's elements can't be kept in step yet: the model server this model is open on is an older version. Try again once it is updated");
       for (const { elementId, stamp } of command.stamps) {
@@ -603,11 +769,37 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
             if (wrong) refuse("invalid_value", `${type.name} is a type for ${type.forKinds.map((k) => `${k}s`).join(" and ")}; ${coreElementName(wrong)} is a ${wrong.kind}`, [wrong.id]);
           }
         }
+        // Every typed core kind takes its new type's name and stated drawn size (as creating an element of that type would).
+        // An element that already has this type keeps its current size, so retyping a mixed selection never undoes a hand-set size.
+        const rawType = command.typeId === null ? null : (working[asElementId(command.typeId)] ?? reader.find(asElementId(command.typeId)));
+        const newType = rawType?.kind === "element_type" ? rawType : null;
+        const drawnSize = elementTypeSize(newType);
+        let resizedWalls = 0;
+        let wallThicknessMm: number | undefined;
+        let resizedOther = 0;
         for (const el of targets) {
           const base = current(el);
-          write(el, command.typeId === null ? without(base, "typeId") : { ...base, typeId: asElementId(command.typeId) });
+          if (command.typeId === null) {
+            write(el, clearElementType(base));
+            continue;
+          }
+          const applied = applyElementType(base, asElementId(command.typeId), newType, drawnSize, working, model);
+          if (applied.resized) {
+            if (applied.wallThicknessMm !== undefined) {
+              resizedWalls++;
+              wallThicknessMm = applied.wallThicknessMm;
+            } else resizedOther++;
+          }
+          write(el, applied.next);
         }
-        summary = command.typeId === null ? `Cleared the type of ${plural(targets.length, "element")}` : `Set the type of ${plural(targets.length, "element")}${adopted ? `. ${adopted}` : ""}`;
+        const totalResized = resizedWalls + resizedOther;
+        const resizedWords =
+          resizedWalls > 0 && resizedOther === 0 && wallThicknessMm !== undefined
+            ? `; ${resizedWalls === 1 ? "the wall is" : `the ${resizedWalls} walls are`} now ${fineLengthText(wallThicknessMm, unitSystemOf(model))} thick`
+            : totalResized > 0
+              ? `; resized ${plural(totalResized, "element")} to match`
+              : "";
+        summary = command.typeId === null ? `Cleared the type of ${plural(targets.length, "element")}` : `Set the type of ${plural(targets.length, "element")}${resizedWords}${adopted ? `. ${adopted}` : ""}`;
         break;
       }
       case "set_element_values": {
@@ -714,15 +906,12 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
       }
       case "set_element_thickness": {
         const targets = core();
-        const t = Math.round(command.thicknessMm * 10) / 10;
+        const t = roundDim(command.thicknessMm);
         for (const el of targets) {
           const base = current(el);
           if (base.kind === "slab") write(el, { ...base, thickness: t });
-          else if (base.kind === "wall") {
-            const thick = { ...base, thickness: t };
-            // A wall placed by a face keeps that face where it is; its centreline moves with the new thickness.
-            write(el, thick.placement ? placed(thick, thick.placement) : thick);
-          } else refuse("wrong_kind", `${coreElementName(el)} has no thickness to set; floors and walls do`, [el.id]);
+          else if (base.kind === "wall") write(el, withWallThickness(base, t));
+          else refuse("wrong_kind", `${coreElementName(el)} has no thickness to set; floors and walls do`, [el.id]);
         }
         summary = `Set ${plural(targets.length, "element")} to ${fineLengthText(t, unitSystemOf(model))} thick`;
         break;

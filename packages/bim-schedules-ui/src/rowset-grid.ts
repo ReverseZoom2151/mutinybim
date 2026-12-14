@@ -1,7 +1,7 @@
 import { flattenTree, type GridCell, type GridColumn, type GridEditIntent, type GridRows } from "@permitzip/bim-grid";
 import type { CellEdit, CellRef, CellValue, ColumnValues, EditingPresence, RowSet, RowSetColumn } from "./contracts";
 import { rowIndexOf } from "./apply-patch";
-import type { ScheduleUnits } from "./units";
+import { columnDisplayOf, type ScheduleUnits } from "./units";
 
 /**
  * Maps a `RowSet` onto the generic grid: formatting through the unit
@@ -89,13 +89,54 @@ export function formatValue(col: ColumnValues | undefined, column: RowSetColumn,
   if (!col) return "";
   if (col.type === "quantity") {
     const v = col.values[i] ?? NaN;
-    return Number.isNaN(v) ? "" : units.format(col.kind, v, { ...(column.unit ? { unit: column.unit } : {}), ...(column.precision ? { precision: column.precision } : {}) });
+    return Number.isNaN(v) ? "" : units.format(col.kind, v, columnDisplayOf(units, column));
   }
   if (col.type === "boolean") {
     const v = col.values[i] ?? -1;
     return v === 1 ? "Yes" : v === 0 ? "No" : "";
   }
   return col.values[i] ?? "";
+}
+
+function rawFallbackDisplay(col: ColumnValues | undefined, i: number): string {
+  if (!col) return "";
+  if (col.type === "quantity") {
+    const v = col.values[i];
+    return v === undefined || Number.isNaN(v) ? "" : String(v);
+  }
+  if (col.type === "boolean") {
+    const v = col.values[i] ?? -1;
+    return v === 1 ? "Yes" : v === 0 ? "No" : "";
+  }
+  return String(col.values[i] ?? "");
+}
+
+function safeFormatCell(
+  col: ColumnValues | undefined,
+  column: RowSetColumn,
+  i: number,
+  units: ScheduleUnits,
+): { readonly display: string; readonly failed: boolean; readonly reason?: string } {
+  try {
+    return { display: formatValue(col, column, i, units), failed: false };
+  } catch (err) {
+    const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
+    return {
+      display: rawFallbackDisplay(col, i),
+      failed: true,
+      reason: `This cell's unit or format could not be read${detail}.`,
+    };
+  }
+}
+
+function safeHeading(units: ScheduleUnits, column: RowSetColumn): string {
+  if (column.valueType !== "quantity" || !column.quantityKind) return "";
+  try {
+    const unit = columnDisplayOf(units, column).unit;
+    return units.heading(column.quantityKind, unit ? { unit } : undefined);
+  } catch {
+    return "";
+  }
 }
 
 /** The unit after a heading, unless the heading already names it ("CFM", not "CFM (CFM)"). */
@@ -121,7 +162,7 @@ export function buildGridModel(input: GridModelInput): GridModel {
     editor: editorFor(c),
     ...(c.choices ? { options: c.choices.map((v) => ({ value: v, label: v })) } : {}),
     align: c.valueType === "quantity" || c.kind === "expand" ? "end" : "start",
-    ...(c.valueType === "quantity" && c.quantityKind ? unitSuffix(c.heading, units.heading(c.quantityKind, c.unit ? { unit: c.unit } : undefined)) : {}),
+    ...(c.valueType === "quantity" && c.quantityKind ? unitSuffix(c.heading, safeHeading(units, c)) : {}),
     ...(c.writer === null ? { description: lockedReasonFor(c) } : c.writer.scope === "type" ? { description: "Changes every part of the row's type." } : {}),
   }));
 
@@ -178,7 +219,7 @@ export function buildGridModel(input: GridModelInput): GridModel {
   const firstColumn = cols.find((c) => c.kind !== "expand");
   const rowName = (p: number): string => {
     if (!firstColumn) return "";
-    const name = formatValue(rowSet.values.get(firstColumn.id), firstColumn, p, units);
+    const name = safeFormatCell(rowSet.values.get(firstColumn.id), firstColumn, p, units).display;
     return name ? ` for ${name}` : "";
   };
 
@@ -217,14 +258,21 @@ export function buildGridModel(input: GridModelInput): GridModel {
           return decorate(ref, parentCol, { display: String(n), state: "locked", lockedReason: lockedReasonFor(parentCol) });
         }
         const isVarying = rowSet.varying?.get(columnId)?.has(parentKey) ?? false;
-        const display = isVarying ? VARIES_TEXT : formatValue(rowSet.values.get(columnId), parentCol, p, units);
+        const formatted = isVarying ? { display: VARIES_TEXT, failed: false } : safeFormatCell(rowSet.values.get(columnId), parentCol, p, units);
         const hl = rowSet.highlights?.get(columnId)?.get(parentKey);
-        const base: GridCell = {
-          display,
-          ...(isVarying ? { editText: "" } : {}),
-          state: parentCol.writer ? "editable" : "locked",
-          ...(hl ? { highlight: hl } : {}),
-        };
+        const base: GridCell = formatted.failed
+          ? {
+              display: formatted.display,
+              state: "locked",
+              lockedReason: formatted.reason ?? "This cell's value could not be formatted.",
+              ...(hl ? { highlight: hl } : {}),
+            }
+          : {
+              display: formatted.display,
+              ...(isVarying ? { editText: "" } : {}),
+              state: parentCol.writer ? "editable" : "locked",
+              ...(hl ? { highlight: hl } : {}),
+            };
         return decorate(ref, parentCol, base);
       }
       // A child row of the expanded sub-list: child columns sit under parent columns by position.
@@ -235,12 +283,18 @@ export function buildGridModel(input: GridModelInput): GridModel {
         return { display: "", state: "locked", lockedReason: `${expandColumn?.expandLabel ?? "Sub-list"} rows have no value in this column.` };
       }
       const ref: CellRef = { rowKey: childKey, columnId: childCol.id, parent: { rowKey: parentKey, columnId: expandColumn.id } };
-      const display = formatValue(sub.values.get(childCol.id), childCol, c, units);
+      const formatted = safeFormatCell(sub.values.get(childCol.id), childCol, c, units);
       const sameEditor = editorFor(childCol) === gridColumn.editor;
-      const base: GridCell =
-        childCol.writer && sameEditor
-          ? { display, state: "editable", label: childCol.heading }
-          : { display, state: "locked", label: childCol.heading, lockedReason: childCol.writer ? `Edit ${childCol.heading} from the item's own schedule.` : lockedReasonFor(childCol) };
+      const base: GridCell = formatted.failed
+        ? {
+            display: formatted.display,
+            state: "locked",
+            label: childCol.heading,
+            lockedReason: formatted.reason ?? "This cell's value could not be formatted.",
+          }
+        : childCol.writer && sameEditor
+          ? { display: formatted.display, state: "editable", label: childCol.heading }
+          : { display: formatted.display, state: "locked", label: childCol.heading, lockedReason: childCol.writer ? `Edit ${childCol.heading} from the item's own schedule.` : lockedReasonFor(childCol) };
       return decorate(ref, childCol, base);
     },
   };
@@ -301,7 +355,8 @@ export function intentToEdits(intent: GridEditIntent, model: GridModel, units: S
     let value: CellValue;
     if (text === "") value = null;
     else if (column.valueType === "quantity" && column.quantityKind) {
-      const parsed = units.parse(text, column.quantityKind, column.unit ? { unit: column.unit } : undefined);
+      const unit = columnDisplayOf(units, column).unit;
+      const parsed = units.parse(text, column.quantityKind, unit ? { unit } : undefined);
       if (!parsed.ok) {
         refused.push({ ref, reason: parsed.message, text: e.text });
         continue;
@@ -338,7 +393,7 @@ export function rowSetToCsv(rowSet: RowSet, units: ScheduleUnits): string {
   const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   const cols = rowSet.columns.filter((c) => c.kind !== "expand");
   const head = cols.map((c) => {
-    const unit = c.valueType === "quantity" && c.quantityKind ? units.heading(c.quantityKind, c.unit ? { unit: c.unit } : undefined) : "";
+    const unit = safeHeading(units, c);
     return esc(unit ? `${c.heading} (${unit})` : c.heading);
   });
   const lines = [head.join(",")];
@@ -348,7 +403,7 @@ export function rowSetToCsv(rowSet: RowSet, units: ScheduleUnits): string {
       cols
         .map((c) => {
           if (key !== undefined && rowSet.varying?.get(c.id)?.has(key)) return esc(VARIES_TEXT);
-          return esc(formatValue(rowSet.values.get(c.id), c, i, units));
+          return esc(safeFormatCell(rowSet.values.get(c.id), c, i, units).display);
         })
         .join(","),
     );

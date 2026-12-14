@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { convert, money, multiplyMoney, unitCandidates, type UnitCode } from "@permitzip/bim-units";
+import { convert, money, unitCandidates, type UnitCode } from "@permitzip/bim-units";
 import { canonicalBytes, payloadDigest } from "../authorship/canonical";
 import { constructionStageIdOf, qtoGroupOf } from "../qto/group";
-import { measureElement } from "../qto/measure";
-import type { TakeoffTotal } from "../qto/takeoff";
+import { measureClassOf, measureElement } from "../qto/measure";
+import { takeoffTotals, type TakeoffTotal } from "../qto/takeoff";
 import type { CostBasisLevel, Money } from "../qto/types";
 import { elementValues } from "../store";
 import type { ModelState } from "../types";
-import { evaluatePriceTakeoff, priceTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
+import { evaluatePriceTakeoff, nativeLineIdentity, priceTakeoff, type PricedBreakdownTotals, type PricedTakeoff, type PriceTakeoffOptions } from "./price";
 import type { ReaderParty } from "./sources";
+import { convertPinnedMajorQuote } from "./currency-evidence";
 
 // ── 1. Multi-Contractor Bid Hot-Swap & Leveling ────────────────────────────
 
@@ -106,22 +107,36 @@ export function compareCostSources(
     }
     scopeBySystem.set(system, scope);
   }
+  const anyNativeScope = [...pricedById.values()].some((r) => r.usesNativeScope);
+  const nativeScope = new Map<string, ScopeLine>();
+  if (anyNativeScope) {
+    for (const row of takeoffTotals(model.elements)) {
+      if (row.group.classification && scopeBySystem.has(row.group.classification.system)) continue;
+      const id = nativeLineIdentity(row);
+      const line: ScopeLine = { system: id.system, code: id.code, stageId: row.stageId };
+      nativeScope.set(scopeKey(line), line);
+    }
+  }
   const gapMap = new Map<string, ScopeLine & { missingInSources: string[] }>();
   const sources: BidLevelingSourceColumn[] = uniqueIds.map((id) => {
-    const { priced: p, systems } = pricedById.get(id)!;
+    const { priced: p, systems, usesNativeScope } = pricedById.get(id)!;
     // A book without rates can borrow the comparison's scope only when all
     // classified rates in the comparison point to the same system.
     const scopeSystems = systems.size === 0 && scopeBySystem.size === 1 ? scopeBySystem.keys() : systems;
     const pricedKeys = new Set(p.lines.map(scopeKey));
     const missingCodes = new Set<string>();
+    const recordMissing = (key: string, line: ScopeLine) => {
+      if (pricedKeys.has(key)) return;
+      missingCodes.add(`${line.system}:${line.code}`);
+      const gap = gapMap.get(key);
+      if (gap) gap.missingInSources.push(id);
+      else gapMap.set(key, { ...line, missingInSources: [id] });
+    };
     for (const system of scopeSystems) {
-      for (const [key, line] of scopeBySystem.get(system)!) {
-        if (pricedKeys.has(key)) continue;
-        missingCodes.add(`${line.system}:${line.code}`);
-        const gap = gapMap.get(key);
-        if (gap) gap.missingInSources.push(id);
-        else gapMap.set(key, { ...line, missingInSources: [id] });
-      }
+      for (const [key, line] of scopeBySystem.get(system)!) recordMissing(key, line);
+    }
+    if (usesNativeScope || (systems.size === 0 && scopeBySystem.size === 0 && anyNativeScope)) {
+      for (const [key, line] of nativeScope) recordMissing(key, line);
     }
     const sameCurrency = p.total.currency === refPriced.total.currency;
     const variance = sameCurrency ? { minor: p.total.minor - refPriced.total.minor, currency: p.total.currency } : null;
@@ -360,7 +375,14 @@ function elementSnapshot(model: ModelState, el: ReturnType<typeof elementValues>
   if (!measured) return null;
   const group = qtoGroupOf(model.elements, el);
   const c = group.classification;
-  const classificationKey = c && (systems.size === 0 || systems.has(c.system)) ? `${c.system}:${c.code}` : null;
+  let classificationKey: string | null = c && (systems.size === 0 || systems.has(c.system)) ? `${c.system}:${c.code}` : null;
+  if (classificationKey === null && (systems.has("class") || systems.has("type") || systems.has("kind"))) {
+    const cls = measureClassOf(model.elements, el);
+    const typeId = "typeId" in el && typeof el.typeId === "string" && el.typeId !== "" ? el.typeId : null;
+    if (systems.has("class") && cls) classificationKey = `class:${cls}`;
+    else if (systems.has("type") && typeId) classificationKey = `type:${typeId}`;
+    else if (systems.has("kind")) classificationKey = `kind:${el.kind}`;
+  }
   if (systems.size > 0 && classificationKey === null) return null;
   const stageId = constructionStageIdOf(el);
   const measures: Record<string, number> = {};
@@ -552,8 +574,17 @@ export function convertPinnedAmount(approvedNative: Money, fx: PinnedCurrencyRat
   if (!Number.isFinite(fx.rate) || fx.rate <= 0) {
     throw new Error("FX exchange rate must be a positive finite number.");
   }
-  const scaled = multiplyMoney(money(approvedNative.minor, approvedNative.currency), fx.rate);
-  const converted: Money = { minor: scaled.minor, currency: fx.toCurrency };
-  const payload = { approvedNative, converted, fx };
+  const date = new Date(`${fx.asOfDate}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fx.asOfDate) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== fx.asOfDate) {
+    throw new Error("Pin the FX rate to a real as-of date.");
+  }
+  if (typeof fx.sourceRef !== "string" || !fx.sourceRef.trim() || !/^sha256:[a-f0-9]{64}$/.test(fx.sourceDigest)) {
+    throw new Error("Pin the FX rate to a named source and exact SHA-256 digest.");
+  }
+  const original = money(approvedNative.minor, approvedNative.currency);
+  const converted = convertPinnedMajorQuote(original, fx.toCurrency, fx.rate);
+  const pinned = { fromCurrency: fx.fromCurrency, toCurrency: fx.toCurrency, rate: fx.rate,
+    asOfDate: fx.asOfDate, sourceRef: fx.sourceRef, sourceDigest: fx.sourceDigest };
+  const payload = { approvedNative: original, converted, fx: pinned };
   return { ...payload, viewDigest: payloadDigest(canonicalBytes(payload)) };
 }

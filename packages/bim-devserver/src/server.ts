@@ -18,6 +18,9 @@
  * on the first editor page (the default with BIM_DEV_MODEL, so browser tests
  * that only need the model don't pay for it), `off` serves no editor.
  *
+ * BIM_DEV_UNITS=metric (with BIM_DEV_MODEL=showcase): the Showcase opens as a
+ * metric model, so Properties and Selection read in millimetres and m².
+ *
  * BIM_DEV_AUTHORITY_URL (with BIM_DEV_SIGNIN_URL): the editor opens that model
  * server instead of the in-process one, signed in through the local sign-in
  * service (`docker compose up`; services/bim-authority/src/local-stack). `/demo-config.json` tells
@@ -38,6 +41,8 @@ import { seedShowcaseCopies } from "./showcase-copies";
 import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
+import { loadLocalOptInAddOns } from "../../bim-mcp/src/local/opt-in";
 import { AnalyticalDesignDaySolver, compileModelToEpJson, extractThermalEnvelopeAndAssumptions, HttpThermalSolver, validateEpJsonDocument } from "../../bim-pack-thermal/src";
 import { buildSampleMarketGas } from "../../bim-kernel/__tests__/fixtures/sample-market-gas";
 import { createEditorDemo, type EditorDemo } from "../../bim-editor/demo/server";
@@ -47,6 +52,8 @@ import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
+import { createLocalLibraryHandler } from "./local-library";
+import { createLocalSiteContextHandler } from "./local-site-context";
 
 // The kernel carries no trade: gas, plumbing and air systems are first-party add-ons, installed before any model is built.
 installFirstPartyAddOns();
@@ -56,6 +63,9 @@ const root = path.resolve(here, "../../..");
 const port = Number(process.env.BIM_DEV_PORT ?? 3095);
 const RENDERER = "mutinybim-devserver/0.2 pdf-lib/1.17.1";
 const ISSUE_DIR = process.env.BIM_ISSUE_DIR ?? "/tmp/mutinybim-issued/dev";
+const LOCAL_LIBRARY_DIR = process.env.BIM_DEV_LIBRARY_DIR ?? path.join(tmpdir(), "mutinybim-dev-library");
+const localLibraryHandler = createLocalLibraryHandler(LOCAL_LIBRARY_DIR);
+const localSiteContextHandler = createLocalSiteContextHandler();
 
 /** 7301 Demo Site: the demo system placed inside the linked architecture (same origin as the feasibility site model). */
 const SITE_7301_ORIGIN = { x: 119_500, y: -26_000 } as const;
@@ -97,9 +107,13 @@ function firmPartsDemo(id: "firm-parts-a" | "firm-parts-b"): ModelState {
   return model;
 }
 
+// Opt-in add-ons (#447) the demo was started with: models that pin them can use them, and the Showcase seeds their sheets.
+const optInAddOns = await loadLocalOptInAddOns();
+if (optInAddOns.length) installOptInPacks(optInAddOns);
+
 const startingModel =
   process.env.BIM_DEV_MODEL === "showcase"
-    ? createShowcaseDemoModel("showcase-demo")
+    ? createShowcaseDemoModel("showcase-demo", { optIn: optInAddOns, ...(process.env.BIM_DEV_UNITS === "metric" ? { unitSystem: "metric" as const } : {}) })
     : process.env.BIM_DEV_MODEL === "arch-overhaul"
       ? createArchOverhaulDemoModel("arch-overhaul-demo")
       : process.env.BIM_DEV_MODEL === "electrical-plan"
@@ -315,6 +329,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   }
   if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null);
   if (firmParts && url.pathname === "/api/bim/library/part-types") return serveFirmParts(req, res, url, firmParts);
+  if (await localLibraryHandler(req, res, url)) return;
+  if (await localSiteContextHandler(req, res, url)) return;
   if (drawingSets && await drawingSets(req, res, url)) return;
   if (req.method === "GET" && url.pathname === "/feasibility") return send(res, 200, "text/html; charset=utf-8", INDEX_HTML);
   if (req.method === "GET" && url.pathname === "/feasibility/client.js") return send(res, 200, "text/javascript", await clientJs());

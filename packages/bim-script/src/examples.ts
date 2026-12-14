@@ -23,6 +23,13 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
+    topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
+  { name: "pipe-plan-offset", title: "Pipe plan offset",
+    builds: "Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.",
+    topics: ["pipe", "offset", "routing", "elbow", "refusal"] },
+  { name: "door-schedule-category", title: "Door schedule category", builds: "Create a door schedule with the mark and fire rating fields. An optional control refuses the unsupported door category without staging an edit.",
+    topics: ["door schedule", "schedule category", "fire rating", "classes", "refusal"] },
   { name: "inverse-trig-part-formulas", title: "Inverse trig part formulas",
     builds: "Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.",
     topics: ["parts", "formula", "inverse trig", "asin", "acos", "atan", "atan2", "angle"] },
@@ -48,6 +55,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Drawing review variants",
     builds: "Drafts a synthetic floor plan and two explicit review selections. Owner includes two walls and an appendix; submission includes one wall and one page. No issue is made.",
     topics: ["issue variants", "preflight", "owner", "submission", "drawing set", "review", "scope"],
+  },
+  {
+    name: "print-proof",
+    title: "Proof a printed sheet against the model",
+    builds: "A small plan placed on a sheet, then checked with Print Proof: two rooms whose name and number print on the same spot are reported as two collisions, with where they land on the paper.",
+    topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
     name: "reviewed-title-block",
@@ -110,10 +123,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["construction stage", "schedule", "activity", "quantity", "takeoff", "procurement", "payment", "milestone", "source receipt"],
   },
   {
+    name: "sized-delta-pricing",
+    title: "Price a sized change order line",
+    builds: "Prices a 40 ft change using its explicit code and reports an ambiguous legacy row as unpriced.",
+    topics: ["cost", "change order", "quantity delta", "classification", "size"],
+  },
+  {
     name: "budget-reconciliation",
     title: "Budget and estimate reconciliation",
     builds: "Compares exact approved budget and detailed estimate snapshots, separating missing lines, explicit rounding tolerance, and material differences without editing the model.",
     topics: ["budget", "estimate", "cost", "rollup", "reconciliation", "rounding", "pin"],
+  },
+  {
+    name: "change-order-pricing",
+    title: "Change order priced with each party's own book",
+    builds: "Prices one change order's shared quantity lines with an owner estimate and a GC bid, each read only by its own party. A line a book has no rate for is named as unpriced, never $0. Report-only; nothing is stored in the model.",
+    topics: ["change order", "cost", "price book", "quantity delta", "owner", "gc", "no price", "5d"],
   },
   {
     name: "quantity-handoff",
@@ -134,10 +159,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["walls", "room from walls", "wall gap", "repair preview", "architecture"],
   },
   {
+    name: "wall-type-swap",
+    title: "Change a wall's type",
+    builds: "Draws two 4 7/8 in partitions and retypes one to the 8 in CMU with building.setType: it takes the CMU's name and its 7 5/8 in (194 mm) thickness. Reports both walls.",
+    topics: ["walls", "wall type", "retype", "type swap", "thickness", "cmu", "partition", "architecture"],
+  },
+  {
     name: "action-receipt-review",
     title: "Exact model action review",
     builds: "Stages a synthetic notes sheet using an exact action receipt. The file request is listed as excluded, and no model revision changes until ordinary approval. A report-only option avoids edits entirely.",
     topics: ["action receipt", "approval", "preview", "review inputs", "excluded file"],
+  },
+  {
+    name: "grouped-lengths",
+    title: "Grouped lengths",
+    builds: "Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.",
+    topics: ["units", "length", "metric", "parse", "schedule"],
   },
   {
     name: "small-office",
@@ -146,10 +183,16 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["office", "walls", "rooms", "doors", "windows", "levels", "sheets", "floor plan", "architecture"],
   },
   {
+    name: "door-trim",
+    title: "Door trim",
+    builds: "A door schedule rounds the length of two jambs and a head to whole feet. Read the same estimate for D104 on Showcase sheet A-103.",
+    topics: ["door schedule", "round", "formula", "trim"],
+  },
+  {
     name: "door-schedule-handing",
     title: "Door schedule handing",
-    builds: "A synthetic door and editable Architecture handing field on A-103. Reads the field before and after a door hinge edit, or verifies D102 on the Showcase Door Schedule.",
-    topics: ["architecture", "door schedule", "handing", "add-on field", "sheets"],
+    builds: "A glazed swing door and its editable handing and glazing fields on A-103. Flips the hinge and checks the pane stays on the door, or verifies D102 on the Showcase Door Schedule.",
+    topics: ["architecture", "door schedule", "handing", "glazed leaf", "glass door", "add-on field", "sheets"],
   },
   {
     name: "rooftop-unit",
@@ -160,8 +203,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "plumbing-riser",
     title: "Plumbing riser",
-    builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size and slope.",
-    topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary"],
+    builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",
+    topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary", "pipe.carries.dfu", "drain tag", "outfall"],
   },
   {
     name: "electrical-room",
@@ -170,10 +213,29 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["electrical", "receptacles", "panel", "panel schedule", "circuits", "nec 210.52", "power plan"],
   },
   {
+    name: "change-equipment-type",
+    title: "Change equipment type",
+    builds: "A fused disconnect placed as P2, then changed to a 225A main-breaker panelboard. The part stays where it was; the panelboard's parameters and single-line symbol follow the new type.",
+    topics: ["change type", "panelboard", "disconnect", "single line", "equipment"],
+  },
+  {
+    name: "undo-delete-keeps-phase",
+    title: "Undo a deletion in a different group and phase",
+    builds: "On Showcase E-001, prepare and inspect an isolated review wall, delete it in another active group and phase, then undo your own delete. Check the implicit defaults and explicitly authored membership.",
+    fixture: "showcase",
+    topics: ["undo", "delete", "restore", "active group", "active phase", "wall", "showcase"],
+  },
+  {
     name: "mechanical-details",
     title: "Mechanical details sheet",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",
     topics: ["mechanical details", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
+  },
+  {
+    name: "terrain-wall-contact",
+    title: "Check terrain against an exterior wall",
+    builds: "Checks a 50 mm setback in the terrain along one stretch of wall and a 150 mm dip below a sloping design line along another.",
+    topics: ["civil", "terrain", "grading", "tin", "exterior wall", "junctions"],
   },
   {
     name: "civil-site",
@@ -212,10 +274,40 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "sleeve-openings",
+    title: "Wall sleeve and floor openings",
+    builds: "Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.",
+    topics: ["sleeve", "penetration", "wall opening", "floor opening", "core drill", "pipe", "slab", "coordination"],
+  },
+  {
     name: "wall-junctions",
     title: "Wall-to-roof junctions",
-    builds: "Checks an uncovered span in plan and a 150 mm wall-top gap under a gable ridge with checks.clashReport({ types: [\"junctions\"] }), then verifies both repairs.",
+    builds: "Checks an uncovered span in plan with checks.clashReport({ types: [\"junctions\"] }) and verifies the repair, then shows a wall bound to a gable roof peaking under its off-centre ridge.",
     topics: ["wall", "roof", "gable", "ridge", "junctions", "surface binding", "coordination", "lint", "coverage", "clearance"],
+  },
+  {
+    name: "wall-end-attachments",
+    title: "Check an intended wall-to-wall junction",
+    builds: "Binds a partition end to a wall face, checks the gap that opens when the wall becomes thinner, and clears the attachment to record a deliberate gap.",
+    topics: ["wall", "tee", "wall end", "attachment", "junctions", "coordination"],
+  },
+  {
+    name: "wall-floor-junctions",
+    title: "Wall-to-slab junction",
+    builds: "Checks a 150 mm difference from the intended wall-base height when a raised slab cannot be followed, then verifies the repair with the 40 mm planned offset preserved.",
+    topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
+  },
+  {
+    name: "wall-top-slab-clearance",
+    title: "Wall head below a named slab",
+    builds: "Lowers a slab until the wall top cannot follow, checks the 120 mm difference from its intended height, then restores the slab with the designed 20 mm clearance.",
+    topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
+  },
+  {
+    name: "stair-arrival",
+    title: "Check a stair at its upper slab",
+    builds: "Binds a stair to its upper slab, extends the opening by 500 mm and restores it. Reports both the arrival status and the junction findings at each step.",
+    topics: ["stair", "arrival", "slab", "opening", "junctions", "coordination"],
   },
   {
     name: "drawing-evidence",

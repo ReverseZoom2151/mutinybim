@@ -21,6 +21,7 @@ import {
   type ModelState,
   pointReadsPending,
 } from "@permitzip/bim-kernel";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { PointReadsBuilder } from "./point-reads-idle";
 import type { ClientMessage, Presence, ServerMessage } from "./protocol";
 import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./protocol-version";
@@ -330,6 +331,8 @@ export class SyncClient implements SyncAdapter {
   private readonly requests = new Map<string, { readonly resolve: (msg: RequestAnswer) => void; readonly reject: (err: Error) => void; readonly timer: ReturnType<typeof setTimeout> }>();
   /** The branch this session is on, from the last welcome (null: Main). */
   private branchRef: BranchRef | null = null;
+  /** The branch modelId + baseRevision observed on the last welcome, immune to earlier branch_state updates. */
+  private welcomedBranchBase: { readonly modelId: string; readonly baseRevision: number } | null = null;
 
   constructor(
     private readonly transport: Transport,
@@ -415,6 +418,7 @@ export class SyncClient implements SyncAdapter {
   closed(): void {
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = null;
+    this.helloAt = null;
     this.setStatus("offline");
     this.emitSaveState();
     this.failRequests("Lost the connection to the model server before it answered. Try again once it reconnects.");
@@ -542,13 +546,14 @@ export class SyncClient implements SyncAdapter {
           this.events.onDenied?.(NO_SUCH_MODEL);
           return;
         }
-        const priorBranch = this.branchRef;
+        const priorWelcomedBase = this.welcomedBranchBase;
         this.branchRef = msg.branch ?? null;
+        this.welcomedBranchBase = msg.branch ? { modelId: msg.branch.modelId, baseRevision: msg.branch.baseRevision } : null;
         const rebasedBranch =
-          priorBranch !== null &&
+          priorWelcomedBase !== null &&
           msg.branch !== undefined &&
-          priorBranch.modelId === msg.branch.modelId &&
-          priorBranch.baseRevision !== msg.branch.baseRevision;
+          priorWelcomedBase.modelId === msg.branch.modelId &&
+          priorWelcomedBase.baseRevision !== msg.branch.baseRevision;
         if (msg.actor) {
           this.actor = msg.actor;
           this.pending = this.pending.map((req) => ({ ...req, actor: msg.actor! }));
@@ -578,16 +583,16 @@ export class SyncClient implements SyncAdapter {
           this.resetFrom = null;
           this.events.onModelReset?.({ fromRevision: from.revision, toRevision: msg.model.revision, droppedEdits: from.droppedEdits });
         }
-        // Reconnect: pending commands are re-sent; idempotency keys return the first outcome.
+        if (this.helloAt !== null) this.meter?.recordJoin(now() - this.helloAt, this.welcomed);
+        this.helloAt = null;
+        this.welcomed = true;
+        // Reconnect: pending commands are re-sent after welcome clamped their baseRevision; idempotency keys return the first outcome.
         if (this.pending.length > 0) this.resendPending();
         // Edits already seen committed whose answer was lost with the old connection: ask again.
         for (const request of this.submitted.values()) {
           if (this.receiptOnly.has(request.idempotencyKey)) this.readReceipt(request);
           else if (!this.pending.includes(request)) this.send({ type: "command", request });
         }
-        if (this.helloAt !== null) this.meter?.recordJoin(now() - this.helloAt, this.welcomed);
-        this.helloAt = null;
-        this.welcomed = true;
         if (rebasedBranch && msg.branch) this.events.onBranchState?.(msg.branch);
         this.emitView();
         this.emitSaveState();
@@ -883,7 +888,7 @@ export class SyncClient implements SyncAdapter {
     if (!this.confirmed || !view) {
       return { ok: false, error: { code: "invalid_value", message: "Not connected yet", elementIds: [] } };
     }
-    const refused = unsendable(command);
+    const refused = withModelStatePacks(view, () => unsendable(command));
     if (refused) {
       console.error("[bim-sync] refused an edit the server would not read", { type: command.type, refused });
       return { ok: false, error: { code: "invalid_value", message: refused, elementIds: [] } };
@@ -908,7 +913,11 @@ export class SyncClient implements SyncAdapter {
     };
     this.submitted.set(request.idempotencyKey, request);
     if (!this.sentAt.has(request.idempotencyKey)) this.sentAt.set(request.idempotencyKey, startedAt);
-    this.send({ type: "command", request });
+    // While awaiting welcome on a reconnected socket (or offline), keep the edit queued until
+    // welcome clamps baseRevision on failover — never transmit a pre-failover baseRevision early.
+    if (this.helloAt === null && this.status !== "offline") {
+      this.send({ type: "command", request });
+    }
     this.emitView();
     this.emitSaveState();
     this.pointReads.schedule();
@@ -989,6 +998,7 @@ export class SyncClient implements SyncAdapter {
     entry.attempts += 1;
     entry.timer = setTimeout(() => {
       entry.timer = null;
+      if (this.helloAt !== null || this.status === "offline") return;
       const request = this.submitted.get(key);
       if (request && this.receiptOnly.has(key)) this.readReceipt(request);
       else if (request && this.pending.includes(request)) this.send({ type: "command", request });

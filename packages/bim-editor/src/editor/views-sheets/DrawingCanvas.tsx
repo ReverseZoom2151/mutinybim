@@ -36,6 +36,7 @@ import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } fr
 import { KeynotePicker } from './KeynotePicker'
 import { cleanKey, keynoteCommand } from './keynotes'
 import { useDrawnScene, type DrawingTarget } from './use-drawn-scene'
+import { withPrivatePartPositionPreview, type PrivatePartPositionPreview } from './private-part-position-preview'
 import type { ScalarHeatmapOverlay } from '@permitzip/bim-viewer-3d'
 import { PlanScalarHeatmapLayer } from './PlanScalarHeatmapLayer'
 import type { ModelEditBridge } from '../view-input/bridge'
@@ -177,6 +178,8 @@ const NEW_NOTE_WIDTH_MM = 76
 interface Props {
   readonly target: Target
   readonly model: ModelState
+  /** A local inspector pose used only to draw this sheet and its on-screen PDF preview. */
+  readonly privatePartPositionPreview?: Pick<PrivatePartPositionPreview, 'partId' | 'preview'>
   /** Existing history channel, for named targets of this sheet's accepted redline. */
   readonly historyChannel?: BranchChannel | null
   readonly onCompareRedline3D?: (request: RedlineReviewRequest) => void
@@ -190,6 +193,7 @@ interface Props {
   readonly onOpenSheet?: (sheetId: string) => void
   readonly onEditSheet?: () => void
   /** Right-hand properties for a detail view (scale etc.), rendered under the selection panel. */
+  readonly linkedRecords?: React.ReactNode
   readonly viewProperties?: React.ReactNode
   /** Optional override for the right Properties rail collapse shortcut (default `]`; pass `null` to disable). */
   readonly propertiesShortcut?: string | null
@@ -342,7 +346,8 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+  const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const paperRef = useRef<HTMLDivElement | null>(null)
@@ -399,7 +404,13 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
 
   // On sheets, render non-printing review markups in the dedicated `<SheetMarkupLayer>` above `PrintedPdfLayer`
   // so adding, editing, or erasing ink never rebuilds `SheetScene`, base SVG, or the printed PDF bitmap.
-  const drawn = useDrawnScene(model, target, sheetTitle, backgrounds, undefined, {
+  const drawingModel = useMemo(
+    () => privatePartPositionPreview
+      ? withPrivatePartPositionPreview(model, privatePartPositionPreview.partId, privatePartPositionPreview.preview)
+      : model,
+    [model, privatePartPositionPreview],
+  )
+  const drawn = useDrawnScene(drawingModel, target, sheetTitle, backgrounds, undefined, {
     includeMarkups: false,
     includeResolvedMarkups: false,
   })
@@ -1083,6 +1094,8 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
     [plineSketch, toStored, items, model, send],
   )
 
+  const targetViewId = target.kind === 'detail' ? target.viewId : null
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = e.target instanceof HTMLElement ? e.target.tagName : ''
@@ -1190,12 +1203,26 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
         }
       }
       const plainKey = !e.metaKey && !e.ctrlKey && !e.altKey
-      if (plainKey && !e.repeat && target.kind === 'sheet' && !active && canEdit && !drag && !markupSessionRef.current) {
+      if (plainKey && !e.repeat && canEdit && !drag && !markupSessionRef.current) {
         const markupNext = applyMarkupShortcut(e.key, tool === 'markup', markupBrush)
         if (markupNext) {
           e.preventDefault()
-          setMarkupBrush(markupNext.brush)
-          setTool(markupNext.nextTool)
+          if (target.kind === 'sheet' && !active) {
+            setMarkupBrush(markupNext.brush)
+            setTool(markupNext.nextTool)
+          } else if (active) {
+            toast.info('Markups live on the sheet. Press Esc or double-click outside the viewport to exit in-place editing first.')
+          } else {
+            const hostViewport = targetViewId ? documentIndex(model).viewportByView.get(targetViewId) : undefined
+            const hostSheet = hostViewport ? model.elements[hostViewport.sheetId] : undefined
+            if (hostSheet?.kind === 'sheet' && !hostSheet.deleted && onOpenSheet) {
+              toast.info(`Markups live on sheets — open ${hostSheet.number} to redline this view.`, {
+                action: { label: `Open ${hostSheet.number}`, onClick: () => onOpenSheet(hostSheet.id) },
+              })
+            } else {
+              toast.info('Markups live on sheets — open a sheet from the Project Browser to redline this view.')
+            }
+          }
           return
         }
       }
@@ -1271,7 +1298,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
         }
         return
       }
-      if (e.key === 'Escape' && draftInput.cancel()) return
+      if (e.key === 'Escape' && !e.defaultPrevented && draftInput.cancel()) return
       if (e.key === 'F8') {
         e.preventDefault()
         draft.setSettings({ ...draft.settings, ortho: !draft.settings.ortho, ...(draft.settings.ortho ? {} : { polarDeg: null }) })
@@ -1286,7 +1313,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
         }
         return
       }
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         if (cancelMarkupSession()) return
         if (tabPreview) {
           setTabPreview(null)
@@ -1332,7 +1359,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [drag, setDrag, cancelMarkupSession, noteEdit, tool, setTool, selection, canEdit, send, active, finishEditing, items, editNote, draftInput, draft, selectedIds, selectedViewportIds, modelEdit, boundary, finishBoundary, cancelBoundary, plineSketch, finishPlineSketch, cancelPlineSketch, tracing, placing, modelView, startTagLike, activeAutoMark, tagSpecFromAutoMark, blockedReason, toStored, itemHitBox, target.kind, markupBrush, hoveredItemId, tabPreview, chainLocked, onCreateSimilar])
+  }, [drag, setDrag, cancelMarkupSession, noteEdit, tool, setTool, selection, canEdit, send, active, finishEditing, items, editNote, draftInput, draft, selectedIds, selectedViewportIds, modelEdit, boundary, finishBoundary, cancelBoundary, plineSketch, finishPlineSketch, cancelPlineSketch, tracing, placing, modelView, startTagLike, activeAutoMark, tagSpecFromAutoMark, blockedReason, toStored, itemHitBox, target.kind, targetViewId, model, onOpenSheet, markupBrush, hoveredItemId, tabPreview, chainLocked, onCreateSimilar])
 
   /** Paper point under a pointer event on the overlay or anything in it. */
   const paperOf = (e: React.PointerEvent<SVGElement>): Vec2 | null => {
@@ -2349,6 +2376,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
             ))}
           </ToggleGroup>
           )}
+          <div className="min-w-0 flex-1 pl-1" ref={setPrintStatus} />
           <div className="ml-auto flex items-center gap-1">
             {target.kind === 'sheet' && !active && (
               <>
@@ -2595,6 +2623,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
             {printedPreview && drawn.scene && (
               <div className={`pointer-events-none absolute inset-0 ${liveNoteId ? 'invisible' : ''}`}>
                 <PrintedPdfLayer
+                  statusContainer={printStatus}
                   scene={drawn.scene}
                   title={printTitle}
                   widthPx={effectivePaperWidthPx}
@@ -3637,6 +3666,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
         side="right"
         surface={PROPERTIES_SURFACE}
         testId="drawing-properties-rail"
+        keepMounted
         title="Properties"
         defaultWidthPx={PROPERTIES_DEFAULT_WIDTH_PX}
         shortcut={propertiesShortcut}
@@ -3796,12 +3826,10 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
           </div>
         ) : target.kind === 'sheet' && sheet?.kind === 'sheet' ? (
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Sheet</span>
-            <span className="text-sm font-medium">
-              {sheet.number} · {sheet.title}
-            </span>
+            <span className="text-xs font-medium text-muted-foreground">Sheet {sheet.number}</span>
+            <h3 className="text-[15px] leading-snug font-semibold">{sheet.title}</h3>
             <span className="text-xs text-muted-foreground">
-              {placed.length === 0 ? 'No views placed yet. Drag a view from the panel onto the sheet.' : `${placed.length} view${placed.length === 1 ? '' : 's'} placed. Select one to change its scale; double-click to edit it.`}
+              {placed.length === 0 ? 'No views placed yet. Drag a view from the Browser onto this sheet.' : `${placed.length} view${placed.length === 1 ? '' : 's'} placed. Select a view to change scale or double-click to edit.`}
             </span>
             {onEditSheet && (
               <Tooltip>
@@ -3823,6 +3851,7 @@ export function DrawingCanvas({ target, model, historyChannel = null, onCompareR
             {viewProperties}
           </>
         )}
+        {linkedRecords}
       </ResizableSideRail>
     </div>
   )

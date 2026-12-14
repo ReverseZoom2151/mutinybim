@@ -41,7 +41,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitResultSchema, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { canonicalJson, parseBranchModelId, type Command } from "@permitzip/bim-kernel";
-import { approvalIoFromRequest, createBimToolServer, exportScriptRequests, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, type ApprovalDecision, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
+import { approvalIoFromRequest, createActiveBranchStore, createBimToolServer, exportScriptRequests, familySlug, LOCAL_SCHEMAS, PACK_CONTROL_TOOL, parseKeptScript, readKeptScript, renderScriptRequests, sessionBranchActions, type ApprovalDecision, type ApprovalGate, type CoreSchemas, type BimToolHost, type ResolveBimCaller, type ScriptAnalysisRunner, type ScriptPreviewStore, type ScriptRunnerHost, type ToolCallWrapper } from "@permitzip/bim-mcp";
 import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
@@ -96,6 +96,8 @@ export interface AssistantToolsOptions {
   readonly setFiles?: (personId: string) => DrawingSetFilesFor;
   /** Stores 3D/BIM script exports in the model's Files list and returns their authenticated download links. */
   readonly saveExport?: (input: SaveModelExportInput) => Promise<SavedModelExport>;
+  /** Optional host-side executor for `ctx.analyze` / `thermal.runEnergyPlus` script requests. */
+  readonly runAnalyses?: ScriptAnalysisRunner;
   /** Client IP lookup (uses Fly-Client-IP behind a trusted proxy). */
   readonly clientIp?: (req: IncomingMessage) => string;
 }
@@ -343,11 +345,32 @@ export interface AssistantTools {
   close(): Promise<void>;
 }
 
+/** Run work in order for each key. A failed operation still releases the next one. */
+function keyedQueue() {
+  const pending = new Map<string, Promise<void>>();
+  return function enqueue<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const before = pending.get(key) ?? Promise.resolve();
+    const next = before.then(work);
+    const settled = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    pending.set(key, settled);
+    void settled.then(() => {
+      if (pending.get(key) === settled) pending.delete(key);
+    });
+    return next;
+  };
+}
+
 export function createAssistantTools(options: AssistantToolsOptions): AssistantTools {
   const { auth, db, approvals } = options;
   const origin = auth.origin;
   const allowedHost = new URL(origin).host;
   const sessions = new Map<string, Session>();
+  const prepareSession = keyedQueue();
+  /** One forwarded script run (or landing) at a time per person, like their runs here. */
+  const inTurn = keyedQueue();
   const registrations = new Map<string, { count: number; until: number }>();
   let closing = false;
 
@@ -518,7 +541,8 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   function makeHost(person: UserRow, grant: { readonly grantId: string; readonly clientName: string }, runId: string, ownModelIds: readonly string[], server: () => McpServer): BimToolHost & { readonly caller: ResolveBimCaller; readonly runId: string; readonly person: string } {
     const actorId = agentActorId(person.id, runId);
     const modelServer = personModelServer(person, actorId, ownModelIds);
-    const access = { server: modelServer, person: person.id, runId, agentName: grant.clientName };
+    const activeBranches = createActiveBranchStore();
+    const access = { server: modelServer, person: person.id, runId, agentName: grant.clientName, activeBranches };
     const models = localModelAccess(access);
     const baseCaller = localCaller(access);
     const library = new MemoryScriptLibrary(person.id);
@@ -657,6 +681,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       includePrivateNotes,
       reads: { includePrivateNotes },
       previews: () => keptScripts,
+      branches: sessionBranchActions(activeBranches),
+      renderImages: (_extra, _args, model, requests) => renderScriptRequests(model, requests),
+      ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
       ...(options.saveExport
         ? {
             exportDestinationIssue: (args) => hostedExportDestinationIssue(args.model_id),
@@ -731,22 +758,6 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       session.close();
     }
   });
-
-  /** One forwarded script run (or landing) at a time per person, like their runs here. */
-  const forwardQueues = new Map<string, Promise<unknown>>();
-  function inTurn<T>(userId: string, work: () => Promise<T>): Promise<T> {
-    const before = forwardQueues.get(userId) ?? Promise.resolve();
-    const next = before.then(work, work);
-    const settled = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    forwardQueues.set(userId, settled);
-    void settled.then(() => {
-      if (forwardQueues.get(userId) === settled) forwardQueues.delete(userId);
-    });
-    return next;
-  }
 
   /** The words an assistant reads for linked models, or why there are none (never fails the session). */
   async function linkedLine(person: UserRow): Promise<string> {
@@ -951,23 +962,30 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       }
     }
     const abort = new AbortController();
-    let known = sessionId ? sessions.get(sessionId) : undefined;
-    // Another person's session id is the same as an unknown one.
-    if (known && known.userId !== signedIn.user.id) known = undefined;
-    if (sessionId && !known) known = (await restore(sessionId, signedIn)) ?? undefined;
-    if (sessionId && !known) return rpcError(res, 404, -32001, "That session ended or isn't yours. Start a new one.");
-    if (known) {
-      const nowMs = Date.now();
-      known.lastSeen = nowMs;
-      const turnedOn = familiesTurnedOn(body).filter((f) => known?.row && !known.row.families.includes(f));
-      if (known.row && turnedOn.length > 0) {
-        known.row = { ...known.row, families: [...known.row.families, ...turnedOn], last_seen_at: nowMs };
-        await db.saveAssistantSession(known.row);
-        known.touched = nowMs;
-      } else if (known.row && nowMs - known.touched > SESSION_TOUCH_MS) {
-        await db.touchAssistantSession(known.row.id, nowMs);
-        known.touched = nowMs;
-      }
+    if (sessionId) {
+      // Concurrent first requests must share one restored server. Order whole-row
+      // saves too, so an earlier family list can't overwrite a later one.
+      const known = await prepareSession(sessionId, async () => {
+        const session = sessions.get(sessionId) ?? await restore(sessionId, signedIn);
+        if (!session || session.userId !== signedIn.user.id || session.grantId !== signedIn.grantId) return null;
+        const nowMs = Date.now();
+        session.lastSeen = nowMs;
+        const row = session.row;
+        if (!row) return session;
+        const turnedOn = familiesTurnedOn(body).filter((f) => !row.families.includes(f));
+        if (turnedOn.length > 0) {
+          const updated = { ...row, families: [...row.families, ...turnedOn], last_seen_at: nowMs };
+          await db.saveAssistantSession(updated);
+          session.row = updated;
+          session.touched = nowMs;
+        } else if (nowMs - session.touched > SESSION_TOUCH_MS) {
+          await db.touchAssistantSession(row.id, nowMs);
+          session.touched = nowMs;
+        }
+        return session;
+      });
+      if (!known) return rpcError(res, 404, -32001, "That session ended or isn't yours. Start a new one.");
+      // An approval response must be able to reach a tool call that is still running.
       return sendWeb(res, await known.transport.handleRequest(webRequest(req, raw, abort.signal), { parsedBody: body }), abort);
     }
     if (method !== "POST") return rpcError(res, 400, -32000, "No session: start with an initialize request.");

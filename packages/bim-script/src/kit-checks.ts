@@ -1,24 +1,38 @@
-import { LintEngine, readLintConfig, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
+import { asStair, checkStairArrival, STAIR_ARRIVAL_RULE, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
+import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
+import { findingOnLevel, LintEngine, activeLintRules, readLintConfig, rulesFor, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
+  DEFAULT_SETTINGS,
   buildHistoryGraph,
+  collapseHistoryRows,
   elementValues,
+  openEndsOf,
+  recordsOfKinds,
   rebaseCommands as kernelRebaseCommands,
   resolveThreeWayMerge,
   threeWayMerge,
+  threeWayMergeSettings,
   type BimElement,
   type BuildHistoryGraphInput,
+  type CollapsedHistoryLayout,
   type Command,
   type ElementId,
   type HistoryGraph,
+  type HistoryGraphEdge,
+  type HistoryGraphNode,
   type MergeResolution,
+  type ModelSettings,
   type ModelState,
+  type OpenEnd,
   type RebaseCommandsResult,
+  type SettingsMergeResult,
   type ThreeWayMerge,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
-import { ScriptReadError } from "./slice";
-import { onCompleteWorking, onWorkingWithTouched } from "./working";
+import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
+import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -30,6 +44,9 @@ import { onCompleteWorking, onWorkingWithTouched } from "./working";
 
 export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions"] as const;
 export type ClashType = (typeof CLASH_TYPES)[number];
+
+/** An absent stair has no marker. */
+export type StairArrivalCheck = Omit<StairArrivalResult, "point"> & { readonly point?: StairArrivalResult["point"] };
 
 export const CLASH_DETAIL_LEVELS = ["summary", "compact", "full"] as const;
 export type ClashDetailLevel = (typeof CLASH_DETAIL_LEVELS)[number];
@@ -45,7 +62,7 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   dedicated_space: ["dedicated-space-intrusion"],
   ceiling: ["duct-ceiling-clearance"],
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
-  junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance"],
+  junctions: ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction"],
   connectors: ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch"],
 };
 
@@ -58,13 +75,13 @@ export interface ClashCheckSpec {
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
-  /** "touched" (only elements this script created or edited), "level", or "all" (default for checks.clashes). */
+  /** "touched" (edited elements and junctions that depend on them), "level", or "all" (default for checks.clashes). */
   readonly scope?: ClashScope;
   /** One level's findings only (its name). */
   readonly level?: string;
   /** Only findings near these elements. */
   readonly ids?: readonly string[];
-  /** Distance threshold for hard clashes and wall-to-roof junction findings (default 1/2"). */
+  /** Distance threshold for hard clashes and junction findings (default 1/2"). */
   readonly tolerance?: Measure;
   /** Minimum clearance between MEP services (default 1"). */
   readonly softClearance?: Measure;
@@ -130,11 +147,22 @@ function allowedRules(types: readonly ClashType[] | undefined): ReadonlySet<stri
     const list = RULES_FOR_TYPE[t];
     if (list) for (const r of list) out.add(r);
   }
+  for (const rule of activeLintRules()) {
+    if (rule.coordinationGroup && types.includes(rule.coordinationGroup)) out.add(rule.id);
+  }
   return out;
 }
 
+/** Named inputs for a scoped host to look up under the model's installed add-ons. */
+export function junctionInputRules() {
+  return activeLintRules().flatMap(rule =>
+    rule.coordinationGroup === "junctions" && rule.kinds && rule.dependencyIds
+      ? [{ kinds: rule.kinds, dependencyIds: rule.dependencyIds, requiresArrivalSlab: rule.id === STAIR_ARRIVAL_RULE }]
+      : []);
+}
+
 /** Runs `@permitzip/bim-lint` on `model` with configurable clash types, severity, scope, tolerances and cap. */
-export function evaluateClashes(model: ModelState, options: RawClashReportOptions = {}, touchedIds: readonly string[] = []): readonly Finding[] {
+export function evaluateClashes(model: ModelState, options: RawClashReportOptions = {}, touchedIds: readonly string[] = [], input?: ModelSlice | ModelState): readonly Finding[] {
   const scope: ClashScope = options.scope ?? "all";
   const ids =
     options.ids && options.ids.length > 0
@@ -152,17 +180,49 @@ export function evaluateClashes(model: ModelState, options: RawClashReportOption
     ...(options.structureClearanceIn !== undefined ? { structure_clearance_in: options.structureClearanceIn } : {}),
     ...(options.skipRules ? { disabled_rules: [...options.skipRules] } : {}),
   });
+  const rules = allowedRules(options.types);
+  const slice = input && "format" in input ? input : undefined;
+  const idSet = ids?.length ? new Set(ids) : null;
+  const touched = scope === "touched" ? idSet : null;
+  const affected = new Map<string, Set<string>>();
+  const partial = slice && !slice.complete && !slice.reads.all
+    ? { holdsAll: (kind: string) => sliceHoldsAll(slice, kind) } : null;
+  if (partial || touched) {
+    for (const rule of rulesFor(activeLintRules(), config)) {
+      if (!rule.coordinationGroup || !rule.kinds || (rules && !rules.has(rule.id))) continue;
+      let subjects = recordsOfKinds(model.elements, rule.kinds);
+      if (touched && rule.dependencyIds) {
+        // The engine rechecks all readers of a changed kind. Keep only the ones
+        // using this particular record, including when validating partial reads.
+        const inputs = rule.dependencyIds;
+        subjects = subjects.filter(el => touched.has(el.id) || inputs(model, el).some(id => touched.has(id)));
+        affected.set(rule.id, new Set(subjects.map(el => el.id)));
+      }
+      if (!partial) continue;
+      if (rule.partialReadIssue) {
+        for (const subject of subjects) {
+          const issue = rule.partialReadIssue(model, subject, partial);
+          if (issue) throw new ScriptReadError(issue);
+        }
+        continue;
+      }
+      const missing = rule.reads?.filter(kind => !partial.holdsAll(kind));
+      if (missing?.length && subjects.length) {
+        throw new ScriptReadError(`To run ${rule.id}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.`);
+      }
+    }
+  }
   const engine = new LintEngine();
   engine.build(model);
   const raw = engine.check({
     config,
-    ...(options.level ? { level: options.level } : {}),
+    ...(slice ? { readIssue: (el: BimElement) => arrivalReadIssue(slice, model, el) } : {}),
     ...(ids && ids.length > 0 ? { ids } : {}),
   });
 
-  const rules = allowedRules(options.types);
   const minRank = options.minSeverity ? SEVERITY_RANK[options.minSeverity] : 2;
-  const idSet = ids && ids.length > 0 ? new Set(ids) : null;
+  const previous = touched && input && (!rules || rules.has(STAIR_ARRIVAL_RULE))
+    ? previousArrivalReaders(model, input.elements, touched) : undefined;
   let wantedLevel: string | null = null;
   if (options.level) {
     const q = options.level.trim().toLowerCase();
@@ -174,8 +234,14 @@ export function evaluateClashes(model: ModelState, options: RawClashReportOption
   return raw.filter((f) => {
     if (rules && !rules.has(f.rule)) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
-    if (wantedLevel !== null && (f.at.level ?? "").toLowerCase() !== wantedLevel) return false;
-    if (scope === "touched" && idSet && !f.elementIds.some((id) => idSet.has(id))) return false;
+    if (wantedLevel !== null && !findingOnLevel(f, model, wantedLevel)) return false;
+    if (touched && !f.elementIds.some(id => touched.has(id) || affected.get(f.rule)?.has(id))) {
+      return f.rule === STAIR_ARRIVAL_RULE && !!previous && f.elementIds.some(id => previous.has(id));
+    }
+    // A changed slab reruns readers beyond the local search box. An explicit
+    // filter on an unrelated slab should not return these distant arrivals.
+    if (!touched && idSet && f.rule === STAIR_ARRIVAL_RULE
+        && !f.elementIds.some(id => idSet.has(id)) && !f.dependencyIds?.some(id => idSet.has(id))) return false;
     return true;
   });
 }
@@ -186,11 +252,11 @@ export function compactClashFinding(f: Finding): CompactClashFinding {
 }
 
 /** Formats clash findings into a summary, compact, or full report for scripts and `bim_run_script`. */
-export function evaluateClashReport(model: ModelState, options: RawClashReportOptions = {}, touchedIds: readonly string[] = []): ClashReport {
+export function evaluateClashReport(model: ModelState, options: RawClashReportOptions = {}, touchedIds: readonly string[] = [], input?: ModelSlice | ModelState): ClashReport {
   const scope: ClashScope = options.scope ?? "all";
   const detail: ClashDetailLevel = options.detail ?? "compact";
   const maxFindings = Math.max(1, Math.min(100, Math.round(options.maxFindings ?? 20)));
-  const all = evaluateClashes(model, options, touchedIds);
+  const all = evaluateClashes(model, options, touchedIds, input);
   const bySeverity = { error: 0, warning: 0, info: 0 };
   const byRule: Record<string, number> = {};
   for (const f of all) {
@@ -237,10 +303,18 @@ export interface MergeBranchesSpec {
   readonly changedOnOurs?: readonly string[];
   /** Optional per-element or per-field conflict resolutions supplied by the agent or reviewer. */
   readonly resolutions?: readonly MergeResolution[];
+  /** Optional base `ModelSettings` for key-level three-way settings merge. */
+  readonly baseSettings?: ModelSettings;
+  /** Optional target (`ours`) `ModelSettings`; defaults to `ours.settings` or the live working model's `settings` when settings merge is requested. */
+  readonly oursSettings?: ModelSettings;
+  /** Optional incoming (`theirs`) `ModelSettings` for key-level three-way settings merge. */
+  readonly theirsSettings?: ModelSettings;
 }
 
 export interface MergeBranchesReport extends ThreeWayMerge {
   readonly clean: boolean;
+  /** Present when `baseSettings`, `oursSettings`, or `theirsSettings` is supplied. */
+  readonly settings?: SettingsMergeResult;
 }
 
 export interface RebaseCommandsSpec {
@@ -273,6 +347,12 @@ function asElementMap(src: ModelState | ElementSnapshotMap, label: string, helpe
     : (src as ElementSnapshotMap);
 }
 
+function settingsOfSnapshot(src: ModelState | ElementSnapshotMap | undefined): ModelSettings | undefined {
+  return src && "settings" in src && typeof (src as ModelState).revision === "number"
+    ? (src as ModelState).settings
+    : undefined;
+}
+
 function inferChangedIds(base: ElementSnapshotMap, side: ElementSnapshotMap): ElementId[] {
   const keys = new Set<string>([...Object.keys(base), ...Object.keys(side)]);
   const changed: ElementId[] = [];
@@ -285,21 +365,105 @@ function inferChangedIds(base: ElementSnapshotMap, side: ElementSnapshotMap): El
   return changed;
 }
 
+export interface OpenEndsSpec {
+  /** "touched" (only elements this script created or edited), "level", or "all" (default). */
+  readonly scope?: ClashScope;
+  /** One level's open ends only (its id or name). */
+  readonly level?: string;
+  /** Restrict to specific element IDs. */
+  readonly ids?: readonly string[];
+  /** Restrict to connector/run domains (`"duct"`, `"pipe"`, `"electrical"`). */
+  readonly domains?: readonly ("duct" | "pipe" | "electrical")[];
+  /** Include ports marked `open_as_designed` / `capped` / `future` or hooded intakes (default false). */
+  readonly includeIntentional?: boolean;
+}
+
+export interface OpenEndsReport {
+  readonly scope: ClashScope;
+  readonly total: number;
+  readonly runEnds: readonly OpenEnd[];
+  readonly partConnectors: readonly OpenEnd[];
+  readonly intentionalCount: number;
+  readonly byDomain: Readonly<Record<string, number>>;
+  readonly summary: string;
+}
+
+export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, touchedIds: readonly string[] = []): OpenEndsReport {
+  const scope: ClashScope = spec.scope ?? "all";
+  const ids =
+    spec.ids && spec.ids.length > 0
+      ? spec.ids
+      : scope === "touched"
+        ? touchedIds
+        : undefined;
+  if (scope === "touched" && (!ids || ids.length === 0)) {
+    return { scope, total: 0, runEnds: [], partConnectors: [], intentionalCount: 0, byDomain: {}, summary: "No open run ends or unconnected part connectors" };
+  }
+  let wantedLevelId: string | null = null;
+  if (spec.level) {
+    const q = spec.level.trim().toLowerCase();
+    const matched = elementValues(model.elements).find(
+      (el) => el.kind === "level" && (el.id.toLowerCase() === q || el.name.toLowerCase() === q),
+    );
+    wantedLevelId = matched?.kind === "level" ? matched.id : spec.level;
+  }
+  const all = openEndsOf(model.elements, {
+    ...(ids && ids.length > 0 ? { ids: ids as readonly ElementId[] } : {}),
+    ...(spec.domains && spec.domains.length > 0 ? { domains: spec.domains } : {}),
+    includeIntentional: true,
+  }).filter((e) => wantedLevelId === null || e.levelId === wantedLevelId);
+  const intentionalCount = all.filter((e) => e.disposition !== null).length;
+  const visible = spec.includeIntentional ? all : all.filter((e) => e.disposition === null);
+  const runEnds = visible.filter((e) => e.kind === "run_end");
+  const partConnectors = visible.filter((e) => e.kind === "part_connector");
+  const byDomain: Record<string, number> = {};
+  for (const e of visible) byDomain[e.domain] = (byDomain[e.domain] ?? 0) + 1;
+  const summary =
+    visible.length === 0
+      ? `No open run ends or unconnected part connectors${intentionalCount > 0 ? ` (${intentionalCount} intentionally open)` : ""}`
+      : `${visible.length} open end${visible.length === 1 ? "" : "s"} (${runEnds.length} run end${runEnds.length === 1 ? "" : "s"}, ${partConnectors.length} part connector${partConnectors.length === 1 ? "" : "s"})${intentionalCount > 0 && !spec.includeIntentional ? `, ${intentionalCount} intentionally open` : ""}`;
+  return { scope, total: visible.length, runEnds, partConnectors, intentionalCount, byDomain, summary };
+}
+
 export const checks = {
+  /**
+   * Segments and fittings that reach no equipment: by default no part joined
+   * to a run of `system`, directly (`run_segment.links`) or through a fitting
+   * port (`run_fitting.ports[].link`). Check this before deleting "orphan"
+   * runs. Reads: `part`, `run_segment`, `run_fitting` (and `mep_system` to name
+   * a system).
+   */
+  orphanRuns(ctx: ScriptContext, options: OrphanRunsOptions = {}): OrphanRunsReport {
+    return onWorking(ctx, "checks.orphanRuns", (model) => orphanRuns(model, options));
+  },
+  /** Check one upper stair connection, including unbound and unmeasurable cases that a finding count cannot distinguish. */
+  stairArrival(ctx: ScriptContext, stairId: string, spec: { readonly tolerance?: Measure } = {}): StairArrivalCheck {
+    return onWorking(ctx, "checks.stairArrival", model => {
+      const el = model.elements[stairId];
+      const stair = el && asStair(el);
+      const toleranceMm = readLintConfig(spec.tolerance ? { tolerance_in: inches(spec.tolerance, "Tolerance") } : {}).tolerance_in * 25.4;
+      if (!el || !stair) return { status: "unknown", stairId, toleranceMm, reason: "Read a native stair by id or include architecture.stair in reads.kinds." };
+      return checkStairArrival(model.elements, stair, toleranceMm, arrivalReadIssue(sliceOf(ctx), model, el));
+    });
+  },
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);
     return onWorkingWithTouched(ctx, "checks.clashes", (model, touchedIds) => {
-      const all = evaluateClashes(model, raw, touchedIds);
+      const all = evaluateClashes(model, raw, touchedIds, sliceOf(ctx));
       return spec.maxFindings !== undefined ? all.slice(0, Math.max(1, Math.min(100, Math.round(spec.maxFindings)))) : all;
     });
   },
   /** Configurable clash & clearance report (`detail: "summary" | "compact" | "full"`) with counts by severity and rule. */
   clashReport(ctx: ScriptContext, spec: ClashReportSpec = {}): ClashReport {
     const raw = toRawOptions(spec);
-    return onWorkingWithTouched(ctx, "checks.clashReport", (model, touchedIds) => evaluateClashReport(model, raw, touchedIds));
+    return onWorkingWithTouched(ctx, "checks.clashReport", (model, touchedIds) => evaluateClashReport(model, raw, touchedIds, sliceOf(ctx)));
   },
-  /** Field-level 3-way branch merge & conflict inspection/resolution: auto-merges disjoint field edits and returns structured per-field conflicts (`base / ours / theirs`) for agents or reviewers to resolve. */
+  /** Unified inventory of open duct/pipe run ends and unconnected placed-part connectors (duct, pipe, electrical), respecting intentional dispositions (`connectorDispositions`, `openAsDesigned`, weather hoods). */
+  openEnds(ctx: ScriptContext, spec: OpenEndsSpec = {}): OpenEndsReport {
+    return onWorkingWithTouched(ctx, "checks.openEnds", (model, touchedIds) => evaluateOpenEnds(model, spec, touchedIds));
+  },
+  /** Field-level 3-way branch merge & conflict inspection/resolution: auto-merges disjoint field edits (and optional `ModelSettings` via `threeWayMergeSettings`) and returns structured per-field conflicts (`base / ours / theirs`) for agents or reviewers to resolve. */
   mergeBranches(ctx: ScriptContext, spec: MergeBranchesSpec): MergeBranchesReport {
     const runMerge = (model: ModelState): MergeBranchesReport => {
       const baseMap = asElementMap(spec.base, "base", "checks.mergeBranches");
@@ -312,7 +476,23 @@ export const checks = {
         spec.resolutions && spec.resolutions.length > 0
           ? resolveThreeWayMerge(at(baseMap), at(oursMap), at(theirsMap), onTheirs, onOurs, spec.resolutions)
           : threeWayMerge(at(baseMap), at(oursMap), at(theirsMap), onTheirs, onOurs);
-      return { ...merged, clean: merged.conflicts.length === 0 };
+      const mergeSettings =
+        spec.baseSettings !== undefined || spec.oursSettings !== undefined || spec.theirsSettings !== undefined;
+      const settings: SettingsMergeResult | undefined = mergeSettings
+        ? threeWayMergeSettings(
+            spec.baseSettings ?? settingsOfSnapshot(spec.base) ?? DEFAULT_SETTINGS,
+            spec.oursSettings ?? (spec.ours !== undefined ? settingsOfSnapshot(spec.ours) : model.settings) ?? DEFAULT_SETTINGS,
+            spec.theirsSettings ?? settingsOfSnapshot(spec.theirs) ?? DEFAULT_SETTINGS,
+            spec.resolutions ?? [],
+          )
+        : undefined;
+      const conflicts = settings?.conflict ? [...merged.conflicts, settings.conflict] : merged.conflicts;
+      return {
+        ...merged,
+        conflicts,
+        ...(settings ? { settings } : {}),
+        clean: conflicts.length === 0,
+      };
     };
     // A partial read can omit an existing record; that is not a deletion.
     return spec.ours === undefined
@@ -342,8 +522,24 @@ export const checks = {
         )
       : onWorkingWithTouched(ctx, "checks.rebaseCommands", runRebase);
   },
-  /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges`, ahead/behind counts) from Main + branch history. */
+  /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
   historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {
     return buildHistoryGraph(spec);
+  },
+  /** Collapse consecutive repetitive micro-commits on the same lane & actor into expandable groups while preserving tips, tags, fork points, and merge endpoints. */
+  collapseHistoryRows(
+    _ctx: ScriptContext,
+    spec: {
+      readonly nodes: readonly HistoryGraphNode[];
+      readonly edges: readonly HistoryGraphEdge[];
+      readonly minRunLength?: number;
+      readonly expandedGroupIds?: readonly string[];
+    },
+  ): { readonly rows: CollapsedHistoryLayout["rows"]; readonly rowIndexByNodeId: Readonly<Record<string, number>> } {
+    const out = collapseHistoryRows(spec.nodes, spec.edges, {
+      ...(spec.minRunLength !== undefined ? { minRunLength: spec.minRunLength } : {}),
+      ...(spec.expandedGroupIds ? { expandedGroupIds: new Set(spec.expandedGroupIds) } : {}),
+    });
+    return { rows: out.rows, rowIndexByNodeId: Object.fromEntries(out.rowIndexByNodeId.entries()) };
   },
 };

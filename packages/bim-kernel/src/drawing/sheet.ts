@@ -1,4 +1,5 @@
 import type { SheetImage } from "../annotation/figures";
+import { lengthText, unitSystemOf } from "../display-units";
 import { elementValues, recordsOfKinds } from "../store";
 import { scale } from "../geometry";
 import { clipSegment, type ReferencePlan } from "../reference";
@@ -42,10 +43,20 @@ export interface PrimitiveStyle {
 /**
  * Optional owner-item id attached to primitives emitted by an interactive
  * annotation (e.g. a rich-text note's leaders) so the editor can hide them
- * while the user is dragging that item live without repainting the whole sheet.
+ * while the user is dragging that item live without repainting the whole sheet,
+ * plus an optional `clipId` referencing `SheetScene.clipRegions` for hard
+ * viewport model clipping on screen (SVG `<clipPath>`) and print (PDF clip).
  */
 interface PrimitiveOwner {
   readonly noteId?: string;
+  readonly clipId?: string;
+}
+
+/** Paper-space clip region (mm) for a viewport's model geometry. */
+export interface SheetClipRegion {
+  readonly min: Vec2;
+  readonly max: Vec2;
+  readonly polygon?: readonly Vec2[];
 }
 
 export type Primitive =
@@ -242,6 +253,8 @@ export interface SheetScene {
   readonly codeSlot?: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number };
   /** Rendered paper-mm bounds of expanded sheet items (`field_block` tables, live legends) keyed by `itemId` for canvas selection & drag. */
   readonly itemBounds?: Readonly<Record<string, SheetItemBox>>;
+  /** Paper-space model clip regions keyed by `Primitive.clipId` so SVG and PDF enforce viewport crop boundaries. */
+  readonly clipRegions?: Readonly<Record<string, SheetClipRegion>>;
   /** True when 2D plan line crossing breaks have already been applied to this scene (prevents redundant work in PDF export). */
   readonly crossingsBroken?: boolean;
 }
@@ -408,6 +421,7 @@ export function buildSheetScene(model: ModelState, def: SheetDefinition): SheetS
               ...(style?.italic ? { italic: true } : {}),
               ...(style?.fontFamily ? { fontFamily: style.fontFamily } : {}),
               ...(style?.color ? { color: style.color } : {}),
+              ...(style?.rotationDeg ? { rotate: -style.rotationDeg } : {}),
             }),
           null,
           "medium",
@@ -429,15 +443,18 @@ export function buildSheetScene(model: ModelState, def: SheetDefinition): SheetS
   const titleY = vp.at.y + vp.size.y + 12;
   prims.push({ kind: "text", at: { x: vp.at.x, y: titleY }, text: `1  ${def.viewTitle ?? def.title}`, size: 4, anchor: "start", bold: true });
   prims.push({ kind: "text", at: { x: vp.at.x, y: titleY + 6 }, text: `SCALE: ${def.scaleLabel}`, size: 2.5, anchor: "start" });
-  const barLen = (10 * 304.8) / def.scale;
+  // A metric model's bar is 3 m in 500 mm steps (3 000 mm); otherwise 10 feet in 2-foot steps (10'-0"), as before.
+  const barUnits = unitSystemOf(model);
+  const bar = barUnits === "metric" ? { unitMm: 1, length: 3000, step: 500, label: lengthText(3000, barUnits) } : { unitMm: 304.8, length: 10, step: 2, label: "10'-0\"" };
+  const barLen = (bar.length * bar.unitMm) / def.scale;
   const barX = vp.at.x + 90;
   const barY = titleY + 4;
   prims.push({ kind: "line", a: { x: barX, y: barY }, b: { x: barX + barLen, y: barY }, pen: "heavy" });
-  for (let ft = 0; ft <= 10; ft += 2) {
-    const x = barX + (ft * 304.8) / def.scale;
+  for (let n = 0; n <= bar.length; n += bar.step) {
+    const x = barX + (n * bar.unitMm) / def.scale;
     prims.push({ kind: "line", a: { x, y: barY - 1.5 }, b: { x, y: barY + 1.5 }, pen: "medium" });
   }
-  prims.push({ kind: "text", at: { x: barX + barLen + 3, y: barY + 1 }, text: "10'-0\"", size: 2.5, anchor: "start" });
+  prims.push({ kind: "text", at: { x: barX + barLen + 3, y: barY + 1 }, text: bar.label, size: 2.5, anchor: "start" });
 
   const dimensions = def.dimensions.map((d) => drawDimension(prims, model, d, toPaper));
   for (const detail of def.details) drawDetailFrame(prims, detail);
@@ -491,7 +508,9 @@ function drawDimension(prims: Primitive[], model: ModelState, d: DimensionSpec, 
   const valueMm = Math.abs(d.axis === "x" ? b.x - a.x : b.y - a.y);
   const pa = toPaper(a);
   const pb = toPaper(b);
-  const text = feetInches(valueMm);
+  // A metric model's dimension prints millimetres (3 810 mm); otherwise feet and inches to 1/2", as before.
+  const units = unitSystemOf(model);
+  const text = units === "metric" ? lengthText(valueMm, units) : feetInches(valueMm);
   if (d.axis === "x") {
     const y = pa.y - d.offsetMm;
     const ext = Math.sign(-d.offsetMm) || 1;
