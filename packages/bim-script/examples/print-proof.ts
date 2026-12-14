@@ -27,7 +27,10 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
     const proof = documents.proofSheet(ctx, sheet, { labelsOnly: true });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s)`, proof);
-    // Keep printHash with the issued page: a later proof with the same hash means this page needs no reissue.
+    // A scene comparison cannot verify host-supplied image bytes or the finished PDF.
+    const first = documents.pageRevisionSet([], [proof]);
+    ctx.report("Page register", first);
+    ctx.report("Recheck", documents.pageRevisionSet(first.latest, [documents.proofSheet(ctx, sheet)]));
     ctx.report(`Sheet ${proof.sheetNumber} print hash`, proof.printHash);
   },
 });

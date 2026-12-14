@@ -2278,8 +2278,15 @@ export default defineScript({
     topics: ["title block", "signature fields", "assignment", "review", "stamped PDF"],
   },
   {
+    name: "documents.pageRevisionSet",
+    summary: "Compare a reviewed batch of sheet proofs with a previous register. Keep one latest proof per sheet number. Pages outside the batch are notReviewed, never assumed unchanged. Compare scene hashes separately from issued PDF bytes.",
+    signature: "pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet",
+    example: KIT_EXAMPLE_SOURCES["print-proof"]!,
+    topics: ["print hash", "sheet set", "revision set", "compare", "reissue", "changed pages"],
+  },
+  {
     name: "documents.proofSheet",
-    summary: "Print Proof: check one sheet against the model that printed it. Reports labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. `printHash` hashes what the sheet prints, so a page that prints the same keeps its hash as the model moves on. Read-only; needs reads: { all: true }.",
+    summary: "Print Proof: check one sheet against the model that printed it. Reports labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. `printHash` covers the drawing scene including clip regions and image references. Verify final PDF bytes separately. Read-only; needs reads: { all: true }.",
     signature: "proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; maxFindings?: number }): ProofSheetReport",
     example: KIT_EXAMPLE_SOURCES["print-proof"]!,
     topics: ["sheets", "print proof", "labels", "collisions", "units", "checks", "print hash", "reissue"],

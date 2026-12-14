@@ -1605,6 +1605,18 @@ export interface SheetProofFinding {
   readonly kind: SheetProofKind; readonly ids: readonly string[]; readonly at: { readonly x: number; readonly y: number }; readonly message: string;
   readonly source?: "generated" | "typed" | "nominal"; readonly viewId?: string; readonly dense?: boolean;
 }
+export interface PageProof {
+  readonly sheetNumber: string;
+  readonly sheetId: string;
+  readonly printHash: string;
+}
+export interface PageRevisionSet {
+  readonly latest: readonly PageProof[];
+  readonly added: readonly string[];
+  readonly changed: readonly string[];
+  readonly unchanged: readonly string[];
+  readonly notReviewed: readonly string[];
+}
 export interface ProofSheetReport {
   readonly sheetId: string; readonly sheetNumber: string; readonly findings: readonly SheetProofFinding[]; readonly totalFindings: number;
   readonly counts: Readonly<Record<SheetProofKind, number>>; readonly crowdedLabels: number;

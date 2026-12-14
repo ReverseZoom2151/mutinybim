@@ -190,7 +190,8 @@ import {
 } from "@permitzip/bim-kernel/schedules";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-import { canonicalJson, sha256HexOf, sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
+import { printSceneHash } from "./print-hash";
+import { parseContentDigest, sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -785,6 +786,18 @@ export interface ProofSheetSpec {
 }
 
 /** `sheetProof`'s result with the findings capped at `maxFindings`; `totalFindings` is the full count. */
+export interface PageProof {
+  readonly sheetNumber: string;
+  readonly sheetId: string;
+  readonly printHash: string;
+}
+export interface PageRevisionSet {
+  readonly latest: readonly PageProof[];
+  readonly added: readonly string[];
+  readonly changed: readonly string[];
+  readonly unchanged: readonly string[];
+  readonly notReviewed: readonly string[];
+}
 export interface ProofSheetReport extends Omit<SheetProofResult, "findings"> {
   readonly findings: readonly SheetProofFinding[];
   readonly totalFindings: number;
@@ -799,8 +812,7 @@ export interface ProofSheetReport extends Omit<SheetProofResult, "findings"> {
 /** The print hash of one sheet: the printed parts of its scene, never the revision the scene was drawn at. */
 function sheetPrintHash(model: ModelState, sheetId: string, projectName: string): string {
   const scene = buildSheetSceneFor(model, sheetId, { projectName });
-  const printed = { paper: scene.paper, primitives: scene.primitives, textBlocks: scene.textBlocks ?? [], images: scene.images ?? [], fonts: scene.fonts ?? [] };
-  return `sha256:${sha256HexOf(canonicalJson(printed))}`;
+  return printSceneHash(scene);
 }
 
 export interface PlanViewSpec {
@@ -1806,6 +1818,35 @@ export const documents = {
       const max = Math.max(1, Math.min(500, Math.round(spec.maxFindings ?? 50)));
       return { ...r, findings: r.findings.slice(0, max), totalFindings: r.findings.length, printHash: sheetPrintHash(model, r.sheetId, spec.projectName ?? "") };
     });
+  },
+
+  /** Merge one reviewed batch into the preceding page register. Unreviewed pages carry forward. */
+  pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet {
+    const index = (pages: readonly PageProof[]) => {
+      const byNumber = new Map<string, PageProof>();
+      for (const page of pages) {
+        const sheetNumber = page.sheetNumber.trim();
+        if (!sheetNumber || !page.sheetId.trim() || !parseContentDigest(page.printHash)) {
+          throw new ScriptRunError("Supply the sheet number, id and complete content digest for each proof.");
+        }
+        const key = sheetNumber.toLowerCase();
+        if (byNumber.has(key)) throw new ScriptRunError("Two proofs in one batch have sheet number " + sheetNumber + ".");
+        byNumber.set(key, { sheetNumber, sheetId: page.sheetId, printHash: page.printHash });
+      }
+      return byNumber;
+    };
+    const register = index(previous);
+    const batch = index(reviewed);
+    const added: string[] = [], changed: string[] = [], unchanged: string[] = [], notReviewed: string[] = [];
+    for (const [k, old] of register) if (!batch.has(k)) notReviewed.push(old.sheetNumber);
+    for (const [k, page] of batch) {
+      const old = register.get(k);
+      if (!old) added.push(page.sheetNumber);
+      else if (old.printHash === page.printHash) unchanged.push(page.sheetNumber);
+      else changed.push(page.sheetNumber);
+      register.set(k, page);
+    }
+    return { latest: [...register.values()], added, changed, unchanged, notReviewed };
   },
 
   ...projectTemplates,

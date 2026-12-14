@@ -8,7 +8,8 @@
  * an untouched page keeps its hash as the model moves on.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { printSceneHash } from "../src/print-hash";
+import { buildSheetSceneFor, DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, documents, runScript, sliceModel, units, type ScriptContext, type ScriptOutput } from "../src";
 
@@ -83,4 +84,30 @@ describe("documents.proofSheet gives each sheet a print hash", () => {
     const { model: edited } = await run(model, (ctx) => ctx.edit({ type: "create_text_note", itemId: "note-g2", ownerId: "sheet-g", at: { x: 70, y: 180 }, width: 300, paragraphs: [{ runs: [{ text: "REV A" }] }] }));
     expect((await hashes(edited))["G-001"]).not.toBe((await hashes(model))["G-001"]);
   });
+});
+
+it("compares reviewed pages by number and retains unreviewed pages explicitly", async () => {
+  const values = await hashes(await twoSheets());
+  const a = { sheetId: "a", sheetNumber: "A-901", printHash: values["A-901"]! };
+  const g = { sheetId: "g", sheetNumber: "G-001", printHash: values["G-001"]! };
+  const baseline = documents.pageRevisionSet([], [a, g]);
+  expect(baseline.added).toEqual(["A-901", "G-001"]);
+  const current = { ...a, sheetId: "replacement", printHash: "sha512:" + "a".repeat(128) };
+  const next = documents.pageRevisionSet(baseline.latest, [current]);
+  expect(next).toEqual({ latest: [current, g], added: [], changed: ["A-901"], unchanged: [], notReviewed: ["G-001"] });
+  expect(documents.pageRevisionSet(next.latest, [current, g]).unchanged).toEqual(["A-901", "G-001"]);
+  expect(() => documents.pageRevisionSet([], [a, { ...a, sheetNumber: " a-901 " }])).toThrow(/Two proofs/);
+  expect(() => documents.pageRevisionSet([{ ...g, printHash: "bad" }], [])).toThrow(/digest/);
+});
+
+it("detects a crop-only change without relying on altered linework or a revision bump", async () => {
+  const scene = buildSheetSceneFor(await twoSheets(), "sheet-g", { projectName: "Example" });
+  const page = (right: number) => ({
+    ...scene,
+    primitives: scene.primitives.map((p) => ({ ...p, clipId: "crop" })),
+    clipRegions: { crop: { min: { x: 0, y: 0 }, max: { x: right, y: 200 } } },
+  });
+  expect(page(300).primitives.length).toBeGreaterThan(0);
+  expect(printSceneHash(page(300))).not.toBe(printSceneHash(page(200)));
+  expect(printSceneHash(page(300))).toBe(printSceneHash({ ...page(300), revision: scene.revision + 1 }));
 });
