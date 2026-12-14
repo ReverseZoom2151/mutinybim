@@ -9,6 +9,6 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const mounting = { reader: { alongMm: 150, heightMm: 1000 }, strike: { heightMm: 1000 }, contact: { alongMm: 100 }, rex: { alongMm: 150, heightMm: 2200 } };
-    ctx.report("Devices for op-door-1", ctx.read("openings.door_devices", { elementId: "op-door-1", mounting }));
+    ctx.report("Devices for op-door-2", ctx.read("openings.door_devices", { elementId: "op-door-2", mounting }));
   },
 });

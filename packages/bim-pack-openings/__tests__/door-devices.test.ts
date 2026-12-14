@@ -41,7 +41,7 @@ describe("openings.doorDevices", () => {
     expect(xy(k.strike)).toStrictEqual(["jamb", 1050, 0, 1000]);
     expect(xy(k.contact)).toStrictEqual(["head", 1150, 0, 2100]);
     expect(xy(k.rex)).toStrictEqual(["secure", 900, 100, 2200]);
-    expect(k.reader?.from).toStrictEqual({ position: "rule: free face, 150 mm past the latch jamb (supplied)", height: "supplied" });
+    expect(k.reader?.from).toStrictEqual({ position: "rule: free face, past the latch jamb by the supplied offset", height: "supplied" });
     expect(k.contact?.from.height).toBe("the door's height (head of the opening)");
   });
 

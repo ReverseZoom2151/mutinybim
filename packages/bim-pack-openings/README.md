@@ -142,10 +142,12 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
    OP-4 on a short wall 14 m south of the first: a base cabinet in its leaf swing raises the plan-overlap warning,
    and a second cabinet just past its hinge stays clear. 0.10.0 adds OP-5, a 45 min rolling door in the 1-hour wall:
    the rating rule reads it like the hinged doors, and its only finding says pair hardware and leaf closing aren't
-   checked, since its operation doesn't say how many leaves it has. Sheet OP-101 also gets two notes, one on the rating
-   handover read and one on the access-gaps read. Called
+   checked, since its operation doesn't say how many leaves it has. Sheet OP-101 shows rating handover, access gaps and the 0.11.0 door review.
+   Run the examples served by the `openings.printed_column`, `openings.door_devices` and `openings.sort_findings`
+   reference topics. They compare the OP-1 width, locate all four OP-2 devices, and distinguish the OP-1 lite area
+   error from the OP-4 sleeping-room lock question. All limits and mountings are synthetic. Called
    directly, `openingsShowcaseCommands({ levelId, elements })` takes `origin` and `idPrefix` to keep them clear of
-   the host's own content. Batch 18: the example rating and exit tables go in once per model, under fixed ids, and
+   the host's own content. Batch 18: the example rating, exit and lock-function tables go in once per model, under fixed ids, and
    only for a table type the model has no table of at all. A second Showcase reuses the first one's tables, and a
    project's own tables (any scope or stage) are left to decide; `tables: "never"` adds none;
 3. for scripts, `bim_script_reference({ target_add_ons: ["openings"] })` lists the add-on reads below, and a script on
@@ -218,7 +220,7 @@ Blank annotation, explicit NR/zero, and held/unreadable are distinct. None is re
   table the rule reads: a script whose reads leave out "opening" or "service_catalog" is refused.
 - `showcase_commands` keeps the once-per-model rule for the example tables, which reads the model's catalog records.
   When it can see none (the script's reads leave out "service_catalog", or the model has none), it refuses rather
-  than guess. `tables: "add"` says the model has no rating or exit table, and adds both; `tables: "never"` adds none.
+  than guess. `tables: "add"` says the model has no rating, exit or lock-function table and adds all three; `tables: "never"` adds none.
 
 `__tests__/opt-in-host.test.ts` runs this route with no host file changed: the Showcase seed with and without the
 pack, and a local tool server started with and without the list, on a model that pins the add-on and one that

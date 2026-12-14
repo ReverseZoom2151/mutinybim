@@ -177,7 +177,7 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
   },
   {
     id: "openings.sort_findings",
-    label: "Openings: findings in the add-on's safety-first order, each with its tier",
+    label: "Openings: sort findings by tier, including vision lite and lock function checks",
     run(_model, input) {
       const p = parsed(SORT_INPUT, input, "openings.sort_findings");
       return isRefusal(p) ? p : { findings: openings.sortFindings(p.findings) };
@@ -195,15 +195,15 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
       const opts = { levelId: p.levelId, ...(p.idPrefix ? { idPrefix: p.idPrefix } : {}), ...(p.origin ? { origin: p.origin } : {}) };
       const mode = p.tables ?? "if_missing";
       if (mode === "never") return { commands: openings.showcaseCommands({ ...opts, tables: "never" }) };
-      // "add": the caller says the model has no rating or exit table; the example ones go in.
+      // "add": the caller says the model has no rating, exit or lock-function table; the example ones go in.
       if (mode === "add") return { commands: openings.showcaseCommands({ ...opts, elements: {} }) };
       // Batch 18's once-per-model rule reads the model's records, so it needs all of them. A host that says what the
       // model holds (#771) is trusted: a script whose reads leave some catalog records out (one pulled in by id) is
-      // refused, since replaying its tables could add a second pair or overwrite saved ones. With no scope (an older
+      // refused, since replaying its tables could add a second set or overwrite saved ones. With no scope (an older
       // host), the read can still tell when it sees no records at all.
       if (scope?.holdsAll && !scope.holdsAll("service_catalog"))
         return refuse(
-          'This script\'s reads don\'t hold every catalog record, so the read can\'t tell whether the model already has rating or exit tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
+          'This script\'s reads don\'t hold every catalog record, so the read can\'t tell whether the model already has rating, exit or lock-function tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
         );
       if (!hasCatalog(model))
         return refuse(

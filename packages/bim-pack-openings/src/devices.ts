@@ -125,7 +125,7 @@ export function doorDevices(model: Pick<ModelState, "elements">, doorId: string,
     if (side === null) return { device, at, x_mm: null, y_mm: null, height_mm, from: { position: "not placed: the secure side isn't known", height } };
     if (along === null) return { device, at, x_mm: null, y_mm: null, height_mm, from: { position: `${where} at the latch jamb; distance along not given: supply mounting.alongMm`, height } };
     const p = point(along, side);
-    return { device, at, x_mm: p.x, y_mm: p.y, height_mm, from: { position: `rule: ${where}, ${along} mm past the latch jamb (supplied)`, height } };
+    return { device, at, x_mm: p.x, y_mm: p.y, height_mm, from: { position: `rule: ${where}, past the latch jamb by the supplied offset`, height } };
   };
 
   const strikeH = heightOf(mounting.strike);
@@ -141,7 +141,7 @@ export function doorDevices(model: Pick<ModelState, "elements">, doorId: string,
       x_mm: cp?.x ?? null,
       y_mm: cp?.y ?? null,
       height_mm: door.height > 0 ? door.height : null,
-      from: { position: cp ? `rule: in the frame head, ${contactAlong} mm in from the latch jamb (supplied)` : "in the frame head at the latch jamb; distance in not given: supply mounting.alongMm", height: door.height > 0 ? "the door's height (head of the opening)" : "not known: the door has no height" },
+      from: { position: cp ? `rule: in the frame head, in from the latch jamb by the supplied offset` : "in the frame head at the latch jamb; distance in not given: supply mounting.alongMm", height: door.height > 0 ? "the door's height (head of the opening)" : "not known: the door has no height" },
     },
     onFace("rex", secure),
   ];

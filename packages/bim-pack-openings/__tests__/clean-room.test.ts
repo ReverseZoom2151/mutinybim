@@ -8,7 +8,7 @@
  */
 import ts from "typescript";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { norm, termHits } from "./helpers/term-match";
 
 const ROOT = join(__dirname, "..");
@@ -28,7 +28,7 @@ function walk(dir: string): string[] {
   });
 }
 
-const FILES = walk(ROOT).map((p) => ({ path: relative(ROOT, p), text: readFileSync(p, "utf8") }));
+const FILES = walk(ROOT).map((p) => ({ path: relative(ROOT, p).split(sep).join("/"), text: readFileSync(p, "utf8") }));
 const SRC_FILES = FILES.filter((f) => f.path.startsWith("src/") && f.path.endsWith(".ts"));
 
 function linesMatching(re: RegExp, files = FILES): string[] {

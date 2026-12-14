@@ -221,6 +221,32 @@ export default defineScript({
     expect(body.status).toBe("reported");
   }, 120_000);
 
+  it("distinguishes a vision lite limit from a lock function design question on OP-101", async () => {
+    const example = OPT_IN_EXAMPLE_SOURCES["openings-sort-findings"] ?? "";
+    expect(await reference({ target_add_ons: ["openings"], topic: "openings.sort_findings" })).toMatchObject({ example });
+    const body = await run("handover-pinned", example, declaredReads(example));
+    expect(body.status).toBe("reported");
+    expect(body.report?.[0]?.value).toMatchObject({ findings: [
+      { rule: "openings.vision_lite_area", severity: "error", message: expect.stringContaining("OP-1") },
+      { rule: "openings.lock_function_question", severity: "info", message: expect.stringContaining("OP-4") },
+    ] });
+  }, 120_000);
+
+  it("the reference places all four devices on the electrified OP-2 door", async () => {
+    const example = OPT_IN_EXAMPLE_SOURCES["openings-door-devices"] ?? "";
+    expect(await reference({ target_add_ons: ["openings"], topic: "openings.door_devices" })).toMatchObject({ example });
+    const body = await run("handover-pinned", example, declaredReads(example));
+    expect(body.status).toBe("reported");
+    expect(body.report?.[0]?.value).toMatchObject({
+      placed: true, mark: "OP-2", devices: [
+        { device: "reader", at: "free", x_mm: 3900, y_mm: -100 },
+        { device: "strike", x_mm: 4050, y_mm: 0 },
+        { device: "contact", x_mm: 4150, y_mm: 0 },
+        { device: "rex", at: "secure", x_mm: 3900, y_mm: 100 },
+      ],
+    });
+  }, 120_000);
+
   it("the reference's printed-column example joins a made-up printed width column to the exit-width rule, read only", async () => {
     const example = OPT_IN_EXAMPLE_SOURCES["openings-printed-column"] ?? "";
     expect(await reference({ target_add_ons: ["openings"], topic: "openings.printed_column" })).toMatchObject({ example });

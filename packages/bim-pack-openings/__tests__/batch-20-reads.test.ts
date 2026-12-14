@@ -114,10 +114,10 @@ describe("the add-on reads", () => {
       expect(out.commands).toStrictEqual(openings.showcaseCommands({ levelId: "L1", idPrefix: "b", elements: model.elements }));
       expect(tables(out.commands)).toEqual([]);
     });
-    it("on a model whose records it can see, without tables, it adds both example tables once", () => {
+    it("on a model whose records it can see, without tables, it adds all example tables once", () => {
       const withSet = apply(set, base, [{ type: "save_catalog_entry", entry: { type: "openings.hardware_set", id: "hs-x", name: "X", closingDevice: "closer", latching: "positive_latch", holdOpen: "none", pairHardware: "none", handed: "RH" } }]);
       const out = read("openings.showcase_commands", { levelId: "L1" }, withSet) as { commands: Record<string, unknown>[] };
-      expect(tables(out.commands)).toEqual([OPENINGS_SHOWCASE_TABLE_IDS.rating, OPENINGS_SHOWCASE_TABLE_IDS.exit]);
+      expect(tables(out.commands)).toEqual([OPENINGS_SHOWCASE_TABLE_IDS.rating, OPENINGS_SHOWCASE_TABLE_IDS.exit, OPENINGS_SHOWCASE_TABLE_IDS.lock]);
     });
     it("when it can see no catalog record at all, it refuses rather than guess", () => {
       const words = refusal(read("openings.showcase_commands", { levelId: "L1" }, sliced((el) => el.kind !== "service_catalog")));
@@ -127,7 +127,7 @@ describe("the add-on reads", () => {
     });
     it('tables: "add" adds both, and "never" adds none, without reading records', () => {
       const bare = sliced((el) => el.kind === "level");
-      expect(tables((read("openings.showcase_commands", { levelId: "L1", tables: "add" }, bare) as { commands: Record<string, unknown>[] }).commands)).toEqual([OPENINGS_SHOWCASE_TABLE_IDS.rating, OPENINGS_SHOWCASE_TABLE_IDS.exit]);
+      expect(tables((read("openings.showcase_commands", { levelId: "L1", tables: "add" }, bare) as { commands: Record<string, unknown>[] }).commands)).toEqual([OPENINGS_SHOWCASE_TABLE_IDS.rating, OPENINGS_SHOWCASE_TABLE_IDS.exit, OPENINGS_SHOWCASE_TABLE_IDS.lock]);
       expect(tables((read("openings.showcase_commands", { levelId: "L1", tables: "never" }, bare) as { commands: Record<string, unknown>[] }).commands)).toEqual([]);
     });
     it("trusts the host's scope: a slice that doesn't hold every catalog record is refused, even when it sees one (#771)", () => {
