@@ -469,7 +469,7 @@ Author feature lines, build Constrained Delaunay TIN grading surfaces, compute s
 3. Compute prismoidal earthwork with topsoil strip and shrink/swell via `civil.earthwork`, inspect grading/ADA compliance via `civil.gradingDiagnostics`, and verify cover depth & utility crossings via `civil.siteDiagnostics`.
 4. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
 
-Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
+Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.spotElevation`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
 
 ## Commercial plumbing and fuel gas kit
 

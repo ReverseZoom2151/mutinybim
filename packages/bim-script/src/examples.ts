@@ -238,6 +238,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["civil", "terrain", "grading", "tin", "exterior wall", "junctions"],
   },
   {
+    name: "civil-spot-elevations",
+    title: "Spot elevations that build a TIN",
+    builds: "Places a top of curb, a finished-grade and a meet-existing spot elevation, builds a proposed TIN from the three, reads its elevation at their centroid, and prints the spots with their datum elevations on a civil plan (C-111).",
+    topics: ["civil", "spot elevation", "grading", "tin", "top of curb", "survey", "site plan"],
+  },
+  {
     name: "civil-site",
     title: "Civil site grading, CRS & storm profile",
     builds: "Sets projected NAD83/NAVD88 CRS (US survey feet), imports existing and proposed LandXML 1.2 TIN surfaces onto a Site level, samples terrain elevation, computes prismoidal cut/fill earthwork, and lays out a Site Grading Plan (C-101, 1\" = 20') and 10x vertically exaggerated Storm Sewer Profile (C-301, 1\" = 50' H, 1\" = 5' V).",

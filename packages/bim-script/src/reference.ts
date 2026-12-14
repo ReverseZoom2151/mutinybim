@@ -3628,10 +3628,15 @@ export interface CivilGradingSpotSpec {
   readonly id?: string; readonly x: Measure | number; readonly y: Measure | number;
   readonly elevation: Measure | number; readonly priority?: number;
 }
+export interface CivilSpotElevationSpec {
+  readonly id: string; readonly role: "grade" | "meet" | "top_of_curb";
+  readonly x: Measure | number; readonly y: Measure | number; readonly elevation: Measure | number;
+  readonly basis: "survey" | "design"; readonly label?: string; readonly level?: string;
+}
 export interface CivilBuildGradingSurfaceSpec {
   readonly id?: string; readonly name: string; readonly role?: "existing" | "proposed" | "unassigned";
   readonly linearUnit?: "ft" | "m" | "mm" | "in"; readonly featureLineIds?: readonly string[];
-  readonly spotPoints?: readonly CivilGradingSpotSpec[];
+  readonly spotPoints?: readonly CivilGradingSpotSpec[]; readonly spotElevationIds?: readonly string[];
   readonly padExclusions?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];
   readonly outerBoundary?: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
   readonly hideBoundaries?: readonly (readonly { readonly x: Measure | number; readonly y: Measure | number }[])[];

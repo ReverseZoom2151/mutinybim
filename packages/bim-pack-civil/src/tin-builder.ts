@@ -15,6 +15,7 @@ import {
   type Vec2,
 } from "@permitzip/bim-kernel";
 import type { PackCommandDef } from "@permitzip/bim-pack/runtime";
+import { readSpotElevation, SPOT_ELEVATION_KIND } from "./spot-elevations";
 import { NON_GRADING_FEATURE_LINE_ROLES, readFeatureLines, resolveFeatureLinePoints, type FeatureLine } from "./feature-lines";
 import {
   GRADING_SURFACE_KIND,
@@ -1486,6 +1487,8 @@ export const buildGradingSurfaceCommandSchema = z
     featureLineIds: z.array(z.string().trim().min(1).max(120)).optional(),
     /** Additional spot elevations in model mm. */
     spotPoints: z.array(spotPointSchema).optional(),
+    /** Spot elevation element ids (`civil.spot_elevation`) whose points become TIN vertices. Absent: none. */
+    spotElevationIds: z.array(z.string().trim().min(1).max(120)).optional(),
     /** Optional building-pad exclusion hole polygons (model mm). */
     padExclusions: z.array(z.array(vec2Schema).min(3)).optional(),
     /** Optional outer clipping polygon (model mm). */
@@ -1529,6 +1532,14 @@ function executeBuildGradingSurface(model: ModelState, command: PackCommand): Ex
     selectedLines = featureLines.filter((fl) => !NON_GRADING_FEATURE_LINE_ROLES.has(fl.role));
   }
 
+  const spotPoints = [...(data.spotPoints ?? [])];
+  for (const sid of data.spotElevationIds ?? []) {
+    const el = reader.find(asElementId(sid));
+    const spot = el && String(el.kind) === SPOT_ELEVATION_KIND ? readSpotElevation(el) : null;
+    if (!spot) refuse("element_not_found", `Spot elevation ${sid} does not exist in the model. Place it first, or leave it out of spotElevationIds.`, [asElementId(sid)]);
+    spotPoints.push({ id: spot.id, xMm: spot.xMm, yMm: spot.yMm, elevationMm: spot.elevationMm });
+  }
+
   const role: SurfaceRole = data.role ?? "proposed";
   const linearUnit: UnitFor<"length"> = data.linearUnit ?? "ft";
 
@@ -1537,7 +1548,7 @@ function executeBuildGradingSurface(model: ModelState, command: PackCommand): Ex
     name: data.name,
     role,
     linearUnit,
-    ...(data.spotPoints ? { points: data.spotPoints } : {}),
+    ...(spotPoints.length > 0 ? { points: spotPoints } : {}),
     breaklines: selectedLines,
     ...(data.padExclusions ? { padExclusions: data.padExclusions } : {}),
     ...(data.outerBoundary ? { outerBoundary: data.outerBoundary } : {}),

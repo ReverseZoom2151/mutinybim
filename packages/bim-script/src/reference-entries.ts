@@ -3199,6 +3199,13 @@ export default defineScript({
     topics: ["civil", "grading", "feature line", "building pad", "curb", "swale", "ada", "daylight"],
   },
   {
+    name: "civil.spotElevation",
+    summary: "Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default). Pass its id in `spotElevationIds` and the TIN takes it as a vertex. A civil plan prints it on the site's vertical datum.",
+    signature: "spotElevation(ctx: ScriptContext, spec: CivilSpotElevationSpec): string",
+    example: layout(`    const tc = civil.spotElevation(ctx, { id: "spot-tc-1", role: "top_of_curb", basis: "design", level: "L1", x: units.ft(0), y: units.ft(0), elevation: units.ft(100.5) });\n    ctx.report("Spot", { tc });`),
+    topics: ["civil", "spot elevation", "grading", "tin", "survey", "top of curb"],
+  },
+  {
     name: "civil.terrainWallContact",
     summary: "Declares which terrain must reach the left or right face of a straight wall, between two plan points along it. The points stay where they are in plan when the wall is later lengthened, moved or turned end for end. Supply an open design feature line with its own elevations, drawn within 5 mm of that face, to also check grade along it.",
     signature: "terrainWallContact(ctx: ScriptContext, spec: CivilTerrainWallContactSpec): string",
@@ -4080,6 +4087,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "building.surfaceElevation",
       "civil.importLandXml",
       "civil.featureLine",
+      "civil.spotElevation",
       "civil.buildGradingSurface",
       "civil.earthwork",
       "civil.gradingDiagnostics",

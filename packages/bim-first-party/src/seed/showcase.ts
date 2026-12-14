@@ -51,6 +51,7 @@ import {
   CIVIL_STORM_SERVICE,
   CONSTRUCTION_ENTRANCE_TYPE,
   CREATE_FEATURE_LINE,
+  CREATE_SPOT_ELEVATION,
   CREATE_TERRAIN_WALL_CONTACT,
   DECIDUOUS_TREE_TYPE,
   DUMPSTER_ENCLOSURE_TYPE,
@@ -4661,6 +4662,20 @@ function buildShowcase(modelId: string): ModelState {
     } as unknown as Command,
   ]);
 
+  // Civil spot elevations (idea 83): a design top of curb on the north curb, a design finished grade on the
+  // south apron, and a surveyed meet-existing shot at the west edge. Each sits on its own TIN's grade and prints
+  // on C-101 with its code and its NAVD88 elevation; `civil.build_grading_surface` takes them as TIN vertices.
+  const existingGradeMm = (xFt: number, yFt: number): number => {
+    const hit = querySurfaceElevation(m.elements, xFt * FT, yFt * FT, { elementId: existingTin.id as never });
+    if (!hit) throw new Error(`showcase: no existing grade at ${xFt}, ${yFt} ft`);
+    return Math.round(hit.elevationMm);
+  };
+  m = runCmds(m, [
+    { type: CREATE_SPOT_ELEVATION, id: "spot-c101-tc", role: "top_of_curb", basis: "design", levelId: "L1", xMm: Math.round(30 * FT), yMm: northCurbY, elevationMm: proposedGradeMm(30, 44, -0.5) },
+    { type: CREATE_SPOT_ELEVATION, id: "spot-c101-fg", role: "grade", basis: "design", levelId: "L1", xMm: Math.round(12 * FT), yMm: Math.round(-36 * FT), elevationMm: proposedGradeMm(12, -36, -1.5) },
+    { type: CREATE_SPOT_ELEVATION, id: "spot-c101-me", role: "meet", basis: "survey", levelId: "L1", xMm: Math.round(-32 * FT), yMm: Math.round(35 * FT), elevationMm: existingGradeMm(-32, 35) },
+  ] as unknown as Command[]);
+
   const earthwork = cutFillBetween(existingTin, proposedTin);
   const earthworkBal = computeEarthworkBalance(existingTin, proposedTin, {
     topsoilDepthMm: Math.round(6 * IN),
@@ -5129,6 +5144,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "DESIGN STORM: 10-YR IDF Rational Method + FHWA HEC-22 HGL/EGL, Min Pipe Slope: 0.50%, ASTM C76 Class III RCP." }] },
         { runs: [{ text: "DATUM & CRS: NAD83 / State Plane North (ftUS, EPSG:2283, Grid Factor 0.99995) | NAVD88 | BM-1 EL = 100.00'." }] },
         { runs: [{ text: "NORTH LAWN WALL: Check ground contact and finish grade along the middle 8 ft of its south face." }] },
+        { runs: [{ text: "SPOT ELEVATIONS: TC and FG are design values, ME is a survey shot. Each prints on the site datum, and a TIN can take each as a vertex." }] },
         { runs: [{ text: "NOTE: Preliminary engine takeoff — requires review by a licensed civil engineer prior to permit or bid." }] },
       ],
     },
