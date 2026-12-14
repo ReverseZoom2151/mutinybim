@@ -283,7 +283,7 @@ function radianceExportRead(model: ModelState, input: unknown) {
   });
 }
 
-const EXIT_SIGN_POINT = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+const EXIT_SIGN_POINT = z.object({ decision: z.boolean().optional(), x: z.number().finite(), y: z.number().finite() }).strict();
 const EXIT_SIGN_ARROWS_INPUT = z
   .object({
     paths: z
@@ -300,6 +300,11 @@ const EXIT_SIGN_ARROWS_INPUT = z
       .min(1)
       .max(50),
     reachMm: z.number().finite().positive().max(100_000).optional(),
+    visibility: z.object({
+      eyeHeightMm: z.number().finite().positive(),
+      maxFacingDeg: z.number().finite().min(0).max(90),
+      minTransmission: z.number().finite().positive().max(1),
+    }).strict().optional(),
     signIds: z.array(z.string().trim().min(1).max(200)).max(2000).optional(),
   })
   .strict();
@@ -312,6 +317,7 @@ function exitSignArrowsRead(model: ModelState, input: unknown) {
   try {
     return exitSignArrowCheck(model, {
       paths: d.paths,
+      ...(d.visibility ? { visibility: d.visibility } : {}),
       ...(d.reachMm !== undefined ? { reachMm: d.reachMm } : {}),
       ...(d.signIds !== undefined ? { signIds: d.signIds } : {}),
     });
@@ -353,5 +359,5 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.circuit_template_plan", label: "A room template's circuits for the units given", run: templateRead },
   { id: "electrical.feeder_proposal", label: "The feeder a panel's demand load needs", run: feederRead },
   { id: "electrical.export_radiance", label: "Export LBNL Radiance .rad, .ies, and .pts scene files from the model", run: radianceExportRead },
-  { id: "electrical.exit_sign_arrows", label: "Exit sign arrows checked against egress paths at their turns", run: exitSignArrowsRead },
+  { id: "electrical.exit_sign_arrows", label: "Exit sign visibility and arrow direction at egress decisions", run: exitSignArrowsRead },
 ];

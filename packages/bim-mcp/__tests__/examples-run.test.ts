@@ -31,6 +31,15 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("exit-sign-visibility reports both a missing sign and a wrong arrow", async () => {
+    const { report } = await run("exit-sign-visibility");
+    expect(report?.[0]?.value).toMatchObject([
+      { pointIndex: 1, status: "no_visible_sign" },
+      { pointIndex: 2, status: "visible", visibleSignIds: ["sample-exit"] },
+    ]);
+    expect(report?.[1]?.value).toMatchObject([{ status: "fail", expected: "left", arrow: "right" }]);
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);

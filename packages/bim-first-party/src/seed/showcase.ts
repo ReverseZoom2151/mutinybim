@@ -101,7 +101,7 @@ import {
   solveStormHydraulics,
   stormProfileHydraulicSeries,
 } from "@permitzip/bim-pack-civil";
-import { LIGHTING_FIXTURE_SCHEDULE } from "@permitzip/bim-pack-electrical";
+import { exitSignArrowCheck, LIGHTING_FIXTURE_SCHEDULE } from "@permitzip/bim-pack-electrical";
 import { convert, parseQuantity, PROFILE_METRIC_MM, to } from "@permitzip/bim-units";
 import { spaceUseCatalog, spaceUseRateTargets, standardNoteParagraphs } from "@permitzip/bim-library";
 import {
@@ -2645,7 +2645,7 @@ function buildShowcase(modelId: string): ModelState {
     {
       type: "set_element_values",
       elementIds: ["exit-1"],
-      values: { "electrical.emergency_mode": "battery_pack", "electrical.egress_fixture": true },
+      values: { "electrical.exit_arrow": "left", "electrical.emergency_mode": "battery_pack", "electrical.egress_fixture": true },
     },
     {
       type: "set_element_values",
@@ -6930,5 +6930,20 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
-  return m;
+  // Evaluate the model at seed time. These illustrative sightline criteria are specific to this detail.
+  const sight = exitSignArrowCheck(m, {
+    paths: [{ id: "east", name: "East approach", level: "L1",
+      polyline: [pt(34.5 * FT, 14 * FT), pt(34.5 * FT, 12 * FT), pt(38 * FT, 12 * FT)] }],
+    reachMm: 8 * FT, signIds: ["exit-1"],
+    visibility: { eyeHeightMm: 5 * FT, maxFacingDeg: 45, minTransmission: 0.8 },
+  });
+  return runCmds(m, [{
+    type: "create_text_note", itemId: "note-exit-review", ownerId: "sheet-e203",
+    at: { x: 485, y: 310 }, width: 270,
+    paragraphs: [
+      { runs: [{ text: "EXIT SIGN REVIEW AT THE EAST TURN", bold: true }] },
+      { runs: [{ text: "Illustrative check at 5 ft eye height with 8 ft reach, 45 degree facing limit and 80% minimum transmission." }] },
+      { runs: [{ text: sight.signs[0]!.says }] },
+    ],
+  }]);
 }

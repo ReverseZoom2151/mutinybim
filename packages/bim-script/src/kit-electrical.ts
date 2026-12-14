@@ -178,23 +178,26 @@ export interface ExitSignArrowSpec {
     readonly name: string;
     /** The level's id or name. */
     readonly level?: string;
-    readonly polyline: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
+    readonly polyline: readonly { readonly x: Measure | number; readonly y: Measure | number; decision?: boolean }[];
   }[];
   /** How close to a turn a sign must be to belong to it (length Measure or mm; default 3000 mm). */
   readonly reach?: Measure | number;
+  /** Enable sightlines with a level and reach. Use decision on interior vertices to override automatic turn detection. */
+  readonly visibility?: { eyeHeight: Measure | number; maxFacingDeg: number; minTransmission: number };
   /** Only these signs. Default: every exit sign on the paths' levels. */
   readonly signs?: readonly (string | PlacedPart)[];
 }
 
 export interface ExitSignArrowCheck {
+  readonly decisions: readonly { pathId: string; pointIndex: number; visibleSignIds: readonly string[]; status: "visible" | "no_visible_sign" }[];
   readonly signs: readonly {
     readonly id: string;
     readonly mark: string;
     readonly status: "pass" | "fail" | "not_checked";
     readonly arrow: "none" | "left" | "right" | "both" | null;
     readonly expected: "left" | "right" | "none" | null;
-    readonly pathId: string | null;
-    readonly reason?: "no_arrow_recorded" | "arrow_unreadable" | "not_at_a_turn" | "faces_away_from_path" | "points_both_ways";
+    readonly pathId: string | null; pointIndex?: number;
+    readonly reason?: "no_arrow_recorded" | "arrow_unreadable" | "not_at_a_turn" | "blocked" | "faces_away_from_path" | "points_both_ways";
     readonly says: string;
   }[];
   readonly checked: number;
@@ -496,8 +499,12 @@ export const electrical = {
         id: p.id,
         name: p.name,
         ...(p.level !== undefined ? { level: p.level } : {}),
-        polyline: p.polyline.map((pt) => ({ x: asMm(pt.x), y: asMm(pt.y) })),
+        polyline: p.polyline.map((pt) => ({ x: asMm(pt.x), y: asMm(pt.y), ...(pt.decision !== undefined ? { decision: pt.decision } : {}) })),
       })),
+      ...(spec.visibility ? { visibility: {
+        eyeHeightMm: asMm(spec.visibility.eyeHeight), maxFacingDeg: spec.visibility.maxFacingDeg,
+        minTransmission: spec.visibility.minTransmission,
+      } } : {}),
       ...(spec.reach !== undefined ? { reachMm: asMm(spec.reach) } : {}),
       ...(spec.signs !== undefined ? { signIds: spec.signs.map((s) => (typeof s === "string" ? s : s.id)) } : {}),
     });

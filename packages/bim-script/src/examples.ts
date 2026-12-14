@@ -81,6 +81,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "audience", "issue", "preflight", "workbook", "privacy"],
   },
   {
+    name: "exit-sign-visibility",
+    title: "Check exit sign visibility and arrow direction",
+    builds: "A straight junction has no visible sign and a visible sign at the turn points the wrong way. Review both with explicit sample criteria.",
+    topics: ["exit sign", "sightline", "decision point", "wrong arrow", "egress visibility", "directional sign", "exit arrow", "missing sign"],
+  },
+  {
     name: "external-plot-review",
     title: "Check an external author plot",
     builds: "A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.",

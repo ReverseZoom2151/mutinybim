@@ -12,7 +12,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.exportRadiance`](#electricalexportradiance): Exports the live working model into standard LBNL Radiance scene text files (`materialsRad`, `geometryRad`, `luminairesRad`, `skyRad`, `sensorGridPts`, `iesFiles`, and `oconv`/`rtrace`/`rpict`/`evalglare` commands) using exact kernel.material LRV/T_vis and luminaire IES webs — zero runtime Radiance dependency.
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
 - [`electrical.setExitSignArrow`](#electricalsetexitsignarrow): Record the arrow on exit signs' faces (`electrical.exit_arrow`), as read by a person standing in front of the sign: none, left, right or both.
-- [`electrical.checkExitSignArrows`](#electricalcheckexitsignarrows): At each turn of an egress path (drawn from the start to the exit), check that an exit sign facing the people coming along it has its arrow (`electrical.exit_arrow`: none, left, right or both, read facing the sign) pointing the way the path goes on.
+- [`electrical.checkExitSignArrows`](#electricalcheckexitsignarrows): For sightlines supply a level per path, reach, and visibility (eyeHeight, maxFacingDeg, minTransmission).
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
@@ -196,7 +196,7 @@ export default defineScript({
 
 ## electrical.checkExitSignArrows
 
-At each turn of an egress path (drawn from the start to the exit), check that an exit sign facing the people coming along it has its arrow (`electrical.exit_arrow`: none, left, right or both, read facing the sign) pointing the way the path goes on. A sign it can't judge is `not_checked` with the reason, never a pass. Geometry only; which signs a code requires is not checked.
+For sightlines supply a level per path, reach, and visibility (eyeHeight, maxFacingDeg, minTransmission). Include the walls, openings, slabs, columns, stairs and parts in reads. Each interior turn of 30 degrees or more is a decision unless the vertex sets decision explicitly. A visible sign can have a wrong arrow. Without visibility only the nearest turn per sign is reviewed. At each turn check that an exit sign facing the people coming along it has its arrow (`electrical.exit_arrow`: none, left, right or both, read facing the sign) pointing the way the path goes on. A sign it can't judge is `not_checked` with the reason, never a pass. Geometry only; which signs a code requires is not checked.
 
 ```ts
 checkExitSignArrows(ctx: ScriptContext, spec: ExitSignArrowSpec): ExitSignArrowCheck
@@ -216,7 +216,7 @@ export default defineScript({
     // Corridor 100 runs east, then turns north to the exit. EX-1 on the end wall faces west (rotation 90) and points right: the wrong way.
     const ex = equipment.place(ctx, { level: "L1", type: "builtin:exit-sign-led@1", at: { x: units.ft(34), y: units.ft(4) }, height: units.ft(8), rotationDeg: 90, mark: "EX-1" });
     electrical.setExitSignArrow(ctx, ex, "right");
-    const res = electrical.checkExitSignArrows(ctx, { paths: [{ id: "c100", name: "Corridor 100", level: "L1", polyline: [{ x: units.ft(2), y: units.ft(4) }, { x: units.ft(30), y: units.ft(4) }, { x: units.ft(30), y: units.ft(38) }] }] });
+    const res = electrical.checkExitSignArrows(ctx, { reach: units.ft(8), visibility: { eyeHeight: units.ft(5), maxFacingDeg: 45, minTransmission: 0.8 }, paths: [{ id: "c100", name: "Corridor 100", level: "L1", polyline: [{ x: units.ft(2), y: units.ft(4) }, { x: units.ft(30), y: units.ft(4) }, { x: units.ft(30), y: units.ft(38) }] }] });
     ctx.report("Exit sign arrows", res.signs.map((s) => s.says));
   },
 });

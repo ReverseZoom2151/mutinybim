@@ -8,7 +8,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState, type Revision } from "@permitzip/bim-kernel";
-import { defineScript, electrical, equipment, runScript, sliceModel, units, type ExitSignArrowCheck } from "@permitzip/bim-script";
+import { building, defineScript, electrical, equipment, runScript, sliceModel, units, type ExitSignArrowCheck } from "@permitzip/bim-script";
 
 installFirstPartyAddOns();
 
@@ -27,7 +27,7 @@ const CORRIDOR = [{ id: "c100", name: "Corridor 100", level: "Level 1", polyline
 
 type Sign = { readonly mark: string; readonly at: { x: number; y: number }; readonly rotationDeg: number; readonly arrow?: "none" | "left" | "right" | "both" };
 
-async function check(signs: readonly Sign[]): Promise<ExitSignArrowCheck> {
+async function check(signs: readonly Sign[], visibility = false, wall = false): Promise<ExitSignArrowCheck> {
   const base = levelModel();
   const script = defineScript({
     kind: "layout",
@@ -38,7 +38,11 @@ async function check(signs: readonly Sign[]): Promise<ExitSignArrowCheck> {
         const sign = equipment.place(ctx, { level: "L1", type: "builtin:exit-sign-led@1", at: { x: ft(s.at.x), y: ft(s.at.y) }, height: ft(8), rotationDeg: s.rotationDeg, mark: s.mark });
         if (s.arrow !== undefined) electrical.setExitSignArrow(ctx, sign, s.arrow);
       }
-      ctx.report("check", electrical.checkExitSignArrows(ctx, { paths: CORRIDOR }));
+      if (wall) building.wall(ctx, { level: "L1", from: { x: ft(32), y: ft(0) }, to: { x: ft(32), y: ft(8) }, thickness: ft(0.5), height: ft(10) });
+      ctx.report("check", electrical.checkExitSignArrows(ctx, {
+        paths: CORRIDOR,
+        ...(visibility ? { reach: ft(8), visibility: { eyeHeight: ft(5), maxFacingDeg: 45, minTransmission: 0.8 } } : {}),
+      }));
     },
   });
   const out = await runScript(script, { slice: sliceModel(base, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:exit-sign-arrows" });
@@ -47,6 +51,20 @@ async function check(signs: readonly Sign[]): Promise<ExitSignArrowCheck> {
 }
 
 describe("electrical.checkExitSignArrows (idea #41)", () => {
+  it("reports missing, blocked and visible wrong-way signs independently", async () => {
+    const sign: Sign = { mark: "EX-1", at: { x: 34, y: 4 }, rotationDeg: 90, arrow: "right" };
+    expect((await check([], true)).decisions[0]?.status).toBe("no_visible_sign");
+    const blocked = await check([sign], true, true);
+    expect(blocked.decisions[0]?.status).toBe("no_visible_sign");
+    expect(blocked.signs[0]?.reason).toBe("blocked");
+    const behind = await check([{ ...sign, at: { x: 27, y: 4 } }], true);
+    expect(behind.signs[0]?.reason).toBe("faces_away_from_path");
+    expect(behind.decisions[0]?.status).toBe("no_visible_sign");
+    const visible = await check([sign], true);
+    expect(visible.decisions[0]?.status).toBe("visible");
+    expect(visible.wrongWay).toBe(1);
+  });
+
   it("finds a sign at the corridor turn whose arrow points the wrong way", async () => {
     // EX-1 on the east end wall faces west (rotation 90). Facing it, north is to the left.
     const res = await check([{ mark: "EX-1", at: { x: 34, y: 4 }, rotationDeg: 90, arrow: "right" }]);

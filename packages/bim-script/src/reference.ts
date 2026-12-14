@@ -2285,11 +2285,13 @@ export interface EgressLightingCheckSpec {
 }
 export interface ExitSignArrowSpec {
   /** Each path runs from where people start to the exit. */
-  paths: readonly { id: string; name: string; level?: string; polyline: readonly { x: Measure | number; y: Measure | number }[] }[];
+  paths: readonly { id: string; name: string; level?: string; polyline: readonly { x: Measure | number; y: Measure | number; decision?: boolean }[] }[];
+  visibility?: { eyeHeight: Measure | number; maxFacingDeg: number; minTransmission: number };
   reach?: Measure | number; signs?: readonly (string | PlacedPart)[];
 }
 export interface ExitSignArrowCheck {
-  signs: readonly { id: string; mark: string; status: "pass" | "fail" | "not_checked"; arrow: "none" | "left" | "right" | "both" | null; expected: "left" | "right" | "none" | null; pathId: string | null; reason?: "no_arrow_recorded" | "arrow_unreadable" | "not_at_a_turn" | "faces_away_from_path" | "points_both_ways"; says: string }[];
+  readonly decisions: readonly { pathId: string; pointIndex: number; visibleSignIds: readonly string[]; status: "visible" | "no_visible_sign" }[];
+  signs: readonly { id: string; mark: string; status: "pass" | "fail" | "not_checked"; arrow: "none" | "left" | "right" | "both" | null; expected: "left" | "right" | "none" | null; pathId: string | null; pointIndex?: number; reason?: "no_arrow_recorded" | "arrow_unreadable" | "not_at_a_turn" | "blocked" | "faces_away_from_path" | "points_both_ways"; says: string }[];
   checked: number; wrongWay: number; notChecked: number; reachMm: number; source: string;
 }
 export interface PhotometricOverlaySpec {
