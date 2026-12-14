@@ -40,6 +40,8 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { gasPressurePair, type GasPressureInput, type GasPressurePair } from "@permitzip/bim-calc";
+export type { GasPressureInput, GasPressurePair } from "@permitzip/bim-calc";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
@@ -1143,6 +1145,11 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 // ------------------------------------------------------------------ public API
 
 export const plumbing = {
+  /** Check only the pressure pair, using the same domain as plumbing.size_gas. */
+  gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput): GasPressurePair {
+    return gasPressurePair(inlet, drop);
+  },
+
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
    * fuel gas (inlet pressure, allowable drop, longest vs branch length, natural gas / propane, heating value),
