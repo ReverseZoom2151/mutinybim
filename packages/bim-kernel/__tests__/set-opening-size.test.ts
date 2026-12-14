@@ -71,6 +71,15 @@ describe("set_opening_size resizes an opening in place", () => {
     expect(opening(m, "d1")).toMatchObject({ width: 900, height: 2100 });
   });
 
+  it("keeps a round penetration circular and rejects a partial diameter edit", () => {
+    const m = wall();
+    m.ok({ type: "create_hosted", elementId: "bore", kind: "opening", openingType: "opening", hostId: "w", s: 4500, side: 1, size: { widthMm: 200, heightMm: 200 }, values: { "opening.shape": "round" } });
+    expect(m.refused({ type: "set_opening_size", elementIds: ["bore"], widthMm: 300 })).toMatch(/diameter/);
+    expect(opening(m, "bore")).toMatchObject({ width: 200, height: 200 });
+    m.ok({ type: "set_opening_size", elementIds: ["bore"], widthMm: 300, heightMm: 300 });
+    expect(opening(m, "bore")).toMatchObject({ width: 300, height: 300 });
+  });
+
   it("still refuses a width sent as a value, and says which command to use", () => {
     const m = wall();
     expect(m.refused({ type: "set_element_values", elementIds: ["d1"], values: { width: 800 } })).toBe("width is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with widthMm");

@@ -10,6 +10,7 @@ import { kindRowOf } from "../kinds/rows";
 import { withPackParameters } from "../fields/pack-parameters";
 import { PACK_PARAMETER_KEY, PARAM_TEXT_DEFAULT_MAX, PARAM_TEXT_LONG_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_PACK_VALUES_FEATURE } from "../parts";
 import { KEYNOTE_FIELD } from "../annotation/keynotes";
+import { isKernelMaterialValueKey, validateKernelMaterialValue } from "../materials";
 import { applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import "../part-model/unit-gate";
 import "./discipline-gate";
@@ -30,7 +31,8 @@ import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "../hosting/rows";
+import { elementTypeValue } from "./types";
+import { OPENING_SHAPE_KEY, OPENING_SILL_KEY, hostLineOf, openingSillMm, openingSillProblem } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
@@ -283,6 +285,9 @@ function packPartValueRefusal(model: ModelState, part: PartInstance, key: string
     if (value === null) return null;
     if (typeof value !== "string") return "Keynote must be text";
     return value.length <= 24 ? null : "Keynote must be at most 24 characters";
+  }
+  if (isKernelMaterialValueKey(key)) {
+    return validateKernelMaterialValue(key, value);
   }
   if (!PACK_PARAMETER_KEY.test(key)) return `${key} is a parameter of ${elementName(part)}'s type; set it with set_parameters`;
   const registry = withPackParameters(builtinRegistry());
@@ -933,6 +938,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           const what = `${base.openingType.replace(/_/g, " ")}${base.mark ? ` ${base.mark}` : ""}`;
           const width = command.widthMm ?? base.width;
           const height = command.heightMm ?? base.height;
+          if (base.openingType === "opening" && elementTypeValue(working, base, OPENING_SHAPE_KEY) === "round" && width !== height)
+            refuse("invalid_value", "For a round opening, set both width and height to the new diameter", [el.id]);
           const host = reader.find(asElementId(base.hostId));
           const line = host ? hostLineOf(host, working) : null;
           const hostName = host && (isCoreElement(host) || isClassifiedElement(host)) ? elementName(host) : "its wall";
