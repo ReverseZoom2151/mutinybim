@@ -1309,6 +1309,41 @@ export const SHOWCASE_GAS_SERVICE_REGULATOR: { readonly id: string; readonly def
   },
 };
 
+/**
+ * Pendent sprinkler head (idea 59). A pipe accessory: its type's `sprinkler_orientation` puts it in the
+ * fp.sprinkler_head class and writes it to IFC as IfcFireSuppressionTerminal SPRINKLER. Synthetic values.
+ */
+export const SHOWCASE_SPRINKLER_HEAD: { readonly id: string; readonly definition: PartTypeDefinition } = {
+  id: "showcase:sprinkler-head-pendent@1",
+  definition: {
+    familyName: "Sprinkler head",
+    typeName: "Pendent, quick response, K5.6, 155 °F",
+    category: "pipe_accessory",
+    description: "Synthetic pendent quick-response sprinkler head.",
+    typeParams: [
+      txt("sprinkler_orientation", "Orientation"),
+      num("k_factor", "K-factor"),
+      num("temperature_rating", "Temperature rating"),
+      txt("response", "Response"),
+    ],
+    typeValues: { sprinkler_orientation: "Pendent", k_factor: 5.6, temperature_rating: 155, response: "Quick" },
+    instanceParams: [txt("room", "Room")],
+    connectors: [],
+    geometry: [
+      // Threaded body and frame arms hanging below the placement point, then the deflector disc.
+      { kind: "cylinder", center: [0, 0, -25], radius: 12, height: 50, axis: "z" },
+      { kind: "cylinder", center: [0, 0, -55], radius: 22, height: 4, axis: "z" },
+    ],
+    symbol: [
+      { kind: "circle", center: [0, 0], radius: 90, pen: "medium" },
+      { kind: "line", from: [-64, -64], to: [64, 64], pen: "thin" },
+      { kind: "line", from: [-64, 64], to: [64, -64], pen: "thin" },
+    ],
+    tagFields: ["mark"],
+    source: src(),
+  },
+};
+
 export const SHOWCASE_PART_TYPES = [
   SHOWCASE_RTU,
   SHOWCASE_EXHAUST_FAN,
@@ -1329,4 +1364,5 @@ export const SHOWCASE_PART_TYPES = [
   SHOWCASE_CONF_TABLE,
   ...SHOWCASE_HERO_FURNITURE_TYPES,
   SHOWCASE_GAS_SERVICE_REGULATOR,
+  SHOWCASE_SPRINKLER_HEAD,
 ] as const;

@@ -29,6 +29,16 @@ describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
 
+  it("lists Conference 201's two pendent sprinkler heads, and not the plain pipe accessories, on P-001 (idea 59)", () => {
+    const text = sceneToSvg(buildSheetSceneFor(model, "sheet-p001", { projectName: "Showcase" })).replace(/ /g, " ");
+    expect(text).toContain("SPRINKLER HEAD SCHEDULE");
+    expect(text).toContain("IfcFireSuppressionTerminal SPRINKLER");
+    expect(text).toContain("sprinkler-head-schedule");
+    expect(text.match(/>Pendent</g)).toHaveLength(2);
+    for (const mark of ["SH-1", "SH-2"]) expect(text).toContain(`>${mark}<`);
+    expect(text).not.toContain(">GR-SVC<");
+  });
+
   it("checks ground contact and the specified finish grade on the south face of the north lawn wall on C-101", () => {
     const sheet = buildSheetSceneFor(model, "sheet-c101", { projectName: "Showcase" });
     expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("along the middle 8 ft of its south face");

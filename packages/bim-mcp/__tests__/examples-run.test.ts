@@ -315,6 +315,23 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
   }, 120_000);
 
+  it("sprinkler-head-schedule: the head is scheduled and exported as a fire suppression terminal, the valve is not (idea 59)", async () => {
+    const { model, report } = await run("sprinkler-head-schedule");
+    expect(report).toEqual([{ label: "Sprinkler heads", value: expect.objectContaining({ rows: [{ mark: "SH-DEMO", orientation: "Pendent" }] }) }]);
+    const file = readStep(exportIfc({ model, project: { id: "sprinklers", name: "Sprinklers", number: "001" }, timeStamp: "2026-01-01T00:00:00Z" }).text);
+    expect(danglingReferences(file)).toEqual([]);
+    expect(entityCounts(file)).toMatchObject({ IFCFIRESUPPRESSIONTERMINAL: 1, IFCVALVE: 1 });
+  }, 120_000);
+
+  it("sprinkler-head-schedule reads SH-1 and SH-2 on the Showcase P-001 schedule without saving", async () => {
+    const source = (KIT_EXAMPLE_SOURCES["sprinkler-head-schedule"] ?? "").replace("default: false", "default: true");
+    const { steps, report } = await runExample(source, { repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase" });
+    expect(steps).toBe(0);
+    expect(report).toEqual([{ label: "Sprinkler heads", value: { schedule: "Sprinkler Head Schedule", rows: [
+      { mark: "SH-1", orientation: "Pendent" }, { mark: "SH-2", orientation: "Pendent" },
+    ] } }]);
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);

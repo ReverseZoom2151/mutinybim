@@ -144,6 +144,7 @@ import {
   SHOWCASE_PART_TYPES,
   SHOWCASE_RTU,
   SHOWCASE_SINK_KITCHENETTE,
+  SHOWCASE_SPRINKLER_HEAD,
   SHOWCASE_TROFFER_2X4,
   SHOWCASE_VANITY_DUAL,
   SHOWCASE_WATER_HEATER,
@@ -1414,6 +1415,10 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "sofa-studio-l1", typeId: SHOWCASE_LOUNGE_SOFA.id, levelId: "L1", position: pt(40.2 * FT, 25.4 * FT), rotationDeg: 180, mark: "", values: { room: "Design Studio 104" } },
     { type: "place_part", partId: "coffee-studio-l1", typeId: SHOWCASE_COFFEE_TABLE.id, levelId: "L1", position: pt(40.2 * FT, 22.0 * FT), rotationDeg: 0, mark: "", values: { room: "Design Studio 104" } },
     { type: "place_part", partId: "chair-studio-l1", typeId: SHOWCASE_LOUNGE_ARMCHAIR.id, levelId: "L1", position: pt(36.2 * FT, 22.2 * FT), rotationDeg: 35, mark: "", values: { room: "Design Studio 104" } },
+    // Two pendent sprinkler heads high in Conference 201 (idea 59): pipe accessories whose type sets an
+    // orientation, so the Sprinkler Head Schedule on P-001 lists them and the IFC export writes IfcFireSuppressionTerminal SPRINKLER.
+    { type: "place_part", partId: "sh-conf-1", typeId: SHOWCASE_SPRINKLER_HEAD.id, levelId: "L2", position: pt(4.5 * FT, 5.0 * FT), offsetMm: Math.round(8.5 * FT), rotationDeg: 0, mark: "SH-1", values: { room: "Conference 201" } },
+    { type: "place_part", partId: "sh-conf-2", typeId: SHOWCASE_SPRINKLER_HEAD.id, levelId: "L2", position: pt(13.5 * FT, 5.0 * FT), offsetMm: Math.round(8.5 * FT), rotationDeg: 0, mark: "SH-2", values: { room: "Conference 201" } },
     { type: "place_part", partId: "tree-studio-l1", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L1", position: pt(53.8 * FT, 2.4 * FT), rotationDeg: 30, mark: "", values: { room: "Design Studio 104" } },
     { type: "place_part", partId: "tree-conf-l2", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L2", position: pt(2.4 * FT, 2.6 * FT), rotationDeg: 15, mark: "", values: { room: "Conference 201" } },
     { type: "place_part", partId: "sofa-mezzanine-l2", typeId: SHOWCASE_LOUNGE_SOFA.id, levelId: "L2", position: pt(26.0 * FT, 11.4 * FT), rotationDeg: 180, mark: "", values: { room: "Mezzanine Gallery 203" } },
@@ -6828,6 +6833,42 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseInverseTrigAngleSheet());
   m = runCmds(m, showcaseShortTakeoffRuns());
   m = runCmds(m, showcaseShortTakeoffSheet(m));
+  m = runCmds(m, [
+    // Idea 59: SH-1 and SH-2 are pipe accessories. Their type's orientation is what makes them sprinkler heads (the AEC
+    // library's fp.sprinkler_head rule) and what the IFC export reads to write IfcFireSuppressionTerminal SPRINKLER. The
+    // schedule lists pipe accessories by that same rule.
+    {
+      type: "create_view", viewId: "view-sched-sprinklers", name: "Sprinkler Head Schedule", viewType: "schedule",
+      props: { discipline: "plumbing", scheduleV2: {
+        name: "SPRINKLER HEAD SCHEDULE",
+        source: { kind: "classes", classes: ["mep.pipe_accessory"], includeSubclasses: true },
+        columns: [
+          { id: "mark", kind: "field", path: "mark", heading: "MARK", widthMm: 18 },
+          { id: "orientation", kind: "parameter", path: "sprinkler_orientation", heading: "ORIENTATION", widthMm: 36 },
+          { id: "k_factor", kind: "parameter", path: "k_factor", heading: "K-FACTOR", widthMm: 24 },
+          { id: "temperature", kind: "parameter", path: "temperature_rating", heading: "TEMP. (°F)", widthMm: 22, precision: { kind: "decimals", digits: 0 } },
+          { id: "response", kind: "parameter", path: "response", heading: "RESPONSE", widthMm: 26 },
+          { id: "room", kind: "parameter", path: "room", heading: "ROOM", widthMm: 40 },
+        ],
+        filters: [{ path: "sprinkler_orientation", op: "present" }],
+        sort: [{ path: "mark", direction: "asc" }],
+        groups: [],
+        grandTotals: false,
+        itemize: true,
+        presentation: { kind: "list" },
+        display: { textSizeMm: 2.5, emptyText: "—", graphics: { border: "box", rowDivider: "hairline", columnDivider: "hairline", headerFill: "light", titleAlign: "left" } },
+      } },
+    },
+    { type: "place_viewport", viewportId: "vp-sched-sprinklers", sheetId: "sheet-p001", viewId: "view-sched-sprinklers", center: { x: 520, y: 205 } },
+    {
+      type: "create_text_note", itemId: "note-p001-sprinkler-class", ownerId: "sheet-p001", at: { x: 420, y: 150 }, width: 200,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE: SPRINKLER HEADS ARE THEIR OWN CLASS", bold: true }] },
+        { runs: [{ text: "SH-1 and SH-2 in Conference 201 are pipe accessories. Their type sets Orientation (Pendent), so they are sprinkler heads: the schedule below lists them, and the IFC export writes them as IfcFireSuppressionTerminal SPRINKLER, not as valves." }] },
+        { runs: [{ text: "Try the sprinkler-head-schedule script." }] },
+      ],
+    },
+  ]);
   const foldingDoor = exampleFoldingLeaves();
   const foldingDoorAt = pt(W_ALL + 4 * FT, D_ALL / 2);
   m = runCmds(m, [

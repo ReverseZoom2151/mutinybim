@@ -198,6 +198,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["architecture", "door schedule", "handing", "glazed leaf", "glass door", "add-on field", "sheets"],
   },
   {
+    name: "sprinkler-head-schedule",
+    title: "Sprinkler head schedule",
+    builds: "A pendent sprinkler head and a plain valve, both pipe accessories, and a schedule that lists only the head: its type's orientation makes it a sprinkler head, exported to IFC as IfcFireSuppressionTerminal SPRINKLER. Or reads SH-1 and SH-2 on the Showcase P-001 schedule.",
+    topics: ["fire protection", "sprinkler", "sprinkler head", "pipe accessory", "orientation", "IfcFireSuppressionTerminal", "schedule"],
+  },
+  {
     name: "rooftop-unit",
     title: "Rooftop unit",
     builds: "A 10 ton rooftop unit built as a part type, placed on the roof, its supply and return ducts sized from airflow and routed down into two rooms, every duct tagged, and an equipment schedule on a sheet.",

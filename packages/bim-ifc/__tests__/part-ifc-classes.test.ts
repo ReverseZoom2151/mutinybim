@@ -230,12 +230,16 @@ describe("our own export brings every part back as the class it had", () => {
     return (el: BimElement): string | null => primaryClass(registry, index, el)?.id ?? null;
   };
 
-  /** Pipe accessory and plumbing fixture GlobalId -> class id, before export and after import; and the entities they were written as. */
-  function roundTrip(model: ModelState): { before: Record<string, string | null>; after: Record<string, string | null>; entities: Set<string> } {
+  /**
+   * Pipe accessory and plumbing fixture GlobalId -> class id, before export and after import; and the entities they were
+   * written as. Sprinkler heads (idea 59) are listed in `heads` instead: the reader leaves a file's heads as the linked model.
+   */
+  function roundTrip(model: ModelState): { before: Record<string, string | null>; after: Record<string, string | null>; entities: Set<string>; heads: string[] } {
     const out = exportIfc({ model, project: PROJECT, timeStamp: TIME_STAMP });
     const file = readStep(out.text);
     const before: Record<string, string | null> = {};
     const entities = new Set<string>();
+    const heads: string[] = [];
     const was = classOf(model);
     for (const el of Object.values(model.elements)) {
       if (el.kind !== "part" || el.planned) continue;
@@ -245,23 +249,30 @@ describe("our own export brings every part back as the class it had", () => {
       const cls = was(el);
       if (cls !== "mep.pipe_accessory" && cls !== "mep.plumbing_fixture") continue;
       const guid = el.provenance?.ifcGlobalId ?? guidOf(el.id);
+      const entity = written(file, guid).entity;
+      entities.add(entity);
+      if (entity === "IfcFireSuppressionTerminal") {
+        heads.push(el.mark ?? el.id);
+        continue;
+      }
       before[guid] = cls;
-      entities.add(written(file, guid).entity);
     }
     const plan = importIfc(out.text, { model: { modelId: "readback", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }, ...SOURCE });
     const imported: ModelState = { modelId: "readback", revision: asRevision(1), elements: Object.fromEntries(plan.records.map((r) => [r.id, r])), connections: [], settings: DEFAULT_SETTINGS };
     const is = classOf(imported);
     const after: Record<string, string | null> = {};
     for (const el of plan.records) if (el.kind === "part" && el.provenance?.ifcGlobalId && el.provenance.ifcGlobalId in before) after[el.provenance.ifcGlobalId] = is(el);
-    return { before, after, entities };
+    return { before, after, entities, heads };
   }
 
   it("the showcase", () => {
-    const { before, after, entities } = roundTrip(createShowcaseDemoModel("showcase-part-classes"));
+    const { before, after, entities, heads } = roundTrip(createShowcaseDemoModel("showcase-part-classes"));
     expect(Object.keys(before).length).toBeGreaterThan(15);
     expect(after).toEqual(before);
+    // Conference 201's two pendent heads on P-001 are written as sprinklers, not valves (idea 59).
+    expect(heads.sort()).toEqual(["SH-1", "SH-2"]);
     // The showcase's meters, pumps, tanks, drains and water heaters are no longer valves and sanitary terminals.
-    for (const entity of ["IfcFlowMeter", "IfcPump", "IfcTank", "IfcWasteTerminal", "IfcBoiler"]) expect(entities).toContain(entity);
+    for (const entity of ["IfcFlowMeter", "IfcPump", "IfcTank", "IfcWasteTerminal", "IfcBoiler", "IfcFireSuppressionTerminal"]) expect(entities).toContain(entity);
   });
 
   it.each([
