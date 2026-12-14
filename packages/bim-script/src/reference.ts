@@ -2062,7 +2062,7 @@ export interface RouteSelectionReview {
 export interface RouteSpec {
   level: string; domain: Extract<EditCommand, { type: "route_run" }>["domain"]; size: RunSize; system: Extract<EditCommand, { type: "route_run" }>["system"];
   /** Omit height to inherit the shifted centreline of a flat-top or flat-bottom transition. */
-  height?: Measure; points: { x: Measure; y: Measure; height?: Measure }[]; from?: RouteEnd; to?: RouteEnd;
+  height?: Measure; points: { x: Measure; y: Measure; height?: Measure; fitting?: { family: string; params?: Record<string, number | string> } }[]; from?: RouteEnd; to?: RouteEnd;
   riseStyle?: "vertical" | "45" | "60" | "22.5"; turnAtStart?: boolean; capEnd?: boolean; zone?: string; fittings?: Extract<EditCommand, { type: "route_run" }>["fittings"]; slope?: Slope; flow?: "with_points" | "against_points"; pumped?: boolean; id?: string;
 }
 export interface RouteHandle { readonly prefix: string; segment(n: number): string }

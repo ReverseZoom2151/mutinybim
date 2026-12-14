@@ -16,6 +16,18 @@ A short duct refusal reports the local extra length. An alternative elbow is sug
 
 Uses: `ctx.edit`, `scriptRefusalOf`
 
+## Choose an elbow for one turn
+
+Task: duct routing
+
+Give a route point a fitting to override the route and system at that turn, including both bends of a rise.
+
+1. Select a family with routes.fittingTypes and set points[i].fitting to { family, params? }.
+2. For a vertical end connector, include its plan point with the choice. A point without a turn is refused.
+3. Preview and review the fitting loss before approving the route.
+
+Uses: `routes.along`, `routes.fittingTypes`
+
 ## Part definition
 
 Task: parts
