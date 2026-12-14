@@ -38,6 +38,7 @@ import {
   nearestWallFace,
   organizationOf,
   parseThermalTextValue,
+  mountCarrier,
   partBaseMm,
   partOnPartFrame,
   partOnPartRef,
@@ -781,7 +782,7 @@ const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
 });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
-  values: true, onSlab: true, onWall: true, onPart: true, zone: true, id: true,
+  values: true, onSlab: true, onWall: true, onPart: true, onPointComponent: true, zone: true, id: true,
 });
 
 function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
@@ -2453,6 +2454,8 @@ export interface PlaceSpec {
    * with the part it is on.
    */
   readonly onPart?: string;
+  /** Mount relative to the base of a native component with point placement. */
+  readonly onPointComponent?: string;
   readonly zone?: string;
   readonly id?: string;
 }
@@ -2465,16 +2468,18 @@ function resolvePartMount(
   at: { x: number; y: number } | undefined,
   heightMm: number,
   rotationDeg: number | undefined,
-): { readonly host: Extract<PartHost, { kind: "part" }>; readonly position: { x: number; y: number }; readonly rotationDeg: number } {
-  return onWorking(ctx, "equipment.onPart", (model) => {
-    const carrier = model.elements[hostId];
-    if (carrier?.kind !== "part" || carrier.planned !== undefined) throw new ScriptRunError(`onPart: there is no placed part "${hostId}" to mount on. Place it first, and include "part" in \`reads.kinds\`.`);
+  kind: "part" | "point_component",
+): { readonly host: Extract<PartHost, { kind: "part" | "point_component" }>; readonly position: { x: number; y: number }; readonly rotationDeg: number } {
+  return onWorking(ctx, kind === "part" ? "equipment.onPart" : "equipment.onPointComponent", (model) => {
+    const carrier = mountCarrier(model.elements[hostId], kind);
+    if (!carrier && kind === "point_component") throw new ScriptRunError(`onPointComponent requires a component with point placement. Check "${hostId}" and include "component" in reads.kinds.`);
+    if (!carrier) throw new ScriptRunError(`onPart: there is no placed part "${hostId}" to mount on. Place it first, and include "part" in \`reads.kinds\`.`);
     const turn = rotationDeg ?? carrier.rotationDeg;
     const level = model.elements[levelId];
     const floor = level?.kind === "level" ? level.elevationMm : 0;
     const host = partOnPartRef(model, carrier, { position: at ?? carrier.position, rotationDeg: turn, offsetMm: partBaseMm(model, carrier) + heightMm - floor, levelId });
     const frame = partOnPartFrame(model, carrier, host, levelId);
-    return { host, position: frame.position, rotationDeg: frame.rotationDeg };
+    return { host: { ...host, kind }, position: frame.position, rotationDeg: frame.rotationDeg };
   });
 }
 
@@ -2536,12 +2541,13 @@ export const equipment = {
   place(ctx: ScriptContext, spec: PlaceSpec): PlacedPart {
     assertKnownOptions(spec, PLACE_OPTIONS, "equipment.place");
     const levelId = levelOf(ctx, spec.level);
-    if ([spec.onSlab, spec.onWall, spec.onPart].filter((h) => h !== undefined).length > 1) throw new ScriptRunError("equipment.place takes one of `onSlab`, `onWall` or `onPart`, not more.");
+    if ([spec.onSlab, spec.onWall, spec.onPart, spec.onPointComponent].filter((h) => h !== undefined).length > 1) throw new ScriptRunError("equipment.place takes one of `onSlab`, `onWall`, `onPart` or `onPointComponent`, not more.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
     const wallMount = spec.onWall ? resolveWallMount(ctx, levelId, spec.onWall, rawAt) : null;
-    const partMount = spec.onPart !== undefined ? resolvePartMount(ctx, levelId, spec.onPart, rawAt, spec.height ? mm(spec.height, "Height") : 0, spec.rotationDeg) : null;
+    const carrierId = spec.onPart ?? spec.onPointComponent;
+    const partMount = carrierId !== undefined ? resolvePartMount(ctx, levelId, carrierId, rawAt, spec.height ? mm(spec.height, "Height") : 0, spec.rotationDeg, spec.onPart !== undefined ? "part" : "point_component") : null;
     const position = wallMount ? wallMount.position : partMount ? partMount.position : rawAt;
-    if (!position) throw new ScriptRunError("equipment.place needs `at` unless `onPart` supplies the origin or `onWall` specifies a wall and station.");
+    if (!position) throw new ScriptRunError("equipment.place needs `at` unless `onPart` or `onPointComponent` supplies the origin or `onWall` specifies a wall and station.");
     // The working model when the script has one (it sees types outside the script's reads), else the slice.
     const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
     const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));

@@ -8,6 +8,9 @@ import {
   lineHostTopMm,
   PARTS_LINE_HOST_FEATURE,
   PARTS_PART_HOST_FEATURE,
+  PARTS_POINT_COMPONENT_HOST_FEATURE,
+  isPartMount,
+  mountCarrier,
   PARTS_WALL_FACE_HOST_FEATURE,
   partOnPartFrame,
   partOnPartRef,
@@ -281,36 +284,37 @@ function checkLongText(base: Readonly<Record<string, BimElement>>, working: Read
 /**
  * A part mounted on another part: the host must be a placed part, not the
  * part itself and not itself mounted on a part (one level of mounting), and
- * the host is written only when peers advertise `parts:part_host`.
+ * a new mount requires the matching part or point component protocol feature.
  */
 function checkPartHosts(base: ModelState, working: Readonly<Record<string, BimElement>>, touchedIds: readonly ElementId[]): void {
   if (decidingUndo()) return;
   for (const id of touchedIds) {
     const next = working[id];
-    if (next?.kind !== "part" || next.host?.kind !== "part") continue;
+    if (next?.kind !== "part" || !isPartMount(next.host)) continue;
     const name = next.mark || "The part";
-    const carrier = working[next.host.elementId];
+    if (next.host.kind === "point_component" && !peerReads(PARTS_POINT_COMPONENT_HOST_FEATURE)) refuse("invalid_value", "Mounting on point components requires an updated server and clients.", [id]);
+    const carrier = mountCarrier(working[next.host.elementId], next.host.kind);
     const prior = base.elements[id];
     // Deleting the carrier keeps the reference for repair or undo. A mark,
     // service or other metadata edit must not try to mount the guest again.
-    if (!carrier && prior?.kind === "part" && prior.host?.kind === "part" &&
+    if (!carrier && prior?.kind === "part" && isPartMount(prior.host) && prior.host.kind === next.host.kind &&
         prior.host.elementId === next.host.elementId && prior.host.heightMm === next.host.heightMm &&
         prior.host.at.x === next.host.at.x && prior.host.at.y === next.host.at.y && prior.host.turnDeg === next.host.turnDeg &&
         prior.position.x === next.position.x && prior.position.y === next.position.y && prior.levelId === next.levelId &&
         prior.rotationDeg === next.rotationDeg && prior.offsetMm === next.offsetMm) continue;
-    if (carrier?.kind !== "part" || carrier.planned !== undefined) refuse("element_not_found", `${name} can't mount on ${next.host.elementId}: it isn't a placed part in this model`, [id]);
+    if (!carrier) refuse("element_not_found", `${name} can't mount on ${next.host.elementId}: it isn't a placed part in this model`, [id]);
     if (carrier.id === next.id) refuse("invalid_value", `${name} can't be mounted on itself`, [id]);
-    if (carrier.host?.kind === "part") refuse("invalid_value", `${name} can't mount on ${carrier.mark || carrier.id}: that part is itself mounted on ${carrier.host.elementId}. Mount it on ${carrier.host.elementId} instead`, [id, carrier.id]);
-    if (prior?.kind === "part" && prior.host?.kind === "part" && prior.host.elementId === next.host.elementId) continue;
+    if (isPartMount(carrier.host)) refuse("invalid_value", `${name} can't mount on ${carrier.mark || carrier.id}: that part is itself mounted on ${carrier.host.elementId}. Mount it on ${carrier.host.elementId} instead`, [id, carrier.id]);
+    if (prior?.kind === "part" && isPartMount(prior.host) && prior.host.kind === next.host.kind && prior.host.elementId === next.host.elementId) continue;
     // Check both directions. An existing carrier cannot itself become a guest.
     const child = partsHostedOnParts(base.elements, working, new Set([id]), touchedIds)[0];
     if (child) refuse("invalid_value", `${name} already carries ${child.mark || child.id}. Detach it before mounting ${name} on another part`, [id, child.id]);
-    if (!peerReads(PARTS_PART_HOST_FEATURE)) refuse("invalid_value", `${name} can't be saved mounted on another part yet: the model server this model is open on is an older version. Try again once the server is updated`, [id]);
+    if (next.host.kind === "part" && !peerReads(PARTS_PART_HOST_FEATURE)) refuse("invalid_value", `${name} can't be saved mounted on another part yet: the model server this model is open on is an older version. Try again once the server is updated`, [id]);
   }
 }
 
 /**
- * Parts mounted on parts: when a host part moves, turns, rises or changes
+ * When a carrier moves, turns, rises or changes
  * level, every part on it follows in the same edit (its runs carried along);
  * when a mounted part is moved on its own, it stays mounted where it now is.
  */
@@ -318,10 +322,11 @@ function followPartHosts(base: ModelState, working: Record<string, BimElement>, 
   if (decidingUndo()) return;
   const moved = new Set<string>();
   for (const id of touchedIds) {
-    const next = working[id];
-    if (next?.kind !== "part") continue;
-    const prev = base.elements[id];
-    if (prev?.kind !== "part" || prev.position.x !== next.position.x || prev.position.y !== next.position.y || prev.rotationDeg !== next.rotationDeg || prev.offsetMm !== next.offsetMm || prev.levelId !== next.levelId) moved.add(id);
+    const kind = working[id]?.kind === "component" ? "point_component" : "part";
+    const next = mountCarrier(working[id], kind);
+    if (!next) continue;
+    const prev = mountCarrier(base.elements[id], kind);
+    if (!prev || prev.position.x !== next.position.x || prev.position.y !== next.position.y || prev.rotationDeg !== next.rotationDeg || prev.offsetMm !== next.offsetMm || prev.levelId !== next.levelId) moved.add(id);
   }
   if (moved.size === 0) return;
   const model: ModelState = { ...base, elements: working };
@@ -330,17 +335,18 @@ function followPartHosts(base: ModelState, working: Record<string, BimElement>, 
   let runs: RunPropagator | null = null;
   for (const id of moved) {
     const guest = working[id];
-    if (guest?.kind !== "part" || guest.host?.kind !== "part" || moved.has(guest.host.elementId)) continue;
+    if (guest?.kind !== "part" || !isPartMount(guest.host) || moved.has(guest.host.elementId)) continue;
     // Moved on its own: it stays on its host, mounted where it now is.
-    const carrier = working[guest.host.elementId];
-    if (carrier?.kind === "part") working[guest.id] = { ...guest, host: partOnPartRef(model, carrier, guest) };
+    const carrier = mountCarrier(working[guest.host.elementId], guest.host.kind);
+    if (carrier) working[guest.id] = { ...guest, host: { ...partOnPartRef(model, carrier, guest), kind: guest.host.kind } };
   }
   const followers = partsHostedOnParts(base.elements, working, moved, touchedIds);
   const moving = new Set([...alreadyTouched, ...followers.map((guest) => guest.id)]);
   for (const guest of followers) {
-    if (guest.host?.kind !== "part") continue;
-    const carrier = working[guest.host.elementId];
-    if (carrier?.kind !== "part") continue;
+    if (!isPartMount(guest.host)) continue;
+    const carrier = mountCarrier(working[guest.host.elementId], guest.host.kind);
+    if (!carrier) continue;
+    if (guest.host.kind === "point_component" && !peerReads(PARTS_POINT_COMPONENT_HOST_FEATURE)) refuse("invalid_value", "Moving a mounted point component requires an updated server and clients.", [guest.id]);
     const frame = partOnPartFrame(model, carrier, guest.host, guest.levelId);
     if (guest.position.x === frame.position.x && guest.position.y === frame.position.y && guest.rotationDeg === frame.rotationDeg && guest.offsetMm === frame.offsetMm) continue;
     if (guest.links && Object.keys(guest.links).length > 0) {

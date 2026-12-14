@@ -112,3 +112,35 @@ describe("a part mounted on another part", () => {
     expect(refusal(m, { type: "place_part", partId: "pb-1", typeId: "pt-reader", levelId: "L1", position: { x: 0, y: 0 }, mark: "PB-1", host: ON_BOLLARD }, false)).toMatch(/older version/);
   });
 });
+
+describe("mounting on a native point component", () => {
+  const post: Command = { type: "create_element", kind: "component", elementId: "post", label: "Pedestal", levelId: "L1", baseOffsetMm: 100,
+    placement: { kind: "point", position: { x: 1000, y: 2000 }, rotationDeg: 90 } };
+  const host = { ...ON_BOLLARD, kind: "point_component", elementId: "post" } as const;
+  const place = { type: "place_part", partId: "reader", typeId: "pt-reader", levelId: "L1", position: { x: 0, y: 0 }, host } as const;
+  it("uses the component frame and retains the mount kind after moving the reader", () => {
+    let m = run(run(site(), post), place);
+    expect(part(m, "reader")).toMatchObject({ position: { x: 925, y: 2000 }, offsetMm: 1000, rotationDeg: 90, host });
+    m = run(m, { type: "move_elements", ids: ["reader"], delta: { x: 0, y: 50 } });
+    m = run(m, { type: "move_elements", ids: ["post"], delta: { x: 100, y: 0 } });
+    expect(part(m, "reader")).toMatchObject({ position: { x: 1025, y: 2050 }, host: { ...host, at: { x: 50, y: 75 } } });
+    expect(hostState(m, part(m, "reader"))).toMatchObject({ status: "seated", label: "Mounted on component Pedestal" });
+  });
+
+  it("guides a misplaced line or slab reference to a point mount on an existing device", () => {
+    const m = run(run(site(), post), { ...place, host: ON_BOLLARD });
+    for (const wrong of [{ kind: "element", elementId: "post", stationMm: 0 }, { kind: "slab", elementId: "post" }] as const) {
+      expect(refusal(m, { type: "set_part_host", ids: ["reader"], host: wrong })).toContain('"point_component"');
+    }
+    const mounted = run(m, { type: "set_part_host", ids: ["reader"], host });
+    expect(part(mounted, "reader")).toMatchObject({ host, position: { x: 925, y: 2000 }, offsetMm: 1000 });
+  });
+
+  it("requires a point component and the distinct protocol feature", () => {
+    const m = run(site(), post);
+    expect(refusal(m, { ...place, host: { ...host, elementId: "bol-1" } })).toMatch(/point component/i);
+    const result = withUpgradePolicy((feature) => feature !== "parts:point_component_host", () => executeCommand(m, place));
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/updated server/i);
+  });
+});

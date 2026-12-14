@@ -28,6 +28,16 @@ const idSchema = z.string().min(1).max(200);
 export const HOST_SURFACES = ["slab", "roof"] as const;
 export type HostSurface = (typeof HOST_SURFACES)[number];
 
+const mountFields = {
+  elementId: idSchema,
+  /** Where on the host, in its frame, mm. */
+  at: z.object({ x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) }).strict(),
+  /** Its base above the host's base, mm. */
+  heightMm: z.number().finite().min(-100_000).max(100_000),
+  /** Its turn from the host's rotation, degrees. Absent: 0. */
+  turnDeg: z.number().finite().min(-360).max(360).optional(),
+};
+
 export const partHostSchema = z.discriminatedUnion("kind", [
   /** One of our slabs; its top is its level's floor. */
   z.object({ kind: z.literal("slab"), elementId: idSchema }).strict(),
@@ -76,24 +86,31 @@ export const partHostSchema = z.discriminatedUnion("kind", [
    * it. Written only to peers advertising `parts:part_host`
    * (part-model/unit-gate.ts).
    */
-  z
-    .object({
-      kind: z.literal("part"),
-      elementId: idSchema,
-      /** Where on the host, in its frame, mm. */
-      at: z.object({ x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) }).strict(),
-      /** Its base above the host's base, mm. */
-      heightMm: z.number().finite().min(-100_000).max(100_000),
-      /** Its turn from the host's rotation, degrees. Absent: 0. */
-      turnDeg: z.number().finite().min(-360).max(360).optional(),
-    })
-    .strict(),
+  z.object({ kind: z.literal("part"), ...mountFields }).strict(),
+  /** Native point component. Requires parts:point_component_host on both peers. */
+  z.object({ kind: z.literal("point_component"), ...mountFields }).strict(),
 ]);
 export type PartHost = z.infer<typeof partHostSchema>;
 export type PartOnPartHost = Extract<PartHost, { kind: "part" }>;
 
 /** The protocol feature for a part mounted on another part (`PartHost` kind `part`). */
 export const PARTS_PART_HOST_FEATURE = "parts:part_host";
+export const PARTS_POINT_COMPONENT_HOST_FEATURE = "parts:point_component_host";
+
+export type PartMountHost = Extract<PartHost, { kind: "part" | "point_component" }>;
+export function isPartMount(ref: PartHost | undefined): ref is PartMountHost {
+  return ref?.kind === "part" || ref?.kind === "point_component";
+}
+
+type MountCarrier = Pick<PartInstance, "id" | "mark" | "position" | "levelId" | "offsetMm" | "rotationDeg" | "host">;
+
+/** Only an explicit point placement supplies the component's level and base. */
+export function mountCarrier(el: BimElement | undefined, kind: PartMountHost["kind"]): MountCarrier | null {
+  if (kind === "part") return el?.kind === "part" && el.planned === undefined ? el : null;
+  if (el?.kind !== "component" || el.placement?.kind !== "point") return null;
+  // Plan edits update the native fields. The placement supplies the vertical datum.
+  return { id: el.id, mark: el.typeName, position: el.position, rotationDeg: el.rotationDeg, levelId: el.placement.levelId, offsetMm: el.placement.offsetMm ?? 0 };
+}
 
 /** The protocol feature for a part mounted on a wall's finish face (`PartHost` kind `wall_face`). */
 export const PARTS_WALL_FACE_HOST_FEATURE = "parts:wall_face_host";
@@ -383,11 +400,11 @@ export function partsHostedOnWalls(
 
 // ── Parts mounted on parts (carried across revisions, like the wall-host index) ──
 
-/** hostPartId -> ids of placed parts with `host.kind === "part"` on it. */
+/** Carrier id to mounted part ids, including point components. */
 const partHostCache = new WeakMap<SpatialElements, Map<string, Set<ElementId>>>();
 
 function guestHostOf(el: BimElement | undefined): string | undefined {
-  return el?.kind === "part" && el.planned === undefined && el.host?.kind === "part" ? el.host.elementId : undefined;
+  return el?.kind === "part" && el.planned === undefined && isPartMount(el.host) ? el.host.elementId : undefined;
 }
 
 function partHostIndexFor(elements: SpatialElements): Map<string, Set<ElementId>> {
@@ -677,7 +694,7 @@ export interface HostState {
 }
 
 /** Model elevation of a placed part's base (its insertion point). */
-export function partBaseMm(model: ModelState, part: PartInstance): number {
+export function partBaseMm(model: ModelState, part: Pick<PartInstance, "levelId" | "offsetMm">): number {
   const level = model.elements[part.levelId];
   return (level?.kind === "level" ? level.elevationMm : 0) + part.offsetMm;
 }
@@ -731,7 +748,7 @@ export function partHostOf(model: ModelState, elementId: string): PartInstance |
  * host's position and rotation, and its height above `levelId`'s floor from
  * the host's base. Plan rounding as every placed position.
  */
-export function partOnPartFrame(model: ModelState, host: PartInstance, ref: Pick<PartOnPartHost, "at" | "heightMm" | "turnDeg">, levelId: string): { readonly position: Vec2; readonly rotationDeg: number; readonly offsetMm: number } {
+export function partOnPartFrame(model: ModelState, host: MountCarrier, ref: Pick<PartOnPartHost, "at" | "heightMm" | "turnDeg">, levelId: string): { readonly position: Vec2; readonly rotationDeg: number; readonly offsetMm: number } {
   const rad = (host.rotationDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -742,17 +759,19 @@ export function partOnPartFrame(model: ModelState, host: PartInstance, ref: Pick
 }
 
 /** The `part` host a part at `position`, `rotationDeg` and `offsetMm` on `levelId` has on `host`: the inverse of `partOnPartFrame`. */
-export function partOnPartRef(model: ModelState, host: PartInstance, placed: { readonly position: Vec2; readonly rotationDeg: number; readonly offsetMm: number; readonly levelId: string }): PartOnPartHost {
+export function partOnPartRef(model: ModelState, host: MountCarrier, placed: { readonly position: Vec2; readonly rotationDeg: number; readonly offsetMm: number; readonly levelId: string }): PartOnPartHost {
   const rad = (-host.rotationDeg * Math.PI) / 180;
   const dx = placed.position.x - host.position.x;
   const dy = placed.position.y - host.position.y;
   const level = model.elements[placed.levelId];
   const floor = level?.kind === "level" ? level.elevationMm : 0;
   const turn = round(normalizeAngleDeg(placed.rotationDeg - host.rotationDeg), 6);
+  const at = roundVec({ x: dx * Math.cos(rad) - dy * Math.sin(rad), y: dx * Math.sin(rad) + dy * Math.cos(rad) });
   return {
     kind: "part",
     elementId: host.id,
-    at: roundVec({ x: dx * Math.cos(rad) - dy * Math.sin(rad), y: dx * Math.sin(rad) + dy * Math.cos(rad) }),
+    // A quarter turn can round to -0. Keep the same coordinates before and after JSON sync.
+    at: { x: at.x === 0 ? 0 : at.x, y: at.y === 0 ? 0 : at.y },
     heightMm: round(floor + placed.offsetMm - partBaseMm(model, host)),
     ...(turn !== 0 ? { turnDeg: turn > 180 ? turn - 360 : turn } : {}),
   };
@@ -761,8 +780,8 @@ export function partOnPartRef(model: ModelState, host: PartInstance, placed: { r
 /** Top of the surface a host names, or null when it is gone. */
 export function hostTopMm(model: ModelState, host: PartHost): number | null {
   if (host.kind === "linked") return host.topMm;
-  if (host.kind === "part") {
-    const carrier = partHostOf(model, host.elementId);
+  if (isPartMount(host)) {
+    const carrier = mountCarrier(model.elements[host.elementId], host.kind);
     return carrier ? partBaseMm(model, carrier) + host.heightMm : null;
   }
   if (host.kind === "element") return lineHostTopMm(model, host.elementId, host.stationMm);
@@ -779,6 +798,10 @@ export function hostTopMm(model: ModelState, host: PartHost): number | null {
 
 export function hostName(model: ModelState, host: PartHost): string {
   if (host.kind === "linked") return `${host.name} (linked)`;
+  if (host.kind === "point_component") {
+    const carrier = model.elements[host.elementId];
+    return carrier?.kind === "component" ? "component " + (carrier.typeName || carrier.id) : "component " + host.elementId + " (deleted)";
+  }
   if (host.kind === "part") {
     const carrier = model.elements[host.elementId];
     return carrier?.kind === "part" ? `part ${carrier.mark || carrier.id}` : `part ${host.elementId} (deleted)`;
@@ -814,8 +837,8 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
     if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} off ${name}`, topMm: top, curbMm, gapMm: gap };
     return { status: "seated", label: `Mounted on ${name}`, topMm: top, curbMm, gapMm: gap };
   }
-  if (part.host.kind === "part") {
-    const carrier = partHostOf(model, part.host.elementId);
+  if (isPartMount(part.host)) {
+    const carrier = mountCarrier(model.elements[part.host.elementId], part.host.kind);
     if (!carrier) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
     const expected = partOnPartFrame(model, carrier, part.host, part.levelId);
     const off = round(Math.hypot(part.position.x - expected.position.x, part.position.y - expected.position.y));
@@ -825,7 +848,7 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
   if (top === null) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
   const gap = partBaseMm(model, part) - (top + curbMm);
   const on = `${name}${curbMm > 0 ? ` on a ${len(curbMm)} curb` : ""}`;
-  if (part.host.kind === "part" && Math.abs(gap) <= SEATED_TOLERANCE_MM) return { status: "seated", label: `Mounted on ${on}`, topMm: top, curbMm, gapMm: gap };
+  if (isPartMount(part.host) && Math.abs(gap) <= SEATED_TOLERANCE_MM) return { status: "seated", label: `Mounted on ${on}`, topMm: top, curbMm, gapMm: gap };
   if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} above ${on}`, topMm: top, curbMm, gapMm: gap };
   if (gap < -SEATED_TOLERANCE_MM) return { status: "buried", label: `${len(-gap)} below the top of ${on}`, topMm: top, curbMm, gapMm: gap };
   return { status: "seated", label: `Stands on ${on}`, topMm: top, curbMm, gapMm: gap };
@@ -1008,11 +1031,11 @@ export function partsHostedOn(model: ModelState, removed: ReadonlySet<string>): 
   let hostGone = false;
   for (const id of removed) {
     const k = model.elements[id]?.kind;
-    if (k === "slab" || k === "part" || (k !== undefined && LINE_HOST_KINDS.has(k))) hostGone = true;
+    if (k === "slab" || k === "part" || k === "component" || (k !== undefined && LINE_HOST_KINDS.has(k))) hostGone = true;
   }
   if (!hostGone) return [];
   return elementsOfKind(model.elements, "part")
-    .filter((el) => (el.host?.kind === "slab" || el.host?.kind === "element" || el.host?.kind === "wall_face" || el.host?.kind === "part") && removed.has(el.host.elementId) && !removed.has(el.id))
+    .filter((el) => (el.host?.kind === "slab" || el.host?.kind === "element" || el.host?.kind === "wall_face" || isPartMount(el.host)) && removed.has(el.host.elementId) && !removed.has(el.id))
     .map((el) => el.id);
 }
 
