@@ -28,6 +28,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.planLRoute`](#routesplanlroute): Computes a clean in-plane orthogonal route (1 straight leg, 2-leg L-bend, or 3-leg Z-jog) between two plan points, optionally honoring connector exit/entry directions.
 - [`routes.setSystemGraphics`](#routessetsystemgraphics): Overrides a system's colour, line pattern, line weight, or repeating inline service code ("CW", "SAN", "G"; "" hides the code, null resets to default).
 - [`routes.reachableFrom`](#routesreachablefrom): Every part, segment and fitting reachable from `seeds`, and the segments and fittings (of `system`, when given) none of them reaches.
+- [`routes.reducingElbows`](#routesreducingelbows): Pipe families listed for this service, ordered pair of pipe ends and angle.
 - [`routes.fittingTypes`](#routesfittingtypes): The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints.
 
 ## routes.rect
@@ -162,7 +163,7 @@ export default defineScript({
 
 ## routes.atRunEnd
 
-A route end at an open end of a run (continue a duct or pipe). From a straight piece's open end the first leg has to leave straight out, or the kernel refuses the route; `turnAtStart: true` on the route lets that first leg turn with its elbow right on the end (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port).
+A route end at an open end of a run (continue a duct or pipe). From a straight piece's open end the first leg has to leave straight out, or the kernel refuses the route; `turnAtStart: true` on the route lets that first leg turn with its elbow right on the end (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change without a matching reducing elbow (see routes.reducingElbows), or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port).
 
 ```ts
 atRunEnd(elementId: string, port: "start" | "end" | string): RouteEnd
@@ -299,7 +300,7 @@ export default defineScript({
 
 ## routes.along
 
-A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. `capEnd: true` closes the run's free end with a cap (an end cap). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: "vertical"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: "60" | "45" | "22.5"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).
+A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. `capEnd: true` closes the run's free end with a cap (an end cap). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change without a matching reducing elbow (see routes.reducingElbows), or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: "vertical"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: "60" | "45" | "22.5"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).
 
 ```ts
 along(ctx: ScriptContext, spec: RouteSpec): RouteHandle
@@ -800,6 +801,33 @@ export default defineScript({
     const seeds = ctx.model.ofKind("part").map((p) => p.id);
     const r = routes.reachableFrom(ctx, { seeds });
     ctx.report("Reachability", { reached: r.reachable.length, unreachable: r.unreachable });
+  },
+});
+```
+
+</details>
+
+## routes.reducingElbows
+
+Pipe families listed for this service, ordered pair of pipe ends and angle. Pass the existing size first. With turnAtStart, routes.along uses a matching family at the open end. An explicit elbow slot must match. Placement still checks room and connections. An empty list means route straight out to change size first. See the reducing-start-elbow example.
+
+```ts
+reducingElbows(ctx: ScriptContext, systemKind: RouteSpec["system"]["kind"], from: RunSize, to: RunSize, angleDeg: number): readonly FittingFamily[]
+```
+
+Topics: reducing elbow, turnAtStart, pipe fittings, size change
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const bends = routes.reducingElbows(ctx, "hydronic_supply", routes.pipe(units.in(1), "copper"), routes.pipe(units.in(2), "copper"), 90);
+    ctx.label("Matching reducing elbows " + bends.length);
   },
 });
 ```

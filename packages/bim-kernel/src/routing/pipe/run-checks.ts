@@ -97,7 +97,8 @@ export function pipeRoutingIssues(elements: Elements, el: RunSegment | RunFittin
   if (el.family) {
     const family = fittingFamily(el.family);
     const size = el.fittingType === "accessory" && el.host ? (elements[el.host.segmentId] as RunSegment | undefined)?.size : el.ports[0]?.size;
-    const joint = family ? jointIssue(family, el.params ?? {}, size) : null;
+    const joint = family ? jointIssue(family, el.params ?? {}, size)
+      ?? (family.pipe?.reducingElbows ? jointIssue(family, el.params ?? {}, el.ports[1]?.size) : null) : null;
     if (joint) issues.push({ code: "profile_incompatible", message: joint, elementIds: [el.id] });
   }
 }

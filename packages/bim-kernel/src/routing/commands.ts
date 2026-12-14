@@ -672,7 +672,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const turnOn = cmd.turnAtStart && start?.kind === "run_end" && start.ref && b.working[start.ref.elementId]?.kind === "run_segment" && dot3(firstLeg, start.outward) < 0.999 ? start.ref : null;
   let turnAtStartDeg: number | null = null;
   if (turnOn && start) {
-    if (start.size) refuse("profile_incompatible", `An elbow right at ${start.label} has to be its size; route straight out first to change size`, [turnOn.elementId]);
+    if (start.size && (start.size.shape !== "pipe" || cmd.size.shape !== "pipe" || Math.abs(start.size.nominalMm - cmd.size.nominalMm) < 0.5)) refuse("profile_incompatible", `An elbow right at ${start.label} has to be its size; route straight out first to change size`, [turnOn.elementId]);
     if (hasSides(cmd.size) && (Math.abs(start.outward.z) > 1e-6 || Math.abs(firstLeg.z) > 1e-6)) {
       refuse("unsupported_geometry", `A ${sizeLabel(cmd.size)} run turns up or down from ${start.label} only after a straight piece; turn it sideways here, or route straight out and rise`, [turnOn.elementId]);
     }
@@ -900,7 +900,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     }
     if (!a.ref) return;
     if (which === "start" && turnOn && turnAtStartDeg !== null) {
-      const f = elbowAt(at, turnAtStartDeg, [port("a", at, p3(-a.outward.x, -a.outward.y, -a.outward.z), cmd.size, a.ref), port("b", at, leg, seg.size, { elementId: seg.id, port: which })]);
+      const f = elbowAt(at, turnAtStartDeg, [port("a", at, p3(-a.outward.x, -a.outward.y, -a.outward.z), a.size ?? cmd.size, a.ref), port("b", at, leg, seg.size, { elementId: seg.id, port: which })]);
       linkSeg(i, which, { elementId: f.id, port: "b" });
       anchorEdit(a.ref, { elementId: f.id, port: "a" });
       return;
@@ -1105,7 +1105,10 @@ export function resizeRoutedRun(model: ModelState, segmentId: ElementId, size: R
       for (const link of [el.links.start, el.links.end]) {
         if (!link) continue;
         const other = reader.get(link.elementId);
-        if (other.kind === "run_segment" || (other.kind === "run_fitting" && (other.fittingType === "elbow" || other.fittingType === "cap" || other.fittingType === "offset"))) stack.push(other.id);
+        // A reducing bend is a size boundary just like a transition.
+        if (other.kind === "run_fitting" && other.domain === "pipe" && other.fittingType === "elbow" && other.ports.some((p) => !sameSize(p.size, old))) {
+          boundary.push({ ref: link });
+        } else if (other.kind === "run_segment" || (other.kind === "run_fitting" && (other.fittingType === "elbow" || other.fittingType === "cap" || other.fittingType === "offset"))) stack.push(other.id);
         else boundary.push({ ref: link });
       }
     } else if (el.kind === "run_fitting" && (el.fittingType === "elbow" || el.fittingType === "cap" || el.fittingType === "offset")) {

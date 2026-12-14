@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { reducingElbows, roundBore } from "@permitzip/bim-kernel";
 import {
   AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
@@ -578,6 +578,7 @@ function addShowcasePacks(model: ModelState, packs: readonly Pack[]): ModelState
 }
 
 function buildShowcase(modelId: string): ModelState {
+  const heatBends = reducingElbows("hydronic_supply", { shape: "pipe", material: "copper", nominalMm: 25.4 }, { shape: "pipe", material: "copper", nominalMm: 50.8 }, 90);
   const wall = (
     elementId: string,
     levelId: string,
@@ -4161,6 +4162,19 @@ function buildShowcase(modelId: string): ModelState {
 
     // ---- Flagship 5-Sheet Commercial Plumbing Set (P-001 Notes & Legend; P-101 Water/DHWR/Calc/Schedules; P-102 DWV/Storm/Iso; P-103 Fuel Gas/Riser/IFGC Calc; P-501 Linked Details) ----
     { type: "create_sheet", sheetId: "sheet-p001", number: "P-001", name: "PLUMBING GENERAL NOTES, SYMBOLS & LEGEND", discipline: "plumbing", group: "Plumbing", sortOrder: 600 },
+    {
+      type: "create_text_note",
+      itemId: "note-p001-reducing-elbow",
+      ownerId: "sheet-p001",
+      at: { x: 420, y: 380 },
+      width: 350,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE / HEAT PUMP CONNECTION", bold: true }] },
+        { runs: [{ text: "Can a 1-inch copper supply leg turn 90° directly into a 2-inch main?" }] },
+        { runs: [{ text: heatBends.length ? "Listed reducing elbows — " + heatBends.map((bend) => bend.name).join(", ") : "No matching reducing elbow in this library. Allow a straight piece and a separate reducer." }] },
+        { runs: [{ text: "Preview reducing-start-elbow to draw the connection with the active library." }] },
+      ],
+    },
     {
       type: "create_text_note",
       itemId: "note-p001-short-takeoff",

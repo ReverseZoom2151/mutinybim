@@ -11,7 +11,8 @@
  * open end had to leave it straight out, so the "+" always forced a straight
  * piece before the first elbow.
  */
-import { DEFAULT_SETTINGS, builtinPartType, planCommit, validateModel, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from "../src";
+import { PackSet, activePackSet, contribute, definePack, PACK_CONTRACT_VERSION, withPackSet } from "../src/packs";
+import { FITTING_FAMILY_POINT, fittingBody, odOf, reducingElbows, DEFAULT_SETTINGS, builtinPartType, planCommit, validateModel, type Command, type ModelState, type RunFitting, type RunSegment, type RunSize } from "../src";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -159,5 +160,53 @@ describe("Route finishes with flex into a device (review video 39:41: \"the very
     const m = room();
     const moved = ok(m, { type: "move_elements", ids: ["sd-1"], delta: { x: 40 * FT, y: 0 } });
     expect(refused(moved, { type: "route_into_flex", route: far, to: { partId: "sd-1", connectorId: "neck" } })).toMatch(/flex/i);
+  });
+});
+
+describe("reducing elbows at a pipe end", () => {
+  const system = { id: "sys-h", kind: "hydronic_supply" as const, name: "Test loop" };
+  const copper = (inches: number) => ({ shape: "pipe" as const, nominalMm: IN * inches, material: "copper" as const });
+  const from = copper(1);
+  const to = copper(2);
+  const id = "testpair.bend";
+  const addon = definePack({ id: "testpair", name: "Synthetic reducing bend", version: "1.0.0", kernel: "^" + PACK_CONTRACT_VERSION }, [
+    contribute(FITTING_FAMILY_POINT, [{ family: {
+      id, name: "Test reducing elbow", smacnaType: "Test", domain: "pipe", fittingTypes: ["elbow"], shapes: ["pipe"],
+      angles: "90", params: [], geometry: "pipe_fitting", loss: "pipe_k", description: "Test only",
+      pipe: { services: ["water"], materials: ["copper"], joints: ["sweat"], form: "bend",
+        reducingElbows: [{ systemKind: system.kind, from, to, angleDeg: 90 }] },
+    } }]),
+  ]);
+  const start = () => ok(empty(), { type: "route_run", idPrefix: "A", levelId: "lvl-1", domain: "pipe", size: from, elevationMm: Z, system, points: [{ x: 0, y: 0 }, { x: 10 * FT, y: 0 }] });
+  const turn = { type: "route_run", idPrefix: "B", levelId: "lvl-1", domain: "pipe", size: to, system, from: { kind: "run_end", elementId: "A-s1", port: "end" }, points: [{ x: 10 * FT, y: -6 * FT }], turnAtStart: true } satisfies Command;
+
+  it("uses only an exact listed pair and preserves both links through validation and resize", () => {
+    expect(refused(start(), turn)).toMatch(/No matching reducing elbow/);
+    withPackSet(PackSet.create([...activePackSet().packs, addon]), () => {
+      expect(reducingElbows(system.kind, from, to, 90).map((f) => f.id)).toEqual([id]);
+      expect(reducingElbows(system.kind, to, from, 90)).toEqual([]);
+      expect(reducingElbows(system.kind, from, to, 45)).toEqual([]);
+      expect(reducingElbows(CW.kind, from, to, 90)).toEqual([]);
+      expect(reducingElbows(system.kind, from, { ...to, spec: "type_k" }, 90)).toEqual([]);
+      expect(refused(start(), { ...turn, size: copper(1.5) })).toMatch(/No matching reducing elbow/);
+      expect(refused(start(), { ...turn, fittings: { pipe_elbow_90: { family: "unknown.elbow" } } })).toMatch(/No matching reducing elbow/);
+      const m = ok(start(), turn);
+      expect(fits(m)).toHaveLength(1);
+      const elbow = fits(m)[0]!;
+      expect(elbow).toMatchObject({ family: id, fittingType: "elbow", ports: [
+        { size: from, link: { elementId: "A-s1", port: "end" } },
+        { size: to, link: { elementId: "B-s1", port: "start" } },
+      ] });
+      expect(validateModel(m)).toEqual([]);
+      expect(refused(m, { type: "resize_run", segmentId: "B-s1", profile: copper(1.5) })).toMatch(/reducing elbow/);
+      const rings = fittingBody(m.elements, elbow).tubes[0]!.rings;
+      const diameters = rings.map(({ a }) => 2 * Math.hypot(a.x, a.y, a.z));
+      expect(diameters[0]).toBeCloseTo(odOf(from));
+      expect(diameters.at(-1)).toBeCloseTo(odOf(to));
+      const resized = ok(m, { type: "resize_run", segmentId: "B-s1", profile: from });
+      expect(validateModel(resized)).toEqual([]);
+      expect(fits(resized)[0]?.family).not.toBe(id);
+      expect(validateModel({ ...m, elements: { ...m.elements, [elbow.id]: { ...elbow, family: fits(resized)[0]!.family! } } }).some((issue) => issue.code === "profile_incompatible")).toBe(true);
+    });
   });
 });

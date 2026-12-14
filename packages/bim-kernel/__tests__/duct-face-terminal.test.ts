@@ -71,3 +71,12 @@ it("refuses a second use of the same neck and a mismatched neck size", () => {
   expect(m.refused({ ...mount, idPrefix: "second" })).toMatch(/already connected/);
   expect(m.head.elements["second-f1"]).toBeUndefined();
 });
+
+it("does not treat a riser direction as a level terminal mount", () => {
+  const model = run(fixture(), { ...mount, points: [...mount.points] });
+  const tap = model.elements["mount-f1"];
+  if (tap?.kind !== "run_fitting" || !tap.host) throw new Error("Missing mounted terminal");
+  const invalid = { ...tap, host: { ...tap.host, dir: { x: 1, y: 0 } } };
+  const issues = validateModel({ ...model, elements: { ...model.elements, [tap.id]: invalid } });
+  expect(issues).toContainEqual(expect.objectContaining({ code: "disconnected", message: expect.stringMatching(/terminal neck flush/) }));
+});

@@ -1,9 +1,9 @@
 import type { SystemKind } from "../../parts";
 import { packFittingDefault, packFittingFamilies, packFittingFamily, packFittingFamilyRow } from "../../registry/fitting-family-point";
 import { activePackSet } from "../../packs/scope";
-import { isGravity } from "../pipe/design";
+import { isGravity, serviceOf } from "../pipe/design";
 import { pipeDefaultChoice, pipeSlotFor, type PipeFamilyInfo, type PipeSlotContext } from "../pipe/families";
-import { PIPE_JOINT_END_TYPE_PARAM } from "../pipe/specs";
+import { defaultPipeSpec, PIPE_JOINT_END_TYPE_PARAM } from "../pipe/specs";
 import type { FittingChoice, FittingSlot, FittingType, MepSystem, RunDomain, RunFitting, RunSize } from "../types";
 import { firstPartyFittingFamilyOwner } from "../../packs/first-party/manifests";
 import { packNotLoadedMessage } from "../../packs/set";
@@ -142,6 +142,20 @@ export function fittingFamilies(): readonly FittingFamily[] {
   return activePackSet().memo("kernel.fitting_family#all", () => packFittingFamilies());
 }
 
+type PipeEnd = Extract<RunSize, { shape: "pipe" }>;
+
+function matchesEnd(reviewed: PipeEnd, actual: PipeEnd): boolean {
+  return reviewed.material === actual.material && reviewed.materialId === actual.materialId
+    && (reviewed.spec ?? defaultPipeSpec(reviewed.material)) === (actual.spec ?? defaultPipeSpec(actual.material))
+    && Math.abs(reviewed.nominalMm - actual.nominalMm) < 1e-6;
+}
+
+/** Query the active library without changing the model. The same fit checks run at placement. */
+export function reducingElbows(systemKind: SystemKind, from: RunSize, to: RunSize, angleDeg: number): readonly FittingFamily[] {
+  return fittingFamilies().filter((family) => family.pipe?.reducingElbows &&
+    familyMismatch(family, { domain: "pipe", fittingType: "elbow", sizes: [from, to], angleDeg, systemKind }) === null);
+}
+
 /** Which slot a fitting of this type and these sizes fills. Pipe also needs the turn and, for drainage, which way the flow changes direction. */
 export function slotFor(type: FittingType, sizes: readonly RunSize[], pipe?: PipeSlotContext): FittingSlot {
   const a = sizes[0];
@@ -250,6 +264,21 @@ export function familyMismatch(
   const what = isBranch ? "a branch takeoff" : f.fittingType === "elbow" || f.fittingType === "offset" || f.fittingType === "accessory" ? `an ${f.fittingType}` : `a ${f.fittingType === "cap" ? "cap" : "transition"}`;
   if (family.domain !== f.domain) return `${family.name} is a ${family.domain} fitting; this is ${f.domain}`;
   if (!family.fittingTypes.includes(f.fittingType)) return `${family.name} isn't ${what}; pick ${what} type`;
+  if (f.domain === "pipe" && f.fittingType === "elbow") {
+    const [a, b] = f.sizes;
+    const pipe = family.pipe;
+    const pairs = pipe?.reducingElbows;
+    if (pairs || (a?.shape === "pipe" && b?.shape === "pipe" && Math.abs(a.nominalMm - b.nominalMm) >= 0.5)) {
+      const service = f.systemKind && serviceOf(f.systemKind);
+      if (!pairs || pipe?.form !== "bend" || f.sizes.length !== 2 || a?.shape !== "pipe" || b?.shape !== "pipe"
+        || a.material !== b.material || a.materialId !== b.materialId || !pipe.materials.includes(a.material)
+        || !service || !pipe.services.includes(service) || Math.abs(a.nominalMm - b.nominalMm) < 0.5
+        || !pairs.some((pair) => pair.systemKind === f.systemKind && pair.angleDeg === f.angleDeg
+          && matchesEnd(pair.from, a) && matchesEnd(pair.to, b))) {
+        return family.name + " has no reducing elbow listed for this service, turn and pair of pipe ends";
+      }
+    }
+  }
   const addOnWhy = packFittingFamilyRow(family.id)?.mismatch?.(family, f) ?? null;
   if (addOnWhy) return addOnWhy;
   const shapes = f.sizes.map(shapeOf);

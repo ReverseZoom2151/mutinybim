@@ -24,6 +24,14 @@ export interface PipeFamilyInfo {
   /** The joints it is made with, by the stored name a fitting keeps (`params.joint`; an end type's `stored` name). Frozen once stored. */
   readonly joints: readonly string[];
   readonly form: PipeForm;
+  /** A dedicated reducing bend. Every supported pair is listed in routing order,
+   * existing end first. A reversible product lists both orders. No implied sizes. */
+  readonly reducingElbows?: readonly {
+    readonly systemKind: SystemKind;
+    readonly from: PipeSize;
+    readonly to: PipeSize;
+    readonly angleDeg: number;
+  }[];
   /** Bends: centreline radius over the pipe's outside diameter. */
   readonly rOverD?: number;
   /** Branches: the angle the branch meets the run at, and whether it sweeps into it. */
