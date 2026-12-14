@@ -264,6 +264,23 @@ export class ImportService {
       const base = this.deps.landDeps(modelId);
       const deps: ImportLandDeps = {
         ...base,
+        // A restart after a submit must still leave a durable link to the
+        // proposal. Never open its sequencer until that link is recorded.
+        openBranch: async (branchModelId) => {
+          try {
+            await this.deps.runs.update(live.run.id, { branchModelId });
+          } catch (err) {
+            console.error("[bim-authority/import] saving the proposal id failed", { branchModelId, err });
+            try {
+              await base.closeBranch(branchModelId);
+            } catch (closeError) {
+              console.error("[bim-authority/import] closing the empty proposal failed", { branchModelId, closeError });
+              throw new ImportRefusal("No changes were submitted. The empty proposal may still be open. Check the branch list before trying again.");
+            }
+            throw new ImportRefusal("The proposal could not be recorded. Its empty branch was closed. Try again.");
+          }
+          return base.openBranch(branchModelId);
+        },
         createBranch: async (input) => {
           try {
             return await base.createBranch(input);

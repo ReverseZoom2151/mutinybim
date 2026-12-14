@@ -349,6 +349,41 @@ describe("i9 import service", () => {
     expect(await host.main.store.head()).toEqual(before);
   });
 
+  it("does not submit any records if the branch cannot be recorded before the first chunk", async () => {
+    const host = await InMemoryBranchHost.start(main());
+    const runs = new InMemoryImportRuns();
+    const update = runs.update.bind(runs);
+    const base = depsFor(host);
+    const openBranch = jest.fn(base.openBranch);
+    const closeBranch = jest.fn(base.closeBranch);
+    runs.update = async (id, patch) => {
+      if (patch.branchModelId) throw new Error("cannot store the proposal id");
+      await update(id, patch);
+    };
+    const open = () => new ImportService({
+      runs,
+      verify: async (token) => ({ userId: token }),
+      canRead: async () => true,
+      servedModelId: (m) => m,
+      mainHead: () => host.main.store.head(),
+      landDeps: () => ({ ...base, openBranch, closeBranch }),
+      convert: ({ read }): RunningConvert => ({
+        result: Promise.resolve(source(read.collectObjectEvidence ?? false)), cancel: () => {},
+      }),
+      allowedSource: () => true,
+    });
+    const owner = { userId: rao.id };
+    const id = await open().start("site-1", owner, {
+      name: "Proposal", personName: "J. Rao", referenceId: "ref-arch", versionId: "ver-arch-1", label: "Main St shell",
+      disciplines: ["architecture"], sourceUrl: "https://example.invalid/storage/v1/object/sign/x", sha256: "b".repeat(64),
+    });
+    for (let i = 0; i < 20 && runs.rows.get(id)?.status !== "failed"; i++) await settle();
+    expect(openBranch).not.toHaveBeenCalled();
+    expect(closeBranch).toHaveBeenCalledTimes(1);
+    expect(await runs.get(id)).toMatchObject({ status: "failed", landed: 0, branchModelId: null });
+    expect(await runs.ownsProposal(closeBranch.mock.calls[0]![0], owner.userId)).toBe(false);
+  });
+
   it.each([1, 2, 3])("recovers a completed proposal after %i missed final writes without replaying it", async (failures) => {
     const host = await InMemoryBranchHost.start(main());
     const runs = new InMemoryImportRuns();
