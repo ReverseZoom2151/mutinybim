@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { MAY_CHANGE_FORMS, ModelView, evaluateNothingElse, unreadableMayChange } from "../check";
+import { checkChangeRules } from "../change-preflight";
 import { parseRequestSet } from "../plan";
 
 const line = (id: string, may_change: unknown) => ({ id, nothing_else_changed: { may_add: "nothing", may_remove: "nothing", may_change } });
@@ -46,6 +47,18 @@ describe("the may_change bank lint", () => {
     expect(unreadableMayChange([line("B", "the LP-1 part")])).toEqual([]);
   });
 
+  it("reports physical line numbers and accepted forms without copying private text", () => {
+    const row = { ...line("A", "nothing except private project data"), task: "edit", model: "empty", request: "private" };
+    const text = "\r\n\r\n" + JSON.stringify(row);
+    const logs: string[] = [];
+    expect(checkChangeRules(text, parseRequestSet(text), (s) => logs.push(s))).toBe(false);
+    expect(logs.join(" ")).toContain("Line 3 (A)");
+    expect(logs.join(" ")).toContain("NAME without spaces");
+    expect(logs.join(" ")).not.toContain("private");
+    const valid = text.replace("nothing except private project data", "nothing (informational note)");
+    expect(checkChangeRules(valid, parseRequestSet(valid), () => undefined)).toBe(true);
+  });
+
   // The shipped sets, as of this change. New lines must be readable: these counts only go down.
   it.each([
     ["pilot.jsonl", 8],
@@ -54,5 +67,8 @@ describe("the may_change bank lint", () => {
   ])("%s has no more unreadable may_change pieces than it had (%i)", (file, most) => {
     const requests = parseRequestSet(readFileSync(path.join(__dirname, "..", "requests", file), "utf8"));
     expect(unreadableMayChange(requests).length).toBeLessThanOrEqual(most);
+    const text = readFileSync(path.join(__dirname, "..", "requests", file), "utf8").replace(/\r?\n/g, "\r\n");
+    expect(checkChangeRules(text, requests, () => undefined)).toBe(true);
+    expect(checkChangeRules(text + "\n", requests, () => undefined)).toBe(false);
   });
 });

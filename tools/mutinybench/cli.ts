@@ -97,6 +97,10 @@ async function main(argv: readonly string[]): Promise<number> {
     return 0;
   }
   if (first === "lint") {
+    if (rest.length && (rest.length !== 2 || rest[0] !== "--requests" || !rest[1] || rest[1].startsWith("--"))) {
+      say("usage: mutinybench lint [--requests <file.jsonl>]");
+      return 2;
+    }
     const at = rest.indexOf("--requests");
     const file = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS;
     const unread = unreadableMayChange(parseRequestSet(readFileSync(file, "utf8")));
