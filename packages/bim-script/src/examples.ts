@@ -198,6 +198,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["architecture", "door schedule", "handing", "glazed leaf", "glass door", "add-on field", "sheets"],
   },
   {
+    name: "exterior-part-check",
+    title: "Exterior part check",
+    builds: "Two fire department connections outside a building and a part high in a double-height hall, checked with the outside-the-building rule: the one whose type says location: exterior is not flagged, the unmarked one is, and the high part is inside. Or checks the Showcase's fire department connection on its east face.",
+    topics: ["fire protection", "fire department connection", "fdc", "outside the building", "exterior", "placement", "double height", "clashes"],
+  },
+  {
     name: "rooftop-unit",
     title: "Rooftop unit",
     builds: "A 10 ton rooftop unit built as a part type, placed on the roof, its supply and return ducts sized from airflow and routed down into two rooms, every duct tagged, and an equipment schedule on a sheet.",

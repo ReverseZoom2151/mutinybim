@@ -315,6 +315,20 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
   }, 120_000);
 
+  it("exterior-part-check: only the unmarked connection outside the building is flagged; the stated exterior one and the high part are not (idea 61)", async () => {
+    const { report } = await run("exterior-part-check");
+    expect(report).toEqual([{ label: "Outside the building", value: {
+      checked: 3, outside: [expect.stringMatching(/^FDC-PLAIN is outside the building: 2'-0" past the edge of slab/)],
+    } }]);
+  }, 120_000);
+
+  it("exterior-part-check finds nothing outside on the Showcase's east face without saving", async () => {
+    const source = (KIT_EXAMPLE_SOURCES["exterior-part-check"] ?? "").replace("default: false", "default: true");
+    const { steps, report } = await runExample(source, { repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase" });
+    expect(steps).toBe(0);
+    expect(report).toEqual([{ label: "Outside the building", value: { checked: 1, outside: [] } }]);
+  }, 120_000);
+
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
     const { model: m, label } = await run("small-office");
     expect(ofKind(m, "level")).toHaveLength(2);

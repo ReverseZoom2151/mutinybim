@@ -133,6 +133,7 @@ import {
   SHOWCASE_DIFFUSER,
   SHOWCASE_DOWNLIGHT_6,
   SHOWCASE_EXTERIOR_SCONCE,
+  SHOWCASE_FIRE_DEPT_CONNECTION,
   SHOWCASE_GAS_SERVICE_REGULATOR,
   SHOWCASE_GRAVITY_HOOD,
   SHOWCASE_INLINE_FAN,
@@ -1414,6 +1415,10 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "sofa-studio-l1", typeId: SHOWCASE_LOUNGE_SOFA.id, levelId: "L1", position: pt(40.2 * FT, 25.4 * FT), rotationDeg: 180, mark: "", values: { room: "Design Studio 104" } },
     { type: "place_part", partId: "coffee-studio-l1", typeId: SHOWCASE_COFFEE_TABLE.id, levelId: "L1", position: pt(40.2 * FT, 22.0 * FT), rotationDeg: 0, mark: "", values: { room: "Design Studio 104" } },
     { type: "place_part", partId: "chair-studio-l1", typeId: SHOWCASE_LOUNGE_ARMCHAIR.id, levelId: "L1", position: pt(36.2 * FT, 22.2 * FT), rotationDeg: 35, mark: "", values: { room: "Design Studio 104" } },
+    // A fire department connection on the east face (idea 61): outside the walls on purpose. Its type says location: exterior,
+    // so the outside-the-building check doesn't flag it; the P-001 note and the exterior-part-check script show that.
+    // No mark: a printed mark here would crowd the dense campus overview and the site plan.
+    { type: "place_part", partId: "fdc-1", typeId: SHOWCASE_FIRE_DEPT_CONNECTION.id, levelId: "L1", position: pt(W_ALL + 1.25 * FT, 9.0 * FT), offsetMm: Math.round(2.5 * FT), rotationDeg: 0, mark: "", values: { room: "East face" } },
     { type: "place_part", partId: "tree-studio-l1", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L1", position: pt(53.8 * FT, 2.4 * FT), rotationDeg: 30, mark: "", values: { room: "Design Studio 104" } },
     { type: "place_part", partId: "tree-conf-l2", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L2", position: pt(2.4 * FT, 2.6 * FT), rotationDeg: 15, mark: "", values: { room: "Conference 201" } },
     { type: "place_part", partId: "sofa-mezzanine-l2", typeId: SHOWCASE_LOUNGE_SOFA.id, levelId: "L2", position: pt(26.0 * FT, 11.4 * FT), rotationDeg: 180, mark: "", values: { room: "Mezzanine Gallery 203" } },
@@ -6828,6 +6833,16 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseInverseTrigAngleSheet());
   m = runCmds(m, showcaseShortTakeoffRuns());
   m = runCmds(m, showcaseShortTakeoffSheet(m));
+  m = runCmds(m, [
+    {
+      type: "create_text_note", itemId: "note-p001-exterior-fdc", ownerId: "sheet-p001", at: { x: 420, y: 330 }, width: 200,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE: A PART OUTSIDE THE WALLS ON PURPOSE", bold: true }] },
+        { runs: [{ text: "The fire department connection on the east face (fdc-1) is outside the building. Its type says Location: exterior, so the outside-the-building check doesn't flag it. The same part without that value is flagged." }] },
+        { runs: [{ text: "The check judges a part against the whole building: a head high in a double-height room, or under a roof past every floor, is inside. Try the exterior-part-check script." }] },
+      ],
+    },
+  ]);
   const foldingDoor = exampleFoldingLeaves();
   const foldingDoorAt = pt(W_ALL + 4 * FT, D_ALL / 2);
   m = runCmds(m, [

@@ -1309,6 +1309,37 @@ export const SHOWCASE_GAS_SERVICE_REGULATOR: { readonly id: string; readonly def
   },
 };
 
+/**
+ * Fire department connection (idea 61): a pipe accessory that belongs outside the building's walls. Its type says
+ * `location: exterior`, so the outside-the-building check leaves it alone. Synthetic values.
+ */
+export const SHOWCASE_FIRE_DEPT_CONNECTION: { readonly id: string; readonly definition: PartTypeDefinition } = {
+  id: "showcase:fire-dept-connection@1",
+  definition: {
+    familyName: "Fire department connection",
+    typeName: "Wall-mounted, two 2-1/2 in inlets",
+    category: "pipe_accessory",
+    description: "Synthetic wall-mounted fire department connection on the building's east face.",
+    typeParams: [txt("location", "Location")],
+    typeValues: { location: "exterior" },
+    instanceParams: [txt("room", "Location note")],
+    connectors: [],
+    geometry: [
+      // Body against the wall, two inlets pointing away from it (+X on the east face).
+      { kind: "box", center: [0, 0, 0], size: [120, 360, 200] },
+      { kind: "cylinder", center: [110, -90, 0], radius: 40, height: 100, axis: "x" },
+      { kind: "cylinder", center: [110, 90, 0], radius: 40, height: 100, axis: "x" },
+    ],
+    symbol: [
+      { kind: "rect", center: [0, 0], size: [120, 360], pen: "medium" },
+      { kind: "circle", center: [110, -90], radius: 40, pen: "thin" },
+      { kind: "circle", center: [110, 90], radius: 40, pen: "thin" },
+    ],
+    tagFields: ["mark"],
+    source: src(),
+  },
+};
+
 export const SHOWCASE_PART_TYPES = [
   SHOWCASE_RTU,
   SHOWCASE_EXHAUST_FAN,
@@ -1329,4 +1360,5 @@ export const SHOWCASE_PART_TYPES = [
   SHOWCASE_CONF_TABLE,
   ...SHOWCASE_HERO_FURNITURE_TYPES,
   SHOWCASE_GAS_SERVICE_REGULATOR,
+  SHOWCASE_FIRE_DEPT_CONNECTION,
 ] as const;

@@ -29,6 +29,24 @@ describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
 
+  it("leaves the east-face fire department connection unflagged because its type says exterior, and says so on P-001 (idea 61)", () => {
+    const text = sceneToSvg(buildSheetSceneFor(model, "sheet-p001", { projectName: "Showcase" })).replace(/ /g, " ");
+    expect(text).toContain("A PART OUTSIDE THE WALLS ON PURPOSE");
+    expect(text).toContain("exterior-part-check");
+    const engine = new LintEngine(activeLintRules().filter((rule) => rule.id === "outside-building"));
+    const flagged = (m: typeof model) => {
+      engine.build(m);
+      return engine.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.elementIds.includes("fdc-1")).map((f) => f.rule);
+    };
+    expect(flagged(model)).toEqual([]);
+    // The same connection without its stated location is outside the building.
+    const type = model.elements["showcase:fire-dept-connection@1"];
+    if (type?.kind !== "part_type") throw new Error("Missing the fire department connection type");
+    const { location: _location, ...rest } = type.definition.typeValues;
+    const unmarked = { ...type, definition: { ...type.definition, typeValues: rest } };
+    expect(flagged({ ...model, elements: { ...model.elements, [type.id]: unmarked } })).toEqual(["outside-building"]);
+  });
+
   it("checks ground contact and the specified finish grade on the south face of the north lawn wall on C-101", () => {
     const sheet = buildSheetSceneFor(model, "sheet-c101", { projectName: "Showcase" });
     expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("along the middle 8 ft of its south face");
