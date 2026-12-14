@@ -775,7 +775,7 @@ export default defineScript({
 });
 ```
 
-## Check outdoor air with and without zone splits
+## Zone airflow splits
 
 Compares Appendix A outdoor air checks for a two-zone system with and without people and area airflow components.
 

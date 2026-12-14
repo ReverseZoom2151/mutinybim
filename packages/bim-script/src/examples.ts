@@ -85,7 +85,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "zone-airflow-splits",
-    title: "Check outdoor air with and without zone splits",
+    title: "Zone airflow splits",
     builds: "Compares Appendix A outdoor air checks for a two-zone system with and without people and area airflow components.",
     topics: ["zone splits", "insufficient data", "occupant diversity", "multi-zone ventilation", "outdoor air"],
   },
