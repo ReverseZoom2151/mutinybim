@@ -4485,6 +4485,24 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "Optional named case: prepare-authored, delete and Undo. Review target / Site E&SC 2 must return." }] },
       ],
     },
+    // The part-headroom script reads this 1:1 sheet outline as its actual extrusion profile.
+    {
+      type: "add_drawing_item", itemId: "e001-part-outline", ownerId: "sheet-e001", shape: "polyline", closed: true,
+      points: Array.from({ length: 120 }, (_, i) => {
+        const angle = 2 * Math.PI * i / 120;
+        const radius = i % 4 < 2 ? 24 : 20;
+        return { x: 70 + radius * Math.cos(angle), y: 520 + radius * Math.sin(angle) };
+      }),
+    },
+    {
+      type: "create_text_note", itemId: "note-e001-part-headroom", ownerId: "sheet-e001",
+      at: { x: 108, y: 510 }, width: 240,
+      paragraphs: [
+        { runs: [{ text: "PART LIMITS   /   30-TOOTH WHEEL   /   1:1", bold: true }] },
+        { runs: [{ text: "Run part-headroom to check a 5 mm extrusion of this outline. Each tooth uses four corners, filling all 120 polygon corners." }] },
+        { runs: [{ text: "Compare the remaining outline edges and sketches in the report. The script leaves the model unchanged." }] },
+      ],
+    },
     // Mark SD-1(E) as Existing (halftone solid) and SD-2(D) as Demolished (dashed halftone + TO BE DEMOLISHED) on the One-Line Diagram
     {
       type: "set_element_phases",

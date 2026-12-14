@@ -956,7 +956,7 @@ export default defineScript({
   },
   {
     name: "PartBuilder.headroom",
-    summary: "How much of each part limit the part uses so far and what is left: sketches and profiles (200 each), features (400), drawing planes (100), the most corners in one parts.polygon (120) and the most edges in one outline (400). tightest names the limit with the least room; summary is one line for a report. A limit that is hit refuses with the number used and the cap.",
+    summary: "How much of each part limit the part uses so far and what is left: sketches and profiles (200 each), features (400), drawing planes (100), the most corners in one parts.polygon (120) and the most edges in one outline (400). tightest names the limit with the smallest fraction remaining. Run part-headroom to check the wheel on Showcase E-001. A limit that is hit refuses with the number used and the cap.",
     signature: "headroom(): { limits: readonly { limit: PartLimit; used: number; cap: number; left: number }[]; tightest: PartLimit; summary: string }",
     example: part(`${BOX}\n    const checked = b.check();\n    ctx.parts.define("acme.box.24", checked.definition);\n    ctx.report("Part headroom", checked.headroom.summary);`),
     topics: ["headroom", "part limits", "sketch limit", "corner limit", "polygon corners", "feature limit", "how many sketches"],
