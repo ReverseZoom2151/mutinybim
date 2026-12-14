@@ -12,6 +12,7 @@ import { activeServiceRegistry, serviceById } from "../services/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type Partition, type Vec2 } from "../types";
 import {
+  add3,
   angleBetween,
   connectorAccepts,
   connectorSize,
@@ -25,11 +26,13 @@ import {
   partConnector,
   portInfo,
   round3,
+  scale3,
   segmentAxis,
   sub3,
+  unit3,
   withLink,
 } from "./geometry";
-import { elbowTakeoffMm, portWidthAxis, segmentWidthAxis, straightPiece, takeoffDepth } from "./fittings/geometry";
+import { RISER_DEFAULT_WIDTH_AXIS, elbowTakeoffMm, portWidthAxis, segmentWidthAxis, straightPiece, takeoffDepth, transitionShape, transitionShiftVector, widthAxisFor } from "./fittings/geometry";
 import { domainHasFamilies, fittingFamilies, resolveFitting, slotFor, systemDefault } from "./fittings/library";
 import { hasSides, onItsSide, planDuctFrames } from "./orientation";
 import { RunPropagator, linkAt } from "./propagate";
@@ -322,6 +325,35 @@ class RouteBuilder {
   }
 }
 
+/**
+ * Where the transition a route places at a connector of another size sets the
+ * run, off the connector's centreline: nothing for a concentric one, the
+ * shift that keeps one side flat for an eccentric one.
+ */
+function transitionShiftAt(system: MepSystem, domain: RouteRun["domain"], a: Anchor, runSize: RunSize): RunPoint | null {
+  if (!a.size) return null;
+  const choice = chooseFitting(system, "transition", domain, [a.size, runSize], undefined, undefined);
+  const rf = resolveFitting(null, { fittingType: "transition", ports: [], domain, ...choice.fields });
+  if (!rf) return null;
+  const shape = transitionShape(a.size, runSize, rf);
+  if (Math.abs(shape.shiftW) < 0.05 && Math.abs(shape.shiftH) < 0.05) return null;
+  if (isVertical(a.outward)) {
+    refuse("unsupported_geometry", `An eccentric transition right on ${a.label}, which faces ${a.outward.z < 0 ? "down" : "up"}, can't be set off its centreline yet; use a concentric transition there`);
+  }
+  return round3(transitionShiftVector(shape, a.outward, widthAxisFor(a.outward, RISER_DEFAULT_WIDTH_AXIS)));
+}
+
+/** "Past the end of …'s eccentric transition the run sits 0'-4" to its left …": where the route's point next to that connector has to go. */
+function eccentricLineWords(a: Anchor, shift: RunPoint, which: "start" | "end", units: UnitSystem): string {
+  const left = widthAxisFor(a.outward, RISER_DEFAULT_WIDTH_AXIS);
+  const side = dot3(shift, left);
+  const parts: string[] = [];
+  if (Math.abs(side) >= 0.05) parts.push(`${lengthText(Math.abs(side), units)} to the ${side > 0 ? "left" : "right"} of the connector's (looking out of it)`);
+  if (Math.abs(shift.z) >= 0.05) parts.push(`${lengthText(Math.abs(shift.z), units)} ${shift.z > 0 ? "higher" : "lower"}`);
+  const point = which === "start" ? "next" : "last";
+  return `Past the eccentric transition at ${a.label}, the run's centreline sits ${parts.join(" and ")}, so its flat side stays flush; put the route's ${point} point on that line, straight out from the connector`;
+}
+
 /** The route's height where it meets an end: where it starts, or after its last rise or drop. */
 function heightAt(cmd: RouteRun, which: "start" | "end"): number {
   if (which === "start") return cmd.elevationMm;
@@ -342,7 +374,7 @@ function turnDepthMm(system: MepSystem, size: RunSize, domain: RouteRun["domain"
 }
 
 /** Nodes of the route in 3D, anchors included, before fittings are chosen. */
-function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, turnDepth: (a: Anchor) => number, slopeAngles: readonly number[] = [45]): RunPoint[] {
+function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, turnDepth: (a: Anchor) => number, slopeAngles: readonly number[] = [45], elevationMm: number = b.cmd.elevationMm): RunPoint[] {
   const { cmd } = b;
   const tol = b.model.settings.connectorToleranceMm;
   const len = (mm: number): string => lengthText(mm, unitSystemOf(b.model));
@@ -355,7 +387,7 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
   let plan: Array<Vec2 & { elevationMm?: number }> = cmd.points.map((p) => ({ x: r3(p.x), y: r3(p.y), ...(p.elevationMm !== undefined ? { elevationMm: r3(p.elevationMm) } : {}) }));
   const lastRise = [...plan].reverse().find((p) => p.elevationMm !== undefined);
   if (lastRise?.elevationMm !== undefined) lastRise.elevationMm = snapTo(end, lastRise.elevationMm);
-  const given = r3(cmd.elevationMm);
+  const given = r3(elevationMm);
   const fromStart = snapTo(start, given);
   // With no rise along the way, the run is one height end to end: either connector can set it.
   const elev = fromStart !== given || lastRise ? fromStart : snapTo(end, given);
@@ -551,7 +583,14 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
   const maxTurn = anyAngleTurnLimit(cmd.domain) ?? undefined;
   // Rises slope at the angles the run's elbow families are made for (`runSlopeAngles`).
   const riseSlopes = runSlopeAngles(cmd.domain, system.systemKind, cmd.size);
-  let nodes = routeNodes(b, start, end, turnDepth, riseSlopes);
+  // An eccentric transition at a connector of another size sets the run beside the connector's centreline, so its flat side stays flush.
+  const startShift = start?.size ? transitionShiftAt(fitSystem, cmd.domain, start, cmd.size) : null;
+  const endShift = end?.size ? transitionShiftAt(fitSystem, cmd.domain, end, cmd.size) : null;
+  const shifted = (a: Anchor | null, by: RunPoint | null): Anchor | null => (a && by ? { ...a, position: round3(add3(a.position, by)), label: `${a.label} (past its eccentric transition)` } : a);
+  // With no height given, the run takes the connector's height moved by a flat-top or flat-bottom transition.
+  const heightShift = given.elevationMm !== undefined ? 0 : start ? (startShift?.z ?? 0) : (endShift?.z ?? 0);
+  const routeElevation = cmd.elevationMm + heightShift;
+  let nodes = routeNodes(b, shifted(start, startShift), shifted(end, endShift), turnDepth, riseSlopes, routeElevation);
   if (nodes.length < 2) refuse("invalid_value", "A route needs at least two points far enough apart");
   if (profile && (b.otherLevels.size > 0 || nodes.some((point) => Math.abs(point.z - (nodes[0]?.z ?? point.z)) > 0.001))) {
     refuse("unsupported_geometry", "A profile path stays level. Use separate level runs instead of a riser or slope");
@@ -644,6 +683,15 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (typeof elbow === "string") refuse("unsupported_geometry", elbow, [turnOn.elementId]);
     turnAtStartDeg = elbow;
   }
+  // Past an eccentric transition the run is set to one side: its next point has to be on that line, not on the connector's centreline.
+  // An angular tolerance alone admits an arbitrarily large offset on a long leg.
+  const offLine = (a: Anchor, from: RunPoint, to: RunPoint) => {
+    const delta = sub3(to, from), axis = unit3(a.outward);
+    const along = dot3(delta, axis);
+    return along <= 0 || len3(sub3(delta, scale3(axis, along))) > model.settings.connectorToleranceMm;
+  };
+  if (start && startShift && offLine(start, pts[0]!, pts[1]!)) refuse("unsupported_geometry", eccentricLineWords(start, startShift, "start", unitSystemOf(model)));
+  if (end && endShift && offLine(end, pts[pts.length - 1]!, pts[pts.length - 2]!)) refuse("unsupported_geometry", eccentricLineWords(end, endShift, "end", unitSystemOf(model)));
   if (start && !turnOn && dot3(firstLeg, start.outward) < 0.999) refuse("unsupported_geometry", `The run has to leave ${start.label} straight out of it`);
   if (end && dot3(lastLeg, end.outward) > -0.999) refuse("unsupported_geometry", `The run has to arrive at ${end.label} straight into it`);
   for (const a of [start, end]) {
@@ -874,7 +922,8 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
         fittingType: "transition",
         label: fittingLabel("transition", rules, null),
         position: at,
-        ports: [port("a", at, p3(-intoRun.x, -intoRun.y, -intoRun.z), a.size, a.ref), port("b", at, intoRun, cmd.size, { elementId: seg.id, port: which })],
+        // The connector's side stays on the connector; an eccentric transition's run side sits where it sets the run.
+        ports: [port("a", a.position, p3(-intoRun.x, -intoRun.y, -intoRun.z), a.size, a.ref), port("b", at, intoRun, cmd.size, { elementId: seg.id, port: which })],
       });
       linkSeg(i, which, { elementId: f.id, port: "b" });
       anchorEdit(a.ref, { elementId: f.id, port: "a" });

@@ -722,6 +722,13 @@ export default defineScript({
     topics: ["connect", "equipment", "connector", "from"],
   },
   {
+    name: "routes.eccentricTransition",
+    summary: "Use as fittings in routes.along for a duct size change at a horizontal connector or run end. Left and right are relative to looking out of the anchored connector. Put the adjacent route point on the new centreline, offset toward the selected face by half the old size minus half the new size. For flat top or bottom, omit height to inherit the adjusted elevation. The route refuses an off-line point or a shift at a vertical connector.",
+    signature: 'eccentricTransition(flat: "left" | "right" | "top" | "bottom"): NonNullable<RouteSpec["fittings"]>',
+    example: KIT_EXAMPLE_SOURCES["eccentric-transition"]!,
+    topics: ["eccentric transition", "flat side", "flat top", "duct reducer", "keep flush", "offset duct", "change duct size", "duct transition"],
+  },
+  {
     name: "routes.atRunEnd",
     summary: "A route end at an open end of a run (continue a duct or pipe). From a straight piece's open end the first leg has to leave straight out, or the kernel refuses the route; `turnAtStart: true` on the route lets that first leg turn with its elbow right on the end (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port).",
     signature: "atRunEnd(elementId: string, port: \"start\" | \"end\" | string): RouteEnd",

@@ -58,6 +58,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("eccentric-transition keeps all three west faces aligned", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["eccentric-transition"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.report).toEqual([{ label: "Kitchen 202", value: [
+      { widthMm: 600, centerMm: -30000, westMm: -30300 },
+      { widthMm: 400, centerMm: -30100, westMm: -30300 },
+      { widthMm: 250, centerMm: -30175, westMm: -30300 },
+    ] }]);
+  });
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
