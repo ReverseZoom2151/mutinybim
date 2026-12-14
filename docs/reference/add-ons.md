@@ -172,8 +172,8 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | --- | --- |
 | Add-on library rows | 4 |
 | Assembly rating kinds | 2 |
-| Bodies by class | 3 |
-| Element classes | 10 |
+| Bodies by class | 4 |
+| Element classes | 11 |
 | Element kinds | 3 |
 | Field providers | 1 |
 | IFC import rules | 2 |
@@ -183,7 +183,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Material layer sets | 9 |
 | Materials | 41 |
 | Parameter sets | 1 |
-| Plan graphics by class | 2 |
+| Plan graphics by class | 3 |
 | Starter element types | 7 |
 | Surface faces | 1 |
 | Tag style presets | 5 |

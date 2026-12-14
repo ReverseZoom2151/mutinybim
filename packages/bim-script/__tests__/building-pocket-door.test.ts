@@ -56,6 +56,11 @@ describe("building.door pocket option", () => {
     expect((m.elements.p3 as Opening).values).toMatchObject({ "architecture.door_operation": "DOUBLE_DOOR_SLIDING", "architecture.door_pocket": true });
   });
 
+  it("allows an instance to override a type pocket with an ordinary sliding leaf", async () => {
+    const m = await withDoors([{ id: "p4", along: units.ft(5), width: units.in(32), operation: "sliding_left", pocket: false }]);
+    expect((m.elements.p4 as Opening).values).toMatchObject({ "architecture.door_pocket": false });
+  });
+
   it("refuses a pocket on a door that swings", async () => {
     await expect(withDoors([{ id: "s1", along: units.ft(5), width: units.in(32), pocket: true, operation: "SINGLE_SWING_LEFT" }])).rejects.toThrow(
       `A pocket door slides into its wall; SINGLE_SWING_LEFT doesn't slide. Use operation "sliding_left", "sliding_right" or "sliding_double", or leave it out.`,

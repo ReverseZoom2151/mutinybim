@@ -63,6 +63,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "pocket-and-casing",
+    title: "Draw a pocket door beside a cased opening",
+    builds: "One wall and a schedule comparing the leafless opening with a pocket door. Set showcase to inspect A-102 and A-103 without edits.",
+    topics: ["door", "pocket door", "cased opening", "trim", "passage", "no leaf", "sliding", "schedule"],
+  },
+  {
     name: "reviewed-title-block",
     title: "Bind reviewed project and contract identifiers",
     builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",

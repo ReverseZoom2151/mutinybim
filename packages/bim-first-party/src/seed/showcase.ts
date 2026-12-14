@@ -1077,7 +1077,9 @@ function buildShowcase(modelId: string): ModelState {
 
     // Level 2 Doors & Windows (ASHRAE 90.1-2019 CZ 4A thermal properties authored on exterior openings)
     // D201 is a pocket door (idea bank #394). Its leaf slides north into a pocket in the core wall, clear of R-201 and the wet-wall tee; A-102 draws the pocket dashed and A-103's door schedule reads "Pocket, sliding to right".
-    ...opening("d-201", "L2", "w-l2-core", "door", 10 * FT, 3 * FT, 7 * FT, "D201", { "architecture.door_operation": "SLIDING_TO_RIGHT", "architecture.door_pocket": true, "host.side": -1 }),
+    // Leafless opening at 3 ft, before the receptacle at 6 ft and D201 at 8.75 ft. Keep the pocket south of column C2B-2 at 14 ft.
+    { type: "create_hosted", elementId: "co-201", kind: "opening", openingType: "cased_opening", hostId: "w-l2-core", s: Math.round(3 * FT), side: 1, size: { widthMm: Math.round(3 * FT), heightMm: Math.round(7 * FT) }, mark: "CO201" },
+    ...opening("d-201", "L2", "w-l2-core", "door", 8.75 * FT, 3 * FT, 7 * FT, "D201", { "architecture.door_operation": "SLIDING_TO_RIGHT", "architecture.door_pocket": true, "host.side": -1 }),
     ...opening("d-202", "L2", "w-l2-s-cedar", "door", 8 * FT, 7 * FT, 8 * FT, "D202", { "architecture.door_operation": "SLIDING_TO_RIGHT", "host.side": -1, "architecture.thermal_transmittance": 2.04, "architecture.shgc": 0.34 }),
     ...opening("d-203", "L2", "w-l2-core", "door", 25 * FT, 3 * FT, 7 * FT, "D203", { "architecture.door_operation": "SINGLE_SWING_LEFT", "host.side": -1 }),
     ...opening("win-201", "L2", "w-l2-s-west", "window", 9 * FT, 8 * FT, 5.5 * FT, "W201", { "architecture.window_partitioning": "TRIPLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(2.5 * FT), "architecture.thermal_transmittance": 1.98, "architecture.shgc": 0.34 }),
@@ -2544,7 +2546,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "os-b1", typeId: occ.id, levelId: "L1", position: pt(49.5 * FT, 11.5 * FT), offsetMm: CEILING_Z, mark: "OS-1", values: { switch_leg: "b", control_type: "low_voltage" } },
     { type: "place_part", partId: "sw-c1", typeId: sw1.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(8.2 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "SW-C1", values: { switch_leg: "c", control_type: "line_voltage" } },
     { type: "place_part", partId: "sw-d1", typeId: sw1.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(15.0 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "PC-1", values: { switch_leg: "d", control_type: "low_voltage" } },
-    { type: "place_part", partId: "sw-e1", typeId: swD.id, levelId: "L2", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l2-core", stationMm: Math.round(11.0 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "SW-E1", values: { switch_leg: "e", control_type: "0-10v" } },
+    { type: "place_part", partId: "sw-e1", typeId: swD.id, levelId: "L2", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l2-core", stationMm: Math.round(6.75 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "SW-E1", values: { switch_leg: "e", control_type: "0-10v" } },
 
     // ZERO-CLASH Coordinated Recessed LED Luminaires (277V from HP-1) — photometrically verified for IES normal & NFPA 101 egress!
     // Zone A — Reception & Break 103 architectural downlight grid (clear of col-l1-1 (26,14), SD-3/4, RG-2!)
@@ -3138,6 +3140,7 @@ function buildShowcase(modelId: string): ModelState {
     },
     { type: "create_view", viewId: "view-sched-doors", name: "Door Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
       ...DOOR_SCHEDULE,
+      source: { kind: "classes", classes: ["arch.door", "arch.cased_opening"], includeSubclasses: true },
       // The Architecture add-on's editable value, next to the read-only swing evidence.
       columns: [
         ...DOOR_SCHEDULE.columns,

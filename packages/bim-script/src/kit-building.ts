@@ -507,8 +507,8 @@ function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; reado
   }
   if (spec.pocket) {
     if (!op || !["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING"].includes(op)) throw new Error(`A pocket door slides into its wall; ${op} doesn't slide. Use operation "sliding_left", "sliding_right" or "sliding_double", or leave it out.`);
-    extra["architecture.door_pocket"] = true;
   }
+  if (spec.pocket !== undefined) extra["architecture.door_pocket"] = spec.pocket;
   if (op) extra["architecture.door_operation"] = op;
   if (spec.glazedLeaf !== undefined && op && op !== "SINGLE_SWING_LEFT" && op !== "SINGLE_SWING_RIGHT") {
     throw new Error("Use glazedLeaf on a left or right single swing door, or omit it for other operations.");
@@ -760,6 +760,16 @@ const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
   level: true, from: true, to: true, width: true, topLevel: true, arrivalSlabId: true, risers: true,
   flightRisers: true, flight1Risers: true, form: true, turn: true,
   landingDepth: true, wellGap: true, material: true, id: true,
+});
+/** Rough cut dimensions include the jambs and head. */
+export interface CasedOpeningSpec extends OpeningSpec {
+  readonly width: Measure;
+  readonly height: Measure;
+}
+const CASED_OPENING_OPTIONS = knownOptionKeys<CasedOpeningSpec>({
+  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  typeId: true, mark: true, material: true, frameDepth: true, external: true,
+  values: true, id: true,
 });
 const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,
@@ -1656,6 +1666,16 @@ export const building = {
       }
     }
     ctx.edit({ type: "set_element_values", elementIds: [doorId], values: patch });
+  },
+  /** A passage with two jambs and a head, without a leaf or hardware. */
+  opening(ctx: ScriptContext, spec: CasedOpeningSpec): string {
+    assertKnownOptions(spec, CASED_OPENING_OPTIONS, "opening");
+    if (!spec.width || !spec.height || mm(spec.width, "Width") <= 100 || mm(spec.height, "Height") <= 100)
+      throw new Error("Give a cased opening a rough width and height over 100 mm to fit its trim.");
+    if (spec.frameDepth && mm(spec.frameDepth, "Frame depth") <= 0) throw new Error("Frame depth must be positive.");
+    if (Object.keys(spec.values ?? {}).some(key => key.startsWith("architecture.door_") || key === "architecture.glazed_leaf"))
+      throw new Error("A cased opening has no door leaf. Use building.door for door properties.");
+    return opening(ctx, "cased_opening", spec);
   },
   /**
    * A plain opening in a wall that nothing fills: a sleeve or framed hole a pipe or duct is meant to pass through.

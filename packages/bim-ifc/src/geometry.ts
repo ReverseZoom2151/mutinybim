@@ -225,8 +225,8 @@ export class GeometryWriter {
   }
 
   /** Registered rectangular frame and glass parts in the opening's local coordinates. */
-  glazedOpening(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
-    if (!parts.some((p) => p.look === "glazing")) return null;
+  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+    if (!parts.length) return null;
     const a = angleDeg * Math.PI / 180;
     const c = Math.cos(a), s = Math.sin(a);
     const boxes = [];
@@ -241,6 +241,7 @@ export class GeometryWriter {
       if (xs.some((x) => between(x, min.x, max.x)) || ys.some((y) => between(y, min.y, max.y))) return null;
       boxes.push({ min, max, glass: look === "glazing" });
     }
+    if (!boxes.some(box => box.glass)) return this.shape(...boxes.map(box => this.boxItem(box.min, box.max)!));
     // The native look distinguishes clear and opaque parts. These presentation
     // styles carry that distinction without inventing optical property values.
     const style = (rgb: number[], transparency: number) => {

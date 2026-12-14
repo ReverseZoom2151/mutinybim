@@ -1297,6 +1297,13 @@ export default defineScript({
     topics: ["opening", "sleeve", "penetration", "floor opening", "slab hole", "core drill", "riser", "pipe through floor", "floor penetration", "cut slab"],
   },
   {
+    name: "building.opening",
+    summary: "Place a cased passage with jambs and head trim and no door leaf. Width and height include trim and must exceed 100 mm. Use arch.cased_opening in a class schedule. For a service sleeve use building.wallOpening.",
+    signature: "opening(ctx: ScriptContext, spec: CasedOpeningSpec): string",
+    example: KIT_EXAMPLE_SOURCES["pocket-and-casing"]!,
+    topics: ["cased opening", "passage", "no leaf", "trim", "doorway", "pocket door", "architecture"],
+  },
+  {
     name: "building.wallOpening",
     summary: "A plain opening in a wall that nothing fills (a sleeve or framed hole for a pipe or duct), its centre `along` the wall from its start and its bottom `sill` above the wall's floor; a straight run that passes through it is listed as a `penetration`, not a `clash-hard`. Use `diameter` for a round bore or `width` and `height` for a rectangle. Returns its id.",
     signature: "wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string",

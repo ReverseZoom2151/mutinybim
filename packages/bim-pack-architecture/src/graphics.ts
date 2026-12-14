@@ -188,6 +188,24 @@ function bifoldPair(anchor: Vec2, dir: Vec2, f: OpeningFrame, spanW: number, out
   out.push({ form: "line", a: p1, b: add(anchor, mul(dir, spanW)), pen: "thin", dash: "dashed" });
 }
 
+/** The same host mask and jambs as a door, without a leaf, swing or track. */
+export const CASED_OPENING_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
+  classId: "arch.cased_opening",
+  label: "Cased opening",
+  planGraphics(el, ctx) {
+    const f = frameOf(el, ctx.elements);
+    if (!f) return null;
+    const jamb = Math.min(50, f.width * 0.12);
+    const out: PlanGraphic[] = [
+      { form: "polyline", points: boxPoly(f.centre, f.u, f.n, -f.width / 2, f.width / 2, -f.face, f.face), closed: true, pen: "none", fill: "#ffffff" },
+      { form: "polyline", points: boxPoly(f.a, f.u, f.n, 0, jamb, -f.face, f.face), closed: true, pen: "thin" },
+      { form: "polyline", points: boxPoly(f.b, f.u, f.n, -jamb, 0, -f.face, f.face), closed: true, pen: "thin" },
+    ];
+    mark(f, ctx.elements, el.id, out);
+    return out;
+  },
+};
+
 export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: "arch.door",
   label: "Door swing",
@@ -424,4 +442,4 @@ export const WINDOW_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   },
 };
 
-export const ARCHITECTURE_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = [DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS];
+export const ARCHITECTURE_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = [DOOR_PLAN_GRAPHICS, WINDOW_PLAN_GRAPHICS, CASED_OPENING_PLAN_GRAPHICS];

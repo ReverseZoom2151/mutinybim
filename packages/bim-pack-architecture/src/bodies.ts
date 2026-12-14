@@ -1,5 +1,5 @@
 import { hostLineOf, hostVoidRow, wallBaseAtMm, type BimElement, type ClassSolidPart, type ClassSolidsRow, type KindSolidContext, type Vec2 } from "@permitzip/bim-kernel";
-import { resolveDoorOperation, resolveDoorSide, WINDOW_PARTITIONING_KEY } from "./graphics";
+import { isPocketDoor, resolveDoorOperation, resolveDoorSide, WINDOW_PARTITIONING_KEY } from "./graphics";
 import { GLAZED_LEAF_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
 import { valueOf } from "./values";
@@ -112,6 +112,19 @@ function glazedPanel(h: Hole, a: number, b: number, offset: number, top: number,
   out.push(box(h, a + stile, b - stile, offset - GLASS_MM / 2, offset + GLASS_MM / 2, h.lo + bottomRail, top - stile, "glazing"));
 }
 
+/** Three-sided lining only. The wall void stays open to the floor. */
+export const CASED_OPENING_BODY: ClassSolidsRow = {
+  classId: "arch.cased_opening",
+  label: "Cased opening jambs and head",
+  solids(el, ctx) {
+    const h = holeOf(el, ctx);
+    if (!h) return null;
+    const out: ClassSolidPart[] = [];
+    frame(h, h.lo, out);
+    return out;
+  },
+};
+
 export const DOOR_BODY: ClassSolidsRow = {
   classId: "arch.door",
   label: "Door frame and leaf",
@@ -129,7 +142,7 @@ export const DOOR_BODY: ClassSolidsRow = {
     const top = h.hi - FRAME_FACE_MM;
     if ((op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT") && valueOf(el, ctx.elements, GLAZED_LEAF_KEY) === true) {
       glazedPanel(h, s0, s1, (d0 + d1) / 2, top, out);
-    } else if (op.includes("SLIDING")) {
+    } else if (op.includes("SLIDING") && !isPocketDoor(el, ctx.elements)) {
       const mid = (s0 + s1) / 2;
       glazedPanel(h, s0, mid + 20, -LEAF_MM * 0.45, top, out);
       glazedPanel(h, mid - 20, s1, LEAF_MM * 0.45, top, out);
@@ -248,4 +261,4 @@ export const RAILING_BODY: ClassSolidsRow = {
   },
 };
 
-export const ARCHITECTURE_BODIES: readonly ClassSolidsRow[] = [DOOR_BODY, WINDOW_BODY, RAILING_BODY];
+export const ARCHITECTURE_BODIES: readonly ClassSolidsRow[] = [DOOR_BODY, WINDOW_BODY, RAILING_BODY, CASED_OPENING_BODY];

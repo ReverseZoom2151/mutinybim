@@ -1233,12 +1233,17 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const openingName = mark ?? (cls.entity === PROXY && kindWords ? kindWords.charAt(0).toUpperCase() + kindWords.slice(1) : null);
       let body: StepRef | null = null;
       if (el.width > 0 && el.height > 0 && depth > 0) {
-        if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
+        // Reuse the same three-sided casing and closed pocket leaves as the model.
+        // A solid proxy across the entire passage would seal a cased opening.
+        if (el.openingType === "cased_opening" || (el.openingType === "door" && elementTypeValue(els, el, "architecture.door_pocket") === true)) {
+          const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
+          if (parts) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
+        } else if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
           const operation = elementTypeValue(els, el, "architecture.door_operation");
           // Blank operations fall back to the handing or default swing in Architecture.
           if (typeof operation !== "string" || !operation.trim() || /^SINGLE_SWING_(LEFT|RIGHT)$/i.test(operation.trim())) {
             const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
-            if (parts) body = geo.glazedOpening(parts, { ...el.position, z: wallBase + sill }, angle);
+            if (parts?.some(p => p.look === "glazing")) body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
           }
         }
         body ??= geo.box({ x: -el.width / 2, y: -depth / 2, z: 0 }, { x: el.width / 2, y: depth / 2, z: el.height });

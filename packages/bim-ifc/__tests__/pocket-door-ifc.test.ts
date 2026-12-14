@@ -9,6 +9,8 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DOOR_OPERATION_KEY, DOOR_POCKET_KEY } from "@permitzip/bim-pack-architecture";
+import { importIfc } from "../src";
+import { hostModel } from "./i9-fixtures";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { exported, ofType, ref, refs, text } from "./a13a-ifc-support";
 
@@ -36,6 +38,20 @@ describe("a pocket door in IFC", () => {
     expect(rel && refs(rel, 4)).toContain(door.id);
 
     // The cased opening beside it is no door: it has no leaf, so no operation and no pocket.
-    expect(ofType(file, "IFCOPENINGELEMENT").length).toBeGreaterThanOrEqual(2);
+    expect(ofType(file, "IFCOPENINGELEMENT")).toHaveLength(2);
+    const casing = ofType(file, "IFCBUILDINGELEMENTPROXY").find(p => text(p, 2) === "C1");
+    expect(casing).toBeDefined();
+    const parts = (product: typeof door) => {
+      const representation = file.entities.get(ref(product, 6))!;
+      return refs(file.entities.get(refs(representation, 2)[0]!)!, 3);
+    };
+    expect(parts(casing!)).toHaveLength(3); // jambs and head only
+    expect(parts(door)).toHaveLength(4); // plus one leaf
+    const plan = importIfc(step, {
+      model: hostModel(), referenceId: "ref", sourceKey: "test", sourceId: "v1", label: "Pocket", disciplines: ["architecture"],
+    });
+    const incoming = plan.records.filter(row => row.kind === "opening");
+    expect(incoming).toHaveLength(1);
+    expect(incoming[0]?.values).toMatchObject({ [DOOR_POCKET_KEY]: true, [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT" });
   });
 });
