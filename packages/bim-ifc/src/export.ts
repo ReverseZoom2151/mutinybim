@@ -83,7 +83,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
-import { elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
+import { beamDimensions, elementTypeOf, elementTypeValue } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, type Section, type Vec3 } from "./geometry";
 import { sortGridAxes } from "./grid-axes";
@@ -360,8 +360,11 @@ function byId<T extends { readonly id: string }>(a: T, b: T): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+/** IfcLabel and IfcIdentifier (a Tag) hold up to 255 characters; the model's MARK_MAX_LENGTH is the same, so a mark is written whole. */
+const IFC_LABEL_MAX = 255;
+
 function str255(s: string): StepValue {
-  return s === "" ? $ : str(s.length > 255 ? s.slice(0, 255) : s);
+  return s === "" ? $ : str(s.length > IFC_LABEL_MAX ? s.slice(0, IFC_LABEL_MAX) : s);
 }
 
 /** Where the schema keeps a person's own words when the enumeration has no member for them. */
@@ -1055,7 +1058,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       if (typeof v === "number") return v > 0 ? real(v) : $;
       return v ?? $;
     });
-    const ref = g.add(cls.entity.toUpperCase(), [str(guid), $, opt(name), $, opt(cls.objectType), placement ?? $, body ?? $, opt(tag), ...tail]);
+    const ref = g.add(cls.entity.toUpperCase(), [str(guid), $, opt(name), $, opt(cls.objectType), placement ?? $, body ?? $, tag === null ? $ : str255(tag), ...tail]);
     tally(cls.entity);
     counts.elements++;
     let missingClass: string | null = null;
@@ -1213,7 +1216,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       // The host's base is measured from the host's level; the opening is placed in its own level's frame, which
       // can be another storey (a door on Level 2 in a wall standing on Level 1). Move the base into that frame.
       const frameZ = (levelId: string | null): number => (levelId ? (levelElevations.get(levelId) ?? 0) : 0);
-      const hostBase = hostEl ? wallBaseAtMm(hostEl, el.offset) + frameZ(placementLevelOf(hostEl)) - frameZ(placementLevelOf(el)) : 0;
+      const wallBase = hostEl ? wallBaseAtMm(hostEl, el.offset) : 0;
+      const hostBase = hostEl ? wallBase + frameZ(placementLevelOf(hostEl)) - frameZ(placementLevelOf(el)) : 0;
       const angle = line ? (Math.atan2(line.end.y - line.start.y, line.end.x - line.start.x) * 180) / Math.PI : 0;
       const depth = line?.widthMm ?? 0;
       const placement = geo.placement(frame, geo.turned({ x: el.position.x, y: el.position.y, z: hostBase + sill }, angle));
@@ -1227,7 +1231,18 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const mark = el.mark.trim() || null;
       const kindWords = el.openingType.replace(/[_\s]+/g, " ").trim();
       const openingName = mark ?? (cls.entity === PROXY && kindWords ? kindWords.charAt(0).toUpperCase() + kindWords.slice(1) : null);
-      const body = el.width > 0 && el.height > 0 && depth > 0 ? geo.box({ x: -el.width / 2, y: -depth / 2, z: 0 }, { x: el.width / 2, y: depth / 2, z: el.height }) : null;
+      let body: StepRef | null = null;
+      if (el.width > 0 && el.height > 0 && depth > 0) {
+        if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
+          const operation = elementTypeValue(els, el, "architecture.door_operation");
+          // Blank operations fall back to the handing or default swing in Architecture.
+          if (typeof operation !== "string" || !operation.trim() || /^SINGLE_SWING_(LEFT|RIGHT)$/i.test(operation.trim())) {
+            const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
+            if (parts) body = geo.glazedOpening(parts, { ...el.position, z: wallBase + sill }, angle);
+          }
+        }
+        body ??= geo.box({ x: -el.width / 2, y: -depth / 2, z: 0 }, { x: el.width / 2, y: depth / 2, z: el.height });
+      }
       const resolveIfcDoorOp = (): Readonly<Record<string, StepValue>> => {
         const stated = statedEnum("OperationType", elementTypeValue(els, el, "architecture.door_operation"));
         if (stated) return stated;
@@ -1357,8 +1372,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const dy = el.end.y - el.start.y;
       const len = Math.hypot(dx, dy);
       const p = el.placement?.kind === "line" ? el.placement : null;
-      let depth = 400;
-      let width = 180;
+      const dim = beamDimensions(els, el);
+      let depth = dim.depthMm;
+      let width = dim.widthMm;
       const classParts = classSolidsOf(el, { elements: els, floorMm: 0 }, activeClassRegistry());
       if (classParts && classParts.length > 0 && len > 1e-3) {
         const nx = -dy / len;

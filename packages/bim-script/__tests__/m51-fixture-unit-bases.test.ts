@@ -8,8 +8,10 @@
  * gap with a printed total. The tables are made up for the test.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import example from "../examples/fixture-unit-bases";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { defineScript, equipment, plumbing, runScript, sliceModel, units, type FixtureUnitBasesResult, type FixtureUnitBasesSpec, type ScriptOutput } from "@permitzip/bim-script";
 
 installFirstPartyAddOns();
@@ -52,6 +54,31 @@ const NATIONAL = { "WC-1": 6, "LAV-1": 1, "MS-1": 3, "FD-1": 2 };
 const CITY = { "WC-1": 8, "LAV-1": 1, "MS-1": 3, "FD-1": 2 };
 
 describe("plumbing.fixtureUnitBases", () => {
+  it("reads the same type allowances as P-001 and follows a type edit", async () => {
+    const model = createShowcaseDemoModel("fu-bases");
+    const check = async (m: ModelState, expected: number) => {
+      const output = await runScript(example, {
+        slice: sliceModel(m, example.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:fu-bases",
+      });
+      if (output.kind !== "edits") throw new Error("Expected a fixture unit report");
+      expect(output.batches).toHaveLength(0);
+      expect(output.report?.[0]?.value).toMatchObject({
+        totals: [{ total: 26, gap: 0 }, { total: expected, gap: expected - 32, moves: [
+          { fixture: "Water closet, flushometer", count: 4, change: expected - 26 },
+        ] }],
+      });
+      const text = buildSheetSceneFor(m, "sheet-p001", { projectName: "Fixture comparison" })
+        .primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+      expect(text).toEqual(expect.arrayContaining(["FU A", "FU B", "B - A", "26 ea", expected + " ea", (expected - 26) + " ea"]));
+    };
+    await check(model, 34);
+    const result = withUpgradePolicy(() => true, () => executeCommand(model, {
+      type: "set_parameters", id: "wc-101", scope: "type", values: { demo_fu_b: 9 },
+    }));
+    if (!result.ok) throw new Error(result.error.message);
+    await check(result.model, 38);
+  }, 120_000);
+
   it("prints both totals for five fixtures and names the fixture that moved the second", async () => {
     const fu = await fixtureUnits({ bases: { National: NATIONAL, City: CITY } });
     expect(fu.fixtures.map((f) => [f.fixture, f.count])).toEqual([["FD-1", 1], ["LAV-1", 1], ["MS-1", 1], ["WC-1", 2]]);

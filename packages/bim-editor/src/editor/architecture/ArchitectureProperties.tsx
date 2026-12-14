@@ -1,6 +1,7 @@
 'use client'
 
-import { allMaterials, boundsRooms, elementsOfKind, elementValueSource, MATERIAL_ID_KEY, resolveElementMaterial, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, type BimElement, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
+import { boundsRooms, elementsOfKind, elementValueSource, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type ParamValue } from '@permitzip/bim-kernel'
+import { GLAZED_LEAF_KEY, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
 import { formatRating, ratingKindRow, ratingOf, ratingSourceOf } from '@permitzip/bim-kernel/rated-routes'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Badge } from '../../ui/badge'
@@ -11,16 +12,17 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { Switch } from '../../ui/switch'
 import type { SubmitCommand } from '../views-sheets/types'
 import { EditTypeDialog, type NewTypeRequest } from './EditTypeDialog'
+import { MaterialFinishPanel } from './MaterialFinishPanel'
 import { instanceRatingField } from './type-fields'
 import { doorFlipCommand } from './tools/door-flips'
 import { typeDescription } from './tools/tool-types'
 import { WallBaseField, WallTopField } from './WallTopField'
 import { OpeningSillField } from './OpeningSillField'
+import { feetText } from '../placement'
 
 const TYPED_KINDS: ReadonlySet<string> = new Set(['wall', 'opening', 'slab', 'ceiling', 'column', 'beam'])
 const ARCH_ADDON_KINDS: ReadonlySet<string> = new Set(['architecture.roof', 'architecture.stair', 'architecture.railing'])
 const NO_TYPE = '__none__'
-const NO_MATERIAL = '__default_material__'
 const NEW_TYPE = '__new__'
 const DUPLICATE_TYPE = '__duplicate__'
 const FIRE = 'fire_resistance'
@@ -291,6 +293,12 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
       notify(err, 'error')
     }
   }
+  const op = resolveDoorOperation(el, model.elements)
+  const glazing = elementValueSource(model.elements, el, GLAZED_LEAF_KEY)
+  const setGlazing = (value: boolean | null) => {
+    const err = submit({ type: 'set_element_values', elementIds: [el.id], values: { [GLAZED_LEAF_KEY]: value } }, 'Change door leaf glazing')
+    if (err) notify(err, 'error')
+  }
   const hingeWhy = typeof doorFlipCommand(model.elements, el, 'hinge') === 'string' ? 'This door has a leaf on each jamb, or slides: no hinge side to flip' : null
   return (
     <Field data-testid="architecture-door-flips">
@@ -303,52 +311,38 @@ function DoorFlips({ model, el, submit, editBlocked, notify }: { readonly model:
           Flip swing
         </Button>
       </div>
+      {op === 'SINGLE_SWING_LEFT' || op === 'SINGLE_SWING_RIGHT' ? (
+        <div className="flex items-center gap-2">
+          <Switch id="architecture-glazed-leaf" disabled={editBlocked !== null} checked={glazing.value === true} onCheckedChange={setGlazing} />
+          <FieldLabel htmlFor="architecture-glazed-leaf">Glazed leaf</FieldLabel>
+          {glazing.from === 'instance' ? (
+            <Button type="button" size="sm" variant="ghost" disabled={editBlocked !== null} onClick={() => setGlazing(null)}>Reset</Button>
+          ) : null}
+        </div>
+      ) : null}
       <FieldDescription>{editBlocked ?? hingeWhy ?? 'Hinge: the jamb it hangs on. Swing: the side of the wall it opens to.'}</FieldDescription>
     </Field>
   )
 }
 
-/** Material selector for walls, slabs, ceilings, columns, and openings — overrides the type's material on this instance. */
+/** Material & assembly finish picker for walls, slabs, ceilings, roofs, columns, and openings. */
 function MaterialField({ model, el, what, submit, editBlocked, notify }: { readonly model: ModelState; readonly el: BimElement; readonly what: string; readonly submit: SubmitCommand; readonly editBlocked: string | null; readonly notify: Props['notify'] }): ReactNode {
-  const materials = allMaterials()
-  if (materials.length === 0) return null
-  const active = resolveElementMaterial(model, el)
-  const own = (el as { readonly values?: Readonly<Record<string, unknown>> }).values?.[MATERIAL_ID_KEY]
-  const currentId = typeof own === 'string' ? own : NO_MATERIAL
-  const blocked = editBlocked !== null
   return (
-    <Field data-testid="architecture-material">
-      <FieldLabel htmlFor="architecture-material">Material</FieldLabel>
-      <Select
-        value={currentId}
-        disabled={blocked}
-        onValueChange={(v) => {
-          const err = submit(
-            { type: 'set_element_values', elementIds: [el.id], values: { [MATERIAL_ID_KEY]: v === NO_MATERIAL ? null : v } },
-            `Change ${what} material`,
-          )
-          if (err) notify(err, 'error')
-        }}
-      >
-        <SelectTrigger id="architecture-material" aria-label={`The ${what}'s material`}>
-          <SelectValue placeholder={active ? `${active.name} (default)` : 'Default material'} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={NO_MATERIAL}>{active ? `Type default (${active.name})` : 'Type default'}</SelectItem>
-          <SelectSeparator />
-          {materials.map((m) => (
-            <SelectItem key={m.id} value={m.id}>
-              {m.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div data-testid="architecture-material" className="space-y-2">
+      <MaterialFinishPanel
+        model={model}
+        el={el}
+        what={what}
+        submit={submit}
+        editBlocked={editBlocked}
+        notify={notify}
+      />
       {el.kind === 'ceiling' ? (
         <FieldDescription>
           Form: <strong className="capitalize">{((el as { readonly form?: string }).form ?? 'flat').replace(/_/g, ' ')}</strong> — switch between ACT ceiling tile, painted gypsum, or wood slats above.
         </FieldDescription>
       ) : null}
-    </Field>
+    </div>
   )
 }
 
@@ -434,7 +428,7 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
         </Field>
         <Field orientation="horizontal">
           <FieldLabel>Total length</FieldLabel>
-          <Badge variant="outline">{(lenMm / 304.8).toFixed(1)} ft</Badge>
+          <Badge variant="outline">{feetText(lenMm, unitSystemOf(model))}</Badge>
         </Field>
         <Field orientation="horizontal">
           <FieldLabel>IBC 1015.3</FieldLabel>
@@ -525,12 +519,12 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
       ) : null}
       <Field orientation="horizontal">
         <FieldLabel>Flight span</FieldLabel>
-        <Badge variant="outline">{(runMm / 304.8).toFixed(1)} ft</Badge>
+        <Badge variant="outline">{feetText(runMm, unitSystemOf(model))}</Badge>
       </Field>
       {typeof s.widthMm === 'number' ? (
         <Field orientation="horizontal">
           <FieldLabel>Clear width</FieldLabel>
-          <Badge variant="outline">{(s.widthMm / 304.8).toFixed(1)} ft</Badge>
+          <Badge variant="outline">{feetText(s.widthMm, unitSystemOf(model))}</Badge>
         </Field>
       ) : null}
       <MaterialField key={`mat-${el.id}`} model={model} el={el} what="stair" submit={submit} editBlocked={editBlocked} notify={notify} />
