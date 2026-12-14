@@ -643,6 +643,8 @@ describe("createShowcaseDemoModel", () => {
         expect(svg).toContain("P-SYN-025");
         expect(svg).toContain("CONTRACT NO.");
         expect(svg).toContain("AG-SYN-462");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("WHICH ADDED ELEMENTS CHANGED A RESULT");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("Run the which-elements-changed script.");
       }
       if (sh.number === "Q-005") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

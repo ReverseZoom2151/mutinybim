@@ -6256,6 +6256,14 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
     ],
   }]);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-which-changed", ownerId: "sheet-g025-title", at: { x: 28, y: 165 }, width: 290, textSize: 3.9,
+    paragraphs: [
+      { runs: [{ text: "SHOWCASE EXERCISE: WHICH ADDED ELEMENTS CHANGED A RESULT", bold: true }] },
+      { runs: [{ text: "Run the which-elements-changed script. It lights a landing, adds a VAV box under the light and a receptacle, then reruns the floor lighting without each in memory." }] },
+      { runs: [{ text: "Taking out the VAV box gives the earlier lighting back. Nothing is saved while it checks." }] },
+    ],
+  }]);
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {

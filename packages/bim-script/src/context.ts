@@ -948,7 +948,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     withoutElements(ids, words, read) {
       if (without !== null) throw new ScriptRunError("checks.whichChanged can't run inside another whichChanged's result.");
       const kept = working;
-      const removed = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, { type: "delete_elements", ids: [...ids] } as Command, { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } })));
+      const removed = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, { type: "delete_elements", ids: [...ids], policy: "cascade" } as Command, { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } })));
       if (!removed.ok) return { removed: false, why: removed.error.message };
       working = removed.model;
       without = words;
