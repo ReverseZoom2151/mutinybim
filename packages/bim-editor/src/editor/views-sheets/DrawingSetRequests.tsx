@@ -18,6 +18,7 @@ const ArrangeSheetDialog = dynamic(() => import('./DrawingSetDialogs').then((m) 
 const RevisionsDialog = dynamic(() => import('./DrawingSetDialogs').then((m) => m.RevisionsDialog), { ssr: false })
 const PrintSetDialog = dynamic(() => import('./DrawingSetDialogs').then((m) => m.PrintSetDialog), { ssr: false })
 const IssueSetDialog = dynamic(() => import('./DrawingSetDialogs').then((m) => m.IssueSetDialog), { ssr: false })
+const CaptureBcfDialog = dynamic(() => import('../ifc-export/CaptureBcfDialog').then((m) => m.CaptureBcfDialog), { ssr: false })
 const IfcExportDialog = dynamic(() => import('../ifc-export/IfcExportDialog').then((m) => m.IfcExportDialog), { ssr: false })
 const Export3dDialog = dynamic(() => import('../export-3d/Export3dDialog').then((m) => m.Export3dDialog), { ssr: false })
 
@@ -115,6 +116,11 @@ export function DrawingSetRequests({
   }, [host, request, model, projectId, projectName, projectNumber, onDone])
 
   if (!request) return null
+  if (request.kind === 'capture_bcf') {
+    const saved = readSavedExportModel(model?.modelId ?? null)
+    return <CaptureBcfDialog model={saved} authorized={canEdit && save.pending === 0}
+      isCurrent={() => !!saved && saved === readSavedExportModel(saved.modelId)} onClose={onDone} />
+  }
   if (request.kind === 'export_3d') {
     const saved = readSavedExportModel(model?.modelId ?? null)
     if (saved) return <Export3dDialog

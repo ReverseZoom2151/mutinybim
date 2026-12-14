@@ -43,6 +43,11 @@ fixture's known dimensions and the recorded hashes.
 
 ## Send one coordination finding as BCF with the IFC it is about
 
+For a new paired export from a saved model, use the script API's
+`documents.exportBcf`. The worked example on Showcase sheet G-026 is
+`npm run example -- coordination-bcf --showcase`. The local command below
+uses the same BCF writer to pair with an IFC file already on disk.
+
 ```sh
 node packages/bim-cli/bin/mutiny.mjs export ifc saved.model.json --out "Sample Warehouse.ifc"
 node packages/bim-cli/bin/mutiny.mjs export bcf saved.model.json --ifc "Sample Warehouse.ifc" --list

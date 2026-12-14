@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { asElementId, projectModelForAudience, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, canonicalJson, payloadDigest, projectModelForAudience, type ModelState } from "@permitzip/bim-kernel";
 import {
   exportTo,
   type ExportedArtifact,
   type ExportScope,
 } from "@permitzip/bim-kernel/formats";
-import type { ScriptExportRequest } from "@permitzip/bim-script";
+import { savedOrthogonalCamera, type ScriptExportRequest } from "@permitzip/bim-script";
 import type { ScriptExportedFile } from "../host";
 
 export interface ExportArtifactToPersist {
@@ -96,7 +96,8 @@ function toKernelScope(scope: ScriptExportRequest["scope"]): ExportScope {
 }
 
 async function ensureTargetLoaded(target: string): Promise<void> {
-  if (target === "ifc" || target.endsWith(".ifc")) {
+  // bim-ifc registers both the IFC writer and the BCF writer that pairs with it.
+  if (target === "ifc" || target.endsWith(".ifc") || target === "bcf") {
     try {
       // Optional built-in IFC target registration when @permitzip/bim-ifc is installed.
       const modName = "@permitzip/bim-ifc";
@@ -137,10 +138,9 @@ export async function exportScriptRequests(
   const out: ScriptExportedFile[] = [];
   // Exported files leave the model's audience: export the outside-reader projection (no private notes).
   const shared = projectModelForAudience(model);
-  const built: { readonly req: ScriptExportRequest; readonly artifact: ExportedArtifact }[] = [];
-  for (const req of requests) {
+  const write = async (req: ScriptExportRequest, bcfIssuedIfc?: Uint8Array): Promise<ExportedArtifact> => {
     await ensureTargetLoaded(req.target);
-    const artifact = exportTo(req.target, {
+    return exportTo(req.target, {
       model: shared,
       project,
       timeStamp,
@@ -153,8 +153,49 @@ export async function exportScriptRequests(
         ...(req.upAxis !== undefined ? { upAxis: req.upAxis } : {}),
         ...(req.version !== undefined ? { version: req.version } : {}),
         ...(req.mode !== undefined ? { mode: req.mode } : {}),
+        ...(req.bcf !== undefined ? { bcf: req.bcf, bcfIssuedIfc } : {}),
       },
     });
+  };
+  // Resolve and validate both writers before persisting either file. Use the actual IFC bytes,
+  // not a digest inferred from a file name or supplied by the script.
+  const receipts = new Map<ScriptExportRequest, object>();
+  const paired = new Map<ScriptExportRequest, ExportedArtifact>();
+  for (const req of requests) {
+    if (req.target !== "bcf") continue;
+    const companions = req.bcf && requests.filter((candidate) =>
+      candidate.target === "ifc" && candidate.fileName === req.bcf?.ifcFileName && candidate.scope.kind === "model");
+    if (!companions || companions.length !== 1) {
+      throw new Error("A BCF export needs exactly one matching model IFC in the same run. Queue the pair with documents.exportBcf.");
+    }
+    const companion = companions[0]!;
+    if (!req.fileName || !/^[A-Za-z0-9_][A-Za-z0-9._-]{0,92}\.bcfzip$/.test(req.fileName)
+      || !/^[A-Za-z0-9_][A-Za-z0-9._-]{0,92}\.ifc$/.test(req.bcf!.ifcFileName)) {
+      throw new Error("Use plain .ifc and .bcfzip names for a BCF pair. Queue it with documents.exportBcf.");
+    }
+    for (const file of [req, companion]) {
+      if (requests.some((other) => other !== file && other.fileName &&
+        sanitizeFileName(other.fileName, "", other.target === "ifc" ? "application/x-step" : "").toLowerCase() === file.fileName!.toLowerCase())) {
+        throw new Error("Use a different file name for each export in a run containing a BCF pair.");
+      }
+    }
+    const camera = req.bcf!.camera;
+    if (camera && canonicalJson(savedOrthogonalCamera(shared, camera.viewId)) !== canonicalJson(camera)) {
+      throw new Error("The BCF camera changed before the final saved revision. Queue the export after editing the view.");
+    }
+    const ifc = paired.get(companion) ?? await write(companion);
+    paired.set(companion, ifc);
+    paired.set(req, await write(req, ifc.bytes));
+    receipts.set(req, {
+      modelId: shared.modelId, revision: shared.revision, project, timeStamp,
+      fileName: companion.fileName, ifcDigest: payloadDigest(ifc.bytes),
+      snapshotDigest: payloadDigest(new TextEncoder().encode(canonicalJson(shared))),
+      findingId: req.bcf!.finding.id,
+    });
+  }
+  const built: { readonly req: ScriptExportRequest; readonly artifact: ExportedArtifact }[] = [];
+  for (const req of requests) {
+    const artifact = paired.get(req) ?? await write(req);
     built.push({ req, artifact });
   }
   for (const { req, artifact } of built) {
@@ -189,6 +230,7 @@ export async function exportScriptRequests(
       ...(filePath ? { filePath } : {}),
       metadata: {
         summary: artifact.row.summary,
+        ...(receipts.has(req) ? { bcf_receipt: receipts.get(req) } : {}),
         counts: artifact.row.counts,
         ...(artifact.row.meshManifest ? { mesh_manifest: artifact.row.meshManifest } : {}),
         ...(artifact.row.warnings.length > 0 ? { warnings: artifact.row.warnings } : {}),

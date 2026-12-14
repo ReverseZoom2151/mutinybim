@@ -6203,7 +6203,7 @@ function buildShowcase(modelId: string): ModelState {
       ] },
     { type: "add_drawing_item", itemId: "g024-frame", ownerId: "sheet-g024-plot", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
     { type: "add_drawing_item", itemId: "g024-hdr-rule", ownerId: "sheet-g024-plot", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
-    { type: "create_text_note", itemId: "note-g024-plot", ownerId: "sheet-g024-plot", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+    { type: "create_text_note", itemId: "note-g024-plot", ownerId: "sheet-g024-plot", at: { x: 28, y: 26 }, width: 300, textSize: 3.2,
       paragraphs: [
         { runs: [{ text: "AUTHOR PDF REVIEW  •  THIS SHEET IS NOT AN AUTHOR PLOT", bold: true }] },
         { runs: [{ text: "" }] },
@@ -6260,6 +6260,35 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
     ],
   }]);
+  m = runCmds(m, [
+    {
+      type: "create_3d_view",
+      viewId: "view-3d-bcf-coordination",
+      name: "3D Orthographic — CRAH-1 Coordination Finding",
+      projection: "orthographic",
+      camera: {
+        eye: { x: Math.round(120 * FT), y: Math.round(23 * FT), z: Math.round(39 * FT) },
+        target: { x: Math.round(146 * FT), y: Math.round(58 * FT), z: Math.round(8 * FT) },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 40,
+        orthoHeightMm: Math.round(22 * FT),
+      },
+    },
+    { type: "create_view", viewId: "view-plan-bcf-coordination", name: "CRAH-1 and cooling supply", viewType: "floor_plan",
+      crop: { min: pt(136 * FT, 51 * FT), max: pt(156 * FT, 64 * FT) }, props: { level: "Level 1", scale: 32, discipline: "mechanical" } },
+    { type: "create_sheet", sheetId: "sheet-g026-bcf", number: "G-026", name: "BCF COORDINATION HANDOFF",
+      discipline: "general", group: "Coordination", sortOrder: 813, titleBlock: "ansi_b_mutinybim" },
+    { type: "place_viewport", viewportId: "vp-g026-bcf", sheetId: "sheet-g026-bcf",
+      viewId: "view-plan-bcf-coordination", center: { x: 175, y: 148 } },
+    { type: "create_text_note", itemId: "note-g026-bcf", ownerId: "sheet-g026-bcf",
+      at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "COORDINATION REVIEW  •  CRAH-1 AND THE COOLING SUPPLY", bold: true }] },
+        { runs: [{ text: "Run coordination-bcf to export the finding. Choose the saved CRAH-1 Coordination Finding view." }] },
+        { runs: [{ text: "Keep both files together. Use Capture BCF viewpoint with this IFC and the BCF metadata.bcf_receipt." }] },
+      ] },
+  ]);
+
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {
@@ -6645,6 +6674,8 @@ function buildShowcase(modelId: string): ModelState {
     // Building A only and they showed no phase, so Building B (Phase 2 new construction) never drew.
     { type: "set_view_properties", viewId: "view-3d-hero", props: { phaseId: "phase-2-data-center" } },
     { type: "set_view_properties", viewId: "view-3d-data-center", props: { phaseId: "phase-2-data-center" } },
+    { type: "set_view_properties", viewId: "view-3d-bcf-coordination", props: { phaseId: "phase-2-data-center" } },
+    { type: "set_view_properties", viewId: "view-plan-bcf-coordination", props: { phaseId: "phase-2-data-center", phaseFilterId: "pf-complete" } },
     { type: "set_3d_crop_box", viewId: "view-3d-hero", box: { center: { x: 35500, y: 13000, z: 7000 }, halfSize: { x: 41000, y: 21000, z: 9000 }, rotationDeg: 0 } },
     { type: "set_3d_crop_box", viewId: "view-3d-data-center", box: { center: { x: 52700, y: 12800, z: 7000 }, halfSize: { x: 22500, y: 18500, z: 9000 }, rotationDeg: 0 } },
     { type: "set_3d_view_camera", viewId: "view-3d-hero", camera: { eye: { x: -18000, y: -52000, z: 46000 }, target: { x: 34000, y: 13000, z: 2000 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 40, orthoHeightMm: 45000 } },

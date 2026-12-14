@@ -1,6 +1,7 @@
 import { registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
 import { exportIfc, type IfcExportReport } from "./export";
 import { readIfcSource } from "./import";
+import { BCF_EXPORT_TARGET } from "./bcf";
 
 /**
  * IFC on the kernel's format points (round 11 C11): the first reader on
@@ -53,3 +54,5 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
 
 registerBuiltinImportSource(IFC_IMPORT_SOURCE);
 registerBuiltinExportTarget(IFC_EXPORT_TARGET);
+// A BCF topic on the IFC written beside it (the script kit's documents.exportBcf).
+registerBuiltinExportTarget(BCF_EXPORT_TARGET);

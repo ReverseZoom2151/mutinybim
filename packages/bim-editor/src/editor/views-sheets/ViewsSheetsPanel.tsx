@@ -53,6 +53,7 @@ export type PanelRequest =
   | { readonly kind: 'sheet_revisions'; readonly sheet: Sheet }
   | { readonly kind: 'print_set' }
   | { readonly kind: 'issue_set' }
+  | { readonly kind: 'capture_bcf' }
   | { readonly kind: 'export_ifc' }
   | { readonly kind: 'export_3d' }
   /** Sheets › Project info: the facts every title block prints, filled in once. */

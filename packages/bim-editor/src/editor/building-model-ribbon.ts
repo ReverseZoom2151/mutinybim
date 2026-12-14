@@ -691,6 +691,7 @@ export function buildingModelRibbon(ctx: BuildingModelRibbonContext): RibbonTab[
               run: () => ctx.setPrintBlackOnly?.(!ctx.printBlackOnly),
               testId: 'ribbon-print-black-only',
             },
+            { id: 'capture-bcf', label: 'Capture BCF viewpoint', icon: FileBox, description: 'Match a local IFC and its script receipt to a saved orthographic view', keywords: ['issue', 'coordination', 'clash', 'IFC', 'BCF', 'camera'], disabledReason: ctx.editBlocked, run: () => ctx.request({ kind: 'capture_bcf' }), testId: 'ribbon-capture-bcf' },
             { id: 'export-ifc', label: 'Export IFC', icon: FileBox, description: 'Write the saved model as an IFC 4.3 file that other BIM and coordination software and contractors open: spaces, zones, systems and every element with its parameters', keywords: ['ifc', 'export', 'bim', 'coordination', 'ifc4', 'open bim'], disabledReason: ctx.ifcExportUnavailableReason ?? null, run: () => ctx.request({ kind: 'export_ifc' }), testId: 'ribbon-export-ifc' },
             { id: 'export-3d', label: 'Export 3D / DWG', icon: Box, description: 'Export selected objects, a level, a 2D view, a sheet, or the full model as AutoCAD DWG/DXF or a high-detail GLB (glTF 2.0), OBJ, or STL 3D mesh', keywords: ['dwg', 'dxf', 'autocad', 'glb', 'gltf', 'obj', 'stl', '3d', 'export', 'sketchup', 'blender', 'rhino', 'cad', 'mesh', 'part'], disabledReason: null, run: () => ctx.request({ kind: 'export_3d' }), testId: 'ribbon-export-3d' },
           ],
