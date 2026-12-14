@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { MeshCache } from "@permitzip/bim-geometry";
 import {
-  DEFAULT_SETTINGS, GEOMETRY_SOLID_PROGRAM_2_FEATURE, asElementId, asRevision, executeCommand, generateAssetBasis, partMesh, partToWorld, setPartMeshProvider, withUpgradePolicy,
+  DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, asElementId, asRevision, executeCommand, generateAssetBasis, partMesh, partToWorld, setPartMeshProvider, withUpgradePolicy,
   type AssetDesignBasis, type Command, type GeneratedAssetBasis, type ModelState,
 } from "@permitzip/bim-kernel";
 import { extractExportScene } from "@permitzip/bim-kernel/formats";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
-import { defineScript, parts, runScript, sliceModel, units } from "../src";
+import { building, defineScript, parts, runScript, sliceModel, units } from "../src";
 import { placeAssetMembers } from "../src/asset-basis-placement";
 
 const LEVEL = "candidate-level";
@@ -143,4 +143,59 @@ describe("native asset candidate placement", () => {
     await expect(run(model, proof)).rejects.toThrow(/already has a placement or part type/);
     expect(JSON.stringify(model)).toBe(snapshot);
   });
+});
+
+it("retains a registered library grid and member IDs across a reading-room ceiling change", async () => {
+  // Synthetic split-level library, authored in inches. A quarter turn clockwise maps
+  // local +X to shared -Y. The imported survey is already expressed in millimetres.
+  const library: AssetDesignBasis = {
+    assetId: "library", revision: "a", name: "Library", unit: "in",
+    datum: { mode: "registered", sourceDigest: PIN, originMm: { x: 70000, y: 92000, z: 4500 },
+      rotationDeg: -90, toleranceMm: 0.1, controls: [
+        { id: "origin", local: { x: 0, y: 0, z: 0 }, sharedMm: { x: 70000, y: 92000, z: 4500 } },
+        { id: "east", local: { x: 400, y: 0, z: 0 }, sharedMm: { x: 70000, y: 81840, z: 4500 } },
+        { id: "upper", local: { x: 0, y: 300, z: 120 }, sharedMm: { x: 77620, y: 92000, z: 7548 } },
+      ] },
+    grid: {
+      x: [{ id: "west", label: "A", at: -100 }, { id: "core", label: "B", at: 0 }, { id: "east", label: "C", at: 400 }],
+      y: [{ id: "front", label: "1", at: 0 }, { id: "rear", label: "2", at: 300 }],
+    },
+    zones: [
+      { id: "stacks", label: "Stacks", x0: "west", x1: "east", y0: "front", y1: "rear", floor: -10, top: 120, reference: specified },
+      { id: "reading", label: "Reading room", x0: "core", x1: "east", y0: "front", y1: "rear", floor: 120, top: 240, reference: specified },
+    ],
+    members: [{ id: "gallery", label: "Gallery edge", a: { x: "core", y: "rear", height: 118 },
+      b: { x: "east", y: "rear", height: 118 }, section: { width: 4, depth: 4 }, reference: specified }],
+    sections: [{ id: "through", axis: "x", station: "core" }],
+  };
+  const raised = { ...library, revision: "b", zones: library.zones.map(z => z.id === "reading" ? { ...z, top: 250 } : z) };
+  const initial = base();
+  async function place(input: AssetDesignBasis, reviewedSha256: string, features = [...FEATURES, ELEMENTS_CREATE_FEATURE]) {
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["grid", "part_type", "part"] }, parameters: {},
+      run(ctx) { building.placeAssetBasis(ctx, input, { level: LEVEL, reviewedSha256 }); },
+    });
+    const out = await runScript(script, { slice: sliceModel(initial, script.manifest.reads, [], features), values: {}, scriptHash: PIN });
+    if (out.kind !== "edits") throw new Error("Missing library preview");
+    return out.batches.reduce((model, cmd) => apply(model, cmd), initial);
+  }
+  const first = building.previewAssetBasis(library), second = building.previewAssetBasis(raised);
+  expect(first.frame.controls.map(c => c.residualMm)).toEqual([0, 0, 0]);
+  expect(first.planBounds.max).toEqual({ x: 10160, y: 7620, z: 0 });
+  // The gallery is centred on the rear grid, so its body projects another two inches.
+  expect(first.bounds).toEqual({ min: { x: -2540, y: 0, z: -254 }, max: { x: 10160, y: 7670.8, z: 6096 } });
+  expect(second.bounds.max.z).toBe(6350);
+  expect(building.compareAssetBases(library, raised)).toMatchObject({
+    added: [], removed: [], frameChanged: false, changed: ["library-section-through", "library-zone-reading"],
+  });
+  await expect(place(library, first.sha256, FEATURES)).rejects.toThrow(/drawn elements/);
+  const a = await place(library, first.sha256), b = await place(raised, second.sha256);
+  expect(a.elements["library-axis-x-west"]).toMatchObject({
+    kind: "grid", label: "A", start: { x: -2540, y: 0 }, end: { x: -2540, y: 7620 },
+  });
+  expect(a.elements["asset-candidate:library-member-gallery"]).toMatchObject({ kind: "part", levelId: LEVEL });
+  expect(Object.values(a.elements).filter(e => e.kind === "grid")).toHaveLength(5);
+  expect(b.elements).toEqual(a.elements);
+  await expect(place(raised, first.sha256)).rejects.toThrow(/changed since review/);
+  expect(Object.keys(initial.elements)).toEqual([LEVEL]);
 });
