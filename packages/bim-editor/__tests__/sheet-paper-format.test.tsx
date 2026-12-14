@@ -75,3 +75,16 @@ it('shows the exact metric paper size in the single PDF dialog', () => {
   show(<PrintDialog sheet={sheet} savedRevision={4} pendingOnSheet={0} onCancel={jest.fn()} onPrint={async () => null} />, 'dark')
   expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/true scale, ISO A1, 841 × 594 mm/)
 })
+
+it.each(['light', 'dark'] as const)('changes the title block language independently of the %s interface', async (scheme) => {
+  const save = jest.fn(() => null)
+  show(<SheetDialog sheet={{ ...sheet, props: { titleBlockLocale: 'fr' } }} suggestedNumber="A-202" onCancel={jest.fn()} onSave={save} />, scheme)
+  const control = screen.getByLabelText('Title block language')
+  expect(control).toHaveTextContent('Français')
+  fireEvent.pointerDown(control, { button: 0, ctrlKey: false, pointerType: 'mouse' })
+  fireEvent.pointerUp(control, { button: 0, pointerType: 'mouse' })
+  fireEvent.click(control)
+  pick('English')
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ number: 'A-201', name: 'Plans', titleBlockLocale: 'en' })))
+})

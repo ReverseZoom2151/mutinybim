@@ -318,6 +318,7 @@ const revisionEntrySchema = z
   .object({ number: z.string().trim().min(1).max(10), date: z.string().trim().min(1).max(20), description: z.string().trim().min(1).max(80) })
   .strict();
 
+const titleBlockLocale = z.enum(["en", "fr"]);
 const revisionsSchema = z.array(revisionEntrySchema).max(20).readonly();
 
 const revisionPatchSchema = z
@@ -510,7 +511,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     number: z.string().min(1).max(40),
     title: z.string().min(1).max(200),
     viewIds: z.array(id).max(500),
-    props: z.object({ titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(), titleBlockRow: titleBlockRowSchema.optional(), fields: fields.optional(), revisions: revisionsSchema.optional(), discipline: z.string().min(1).max(64).optional(), group: z.string().min(1).max(80).optional(), sortOrder: z.number().finite().optional() }).optional(),
+    props: z.object({ titleBlockLocale: titleBlockLocale.optional(), titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(), titleBlockRow: titleBlockRowSchema.optional(), fields: fields.optional(), revisions: revisionsSchema.optional(), discipline: z.string().min(1).max(64).optional(), group: z.string().min(1).max(80).optional(), sortOrder: z.number().finite().optional() }).optional(),
   }),
   z.object({ ...base, kind: z.literal("viewport"), sheetId: id, viewId: id, center: vec2, size: vec2, scale, northArrow: z.boolean().optional(), northArrowOffsetMm: vec2.optional(), titleOffsetMm: vec2.optional(), titleRuleMm: z.number().finite().min(20).max(600).optional(), title: z.enum(VIEWPORT_TITLES).optional() }),
   z.object({
@@ -621,6 +622,7 @@ export const viewCommandSchemas = [
     titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(),
     /** A library title block (a firm's), copied onto the sheet: it sets the paper and draws the strip. */
     titleBlockRow: titleBlockRowSchema.optional(),
+    titleBlockLocale: titleBlockLocale.optional(),
     fields: fields.optional(),
     revisions: revisionsSchema.optional(),
     discipline: z.string().trim().min(1).max(64).optional(),
@@ -635,6 +637,7 @@ export const viewCommandSchemas = [
     titleBlock: z.enum(TITLE_BLOCK_TYPES).optional(),
     /** A library title block copied onto the sheet; null goes back to the built-in `titleBlock`. */
     titleBlockRow: titleBlockRowSchema.nullable().optional(),
+    titleBlockLocale: titleBlockLocale.nullable().optional(),
     fields: fields.optional(),
     /** Targeted find-and-replace on existing title-block field strings without replacing them whole. */
     fieldReplace: z.record(z.string().min(1).max(40), textReplaceOpsSchema).optional(),
@@ -1890,7 +1893,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       case "create_sheet": {
         mustBeNew(model, command.sheetId);
         uniqueSheetNumber(docs(), command.number, null);
+        if (command.titleBlockRow && command.titleBlockLocale) fail("A library title block supplies its own labels.", [command.sheetId]);
         const props: SheetProps = {
+          ...(command.titleBlockLocale ? { titleBlockLocale: command.titleBlockLocale } : {}),
           titleBlock: command.titleBlock ?? "arch_d_mutinybim",
           ...(command.titleBlockRow ? { titleBlockRow: command.titleBlockRow } : {}),
           ...(command.fields ? { fields: command.fields } : {}),
@@ -1962,8 +1967,11 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           else nextFields[key] = patched;
           authored.push({ elementId: sheet.id, field: F.field(key), value: patched });
         }
-        const { titleBlockRow: keptRow, discipline: keptDisc, group: keptGroup, sortOrder: keptSort, ...keptProps } = sheet.props ?? {};
+        const { titleBlockLocale: keptLocale, titleBlockRow: keptRow, discipline: keptDisc, group: keptGroup, sortOrder: keptSort, ...keptProps } = sheet.props ?? {};
         const row = command.titleBlockRow === undefined ? keptRow : command.titleBlockRow ?? undefined;
+        const locale = command.titleBlockLocale === undefined ? keptLocale : command.titleBlockLocale;
+        if (row && command.titleBlockLocale) fail("A library title block supplies its own labels.", [sheet.id]);
+        if (command.titleBlockLocale !== undefined) authored.push({ elementId: sheet.id, field: F.titleBlockLocale, value: locale ?? "" });
         const disc = command.discipline === undefined ? keptDisc : command.discipline ?? undefined;
         const grp = command.group === undefined ? keptGroup : command.group ?? undefined;
         const sortOrd = command.sortOrder === undefined ? keptSort : command.sortOrder ?? undefined;
@@ -1974,6 +1982,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           props: {
             ...keptProps,
             ...(row ? { titleBlockRow: row } : {}),
+            ...(locale ? { titleBlockLocale: locale } : {}),
             ...(command.titleBlock ? { titleBlock: command.titleBlock } : {}),
             fields: nextFields,
             ...(nextRevisions !== undefined ? { revisions: nextRevisions } : {}),

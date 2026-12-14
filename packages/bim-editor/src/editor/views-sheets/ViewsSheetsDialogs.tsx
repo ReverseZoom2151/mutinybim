@@ -296,7 +296,7 @@ export function SheetDialog({
   onProjectInfo?: () => void
   onCancel: () => void
   /** `titleBlockRow`: a firm title block copied onto the sheet; null: the built-in `titleBlock`. `discipline` and `group` are null when cleared. */
-  onSave: (input: { number: string; name: string; titleBlock: TitleBlockType; titleBlockRow: TitleBlockRow | null; fields: Record<string, string>; discipline: string | null; group: string | null }) => string | null | Promise<string | null>
+  onSave: (input: { number: string; name: string; titleBlock: TitleBlockType; titleBlockLocale?: 'en' | 'fr'; titleBlockRow: TitleBlockRow | null; fields: Record<string, string>; discipline: string | null; group: string | null }) => string | null | Promise<string | null>
 }) {
   const [number, setNumber] = useState(sheet?.number ?? suggestedNumber)
   const [name, setName] = useState(sheet?.title ?? 'Mechanical plan')
@@ -310,6 +310,7 @@ export function SheetDialog({
   const choices = sheetDisciplineChoices(discipline === SHEET_DISCIPLINE_NONE ? [] : [discipline])
   const [titleBlock, setTitleBlock] = useState<TitleBlockType>(sheet?.props?.titleBlock ?? 'arch_d_mutinybim')
   const library = useLibraryTitleBlocks()
+  const [labelLanguage, setLabelLanguage] = useState(sheet?.props?.titleBlockLocale ?? 'en')
   const keptRow = sheet?.props?.titleBlockRow ?? null
   // Absent: not picked yet — a new sheet starts on the firm default once the library answers.
   const [picked, setPicked] = useState<string | null>(sheet ? (keptRow ? `${LIBRARY}${keptRow.id}` : `${BUILT_IN}${sheet.props?.titleBlock ?? 'arch_d_mutinybim'}`) : null)
@@ -334,6 +335,7 @@ export function SheetDialog({
         name: name.trim(),
         titleBlock,
         titleBlockRow: row,
+        ...(!row && labelLanguage !== (sheet?.props?.titleBlockLocale ?? 'en') ? { titleBlockLocale: labelLanguage } : {}),
         fields,
         discipline: discipline === SHEET_DISCIPLINE_NONE ? null : discipline,
         group: browserGroup ? browserGroup.slice(0, 80) : null,
@@ -438,6 +440,19 @@ export function SheetDialog({
               </Select>
               {library.note ? <FieldDescription>{library.note}</FieldDescription> : <FieldDescription>Firm title blocks and the default: Settings › MutinyBIM library › Title blocks.</FieldDescription>}
             </Field>
+            {choice?.startsWith(BUILT_IN) && (
+              <Field>
+                <FieldLabel htmlFor="sh-language">Title block language</FieldLabel>
+                <Select value={labelLanguage} onValueChange={(v) => { if (v === 'en' || v === 'fr') setLabelLanguage(v) }}>
+                  <SelectTrigger id="sh-language"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="en">English</SelectItem>
+                    <SelectItem value="fr">Français</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>Changes the built-in labels on this sheet and its PDF. Your entries and editor language stay the same.</FieldDescription>
+              </Field>
+            )}
             <FieldDescription>
               A blank field prints the project&apos;s information, filled in once for every sheet
               {onProjectInfo ? (

@@ -658,6 +658,8 @@ export type TitleBlockType = (typeof TITLE_BLOCK_TYPES)[number];
 
 /** Editable title block text. Free-form keys beyond these print in order. */
 export interface SheetProps {
+  /** Built-in printed labels only. Absent uses English regardless of the editor language. */
+  readonly titleBlockLocale?: "en" | "fr";
   readonly titleBlock?: TitleBlockType;
   /**
    * A library title block (a firm's), copied when it was chosen: it sets the

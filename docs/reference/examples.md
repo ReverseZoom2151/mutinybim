@@ -619,6 +619,34 @@ export default defineScript({
 });
 ```
 
+## Choose printed title block language
+
+French labels on a built-in draft sheet with the authored name and project number preserved.
+
+Run it: `npm run example -- sheet-language`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/sheet-language.ts`](../../packages/bim-script/examples/sheet-language.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Use French title block labels on a synthetic draft");
+    ctx.note({ publicNote: "Review French printed labels without changing the authored project details." });
+    const id = documents.sheet(ctx, {
+      number: "G-126", name: "STUDIO INDEX", titleBlock: "ansi_b_mutinybim",
+      fields: { project_name: "Studio North", project_number: "P-126", drawn_by: "A. Example" },
+    });
+    documents.setSheet(ctx, id, { titleBlockLocale: "fr" });
+    const sheet = ctx.model.get(id);
+    if (sheet.kind === "sheet") ctx.report("Draft sheet", { id, title: sheet.title, language: sheet.props?.titleBlockLocale });
+  },
+});
+```
+
 ## Preview audience-specific issue blockers
 
 An unissued synthetic sheet with exact blocker locations, without exposing matched text or reading a file.

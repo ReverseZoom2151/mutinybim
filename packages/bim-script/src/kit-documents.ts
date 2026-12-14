@@ -732,6 +732,7 @@ export interface SetSheetSpec {
   readonly number?: string;
   readonly name?: string;
   readonly titleBlock?: SheetSpec["titleBlock"];
+  readonly titleBlockLocale?: SheetSpec["titleBlockLocale"] | null;
   readonly fields?: SheetSpec["fields"];
   /** Targeted find-and-replace on existing title-block fields without replacing them whole. */
   readonly fieldReplace?: Readonly<Record<string, readonly TextReplaceOp[]>>;
@@ -756,6 +757,7 @@ export interface SheetSpec {
   readonly number: string;
   readonly name: string;
   readonly titleBlock?: CreateSheet["titleBlock"];
+  readonly titleBlockLocale?: CreateSheet["titleBlockLocale"];
   /** Title block fields by name (drawn by, checked by, …). */
   readonly fields?: CreateSheet["fields"];
   /** Discipline key for sidebar grouping (`"architecture"`, `"mechanical"`, `"electrical"`, `"plumbing"`, `"structural"`, `"general"`, …). */
@@ -1859,6 +1861,7 @@ export const documents = {
       number: spec.number,
       name: spec.name,
       ...(spec.titleBlock ? { titleBlock: spec.titleBlock } : {}),
+      ...(spec.titleBlockLocale !== undefined ? { titleBlockLocale: spec.titleBlockLocale } : {}),
       ...(spec.fields ? { fields: spec.fields } : {}),
       ...(spec.discipline !== undefined ? { discipline: spec.discipline } : {}),
       ...(spec.group !== undefined ? { group: spec.group } : {}),
@@ -1874,6 +1877,7 @@ export const documents = {
       ...(changes.number !== undefined ? { number: changes.number } : {}),
       ...(changes.name !== undefined ? { name: changes.name } : {}),
       ...(changes.titleBlock !== undefined ? { titleBlock: changes.titleBlock } : {}),
+      ...(changes.titleBlockLocale !== undefined ? { titleBlockLocale: changes.titleBlockLocale } : {}),
       ...(changes.fields !== undefined ? { fields: changes.fields } : {}),
       ...(changes.fieldReplace !== undefined ? { fieldReplace: changes.fieldReplace } : {}),
       ...(changes.revisions !== undefined ? { revisions: changes.revisions } : {}),

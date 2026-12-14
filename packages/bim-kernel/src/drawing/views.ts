@@ -1,3 +1,4 @@
+import { titleLabels, type TitleLabels } from "./title-labels";
 import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
@@ -3818,27 +3819,17 @@ export function revisionCloud(a: Vec2, b: Vec2): Array<[Vec2, Vec2]> {
 }
 
 const FIELD_ORDER = ["contract_number", "client", "address", "drawn_by", "checked_by", "date", "status"] as const;
-const FIELD_LABEL: Record<string, string> = {
-  contract_number: "CONTRACT NO.",
-  client: "CLIENT",
-  address: "PROJECT ADDRESS",
-  drawn_by: "DRAWN BY",
-  checked_by: "CHECKED BY",
-  date: "DATE",
-  status: "STATUS",
-};
-
 const REVISION_ROW_MM = 5;
 
 /** The title block's revision (issue) table, bottom edge at `bottomY`, newest row on top. Returns its top edge (bottomY when empty). */
-function drawRevisionTable(prims: Primitive[], revisions: readonly SheetRevision[], x: number, w: number, bottomY: number, small: boolean): number {
+function drawRevisionTable(prims: Primitive[], labels: TitleLabels, revisions: readonly SheetRevision[], x: number, w: number, bottomY: number, small: boolean): number {
   if (revisions.length === 0) return bottomY;
   const rows = [...revisions].reverse();
   const top = bottomY - REVISION_ROW_MM * (rows.length + 2);
   const noW = small ? 8 : 10;
   const dateW = small ? 16 : 20;
   prims.push({ kind: "line", a: { x, y: top }, b: { x: x + w, y: top }, pen: "medium" });
-  prims.push({ kind: "text", at: { x: x + 3, y: top + 3.6 }, text: "REVISIONS", size: 1.8, anchor: "start", bold: true });
+  prims.push({ kind: "text", at: { x: x + 3, y: top + 3.6 }, text: labels.revisions, size: 1.8, anchor: "start", bold: true });
   const header = top + REVISION_ROW_MM;
   const cells = (y: number, no: string, date: string, desc: string, bold: boolean) => {
     prims.push({ kind: "line", a: { x, y }, b: { x: x + w, y }, pen: "thin" });
@@ -3848,7 +3839,7 @@ function drawRevisionTable(prims: Primitive[], revisions: readonly SheetRevision
     const room = Math.floor((w - noW - dateW - 3) / (1.8 * TEXT_WIDTH_PER_CHAR));
     prims.push({ kind: "text", at: { x: x + noW + dateW + 1.5, y: base }, text: desc.length > room ? `${desc.slice(0, Math.max(1, room - 1))}…` : desc, size: 1.8, anchor: "start", bold });
   };
-  cells(header, "NO.", "DATE", "DESCRIPTION", true);
+  cells(header, labels.no, labels.date, labels.description, true);
   rows.forEach((r, i) => cells(header + REVISION_ROW_MM * (i + 1), r.number, r.date, r.description.toUpperCase(), false));
   prims.push({ kind: "line", a: { x: x + noW, y: header }, b: { x: x + noW, y: bottomY }, pen: "thin" });
   prims.push({ kind: "line", a: { x: x + noW + dateW, y: header }, b: { x: x + noW + dateW, y: bottomY }, pen: "thin" });
@@ -4235,6 +4226,7 @@ function drawTitleBlockFor(prims: Primitive[], sheet: Sheet, paper: Vec2, opts: 
   const top = 12.7;
   const bottom = paper.y - 12.7;
   const fields = sheet.props?.fields ?? {};
+  const labels = titleLabels(sheet.props?.titleBlockLocale);
   const printed = titleBlockValues(sheet, opts);
   // Shrink a value until it fits the block's width, so a long project name is never cut off.
   const fit = (value: string, size: number, room = w - 6) => Math.max(1.6, Math.min(size, room / Math.max(1, value.length * TEXT_WIDTH_PER_CHAR)));
@@ -4245,25 +4237,25 @@ function drawTitleBlockFor(prims: Primitive[], sheet: Sheet, paper: Vec2, opts: 
     if (value) prims.push({ kind: "text", at: { x: x + 3, y: y + size + 1 }, text: value, size: fit(value, size), anchor: "start", bold: true });
   };
   if (printed.firm) prims.push({ kind: "text", at: { x: x + w / 2, y: top + 14 }, text: printed.firm, size: fit(printed.firm, small ? 4.5 : 6), anchor: "middle", bold: true });
-  field(top + 32, "PROJECT", printed.project, 3);
-  field(top + 47, "PROJECT NO.", printed.projectNumber, 2.8);
-  field(top + 62, "SHEET TITLE", sheet.title.toUpperCase(), 2.8);
+  field(top + 32, labels.project, printed.project, 3);
+  field(top + 47, labels.projectNumber, printed.projectNumber, 2.8);
+  field(top + 62, labels.title, sheet.title.toUpperCase(), 2.8);
   const extra = Object.keys(fields).filter((k) => !FIXED_FIELDS.has(k));
   const keys = [...FIELD_ORDER.filter((k) => fields[k]), ...extra.filter((k) => !(FIELD_ORDER as readonly string[]).includes(k)).sort()];
-  const revisionsTop = drawRevisionTable(prims, sheet.props?.revisions ?? [], x, w, bottom - 70, small);
+  const revisionsTop = drawRevisionTable(prims, labels, sheet.props?.revisions ?? [], x, w, bottom - 70, small);
   const layout = titleFieldLayout(keys.filter((k) => fields[k]), top + 80, revisionsTop - 8);
-  for (const { key, y } of layout.placed) field(y, FIELD_LABEL[key] ?? key.replace(/_/g, " ").toUpperCase(), fields[key] ?? "", 2.5);
+  for (const { key, y } of layout.placed) field(y, (FIELD_ORDER as readonly string[]).includes(key) ? labels[key as typeof FIELD_ORDER[number]] : key.replace(/_/g, " ").toUpperCase(), fields[key] ?? "", 2.5);
   // #716: a field that doesn't fit is never dropped silently. The block says how many are left out, and the
   // `title-field-not-printing` lint names them.
   if (layout.omitted.length > 0 && layout.markY !== null) {
     const n = layout.omitted.length;
-    prims.push({ kind: "text", at: { x: x + 3, y: layout.markY }, text: `+${n} FIELD${n === 1 ? "" : "S"} NOT SHOWN`, size: 1.8, anchor: "start", bold: true });
+    prims.push({ kind: "text", at: { x: x + 3, y: layout.markY }, text: (n === 1 ? labels.oneHidden : labels.manyHidden).replace("{count}", String(n)), size: 1.8, anchor: "start", bold: true });
   }
   // The sheet's own issue revision (the last row of its revision table), not the model's save counter: a sheet is "Rev 3" because it was issued three times.
   const issued = sheet.props?.revisions?.at(-1);
-  field(bottom - 62, "REVISION", issued ? issued.number : "NOT ISSUED", 2.5);
+  field(bottom - 62, labels.revision, issued ? issued.number : labels.unissued, 2.5);
   prims.push({ kind: "line", a: { x, y: bottom - SHEET_NUMBER_BOX_MM }, b: { x: x + w, y: bottom - SHEET_NUMBER_BOX_MM }, pen: "medium" });
-  prims.push({ kind: "text", at: { x: x + 3, y: bottom - 40 }, text: "SHEET NUMBER", size: 1.8, anchor: "start" });
+  prims.push({ kind: "text", at: { x: x + 3, y: bottom - 40 }, text: labels.number, size: 1.8, anchor: "start" });
   prims.push({ kind: "text", at: { x: x + w / 2, y: bottom - 14 }, text: sheet.number, size: small ? 10 : 14, anchor: "middle", bold: true });
 }
 

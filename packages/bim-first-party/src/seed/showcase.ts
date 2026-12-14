@@ -6236,13 +6236,14 @@ function buildShowcase(modelId: string): ModelState {
 
   m = runCmds(m, [
     { type: "create_sheet", sheetId: "sheet-g025-title", number: "G-025", name: "COVER AND DRAWING INDEX",
-      discipline: "general", group: "Coordination", sortOrder: 812, titleBlock: "ansi_b_mutinybim",
+      discipline: "general", group: "Coordination", sortOrder: 812, titleBlock: "ansi_b_mutinybim", titleBlockLocale: "fr",
       fields: { project_name: "Synthetic title review", project_number: "P-SYN-025", contract_number: "AG-SYN-462" } },
     { type: "add_drawing_item", itemId: "g025-frame", ownerId: "sheet-g025-title", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
     { type: "add_drawing_item", itemId: "g025-hdr-rule", ownerId: "sheet-g025-title", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
     { type: "create_text_note", itemId: "note-g025-title", ownerId: "sheet-g025-title", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC COVER AND DRAWING INDEX  •  NOT ISSUED", bold: true }] },
+        { runs: [{ text: "This sheet uses French title block labels. Change Title block language in sheet properties to compare the PDF." }] },
         { runs: [{ text: "" }] },
         { runs: [{ text: "REVIEWED TITLE BLOCK METADATA SEPARATION", bold: true }] },
         { runs: [{ text: "• The native title block shows the project identifier (P-SYN-025) and contract identifier (AG-SYN-462) under separate labels." }] },

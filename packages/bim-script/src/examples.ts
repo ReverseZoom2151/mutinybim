@@ -75,6 +75,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["project template", "folder schema", "deliverable numbers", "review policy", "scope"],
   },
   {
+    name: "sheet-language",
+    title: "Choose printed title block language",
+    builds: "French labels on a built-in draft sheet with the authored name and project number preserved.",
+    topics: ["sheet language", "document locale", "French labels", "printed labels", "PDF language", "titleBlockLocale"],
+  },
+  {
     name: "audience-issue-review",
     title: "Preview audience-specific issue blockers",
     builds: "An unissued synthetic sheet with exact blocker locations, without exposing matched text or reading a file.",

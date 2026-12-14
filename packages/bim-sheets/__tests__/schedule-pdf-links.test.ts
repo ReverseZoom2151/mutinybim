@@ -360,3 +360,22 @@ describe("pdf-core defense-in-depth URI validation", () => {
     expect(rawLatin1).not.toMatch(/javascript:|file:\/\/\/|data:text\/html/i);
   });
 });
+
+it("reopens the built-in French sheet labels with accents and the original authored values", async () => {
+  const model = apply(createDemoModel(), {
+    type: "create_sheet", sheetId: "localized-cover", number: "G-226", name: "STUDIO INDEX",
+    titleBlock: "ansi_b_mutinybim", titleBlockLocale: "fr",
+    fields: { project_name: "Studio North", project_number: "P-226", drawn_by: "A. Example" },
+  });
+  const scene = buildSheetSceneFor(model, "localized-cover", { projectName: "Fallback" });
+  const labels = await pageStrings((await renderSheetPdf(scene, META, nodeNoteFonts(), null)).bytes);
+  const original = model.elements["localized-cover"];
+  expect(original).toMatchObject({ props: { fields: { project_name: "Studio North" } } });
+  const english = apply(model, { type: "set_sheet_properties", sheetId: "localized-cover", titleBlockLocale: "en" });
+  const englishScene = buildSheetSceneFor(english, "localized-cover", { projectName: "Fallback" });
+  const englishLabels = await pageStrings((await renderSheetPdf(englishScene, META, nodeNoteFonts(), null)).bytes);
+  const authored = ["G-226", "STUDIO INDEX", "STUDIO NORTH", "P-226", "A. Example"];
+  expect(englishLabels).toEqual(expect.arrayContaining(["SHEET NUMBER", ...authored]));
+  expect(labels).toEqual(expect.arrayContaining(["N° DE PROJET", "DESSINÉ PAR", "RÉVISION", "NON ÉMIS", ...authored]));
+  expect(labels).not.toContain("SHEET NUMBER");
+});
