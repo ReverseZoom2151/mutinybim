@@ -226,6 +226,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["undo", "delete", "restore", "active group", "active phase", "wall", "showcase"],
   },
   {
+    name: "winter-heating-duty",
+    title: "Winter heating duty",
+    builds: "One room with a single exposed wall. Calculate sensible heating with balanced ERV defrost and pass the result to the heat pump electrical calculation.",
+    topics: ["heat pump", "heating load", "COP", "defrost", "air leakage", "envelope", "ERV", "fan watts"],
+  },
+  {
     name: "mechanical-details",
     title: "Mechanical details sheet",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",

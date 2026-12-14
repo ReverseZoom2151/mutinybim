@@ -3754,6 +3754,15 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: layout(`    const levels = ctx.model.levels();\n    const top = levels[levels.length - 1];\n    if (!top) throw new Error("The model has no levels.");\n    building.level(ctx, { name: "Roof", elevation: units.mm(Number(top.elevationMm) + 4000) });`),
   },
   {
+    name: "Winter heating duty",
+    task: "winter heating duty",
+    summary: "Check sensible heat loss and heat pump electrical demand at the same operating point.",
+    steps: ["Read a synthetic room's exposed wall area.", "Run mech.space_heating_load with balanced ERV bypass and leakage.", "Send the gross heating watts to mech.heat_pump_electrical with operating COP and separate fan power."],
+    uses: ["building.walls", "building.room", "ctx.calc", "ctx.report"],
+    topics: ["space heating", "heating load", "heat pump", "COP", "ERV", "defrost", "heat_pump_electrical", "space_heating_load"],
+    example: KIT_EXAMPLE_SOURCES["winter-heating-duty"]!,
+  },
+  {
     name: "Duct routing",
     task: "duct routing",
     summary: "A supply main with a branch, sized from a duct friction calculation.",

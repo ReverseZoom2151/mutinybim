@@ -3748,6 +3748,11 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     {
+      type: "create_text_note",
+      itemId: "note-m301-heating-duty", ownerId: "sheet-m301", at: { x: 45, y: 82 }, width: 720, textSize: 2.5,
+      paragraphs: [{ runs: [{ text: "SEPARATE SYNTHETIC EXERCISE - Run winter-heating-duty on a fresh model. One exposed wall, leakage and balanced ERV supply require 1,380 W of heating. At COP 3 plus a 90 W fan, HP-1 draws 0.550 kW." }] }],
+    },
+    {
       type: "add_field_block",
       itemId: "blk-m301-loads",
       sheetId: "sheet-m301",
