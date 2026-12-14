@@ -82,4 +82,47 @@ describe("run-chain --trace-reads", () => {
     expect(steps.every((s: any) => s.reads === undefined)).toBe(true);
     expect(existsSync(join(out, "chain-reads.json"))).toBe(false);
   }, 180_000);
+
+  test("a step file that changes between passes is listed once per version, each with its own digest", () => {
+    // The runner reads a step once per pass. This step authors level A, then rewrites its own file to a version that
+    // authors level B, so the second pass reads different bytes from the same path.
+    const file = join(dir, "02-changing-step.ts");
+    const level = (id: string) => `building.level(ctx, { id: "${id}", name: "${id}", elevation: units.mm(0) });`;
+    const second = `import { building, defineScript, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ${level("trace-B")}
+  },
+});
+`;
+    const first = `import { writeFileSync } from "node:fs";
+import { building, defineScript, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ${level("trace-A")}
+    writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(second)});
+  },
+});
+`;
+    writeFileSync(file, first);
+    const out = join(dir, "changing");
+    const result = spawnSync(process.execPath, ["--no-warnings", TSX, RUNNER, out, "--trace-reads", file], { cwd: REPO, encoding: "utf8", timeout: 170_000 });
+    expect({ status: result.status, setupError: /SETUP ERROR/.test(`${result.stdout}\n${result.stderr}`) }).toEqual({ status: 1, setupError: false });
+    const steps = JSON.parse(readFileSync(join(out, "chain-steps.json"), "utf8"));
+    expect(steps.map((s: any) => s.reads.source.digest)).toEqual([sha512(first), sha512(second)]);
+    // Both versions ran: each authored its own level.
+    const model = JSON.parse(readFileSync(join(out, "chain-model.json"), "utf8"));
+    const levels = Object.values(model.elements).filter((e: any) => e.kind === "level").map((e: any) => e.id).sort();
+    expect(levels).toEqual(["trace-A", "trace-B"]);
+    // The aggregate keeps both versions, in the order they were read.
+    const reads = JSON.parse(readFileSync(join(out, "chain-reads.json"), "utf8"));
+    expect(reads.steps).toEqual([steps[0].reads.source, steps[1].reads.source]);
+    expect(reads.steps[0].path).toBe(reads.steps[1].path);
+  }, 180_000);
 });

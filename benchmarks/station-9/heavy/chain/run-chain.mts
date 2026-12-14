@@ -192,7 +192,7 @@ try {
   process.exit(3);
 }
 if (traceReads) {
-  const stepFiles = [...new Map(log.map((s) => [s.reads.source.path, s.reads.source])).values()];
+  const stepFiles = [...new Map(log.map((s) => [JSON.stringify([s.reads.source.path, s.reads.source.digest]), s.reads.source])).values()];
   writeFileSync(join(outDir, "chain-reads.json"), JSON.stringify({ runner: runnerReads, steps: stepFiles }, null, 2) + "\n");
 }
 const exportDetail = `${tally.identical} identical, ${tally.refFormOnly} reference form only, ${tally.leftOutOnly} left-out steps' fields only, ${tally.engineChange} listed engine changes, ${tally.notBuilt} not built, ${tally.unexplained} unexplained`;
