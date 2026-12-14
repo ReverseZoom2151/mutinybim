@@ -81,6 +81,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "audience", "issue", "preflight", "workbook", "privacy"],
   },
   {
+    name: "bollard-reader",
+    title: "Mount a reader on a site bollard",
+    builds: "Move the post and carry its reader at a fixed offset with equipment.place and onPart.",
+    topics: ["onPart", "part host", "hosted device", "card reader", "bollard", "mount on part", "equipment.place", "move host"],
+  },
+  {
     name: "external-plot-review",
     title: "Check an external author plot",
     builds: "A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.",

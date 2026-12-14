@@ -139,6 +139,9 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
         offsetMm = frame.offsetMm;
       } else {
         const top = hostTopMm(model, host);
+        if (top === null && host.kind === "element" && model.elements[host.elementId]) {
+          refuse("invalid_value", `${host.elementId} is not a line host. Use a beam, wall, grid or component with a line or path. For a placed part, use host kind "part" with at and heightMm.`, [part.id]);
+        }
         if (top === null) refuse("element_not_found", `${hostName(model, host)} isn't there to stand on`, [part.id]);
         const level = requireKind(reader.get(part.levelId), "level");
         offsetMm = round(top + (curbMm ?? 0) - level.elevationMm);

@@ -58,6 +58,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("bollard-reader moves the device with its post", async () => {
+    const { model } = await run("bollard-reader");
+    expect(model.elements["demo-reader"]).toMatchObject({
+      position: { x: -19500, y: 2095 }, offsetMm: 900,
+      host: { kind: "part", elementId: "demo-post", at: { x: 0, y: 95 }, heightMm: 900 },
+    });
+  });
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

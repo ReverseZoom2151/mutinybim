@@ -96,6 +96,13 @@ describe("a part mounted on another part", () => {
     expect(hostState(m, part(m, "cr-1"))).toMatchObject({ status: "missing", label: "Its host part bol-1 (deleted) is gone" });
   });
 
+  it("refuses to mount an existing carrier and distinguishes live parts from line hosts", () => {
+    let m = run(site(), { type: "place_part", partId: "cr-1", typeId: "pt-reader", levelId: "L1", position: { x: 0, y: 0 }, mark: "CR-1", host: ON_BOLLARD });
+    m = run(m, { type: "place_part", partId: "bol-2", typeId: "pt-bollard", levelId: "L1", position: { x: 3000, y: 0 }, mark: "B-2" });
+    expect(refusal(m, { type: "set_part_host", ids: ["bol-1"], host: { ...ON_BOLLARD, elementId: "bol-2" } })).toContain("already carries CR-1");
+    expect(refusal(m, { type: "set_part_host", ids: ["cr-1"], host: { kind: "element", elementId: "bol-1", stationMm: 0 } })).toContain('host kind "part"');
+  });
+
   it("refuses a host that isn't a placed part, a chain of mounts, and an older model server", () => {
     let m = site();
     m = run(m, { type: "create_level", levelId: "L2", name: "Upper", elevationMm: 4000 });
