@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
-import { PART_TYPE_POINT, asElementId, type BimElement, DEFAULT_SETTINGS, asRevision, canonicalJson, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { activeClassRegistry, type PartTypeDefinition, PART_TYPE_POINT, asElementId, type BimElement, DEFAULT_SETTINGS, asRevision, canonicalJson, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc, readIfcSource } from "@permitzip/bim-ifc";
 import { runExample } from "@permitzip/bim-mcp/examples";
@@ -51,7 +51,7 @@ function foreignStructure() {
 
 interface Fixture {
   readonly name: string;
-  readonly discipline?: "plumbing";
+  readonly disciplines?: ("plumbing" | "mechanical" | "architecture")[];
   readonly text: string;
   readonly selectors: readonly { readonly label: string; readonly sourceName?: string; readonly globalId?: string }[];
 }
@@ -79,6 +79,38 @@ function beamCases(): Fixture[] {
   return cases;
 }
 
+function classCases(): Fixture[] {
+  const base = hostModel();
+  const elements: Record<string, BimElement> = { ...base.elements };
+  const labels = ["recirc-pump", "water-meter", "gas-meter", "damper"];
+  const damper: PartTypeDefinition = {
+    familyName: "Damper", typeName: "Sample damper", category: "duct_accessory",
+    typeParams: [], typeValues: {}, instanceParams: [], tagFields: [], connectors: [],
+    geometry: [{ kind: "box", center: [0, 0, 0], size: [400, 100, 300] }],
+    symbol: [{ kind: "rect", center: [0, 0], size: [400, 100] }],
+    source: { kind: "builtin", libraryVersion: "test" },
+  };
+  const common = { version: 1, authoredRev: {} };
+  labels.forEach((label, index) => {
+    const definition = label === "damper" ? damper : activePackSet().items(PART_TYPE_POINT)
+      .find(row => row.entry.id === "builtin:plumbing-" + label + "@1")?.entry.definition;
+    if (!definition) throw new Error("Missing " + label);
+    const typeId = asElementId("pt-" + label);
+    elements[typeId] = { ...common, id: typeId, kind: "part_type", definition };
+    elements[label] = { ...common, id: asElementId(label), kind: "part", typeId, levelId: asElementId("L1"),
+      position: { x: 2000 * (index + 1), y: 3000 }, offsetMm: 900, rotationDeg: 0, mark: label, values: {} };
+  });
+  const registry = activeClassRegistry().extend().addClass({
+    id: "zz.gizmo", label: "Gizmos", discipline: "general", ifc: { entity: "IfcNoSuchThing" },
+    recognize: { elementKinds: ["wall"] }, source: "library:zz@1",
+  }).build();
+  elements.gizmo = { ...common, id: asElementId("gizmo"), kind: "wall", start: { x: 0, y: 0 }, end: { x: 8000, y: 0 },
+    thickness: 150, height: 3000, wallType: "Synthetic partition", partition: { level: "L1", zone: "Z1", discipline: "architecture" } };
+  const out = exportIfc({ model: { ...base, elements }, registry, project: PROJECT, timeStamp: TIME });
+  if (!out.report.warnings.some(w => w.includes("IfcNoSuchThing"))) throw new Error("Unsupported class was silent");
+  return [{ name: "classes", disciplines: ["architecture", "plumbing", "mechanical"], text: out.text, selectors: [...labels, "gizmo"].map(label => ({ label, globalId: out.report.globalIds[label] })) }];
+}
+
 function pressureCases(): Fixture[] {
   const entry = activePackSet().items(PART_TYPE_POINT).find(row => row.entry.id === "builtin:plumbing-rpz@1")?.entry;
   if (!entry) throw new Error("Missing synthetic RPZ type");
@@ -101,7 +133,7 @@ function pressureCases(): Fixture[] {
       text = text.replace(/(IFCPRESSUREMEASURE\([^)]+\),)\$/, "$1#900001")
         .replace("ENDSEC;\nEND-ISO", "#900000=IFCDIMENSIONALEXPONENTS(-1,1,-2,0,0,0,0);\n#900001=IFCCONTEXTDEPENDENTUNIT(#900000,.PRESSUREUNIT.,'Unspecified pressure scale');\nENDSEC;\nEND-ISO");
     }
-    return { name, text, discipline: "plumbing", selectors: [{ label: "valve", globalId: out.report.globalIds.valve }] };
+    return { name, text, disciplines: ["plumbing"], selectors: [{ label: "valve", globalId: out.report.globalIds.valve }] };
   });
 }
 
@@ -134,7 +166,7 @@ async function capture(fixture: Fixture, destination: string) {
   }, {
     main, actor: ACTOR, branchName: "Structured IFC evidence", referenceId: "synthetic-reference",
     sourceKey: "witness", source: readIfcSource(fixture.text, {
-      sourceId: fixture.name, label: fixture.name, disciplines: fixture.discipline ? [fixture.discipline] : ["architecture", "structure", "mechanical"], collectObjectEvidence: true,
+      sourceId: fixture.name, label: fixture.name, disciplines: fixture.disciplines ?? ["architecture", "structure", "mechanical"], collectObjectEvidence: true,
     }),
   });
   if (result.status !== "done") throw new Error(`${fixture.name} did not land an import branch.`);
@@ -155,16 +187,19 @@ async function capture(fixture: Fixture, destination: string) {
 
 async function main() {
   const dest = process.argv[2];
-  const beams = process.argv[3] === "--beams";
-  const pressure = process.argv[3] === "--pressure";
-  if (!dest || process.argv.length !== (beams || pressure ? 4 : 3)) throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams|--pressure]");
+  const mode = process.argv[3];
+  if (!dest || process.argv.length > 4 || (mode !== undefined && !["--beams", "--pressure", "--classes"].includes(mode))) {
+    throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams|--pressure|--classes]");
+  }
   // Refuse existing directories and files so the earlier proof cannot be overwritten.
   await mkdir(dest);
   installFirstPartyAddOns();
   const cases = [];
-  const inputs = pressure ? pressureCases() : beams ? beamCases() : await fixtures();
+  const inputs = mode === "--classes" ? classCases() : mode === "--pressure" ? pressureCases()
+    : mode === "--beams" ? beamCases() : await fixtures();
   for (const fixture of inputs) cases.push(await capture(fixture, dest));
-  await writeFile(path.join(dest, "manifest.json"), canonicalJson({ schema: pressure ? "mutiny.ifc-pressure/1" : beams ? "mutiny.ifc-beams/1" : "mutiny.ifc-fidelity-witness/1", cases }) + "\n", { flag: "wx" });
+  const schema = mode ? `mutiny.ifc-${mode.slice(2)}/1` : "mutiny.ifc-fidelity-witness/1";
+  await writeFile(path.join(dest, "manifest.json"), canonicalJson({ schema, cases }) + "\n", { flag: "wx" });
   console.log(`Captured ${cases.length} synthetic IFC cases in ${dest}`);
 }
 
