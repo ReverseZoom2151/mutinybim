@@ -744,10 +744,10 @@ export default defineScript({
   },
   {
     name: "routes.along",
-    summary: "A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: \"passthrough\"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. `capEnd: true` closes the run's free end with a cap (an end cap). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).",
+    summary: "Set points[i].fitting to { family, params? } for one turn or both bends at a height change. This overrides the route and system. A point without a turn is refused. A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: \"passthrough\"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. `capEnd: true` closes the run's free end with a cap (an end cap). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).",
     signature: "along(ctx: ScriptContext, spec: RouteSpec): RouteHandle",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), slope: { rise: units.in(0.25), per: units.ft(1) }, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
-    topics: ["route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "pumped", "force main", "sump pump", "lifted discharge", "passthrough", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end"],
+    topics: ["point fitting", "short elbow", "diffuser drop", "route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "pumped", "force main", "sump pump", "lifted discharge", "passthrough", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end"],
   },
   {
     name: "routes.conduit",
@@ -3609,6 +3609,19 @@ export default defineScript({
 export const KIT_ENTRIES: readonly KitEntry[] = KIT_ENTRIES_ALL;
 
 export const KIT_RECIPES: readonly KitRecipe[] = [
+  {
+    name: "Choose an elbow for one turn",
+    task: "duct routing",
+    summary: "Give a route point a fitting to override the route and system at that turn, including both bends of a rise.",
+    steps: [
+      "Select a family with routes.fittingTypes and set points[i].fitting to { family, params? }.",
+      "For a vertical end connector, include its plan point with the choice. A point without a turn is refused.",
+      "Preview and review the fitting loss before approving the route.",
+    ],
+    uses: ["routes.along", "routes.fittingTypes"],
+    topics: ["point fitting", "short elbow", "diffuser drop", "per point elbow"],
+    example: KIT_EXAMPLE_SOURCES["one-short-elbow"]!,
+  },
   {
     name: "Part definition",
     task: "parts",
