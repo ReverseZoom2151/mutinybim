@@ -77,6 +77,27 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(value<{ room: string }[]>("Rooms that lose service").length).toBeGreaterThan(0);
   }, 120_000);
 
+  // E-201's standby note sends a person here: the Showcase has no generator, so every emergency light must carry its own battery.
+  it("standby-sources with showcase checks the Showcase's emergency lights and exit signs and changes nothing", async () => {
+    const start = createShowcaseDemoModel("showcase-demo");
+    const run = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["standby-sources"] ?? "", { repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { showcase: true } });
+    expect(run.preview?.status).toBe("reported");
+    expect(run.model.revision).toBe(start.revision);
+    const report = run.preview?.report as { label: string; value: unknown }[];
+    const value = <T>(label: string) => report.find((r) => r.label === label)?.value as T;
+    const sources = value<{ id: string; kind: string }[]>("Standby sources");
+    expect(sources.filter((s) => s.kind === "ups").map((s) => s.id).sort()).toEqual([
+      "dc-ups-a1", "dc-ups-a2", "dc-ups-b1", "dc-ups-b2",
+    ]);
+    const counts = value<{ traced: number; onOwnBattery: number; untraced: number }>("Emergency loads");
+    expect(counts.traced).toBe(0);
+    expect(counts.onOwnBattery).toBeGreaterThan(0);
+    const details = value<{ sample: unknown[]; omitted: number }>("Not traced to a standby source");
+    expect(details.sample).toHaveLength(Math.min(5, counts.untraced));
+    expect(details.sample.length + details.omitted).toBe(counts.untraced);
+    expect(report.map((r) => r.label)).not.toContain("more");
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

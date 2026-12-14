@@ -219,6 +219,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["electrical", "outage", "open breaker", "fed from", "what loses power", "rooms", "mechanical equipment", "electrical.outage", "add-on read"],
   },
   {
+    name: "standby-sources",
+    title: "Standby sources",
+    builds: "A one-line tree with a generator and an automatic transfer switch feeding an emergency panel, then reads ctx.read(\"electrical.standby\") for what GEN-1 backs up and the emergency loads (an unfed exit sign, an office light on a normal panel) that no standby source reaches.",
+    topics: ["electrical", "generator", "transfer switch", "ats", "ups", "inverter", "standby", "emergency", "life safety", "one-line", "electrical.standby", "add-on read"],
+  },
+  {
     name: "change-equipment-type",
     title: "Change equipment type",
     builds: "A fused disconnect placed as P2, then changed to a 225A main-breaker panelboard. The part stays where it was; the panelboard's parameters and single-line symbol follow the new type.",

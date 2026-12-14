@@ -39,6 +39,7 @@ export * from "./connections/equipment-connection";
 export * from "./connections/estimates";
 export * from "./connections/fed-from";
 export * from "./connections/outage";
+export * from "./connections/standby";
 export * from "./connections/inventory";
 export * from "./connections/loads";
 export * from "./connections/panel";

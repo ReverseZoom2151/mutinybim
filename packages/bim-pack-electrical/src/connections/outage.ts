@@ -69,18 +69,31 @@ function textValue(elements: Elements, part: PartInstance, key: string): string 
   return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
 }
 
-function markedEmergency(elements: Elements, part: PartInstance): boolean {
+/** A part the model marks as emergency or egress: `emergency`, `emergency_mode` switched or unswitched, `electrical.egress_fixture`, or an `electrical.emergency_mode` other than none. */
+export function markedEmergency(elements: Elements, part: PartInstance): boolean {
   const type = elements[part.typeId];
   if (type?.kind !== "part_type") return false;
   const flag = paramValue(type.definition, part.values, "emergency");
+  const egress = paramValue(type.definition, part.values, "electrical.egress_fixture");
   const mode = textValue(elements, part, "emergency_mode");
-  return flag === true || mode === "switched" || mode === "unswitched";
+  const packMode = textValue(elements, part, "electrical.emergency_mode");
+  return flag === true || egress === true || mode === "switched" || mode === "unswitched" || (packMode !== null && packMode !== "none");
+}
+
+/** `electrical.emergency_mode` as written, or null. */
+export function emergencyModeOf(elements: Elements, part: PartInstance): string | null {
+  return textValue(elements, part, "electrical.emergency_mode");
 }
 
 const isElectrical = (link: ServiceLink) => linkAdapterId(link) === "electrical";
 
+export interface OutageOptions {
+  /** Keep walking below a part that keeps power from elsewhere: everything `start` feeds, not only what goes dark (what a standby source backs up). */
+  readonly throughHeld?: boolean;
+}
+
 /** The outage that opening `start` causes. `start` is an electrical link, or a part whose outgoing electrical links all open. */
-export function outageFrom(elements: Elements, start: { readonly linkId: ElementId } | { readonly partId: ElementId }): OutageReport | null {
+export function outageFrom(elements: Elements, start: { readonly linkId: ElementId } | { readonly partId: ElementId }, options: OutageOptions = {}): OutageReport | null {
   let first: ServiceLink[];
   let opened: OutageReport["opened"];
   if ("linkId" in start) {
@@ -98,7 +111,7 @@ export function outageFrom(elements: Elements, start: { readonly linkId: Element
   // A part held by another link is checked again once the walk knows more of what goes down, until nothing changes.
   let known = new Set<string>();
   for (;;) {
-    const pass = walk(elements, first, known);
+    const pass = walk(elements, first, known, options.throughHeld === true);
     if (pass.down.size === known.size) return finish(opened, pass);
     known = pass.down;
   }
@@ -112,7 +125,7 @@ interface Pass {
   readonly held: OutagePart[];
 }
 
-function walk(elements: Elements, first: readonly ServiceLink[], known: ReadonlySet<string>): Pass {
+function walk(elements: Elements, first: readonly ServiceLink[], known: ReadonlySet<string>, throughHeld: boolean): Pass {
   const down = new Set<string>();
   const linksDown: { id: ElementId; name: string }[] = [];
   const equipmentDown: OutagePart[] = [];
@@ -148,18 +161,16 @@ function walk(elements: Elements, first: readonly ServiceLink[], known: Readonly
         .filter((c) => c !== m.connector)
         .map((c) => linkServing(elements, part.id, c))
         .find((l): l is ServiceLink => Boolean(l) && !down.has(l!.id) && !known.has(l!.id));
-      if (other) {
-        held.push(entry(part, link, `still served by ${serviceLinkName(elements, other)}`));
-        continue;
-      }
-      if (textValue(elements, part, "electrical.emergency_mode") === "battery_pack") {
-        held.push(entry(part, link, "on its battery pack (electrical.emergency_mode)"));
-        continue;
-      }
+      const heldBy = other ? `still served by ${serviceLinkName(elements, other)}` : textValue(elements, part, "electrical.emergency_mode") === "battery_pack" ? "on its battery pack (electrical.emergency_mode)" : null;
       const downstream = linksFedFrom(elements, part.id).filter(isElectrical);
-      const isEquipment = distributionOf(elements, part) !== null || downstream.length > 0;
-      if (isEquipment) equipmentDown.push(entry(part, link));
-      else lost.push(entry(part, link, markedEmergency(elements, part) ? "marked emergency, but no battery pack or second source is modelled" : undefined));
+      if (heldBy) {
+        held.push(entry(part, link, heldBy));
+        if (!throughHeld) continue;
+      } else {
+        const isEquipment = distributionOf(elements, part) !== null || downstream.length > 0;
+        if (isEquipment) equipmentDown.push(entry(part, link));
+        else lost.push(entry(part, link, markedEmergency(elements, part) ? "marked emergency, but no battery pack or second source is modelled" : undefined));
+      }
       for (const next of downstream) {
         if (down.has(next.id)) continue;
         down.add(next.id);

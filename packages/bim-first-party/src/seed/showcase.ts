@@ -4059,6 +4059,7 @@ function buildShowcase(modelId: string): ModelState {
       paragraphs: [
         { runs: [{ text: "OUTAGE CHECK", bold: true }] },
         { runs: [{ text: "RUN electrical-outage WITH showcase = true TO OPEN MDP-1,3,5 (FEEDER TO HP-1) AND LIST THE PANELS, LOADS AND ROOMS THAT LOSE POWER, AND WHAT STAYS ON AND WHY (ctx.read(\"electrical.outage\")). IT CHANGES NOTHING." }] },
+        { runs: [{ text: "STANDBY CHECK: RUN standby-sources WITH showcase = true TO TRACE EMERGENCY LOADS TO GENERATORS, UPS, INVERTERS OR RECORDED BATTERIES. SEE TOTALS AND UP TO FIVE UNTRACED LOADS (ctx.read(\"electrical.standby\"))." }] },
       ],
     },
 

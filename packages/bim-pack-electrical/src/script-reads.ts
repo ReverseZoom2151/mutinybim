@@ -12,6 +12,7 @@ import { distributionEquipment } from "./connections/panel";
 import { planRebalance } from "./connections/rebalance";
 import { CONNECTED_LOAD_ONLY } from "./connections/rules";
 import { outageFrom } from "./connections/outage";
+import { standbyReport } from "./connections/standby";
 import { distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { exportRadianceScene } from "./photometrics/radiance-export";
@@ -339,6 +340,25 @@ function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
   return report ?? { refused: `No electrical circuit or feeder "${breaker}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
 }
 
+const STANDBY_INPUT = z
+  .object({ source: z.string().min(1).max(200).optional().describe("A generator, transfer switch, UPS or inverter: its id or name. Absent: list the sources and check the emergency loads only.") })
+  .strict();
+
+/** Standby sources, what one backs up, and the emergency loads no standby source reaches (IDEA-38). */
+function standbyRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  const parsed = STANDBY_INPUT.safeParse(input ?? {});
+  if (!parsed.success) return issuesIn(parsed.error);
+  const missing = scope ? OUTAGE_READ_KINDS.filter((k) => !scope.holdsAll(k)) : [];
+  if (missing.length > 0) return { refused: `The standby check follows every circuit up from each emergency load and down from each source, and this script's reads don't bring every ${missing.join(", ")}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or read all).` };
+  const els = model.elements;
+  const key = parsed.data.source?.trim();
+  if (key === undefined) return standbyReport(els, null);
+  const all = standbyReport(els, null).sources;
+  const hit = all.find((s) => s.id === key) ?? all.find((s) => s.name.toLowerCase() === key.toLowerCase());
+  if (!hit) return { refused: `No generator, transfer switch, UPS or inverter "${key}". Standby sources here: ${all.map((s) => s.name).join(", ") || "none yet"}.` };
+  return standbyReport(els, hit.id);
+}
+
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters and bend radii", run: conduitProductsRead },
   { id: "electrical.loads", label: "A panel's connected and demand loads, per phase", run: loadsRead },
@@ -348,5 +368,6 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.circuit_template_plan", label: "A room template's circuits for the units given", run: templateRead },
   { id: "electrical.feeder_proposal", label: "The feeder a panel's demand load needs", run: feederRead },
   { id: "electrical.outage", label: "What loses power when a breaker opens: equipment, loads and the rooms they serve, and what stays on and why", run: outageRead },
+  { id: "electrical.standby", label: "Standby sources (generator, transfer switch, UPS, inverter), what one backs up, and emergency loads no standby source reaches", run: standbyRead },
   { id: "electrical.export_radiance", label: "Export LBNL Radiance .rad, .ies, and .pts scene files from the model", run: radianceExportRead },
 ];

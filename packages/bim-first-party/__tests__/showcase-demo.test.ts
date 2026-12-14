@@ -795,6 +795,8 @@ describe("createShowcaseDemoModel", () => {
         expect(svg.replace(/\u00a0/g, " ")).toContain("AFC 42 KA");
         // The outage read (IDEA-14) is shown here: the note names the script that opens MDP-1,3,5.
         expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-outage");
+        // The standby read (IDEA-38) too.
+        expect(svg.replace(/\u00a0/g, " ")).toContain("standby-sources");
         expect(svg).toMatch(/\d+(?:\.\d+)?\s*kVA/i);
       }
       if (sh.number === "M-501") {
