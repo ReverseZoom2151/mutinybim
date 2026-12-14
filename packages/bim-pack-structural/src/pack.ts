@@ -24,6 +24,12 @@ import {
 import { STRUCTURAL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { STRUCTURAL_BODIES } from "./bodies";
 import { SIMPLE_BEAM_CALC } from "./calc";
+import { DIAPHRAGM_SHEAR_CALC } from "./diaphragm";
+import { BEARING_CAPACITY_CALC } from "./geo-bearing";
+import { CONSOLIDATION_CALC, IMMEDIATE_SETTLEMENT_CALC } from "./geo-settlement";
+import { SEISMIC_BASE_SHEAR_CALC } from "./seismic-elf";
+import { SHEAR_WALL_CALC } from "./shear-wall";
+import { WIND_MWFRS_CALC } from "./wind-mwfrs";
 import { GRAVITY_LOAD_SERVICE, STRUCT_CLASSES, STRUCT_PARAMETER_SET } from "./catalog";
 import { STRUCTURAL_CLASSES } from "./classes";
 import { STRUCTURAL_FIELD_PROVIDER } from "./fields";
@@ -75,7 +81,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(SPACE_USE_POINT, STRUCT_SPACE_USES),
   contribute(SPACE_USE_RATE_VALUE_POINT, STRUCT_RATE_VALUES),
   contribute(LINT_RULE_POINT, [FOOTING_UNSUPPORTED_RULE]),
-  contribute(CALC_POINT, [SIMPLE_BEAM_CALC]),
+  contribute(CALC_POINT, [SIMPLE_BEAM_CALC, SEISMIC_BASE_SHEAR_CALC, WIND_MWFRS_CALC, DIAPHRAGM_SHEAR_CALC, SHEAR_WALL_CALC, BEARING_CAPACITY_CALC, CONSOLIDATION_CALC, IMMEDIATE_SETTLEMENT_CALC]),
   contribute(LIBRARY_ROWS_POINT, [...STRUCT_LIBRARY_ROWS, ...STRUCTURAL_SCHEDULE_TEMPLATES]),
   contribute(CLASS_PLAN_GRAPHICS_POINT, STRUCTURAL_PLAN_GRAPHICS),
   contribute(CLASS_SOLIDS_POINT, STRUCTURAL_BODIES),
