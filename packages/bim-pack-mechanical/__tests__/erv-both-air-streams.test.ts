@@ -11,7 +11,7 @@
 import { to } from "@permitzip/bim-units";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
 import { fieldProviderRegistry, type ParamDef, type PartTypeDefinition } from "@permitzip/bim-kernel";
-import { pressurizationOf } from "../src";
+import { partAirOf, partAirStreamsOf, pressurizationOf } from "../src";
 import { KITCHEN_EXHAUST_FAN, PressurizationBuilding } from "../../bim-kernel/__tests__/m1-fixtures";
 
 
@@ -62,6 +62,10 @@ describe("an ERV counts in both air streams", () => {
   it("1,000 cfm outdoor air in and 1,200 cfm exhaust out: the building nets −200 cfm, one line per stream", () => {
     const b = new PressurizationBuilding();
     b.place("erv1", "type-erv", ERV, "ERV-1", { outdoor_cfm: 1000, exhaust_cfm: 1200 });
+    const part = b.head.elements.erv1;
+    if (part?.kind !== "part") throw new Error("Missing ERV");
+    expect(partAirOf(b.head.elements, part)?.role).toBe("exhaust");
+    expect(partAirStreamsOf(b.head.elements, part).map((stream) => stream.role)).toEqual(["exhaust", "outdoor_air"]);
     const r = pressurizationOf(b.head.elements);
     expect(r.building.balance.status).toBe("complete");
     expect(cfm(r.building.balance.status === "complete" ? r.building.balance.net : null)).toBe(-200);
@@ -75,6 +79,15 @@ describe("an ERV counts in both air streams", () => {
     expect(r.building.text).toBe("net −200 cfm: negative (target positive, NOT met)");
     // Its outdoor air is outdoor air, not untempered makeup air: no makeup-air load line.
     expect(r.heat).toEqual([]);
+  });
+
+  it("counts a combined makeup and exhaust unit's heating load once", () => {
+    const b = new PressurizationBuilding();
+    const combined = { ...ERV, instanceParams: [...ERV.instanceParams, num("makeup_air_cfm", "Makeup airflow")] };
+    b.place("combined", "type-combined", combined, "MA-1", { makeup_air_cfm: 1000, outdoor_cfm: 1000, exhaust_cfm: 1200 });
+    const report = pressurizationOf(b.head.elements);
+    expect(report.contributors.map((c) => c.role)).toEqual(["exhaust", "makeup_air"]);
+    expect(report.heat.map((h) => h.partId)).toEqual(["combined"]);
   });
 
   it("the controls: outdoor air only reads +1,000, exhaust only reads −1,200, as before", () => {

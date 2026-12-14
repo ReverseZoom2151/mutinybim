@@ -288,7 +288,7 @@ export function pressurizationClassifyCount(): number {
 }
 
 /** The air streams a part moves into or out of the building, one per stream it states; empty when it moves none. */
-export function partAirOf(elements: Elements, part: PartInstance): readonly PartAir[] {
+export function partAirStreamsOf(elements: Elements, part: PartInstance): readonly PartAir[] {
   const type = elements[part.typeId];
   const hit = classified.get(part);
   if (hit && hit.type === type) return hit.air;
@@ -299,6 +299,11 @@ export function partAirOf(elements: Elements, part: PartInstance): readonly Part
   }
   classified.set(part, { type, air });
   return air;
+}
+
+/** Single-stream compatibility view. Use partAirStreamsOf for the full balance. */
+export function partAirOf(elements: Elements, part: PartInstance): PartAir | null {
+  return partAirStreamsOf(elements, part)[0] ?? null;
 }
 
 // ------------------------------------------------------------------ zones
@@ -446,7 +451,7 @@ function computeReport(elements: Elements, opts: PressurizationOptions, targets:
   const contributors: PressurizationContributor[] = [];
   const temperingByPart = new Map<ElementId, PartAir>();
   for (const part of elementsOfKind(elements, "part")) {
-    const streams = partAirOf(elements, part);
+    const streams = partAirStreamsOf(elements, part);
     if (streams.length === 0) continue;
     const type = elements[part.typeId];
     const def = type?.kind === "part_type" ? type.definition : null;
@@ -497,6 +502,7 @@ function computeReport(elements: Elements, opts: PressurizationOptions, targets:
 
   const heat: MakeupHeatLine[] = [];
   for (const c of contributors) {
+    if (c.role !== "makeup_air") continue;
     const air = temperingByPart.get(c.partId);
     if (!air) continue;
     const servingUnits = [...new Map(c.zoneIds.flatMap((zid) => maps.zones.filter((z) => z.id === zid && z.servedBy).map((z) => [z.servedBy as ElementId, { id: z.servedBy as ElementId, mark: unitMark(elements, z.servedBy as ElementId) }] as const))).values()];

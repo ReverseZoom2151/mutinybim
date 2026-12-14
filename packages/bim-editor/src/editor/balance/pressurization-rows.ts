@@ -125,7 +125,8 @@ export function pressurizationView(elements: Readonly<Record<string, BimElement>
   return {
     rows,
     heat,
-    unassigned: showBuilding ? report.unassigned.map((c) => c.label) : [],
+    // The warning names equipment once even when both ERV streams lack a zone.
+    unassigned: showBuilding ? [...new Map(report.unassigned.map((c) => [c.partId, c.label])).values()] : [],
     tolerance: `Within ±${WHOLE.format(Math.round(to(report.tolerance, 'cfm')))} cfm counts as neutral.`,
     empty,
   }
