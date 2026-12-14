@@ -139,6 +139,7 @@ export function AgentProposalQueueDrawer({
 
   const act = useCallback(
     async (id: string, action: 'approve' | 'rebase' | 'return' | 'decline', payload?: Record<string, unknown>) => {
+      if (!queue.isCurrent()) return
       setBusyId(id)
       try {
         const res = await fetch(`/api/dev/proposals/${encodeURIComponent(id)}/${action}`, {
@@ -146,7 +147,9 @@ export function AgentProposalQueueDrawer({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payload ?? {}),
         })
+        if (!queue.isCurrent()) return
         const data = (await res.json()) as { ok?: boolean; message?: string; revision?: number }
+        if (!queue.isCurrent()) return
         if (!res.ok || data.ok === false) {
           toast.error(data.message ?? `Could not ${action} proposal.`)
           return
@@ -164,9 +167,9 @@ export function AgentProposalQueueDrawer({
         }
         await queue.refresh()
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : `Could not ${action} proposal.`)
+        if (queue.isCurrent()) toast.error(err instanceof Error ? err.message : `Could not ${action} proposal.`)
       } finally {
-        setBusyId(null)
+        if (queue.isCurrent()) setBusyId(null)
       }
     },
     [queue],

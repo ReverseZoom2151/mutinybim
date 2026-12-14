@@ -2025,6 +2025,7 @@ export interface SliceReader {
   find(id: string): BimElement | undefined;
   ofKind(kind: string): BimElement[];
   levels(): Level[];
+  /** With reads.ids set to "selection", read the attached IDs. Pass selection_context to pin the saved target. */
   selection(): BimElement[];
   partTypes(pattern?: string): BimElement[];
   /** A part definition the host's library supplied for this run (name its id in reads.partTypes); equipment.place sends it for you. */
