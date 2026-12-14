@@ -2023,6 +2023,7 @@ export interface LinkedWallSnapScriptOptions { readonly levelId?: string; readon
 export interface SliceReader {
   get(id: string): BimElement;
   find(id: string): BimElement | undefined;
+  /** For stored annotations read drawing_item and filter by exact ownerId (view or sheet). */
   ofKind(kind: string): BimElement[];
   levels(): Level[];
   selection(): BimElement[];
