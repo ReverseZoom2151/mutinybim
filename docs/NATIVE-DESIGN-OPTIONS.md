@@ -68,3 +68,26 @@ outside the selection. It does not generate geometry, persist the review
 brief as a model record, merge the chosen option, or offer a dedicated
 side-by-side viewport. The native saved versions and project permissions
 remain authoritative.
+
+## Editing a program before comparing plans
+
+Run the design-option-brief example with the phase, saved base revision,
+preferred studio area and points you want to test. The default revision
+zero represents a synthetic intake. The current-slice measurement cannot
+authenticate an earlier version. The saved reader checks that pin.
+
+Use documents.prepareDesignProgram to supply a new, sketch, revise,
+existing_drawing or add_level entry. Each takes explicitly selected native
+IDs and cited rows. Drawing extraction is a separate step. Input areas use
+m2 or ft2. The receipt keeps the entry and unit outside the brief and
+normalizes areas to 14 significant digits in square metres. Reprepare the
+input after a change. The digest binds the phase, revision, ordered rows,
+sources, weights and relations. Measure both options again if it changes.
+
+A required system checks the presence of the selected system record only.
+A keep_apart pair must be disjoint, including their boundaries, on the same
+level. A shared_edge preference requires a positive shared boundary with
+opposite interiors. A corner earns no points. This does not check access
+through doors. Preferences earn one point by default, or 1 to 100 whole
+points each. Missing evidence earns no points and remains visible.
+Use the separate status to decide eligibility before comparing points.

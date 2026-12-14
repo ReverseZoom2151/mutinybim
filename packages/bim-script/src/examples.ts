@@ -89,7 +89,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "design-option-brief",
     title: "Review a typed native plan brief",
-    builds: "Measures the selected native spaces and retained slab outline on Showcase G-905. Reports required and preferred area outcomes without editing the model.",
+    builds: "Measures the selected native spaces and retained slab outline on Showcase G-905. Inspect a cited program, required systems and weighted area and shared-edge preferences before editing.",
     fixture: "showcase",
     topics: ["design options", "native branch", "space program", "area brief", "held footprint"],
   },

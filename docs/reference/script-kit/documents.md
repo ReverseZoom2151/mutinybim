@@ -100,6 +100,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.mapConstructionActivities`](#documentsmapconstructionactivities): Review many-to-many links from pinned activity records to native construction stages.
 - [`documents.pinApprovedSchedule`](#documentspinapprovedschedule): Pin the exact existing approved planning snapshot (ID, revision and canonical SHA-256).
 - [`documents.previewScheduleRebase`](#documentspreviewschedulerebase): Review a new implementation anchor without changing the model or the approved schedule.
+- [`documents.prepareDesignProgram`](#documentspreparedesignprogram): Normalize an editable program from new, sketch, revise, existing_drawing or add_level.
+- [`documents.compareDesignOption`](#documentscomparedesignoption): Compare two measured plan options.
 - [`documents.measureDesignOption`](#documentsmeasuredesignoption): Check a typed area brief against selected native plan outlines in the current script slice.
 - [`documents.drawDesignOptionPair`](#documentsdrawdesignoptionpair): Preview a same-scale comparison drawing from a typed brief and two supplied native plan-outline reports.
 - [`documents.reviewStyledGantt`](#documentsreviewstyledgantt): Read weekly or monthly planned bands from retained workbook cells, using the explicit layout and RGB legend.
@@ -3276,9 +3278,121 @@ export default defineScript({
 
 </details>
 
+## documents.prepareDesignProgram
+
+Normalize an editable program from new, sketch, revise, existing_drawing or add_level. Supply m2 or ft2, phase, base revision, system IDs, cited requirements and weighted preferences. Inspect the returned brief before edits.
+
+```ts
+prepareDesignProgram(input: DesignProgramInput)
+```
+
+Topics: design program, room priorities, design brief intake, normalize area, design sources
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+/** Reassess the same typed brief in each authorized native option. No edits. */
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["site", "L1", "slab-l1-main", "sp-102", "sp-104", "sys-dcw"] },
+  parameters: {
+    phase: { type: "text", label: "Design phase", default: "Concept", maxLength: 80 },
+    base_revision: { type: "number", label: "Saved base revision", default: 0 },
+    studio_area: { type: "number", label: "Studio minimum in square metres", default: 35 },
+    studio_weight: { type: "number", label: "Studio preference points", default: 3 },
+    preview_comparison: { type: "boolean", label: "Preview a same-evidence calibration sheet", default: false } },
+  run(ctx, values) {
+    ctx.label("Review the synthetic office option brief");
+    // Revision zero is the synthetic intake baseline. Pin a saved revision for branch reviews.
+    const prepared = documents.prepareDesignProgram({
+      entry: "revise", unit: "m2", title: "Synthetic office fit-out", sources: ["Showcase G-905"],
+      envelopeId: "slab-l1-main", levelIds: ["L1"],
+      intent: { phase: values.phase, baseRevision: values.base_revision,
+        systems: [{ id: "sys-dcw", source: "Showcase G-905", priority: "required" }],
+        relations: [{ rule: "shared_edge", first: "sp-102", second: "sp-104", weight: 2, source: "Showcase G-905" }] },
+      program: [
+        { id: "sp-102", label: "Retained services room", minimum: 4, source: "Showcase G-905", priority: "required", retainOutline: true },
+        { id: "sp-104", label: "Studio", minimum: values.studio_area, source: "Showcase G-905", priority: "preferred", weight: values.studio_weight },
+      ],
+    });
+    const brief = prepared.brief;
+    const review = documents.measureDesignOption(ctx, brief);
+    ctx.report("Native plan-outline evidence", review);
+    ctx.report("Program before changes", prepared);
+    ctx.report("Current constraints and preferences", documents.compareDesignOption(brief, review, review));
+    if (values.preview_comparison) {
+      ctx.note({ publicNote: "Draw identical native evidence twice to verify same-scale option layout. This is a calibration, not an accepted design." });
+      documents.drawDesignOptionPair(ctx, { brief, base: review, left: review, right: review,
+        titles: ["Calibration A — same evidence", "Calibration B — same evidence"], number: "G-906" });
+    }
+  },
+});
+```
+
+</details>
+
+## documents.compareDesignOption
+
+Compare two measured plan options. A keep-apart constraint blocks contact. Weighted preferences show points for a shared edge, area or system presence. They cannot clear a required check.
+
+```ts
+compareDesignOption(brief: DesignOptionBrief, baseline: DesignOptionEvidence, option: DesignOptionEvidence)
+```
+
+Topics: weighted preferences, keep apart, compare design options, room adjacency, soft constraints
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+/** Reassess the same typed brief in each authorized native option. No edits. */
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["site", "L1", "slab-l1-main", "sp-102", "sp-104", "sys-dcw"] },
+  parameters: {
+    phase: { type: "text", label: "Design phase", default: "Concept", maxLength: 80 },
+    base_revision: { type: "number", label: "Saved base revision", default: 0 },
+    studio_area: { type: "number", label: "Studio minimum in square metres", default: 35 },
+    studio_weight: { type: "number", label: "Studio preference points", default: 3 },
+    preview_comparison: { type: "boolean", label: "Preview a same-evidence calibration sheet", default: false } },
+  run(ctx, values) {
+    ctx.label("Review the synthetic office option brief");
+    // Revision zero is the synthetic intake baseline. Pin a saved revision for branch reviews.
+    const prepared = documents.prepareDesignProgram({
+      entry: "revise", unit: "m2", title: "Synthetic office fit-out", sources: ["Showcase G-905"],
+      envelopeId: "slab-l1-main", levelIds: ["L1"],
+      intent: { phase: values.phase, baseRevision: values.base_revision,
+        systems: [{ id: "sys-dcw", source: "Showcase G-905", priority: "required" }],
+        relations: [{ rule: "shared_edge", first: "sp-102", second: "sp-104", weight: 2, source: "Showcase G-905" }] },
+      program: [
+        { id: "sp-102", label: "Retained services room", minimum: 4, source: "Showcase G-905", priority: "required", retainOutline: true },
+        { id: "sp-104", label: "Studio", minimum: values.studio_area, source: "Showcase G-905", priority: "preferred", weight: values.studio_weight },
+      ],
+    });
+    const brief = prepared.brief;
+    const review = documents.measureDesignOption(ctx, brief);
+    ctx.report("Native plan-outline evidence", review);
+    ctx.report("Program before changes", prepared);
+    ctx.report("Current constraints and preferences", documents.compareDesignOption(brief, review, review));
+    if (values.preview_comparison) {
+      ctx.note({ publicNote: "Draw identical native evidence twice to verify same-scale option layout. This is a calibration, not an accepted design." });
+      documents.drawDesignOptionPair(ctx, { brief, base: review, left: review, right: review,
+        titles: ["Calibration A — same evidence", "Calibration B — same evidence"], number: "G-906" });
+    }
+  },
+});
+```
+
+</details>
+
 ## documents.measureDesignOption
 
-Check a typed area brief against selected native plan outlines in the current script slice. Declare the slab, site and space IDs in reads. Absent or unsupported geometry is not a passed check. This does not save versions, merge options, or assess code compliance.
+Check a typed area brief against selected native plan outlines in the current script slice. Declare the slab, site, level, system and space IDs in reads. Absent or unsupported geometry is not a passed check. This does not save versions, merge options, or assess code compliance.
 
 ```ts
 measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence
@@ -3290,28 +3404,37 @@ Topics: design options, space program, area brief, held footprint, branch review
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
-import { defineScript, documents, units } from "@permitzip/bim-script";
-import type { DesignOptionBrief } from "@permitzip/bim-script";
+import { defineScript, documents } from "@permitzip/bim-script";
 
 /** Reassess the same typed brief in each authorized native option. No edits. */
 export default defineScript({
   kind: "layout",
-  reads: { ids: ["site", "L1", "slab-l1-main", "sp-102", "sp-104"] },
-  parameters: { preview_comparison: { type: "boolean", label: "Preview a same-evidence calibration sheet", default: false } },
+  reads: { ids: ["site", "L1", "slab-l1-main", "sp-102", "sp-104", "sys-dcw"] },
+  parameters: {
+    phase: { type: "text", label: "Design phase", default: "Concept", maxLength: 80 },
+    base_revision: { type: "number", label: "Saved base revision", default: 0 },
+    studio_area: { type: "number", label: "Studio minimum in square metres", default: 35 },
+    studio_weight: { type: "number", label: "Studio preference points", default: 3 },
+    preview_comparison: { type: "boolean", label: "Preview a same-evidence calibration sheet", default: false } },
   run(ctx, values) {
     ctx.label("Review the synthetic office option brief");
-    const brief: DesignOptionBrief = {
-      title: "Synthetic office fit-out",
-      sources: ["Showcase G-905"],
-      envelopeId: "slab-l1-main",
-      levelIds: ["L1"],
+    // Revision zero is the synthetic intake baseline. Pin a saved revision for branch reviews.
+    const prepared = documents.prepareDesignProgram({
+      entry: "revise", unit: "m2", title: "Synthetic office fit-out", sources: ["Showcase G-905"],
+      envelopeId: "slab-l1-main", levelIds: ["L1"],
+      intent: { phase: values.phase, baseRevision: values.base_revision,
+        systems: [{ id: "sys-dcw", source: "Showcase G-905", priority: "required" }],
+        relations: [{ rule: "shared_edge", first: "sp-102", second: "sp-104", weight: 2, source: "Showcase G-905" }] },
       program: [
-        { id: "sp-102", label: "Retained services room", minimumArea: units.of("area", 4, "m2"), priority: "required", retainOutline: true },
-        { id: "sp-104", label: "Studio", minimumArea: units.of("area", 35, "m2"), priority: "preferred" },
+        { id: "sp-102", label: "Retained services room", minimum: 4, source: "Showcase G-905", priority: "required", retainOutline: true },
+        { id: "sp-104", label: "Studio", minimum: values.studio_area, source: "Showcase G-905", priority: "preferred", weight: values.studio_weight },
       ],
-    };
+    });
+    const brief = prepared.brief;
     const review = documents.measureDesignOption(ctx, brief);
     ctx.report("Native plan-outline evidence", review);
+    ctx.report("Program before changes", prepared);
+    ctx.report("Current constraints and preferences", documents.compareDesignOption(brief, review, review));
     if (values.preview_comparison) {
       ctx.note({ publicNote: "Draw identical native evidence twice to verify same-scale option layout. This is a calibration, not an accepted design." });
       documents.drawDesignOptionPair(ctx, { brief, base: review, left: review, right: review,
@@ -3337,28 +3460,37 @@ Topics: design options, native branch, same scale, side-by-side, held footprint
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
-import { defineScript, documents, units } from "@permitzip/bim-script";
-import type { DesignOptionBrief } from "@permitzip/bim-script";
+import { defineScript, documents } from "@permitzip/bim-script";
 
 /** Reassess the same typed brief in each authorized native option. No edits. */
 export default defineScript({
   kind: "layout",
-  reads: { ids: ["site", "L1", "slab-l1-main", "sp-102", "sp-104"] },
-  parameters: { preview_comparison: { type: "boolean", label: "Preview a same-evidence calibration sheet", default: false } },
+  reads: { ids: ["site", "L1", "slab-l1-main", "sp-102", "sp-104", "sys-dcw"] },
+  parameters: {
+    phase: { type: "text", label: "Design phase", default: "Concept", maxLength: 80 },
+    base_revision: { type: "number", label: "Saved base revision", default: 0 },
+    studio_area: { type: "number", label: "Studio minimum in square metres", default: 35 },
+    studio_weight: { type: "number", label: "Studio preference points", default: 3 },
+    preview_comparison: { type: "boolean", label: "Preview a same-evidence calibration sheet", default: false } },
   run(ctx, values) {
     ctx.label("Review the synthetic office option brief");
-    const brief: DesignOptionBrief = {
-      title: "Synthetic office fit-out",
-      sources: ["Showcase G-905"],
-      envelopeId: "slab-l1-main",
-      levelIds: ["L1"],
+    // Revision zero is the synthetic intake baseline. Pin a saved revision for branch reviews.
+    const prepared = documents.prepareDesignProgram({
+      entry: "revise", unit: "m2", title: "Synthetic office fit-out", sources: ["Showcase G-905"],
+      envelopeId: "slab-l1-main", levelIds: ["L1"],
+      intent: { phase: values.phase, baseRevision: values.base_revision,
+        systems: [{ id: "sys-dcw", source: "Showcase G-905", priority: "required" }],
+        relations: [{ rule: "shared_edge", first: "sp-102", second: "sp-104", weight: 2, source: "Showcase G-905" }] },
       program: [
-        { id: "sp-102", label: "Retained services room", minimumArea: units.of("area", 4, "m2"), priority: "required", retainOutline: true },
-        { id: "sp-104", label: "Studio", minimumArea: units.of("area", 35, "m2"), priority: "preferred" },
+        { id: "sp-102", label: "Retained services room", minimum: 4, source: "Showcase G-905", priority: "required", retainOutline: true },
+        { id: "sp-104", label: "Studio", minimum: values.studio_area, source: "Showcase G-905", priority: "preferred", weight: values.studio_weight },
       ],
-    };
+    });
+    const brief = prepared.brief;
     const review = documents.measureDesignOption(ctx, brief);
     ctx.report("Native plan-outline evidence", review);
+    ctx.report("Program before changes", prepared);
+    ctx.report("Current constraints and preferences", documents.compareDesignOption(brief, review, review));
     if (values.preview_comparison) {
       ctx.note({ publicNote: "Draw identical native evidence twice to verify same-scale option layout. This is a calibration, not an accepted design." });
       documents.drawDesignOptionPair(ctx, { brief, base: review, left: review, right: review,

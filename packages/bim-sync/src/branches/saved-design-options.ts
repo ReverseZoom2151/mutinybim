@@ -27,6 +27,9 @@ const stop = (reason: string) => ({ state: "not_reviewed" as const, reason });
 export async function readSavedDesignOptions(base: Reader, readers: ReadonlyMap<string, Reader>, spec: SavedDesignOptionsSpec) {
   const problem = designOptionBriefProblem(spec.brief);
   if (problem) return stop(problem);
+  if (spec.brief.intent && spec.brief.intent.baseRevision !== spec.frozenBase.revision) {
+    return stop("This program names another base revision. Review the brief against the saved base first.");
+  }
   if (!spec.baseModelId.trim() || spec.baseModelId.includes("~") || spec.options.length < 2 || spec.options.length > 6 ||
       new Set(spec.options.map((o) => o.branchId)).size !== spec.options.length ||
       spec.options.some((o) => !isBranchId(o.branchId) || !o.title.trim() || o.title.length > 160)) {

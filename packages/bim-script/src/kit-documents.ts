@@ -44,6 +44,9 @@ import {
   designOptionPairSheetCommands,
   layoutDesignOptionPair,
   measureDesignOption,
+  prepareDesignProgram,
+  compareDesignOption,
+  type DesignProgramInput,
   type DesignOptionBrief,
   type DesignOptionEvidence,
   elementCoordinationTrace,
@@ -1755,6 +1758,12 @@ export interface UnderlaySummary {
 }
 
 export const documents = {
+  prepareDesignProgram(input: DesignProgramInput) {
+    return prepareDesignProgram(input);
+  },
+  compareDesignOption(brief: DesignOptionBrief, baseline: DesignOptionEvidence, option: DesignOptionEvidence) {
+    return compareDesignOption(brief, baseline, option);
+  },
   /** Measure the drawn plan outlines named in a typed brief on this script's authorized slice. */
   measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence {
     const records = Object.fromEntries(designOptionSelectedIds(brief).map((id) => [id, ctx.model.find(id)]));

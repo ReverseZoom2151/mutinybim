@@ -1692,12 +1692,36 @@ export interface DeliverableScope { readonly phase: string; readonly discipline:
 export interface DeliverableRequirement {
   readonly id: string; readonly label: string; readonly kind: DeliverableKind; readonly requiredStanding: DeliverableTarget; readonly sheetId?: string;
 }
+export type DesignIntent = {
+  readonly phase: string;
+  readonly baseRevision: number;
+  readonly systems: readonly { readonly id: string; readonly source: string; readonly priority: "required" | "preferred"; readonly weight?: number }[];
+  readonly relations: readonly DesignRelation[];
+};
+export type DesignRelation = { readonly first: string; readonly second: string; readonly source: string } & (
+  | { readonly rule: "keep_apart" }
+  | { readonly rule: "shared_edge"; readonly weight: number }
+);
+
+export type DesignProgramInput = Omit<DesignOptionBrief, "intent" | "program"> & {
+  readonly intent: DesignIntent;
+  readonly entry: "new" | "sketch" | "revise" | "existing_drawing" | "add_level";
+  readonly unit: "m2" | "ft2";
+  readonly program: readonly (Omit<DesignOptionBrief["program"][number], "minimumArea" | "source"> & {
+    readonly minimum: number; readonly source: string;
+  })[];
+};
+
 export interface DesignOptionBrief {
+  readonly intent?: DesignIntent;
   readonly title: string;
   readonly sources: readonly string[];
   readonly envelopeId: string;
   readonly levelIds?: readonly string[];
-  readonly program: readonly { readonly id: string; readonly label: string; readonly minimumArea: Measure; readonly priority: "required" | "preferred"; readonly retainOutline?: boolean }[];
+  readonly program: readonly {
+    readonly source?: string;
+    readonly weight?: number;
+    readonly id: string; readonly label: string; readonly minimumArea: Measure; readonly priority: "required" | "preferred"; readonly retainOutline?: boolean }[];
 }
 export type DesignOptionShape = { readonly level: string; readonly levelElevation?: Measure; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly area: Measure };
 export type DesignOptionEvidence = { readonly status: "unreviewed"; readonly reason: string } | {
@@ -1706,6 +1730,7 @@ export type DesignOptionEvidence = { readonly status: "unreviewed"; readonly rea
   readonly briefDigest: string;
   readonly sources: readonly string[];
   readonly scope: "selected_native_plan_outlines";
+  readonly systems?: readonly { readonly id: string; readonly status: "met" | "absent" | "unread" | "unsupported" }[];
   readonly basis: { readonly envelope: DesignOptionShape | null; readonly frame: string | null };
   readonly program: readonly {
     readonly id: string; readonly label: string; readonly minimumArea: Measure; readonly priority: "required" | "preferred";

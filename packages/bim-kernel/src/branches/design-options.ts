@@ -1,3 +1,4 @@
+import { planRingRelation } from "../placement/area-holes";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { sha256HexOf } from "../authorship/canonical";
 import { canonicalJson } from "../canonical";
@@ -7,7 +8,28 @@ import { polygonAreaAndCentroid } from "../placement/geometric-math";
 import { SITE_ID } from "../site";
 import type { BimElement, Vec2 } from "../types";
 
+export type DesignIntent = {
+  readonly phase: string;
+  readonly baseRevision: number;
+  readonly systems: readonly { readonly id: string; readonly source: string; readonly priority: "required" | "preferred"; readonly weight?: number }[];
+  readonly relations: readonly DesignRelation[];
+};
+export type DesignRelation = { readonly first: string; readonly second: string; readonly source: string } & (
+  | { readonly rule: "keep_apart" }
+  | { readonly rule: "shared_edge"; readonly weight: number }
+);
+
+export type DesignProgramInput = Omit<DesignOptionBrief, "intent" | "program"> & {
+  readonly intent: DesignIntent;
+  readonly entry: "new" | "sketch" | "revise" | "existing_drawing" | "add_level";
+  readonly unit: "m2" | "ft2";
+  readonly program: readonly (Omit<DesignOptionBrief["program"][number], "minimumArea" | "source"> & {
+    readonly minimum: number; readonly source: string;
+  })[];
+};
+
 export interface DesignOptionBrief {
+  readonly intent?: DesignIntent;
   readonly title: string;
   /** References passed explicitly by the reviewer, never read from private notes. */
   readonly sources: readonly string[];
@@ -16,6 +38,8 @@ export interface DesignOptionBrief {
   /** Exact native level IDs when the brief must also retain elevation. */
   readonly levelIds?: readonly string[];
   readonly program: readonly {
+    readonly source?: string;
+    readonly weight?: number;
     readonly id: string;
     readonly label: string;
     readonly minimumArea: Measure;
@@ -43,6 +67,7 @@ export type DesignOptionEvidence = { readonly status: "unreviewed"; readonly rea
   readonly briefDigest: string;
   readonly sources: readonly string[];
   readonly scope: "selected_native_plan_outlines";
+  readonly systems?: readonly { readonly id: string; readonly status: "met" | "absent" | "unread" | "unsupported" }[];
   readonly basis: Basis;
   readonly program: readonly DesignRow[];
 };
@@ -51,6 +76,26 @@ const limit = 24;
 const text = (value: string) => typeof value === "string" && value.trim().length > 0 && value.length <= 160;
 const own = (elements: SnapshotElements, id: string) => Object.hasOwn(elements, id) ? elements[id] : undefined;
 
+/** The entry path and display unit stay in the receipt, outside the canonical constraints. */
+export function prepareDesignProgram(input: DesignProgramInput) {
+  if (!["new", "sketch", "revise", "existing_drawing", "add_level"].includes(input.entry) ||
+      !["ft2", "m2"].includes(input.unit) || !input.intent || !input.program.length || input.program.length > limit) {
+    throw new Error("Choose an entry path, phase, base revision, area unit and one to 24 spaces.");
+  }
+  const { entry, unit, program, ...metadata } = input;
+  const brief: DesignOptionBrief = { ...metadata, sources: [...metadata.sources],
+    levelIds: [...(metadata.levelIds ?? [])],
+    intent: { ...input.intent, systems: input.intent.systems.map(s => ({ ...s })), relations: input.intent.relations.map(r => ({ ...r })) },
+    program: program.map(({ minimum, ...row }) => {
+      const area = measure("area", minimum, unit);
+      return { ...row, minimumArea: measure("area", Number(area.value.toPrecision(14)), "m2") };
+    }) };
+  const problem = designOptionBriefProblem(brief);
+  if (problem) throw new Error(problem);
+  return { entry, unit, brief, briefDigest: briefDigest(brief) };
+}
+
+const validWeight = (n: number) => Number.isSafeInteger(n) && n >= 1 && n <= 100;
 export function designOptionBriefProblem(brief: DesignOptionBrief): string | null {
   if (!text(brief.title) || !text(brief.envelopeId) || brief.sources.length > 12 || !brief.sources.every(text) ||
       brief.program.length < 1 || brief.program.length > limit) return "Name a brief, its native envelope and up to 24 program spaces.";
@@ -66,7 +111,32 @@ export function designOptionBriefProblem(brief: DesignOptionBrief): string | nul
         (row.priority !== "required" && row.priority !== "preferred")) {
       return "Use distinct stable space IDs and positive typed minimum areas with explicit priorities.";
     }
+    if ((row.weight !== undefined && (row.priority !== "preferred" || !validWeight(row.weight))) ||
+        ((brief.intent || row.source !== undefined) && (!row.source || !brief.sources.includes(row.source)))) {
+      return "Cite a listed source for each space. Only preferences take weights from 1 to 100.";
+    }
     ids.add(row.id);
+  }
+  if (brief.intent) {
+    const { phase, baseRevision, systems, relations } = brief.intent;
+    if (!text(phase) || !Number.isSafeInteger(baseRevision) || baseRevision < 0 ||
+        systems.length > limit || relations.length > limit) return "Name a phase and base revision with at most 24 systems and 24 relationships.";
+    for (const system of systems) {
+      if (!text(system.id) || ids.has(system.id) || !brief.sources.includes(system.source) ||
+          !["required", "preferred"].includes(system.priority) ||
+          (system.weight !== undefined && (system.priority !== "preferred" || !validWeight(system.weight)))) return "Check system IDs, priorities, sources and weights.";
+      ids.add(system.id);
+    }
+    const pairs = new Set<string>();
+    for (const r of relations) {
+      const pair = JSON.stringify([r.first, r.second].sort());
+      if (!brief.sources.includes(r.source) || pairs.has(pair) || r.first === r.second ||
+          ![r.first, r.second].every(id => brief.program.some(s => s.id === id)) ||
+          (r.rule !== "keep_apart" && (r.rule !== "shared_edge" || !validWeight(r.weight)))) {
+        return "Choose two distinct program spaces, one rule per pair, a listed source and a valid preference weight.";
+      }
+      pairs.add(pair);
+    }
   }
   return null;
 }
@@ -98,14 +168,15 @@ function shapeOf(el: BimElement, id: string, envelope = false): Shape | null {
 }
 
 export function designOptionSelectedIds(brief: DesignOptionBrief): readonly string[] {
-  return [SITE_ID, brief.envelopeId, ...(brief.levelIds ?? []), ...brief.program.map((row) => row.id)];
+  return [SITE_ID, brief.envelopeId, ...(brief.levelIds ?? []), ...brief.program.map((row) => row.id), ...(brief.intent?.systems.map(s => s.id) ?? [])];
 }
 
 function briefDigest(brief: DesignOptionBrief): string {
   const { title, sources, envelopeId, program } = brief;
   return `sha256:${sha256HexOf(canonicalJson({ title, sources, envelopeId, levelIds: brief.levelIds ?? [],
-    program: program.map(({ id, label, minimumArea, priority, retainOutline }) =>
-      ({ id, label, minimumArea: { kind: minimumArea.kind, value: minimumArea.value }, priority, retainOutline: retainOutline === true })),
+    ...(brief.intent ? { intent: brief.intent } : {}),
+    program: program.map(({ id, label, minimumArea, priority, retainOutline, weight, source }) =>
+      ({ id, label, ...(weight ? { weight } : {}), ...(source ? { source } : {}), minimumArea: { kind: minimumArea.kind, value: minimumArea.value }, priority, retainOutline: retainOutline === true })),
   }))}`;
 }
 
@@ -134,6 +205,11 @@ export function measureDesignOption(brief: DesignOptionBrief, elements: Snapshot
     trueNorth: site.trueNorthDeg, workingAngle: site.workingAngleDeg, surveyPoint: site.surveyPoint,
   }) : site === null ? "local_model_frame" : null;
   return { status: "measured", title: brief.title, briefDigest: briefDigest(brief), sources: [...brief.sources], scope: "selected_native_plan_outlines",
+    ...(brief.intent ? { systems: brief.intent.systems.map(({ id }) => {
+      const el = own(elements, id);
+      return { id, status: el === undefined ? "unread" as const : el === null ? "absent" as const :
+        el.id === id && el.kind === "mep_system" ? "met" as const : "unsupported" as const };
+    }) } : {}),
     basis: { envelope: slab ? withLevel(shapeOf(slab, brief.envelopeId, true)) : null, frame },
     program: brief.program.map((entry): DesignRow => {
       const row = { id: entry.id, label: entry.label, minimumArea: entry.minimumArea, priority: entry.priority };
@@ -169,12 +245,34 @@ export function compareDesignOption(brief: DesignOptionBrief, baseline: DesignOp
       area: b?.area ?? null,
       deltaArea: frame === "retained" && a && b ? measure("area", b.area.value - a.area.value, "m2") : null };
   });
-  const blocked = [frame, envelope, ...program.map((row) => row.retained)].some((value) => value === "changed") ||
+  const systems = (brief.intent?.systems ?? []).map((s, i) => {
+    const row = option.systems?.[i];
+    return { ...s, status: row?.id === s.id ? row.status : "unread" as const };
+  });
+  const relations = (brief.intent?.relations ?? []).map(r => {
+    const find = (id: string) => option.program.find(row => row.id === id)?.shape;
+    const a = find(r.first), b = find(r.second);
+    const contact = !a || !b ? "invalid" : a.level !== b.level ? (brief.levelIds?.length ? "separate" : "invalid")
+      : planRingRelation(a.outline, b.outline);
+    const status = contact === "invalid" ? "unreviewed" :
+      contact === (r.rule === "keep_apart" ? "separate" : "shared_edge") ? "met" : "missed";
+    return { ...r, status };
+  });
+  const preferences = [
+    ...program.flatMap((r, i) => r.priority === "preferred" ? [{ id: r.id, weight: brief.program[i]!.weight ?? 1, status: r.status }] : []),
+    ...systems.flatMap(s => s.priority === "preferred" ? [{ id: s.id, weight: s.weight ?? 1, status: s.status }] : []),
+    ...relations.flatMap(r => r.rule === "shared_edge" ? [{ id: r.first, neighbor: r.second, weight: r.weight, status: r.status }] : []),
+  ];
+  const score = { earned: preferences.reduce((n, r) => n + (r.status === "met" ? r.weight : 0), 0),
+    possible: preferences.reduce((n, r) => n + r.weight, 0), preferences };
+  const blocked = relations.some(r => r.rule === "keep_apart" && r.status === "missed") ||
+    systems.some(s => s.priority === "required" && s.status === "absent") || [frame, envelope, ...program.map((row) => row.retained)].some((value) => value === "changed") ||
     program.some((row) => row.priority === "required" && row.status === "below_target");
-  const unread = [frame, envelope, ...program.map((row) => row.retained)].some((value) => value === "unreviewed") ||
+  const unread = relations.some(r => r.rule === "keep_apart" && r.status === "unreviewed") ||
+    systems.some(s => s.priority === "required" && s.status !== "met") || [frame, envelope, ...program.map((row) => row.retained)].some((value) => value === "unreviewed") ||
     program.some((row) => row.priority === "required" && row.status !== "met");
   return { status: blocked ? "blocked" as const : unread ? "unreviewed" as const : "compared" as const,
-    scope: "selected_native_plan_outlines" as const, briefDigest: digest, frame, envelope, program };
+    scope: "selected_native_plan_outlines" as const, briefDigest: digest, frame, envelope, program, systems, relations, score };
 }
 
 export type DesignOptionPair = { readonly status: "unreviewed"; readonly reason: string } | {
@@ -224,11 +322,12 @@ export function layoutDesignOptionPair(
   const checks = [leftCheck, rightCheck] as const;
   return { status: "laid_out", ratio, frames: raw.map((rows, i) => ({
     decision: checks[i]!.status,
-    summaries: checks[i]!.program!.slice(0, 8).map((row) => {
+    summaries: [`Preferences ${checks[i]!.score!.earned}/${checks[i]!.score!.possible} points. Required checks take precedence.`,
+      ...checks[i]!.program!.slice(0, 8).map((row) => {
       const actual = row.area ? `${measureIn(row.area, "m2").toFixed(2)} m²` : "not measured";
       const delta = row.deltaArea ? `${measureIn(row.deltaArea, "m2").toFixed(2)} m² vs base` : "no delta";
       return `${row.label} · ${actual} · ${delta} · ${row.status.replaceAll("_", " ")}${row.retained === "not_requested" ? "" : ` · lock ${row.retained}`}`;
-    }),
+    })],
     outlines: rows.map(({ kind, shape }) => ({ kind, points: shape.outline.map((p) => ({
       x: 45 + i * 275 + (p.x - minX) / ratio, y: 120 + (maxY - p.y) / ratio,
     })) })),

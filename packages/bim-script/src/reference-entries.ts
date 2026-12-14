@@ -2602,8 +2602,22 @@ export default defineScript({
     topics: ["schedule", "rebase", "weekly", "monthly", "nested schedule", "planned periods", "baseline", "implementation anchor"],
   },
   {
+    name: "documents.prepareDesignProgram",
+    summary: "Normalize an editable program from new, sketch, revise, existing_drawing or add_level. Supply m2 or ft2, phase, base revision, system IDs, cited requirements and weighted preferences. Inspect the returned brief before edits.",
+    signature: "prepareDesignProgram(input: DesignProgramInput)",
+    example: KIT_EXAMPLE_SOURCES["design-option-brief"] ?? "",
+    topics: ["design program", "room priorities", "design brief intake", "normalize area", "design sources"],
+  },
+  {
+    name: "documents.compareDesignOption",
+    summary: "Compare two measured plan options. A keep-apart constraint blocks contact. Weighted preferences show points for a shared edge, area or system presence. They cannot clear a required check.",
+    signature: "compareDesignOption(brief: DesignOptionBrief, baseline: DesignOptionEvidence, option: DesignOptionEvidence)",
+    example: KIT_EXAMPLE_SOURCES["design-option-brief"] ?? "",
+    topics: ["weighted preferences", "keep apart", "compare design options", "room adjacency", "soft constraints"],
+  },
+  {
     name: "documents.measureDesignOption",
-    summary: "Check a typed area brief against selected native plan outlines in the current script slice. Declare the slab, site and space IDs in reads. Absent or unsupported geometry is not a passed check. This does not save versions, merge options, or assess code compliance.",
+    summary: "Check a typed area brief against selected native plan outlines in the current script slice. Declare the slab, site, level, system and space IDs in reads. Absent or unsupported geometry is not a passed check. This does not save versions, merge options, or assess code compliance.",
     signature: "measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence",
     example: KIT_EXAMPLE_SOURCES["design-option-brief"] ?? "",
     topics: ["design options", "space program", "area brief", "held footprint", "branch review"],

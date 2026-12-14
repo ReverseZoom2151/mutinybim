@@ -62,6 +62,14 @@ test.each([
         { branchId: a.branch.branchId, title: "Flexible change", saved: pin(aVersion) },
         { branchId: b.branch.branchId, title: "Locked change", saved: pin(bVersion) },
       ] };
+    const pinned = { ...spec.brief, program: spec.brief.program.map(row => ({ ...row, source: "Synthetic brief rev A" })),
+      intent: { phase: "Concept", baseRevision: frozenBase.revision, systems: [], relations: [] } };
+    expect(await readSavedDesignOptions(author.client, readers, { ...spec, brief: { ...pinned,
+      intent: { ...pinned.intent, baseRevision: frozenBase.revision + 1 } } })).toMatchObject({ state: "not_reviewed", reason: expect.stringContaining("base revision") });
+    expect(await readSavedDesignOptions(author.client, readers, { ...spec, brief: pinned })).toMatchObject({ state: "review", options: [
+      { comparison: { status: "compared", score: { possible: 1, earned: 1 } } },
+      { comparison: { status: "blocked", score: { possible: 1 } } },
+    ] });
     const mainBefore = await host.main.store.head();
     const report = await readSavedDesignOptions(author.client, readers, spec);
     expect(report).toMatchObject({ state: "review", base: pin(frozenBase), briefDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/), options: [
