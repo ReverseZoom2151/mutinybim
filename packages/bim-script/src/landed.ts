@@ -1,0 +1,258 @@
+import { canonicalJson, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
+import type { Finding, Severity } from "@permitzip/bim-lint";
+import { evaluateClashes, type RawClashReportOptions } from "./kit-checks";
+
+/**
+ * What an applied script result actually changed, checked against what its
+ * preview said it would change. A host calls `verifyLanded` with the model
+ * just before the save and the model the save produced, so the answer is
+ * measured, never the script's own word:
+ *
+ * - landed against previewed: created, changed and deleted counts on both
+ *   sides, and the ids on one side only;
+ * - findings: model checks and touched-scope clash findings on the landed
+ *   records, before and after; only the ones this change introduced (by
+ *   stable finding id) are listed, the ones already there are only counted;
+ * - preservation: records outside the previewed set that changed (should be
+ *   none);
+ * - one verdict: "verified", "verified with new findings" or "mismatch".
+ *
+ * Deterministic (ids and findings sorted) and bounded: at most
+ * `LANDED_MAX_IDS` ids and `LANDED_MAX_FINDINGS` findings are listed, the rest
+ * are counted. The findings part reads the whole model, so past
+ * `LANDED_FINDINGS_MAX_RECORDS` records it is skipped with a note.
+ */
+
+export const LANDED_MAX_IDS = 10;
+export const LANDED_MAX_FINDINGS = 8;
+/** Past this many records the findings part is skipped (it reads the whole model twice, about 25 ms per 1,000 records); the landed-against-preview part always runs. */
+export const LANDED_FINDINGS_MAX_RECORDS = 25_000;
+
+export type LandedVerdict = "verified" | "verified with new findings" | "mismatch";
+
+export interface LandedCounts {
+  readonly created: number;
+  readonly changed: number;
+  readonly deleted: number;
+}
+
+/** Records two models differ by. A record counts as changed when anything in it differs, its version included: a save writes the version of every record it writes. */
+export interface LandedDiff {
+  readonly created: readonly string[];
+  readonly changed: readonly string[];
+  readonly deleted: readonly string[];
+}
+
+export interface LandedIdList {
+  readonly count: number;
+  /** Sorted; at most LANDED_MAX_IDS. */
+  readonly ids: readonly string[];
+}
+
+export interface LandedFinding {
+  /** Stable: the same problem on the same records has the same id before and after. */
+  readonly id: string;
+  readonly rule: string;
+  readonly severity: Severity;
+  readonly element_ids: readonly string[];
+  readonly message: string;
+}
+
+export interface LandedFindings {
+  /** Findings on the landed records that were not there before the save, worst first. */
+  readonly introduced: readonly LandedFinding[];
+  /** Introduced findings past LANDED_MAX_FINDINGS. */
+  readonly more_introduced?: number;
+  /** Findings on the landed records that were there before the save too (not caused by it). */
+  readonly already_present: number;
+  /** Findings on the landed records the save removed. */
+  readonly resolved: number;
+  /** Set when a check could not run; the other numbers then cover the checks that did. */
+  readonly note?: string;
+}
+
+export interface LandedVerification {
+  readonly verdict: LandedVerdict;
+  /** One line a person can read. */
+  readonly summary: string;
+  /** Why it is a mismatch. */
+  readonly reasons?: readonly string[];
+  readonly landed: LandedCounts;
+  readonly previewed: LandedCounts;
+  /** Records the preview said would change and did not. */
+  readonly previewed_not_landed?: LandedIdList;
+  /** Records that changed and the preview did not name. */
+  readonly landed_not_previewed?: LandedIdList;
+  /** Nothing outside the previewed records changed. */
+  readonly preservation: { readonly ok: boolean; readonly changed_outside: number };
+  readonly findings: LandedFindings;
+}
+
+export interface VerifyLandedInput {
+  /** The model just before the save. */
+  readonly before: ModelState;
+  /** The model the save produced. */
+  readonly after: ModelState;
+  /** What the preview said: the records it changes, with the model it read (`base`) and the model it predicted (`after`). */
+  readonly preview: {
+    readonly base: ModelState;
+    readonly after: ModelState;
+    readonly changedIds: readonly string[];
+  };
+  /** The model server decided the save on a newer head than the one read (another change landed first). */
+  readonly rebased?: boolean;
+  /** The clash check run on the landed records; default: touched scope, coordination ruleset, hard, self, clearance, dedicated space and ceiling clashes. */
+  readonly clashes?: RawClashReportOptions;
+}
+
+const DEFAULT_CLASHES: RawClashReportOptions = {
+  scope: "touched",
+  ruleset: "coordination",
+  types: ["hard", "self", "clearance", "dedicated_space", "ceiling"],
+};
+
+const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
+
+/** The records `after` creates, changes and deletes against `before`, each list sorted. */
+export function landedDiff(before: ModelState, after: ModelState): LandedDiff {
+  const created: string[] = [];
+  const changed: string[] = [];
+  const deleted: string[] = [];
+  for (const [id, now] of Object.entries(after.elements)) {
+    const was = before.elements[id];
+    if (!was) created.push(id);
+    else if (was !== now && canonicalJson(was) !== canonicalJson(now)) changed.push(id);
+  }
+  for (const id of Object.keys(before.elements)) if (!(id in after.elements)) deleted.push(id);
+  return { created: created.sort(), changed: changed.sort(), deleted: deleted.sort() };
+}
+
+function previewCounts(base: ModelState, after: ModelState, ids: readonly string[]): LandedCounts {
+  let created = 0;
+  let changed = 0;
+  let deleted = 0;
+  for (const id of ids) {
+    const was = base.elements[id];
+    const now = after.elements[id];
+    if (!was && now) created++;
+    else if (was && !now) deleted++;
+    else if (was && now) changed++;
+  }
+  return { created, changed, deleted };
+}
+
+function idList(ids: readonly string[]): LandedIdList {
+  const sorted = [...ids].sort();
+  return { count: sorted.length, ids: sorted.slice(0, LANDED_MAX_IDS) };
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+function countsText(c: LandedCounts): string {
+  return `${c.created} created, ${c.changed} changed, ${c.deleted} deleted`;
+}
+
+function idsText(list: LandedIdList): string {
+  const more = list.count - list.ids.length;
+  return `${list.ids.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+function clashFinding(f: Finding): LandedFinding {
+  return { id: f.id, rule: f.rule, severity: f.severity, element_ids: f.elementIds, message: f.message };
+}
+
+/** Kernel model checks as findings: one id per check and set of records. */
+function modelCheckFindings(model: ModelState): LandedFinding[] {
+  return validateModel(model).map((issue) => {
+    const ids = [...issue.elementIds].map(String).sort();
+    return { id: `model-check:${issue.code}:${ids.join("|")}`, rule: issue.code, severity: "error" as const, element_ids: ids, message: issue.message };
+  });
+}
+
+/** Findings that touch `ids` (model checks) or that the touched-scope clash check reports for them. */
+function findingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, notes: string[]): Map<string, LandedFinding> {
+  const out = new Map<string, LandedFinding>();
+  const touched = new Set(ids);
+  try {
+    for (const f of modelCheckFindings(model)) if (f.element_ids.some((id) => touched.has(id))) out.set(f.id, f);
+  } catch (err) {
+    notes.push(`The model checks did not run: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  const present = ids.filter((id) => id in model.elements);
+  if (present.length > 0) {
+    try {
+      for (const f of withModelStatePacks(model, () => evaluateClashes(model, clashes, present))) out.set(f.id, clashFinding(f));
+    } catch (err) {
+      notes.push(`The clash check did not run: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return out;
+}
+
+function byWorst(a: LandedFinding, b: LandedFinding): number {
+  return SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/** Compares what a save landed with what its preview said, and checks the landed records for findings the save introduced. */
+export function verifyLanded(input: VerifyLandedInput): LandedVerification {
+  const diff = landedDiff(input.before, input.after);
+  const landedIds = [...diff.created, ...diff.changed, ...diff.deleted];
+  const landedSet = new Set(landedIds);
+  const previewSet = new Set(input.preview.changedIds);
+  const landed: LandedCounts = { created: diff.created.length, changed: diff.changed.length, deleted: diff.deleted.length };
+  const previewed = previewCounts(input.preview.base, input.preview.after, [...previewSet]);
+  const notLanded = idList([...previewSet].filter((id) => !landedSet.has(id)));
+  const notPreviewed = idList(landedIds.filter((id) => !previewSet.has(id)));
+
+  const reasons: string[] = [];
+  if (notLanded.count > 0) reasons.push(`${plural(notLanded.count, "record")} the preview changes did not change: ${idsText(notLanded)}`);
+  if (notPreviewed.count > 0) {
+    reasons.push(`${plural(notPreviewed.count, "record")} outside the preview changed: ${idsText(notPreviewed)}${input.rebased ? " (another change landed first)" : ""}`);
+  }
+  if (reasons.length === 0 && (landed.created !== previewed.created || landed.changed !== previewed.changed || landed.deleted !== previewed.deleted)) {
+    reasons.push(`landed ${countsText(landed)}; the preview said ${countsText(previewed)}`);
+  }
+
+  const clashes = input.clashes ?? DEFAULT_CLASHES;
+  const notes: string[] = [];
+  // The model checks and the clash index read the whole model; past the cap the save's answer stays fast and says so.
+  const records = Math.max(Object.keys(input.before.elements).length, Object.keys(input.after.elements).length);
+  const checkFindings = records <= LANDED_FINDINGS_MAX_RECORDS;
+  if (!checkFindings) notes.push(`Findings were not checked: the model has ${records} records, over the ${LANDED_FINDINGS_MAX_RECORDS} this check reads after a save. Run checks.clashes in a read-only script, or bim_validation_issues.`);
+  const had = checkFindings ? findingsOn(input.before, landedIds, clashes, notes) : new Map<string, LandedFinding>();
+  const has = checkFindings ? findingsOn(input.after, landedIds, clashes, notes) : new Map<string, LandedFinding>();
+  const introduced = [...has.values()].filter((f) => !had.has(f.id)).sort(byWorst);
+  const alreadyPresent = [...has.keys()].filter((id) => had.has(id)).length;
+  const resolved = [...had.keys()].filter((id) => !has.has(id)).length;
+  const findings: LandedFindings = {
+    introduced: introduced.slice(0, LANDED_MAX_FINDINGS),
+    ...(introduced.length > LANDED_MAX_FINDINGS ? { more_introduced: introduced.length - LANDED_MAX_FINDINGS } : {}),
+    already_present: alreadyPresent,
+    resolved,
+    ...(notes.length > 0 ? { note: [...new Set(notes)].join(" ") } : {}),
+  };
+
+  const verdict: LandedVerdict = reasons.length > 0 ? "mismatch" : introduced.length > 0 ? "verified with new findings" : "verified";
+  const findingWords = !checkFindings
+    ? "findings not checked (large model)"
+    : introduced.length === 0
+    ? "no new findings"
+    : `${plural(introduced.length, "new finding")} (${[...new Set(introduced.map((f) => f.rule))].slice(0, 4).join(", ")})`;
+  const summary = verdict === "mismatch"
+    ? `Mismatch: ${reasons.join("; ")}. Read the model before saying what changed.`
+    : `${verdict === "verified" ? "Verified" : "Verified with new findings"}: ${countsText(landed)}, as previewed; nothing else changed; ${findingWords}.`;
+  return {
+    verdict,
+    summary,
+    ...(reasons.length > 0 ? { reasons } : {}),
+    landed,
+    previewed,
+    ...(notLanded.count > 0 ? { previewed_not_landed: notLanded } : {}),
+    ...(notPreviewed.count > 0 ? { landed_not_previewed: notPreviewed } : {}),
+    preservation: { ok: notPreviewed.count === 0, changed_outside: notPreviewed.count },
+    findings,
+  };
+}

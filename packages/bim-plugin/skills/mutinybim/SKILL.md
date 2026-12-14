@@ -75,8 +75,10 @@ commands, one undo step) or **part types**. The core tools are:
 6. **Approve.** Only when the status is `previewed`, call the tool in
    `apply_with.tool` with `apply_with.args` **unchanged** (`bim_apply_output`
    for edits, `bim_save_part_type` for parts, with `save_as` filled in). It
-   waits for the person's approval. Report the saved revision, or the
-   refusal, word for word.
+   waits for the person's approval. Report the saved revision and
+   `verification.summary` (what landed against the preview, any finding it
+   introduced; a `mismatch` means read the model before saying what changed),
+   or the refusal, word for word.
 
 **Send a script's text once.** The first call carries
 `script: { source, reads }`. Every answer about it has a `script_id`; after

@@ -47,6 +47,7 @@ import {
   sliceAsModel,
   sliceModel,
   stairArrivalDependencies,
+  verifyLanded,
   type ClashReport,
   type ModelSlice,
   type OutputCheck,
@@ -109,7 +110,9 @@ export type ScriptToolHelpers = ScriptToolHost;
  *   counts, same risk tier). Runs are deterministic, so a moved model is the
  *   only thing that changes the answer, and then nothing lands. An outside
  *   client may send bim_apply_output the output it made itself; the kernel
- *   checks it again and it always asks.
+ *   checks it again and it always asks. A saved script edit carries
+ *   `verification` (bim-script's verifyLanded): what landed against the
+ *   preview, the findings it introduced, and one verdict.
  * - Approving a script for other agents, and installing packages, are a
  *   person's (the library screen); no tool here does either.
  * - Every landing asks the host's approval gate first, after the re-run
@@ -1330,7 +1333,7 @@ const SENDING_SCRIPTS = {
     'bim_run_script({ model_id, script: { id: "scr_1a2b…" } }) → { status: "stopped", message: "The script stopped: Line 9: Step 1 (create_level) was refused: …", script_id: "scr_1a2b…", excerpt: "…" }',
     'bim_script_reference({ script_id: "scr_1a2b…", grep: "elevationMm", context: 2 }) → numbered matches around the line to patch',
     'bim_run_script({ model_id, script: { id: "scr_1a2b…", replace: [{ old: "elevationMm: 400 ", new: "elevationMm: 4000 " }] } }) → { status: "previewed", script_id: "scr_9f8e…", apply_with: { tool: "bim_apply_output", args: { model_id, base_revision, script: { id: "scr_9f8e…" }, output_hash, label, steps, changes, approval } } }',
-    'bim_apply_output(apply_with.args, unchanged) → the person approves → { status: "saved" }',
+    'bim_apply_output(apply_with.args, unchanged) → the person approves → { status: "saved", verification: { verdict: "verified" | "verified with new findings" | "mismatch", summary, findings: { introduced } } }: say what the verdict says, not what the script claimed',
   ],
   rules: [
     `An id is yours alone and lasts ${KEPT_HOURS} hours. After that the answer is "That preview has expired": send the script again.`,
@@ -1854,12 +1857,37 @@ function composeAfterSave(
   const active = callbacks.filter((cb): cb is NonNullable<Parameters<ModelAccess["edit"]>[5]> => cb !== undefined);
   if (active.length === 0) return undefined;
   if (active.length === 1) return active[0];
-  return async (saved) => {
+  return async (saved, landed) => {
     const merged: Record<string, unknown> = {};
     for (const cb of active) {
-      Object.assign(merged, await cb(saved));
+      Object.assign(merged, await cb(saved, landed));
     }
     return merged;
+  };
+}
+
+/**
+ * After a script's edit is saved: what landed against what the preview said,
+ * and the findings the save introduced (`verifyLanded`). Uses the models the
+ * edit session held; a host that doesn't pass them gets one fresh read. It
+ * never turns a saved answer into a failure: a check that can't finish says so.
+ */
+function verificationAfterSave(
+  helpers: ScriptToolHost,
+  extra: unknown,
+  args: ModelArgs,
+  preview: { readonly base: ModelState; readonly after: ModelState; readonly changedIds: readonly string[] },
+): Parameters<ModelAccess["edit"]>[5] {
+  return async (saved, landed) => {
+    try {
+      const models = landed ?? await helpers.withModel(extra, args, async (session) => ({ before: preview.base, after: session.model() }));
+      if (models.after.revision !== saved.revision) {
+        return { verification_note: `The model moved on to Rev ${models.after.revision} before the saved Rev ${saved.revision} could be checked. Read the model to see what changed.` };
+      }
+      return { verification: verifyLanded({ before: models.before, after: models.after, preview, rebased: saved.rebased }) };
+    } catch (err) {
+      return { verification_note: `The edit was saved, but checking what landed did not finish: ${err instanceof Error ? err.message : String(err)}. Read the model to see what changed.` };
+    }
   };
 }
 
@@ -2679,7 +2707,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     {
       title: "Apply a script result",
       annotations: CHANGING_TOOL,
-      description: "Land apply_with.args unchanged as one undo step after approval; re-runs to verify preview and exports from saved revision. On revision_requested, revise and re-preview. Outside clients pass output+provenance.",
+      description: "Land apply_with.args unchanged as one undo step after approval; re-runs to check it; exports saved revision; verification: landed vs preview. On revision_requested, revise, re-preview. Outside clients: output+provenance.",
       inputSchema: {
         ...target,
         ...BRANCH_ARG,
@@ -2991,6 +3019,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ? { ok: true, command }
             : { ok: false, ...(receipt ? { code: "stale_base" } : {}), message: `The target model or revision changed after the run read Rev ${revision}. Preview it again.` };
         }, composeAfterSave(
+          "after" in got.change ? verificationAfterSave(helpers, extra, normArgs, { base: run.head, after: got.change.after, changedIds: got.change.changedIds }) : undefined,
           exportsAfterSave(helpers, extra, normArgs, run.head, exports, () => drawingEngine(helpers)),
           analysesAfterSave(helpers, server, extra, normArgs, run.head, analyses),
         ));
