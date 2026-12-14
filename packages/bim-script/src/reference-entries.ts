@@ -1883,7 +1883,7 @@ export default defineScript({
     summary: "Check modeled egress routes against the configured lighting limits at the start and after 90 minutes. Distinguishes unchecked paths and missing fixture evidence from a threshold failure, without certifying compliance.",
     signature: "runEgressLightingCheck<T = unknown>(ctx: ScriptContext, spec?: EgressLightingCheckSpec): T",
     example: layout(`${WALLS}\n    building.room(ctx, { level: "L1", number: "100", name: "Main Corridor", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(8) }, { x: units.ft(0), y: units.ft(8) }] });\n    const em1 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(8), y: units.ft(4) }, height: units.ft(9), mark: "EM1" });\n    const em2 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(22), y: units.ft(4) }, height: units.ft(9), mark: "EM2" });\n    electrical.setLuminaireIes(ctx, [em1, em2], { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });\n    const res = electrical.runEgressLightingCheck(ctx, { gridSpacing: units.ft(2) });\n    ctx.report("Egress lighting", res);`, '{ levels: true, calc: ["electrical.photometrics_egress"] }'),
-    topics: ["egress lighting", "emergency lighting", "nfpa 101", "ibc 1008", "90-minute", "life safety", "exit discharge", "stairs"],
+    topics: ["egress lighting", "emergency lighting", "nfpa 101", "ibc 1008", "90-minute", "life safety", "exit discharge", "stairs", "designated exit"],
   },
   {
     name: "electrical.runExteriorPhotometrics",

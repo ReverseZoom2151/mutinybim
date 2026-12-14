@@ -4106,6 +4106,13 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-elec-egress", sheetId: "sheet-e203", viewId: "view-elec-egress", center: { x: 235, y: 445 } },
     { type: "place_viewport", viewportId: "vp-sched-photometrics", sheetId: "sheet-e203", viewId: "view-sched-photometrics", center: { x: 635, y: 185 } },
     { type: "place_viewport", viewportId: "vp-sched-egress", sheetId: "sheet-e203", viewId: "view-sched-egress", center: { x: 635, y: 430 } },
+    {
+      type: "create_text_note", itemId: "note-e203-designated-exits", ownerId: "sheet-e203", at: { x: 380, y: 305 }, width: 110, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE: EGRESS LIGHTING AT DESIGNATED EXITS", bold: true }] },
+        { runs: [{ text: "Try the egress-designated-exits script. Exit discharge is sampled at every exterior door, then only at the door named as an exit; a named exit it can't sample is reported, not dropped." }] },
+      ],
+    },
 
     // ---- Flagship 5-Sheet Commercial Plumbing Set (P-001 Notes & Legend; P-101 Water/DHWR/Calc/Schedules; P-102 DWV/Storm/Iso; P-103 Fuel Gas/Riser/IFGC Calc; P-501 Linked Details) ----
     { type: "create_sheet", sheetId: "sheet-p001", number: "P-001", name: "PLUMBING GENERAL NOTES, SYMBOLS & LEGEND", discipline: "plumbing", group: "Plumbing", sortOrder: 600 },

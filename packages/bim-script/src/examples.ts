@@ -206,6 +206,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary", "pipe.carries.dfu", "drain tag", "outfall"],
   },
+  { name: "egress-designated-exits", title: "Egress lighting at designated exits",
+    builds: "A corridor with two exterior doors and one emergency light: egress lighting sampled at every exterior door, then only at the door designated as an exit.",
+    topics: ["egress lighting", "designated exit", "exit discharge", "exit door", "emergency lighting"] },
   {
     name: "electrical-room",
     title: "Electrical room",

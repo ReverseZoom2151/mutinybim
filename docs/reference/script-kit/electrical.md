@@ -141,7 +141,7 @@ Check modeled egress routes against the configured lighting limits at the start 
 runEgressLightingCheck<T = unknown>(ctx: ScriptContext, spec?: EgressLightingCheckSpec): T
 ```
 
-Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs
+Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs, designated exit
 
 <details><summary>Example script</summary>
 

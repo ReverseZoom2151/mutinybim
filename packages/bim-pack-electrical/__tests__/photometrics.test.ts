@@ -453,6 +453,7 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
         { pathId: "missing", reason: "unresolved_level" }, { pathId: "contradiction", reason: "unresolved_level" },
         { pathId: "duplicate", reason: "duplicate_path_id" },
       ],
+      exitDoors: { source: "exterior_doors", designated: [], sampled: [] },
     });
     const missingChoice = evaluateEgressPhotometrics(m, { explicitOnly: true, egressPaths: [{ id: "no-level", name: "Unbound", outline }] });
     expect(missingChoice.paths).toEqual([]);
