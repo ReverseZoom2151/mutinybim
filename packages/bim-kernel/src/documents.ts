@@ -7,6 +7,7 @@ import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
 import type { CropBox3d, View3dCamera } from "./view3d";
+import type { ViewAtmosphere } from "./view-atmosphere";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
@@ -263,7 +264,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * Property groups a `view_template` can control and lock across all bound views.
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
- * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `cutPattern`
+ * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`
  * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
@@ -333,6 +334,8 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "detailLevel",
   "showLineCodes",
   "offsetStackedRuns",
+  "stackedRunSpacingMm",
+  "stackedRunCallout",
   "showReferenceDisciplines",
   "symbolScale",
   "visualStyle",
@@ -353,6 +356,7 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "linkedElementIds",
   "linkedSystemIds",
   "lastReviewedRevision",
+  "atmosphere",
 ]);
 
 /**
@@ -391,10 +395,10 @@ export function resolveViewProps(
     copyIfDefined(["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"]);
   }
   if (locked.has("detail_level")) {
-    copyIfDefined(["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "cutPattern"]);
+    copyIfDefined(["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"]);
   }
   if (locked.has("visual_style")) {
-    copyIfDefined(["visualStyle", "showHiddenLines", "hiddenLineCategories"]);
+    copyIfDefined(["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere"]);
   }
   if (locked.has("discipline")) {
     copyIfDefined(["discipline", "browserGroup", "showReferenceDisciplines"]);
@@ -487,8 +491,12 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly detailLevel?: DetailLevel;
   /** Plans: print repeating inline service codes (CW, SAN, G…) inside single-line runs when the service or system defines one. Absent: on. */
   readonly showLineCodes?: boolean;
-  /** Plans: visually offset horizontally stacked single-line runs at different elevations so coincident lines stay readable without moving 3D geometry. Absent: on for single-line runs. */
+  /** Plans: visually offset horizontally stacked single-line runs at different elevations so coincident lines stay readable without moving 3D geometry. Absent: on for floor plans, off for ceiling plans (pass `true` to opt in on ceiling plans). */
   readonly offsetStackedRuns?: boolean;
+  /** Plans: paper-space spacing between visually offset stacked single-line runs (paper mm, 0.6–6.0). Absent: 1.6. */
+  readonly stackedRunSpacingMm?: number;
+  /** Plans: emit a combined multi-line callout tag (service code, nominal size, and elevation) for each stacked single-line run group, suppressing redundant per-segment labels on grouped runs. Absent: off. */
+  readonly stackedRunCallout?: boolean;
   /** Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view). */
   readonly showReferenceDisciplines?: readonly string[];
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
@@ -555,6 +563,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly camera3d?: View3dCamera;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
   readonly cropBox3d?: CropBox3d;
+  /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */
+  readonly atmosphere?: ViewAtmosphere;
   /** 3D views only: the user id whose working 3D view this is. */
   readonly workingFor?: string;
 }

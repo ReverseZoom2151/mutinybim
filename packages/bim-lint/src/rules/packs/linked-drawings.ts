@@ -1,5 +1,5 @@
-import { allUnderlays, checkUnderlayAlignment, fineLengthText, isCalibrated, lengthText, unitSystemOf, type DrawingUnderlay, type UnderlayAlignmentItem, type UnderlayAlignmentReport } from "@permitzip/bim-kernel";
-import { clip, compass, feet } from "../format";
+import { canonicalBytes, payloadDigest, resolveUnderlayFrame, allUnderlays, checkUnderlayAlignment, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay, type UnderlayAlignmentItem, type UnderlayAlignmentReport } from "@permitzip/bim-kernel";
+import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
 /**
@@ -39,18 +39,7 @@ function revisionOf(u: DrawingUnderlay): string {
   if (!vectors) return `${u.source.ref}${page}`;
   let hash = fingerprints.get(vectors);
   if (hash === undefined) {
-    let h = 2166136261;
-    const mix = (n: number) => {
-      const s = String(n);
-      for (let i = 0; i < s.length; i++) {
-        h ^= s.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      h ^= 44;
-      h = Math.imul(h, 16777619);
-    };
-    for (const seg of vectors.segments) for (const n of seg) mix(n);
-    hash = `lines-${vectors.segments.length}-${(h >>> 0).toString(16)}`;
+    hash = payloadDigest(canonicalBytes(vectors.segments));
     fingerprints.set(vectors, hash);
   }
   return `${u.source.ref}${page}@${hash}`;
@@ -60,6 +49,7 @@ interface DrawingCheck {
   readonly underlay: DrawingUnderlay;
   /** A plan linked on a level: the level's name, whose elements alone it is compared with. Null for a section or elevation. */
   readonly levelName: string | null;
+  readonly subject: string;
   readonly shifted: ReadonlyMap<string, UnderlayAlignmentItem>;
 }
 
@@ -80,8 +70,18 @@ function drawingChecks(ctx: RuleContext): readonly DrawingCheck[] {
     }
     const shifted = new Map<string, UnderlayAlignmentItem>();
     for (const item of report.items) if (item.status === "shifted" && item.offsetMm !== null) shifted.set(item.elementId, item);
+    if (shifted.size === 0) continue;
+    // Reviewing the source bytes does not cover a different alignment of those bytes.
+    const frame = resolveUnderlayFrame(ctx.model.elements, underlay);
+    if (!frame) continue;
+    const basis = payloadDigest(canonicalBytes({
+      origin: frame.origin, u: frame.uAxis, v: frame.vAxis, calibration: underlay.calibration,
+      hidden: [...(underlay.hiddenLayers ?? [])].sort(),
+      layers: underlay.vectors?.layers.map(layer => [layer.name, layer.visible !== false]),
+    }));
+    const subject = `drawing:${revisionOf(underlay)}@frame:${basis}`;
     const level = report.hostKind === "level" ? ctx.model.elements[underlay.levelId] : undefined;
-    out.push({ underlay, levelName: level?.kind === "level" ? level.name : null, shifted });
+    out.push({ underlay, subject, levelName: level?.kind === "level" ? level.name : null, shifted });
   }
   checks.set(ctx, out);
   return out;
@@ -100,28 +100,25 @@ export const linkedDrawingRules: readonly RuleDef[] = [
     available: (a) => (checkable(a.model.elements).length > 0 ? null : "No scaled CAD or vector PDF drawing is linked"),
     run: (ctx, el) => {
       const units = unitSystemOf(ctx.model);
-      for (const { underlay, levelName, shifted } of drawingChecks(ctx)) {
+      for (const { underlay, levelName, subject, shifted } of drawingChecks(ctx)) {
         const item = shifted.get(el.id);
         if (!item || item.offsetMm === null) continue;
         if (levelName !== null && ctx.levelNameOf(el) !== levelName) continue;
         const name = ctx.name(el.id);
         const box = ctx.body(el.id)?.box;
-        const delta = item.deltaMm;
-        const way = delta ? compass(delta.x, delta.y) : "here";
-        const move = delta ? Math.hypot(delta.x, delta.y, delta.z) : item.offsetMm;
         const layer = item.nearestLayer ? ` (${item.nearestLayer})` : "";
         ctx.emit({
           rule: "off-linked-drawing",
           severity: "warning",
           elementIds: [el.id, underlay.id],
-          subject: `drawing:${revisionOf(underlay)}`,
+          subject,
           at: box
             ? { level: ctx.levelNameOf(el), x_ft: feet((box.min.x + box.max.x) / 2), y_ft: feet((box.min.y + box.max.y) / 2), z_ft: feet((box.min.z + box.max.z) / 2) }
             : { level: ctx.levelNameOf(el), x_ft: 0, y_ft: 0, z_ft: 0 },
           message: clip(`${name} is ${fineLengthText(item.offsetMm, units)} off ${underlay.source.name}${layer}`),
           fix: {
             tool: "bim_move_elements",
-            hint: clip(`move ${name} ${lengthText(move, units)}${way === "here" ? "" : ` ${way}`} onto the drawing's line, or accept it with a reason if the drawing is wrong`, 120),
+            hint: "Check the layer, matching faces and drawing alignment before moving anything. The nearest line may be a grid.",
           },
         });
       }

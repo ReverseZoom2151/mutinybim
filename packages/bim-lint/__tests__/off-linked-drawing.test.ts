@@ -59,6 +59,7 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     const found = check(m);
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ severity: "warning", elementIds: ["cad", "w1"], at: { level: "Level 1" }, fix: { tool: "bim_move_elements" } });
+    expect(found[0]?.fix?.hint).toContain("matching faces");
     expect(found[0]?.message).toMatch(/ off A-101\.dxf \(A-WALL\)$/);
     expect(found[0]?.subject).toMatch(/^drawing:synthetic\/A-101\.dxf@/);
   });
@@ -102,20 +103,37 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     ok(m, drawing([faceAt(120)], { source: { format: "dxf", provider: "local.cad", ref: "synthetic/A-101.dxf", name: "A-101.dxf", sourceDigest: `sha256:${"a".repeat(64)}` } }));
     ok(m, wall());
     const [first] = check(m);
-    expect(first?.id).toBe(`${RULE}:cad|w1|subject:drawing:synthetic/A-101.dxf@sha256:${"a".repeat(64)}`);
+    expect(first?.subject).toContain(`drawing:synthetic/A-101.dxf@sha256:${"a".repeat(64)}@frame:`);
     expect(check(m, [first?.id ?? ""])).toEqual([]);
 
     ok(m, { type: "delete_underlays", underlayIds: ["cad"] } as Command);
     ok(m, drawing([faceAt(150)], { source: { format: "dxf", provider: "local.cad", ref: "synthetic/A-101.dxf", name: "A-101.dxf", sourceDigest: `sha256:${"b".repeat(64)}` } }));
     const after = check(m, [first?.id ?? ""]);
-    expect(after.map((f) => f.id)).toEqual([`${RULE}:cad|w1|subject:drawing:synthetic/A-101.dxf@sha256:${"b".repeat(64)}`]);
+    expect(after).toHaveLength(1);
+    expect(after[0]?.subject).toContain(`drawing:synthetic/A-101.dxf@sha256:${"b".repeat(64)}@frame:`);
   });
 
   it("names the revision by the original file's digest when the host recorded one", () => {
     const m = new Model();
     ok(m, drawing([faceAt(120)], { source: { format: "dxf", provider: "local.cad", ref: "synthetic/A-101.dxf", name: "A-101.dxf", sourceDigest: `sha256:${"a".repeat(64)}`, sourceFileDigest: `sha256:${"c".repeat(64)}` } }));
     ok(m, wall());
-    expect(check(m)[0]?.subject).toBe(`drawing:synthetic/A-101.dxf@sha256:${"c".repeat(64)}`);
+    expect(check(m)[0]?.subject).toContain(`drawing:synthetic/A-101.dxf@sha256:${"c".repeat(64)}@frame:`);
+  });
+
+  it("reopens a vector PDF finding on recalibration but keeps acceptance after a display-only edit", () => {
+    const m = new Model();
+    const scale = 25.4 * 100 / 72;
+    ok(m, drawing([[-500 / scale, 220 / scale, 3500 / scale, 220 / scale, 0]], {
+      source: { format: "pdf", provider: "local.cad", ref: "sample.pdf", name: "sample.pdf", page: 2 },
+      calibration: { method: "stated_scale", scale: "1:100" },
+    }));
+    ok(m, wall());
+    const first = check(m)[0]!;
+    expect(first.subject).toContain("sample.pdf#p2@");
+    ok(m, { type: "edit_underlay", underlayId: "cad", opacityPct: 60 });
+    expect(check(m, [first.id])).toEqual([]);
+    ok(m, { type: "calibrate_underlay", underlayId: "cad", calibration: { method: "stated_scale", scale: "1:100" }, modelAt: { x: 0, y: 100 } });
+    expect(check(m, [first.id])).toHaveLength(1);
   });
 
   it("without a content digest, a change to the drawing's linework is a new revision", () => {
