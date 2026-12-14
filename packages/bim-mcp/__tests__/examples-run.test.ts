@@ -31,6 +31,13 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("native-reference-walls identifies both Showcase walls without granting release", async () => {
+    const source = KIT_EXAMPLE_SOURCES["native-reference-walls"]!;
+    const original = await runExample(source, { repoRoot: REPO_ROOT, modelId: "source", start: "showcase" });
+    expect(original.steps).toBe(0);
+    expect(original.report![0]!.value).toMatchObject([{ state: "included" }, { state: "included" }]);
+  }, 120_000);
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);

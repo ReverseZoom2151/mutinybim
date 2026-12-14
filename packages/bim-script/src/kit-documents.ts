@@ -41,6 +41,8 @@ import {
   detailsLinkedToElement,
   diagramKinds,
   elementCoordinationTrace,
+  projectNativeWallReference,
+  type NativeWallReference,
   elementsAabb,
   elementsLinkedToDetail,
   elementsOfKind,
@@ -1765,6 +1767,13 @@ export interface UnderlaySummary {
 }
 
 export const documents = {
+  inspectNativeWalls(ctx: ScriptContext, ids: readonly string[]): readonly NativeWallReference[] {
+    if (!ids.length || ids.length > 8 || ids.some(id => !id.trim()) || new Set(ids).size !== ids.length) {
+      throw new Error("Choose one to eight distinct native wall IDs.");
+    }
+    const levels = Object.fromEntries(ctx.model.levels().map(level => [level.id, level]));
+    return ids.map(id => projectNativeWallReference(id, ctx.model.find(id), levels));
+  },
   /**
    * Preview exact-audience dates without changing the model or sending anything.
    * Business-day rules need explicit weekends, holidays and coverage. Missing

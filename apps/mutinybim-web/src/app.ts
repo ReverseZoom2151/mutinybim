@@ -45,6 +45,9 @@ import { openSupabaseStore } from "./db-supabase";
 import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
 import { DEFAULT_STARTER, type ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
+import { attachmentAction } from "./native-attachments";
+import { nativeReferenceDigest, nativeReferenceRequest } from "./native-reference";
+import { nativeMeshReleaseRequest, prepareNativeMeshRelease } from "./native-mesh-release";
 import { createLocalWebStorage, type WebModelHub, type WebModels, type WebStorage, type WebStorageFactory } from "./web-storage";
 import { parseModelReviews, parseReviewContext, parseReviewSelection, ReviewAccessDenied, ReviewContextChanged, type ModelReview, type ModelReviewProvider } from "./model-reviews";
 import { createSiteContextHandler } from "./site-context-handler";
@@ -1972,6 +1975,106 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         return json(res, 404, { error: "No such branch on this model." });
       }
       return json(res, 200, { projectNumber: "", references: [], authority: branch ? { url: syncUrl, modelId: `${model.id}~${branch}`, mainModelId: model.id, branchId: branch } : { url: syncUrl, modelId: model.id } });
+    }
+
+    if ((pathname === "/api/hosted/native-reference" || pathname === "/api/hosted/native-attachments") && method === "POST") {
+      if (!user) return json(res, 401, { error: "You are signed out. Log in again." });
+      const invalid = () => json(res, 400, { error: "Supply exact source and destination models, a saved version and selected wall IDs." });
+      const unavailable = () => json(res, 404, { state: "unavailable" });
+      const native = storage.nativeReferences;
+      if (!native) return unavailable();
+      const { attachments } = native;
+      const raw = await readBody(req);
+      let body: unknown;
+      try { body = JSON.parse(raw); } catch { return invalid(); }
+      const action = pathname.endsWith("/native-attachments") ? attachmentAction.safeParse(body) : undefined;
+      if (action && !action.success) return invalid();
+      const operation = action?.data;
+      const write = operation?.action === "attach" || operation?.action === "repin";
+      let selection = body;
+      if (operation?.action === "attach") selection = operation.selection;
+      else if (operation) {
+        const saved = await attachments.load(operation.destinationModelId, operation.attachmentId).catch(() => null);
+        if (!saved) return unavailable();
+        selection = operation.action === "repin" ? { ...saved, revision: operation.revision,
+          versionId: operation.versionId, expectedDigest: operation.expectedDigest } : saved;
+      }
+      const parsed = nativeReferenceRequest.safeParse(selection);
+      if (!parsed.success || (write && !parsed.data.expectedDigest)) return invalid();
+      const request = parsed.data;
+      const admit = async (target: string) => {
+        const baseId = parseBranchModelId(target)?.baseModelId ?? target;
+        const found = await db.accessTo(user.id, baseId);
+        return found && await models.copyAdmission(baseId, target, user.id, found.access !== "view").catch(() => null);
+      };
+      const admitted = async () => {
+        const destination = await admit(request.destinationModelId);
+        return destination && (!write || destination.canWrite) && await admit(request.sourceModelId);
+      };
+      if (!await admitted()) return unavailable();
+      const reference = await native.models.savedNativeReference(request).catch(() => null);
+      if (!reference || !await admitted()) return unavailable();
+      const digest = nativeReferenceDigest(request, reference.walls);
+      if (request.expectedDigest !== undefined && request.expectedDigest !== digest) return json(res, 409, { state: "reference_changed" });
+      let attachmentId: string | null = null;
+      if (operation) {
+        if (operation.action === "reopen") attachmentId = operation.attachmentId;
+        else {
+          if (reference.walls.some(w => w.state !== "included")) return unavailable();
+          attachmentId = await attachments.save(request).catch(() => null);
+          if (!await admitted()) return unavailable();
+          if (!attachmentId) return json(res, 503, { state: "pin_not_confirmed" });
+        }
+      }
+      return json(res, 200, {
+        ...(attachmentId ? { attachmentId } : {}),
+        state: reference.headRevision === request.revision ? "pinned_current" : "newer_saved_head",
+        destinationModelId: request.destinationModelId, sourceModelId: request.sourceModelId, versionId: request.versionId,
+        revision: request.revision, sourceHeadRevision: reference.headRevision, digest, walls: reference.walls,
+      });
+    }
+
+    if (pathname === "/api/hosted/native-mesh-release" && method === "POST") {
+      if (!user) return json(res, 401, { error: "You are signed out. Log in again." });
+      const invalid = () => json(res, 400, { error: "Supply two exact saved model selections and the reviewed registration." });
+      const unavailable = () => json(res, 404, { state: "unavailable" });
+      const native = storage.nativeReferences;
+      if (!native) return unavailable();
+      const { attachments } = native;
+      const raw = await readBody(req);
+      let body: unknown;
+      try { body = JSON.parse(raw); } catch { return invalid(); }
+      const parsed = nativeMeshReleaseRequest.safeParse(body);
+      if (!parsed.success) return invalid();
+      const request = parsed.data;
+      const own = async (target: string) => {
+        const baseId = parseBranchModelId(target)?.baseModelId ?? target;
+        const access = await db.accessTo(user.id, baseId);
+        return access?.access === "owner" && await native.models.ownsNativeMeshCopy(baseId, target, user.id).catch(() => false);
+      };
+      const admitted = async () => await own(request.destination.sourceModelId) && await own(request.linked.sourceModelId);
+      if (!await admitted()) return unavailable();
+      if (request.attachmentId) {
+        const pin = await attachments.load(request.destination.sourceModelId, request.attachmentId).catch(() => null);
+        const selected = request.linked;
+        if (!pin || selected.sourceModelId !== pin.sourceModelId || selected.versionId !== pin.versionId ||
+            selected.revision !== pin.revision || selected.elementIds.length !== pin.elementIds.length ||
+            selected.elementIds.some((id, i) => id !== pin.elementIds[i])) return unavailable();
+        const reference = await native.models.savedNativeReference(pin).catch(() => null);
+        if (!reference || nativeReferenceDigest(pin, reference.walls) !== pin.expectedDigest || !await admitted()) return unavailable();
+      }
+      const [destination, linked] = await Promise.all([native.models.savedNativeMeshSource(request.destination).catch(() => null),
+        native.models.savedNativeMeshSource(request.linked).catch(() => null)]);
+      if (!destination || !linked || !await admitted()) return unavailable();
+      let prepared: ReturnType<typeof prepareNativeMeshRelease>;
+      try { prepared = prepareNativeMeshRelease(request, destination, linked); } catch { return unavailable(); }
+      if (!prepared || !await admitted()) return unavailable();
+      if (request.expectedDigest === undefined) return json(res, 200, prepared.receipt);
+      if (request.expectedDigest !== prepared.receipt.digest) return json(res, 409, { state: "release_changed" });
+      return send(res, 200, prepared.mime, prepared.bytes, {
+        "content-disposition": `attachment; filename="selected-native-walls.${prepared.format}"`,
+        "x-content-type-options": "nosniff",
+      });
     }
 
     // Authenticated thermal simulation, ASHRAE 90.1/183 envelope summary, and EnergyPlus 26.1 epJSON export.

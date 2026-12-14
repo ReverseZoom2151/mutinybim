@@ -4,6 +4,27 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Native wall reference preflight
+
+Inspect the two fixed wall axes on Showcase G-909. Missing walls remain unavailable. Reads only.
+
+Run it: `npm run example -- native-reference-walls`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/native-reference-walls.ts`](../../packages/bim-script/examples/native-reference-walls.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["w-l1-stall-1", "w-l1-stall-2"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Inspect native axes before selecting a saved version");
+    ctx.report("Wall axes in local millimetres", documents.inspectNativeWalls(ctx, ["w-l1-stall-1", "w-l1-stall-2"]));
+  },
+});
+```
+
 ## Duct top/bottom face taps and SMACNA tees
 
 Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.

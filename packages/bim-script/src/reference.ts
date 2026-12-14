@@ -1717,6 +1717,12 @@ export interface DeliverableMatrix {
   readonly rows: readonly DeliverableRow[]; readonly counts: Readonly<Record<DeliverableStatus, number>>;
   readonly outstanding: readonly DeliverableScope[]; readonly approvalsChecked: boolean;
 }
+type NativeWallPoint = { readonly x: number; readonly y: number; readonly z: number };
+export type NativeWallReference =
+  | { readonly id: string; readonly state: "included"; readonly geometry: "wall_axis"; readonly fromMm: NativeWallPoint; readonly toMm: NativeWallPoint;
+      readonly heightMm: number; readonly thicknessMm: number }
+  | { readonly id: string; readonly state: "unavailable" };
+
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }

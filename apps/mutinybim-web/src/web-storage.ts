@@ -10,6 +10,7 @@ import { createJsonFileLibraryAssetRepository, createLibraryAssetStore, type Lib
 import { ModelCreator } from "./model-creation";
 import { createModelFileStore, type ModelFileStore } from "./model-file-store";
 import { ModelStore } from "./models";
+import { nativeAttachmentStore } from "./native-attachments";
 import { workbookRegistry } from "./workbook-evidence";
 import type { NotePublicationModels } from "./note-publication";
 
@@ -35,6 +36,11 @@ export interface WebStorage<Models extends WebModels = WebModels> {
   readonly creator: WebModelCreator;
   readonly files: ModelFileStore;
   readonly library: LibraryAssetStore;
+  /** Optional as a unit. Omission disables reference and mesh routes without local fallback. */
+  readonly nativeReferences?: {
+    readonly models: Pick<ModelStore, "savedNativeReference" | "ownsNativeMeshCopy" | "savedNativeMeshSource">;
+    readonly attachments: ReturnType<typeof nativeAttachmentStore>;
+  };
   /** Private originals and bindings. Preserve the access callbacks through the final read or mutation. */
   readonly workbooks: ReturnType<typeof workbookRegistry>;
   /** Signal pending operations to stop retrying. Keep all resources usable until close. */
@@ -82,6 +88,7 @@ export function createLocalWebStorage({ config, db }: WebStorageContext): WebSto
   });
   return {
     models, creator, files, library,
+    nativeReferences: { models, attachments: nativeAttachmentStore(diskObjectStore(path.join(config.dataDir, "native-reference-pins"))) },
     workbooks: workbookRegistry(diskObjectStore(path.join(config.dataDir, "workbook-sources"))),
     beginShutdown: () => models.beginShutdown(),
     async close() {

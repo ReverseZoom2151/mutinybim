@@ -17,12 +17,14 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, isBuildingStoryLevel, modelSetupOf, parseBranchModelId, type ModelState, type Sheet } from "@permitzip/bim-kernel";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, forkState, forkSteps, isBuildingStoryLevel, modelSetupOf, parseBranchModelId, type ModelState, type Sheet } from "@permitzip/bim-kernel";
 import { lineageRole } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
+
+import { fixedNativeWallReference, projectNativeWallReference, type NativeReferenceSelection, type NativeWallReference } from "./native-reference";
 
 /** A model with one level, the same start the tool server gives a new model. */
 export function blankModel(modelId: string): ModelState {
@@ -457,6 +459,75 @@ export class ModelStore {
     const branch = await opened.host.open(requested);
     if (branch) return branch.sequencer.head();
     return parseBranchModelId(requested) ? null : opened.host.main.sequencer.head();
+  }
+
+  private async openSavedNativeLine(selection: Pick<NativeReferenceSelection, "sourceModelId" | "versionId" | "revision">) {
+    const { sourceModelId, versionId, revision } = selection;
+    const baseId = parseBranchModelId(sourceModelId)?.baseModelId ?? sourceModelId;
+    const saved = await this.load(baseId);
+    const persisted = saved.host;
+    if (!persisted || persisted.main.head.modelId !== baseId ||
+        (persisted.registry.saved[sourceModelId] ?? []).filter((row) =>
+          row.modelId === sourceModelId && row.versionId === versionId && row.revision === revision).length !== 1) return null;
+    // This detached reader has no persistence callback and never sends the history or model itself to the caller.
+    const host = await InMemoryBranchHost.start(saved.head, {}, null, {}, persisted);
+    const lineage = (await host.chainOf(sourceModelId))?.[0]?.lineage;
+    if (!lineage) return null;
+    if (lineage.parent) {
+      const currentCopy = await host.registry.get(sourceModelId);
+      // A named pin on a child cannot be used to browse the parent's history.
+      if (!currentCopy || revision <= Math.max(lineage.parent.revision, currentCopy.baseRevision)) return null;
+    }
+    return host.line(lineage.id);
+  }
+
+  /** Root ownership is checked separately. For a copy, a named read or edit grant is not release authority. */
+  async ownsNativeMeshCopy(baseModelId: string, modelId: string, personId: string): Promise<boolean> {
+    const admission = await this.copyAdmission(baseModelId, modelId, personId, true);
+    if (!admission) return false;
+    if (modelId === baseModelId) return true;
+    const chain = await (await this.served(baseModelId)).host.chainOf(modelId);
+    const creator = chain?.[0]?.lineage.createdBy;
+    return creator?.kind === "person" && creator.subject === personId;
+  }
+
+  /** Reconstruct the complete native state needed by export geometry from durable history only.
+   * Its caller must enforce source release and destination audience access independently. Do not send the state to the client. */
+  async savedNativeMeshSource(pin: Pick<NativeReferenceSelection, "sourceModelId" | "versionId" | "revision">): Promise<ModelState | null> {
+    const line = await this.openSavedNativeLine(pin);
+    if (!line) return null;
+    const head = await line.head();
+    if (head.modelId !== pin.sourceModelId || pin.revision > head.revision) return null;
+    const after = await line.history.changesBetween(pin.revision, head.revision);
+    const steps = forkSteps(head.revision, pin.revision, after);
+    let settings = head.settings;
+    for (const step of steps) {
+      if (step.settings === undefined) continue;
+      if (step.beforeSettings === undefined) return null;
+      settings = step.beforeSettings;
+    }
+    const historical = forkState(head, pin.revision, steps);
+    return settings === historical.settings ? historical : { ...historical, settings };
+  }
+
+  /** The returned geometry comes from one durable source snapshot, never the running source's newer working head.
+   * The endpoint must independently authorize the destination and the exact source copy before and after this read. */
+  async savedNativeReference(selection: NativeReferenceSelection): Promise<{
+    readonly headRevision: number; readonly walls: readonly NativeWallReference[];
+  } | null> {
+    const { revision, elementIds } = selection;
+    const line = await this.openSavedNativeLine(selection);
+    if (!line) return null;
+    const { history } = line;
+    const headRevision = await history.headRevision();
+    if (revision > headRevision) return null;
+    const elements = await history.elementsAt(revision, elementIds);
+    const levelIds = [...new Set(Object.values(elements).flatMap((element) => {
+      const wall = fixedNativeWallReference(element);
+      return wall ? [wall.placement.levelId] : [];
+    }))];
+    const levels = await history.elementsAt(revision, levelIds);
+    return { headRevision, walls: elementIds.map((id) => projectNativeWallReference(id, elements[id], levels)) };
   }
 
   /** Stops serving a deleted model and sets its file aside (renamed, not erased, so a mistake can be undone by hand). */

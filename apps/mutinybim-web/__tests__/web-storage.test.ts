@@ -102,6 +102,14 @@ test("one injected bundle owns model creation, reads, files, library and close",
   };
   const { base, cookie, modelId, post } = await start(settings, factory);
   expect(app!.models).toBe(bundle!.models);
+  // An existing backend without native references must not read or write local pins.
+  for (const route of ["native-reference", "native-attachments", "native-mesh-release"]) {
+    const response = await fetch(base + "/api/hosted/" + route, {
+      method: "POST", headers: { origin: settings.origin, cookie, "content-type": "application/json" }, body: "{}",
+    });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ state: "unavailable" });
+  }
   const get = (route: string, auth = cookie) => fetch(base + route, { headers: { cookie: auth } });
   expect(await (await get(`/api/hosted/models/${modelId}/summary`)).json()).toMatchObject({ revision: 0 });
   const keyPage = await (await post("/connect/keys", { label: "Storage test" }, cookie)).text();

@@ -1,7 +1,8 @@
 import { canonicalize, sha256HexOf } from "../authorship/canonical";
 import { isConstructionStage } from "../construction/members";
 import { extractExportScene, type ExportMaterial, type ExportMeshNode, type ExportMeshScene } from "../export/mesh-scene";
-import { writeGlb } from "../export/mesh-writers";
+import { GLB_COORDINATES, OBJ_COORDINATES, STL_COORDINATES } from "../export/mesh-coordinates";
+import { writeGlb, writeObj, writeStl } from "../export/mesh-writers";
 import { constructionStageIdOf } from "../qto/group";
 import { asElementId, type ModelState } from "../types";
 import {
@@ -178,4 +179,15 @@ export function federationActivitiesFromNativeStages(milestone: FederationMilest
     membersByActivity.set(key, group);
   }
   return { activities: [...membersByActivity.values()].map(({ first, members }) => ({ ...first, memberIds: members })), unread };
+}
+
+/** One already registered scene, encoded with the same conventions as native model exports. */
+export function encodeFederationMesh(frame: FederationFrame, format: "glb" | "obj" | "stl") {
+  if (!frame.scene.nodes.length) throw new FederationError("No visible geometry in this frame.");
+  switch (format) {
+    case "glb": return { format, bytes: writeGlb(frame.scene), ...GLB_COORDINATES, mime: "model/gltf-binary" };
+    case "obj": return { format, bytes: writeObj(frame.scene), ...OBJ_COORDINATES, mime: "model/obj" };
+    case "stl": return { format, bytes: writeStl(frame.scene), ...STL_COORDINATES, mime: "model/stl" };
+    default: throw new FederationError("Choose GLB, OBJ or STL.");
+  }
 }

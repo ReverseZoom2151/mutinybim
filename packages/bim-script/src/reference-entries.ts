@@ -1444,6 +1444,13 @@ export default defineScript({
     topics: ["change type", "panelboard", "swap disconnect", "single line", "symbol", "equipment type"],
   },
   {
+    name: "documents.inspectNativeWalls",
+    signature: "inspectNativeWalls(ctx: ScriptContext, ids: readonly string[]): readonly NativeWallReference[]",
+    summary: "Check selected native wall axes in the current slice before a saved native reference or mesh release. Declare levels and selected IDs. No attachment, export or permission is granted.",
+    example: KIT_EXAMPLE_SOURCES["native-reference-walls"] ?? "",
+    topics: ["native walls", "wall axis", "saved reference", "linked mesh", "mesh release", "check wall geometry"],
+  },
+  {
     name: "documents.reviewAudienceDates",
     summary: "Preview dates explicitly scoped for one receiving audience. Fixed dates and calendar-day offsets keep their meaning. Business days need explicit nonworking weekdays, holidays and coverage. The starting date is day zero in either direction. A missing event remains pending, an estimate stays a window, and other audiences’ dates and sources are omitted. The caller must enforce access before handing data to the script. It does not send or change anything.",
     signature: "reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview",
