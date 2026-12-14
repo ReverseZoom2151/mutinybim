@@ -1,7 +1,7 @@
 /** @jest-environment node */
-import { asElementId, ceilingsOnLevel, DEFAULT_SETTINGS, surfacesAt, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { asElementId, buildViewScene, ceilingsOnLevel, DEFAULT_SETTINGS, surfacesAt, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type HostedFinishResult, type HostedFinishSpec, type ScriptDefinition } from "../src";
+import { building, documents, checkScriptOutput, defineScript, runScript, sliceModel, units, type HostedFinishResult, type HostedFinishSpec, type ScriptDefinition } from "../src";
 
 const EMPTY: ModelState = { modelId: "hosted-finish", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 const features = [...SERVER_FEATURES, "elements:ceilings"];
@@ -25,6 +25,10 @@ async function fixture(scenario: "normal" | "slab_hole" | "overlap" | "nonrect_r
       building.level(ctx, { id: "datum", name: "Non-story datum", elevation: units.m(3.9), buildingStory: false });
       if (scenario === "wrong_level") building.level(ctx, { id: "mid", name: "Middle floor", elevation: units.m(4), buildingStory: true });
       const upper = building.level(ctx, { id: "upper", name: "Upper floor", elevation: units.m(5), buildingStory: true });
+      for (const [id, y] of [["through", 3], ["tangent", 2], ["outside", 1]] as const) {
+        documents.sectionView(ctx, { id, name: id, from: point(-1, y), to: point(9, y), depth: units.m(3), scale: 50,
+          crop: { from: point(0, 0), to: point(10, 6) } });
+      }
       const shape = scenario === "nonrect_room"
         ? [point(0, 0), point(8, 0), point(8, 4), point(7, 4), point(7, 6), point(0, 6)]
         : rect(0, 0, 8, 6);
@@ -77,6 +81,26 @@ it("reviews exactly 6 m² and a 1 m slab gap, then creates one native ceiling wi
   expect(ceilingsOnLevel(result.after.elements, asElementId("upper"))).toEqual([]);
   expect(ceilingsOnLevel(result.after.elements, asElementId("lower")).map((e) => e.id)).toEqual(["new-finish"]);
   expect(await stage(result.after, { id: "second-finish", confirm: review.result.receipt.digest })).toMatchObject({ result: { status: "withheld" } });
+});
+
+it("draws the approved finish at the independently calculated section span and slab clearance", async () => {
+  const model = await fixture();
+  const review = await stage(model);
+  if (review.result.status !== "reviewed") throw new Error(JSON.stringify(review.result));
+  const { after } = await stage(model, { confirm: review.result.receipt.digest });
+  const lines = (m: ModelState, id: string) => {
+    const { frame, scene } = buildViewScene(m, id);
+    const x = (n: number) => Math.round((n - frame.center.x) * frame.scale + frame.modelCenter.x);
+    const z = (n: number) => Math.round((frame.center.y - n) * frame.scale + frame.modelCenter.y);
+    return scene.primitives.flatMap((p) => p.kind === "line" ? [[x(p.a.x), z(p.a.y), x(p.b.x), z(p.b.y)]] : []);
+  };
+  // Cut starts at -1 m. The 2..5 m patch is 3..6 m from it, 1 + 2.8 m above world zero.
+  const span = [3000, 3800, 6000, 3800];
+  expect(lines(model, "through")).not.toContainEqual(span);
+  const drawn = lines(after, "through");
+  expect(drawn).toContainEqual(span);
+  expect(drawn).toContainEqual([0, 4800, 10000, 4800]);
+  for (const id of ["tangent", "outside"]) expect(lines(after, id)).not.toContainEqual(span);
 });
 
 it.each([

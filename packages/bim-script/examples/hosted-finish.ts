@@ -22,7 +22,7 @@ export default defineScript({
       const crop = { from: point(338, 338), to: point(350, 348) };
       const lowerPlan = documents.ceilingView(ctx, { id: "o38-lower-view", name: "Finish demo lower ceiling plane", level: lower, scale: 75, crop });
       const upperPlan = documents.planView(ctx, { id: "o38-upper-view", name: "Finish demo upper slab", level: upper, scale: 75, crop });
-      const cut = documents.sectionView(ctx, { id: "o38-cut", name: "Existing overhead slab section", level: lower,
+      const cut = documents.sectionView(ctx, { id: "o38-cut", name: "Hosted finish and overhead slab section",
         from: point(339, 343), to: point(349, 343), depth: units.m(1), scale: 75,
         crop: { from: point(0, 35.5), to: point(10, 40.5) } });
       const sheet = documents.sheet(ctx, { id: "o38-sheet", number: "G-915", name: "Hosted finish and upper slab geometry" });

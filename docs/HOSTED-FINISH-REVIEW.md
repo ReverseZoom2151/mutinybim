@@ -19,5 +19,12 @@ the ordinary script preview. No host, slab, opening, load or support is
 added or changed. See the worked `hosted-finish` script.
 
 The worked example shows the patch on the lower reflected ceiling plan.
-The upper plan and section are overhead-slab references. The current native
-section renderer does not draw the finish plane.
+G-915 also shows the upper plan and a section crossing the finish. After
+approval, the section spans 3 m at elevation 38.8 m. The 250 mm slab underside
+is at 39.75 m, leaving 950 mm clear. The view spans both levels.
+
+On Showcase A-201 the Print 105 inset shows an existing 1800 mm cut at
+2700 mm above Level 1. This demonstrates drawing only. Use the separate
+G-915 exercise to review a proposed finish under an uncut rectangular slab.
+Only horizontal, four-corner room-hosted clouds without holes are included
+in this section treatment. A cut along an outside edge has no interior span.
