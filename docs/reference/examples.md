@@ -609,6 +609,34 @@ export default defineScript({
 });
 ```
 
+## One elevation datum for runs and parts
+
+Places a duct and part 8 ft above a level at +14 ft and labels both at +22 ft.
+
+Run it: `npm run example -- spot-elevation`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/spot-elevation.ts`](../../packages/bim-script/examples/spot-elevation.ts).
+
+```ts
+/** Synthetic coordination plan. Run with npm run example -- spot-elevation. */
+import { building, defineScript, documents, equipment, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part_type"] },
+  parameters: {},
+  run(ctx) {
+    const { ft } = units;
+    const level = building.level(ctx, { name: "Spot datum sample", elevation: ft(14) });
+    const view = documents.planView(ctx, { name: "Project elevations", level, scale: 48 });
+    const duct = routes.along(ctx, { domain: "duct", level, system: { id: ctx.id("supply"), kind: "supply_air", name: "Spot sample" },
+      size: routes.rect(ft(1), ft(1)), height: ft(8), points: [{ x: ft(0), y: ft(0) }, { x: ft(20), y: ft(0) }] });
+    const part = equipment.place(ctx, { type: "builtin:supply-diffuser-24@1", level, at: { x: ft(10), y: ft(10) }, height: ft(8) });
+    ctx.report("Duct midpoint", documents.spotElevation(ctx, { elementId: duct.segment(1), label: { view, head: { x: ft(15), y: ft(3) } } }));
+    ctx.report("Part insertion", documents.spotElevation(ctx, { elementId: part.id, label: { view, head: { x: ft(15), y: ft(13) } } }));
+    ctx.note({ publicNote: "Synthetic spot labels share project zero. Both elements sit 8 ft above the sample floor." });
+  },
+});
+```
+
 ## Gas sizing pressure checks
 
 Runs a synthetic equation control and two rejected pressure pairs without changing the model.
@@ -964,6 +992,39 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied observations only", blocked);
+  },
+});
+```
+
+## Check outdoor air with and without zone splits
+
+Compares Appendix A outdoor air checks for a two-zone system with and without people and area airflow components.
+
+Run it: `npm run example -- zone-airflow-splits`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/zone-airflow-splits.ts`](../../packages/bim-script/examples/zone-airflow-splits.ts).
+
+```ts
+// Run with npm run example -- zone-airflow-splits. All flows are in cfm.
+import { defineScript, mechanical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { calc: ["mech.ventilation_multi_zone"] },
+  parameters: {},
+  run(ctx) {
+    const zones = [
+      { zoneId: "west", name: "West", voz: 200, primaryAirflow: 500 },
+      { zoneId: "east", name: "East", voz: 300, primaryAirflow: 1000 },
+    ];
+    const split = zones.map((zone, i) => ({ ...zone, rpPzCfm: (i + 1) * 100, raAzCfm: 100 }));
+    for (const complete of [true, false]) {
+      const result = mechanical.ventilationMultiZone(ctx, {
+        method: "appendix_a", occupantDiversityD: 0.8, systemPrimaryAirflow: 1400,
+        unitOutdoorAir: 470, zones: complete ? split : zones,
+      });
+      ctx.report(complete ? "With splits" : "Missing splits", {
+        unitComparison: result.unitComparison, votCfm: result.votCfm, issues: result.issues,
+      });
+    }
   },
 });
 ```

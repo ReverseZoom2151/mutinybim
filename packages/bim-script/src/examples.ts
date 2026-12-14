@@ -62,6 +62,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "One elevation datum for runs and parts",
     builds: "Places a duct and part 8 ft above a level at +14 ft and labels both at +22 ft.",
     topics: ["spot elevation", "project datum", "pipe", "duct", "annotation"],
+  },
+  {
     name: "gas-pressure-pair",
     title: "Gas sizing pressure checks",
     builds: "Runs a synthetic equation control and two rejected pressure pairs without changing the model.",
@@ -114,6 +116,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check outdoor air with and without zone splits",
     builds: "Compares Appendix A outdoor air checks for a two-zone system with and without people and area airflow components.",
     topics: ["zone splits", "insufficient data", "occupant diversity", "multi-zone ventilation", "outdoor air"],
+  },
+  {
     name: "typed-detail-lengths",
     title: "Draw exact detail lengths",
     builds: "Two full-scale lines match the 150 mm and 204 mm checks on Showcase G-024.",
