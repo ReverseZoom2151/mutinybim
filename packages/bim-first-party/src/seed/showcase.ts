@@ -109,6 +109,7 @@ import {
   BUILDING_ENVELOPE_THERMAL_SCHEDULE,
   MECHANICAL_EQUIPMENT_SCHEDULE,
   SPACE_THERMAL_LOADS_SCHEDULE,
+  evaluateMultiZoneVentilation,
   previewAirConnect,
 } from "@permitzip/bim-pack-mechanical";
 import {
@@ -2745,6 +2746,18 @@ function buildShowcase(modelId: string): ModelState {
     ],
   };
 
+  // Standalone diversity check for M-301, separate from the model unit.
+  const demoZones = [
+    { zoneId: "west", name: "West", vozCfm: 200, primaryAirflowVpzCfm: 500 },
+    { zoneId: "east", name: "East", vozCfm: 300, primaryAirflowVpzCfm: 1000 },
+  ];
+  const demoAir = { zones: demoZones, occupantDiversityD: 0.8, systemPrimaryAirflowVpsCfm: 1400, unitOutdoorAirCfm: 470 };
+  const withoutSplits = evaluateMultiZoneVentilation(demoAir);
+  const withSplits = evaluateMultiZoneVentilation({
+    ...demoAir,
+    zones: demoZones.map((zone, i) => ({ ...zone, rpPzCfm: (i + 1) * 100, raAzCfm: 100 })),
+  });
+
   m = runCmds(m, [
     // ---- First-Class View Templates (Kernel Bedrock — live-bound across discipline plans) ----
     {
@@ -3777,6 +3790,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "1. SITE & DESIGN DAYS: RICHMOND, VA (ASHRAE CLIMATE ZONE 4A, STATION KRIC, ELEV 164 FT, ISA BAROMETRIC 100.73 kPa). SUMMER 0.4% RTU COOLING: 95°F DB / 76°F WB (20°F DR). SUMMER 0.4% DOAS PEAK ENTHALPY: 90°F DB / 92.0 kJ/kg. WINTER 99.6% HEATING: 14°F DB." }] },
         { runs: [{ text: "2. EQUIPMENT VERIFICATION: CARRIER 50FC-A06 5.0-TON PACKAGED GAS/ELECTRIC RTU-1 (2,000 CFM SUPPLY, 400 CFM MIN OA) SERVES CONDITIONED L1 & L2 ZONES. CALCULATED BUILDING PEAK COOLING = 55,200 BTU/H (4.60 TONS, 92% RATED CAPACITY); HEATING = 46,400 BTU/H." }] },
         { runs: [{ text: "3. ENVELOPE & ENERGYPLUS BASIS: SPACE 104 (DESIGN STUDIO) IS NON-CONVEX (L-SHAPED, 270° REFLEX CORNER); ENERGYPLUS 26.1 SOLAR DISTRIBUTION AUTOMATICALLY USES FULLEXTERIOR. SEE SHEET M-303 FOR COMPLETE ASHRAE 90.1-2019 BUILDING ENVELOPE SCHEDULE & PER-SPACE LOAD ASSUMPTIONS." }] },
+        { runs: [{ text: `4. TWO-ZONE EXAMPLE AT 470 CFM, D = 0.8. WITH PEOPLE AND AREA SPLITS: ${withSplits.votCfm} CFM REQUIRED (${withSplits.unitComparison.toUpperCase()}). WITHOUT SPLITS: ${withoutSplits.unitComparison.replace("_", " ").toUpperCase()}.` }] },
       ],
     },
     {

@@ -43,7 +43,7 @@ import { EZ_RANGE, standardCite, ventilationCite, VENTILATION_STANDARDS } from "
 type Elements = Readonly<Record<string, BimElement>>;
 
 export type MultiZoneMethod = "simplified" | "appendix_a";
-export type MultiZoneUnitComparison = "meets" | "short" | "unknown";
+export type MultiZoneUnitComparison = "meets" | "short" | "unknown" | "insufficient_data";
 
 /** ASHRAE 62.1-2019 §6.2.5.3.1 / Table 6-3 simplified method ceiling on max(Zpz). */
 export const MULTI_ZONE_SIMPLIFIED_MAX_ZPZ = 0.55;
@@ -430,9 +430,9 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
       }
     }
 
-    const hasRpRa = z.rpPzCfm !== undefined || z.raAzCfm !== undefined;
-    const rpPzCfm = hasRpRa ? (z.rpPzCfm ?? 0) : null;
-    const raAzCfm = hasRpRa ? (z.raAzCfm ?? 0) : null;
+    // An omitted component is unknown. A real zero is supplied explicitly.
+    const rpPzCfm = z.rpPzCfm ?? null;
+    const raAzCfm = z.raAzCfm ?? null;
     if (rpPzCfm !== null && (!Number.isFinite(rpPzCfm) || rpPzCfm < 0)) {
       hasBlockingError = true;
       issues.push({ severity: "error", message: `${z.name}: Rp·Pz (${String(rpPzCfm)} cfm) must be non-negative.`, cite: [citesMap.vou] });
@@ -471,6 +471,8 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
 
   // Uncorrected outdoor air intake Vou.
   let vouSum = 0;
+  let additionalAreaCfm = 0;
+  const missingSplits: string[] = [];
   let sumRpPz = 0;
   let sumRaAz = 0;
   let sumVbz = 0;
@@ -488,6 +490,10 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
     } else {
       allRpRa = false;
       vouSum += occupantDiversityD * z.vbzCfm;
+      if (!isSingleZone && occupantDiversityD < 1 && z.vbzCfm > 0) {
+        missingSplits.push(z.name);
+        additionalAreaCfm += (1 - occupantDiversityD) * z.vbzCfm;
+      }
     }
     if (Math.abs(z.ez - 1) > 1e-9 || (z.hasExplicitVbz && Math.abs(z.vbzCfm - z.vozCfm) > 1e-6)) {
       allEzOneAndNoDistinctVbz = false;
@@ -556,6 +562,7 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
   let zoneResults: MultiZoneZoneResult[] = [];
   let ev: number | null = null;
   let votCfm: number | null = null;
+  let insufficientData = false;
   let criticalZoneId: string | null = null;
   let criticalZoneName: string | null = null;
 
@@ -615,6 +622,11 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
     }
   } else {
     // Multi-zone evaluation (ASHRAE 62.1-2019 §6.2.5.3.1 simplified or Normative Appendix A).
+    // For omitted splits the two limits assign all unknown Vbz to people
+    // or all to area. Each Evz is affine in Xs, so checking both limits
+    // accounts for a change of critical zone without enumerating splits.
+    let areaLimitEv = Infinity;
+    const deltaXs = additionalAreaCfm / vpsRaw;
     const draftZones: Array<Omit<MultiZoneZoneResult, "isCritical"> & { readonly evzRaw: number | null }> = [];
 
     for (const z of normalized) {
@@ -699,6 +711,10 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
         });
       }
 
+      if (evzRaw !== null && additionalAreaCfm > 0) {
+        const gain = method === "simplified" ? 1 : z.ep / (z.ep + (1 - z.ep) * z.er);
+        areaLimitEv = Math.min(areaLimitEv, evzRaw + deltaXs * gain);
+      }
       draftZones.push({
         zoneId: z.zoneId,
         name: z.name,
@@ -762,7 +778,20 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
 
     if (!hasBlockingError && evRaw !== null && evRaw > 0) {
       votCfm = round6(vouSum / evRaw);
-      steps.push({
+      if (missingSplits.length > 0) {
+        const areaLimitVou = vouSum + additionalAreaCfm;
+        const areaLimitVot = round6(areaLimitVou / areaLimitEv);
+        // For a physical intake <= Vps, unitOA * Evz - Vou is nonincreasing
+        // for every zone. A shortfall at the people limit is therefore certain.
+        insufficientData = unitOutdoorAirCfm === null || unitOutdoorAirCfm > vpsRaw ||
+          areaLimitVou > vpsRaw || (unitOutdoorAirCfm + 1e-6 >= votCfm && unitOutdoorAirCfm + 1e-6 < areaLimitVot);
+        const reason = insufficientData ? "Insufficient data for the outdoor air check." : "The comparison holds at both limits.";
+        const message = `${systemLabel}: ${reason} Supply both people (Rp·Pz) and area (Ra·Az) airflow splits for ${missingSplits.join(", ")} at D = ${occupantDiversityD}. The displayed calculation assumes all unsplit Vbz is people air.`;
+        issues.push({ severity: "warning", message, cite: [citesMap.vou] });
+        steps.push({ label: "Missing zone airflow splits", detail: message, cite: [citesMap.vou] });
+        if (insufficientData) votCfm = null;
+      }
+      if (votCfm !== null) steps.push({
         label: "System ventilation efficiency & outdoor air intake",
         detail: `Critical zone: ${criticalZoneName ?? criticalZoneId} (Ev = min(Evz) = ${fmtRatio(ev)}); Vot = Vou / Ev = ${fmtCfm(vouCfm)} / ${fmtRatio(ev)} = ${fmtCfm(votCfm)} cfm`,
         cite: [citesMap.methodCite, citesMap.vot],
@@ -771,7 +800,7 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
   }
 
   // Unit comparison & schedule conflict surfacing.
-  let unitComparison: MultiZoneUnitComparison = "unknown";
+  let unitComparison: MultiZoneUnitComparison = insufficientData ? "insufficient_data" : "unknown";
   let unitMarginCfm: number | null = null;
 
   if (unitOutdoorAirCfm !== null && unitOutdoorAirCfm < 0) {
