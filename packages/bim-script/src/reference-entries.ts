@@ -3149,6 +3149,13 @@ export default defineScript({
     topics: ["mechanical", "hvac", "diffuser", "grille", "air terminal", "connect diffusers", "connect_into", "duct branch"],
   },
   {
+    name: "mechanical.unitFlows",
+    summary: "Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums the terminals' design flows and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value. A terminal with no flow is unknown, never zero. Each row has a printable `line`.",
+    signature: "unitFlows(ctx: ScriptContext, options?: { units?: string[]; scheduled?: Record<string, number>; tolerance?: number }): UnitFlowsReport",
+    example: KIT_EXAMPLE_SOURCES["unit-terminal-flow"]!,
+    topics: ["mechanical", "hvac", "airflow", "cfm", "terminal flow", "unit", "schedule", "air balance", "heat pump", "diffuser"],
+  },
+  {
     name: "mechanical.psychrometrics",
     summary: "Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.",
     signature: "psychrometrics(ctx: ScriptContext, spec: PsychrometricsSpec): PsychrometricsResult",

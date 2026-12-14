@@ -3225,6 +3225,14 @@ export interface ConnectDiffusersResult {
   readonly idPrefix: string; readonly connectedCount: number;
   readonly terminals: readonly { readonly elementId: string; readonly port: string; readonly cfm?: number }[];
 }
+export interface UnitFlowRow {
+  readonly unitId: string; readonly unitName: string; readonly connector: string; readonly systemKind: string; readonly flowUnit: string;
+  readonly terminals: readonly { readonly partId: string; readonly name: string; readonly connector: string; readonly flow: number | null }[];
+  readonly connectedFlow: number; readonly unknownTerminals: number; readonly sharedWith: readonly string[];
+  readonly scheduledFlow: number | null; readonly scheduledFrom: "given" | "connector" | "part_value" | "not_set";
+  readonly difference: number | null; readonly state: "matches" | "over" | "under" | "unknown"; readonly line: string;
+}
+export interface UnitFlowsReport { readonly units: readonly UnitFlowRow[]; readonly summary: string }
 export type NodeRef = { readonly kind: string; readonly id: string; readonly provider?: string };
 export type EvidenceRegion = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
 export interface DocumentEvidenceAnchor {

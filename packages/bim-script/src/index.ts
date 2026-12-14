@@ -40,6 +40,7 @@ export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
+export type { ScheduledFlowSource, UnitFlowRow, UnitFlowTerminal, UnitFlowsOptions, UnitFlowsReport } from "./kit-unit-flow";
 export * from "./kit-cost";
 export * from "./kit-schedule";
 export * from "./kit-electrical";
