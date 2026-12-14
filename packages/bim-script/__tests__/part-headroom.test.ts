@@ -49,14 +49,17 @@ describe("PartBuilder.headroom", () => {
   });
 
   it("keeps the kit's limits equal to the kernel's part-model schema", () => {
-    const max = (schema: unknown) => (schema as { _zod: { bag: { maximum?: number } } })._zod.bag.maximum;
+    // The schema refuses one more than its cap as too big, and not the cap itself.
+    const tooBig = (schema: { safeParse(v: unknown): { success: boolean; error?: { issues: readonly { code: string }[] } } }, n: number) =>
+      (schema.safeParse(new Array(n).fill(null)).error?.issues ?? []).some((i) => i.code === "too_big");
     const shape = partModelSchema2.shape;
-    expect({
-      sketches: max(shape.sketches),
-      profiles: max(shape.profiles),
-      features: max(shape.features),
-      planes: max(shape.referencePlanes),
-      loopEdges: max(profileLoopSchema.shape.edges),
-    }).toEqual({ sketches: PART_LIMITS.sketches, profiles: PART_LIMITS.profiles, features: PART_LIMITS.features, planes: PART_LIMITS.planes, loopEdges: PART_LIMITS.loopEdges });
+    const pairs = [
+      [shape.sketches, PART_LIMITS.sketches],
+      [shape.profiles, PART_LIMITS.profiles],
+      [shape.features, PART_LIMITS.features],
+      [shape.referencePlanes, PART_LIMITS.planes],
+      [profileLoopSchema.shape.edges, PART_LIMITS.loopEdges],
+    ] as const;
+    for (const [schema, cap] of pairs) expect([tooBig(schema, cap), tooBig(schema, cap + 1)]).toEqual([false, true]);
   });
 });
