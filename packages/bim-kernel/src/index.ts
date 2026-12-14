@@ -149,6 +149,7 @@ export * from "./quantities/input";
 export * from "./load-points";
 export * from "./part-model/clearance";
 export * from "./spatial";
+export * from "./component-support";
 export * from "./commands/spatial";
 export * from "./annotation/callouts";
 export * from "./drawing/polygon-clip";

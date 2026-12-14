@@ -1457,6 +1457,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
           console.error("[bim-ifc] a kind's body did not resolve; exported without a body", { elementId: el.id, kind: el.kind, err });
         }
         if (!body) warn(`${el.id}: the model has no shape for this ${(kindRowOf(el.kind)?.label ?? el.kind).toLowerCase()}, so it has no body in the file. Open it in a 3D view: if it is missing there too, fix it in the model and export again`);
+      } else if (el.kind === "component" && el.heightMm !== undefined && el.size.x > 0 && el.size.y > 0) {
+        const bottom = el.category === "footing" ? -el.heightMm : 0;
+        body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: bottom }, { x: el.size.x / 2, y: el.size.y / 2, z: bottom + el.heightMm });
       } else if (el.kind === "component" && el.category === "footing" && el.size.x > 0 && el.size.y > 0) {
         const rawThick = elementTypeValue(els, el, "struct.footing_thickness_mm");
         const thickMm = typeof rawThick === "number" && Number.isFinite(rawThick) && rawThick > 0 ? rawThick : 18 * 25.4;

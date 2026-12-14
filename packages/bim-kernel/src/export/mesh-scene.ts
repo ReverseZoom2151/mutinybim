@@ -1,3 +1,4 @@
+import { componentBaseOffsetMm } from "../component-support";
 import { asCeiling, ceilingReference, ceilingSlope } from "../ceilings/read";
 import { rectangularBeamPrism } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
@@ -1088,13 +1089,14 @@ function appendElementGeometry(
     }
     case "component": {
       const height = el.heightMm ?? 900;
+      const bottom = floorMm + componentBaseOffsetMm(el);
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const rad = (el.rotationDeg * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
       const rot = (dx: number, dy: number): Vec2 => ({ x: el.position.x + dx * cos - dy * sin, y: el.position.y + dx * sin + dy * cos });
-      appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], floorMm, floorMm + height);
+      appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], bottom, bottom + height);
       return "handled";
     }
     case "opening": {

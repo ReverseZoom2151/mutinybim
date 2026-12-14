@@ -87,6 +87,7 @@ function partName(p: PartInstance): string {
 function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type: "set_part_host" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const host = command.host;
+  if (host?.kind === "component") requireKind(reader.get(asElementId(host.elementId)), "component");
   if (host?.kind === "slab") {
     const slab = reader.find(asElementId(host.elementId));
     if (!slab) refuse("element_not_found", `There is no slab ${host.elementId}`, [asElementId(host.elementId)]);
@@ -131,7 +132,7 @@ function setPartHost(model: ModelState, command: Extract<SpatialCommand, { type:
         const top = hostTopMm(model, host);
         if (top === null) refuse("element_not_found", `${hostName(model, host)} isn't there to stand on`, [part.id]);
         const level = requireKind(reader.get(part.levelId), "level");
-        offsetMm = round(top + (curbMm ?? 0) - level.elevationMm);
+        offsetMm = round(top + (curbMm ?? 0) - (host.kind === "component" ? host.embedMm ?? 0 : 0) - level.elevationMm);
       }
     }
     const { host: _oldHost, curbMm: _oldCurb, ...rest } = part;

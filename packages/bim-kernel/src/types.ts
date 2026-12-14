@@ -7,6 +7,7 @@ import { readStoredPackPins } from "./packs/pin";
  */
 import type { ConnectorDisposition, PartTypeDefinition } from "./parts";
 import type { ClearanceOverrides } from "./part-model/clearance";
+import type { ComponentSupport } from "./component-support";
 import type { PartHost } from "./spatial";
 import type { PortRef, RunElement } from "./routing/types";
 import type { OrganizationElementRecord } from "./organization/model";
@@ -394,6 +395,7 @@ export interface Dimension extends ModelElementBase {
 /** A placed family instance with no connectors: furniture, casework, ceilings, finishes, curtain wall, footings. */
 export interface Component extends ModelElementBase, ElementCore {
   readonly kind: "component";
+  readonly support?: ComponentSupport;
   /** Writers send a known category; a newer peer's (`paving`, `curb`) is kept. */
   readonly category: ComponentCategory;
   readonly typeName: string;

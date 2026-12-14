@@ -61,7 +61,7 @@ export default defineScript({
 Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `"nearest"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.
 
 ```ts
-place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | "nearest"; zone?: string; id?: string }): PlacedPart
+place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onComponent?: { id: string; embed?: Measure }; onWall?: WallMountSpec | "nearest"; zone?: string; id?: string }): PlacedPart
 ```
 
 Topics: place equipment, rooftop unit, rtu, water heater, panel, fixture, device, wall mount, wall host, onWall, receptacle, switch, connect equipment, library part, built-in part

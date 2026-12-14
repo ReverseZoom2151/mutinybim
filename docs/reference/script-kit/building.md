@@ -17,6 +17,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.grid`](#buildinggrid): A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC `section`, `grade`, and `mark`; returns its id.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id.
+- [`building.componentSupport`](#buildingcomponentsupport): Check a component or part against its point support after edits.
 - [`building.footing`](#buildingfooting): A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; returns its id.
 - [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
@@ -399,6 +400,49 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.beam(ctx, { level: "L2", from: { x: units.ft(0), y: units.ft(14) }, to: { x: units.ft(18), y: units.ft(14) }, section: "W16X26", grade: "A992", elasticModulus: units.of("stress", 29000, "ksi"), mark: "B1" });
+  },
+});
+```
+
+</details>
+
+## building.componentSupport
+
+Check a component or part against its point support after edits. Use create_element with size.heightMm and support: { elementId, embedMm? } or equipment.place with onComponent. Read both elements and levels. Footing offsets denote the top, other component offsets the bottom. Returns null without a support. Checks the full rotated component footprint or a part's insertion point.
+
+```ts
+componentSupport(ctx: ScriptContext, id: string): ComponentSupportState | null
+```
+
+Topics: component height, embedment, bollard, footing support, onComponent
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Synthetic geometry to check offsets and embedment. Dimensions are illustrative. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["component", "part", "element_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Check a bollard embedded in its footing");
+    ctx.note({ publicNote: "Use explicit heights to compare the bollard and footing after placement." });
+    const mm = units.mm;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { id: "L1", name: "Level 1", elevation: mm(0) });
+    const footing = building.footing(ctx, {
+      id: "sample-pad", level, at: { x: mm(-6000), y: mm(-6000) },
+      width: mm(610), depth: mm(610), thickness: mm(1675),
+    });
+    ctx.edit({
+      type: "create_element", kind: "component", label: "Sample bollard", category: "bollard",
+      elementId: "sample-post", levelId: level, placement: { kind: "point", position: { x: -6000, y: -6000 } },
+      size: { widthMm: 168, depthMm: 168, heightMm: 1525 }, baseOffsetMm: -425,
+      support: { elementId: footing, embedMm: 425 },
+    });
+    ctx.report("Bollard support", building.componentSupport(ctx, "sample-post"));
   },
 });
 ```

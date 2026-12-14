@@ -48,7 +48,7 @@ import {
   type RunFitting,
   type RunPoint,
   type RunSegment,
-  elementEntries, elementTypeValue, elementsOfKind,
+  componentBaseOffsetMm, elementEntries, elementTypeValue, elementsOfKind,
   levelOf as kernelLevelOf,
   KNOWN_COMPONENT_CATEGORIES,
   asCeiling,
@@ -1005,9 +1005,9 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
     }
     case "component": {
       const usual = componentHeightMm(el.category);
-      if (usual === null) return [];
       const height = el.heightMm ?? usual;
-      const z = el.category === "ceiling" ? rules.ceilingAboveFloorMm : el.category === "floor_finish" ? 0 : height / 2;
+      if (height === null) return [];
+      const z = componentBaseOffsetMm(el) + (el.heightMm !== undefined ? height / 2 : el.category === "ceiling" ? rules.ceilingAboveFloorMm : el.category === "floor_finish" ? 0 : height / 2);
       return [
         {
           ...base,

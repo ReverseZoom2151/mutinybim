@@ -1,3 +1,4 @@
+import { componentSupportSchema, componentSupportState, supportTopMm } from "./component-support";
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
@@ -29,6 +30,7 @@ export const HOST_SURFACES = ["slab", "roof"] as const;
 export type HostSurface = (typeof HOST_SURFACES)[number];
 
 export const partHostSchema = z.discriminatedUnion("kind", [
+  componentSupportSchema.extend({ kind: z.literal("component") }),
   /** One of our slabs; its top is its level's floor. */
   z.object({ kind: z.literal("slab"), elementId: idSchema }).strict(),
   /** A linked model's slab or roof. */
@@ -629,6 +631,7 @@ export function lineHostTopMm(model: ModelState, elementId: string, stationMm: n
 
 /** Top of the surface a host names, or null when it is gone. */
 export function hostTopMm(model: ModelState, host: PartHost): number | null {
+  if (host.kind === "component") return supportTopMm(model, host);
   if (host.kind === "linked") return host.topMm;
   if (host.kind === "element") return lineHostTopMm(model, host.elementId, host.stationMm);
   if (host.kind === "wall_face") {
@@ -643,6 +646,7 @@ export function hostTopMm(model: ModelState, host: PartHost): number | null {
 }
 
 export function hostName(model: ModelState, host: PartHost): string {
+  if (host.kind === "component") return `component ${host.elementId}`;
   if (host.kind === "linked") return `${host.name} (linked)`;
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
@@ -666,6 +670,11 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
   if (part.planned !== undefined) return { status: "none", label: "Not placed yet", topMm: null, curbMm, gapMm: null };
   if (!part.host) return { status: "none", label: "No host", topMm: null, curbMm, gapMm: null };
   const name = hostName(model, part.host);
+  const seat = componentSupportState(model, part);
+  if (seat) {
+    const status = seat.status === "missing" || seat.status === "outside" || seat.status === "too_deep" ? "missing" : seat.status === "above" ? "floating" : seat.status === "below" ? "buried" : "seated";
+    return { status, label: `${name} (${seat.status})`, topMm: seat.topMm, curbMm, gapMm: seat.gapMm };
+  }
   if (part.host.kind === "wall_face") {
     const wall = model.elements[part.host.elementId];
     if (wall?.kind !== "wall") return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
@@ -865,7 +874,7 @@ export function partsHostedOn(model: ModelState, removed: ReadonlySet<string>): 
   }
   if (!hostGone) return [];
   return elementsOfKind(model.elements, "part")
-    .filter((el) => (el.host?.kind === "slab" || el.host?.kind === "element" || el.host?.kind === "wall_face") && removed.has(el.host.elementId) && !removed.has(el.id))
+    .filter((el) => (el.host?.kind === "slab" || el.host?.kind === "component" || el.host?.kind === "element" || el.host?.kind === "wall_face") && removed.has(el.host.elementId) && !removed.has(el.id))
     .map((el) => el.id);
 }
 

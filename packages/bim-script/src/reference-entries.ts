@@ -1169,6 +1169,13 @@ export default defineScript({
     topics: ["beam", "framing", "steel", "concrete", "wide flange", "structure", "width", "depth", "deflection", "elastic modulus"],
   },
   {
+    name: "building.componentSupport",
+    summary: "Check a component or part against its point support after edits. Use create_element with size.heightMm and support: { elementId, embedMm? } or equipment.place with onComponent. Read both elements and levels. Footing offsets denote the top, other component offsets the bottom. Returns null without a support. Checks the full rotated component footprint or a part's insertion point.",
+    signature: "componentSupport(ctx: ScriptContext, id: string): ComponentSupportState | null",
+    example: KIT_EXAMPLE_SOURCES["component-support"]!,
+    topics: ["component height", "embedment", "bollard", "footing support", "onComponent"],
+  },
+  {
     name: "building.footing",
     summary: "A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; returns its id.",
     signature: "footing(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width: Measure; readonly depth?: Measure; readonly thickness?: Measure; readonly rotationDeg?: number; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",
@@ -1425,7 +1432,7 @@ export default defineScript({
   {
     name: "equipment.place",
     summary: "Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.",
-    signature: "place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
+    signature: "place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onComponent?: { id: string; embed?: Measure }; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
     example: route(`    const rtu = equipment.place(ctx, { level: "L1", type: "acme.rtu.10t", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });\n    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, from: rtu.connector("supply"), points: [{ x: units.ft(20), y: units.ft(0) }] });`),
     topics: ["place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall host", "onWall", "receptacle", "switch", "connect equipment", "library part", "built-in part"],
   },
@@ -3609,6 +3616,19 @@ export default defineScript({
 export const KIT_ENTRIES: readonly KitEntry[] = KIT_ENTRIES_ALL;
 
 export const KIT_RECIPES: readonly KitRecipe[] = [
+  {
+    name: "Check a bollard in a footing",
+    task: "structure",
+    summary: "Name the point component that carries another component or a placed part, then check both after changes.",
+    steps: [
+      "Give the support an explicit height. The footing extends down from its top.",
+      "Set the supported base at the top minus embedment or use equipment.place with onComponent.",
+      "Read both records and levels. Check the seat again after moves or resizing.",
+    ],
+    uses: ["building.footing", "building.componentSupport", "equipment.place"],
+    topics: ["component height", "bollard", "footing support", "embedment"],
+    example: KIT_EXAMPLE_SOURCES["component-support"]!,
+  },
   {
     name: "Part definition",
     task: "parts",

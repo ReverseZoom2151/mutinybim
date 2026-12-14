@@ -202,6 +202,7 @@ export class IndexState {
   private readonly byTypeId = new Map<string, Set<string>>();
   private readonly typeOf = new Map<string, string>();
   private readonly ceilings = new Set<string>();
+  private readonly bySupport = new Map<string, Set<string>>();
   private readonly wallsByEndTarget = new Map<string, Set<string>>();
   private levelElevations = new Map<string, number>();
   // Clash measurements, by pair and the far distance they were measured to.
@@ -484,6 +485,7 @@ export class IndexState {
       this.refreshLevels();
       for (const el of elementValues(this.elements)) {
         this.indexEndAttachments(el, true);
+        this.indexSupport(el, true);
         this.put(el);
       }
     });
@@ -525,6 +527,8 @@ export class IndexState {
     for (const id of ids) {
       this.forgetPairs(id);
       const el = next[id];
+      this.indexSupport(prev[id], false);
+      this.indexSupport(el, true);
       this.indexEndAttachments(prev[id], false);
       this.indexEndAttachments(el, true);
       if (prev[id]?.kind === "component" || el?.kind === "component") this.updateComponent(id, el);
@@ -647,6 +651,33 @@ export class IndexState {
       this.typeOf.set(id, now);
     } else {
       this.typeOf.delete(id);
+    }
+  }
+
+  /** A pad may have moved well outside the edit's spatial neighborhood. */
+  *supportedBy(ids: readonly string[]): Iterable<BimElement> {
+    for (const id of ids) {
+      const owners = this.bySupport.get(id);
+      if (!owners) continue;
+      for (const owner of owners) {
+        const el = this.elements[owner];
+        if (el) yield el;
+      }
+    }
+  }
+
+  private indexSupport(el: BimElement | undefined, add: boolean): void {
+    if (!el) return;
+    const support = el.kind === "component" ? el.support : el.kind === "part" && el.host?.kind === "component" ? el.host : undefined;
+    if (!support) return;
+    const id = support.elementId;
+    const owners = this.bySupport.get(id);
+    if (add) {
+      if (owners) owners.add(el.id);
+      else this.bySupport.set(id, new Set([el.id]));
+    } else if (owners) {
+      owners.delete(el.id);
+      if (!owners.size) this.bySupport.delete(id);
     }
   }
 

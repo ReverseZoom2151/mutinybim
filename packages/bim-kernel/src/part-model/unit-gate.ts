@@ -1,3 +1,4 @@
+import { COMPONENT_SUPPORT_FEATURE, componentSupportState } from "../component-support";
 import { refuse, registerEditHook } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
 import { round } from "../geometry";
@@ -277,6 +278,20 @@ function checkLongText(base: Readonly<Record<string, BimElement>>, working: Read
 registerEditHook("part-unit-codes", (base, working, touchedIds) => {
   checkUnits(base.elements, working, touchedIds);
   checkLongText(base.elements, working, touchedIds);
+  if (!decidingUndo()) {
+    for (const id of touchedIds) {
+      const next = working[id];
+      if (next?.kind !== "part" && next?.kind !== "component") continue;
+      const link = next.kind === "component" ? next.support : next.host?.kind === "component" ? next.host : undefined;
+      if (!link) continue;
+      const prev = base.elements[id];
+      const prior = prev?.kind === "component" ? prev.support : prev?.kind === "part" && prev.host?.kind === "component" ? prev.host : undefined;
+      if (prior?.elementId === link.elementId && prior.embedMm === link.embedMm) continue;
+      if (!peerReads(COMPONENT_SUPPORT_FEATURE)) refuse("invalid_value", "Update the model server before naming a component support", [id]);
+      const state = componentSupportState({ ...base, elements: working }, next);
+      if (state?.status !== "seated") refuse("invalid_value", `${id} does not fit its support ${link.elementId} (${state?.status ?? "missing"}). Check the footprint, base and embedment`, [id]);
+    }
+  }
   checkLineHosts(base, working, touchedIds);
   checkWallFaceHosts(base, working, touchedIds);
   followWallFaceHosts(base, working, touchedIds);

@@ -1,3 +1,4 @@
+import { componentSupportSchema } from "../component-support";
 import { z } from "zod";
 import { finish, refuse, type ExecuteResult } from "../command-core";
 import { gridAxisFamily } from "../datums/rows";
@@ -111,6 +112,8 @@ const common = {
   label: z.string().trim().min(1).max(120).optional(),
   /** Component category when `kind: "component"`. */
   category: z.string().trim().min(1).max(60).optional(),
+  /** Point component beneath this one, with optional embedment from its top. */
+  support: componentSupportSchema.optional(),
   /** Material name when `kind: "column"`. */
   material: z.string().trim().min(1).max(60).optional(),
   /** Kinds with a height (walls, columns): the level the top runs up to, so the height follows both levels. Absent: `size.heightMm`. */
@@ -171,7 +174,7 @@ export type CreateCommand = CreateElement | CreateElements | CreateHosted;
 export const CREATE_COMMAND_TYPES: readonly string[] = ["create_element", "create_elements", "create_hosted"];
 
 type DrawPlacement = CreateElement["placement"];
-type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm">;
+type Common = Pick<CreateElement, "kind" | "classId" | "typeId" | "values" | "size" | "label" | "category" | "support" | "material" | "topLevelId" | "topOffsetMm" | "topSurface" | "baseSurface" | "baseOffsetMm">;
 
 /** How each kernel kind is drawn: on a line, an area or a point. Kinds missing here are made by their own commands. */
 const DRAWN: Readonly<Record<string, "line" | "area" | "point">> = {
@@ -385,6 +388,11 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
   };
   // A type's drawn size (whether a custom element_type or a starter) fills what the command leaves out.
   const size = { ...elementTypeSize(type), ...input.size };
+  if (input.support) {
+    if (input.kind !== "component" || !size.heightMm) refuse("invalid_value", "A support needs a point component with an explicit height");
+    const support = d.reader.find(asElementId(input.support.elementId));
+    if (support?.kind !== "component" || !support.heightMm || support.placement?.kind !== "point") refuse("invalid_value", "Choose a point component with a height as the support");
+  }
   let el: BimElement;
   const face = DRAWN[input.kind] === undefined ? kindRowOf(input.kind)?.create : undefined;
   if ((input.topSurface || input.baseSurface) && (face || placement.kind !== "line")) refuse("invalid_value", `${article(words(input.kind))} keeps no height of its own here, so its top and base can't follow a surface; leave them out`);
@@ -484,7 +492,8 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
       position,
       size: { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
       rotationDeg,
-      ...(size.heightMm !== undefined ? { heightMm: Math.round(size.heightMm * 10) / 10 } : {}),
+      ...(size.heightMm !== undefined ? { heightMm: size.heightMm } : {}),
+      ...(input.support ? { support: input.support } : {}),
       placement: p,
     };
     el = finished(component, level);

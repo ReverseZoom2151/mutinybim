@@ -1,4 +1,4 @@
-import { elementsOfKind, lengthText, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { componentSupportState, elementsOfKind, lengthText, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { growAabb } from "../../geometry/convex";
 import type { Surface } from "../../index-state";
 import { clip, feet } from "../format";
@@ -206,13 +206,29 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "floating-equipment",
-    version: 2,
+    version: 3,
     pack: "placement",
     severity: "warning",
     title: "Standing equipment above the surface under it (or its stated host and curb), or with nothing under it",
     scope: "element",
-    kinds: ["part"],
+    kinds: ["part", "component"],
+    reads: ["level"],
+    readersOf: (index, changedIds) => index.supportedBy(changedIds),
     run: (ctx, el) => {
+      if (el.kind !== "component" && el.kind !== "part") return;
+      const seat = componentSupportState(ctx.model, el);
+      if (seat) {
+        if (seat.status !== "seated") {
+          const detail = seat.status === "missing" ? "missing support or height" : seat.status === "outside" ? "outside the support footprint" : seat.status === "too_deep" ? "embedment exceeds the available height" : lengthText(Math.abs(seat.gapMm ?? 0), unitSystemOf(ctx.model)) + " " + seat.status + " its seat";
+          ctx.emit({
+            rule: "floating-equipment", severity: "warning", elementIds: [el.id],
+            at: { level: ctx.levelNameOf(el), x_ft: feet(el.position.x), y_ft: feet(el.position.y), z_ft: feet(seat.topMm ?? 0) },
+            message: clip(`${ctx.name(el.id)} on ${seat.supportId}: ${detail}`),
+          });
+        }
+        return;
+      }
+      if (el.kind === "component") return;
       const hosted = hostFinding(ctx, el);
       if (hosted !== undefined) {
         if (hosted) ctx.emit(hosted);

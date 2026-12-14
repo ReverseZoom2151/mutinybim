@@ -4,6 +4,18 @@
 
 Worked tasks: which kit functions to call, in which order. Start from the closest one.
 
+## Check a bollard in a footing
+
+Task: structure
+
+Name the point component that carries another component or a placed part, then check both after changes.
+
+1. Give the support an explicit height. The footing extends down from its top.
+2. Set the supported base at the top minus embedment or use equipment.place with onComponent.
+3. Read both records and levels. Check the seat again after moves or resizing.
+
+Uses: `building.footing`, `building.componentSupport`, `equipment.place`
+
 ## Part definition
 
 Task: parts

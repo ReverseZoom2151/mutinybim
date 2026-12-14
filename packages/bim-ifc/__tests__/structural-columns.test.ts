@@ -6,7 +6,7 @@
  */
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { exportIfc } from "../src";
+import { exportIfc, readIfcSource } from "../src";
 
 const FT = 304.8;
 
@@ -44,6 +44,21 @@ describe("bim-ifc structural elements and offset-wall openings", () => {
         { type: "create_hosted", elementId: "door-rhr", kind: "opening", openingType: "door", mark: "D-RHR", hostId: "w-door", s: 4500, side: -1, size: { widthMm: 900, heightMm: 2100 }, values: { "architecture.door_handing": "RHR" } },
       ]),
   );
+
+  it("exports explicit component heights and offsets on opposite sides of the footing top", () => {
+    const head = withUpgradePolicy(() => true, () => run(model, [
+      { type: "create_element", elementId: "pad", kind: "component", levelId: "L1", placement: { kind: "point", position: { x: 800, y: 600 } }, category: "footing", classId: "struct.footing_pad", size: { widthMm: 610, depthMm: 610, heightMm: 1675 } },
+      { type: "create_element", elementId: "post", kind: "component", levelId: "L1", placement: { kind: "point", position: { x: 800, y: 600 } }, category: "bollard", baseOffsetMm: -425, size: { widthMm: 168, depthMm: 168, heightMm: 1525 }, support: { elementId: "pad", embedMm: 425 } },
+      { type: "create_element", elementId: "plate", kind: "component", levelId: "L1", placement: { kind: "point", position: { x: 500, y: 600 } }, size: { widthMm: 200, depthMm: 200, heightMm: 19 } },
+    ]));
+    const { text } = exportIfc({ model: head, project: { id: "struct-test", name: "Test" }, timeStamp: "2026-11-23T00:00:00" });
+    for (const height of [19, 1525, 1675]) expect(text.split("\n").some(l => l.includes("IFCEXTRUDEDAREASOLID(") && l.endsWith("," + height + ".);"))).toBe(true);
+    expect(text).toContain("IFCCARTESIANPOINT((800.,600.,-425.))");
+    expect(text).toContain("IFCCARTESIANPOINT((0.,0.,-1675.))");
+    const source = readIfcSource(text, { sourceId: "component-heights", label: "Reopened components", disciplines: ["structure"] });
+    const spans = source.products.flatMap(({ geometry: { bounds } }) => bounds ? [[Math.round(bounds.min.z), Math.round(bounds.max.z)]] : []);
+    expect(spans).toEqual(expect.arrayContaining([[-1675, 0], [-425, 1100], [0, 19]]));
+  });
 
   it("exports extruded 3D representations for columns, beams, pad footings, and raised-wall windows", () => {
     const res = exportIfc({ model, project: { id: "struct-test", name: "Structural Test" }, timeStamp: "2026-11-23T00:00:00" });

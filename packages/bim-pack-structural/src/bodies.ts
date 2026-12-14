@@ -141,7 +141,7 @@ export const PAD_FOOTING_BODY: ClassSolidsRow = {
     if (hx <= 0 || hy <= 0) return null;
     const offMm = el.placement?.kind === "point" ? el.placement.offsetMm : 0;
     const topZ = ctx.floorMm + offMm;
-    const rawThick = elementTypeValue(ctx.elements, el, "struct.footing_thickness_mm");
+    const rawThick = el.heightMm ?? elementTypeValue(ctx.elements, el, "struct.footing_thickness_mm");
     const thickMm = typeof rawThick === "number" && Number.isFinite(rawThick) && rawThick > 0 ? rawThick : DEFAULT_FOOTING_THICKNESS_MM;
     return [
       {

@@ -8,7 +8,7 @@
  * drill (RTU on the linked roof with service clearance → a second unit moved
  * into it → the deck it stood on removed) shows in the per-edit lint block.
  */
-import { builtinPartType, type ClearanceZone, type Slab } from "@permitzip/bim-kernel";
+import { withUpgradePolicy, builtinPartType, type ClearanceZone, type Slab } from "@permitzip/bim-kernel";
 import { LintEngine, lintEdit, type LintBlock } from "../src";
 import { config, engineFor, FT, IN, linkedBuilding, Model, ROOF_ELEVATION, rulesFired, SUPPLY } from "./fixtures";
 
@@ -27,6 +27,26 @@ function placePanel(m: Model, at: { x: number; y: number }): void {
   m.ok({ type: "place_part", partId: "mdp-1", typeId: PANEL.id, partType: PANEL.definition, levelId: "lvl-1", position: at, offsetMm: 0, mark: "MDP-1" });
   m.ok({ type: "set_part_clearances", id: "mdp-1", scope: "instance", overrides: { working_space: { name: WORKING.name, purpose: "working_space", face: "front", depth: 3 * FT, width: 30 * IN, height: 6.5 * FT, fromFloor: true } } });
 }
+
+describe("component seats", () => {
+  it("seats a placed part and reports support movement", () => {
+    const m = new Model();
+    const position = { x: 1000, y: 2000 };
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "create_element", elementId: "pad", kind: "component", levelId: "lvl-1", placement: { kind: "point", position }, size: { widthMm: 1000, depthMm: 1000, heightMm: 250 } });
+      placePanel(m, position);
+      m.ok({ type: "set_part_host", ids: ["mdp-1"], host: { kind: "component", elementId: "pad" } });
+      expect(m.head.elements["mdp-1"]).toMatchObject({ offsetMm: 250 });
+      expect(fired(m, "floating-equipment")).toEqual([]);
+      const engine = engineFor(m.head, [linkedBuilding()]);
+      const before = m.head;
+      const changedIds = m.ok({ type: "set_element_placement", elementId: "pad", placement: { kind: "point", levelId: "lvl-1", position: { x: 2000, y: 2000 }, offsetMm: 0, rotationDeg: 0 } });
+      expect(fired(m, "floating-equipment").join(" ")).toContain("outside the support footprint");
+      const block = lintEdit(engine, { before, after: m.head, changedIds, options: { config: config() }, budgetMs: Number.POSITIVE_INFINITY });
+      expect(block.new.some(f => f.rule === "floating-equipment" && f.ids.includes("mdp-1"))).toBe(true);
+    });
+  });
+});
 
 describe("clearance-intrusion", () => {
   it("a second rooftop unit inside the first one's service access is flagged, by name and depth", () => {

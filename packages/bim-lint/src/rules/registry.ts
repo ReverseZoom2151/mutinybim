@@ -98,7 +98,7 @@ export interface RuleDef {
   /** Check a partial script slice against a subject's named dependencies, when bringing every record of a kind is unnecessary. */
   partialReadIssue?(model: ModelState, subject: BimElement, scope: PackReadScope): string | null;
   /** Specific owners to recheck when their named targets change, including deleted target ids. */
-  readersOf?(index: Pick<IndexState, "wallsAttachedTo">, changedIds: readonly string[]): Iterable<BimElement>;
+  readersOf?(index: Pick<IndexState, "wallsAttachedTo" | "supportedBy">, changedIds: readonly string[]): Iterable<BimElement>;
   /**
    * The rule only reports clash pairs measured from the element (see
    * RuleContext.pairsFrom), so when `pairsFrom` is set it has nothing to say

@@ -6254,6 +6254,7 @@ function buildShowcase(modelId: string): ModelState {
     paragraphs: [
       { runs: [{ text: "SHOWCASE EXERCISE: CHECK A REPEATED SCRIPT", bold: true }] },
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
+      { runs: [{ text: "Run component-support for a 1525 mm bollard embedded 425 mm in a 1675 mm footing. Check the seat again after moving or resizing either body." }] },
     ],
   }]);
   const reviewedAtRev = m.revision;

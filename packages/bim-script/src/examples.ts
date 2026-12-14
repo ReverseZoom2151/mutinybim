@@ -63,6 +63,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "component-support",
+    title: "Check a bollard in a footing",
+    builds: "A sample 1525 mm post embedded 425 mm in a 1675 mm footing, with a report of the measured seat.",
+    topics: ["component height", "bollard", "footing support", "embedment"],
+  },
+  {
     name: "reviewed-title-block",
     title: "Bind reviewed project and contract identifiers",
     builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",

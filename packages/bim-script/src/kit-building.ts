@@ -68,6 +68,8 @@ import {
   type MaterialLayer,
   type ParsedThermalValue,
   type PartHost,
+  componentSupportState,
+  supportTopMm,
   type PinnedSpaceUse,
   type QuantityBag,
   type SiteCrs,
@@ -778,7 +780,7 @@ const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
 });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
-  values: true, onSlab: true, onWall: true, zone: true, id: true,
+  values: true, onComponent: true, onSlab: true, onWall: true, zone: true, id: true,
 });
 
 function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
@@ -790,6 +792,14 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
 }
 
 export const building = {
+  /** Recheck a component or part against its declared support, including current footprint and elevations. */
+  componentSupport(ctx: ScriptContext, id: string) {
+    return onWorking(ctx, "building.componentSupport", model => {
+      const el = model.elements[id];
+      if (el?.kind !== "component" && el?.kind !== "part") throw new ScriptRunError("Choose a component or placed part in the script's reads.");
+      return componentSupportState(model, el);
+    });
+  },
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
   setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
     if (unitSystem !== "imperial" && unitSystem !== "metric") {
@@ -1335,7 +1345,7 @@ export const building = {
       readonly id?: string;
     },
   ): string {
-    const size = sizeMm({ width: spec.width, depth: spec.depth ?? spec.width });
+    const size = sizeMm({ width: spec.width, depth: spec.depth ?? spec.width, ...(spec.thickness ? { height: spec.thickness } : {}) });
     const mergedValues =
       spec.material || spec.values || spec.thickness || spec.mark
         ? {
@@ -2437,6 +2447,8 @@ export interface PlaceSpec {
   readonly values?: NonNullable<PlacePart["values"]>;
   /** Stands on a slab or roof (its id): the part's base follows the slab's top. */
   readonly onSlab?: string;
+  /** Seat the insertion point on a component top or the requested depth below it. */
+  readonly onComponent?: { readonly id: string; readonly embed?: Measure };
   /**
    * Mounts flush on a wall finish face (`{ wall, along?, side?, toward?, offset? }`
    * or `"nearest"` to snap `at` to the closest wall on this level). Computes the exact
@@ -2506,6 +2518,7 @@ export const equipment = {
     assertKnownOptions(spec, PLACE_OPTIONS, "equipment.place");
     const levelId = levelOf(ctx, spec.level);
     if (spec.onSlab && spec.onWall) throw new ScriptRunError("equipment.place takes either `onSlab` or `onWall`, not both.");
+    if (spec.onComponent && (spec.onSlab || spec.onWall || spec.height)) throw new ScriptRunError("onComponent sets the support and height. Leave onSlab, onWall and height out.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
     const wallMount = spec.onWall ? resolveWallMount(ctx, levelId, spec.onWall, rawAt) : null;
     const position = wallMount ? wallMount.position : rawAt;
@@ -2513,13 +2526,21 @@ export const equipment = {
     // The working model when the script has one (it sees types outside the script's reads), else the slice.
     const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
     const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));
-    const host: PartHost | undefined = wallMount ? wallMount.host : spec.onSlab ? { kind: "slab", elementId: spec.onSlab } : undefined;
+    const support = spec.onComponent ? { kind: "component" as const, elementId: spec.onComponent.id, embedMm: spec.onComponent.embed ? mm(spec.onComponent.embed, "Embedment") : 0 } : undefined;
+    const seatedOffset = support && onWorking(ctx, "equipment.place", model => {
+      const top = supportTopMm(model, support);
+      const level = model.elements[levelId];
+      if (top === null || level?.kind !== "level") throw new ScriptRunError("Read the component support and level, including the support's explicit height.");
+      return top - support.embedMm - level.elevationMm;
+    });
+    const host: PartHost | undefined = support ?? (wallMount ? wallMount.host : spec.onSlab ? { kind: "slab", elementId: spec.onSlab } : undefined);
     const rotationDeg = wallMount ? wallMount.rotationDeg : spec.rotationDeg;
     const command: PlacePart = {
       type: "place_part",
       partId: spec.id ?? ctx.id("part"),
       typeId: spec.type,
       ...(libraryDefinition ? { partType: libraryDefinition } : {}),
+      ...(seatedOffset !== undefined ? { offsetMm: seatedOffset } : {}),
       levelId,
       position,
       ...(spec.height ? { offsetMm: mm(spec.height, "Height") } : {}),

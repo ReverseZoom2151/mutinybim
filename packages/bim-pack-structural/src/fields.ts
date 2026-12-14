@@ -222,10 +222,10 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       ["struct.footing"],
       (el, els) => {
         if (el.kind !== "component") return null;
-        const v = elementTypeValue(els, el, "struct.footing_thickness_mm");
+        const v = el.heightMm ?? elementTypeValue(els, el, "struct.footing_thickness_mm");
         return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : DEFAULT_FOOTING_THICKNESS_MM;
       },
-      locked("Set struct.footing_thickness_mm on the footing or its type."),
+      locked("Set size.heightMm on the footing or its type. Footings without an explicit height use struct.footing_thickness_mm."),
       READS_TYPE,
     ),
 
