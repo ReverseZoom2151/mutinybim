@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { buildDeliverableMatrix, buildPhaseReadiness, payloadDigest, roundBore } from "@permitzip/bim-kernel";
 import {
   AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
@@ -6269,7 +6269,7 @@ function buildShowcase(modelId: string): ModelState {
       discipline: "general", group: "Coordination", sortOrder: 812, titleBlock: "ansi_b_mutinybim",
       fields: { project_name: "Synthetic title review", project_number: "P-SYN-025", contract_number: "AG-SYN-462" } },
     { type: "add_drawing_item", itemId: "g025-frame", ownerId: "sheet-g025-title", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
-    { type: "add_drawing_item", itemId: "g025-hdr-rule", ownerId: "sheet-g025-title", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "add_drawing_item", itemId: "g025-hdr-rule", ownerId: "sheet-g025-title", shape: "line", points: [{ x: 20, y: 35 }, { x: 336, y: 35 }] },
     { type: "create_text_note", itemId: "note-g025-title", ownerId: "sheet-g025-title", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC COVER AND DRAWING INDEX  •  NOT ISSUED", bold: true }] },
@@ -6283,7 +6283,25 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  const coverScope = { phase: "cover", discipline: "general", deliverable: "index" };
+  const coverMatrix = buildDeliverableMatrix(m, { id: "cover-check", version: "1", rules: [
+    { phases: ["cover"], disciplines: ["general"], requirements: [{ id: "index", label: "Draft index", kind: "report", requiredStanding: "received" }] },
+  ] }, { receipts: [{ ...coverScope, receiptRef: "sample-index", artifact: {
+    sourceId: "sample", revision: "1", digest: payloadDigest(new TextEncoder().encode("Synthetic cover index")) } }] });
+  const coverReview = buildPhaseReadiness(coverMatrix, { id: "handoff", version: "1", phases: [
+    { id: "cover", label: "Index preview", deliverables: [coverScope] },
+    { id: "consultant", label: "Consultant review", deliverables: [], prerequisites: [
+      { phaseId: "cover", recipient: { organizationId: "sample", role: "consultant" } },
+    ] },
+  ] });
   m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-phase", ownerId: "sheet-g025-title", at: { x: 28, y: 165 }, width: 290, textSize: 3.9,
+    paragraphs: [
+      { runs: [{ text: "SYNTHETIC PHASE READINESS", bold: true }] },
+      ...coverReview.rows.map(row => ({ runs: [{ text: row.label + " — " + row.state + (row.blockers.length ? " (missing handoff receipt)" : "") }] })),
+      { runs: [{ text: "Run phase-readiness to check the shared basis. Preparing PDFs does not issue them." }] },
+    ],
+  }, {
     type: "create_text_note", itemId: "note-g025-script-reads", ownerId: "sheet-g025-title", at: { x: 28, y: 120 }, width: 290, textSize: 3.9,
     paragraphs: [
       { runs: [{ text: "SHOWCASE EXERCISE: CHECK A REPEATED SCRIPT", bold: true }] },

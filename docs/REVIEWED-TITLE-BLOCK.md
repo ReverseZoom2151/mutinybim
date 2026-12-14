@@ -46,3 +46,13 @@ Each region is a non-overlapping value cell in fractions from the visible page's
 Add a `revision` object with `sheetId`, `text` (the expected printed revision) and `sourceDigest` (the exact reviewed profile source digest for that sheet). Select a separate `sheet_revision` value cell in `regions`. The report distinguishes matching revision text, an older or different revision, a revision that was not observed, and a different metadata source. A stamp does not override any of those results.
 
 If the reviewed discipline normally requires `checked_by` but it is intentionally omitted on this particular sheet, keep the cell selected and run one comparison to obtain the `scopeDigest`. Then add `verifierOmission` with that digest, a local `decisionRef`, and the `reason` for this single omission. The decision only applies if there is an observed blank, the revision matches, and the same PDF, page, metadata profile, discipline and cell selections are reviewed again. Moving the selected cell, selecting a different file or using a newer profile needs a new review. A missing cell or a placeholder is not a blank. The omission does not apply to other signature fields or convey any authorization to issue, sign or republish the PDF. Revision-bound receipts and scope digests use SHA-512.
+
+### Localized pages
+
+Select value cells by position on the original page. Printed labels may
+be localized. For example, N° de projet and N° du contrat correspond to
+project_number and contract_number respectively. Keep the accents and
+revision text from the reviewed source. The checker compares extracted
+values without translating them. On the synthetic French stamped fixture
+an omission for Vérifié par on Rév. C does not cover Rév. B or a moved
+cell. Printed text alone cannot establish signature validity.

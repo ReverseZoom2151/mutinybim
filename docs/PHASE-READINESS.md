@@ -12,3 +12,28 @@ The recipe `npm run example -- phase-readiness` produces a synthetic example wit
 The digest covers the declared phase, model revision, matrix template, current artifact pins and dispositions, prerequisite basis pins, and required parties. Ready means the reported records satisfy this plan. It does not authenticate a signature, confer model access, deliver a file, or authorize construction or issue.
 
 A required input can name the organization and role responsible for its blocker. A temporary waiver pins the decision, exact artifact (or explicit absence), and UTC expiry. A supplied evaluation instant keeps the result reproducible. Expiry or a replaced source blocks just the dependent phases until reviewed. These records do not authenticate a signature, confer model access, or issue any file.
+
+## Check a phase before preparing review PDFs
+
+Run documents.phaseReadiness against the saved revision you will prepare.
+Keep the template, plan, deliveries and readiness inputs as JSON. Add the
+selected ready row's phaseId (its id) and basisDigest to that object. Save it
+as review.json. Use the existing two-variant selection file and snapshot pin.
+
+    mutiny variants prepare source.model.json --spec variants.json --snapshot <digest> --out new-folder --phase-review review.json --phase-input layout-copy layout.pdf --phase-input support-copy support.pdf
+
+Supply a separate --phase-input receipt-reference path for each current
+receipt in the selected phase and its transitive prerequisites. The CLI
+reads the files named on the command line. It checks the actual bytes
+against their declared digests. A missing input, changed basis, outstanding
+handoff or expired waiver stops preparation before any output is written.
+The CLI checks expiry against the machine clock even if the script reported
+an earlier time. Unrelated blocked phases can stay blocked. Check the
+reported phase and basis alongside the snapshot and receipt digests.
+
+This is an optional local check for a selected plan. Selecting the phase
+does not bind a particular sheet to that phase. Reviewers still select
+and inspect both variants. A JSON flag cannot establish a trusted approval.
+Rows requiring signatures remain blocked without a verified approval.
+The CLI leaves phase details out of both audience PDFs and receipts.
+Preparing a preview does not authorize distribution or issue.

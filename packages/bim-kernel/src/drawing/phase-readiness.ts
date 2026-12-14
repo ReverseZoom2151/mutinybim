@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { canonicalBytes, payloadDigest } from "../authorship/canonical";
+import { canonicalBytes, CONTENT_DIGEST_RE, payloadDigest } from "../authorship/canonical";
 import type { DeliverableArtifact, DeliverableMatrix, DeliverableScope } from "./deliverable-matrix";
 
 export interface PhaseParty {
@@ -148,7 +148,7 @@ export function buildPhaseReadiness(matrix: DeliverableMatrix, plan: PhaseReadin
         if (artifact) {
           name(artifact.sourceId, "the waived source");
           name(artifact.revision, "the waived source revision");
-          if (!sha.test(artifact.digest)) throw new Error("Pin the complete digest of the waived artifact.");
+          if (!CONTENT_DIGEST_RE.test(artifact.digest)) throw new Error("Pin the complete digest of the waived artifact.");
         }
       }
       const key = scopeKey(scope);

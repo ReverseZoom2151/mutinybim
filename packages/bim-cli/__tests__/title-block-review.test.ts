@@ -91,28 +91,31 @@ it("checks actual selected PDF cells for swapped IDs, a blank exception and unfi
   expect((await readdir(root)).length).toBe(10); // No command creates or replaces a PDF or a receipt file.
 }, 90_000);
 
-it("keeps a declared verifier omission on exactly its revision, original PDF, metadata source and selected cells", async () => {
+it("keeps a declared verifier omission on a French stamped sheet with exactly its revision, original PDF, metadata source and selected cells", async () => {
   const root = await mkdtemp(join(tmpdir(), "mutiny-title-scope-"));
   const at = (name: string) => join(root, name);
   const fields = ["project_name", "project_number", "contract_number", "checked_by", "sheet_revision"] as const;
   const regions = fields.map((field, i) => ({ field, region: { left: 0.58, top: 0.15 + i * 0.13, right: 0.99, bottom: 0.23 + i * 0.13 } }));
   const hash = (bytes: Uint8Array, alg: "sha384" | "sha512") => `${alg}:${createHash(alg).update(bytes).digest("hex")}`;
   const reviewed: ReviewedTitleProfile = {
-    ...profile, source: { id: "current-review-basis", digest: hash(new TextEncoder().encode("Metadata for R2"), "sha512") },
+    ...profile, projectName: "École des arts — bâtiment témoin", source: { id: "current-review-basis", digest: hash(new TextEncoder().encode("Révision C — dossier de contrôle"), "sha512") },
     disciplines: [{ discipline: "mechanical", signatures: [{ field: "checked_by", expectation: "required" }] }],
   };
-  const expectedRevision = { sheetId: "M-205", text: "R2", sourceDigest: reviewed.source.digest };
-  async function plot(revision: string) {
+  const expectedRevision = { sheetId: "M-205", text: "Rév. C", sourceDigest: reviewed.source.digest };
+  async function plot(revision: string, swap = false) {
     const doc = await PDFDocument.create();
     const page = doc.addPage([600, 300]);
     const values = [reviewed.projectName, reviewed.projectNumber.value, reviewed.contractNumber.value, "", revision];
+    const labels = ["Projet", "N° de projet", "N° du contrat", "Vérifié par", "Révision"];
+    if (swap) [values[1], values[2]] = [values[2]!, values[1]!];
+    page.drawText("EXEMPLAIRE TÉMOIN — VISA", { x: 15, y: 272, size: 12 });
     values.forEach((value, i) => {
-      page.drawText(fields[i]!, { x: 200, y: 300 * (1 - 0.2 - i * 0.13), size: 9 });
+      page.drawText(labels[i]!, { x: 200, y: 300 * (1 - 0.2 - i * 0.13), size: 9 });
       if (value) page.drawText(value, { x: 360, y: 300 * (1 - 0.2 - i * 0.13), size: 9 });
     });
     return doc.save();
   }
-  const current = await plot("R2"), old = await plot("R1");
+  const current = await plot("Rév. C"), old = await plot("Rév. B");
   async function check(name: string, original: Uint8Array, overrides: Record<string, unknown> = {}, alg: "sha384" | "sha512" = "sha384") {
     const pdf = at(`${name}.pdf`), req = at(`${name}.json`);
     await writeFile(pdf, original);
@@ -129,10 +132,14 @@ it("keeps a declared verifier omission on exactly its revision, original PDF, me
     fields: expect.arrayContaining([{ field: "checked_by", status: "required_blank" }]), signatureEvidence: "text_only_not_verified" } });
   expect(preview.report.scopeDigest).toMatch(/^sha512:[a-f0-9]{128}$/);
   expect(preview.report.digest).toMatch(/^sha512:[a-f0-9]{128}$/);
-  const verifierOmission = { scopeDigest: preview.report.scopeDigest, decisionRef: "review-42", reason: "Synthetic reviewer role is intentionally omitted on this sheet only." };
+  const verifierOmission = { scopeDigest: preview.report.scopeDigest, decisionRef: "review-42", reason: "Vérificateur omis pour cette feuille uniquement." };
   const accepted = await check("omission", current, { verifierOmission });
   expect(accepted).toMatchObject({ exit: 0, report: { status: "matches_reviewed_fields", verifierOmission: { decisionRef: "review-42", standing: "applied" },
     fields: expect.arrayContaining([{ field: "checked_by", status: "exception_blank", reason: verifierOmission.reason }]), signatureEvidence: "text_only_not_verified" } });
+  expect(await check("swapped", await plot("Rév. C", true), { verifierOmission })).toMatchObject({ exit: 1,
+    report: { revision: { standing: "match" }, verifierOmission: { standing: "stale" }, fields: expect.arrayContaining([
+      { field: "project_number", status: "mismatch" }, { field: "contract_number", status: "mismatch" },
+    ]) } });
   const stale = await check("older-stamped", old, { verifierOmission }, "sha512");
   expect(stale).toMatchObject({ exit: 1, report: { revision: { standing: "mismatch" }, verifierOmission: { standing: "stale" } } });
   const unrelatedMetadata = { ...reviewed, source: { ...reviewed.source, digest: hash(new TextEncoder().encode("Replacement basis"), "sha512") } };
