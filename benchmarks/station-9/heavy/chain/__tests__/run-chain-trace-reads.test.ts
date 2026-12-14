@@ -9,7 +9,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -73,8 +73,10 @@ describe("run-chain --trace-reads", () => {
   }, 180_000);
 
   test("without the flag the reports stay as they were, and an earlier run's trace in the same folder is removed", () => {
-    // The folder the traced run above wrote to.
-    const out = join(dir, "traced");
+    // Seed stale evidence independently so the cleanup check also works in isolation.
+    const out = join(dir, "untraced");
+    mkdirSync(out);
+    writeFileSync(join(out, "chain-reads.json"), JSON.stringify({ runner: [], steps: [] }));
     expect(existsSync(join(out, "chain-reads.json"))).toBe(true);
     const { status } = run(out, []);
     expect(status).toBe(1);
