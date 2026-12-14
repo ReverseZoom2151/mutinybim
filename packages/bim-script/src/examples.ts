@@ -25,6 +25,9 @@ export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
+  { name: "fixture-count-review", title: "Fixture count review",
+    builds: "One water closet and one lavatory against a synthetic fixture table for an occupant load of 20: the table needs two water closets, so one finding. The table and the load each carry their source.",
+    topics: ["plumbing", "fixture count", "occupant load", "required fixtures"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",
     builds: "Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.",
     topics: ["pipe", "offset", "routing", "elbow", "refusal"] },

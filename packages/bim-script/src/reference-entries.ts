@@ -3100,6 +3100,13 @@ export default defineScript({
     topics: ["plumbing", "outfall", "sewer", "backwater valve", "ipc 715", "ipc 712", "flood rim", "drainage", "manhole", "gravity"],
   },
   {
+    name: "plumbing.requiredFixtures",
+    summary: "Required plumbing fixtures for an occupant load, from a table the person supplies with its source, against the fixtures modelled. Unknown, never zero, when a load or group can't be read. Needs licensed review.",
+    signature: "requiredFixtures(ctx: ScriptContext, spec: RequiredFixturesSpec): RequiredFixturesResult",
+    example: KIT_EXAMPLE_SOURCES["fixture-count-review"]!,
+    topics: ["plumbing", "fixture count", "required fixtures", "occupant load", "water closets", "lavatories", "restrooms", "ipc 403"],
+  },
+  {
     name: "plumbing.connectCombustionVent",
     summary: "Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.",
     signature: "connectCombustionVent(ctx: ScriptContext, spec: ConnectCombustionVentSpec): ConnectCombustionVentResult",

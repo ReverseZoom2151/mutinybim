@@ -2985,6 +2985,20 @@ export interface OutfallReport {
   readonly ok: boolean; readonly outfalls: readonly OutfallAuditSummary[]; readonly totalBranches: number;
   readonly findingCount: number; readonly findings: readonly OutfallReportFinding[]; readonly issues: readonly string[];
 }
+/** A row of the person's fixture table: from this occupant load up, this many of each group (wc, lavatory, or their own). */
+export interface FixtureTableRow { readonly fromOccupants: number; readonly required: Readonly<Record<string, number>> }
+/** occupantLoad: a number with occupantLoadSource, or "spaces" to sum the occupants stated on spaces. table: rows and their source; the kit ships none. groups: connection types per group (defaults wc WC-FT/WC-FV, lavatory LAV/HS). */
+export interface RequiredFixturesSpec {
+  readonly occupantLoad: number | "spaces"; readonly occupantLoadSource?: string;
+  readonly table: { readonly source: string; readonly rows: readonly FixtureTableRow[] };
+  readonly groups?: Readonly<Record<string, readonly string[]>>;
+}
+/** modelled: null when no connection type is mapped to the group (unknown, not zero). */
+export interface RequiredFixtureGroup { readonly group: string; readonly required: number; readonly modelled: number | null; readonly designators: readonly string[]; readonly status: "meets" | "short" | "unknown" }
+export interface RequiredFixturesResult {
+  readonly occupantLoad: number | null; readonly occupantLoadSource: string; readonly tableSource: string; readonly row: number | null;
+  readonly groups: readonly RequiredFixtureGroup[]; readonly findings: readonly string[]; readonly status: "meets" | "short" | "unknown";
+}
 export interface WaterFlowTestSpec {
   readonly staticPsi: number; readonly residualPsi: number; readonly testGpm: number;
   readonly elevationFt?: number; readonly safetyMarginPsi?: number; readonly testedAt?: string; readonly location?: string;

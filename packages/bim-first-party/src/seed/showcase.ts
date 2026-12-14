@@ -4153,6 +4153,18 @@ function buildShowcase(modelId: string): ModelState {
     },
 
     {
+      type: "create_text_note",
+      itemId: "note-p001-fixture-count",
+      ownerId: "sheet-p001",
+      at: { x: 420, y: 210 },
+      width: 340,
+      paragraphs: [
+        { runs: [{ text: "SHOWCASE EXERCISE — FIXTURE COUNTS", bold: true }] },
+        { runs: [{ text: "Run fixture-count-review on a new model. Its synthetic table calls for two water closets at 20 occupants. One is placed. Review the shortfall and the table source in the report." }] },
+      ],
+    },
+
+    {
       type: "create_view",
       viewId: "view-plumb-water-l1",
       name: "Level 1 â€” Overall Domestic Water Plan",
