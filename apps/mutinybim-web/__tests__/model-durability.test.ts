@@ -22,12 +22,16 @@ const level = (id: string, elevationMm: number): Command => ({ type: "create_lev
 
 let dir: string;
 let seq = 0;
+const clients = new Set<SyncClient>();
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "mutiny-model-durability-"));
 });
 
 afterEach(async () => {
+  // Stop retries from unsaved edits before another test opens a new fixture.
+  for (const client of clients) client.dispose();
+  clients.clear();
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -60,6 +64,7 @@ function page(hub: SyncHub, modelId: string, actor: Actor = sam): Page {
     60_000,
     { clientSessionId: `${id}-session`, meter: null, modelId },
   );
+  clients.add(client);
   hub.join(conn, { actorId: actor.id, canWrite: true });
   client.opened();
   return { client, outcomes, messages };
