@@ -1089,6 +1089,20 @@ export default defineScript({
     topics: ["draft"],
   },
   {
+    name: "building.setSprinklered",
+    summary: "Record the model sprinklered flag and evidence together. Set reads.kinds to include determination. Cite the source, author and reason. Tested requires a test certificate reference as source and recordLocations. To supersede a decision pass its current id as replaceId.",
+    signature: "setSprinklered(ctx: ScriptContext, spec: SprinkleredSpec, replaceId?: string): string",
+    example: KIT_EXAMPLE_SOURCES["sprinklered-evidence"]!,
+    topics: ["sprinklered", "fire protection", "record sprinkler evidence", "sprinkler designation"],
+  },
+  {
+    name: "checks.sprinklered",
+    summary: "Read the model sprinklered decision and inherit its evidence state on dependent code notes. Include determination in reads.kinds. Missing, conflicting or incomplete evidence prints a warning. A recorded stage is a project assertion and does not verify compliance. Regenerate printed notes after a change.",
+    signature: "sprinklered(ctx: ScriptContext, notes?: readonly string[]): SprinkleredReport",
+    example: KIT_EXAMPLE_SOURCES["sprinklered-evidence"]!,
+    topics: ["sprinklered", "sprinkler evidence", "code note", "sprinkler state", "test certificate", "life safety"],
+  },
+  {
     name: "building.walls",
     summary:
       'Walls along the points, one per leg; `closed` joins the last point to the first. A fixed `height`, or a `top`: `{ level, offset }` (up to a level; `topLevel` / `topOffset` say the same), "structure above" (the underside of the slab or deck over it), "ceiling", "roof" (sloped under a pitched roof), or `{ to, offset }`. To attach the wall to a particular slab, use `top: { to: "structure above", elementId: slabId, offset }`. The height then follows it. `base`: "slab below" (the top of the floor under it) or `{ offset }` off the level. Returns the chain (element(1) is the first wall).',

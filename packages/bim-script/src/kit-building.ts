@@ -1,3 +1,6 @@
+import { sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-architecture";
+import { readSprinklered } from "./sprinklered";
+export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { roundBore } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
@@ -790,6 +793,18 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
 }
 
 export const building = {
+  /** Record the flag and its evidence together. Replacing an existing decision requires its exact id. */
+  setSprinklered(ctx: ScriptContext, spec: SprinkleredSpec, replaceId?: string): string {
+    const current = readSprinklered(ctx);
+    if (current.status === "conflict") throw new ScriptRunError("Resolve the conflicting sprinklered decisions before recording another.");
+    if ((current.determinationId ?? undefined) !== replaceId) {
+      throw new ScriptRunError("Read checks.sprinklered and pass the current determinationId to replace an existing decision.");
+    }
+    const decision = sprinkleredDecision(spec);
+    return replaceId
+      ? ctx.decisions.supersede({ determinationId: replaceId, ...decision })
+      : ctx.decisions.record(decision);
+  },
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
   setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
     if (unitSystem !== "imperial" && unitSystem !== "metric") {

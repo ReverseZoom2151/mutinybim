@@ -39,6 +39,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
+    name: "sprinklered-evidence",
+    title: "Station 0 sprinkler evidence on code notes",
+    builds: "Station 0 records a specified sprinklered flag if absent. Two code notes inherit the recorded evidence tag on G-165.",
+    topics: ["sprinklered", "sprinkler evidence", "code notes", "Station 0", "specified", "fire protection"],
+  },
+  {
     name: "audience-calendar-review",
     title: "Consultant calendar review",
     builds: "Projects only synthetic consultant dates, showing fixed dates, explicit calendar- and business-day offsets, pending events and estimated windows. Run report-only or preview an unissued review sheet.",

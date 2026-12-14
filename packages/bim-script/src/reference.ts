@@ -2355,6 +2355,25 @@ export interface RunReachability { readonly system: string | null; readonly seed
 /** checks.orphanRuns: one system (id or name), and the seeds; absent seeds: every part joined to a run of the system, directly or through a fitting port. */
 export interface OrphanRunsOptions { readonly system?: string; readonly seeds?: readonly string[]; }
 /** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
+export type SprinklerEvidenceState = "specified" | "drawn" | "modelled" | "tested";
+export interface SprinkleredSpec {
+  readonly sprinklered: boolean;
+  readonly state: SprinklerEvidenceState;
+  readonly source: string;
+  readonly decidedBy: string;
+  readonly reasoning: string;
+  readonly recordLocations?: string;
+}
+export interface SprinkleredReport {
+  readonly status: "missing" | "conflict" | "incomplete" | "recorded";
+  readonly determinationId: string | null;
+  readonly sprinklered: boolean | null;
+  readonly state: string | null;
+  readonly source: string | null;
+  readonly recordLocations: string | null;
+  readonly tag: string;
+  readonly notes: readonly { readonly text: string; readonly state: string | null; readonly printed: string }[];
+}
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";
