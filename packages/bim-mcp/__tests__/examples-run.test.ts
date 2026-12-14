@@ -15,8 +15,8 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, type ClashReport } from "@permitzip/bim-script";
+import { fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample, type ExampleRun } from "../src/examples";
 
@@ -52,10 +52,33 @@ describe("examples: every showcase script runs through the core tools", () => {
   // A new model starts with "Level 1" (starterModel, as the tool server and the hosted app make it).
   // Each example makes a "Level 1" at the same height: it uses the one there rather than making a second,
   // which the kernel refuses ("There is already a level named Level 1").
-  it.each(KIT_EXAMPLES.map((x) => x.name))("%s also runs on a new model, using the Level 1 it starts with", async (name) => {
+  it.each(KIT_EXAMPLES.filter((x) => !x.fixture).map((x) => x.name))("%s also runs on a new model, using the Level 1 it starts with", async (name) => {
     const { model: m } = await runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name, start: "starter" });
     const named = ofKind(m, "level").filter((l) => field<string>(l, "name") === "Level 1");
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
+  }, 120_000);
+
+  it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Undo exercise wall membership", value: expect.objectContaining({
+      present: true, storedGroup: "bulk-review-target", storedPhase: "phase-esc-1",
+    }) }]);
+  }, 120_000);
+
+  it("coordination-bcf runs through the core tools on Showcase without editing", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["coordination-bcf"]!, { repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.model.elements["sheet-g026-bcf"]).toMatchObject({ kind: "sheet", number: "G-026" });
+    expect(result.report).toContainEqual({ label: "Coordination handoff", value: {
+      finding: "clash-hard:dc-crah-1|show-hall-supply-s3",
+      elements: ["dc-crah-1", "show-hall-supply-s3"],
+      camera: "view-3d-bcf-coordination",
+      ifc: "showcase-coordination.ifc",
+      bcf: "showcase-coordination.bcfzip",
+    } });
   }, 120_000);
 
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
@@ -71,6 +94,16 @@ describe("examples: every showcase script runs through the core tools", () => {
       ]),
       overall: expect.objectContaining({ netStatus: "incomplete", difference: null }),
     }) }]);
+  }, 120_000);
+
+  it("change-order-pricing prices each party's own book and names the unpriced line, without applying anything", async () => {
+    const result = await run("change-order-pricing");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.report).toEqual([
+      { label: "Owner estimate", value: expect.objectContaining({ coverage: "partial", total: { minor: 21_328_000, currency: "USD" }, noPrice: ["+140 ft of 23 21 13 (CHW header piping)"] }) },
+      { label: "GC bid", value: expect.objectContaining({ coverage: "complete", total: { minor: 23_440_000, currency: "USD" }, noPrice: [] }) },
+    ]);
   }, 120_000);
 
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {
@@ -104,7 +137,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.label).toBe("Show the synthetic deliverable matrix");
   }, 120_000);
 
-  it("wall-junctions CLI reports plan coverage and gable clearance, then saves both repairs", async () => {
+  it("wall-junctions CLI reports plan coverage and its repair, then a wall clear under an off-centre gable ridge", async () => {
     const out = await mkdtemp(resolve(tmpdir(), "mutinybim-example-out-"));
     try {
       const { stdout } = await runExampleCli(process.execPath, [EXAMPLE_CLI, "wall-junctions", "--out", out], { cwd: REPO_ROOT, timeout: 60_000 });
@@ -114,14 +147,15 @@ describe("examples: every showcase script runs through the core tools", () => {
       const json = stdout.match(/^wall-junctions: report [^\n]+\n([\s\S]*)$/m)?.[1];
       expect(json).toBeDefined();
       const report = JSON.parse(json!) as { label: string; value: ClashReport }[];
+      const ridgeTop = [{ atMm: 0, baseMm: 0, topMm: 4400 }, { atMm: 1500, baseMm: 0, topMm: 4550 }, { atMm: 6000, baseMm: 0, topMm: 4100 }];
       expect(report).toEqual([
         { label: "Before roof extension", value: expect.objectContaining({ total: 1, by_rule: { "wall-junction-coverage": 1 } }) },
         { label: "After roof extension", value: expect.objectContaining({ total: 0 }) },
-        { label: "Before binding each side of the ridge", value: expect.objectContaining({ total: 1, by_rule: { "wall-junction-clearance": 1 } }) },
-        { label: "After binding each side of the ridge", value: expect.objectContaining({ total: 0 }) },
+        { label: "Wall top under the gable", value: ridgeTop },
+        { label: "Off-centre gable ridge", value: expect.objectContaining({ total: 0 }) },
       ]);
 
-      expect(ofKind(model, "wall").map(({ id }) => id).sort()).toEqual(["wall-1", "wall-gable", "wall-gable-east"]);
+      expect(ofKind(model, "wall").map(({ id }) => id).sort()).toEqual(["wall-1", "wall-gable"]);
       expect(ofKind(model, "architecture.roof").map(({ id }) => id).sort()).toEqual(["roof-full", "roof-gable"]);
       expect(ofKind(model, "determination")).toHaveLength(0);
       expect(model.elements["wall-1"]).toMatchObject({ placement: { topSurface: { to: "roof", elementId: "roof-full" } } });
@@ -130,19 +164,8 @@ describe("examples: every showcase script runs through the core tools", () => {
       });
       expect(model.elements["roof-gable"]).toMatchObject({ form: "gable" });
       expect(model.elements["wall-gable"]).toMatchObject({
-        end: { x: 1500, y: 10000 }, placement: { topSurface: { to: "roof", elementId: "roof-gable" } },
-        bodyProfile: expect.arrayContaining([expect.objectContaining({ atMm: 1500, topMm: 4550 })]),
+        end: { x: 6000, y: 10000 }, placement: { topSurface: { to: "roof", elementId: "roof-gable" } }, bodyProfile: ridgeTop,
       });
-      expect(model.elements["wall-gable-east"]).toMatchObject({
-        start: { x: 1500, y: 10000 }, placement: { topSurface: { to: "roof", elementId: "roof-gable" } },
-        bodyProfile: expect.arrayContaining([expect.objectContaining({ atMm: 0, topMm: 4550 })]),
-      });
-      const clearance = report[2]?.value.findings?.[0];
-      if (!clearance || !("at" in clearance)) throw new Error("Expected the full gable clearance finding");
-      expect(clearance.elementIds).toEqual(["roof-gable", "wall-gable"]);
-      expect(clearance.message).toContain(`${lengthText(150, "imperial")} below at station ${lengthText(1500, "imperial")}`);
-      expect(clearance.at.x_ft * 304.8).toBeCloseTo(1500, 2);
-      expect(clearance.at.z_ft * 304.8).toBeCloseTo(4400, 2);
     } finally {
       await rm(out, { recursive: true, force: true });
     }
@@ -156,10 +179,55 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(model, "determination")).toContainEqual(expect.objectContaining({
       determination: expect.objectContaining({
         key: "script.change_note",
-        publicNote: "Demonstrated and verified repairs for roof coverage in plan and clearance at an off-center gable ridge.",
+        publicNote: "Demonstrated and verified the repair for roof coverage in plan, and clearance at an off-center gable ridge.",
       }),
     }));
-    expect(report?.map(({ value }) => (value as ClashReport).total)).toEqual([1, 0, 1, 0]);
+    expect(report?.map(({ label, value }) => label === "Wall top under the gable" ? "profile" : (value as ClashReport).total)).toEqual([1, 0, "profile", 0]);
+  }, 120_000);
+
+  it("terrain-wall-contact distinguishes a lateral gap from a low point in the grade", async () => {
+    const { model, report } = await run("terrain-wall-contact");
+    expect(report).toEqual([
+      { label: "Contact along the first 3 m", value: { status: "checked", findings: [expect.objectContaining({
+        rule: "civil.terrain_wall_contact",
+        span: expect.objectContaining({ kind: "gap", fromMm: 500, toMm: 2500, distanceMm: 50 }),
+      })] } },
+      { label: "Grade along the last 3 m", value: { status: "checked", findings: [expect.objectContaining({
+        rule: "civil.terrain_wall_grade",
+        span: expect.objectContaining({ kind: "grade-low", stationMm: 4500, distanceMm: 150 }),
+      })] } },
+    ]);
+    const junctions = evaluateClashReport(model, { types: ["junctions"] });
+    expect(junctions.by_rule).toMatchObject({ "civil.terrain_wall_contact": 1, "civil.terrain_wall_grade": 1 });
+    const filtered = evaluateClashReport(model, { types: ["junctions"], skipRules: ["civil.terrain_wall_grade"] });
+    expect(filtered.by_rule).toHaveProperty(["civil.terrain_wall_contact"], 1);
+    expect(filtered.by_rule).not.toHaveProperty(["civil.terrain_wall_grade"]);
+    const hard = evaluateClashReport(model, { types: ["hard"] });
+    expect(hard.by_rule).not.toHaveProperty(["civil.terrain_wall_contact"]);
+    expect(hard.by_rule).not.toHaveProperty(["civil.terrain_wall_grade"]);
+    const incomplete = sliceModel(model, { kinds: ["civil.terrain_wall_contact"] });
+    expect(() => evaluateClashReport(model, { types: ["junctions"] }, [], incomplete)).toThrow(/reads.kinds/);
+  }, 120_000);
+
+  it("terrain-wall-contact asks for the omitted wall openings in a partial model read", async () => {
+    const source = KIT_EXAMPLE_SOURCES["terrain-wall-contact"]!.replace('"wall", "opening"', '"wall"');
+    const { report } = await runExample(source, { repoRoot: REPO_ROOT, modelId: "terrain-wall-partial", start: "showcase" });
+    for (const { value } of report ?? []) {
+      expect(value).toEqual({ status: "unavailable", reason: expect.stringContaining("opening") });
+    }
+    expect(report).toHaveLength(2);
+  }, 120_000);
+
+  it("wall-end-attachments reports a broken tee until its saved attachment is cleared", async () => {
+    const { model, report } = await run("wall-end-attachments");
+    expect(report).toEqual([
+      { label: "Joined tee", value: expect.objectContaining({ total: 0 }) },
+      { label: "After thinning the main wall", value: expect.objectContaining({ total: 1, by_rule: { "wall-end-junction": 1 } }) },
+      { label: "After accepting the gap", value: expect.objectContaining({ total: 0 }) },
+    ]);
+    const finding = (report?.[1]?.value as ClashReport).findings?.[0];
+    expect(finding).toMatchObject({ elementIds: expect.arrayContaining(["tee-main-1", "tee-partition-1"]) });
+    expect(model.elements["tee-partition-1"]).toMatchObject({ start: { x: 2000, y: 100 } });
   }, 120_000);
 
   it("wall-floor-junctions reports a stale wall base and saves the restored 40 mm slab offset", async () => {
@@ -179,6 +247,45 @@ describe("examples: every showcase script runs through the core tools", () => {
       startOffsetMm: 1190, endOffsetMm: 1190, baseSurface: { to: "floor", elementId: "junction-slab", offsetMm: 40 },
     } });
     expect(model.elements["junction-slab-level"]).toMatchObject({ elevationMm: 1150 });
+  }, 120_000);
+
+  it("wall-top-slab-clearance reports the lowered underside and restores the designed head clearance", async () => {
+    const { model, report } = await run("wall-top-slab-clearance");
+    expect(report).toEqual([
+      { label: "Before lowering the slab", value: expect.objectContaining({ total: 0 }) },
+      { label: "After lowering the slab", value: expect.objectContaining({ total: 1, by_rule: { "wall-top-slab-clearance": 1 } }) },
+      { label: "After restoring the slab", value: expect.objectContaining({ total: 0 }) },
+    ]);
+    const mismatch = (report?.[1]?.value as ClashReport).findings?.[0];
+    if (!mismatch || !("at" in mismatch)) throw new Error("Expected the full wall-top finding");
+    expect(mismatch.elementIds).toEqual(["slab-head-slab", "slab-head-wall-1"]);
+    expect(mismatch.message).toContain(`${lengthText(100, "imperial")} above the slab underside`);
+    expect(mismatch.message).toContain(`${lengthText(120, "imperial")} too high, planned ${lengthText(20, "imperial")} below`);
+    expect(mismatch.at.z_ft * 304.8).toBeCloseTo(3780, 2);
+    expect(model.elements["slab-head-wall-1"]).toMatchObject({ height: 100, placement: {
+      topSurface: { to: "structure", elementId: "slab-head-slab", offsetMm: -20 },
+    } });
+    expect(model.elements["slab-head-slab-level"]).toMatchObject({ elevationMm: 4000 });
+  }, 120_000);
+
+  it("stair-arrival checks the gap across the exit and saves the restored opening", async () => {
+    const { model, report } = await run("stair-arrival");
+    const flush = { arrival: { status: "valid", arrivalMm: 3000 }, junctions: { total: 0 } };
+    expect(report).toMatchObject([
+      { label: "Flush arrival", value: flush },
+      { label: "Opening extended by 500 mm", value: {
+        arrival: { status: "invalid", gapMm: 500, uncoveredWidthMm: 1000 },
+        junctions: { total: 1, findings: [{
+          rule: "architecture.stair_arrival", elementIds: ["arrival-slab", "arrival-stair"],
+        }] },
+      } },
+      { label: "Opening restored", value: flush },
+    ]);
+    expect(model.elements["arrival-stair"]).toMatchObject({
+      start: { x: 0, y: 0 }, end: { x: 4760, y: 0 }, values: { "architecture.arrival_slab": "arrival-slab" },
+    });
+    const slab = model.elements["arrival-slab"];
+    expect(slab?.kind === "slab" && slab.placement?.kind === "area" && slab.placement.holes?.[0]?.[1]?.x).toBe(4760);
   }, 120_000);
 
   it("wall-type-swap retypes a partition to the 8 in CMU and the saved wall is 194 mm thick", async () => {
@@ -212,9 +319,10 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
   it("door-schedule-handing: flips the saved door and puts its editable add-on field on A-103", async () => {
     const { model, label } = await run("door-schedule-handing");
     const door = ofKind(model, "opening").find((e) => field(e, "mark") === "DEMO-1");
-    expect(door).toMatchObject({ values: { "architecture.door_handing": "RHR" } });
+    expect(door).toMatchObject({ values: { "architecture.door_handing": "RHR", "architecture.glazed_leaf": true } });
     expect(ofKind(model, "view").find((e) => field(e, "name") === "Door Schedule")).toMatchObject({ props: { scheduleV2: {
-      columns: expect.arrayContaining([expect.objectContaining({ id: "handing", path: "architecture.door_handing" })]),
+      columns: expect.arrayContaining([expect.objectContaining({ id: "handing", path: "architecture.door_handing" }),
+        expect.objectContaining({ id: "leaf", path: "architecture.glazed_leaf" })]),
     } } });
     expect(ofKind(model, "sheet")).toEqual(expect.arrayContaining([expect.objectContaining({ number: "A-103" })]));
     expect(label).toBe("Flip DEMO-1 and verify the Door Schedule handing");
@@ -299,7 +407,11 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     // Every fixture is vented: each one's vent connector has a pipe on it.
     expect(pipes.some((p) => p.systemId === "vent-1")).toBe(true);
     const tag = ofKind(m, "drawing_item").find((i) => field<string>(i, "shape") === "tag");
-    expect(field<{ fields?: string[] }>(tag, "tag")?.fields).toEqual(["pipe.size", "pipe.slope", "pipe.carries.dfu"]);
+    const drainTag = tag?.kind === "drawing_item" ? tag.tag : undefined;
+    if (!drainTag) throw new Error("Expected a tag on the building drain");
+    expect(drainTag.fields).toEqual(["pipe.size", "pipe.slope", "pipe.carries.dfu"]);
+    expect(fieldText(m.elements, drainTag.elementId, "pipe.carries.dfu")).toBe("20");
+    expect(fieldText(m.elements, drainTag.elementId, "pipe.flow")).toBe("20 DFU");
     expect(label).toBe("Riser: 20 DFU, 3 in branches, 3 in stack, 3 in building drain at 1/4 in per ft, 9 gpm water demand");
   }, 120_000);
 

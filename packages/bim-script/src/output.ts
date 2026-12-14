@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_EDIT_BATCH_STEPS, SHEET_SETS_NOT_BUILT, commandIssueMessage, commandSchema, isEditBatchCommand, isServerOnlyCommand, isSheetSetCommand, partTypeDefinitionSchema, type EditBatchCommand, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 
 /**
  * What a script produces (SCRIPTING-PROPOSAL §5.1): ordinary `batch_edits`
@@ -66,6 +67,29 @@ export interface ScriptExportRequest {
   readonly version?: "AC1015" | "AC1018" | "AC1024" | "AC1032";
   /** CAD export mode for model/level/elements scopes: `"3d"` (default) or `"2d"` (flat XY plan projection). */
   readonly mode?: "3d" | "2d";
+  /** For the `bcf` target only: the topic `documents.exportBcf` queues beside its `ifc` file. */
+  readonly bcf?: ScriptBcfTopic;
+}
+
+/** One coordination finding as a BCF topic on the IFC exported in the same run (`documents.exportBcf`). */
+export interface ScriptBcfTopic {
+  readonly finding: {
+    readonly id: string;
+    readonly rule: string;
+    readonly ruleVersion?: string;
+    readonly message: string;
+    readonly elementIds: readonly string[];
+  };
+  /** The camera saved on an orthographic 3D view, in the IFC's axes (metres); null: selection only. */
+  readonly camera: {
+    readonly viewId: string;
+    readonly point: readonly [number, number, number];
+    readonly direction: readonly [number, number, number];
+    readonly up: readonly [number, number, number];
+    readonly viewToWorldScale: number;
+  } | null;
+  /** The paired `ifc` export's file name; the IFC header carries it, so it is part of the recipe. */
+  readonly ifcFileName: string;
 }
 
 /** At most this many reports per run. */
@@ -76,6 +100,24 @@ export const MAX_SCRIPT_REPORT_BYTES = 16 * 1024;
 export const MAX_SCRIPT_RENDERS = 6;
 /** At most this many file exports requested per run. */
 export const MAX_SCRIPT_EXPORTS = 6;
+/** At most this many host-executed external simulation / analysis requests in one script output. */
+export const MAX_SCRIPT_ANALYSES = 8;
+
+/**
+ * An external simulation / analysis run requested by a script (e.g. `engine: "energyplus_native"`).
+ * Executed asynchronously by the host after the script returns (and after any edits in the same
+ * script are committed or previewed), keeping the script sandbox deterministic and network-free.
+ */
+export interface ScriptAnalysisRequest {
+  /** Extensible analysis engine id (e.g. `"energyplus_native"`). */
+  readonly engine: string;
+  /** Optional human-readable label for the analysis run. */
+  readonly label?: string;
+  /** Engine-specific JSON-serializable options (e.g. `weatherId`, `designDayOnly`, `timeoutMs`). */
+  readonly options?: Readonly<Record<string, unknown>>;
+  /** When `true`, the host writes verified results back to the model via engine-specific commands. */
+  readonly writeback?: boolean;
+}
 
 /** Low-token notice of an active decision, local rule, or review record impacted by a script's edits. Never includes `privateNote`. */
 export interface ScriptDecisionImpact {
@@ -126,6 +168,7 @@ export type ScriptOutput =
       readonly report?: readonly ScriptReport[];
       readonly renders?: readonly ScriptRenderRequest[];
       readonly exports?: readonly ScriptExportRequest[];
+      readonly analyses?: readonly ScriptAnalysisRequest[];
       readonly decisionImpacts?: readonly ScriptDecisionImpact[];
       readonly detailImpacts?: readonly ScriptDetailImpact[];
       readonly publicNote?: string;
@@ -138,6 +181,7 @@ export type ScriptOutput =
       readonly report?: readonly ScriptReport[];
       readonly renders?: readonly ScriptRenderRequest[];
       readonly exports?: readonly ScriptExportRequest[];
+      readonly analyses?: readonly ScriptAnalysisRequest[];
       readonly publicNote?: string;
     }
   | {
@@ -173,6 +217,30 @@ const exportScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("view"), viewId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("sheet"), sheetId: z.string().min(1).max(200) }).strict(),
 ]);
+const bcfTopicSchema = z
+  .object({
+    finding: z
+      .object({
+        id: z.string().min(1).max(400),
+        rule: z.string().min(1).max(200),
+        ruleVersion: z.string().min(1).max(40).optional(),
+        message: z.string().min(1).max(2000),
+        elementIds: z.array(z.string().min(1).max(200)).min(1).max(20),
+      })
+      .strict(),
+    camera: z
+      .object({
+        viewId: z.string().min(1).max(200),
+        point: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        direction: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        up: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+        viewToWorldScale: z.number().finite().positive(),
+      })
+      .strict()
+      .nullable(),
+    ifcFileName: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,92}\.ifc$/),
+  })
+  .strict();
 const exportRequestSchema = z
   .object({
     target: z.string().trim().min(1).max(80),
@@ -185,6 +253,7 @@ const exportRequestSchema = z
     upAxis: z.enum(["y", "z"]).optional(),
     version: z.enum(["AC1015", "AC1018", "AC1024", "AC1032"]).optional(),
     mode: z.enum(["3d", "2d"]).optional(),
+    bcf: bcfTopicSchema.optional(),
   })
   .strict();
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).optional();
@@ -263,6 +332,17 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
     .strict(),
 ]);
 
+export const scriptAnalysisRequestSchema = z
+  .object({
+    engine: z.string().trim().min(1).max(80),
+    label: z.string().trim().min(1).max(160).optional(),
+    options: z.record(z.string(), z.unknown()).optional(),
+    writeback: z.boolean().optional(),
+  })
+  .strict();
+
+const analysesSchema = z.array(scriptAnalysisRequestSchema).max(MAX_SCRIPT_ANALYSES).optional();
+
 /** The envelope as JSON (what a runner returns); batches and definitions are re-parsed by `parseScriptOutput`. */
 export const scriptOutputSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -273,6 +353,7 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     report: reportSchema,
     renders: rendersSchema,
     exports: exportsSchema,
+    analyses: analysesSchema,
     decisionImpacts: decisionImpactsSchema,
     detailImpacts: detailImpactsSchema,
     publicNote: publicNoteSchema,
@@ -284,6 +365,7 @@ export const scriptOutputSchema = z.discriminatedUnion("kind", [
     report: reportSchema,
     renders: rendersSchema,
     exports: exportsSchema,
+    analyses: analysesSchema,
     publicNote: publicNoteSchema,
   }),
   z.object({
@@ -331,7 +413,11 @@ export function chunkEdits(label: string, steps: readonly EditStep[]): EditBatch
  * force) and every part type through the part-type schema. Refuses a
  * server-only or nested command by name, before the schema says less.
  */
-export function parseScriptOutput(raw: unknown): ScriptOutput {
+export function parseScriptOutput(raw: unknown, packs?: PackSet | null): ScriptOutput {
+  return withPackSet(packs, () => parseScriptOutputInScope(raw));
+}
+
+function parseScriptOutputInScope(raw: unknown): ScriptOutput {
   const env = scriptOutputSchema.safeParse(raw);
   if (!env.success) throw new ScriptOutputError(`The script's output isn't in the kit's shape: ${env.error.issues.map((i) => `${i.path.join(".") || "(top)"} ${i.message}`).join("; ")}.`);
   const out = env.data;
@@ -348,6 +434,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
   }
   const renders = out.renders && out.renders.length > 0 ? { renders: out.renders } : {};
   const exportsPart = out.exports && out.exports.length > 0 ? { exports: out.exports } : {};
+  const analysesPart = out.analyses && out.analyses.length > 0 ? { analyses: out.analyses } : {};
   if (out.kind === "part_types") {
     return {
       kind: "part_types",
@@ -359,6 +446,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
       ...report,
       ...renders,
       ...exportsPart,
+      ...analysesPart,
       ...publicNote,
     };
   }
@@ -378,7 +466,7 @@ export function parseScriptOutput(raw: unknown): ScriptOutput {
     return { type: "batch_edits", label: b.label, commands: parsed.data.commands };
   });
   if (steps !== out.steps) throw new ScriptOutputError(`The output says ${out.steps} steps but its batches hold ${steps}.`);
-  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart };
+  return { kind: "edits", label: out.label, steps, batches, ...report, ...renders, ...exportsPart, ...analysesPart, ...decisionImpacts, ...detailImpacts, ...publicNote, ...actionPart };
 }
 
 /** A runner's reports, held to the same size the kit keeps them to. */

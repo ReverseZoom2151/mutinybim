@@ -28,6 +28,7 @@ export function scriptExportManifest(
         ...(r.centerAtOrigin === undefined ? {} : { center_at_origin: r.centerAtOrigin }),
         ...(r.unit === undefined ? {} : { unit: r.unit }),
         ...(r.upAxis === undefined ? {} : { up_axis: r.upAxis }),
+        ...(r.bcf === undefined ? {} : { bcf: { finding: r.bcf.finding.id, rule: r.bcf.finding.rule, view: r.bcf.camera?.viewId ?? null, ifc_file_name: r.bcf.ifcFileName } }),
       },
     })),
   };
@@ -41,7 +42,8 @@ export function describeScriptExports(requests: readonly ScriptExportRequest[]):
       : r.scope.kind === "view" ? `view ${r.scope.viewId}`
       : r.scope.kind === "sheet" ? `sheet ${r.scope.sheetId}`
       : `${r.scope.ids.length} named element(s)`;
-    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred")].filter(Boolean);
+    const settings = [r.detail, r.unit, r.upAxis && `${r.upAxis}-up`, r.centerAtOrigin !== undefined && (r.centerAtOrigin ? "centred" : "not centred"),
+      r.bcf && `finding ${r.bcf.finding.id} on ${r.bcf.ifcFileName}${r.bcf.camera ? `, camera of ${r.bcf.camera.viewId}` : ", selection only"}`].filter(Boolean);
     return `Export ${JSON.stringify(r.label)} as ${r.target} (${[scope, ...settings].join(", ")})${r.fileName ? ` to ${JSON.stringify(r.fileName)}` : ""}.`;
   });
 }
