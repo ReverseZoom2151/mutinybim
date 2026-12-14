@@ -82,7 +82,14 @@ const PRINTED_COLUMN_INPUT = z.strictObject({
   source: z.string().trim().min(1, "where the printed values come from"),
   column: z.string().trim().min(1, "the printed column's heading"),
   rows: z.array(z.strictObject({ mark: id.max(128), value: z.string().max(64) })).min(1).max(2000),
-  tolerance: z.string().trim().min(1, "a length with its unit"),
+  tolerance: z.string().trim().min(1, "a length with its unit, or exact for supplied verdicts"),
+  supplied: z.strictObject({
+    source: z.string().trim().min(1),
+    verdicts: z.array(z.strictObject({
+      elementId: id, modelValue: z.string().max(64), printedValue: z.string().max(64),
+      modelVerdict: z.enum(["passes", "fails"]).nullable(), printedVerdict: z.enum(["passes", "fails"]).nullable(),
+    })).max(2000),
+  }).optional(),
   calls: z.array(z.strictObject({ mark: id.max(128), class: z.enum(DISAGREEMENT_CLASSES), why: z.string().trim().min(1, "the reason for the call") })).max(2000).optional(),
 });
 const SHOWCASE_INPUT = z.strictObject({
@@ -177,7 +184,7 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
   },
   {
     id: "openings.sort_findings",
-    label: "Openings: sort findings by tier, including vision lite and lock function checks",
+    label: "Openings: sort findings by tier, including vision lite, glazing type, temperature rise, exit enclosure and lock function checks",
     run(_model, input) {
       const p = parsed(SORT_INPUT, input, "openings.sort_findings");
       return isRefusal(p) ? p : { findings: openings.sortFindings(p.findings) };
@@ -222,6 +229,7 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
       // A printed mark with no door is one of the things this read reports, so it needs every door; and the rule's
       // verdict reads the exit table, a catalog record. A host that says what the model holds (#771) is trusted.
       for (const [kind, what] of [["opening", "every door, so it can't tell a printed mark with no door from one outside the reads"], ["service_catalog", "the exit table the rule reads"]] as const) {
+        if (p.supplied && kind === "service_catalog") continue;
         if (scope?.holdsAll && !scope.holdsAll(kind)) return refuse(`This script's reads don't hold ${what}. Add "${kind}" to reads.kinds.`);
       }
       if (!scope?.holdsAll && !hasOpening(model)) return refuse('The read can\'t see any door. Add "opening" and "service_catalog" to reads.kinds; if the model has no doors, there is nothing to join.');

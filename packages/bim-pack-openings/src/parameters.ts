@@ -2,7 +2,7 @@
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { SECURE_SIDES } from "./devices";
 import { LOCK_FUNCTIONS } from "./lock-function";
-import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, LITE_AREA_KEY, LOCK_FUNCTION_KEY, PARAMETER_SET_ID, SECURE_SIDE_KEY } from "./ids";
+import { GLAZING_TYPE_KEY, TEMPERATURE_RISE_KEY, EXIT_ENCLOSURE_KEY, HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, LITE_AREA_KEY, LOCK_FUNCTION_KEY, PARAMETER_SET_ID, SECURE_SIDE_KEY } from "./ids";
 
 export const OPENINGS_PARAMETER_SET: PackParameterSet = {
   id: PARAMETER_SET_ID,
@@ -27,6 +27,21 @@ export const OPENINGS_PARAMETER_SET: PackParameterSet = {
       unit: "m2",
       group: "Openings",
       description: "The glazed area of the door's vision lites, all leaves together, as the designer supplies it. Blank is not known, never no lite: write 0 for a door with none. Checked against the rating table's max_lite_area column.",
+    },
+    {
+      key: GLAZING_TYPE_KEY, label: "Glazing type (Openings)", classes: ["arch.door"],
+      valueType: "text", maxLength: 80, group: "Openings",
+      description: "Project glazing designation for a door with a vision lite. Match the rating table text exactly.",
+    },
+    {
+      key: TEMPERATURE_RISE_KEY, label: "Temperature rise (Openings)", classes: ["arch.door"],
+      valueType: "quantity", kind: "temperature_delta", unit: "K", group: "Openings",
+      description: "Door temperature-rise rating on the test basis used by the project table. Supply a difference in kelvins.",
+    },
+    {
+      key: EXIT_ENCLOSURE_KEY, label: "Exit enclosure (Openings)", classes: ["arch.door"],
+      valueType: "choice", choices: ["YES", "NO"], group: "Openings",
+      description: "Does this door serve an exit enclosure? Blank leaves enclosure-specific comparisons unchecked.",
     },
     {
       // Idea 354.

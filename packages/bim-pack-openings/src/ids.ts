@@ -25,6 +25,9 @@ export const RATING_TABLE_DOOR_COLUMN = "min_door_rating_hr";
  * (an area; m2 unless the column names another unit). The designer saves the numbers; the add-on ships none.
  */
 export const RATING_TABLE_LITE_COLUMN = "max_lite_area";
+export const GLAZING_TYPE_KEY = "openings.glazing_type";
+export const TEMPERATURE_RISE_KEY = "openings.temperature_rise";
+export const EXIT_ENCLOSURE_KEY = "openings.exit_enclosure";
 /** Idea 326: the door's vision lite area, all leaves together, as the designer supplies it (m2). */
 export const LITE_AREA_KEY = "openings.lite_area";
 
@@ -124,6 +127,10 @@ export const RULE_IDS = {
   visionLiteArea: "openings.vision_lite_area",
   /** Idea 326: a rated door has a vision lite area written, but it can't be compared with a saved limit. */
   visionLiteNotChecked: "openings.vision_lite_not_checked",
+  glazingType: "openings.glazing_type_mismatch",
+  glazingNotChecked: "openings.glazing_not_checked",
+  temperatureRise: "openings.temperature_rise_over_limit",
+  temperatureNotChecked: "openings.temperature_rise_not_checked",
 } as const;
 
 /**

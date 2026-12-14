@@ -26,6 +26,8 @@ export interface GateDoor {
   readonly exit?: { readonly load: number; readonly egress: string | null; readonly widthMm?: number };
   /** Idea 326: Vision lite area (Openings), in m², where a door has one. */
   readonly lite?: number;
+  readonly glazing?: string | null;
+  readonly rise?: number | null;
   /** Batch 12: Designated exit (Openings), where a door has one. */
   readonly designated?: boolean;
   /** The one rule a miswired door raises; null for a clean door. */
@@ -173,6 +175,10 @@ export const GATE_DOORS: readonly GateDoor[] = [
   // doesn't read (stored as -1), so it can't be compared.
   { id: "D-F21", wallHours: 1, rating: "45 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, lite: 0.8, expect: RULE_IDS.visionLiteArea, fix: [setValues(["D-F21"], { "openings.lite_area": 0.3 })] },
   { id: "D-F22", wallHours: 1, rating: "45 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, lite: -1, expect: RULE_IDS.visionLiteNotChecked, fix: [setValues(["D-F22"], { "openings.lite_area": 0.3 })] },
+  { id: "D-F23", wallHours: 1, rating: "45 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, lite: 0.3, glazing: "B", expect: RULE_IDS.glazingType, fix: [setValues(["D-F23"], { "openings.glazing_type": "A" })] },
+  { id: "D-F24", wallHours: 1, rating: "45 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, lite: 0.3, glazing: null, expect: RULE_IDS.glazingNotChecked, fix: [setValues(["D-F24"], { "openings.glazing_type": "A" })] },
+  { id: "D-F25", wallHours: 1, rating: "45 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, lite: 0.3, rise: 13, expect: RULE_IDS.temperatureRise, fix: [setValues(["D-F25"], { "openings.temperature_rise": 10 })] },
+  { id: "D-F26", wallHours: 1, rating: "45 min", operation: "SINGLE_SWING_LEFT", handing: "LH", pair: false, set: STD, lite: 0.3, rise: null, expect: RULE_IDS.temperatureNotChecked, fix: [setValues(["D-F26"], { "openings.temperature_rise": 10 })] },
 ];
 
 export const wallOf = (doorId: string) => doorId.replace(/^D-/, "W-");
@@ -191,7 +197,9 @@ export function gateCommands(): unknown[] {
       if (d.exit.egress !== null) values["openings.egress_direction"] = d.exit.egress;
     }
     if (d.designated !== undefined) values["openings.egress_door"] = d.designated;
-    if (d.lite !== undefined) values["openings.lite_area"] = d.lite;
+    values["openings.lite_area"] = d.lite ?? 0.05;
+    if (d.glazing !== null) values["openings.glazing_type"] = d.glazing ?? "A";
+    if (d.rise !== null) values["openings.temperature_rise"] = d.rise ?? 10;
     raws.push(door(d.id, wallOf(d.id), values, d.exit?.widthMm ?? (d.pair ? 1800 : 900)));
     if (d.set) raws.push(saveSet(setOf(d.id), d.set));
     if (d.set && d.expect !== RULE_IDS.hardwareSetMissing) raws.push(setValues([d.id], { "openings.hardware_set": setOf(d.id) }));

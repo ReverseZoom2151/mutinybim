@@ -29,9 +29,10 @@ export function saveTable(entry: Record<string, unknown> = TEST_RATING_TABLE, re
  */
 export const GATE_RATING_TABLE = {
   ...TEST_RATING_TABLE,
-  columns: [...TEST_RATING_TABLE.columns, { key: "max_lite_area", label: "Largest vision lite", unit: "m2" }],
+  columns: [...TEST_RATING_TABLE.columns, { key: "max_lite_area", label: "Largest vision lite", unit: "m2" },
+    { key: "required_glazing_type", label: "Glass" }, { key: "max_temperature_rise", label: "Rise", unit: "K" }],
   rows: [
-    [1, 0.6, 0.5],
-    [2, 1.25, 0.1],
+    [1, 0.6, 0.5, "A", 12],
+    [2, 1.25, 0.1, "A", 12],
   ],
 } as const;

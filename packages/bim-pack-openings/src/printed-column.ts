@@ -4,7 +4,7 @@
  * row is joined to the model's door with the same mark, the rule's verdict on that door is read, and every disagreement
  * is classed: a model error, a rule error or a design question.
  *
- * Only `openings.exit_clear_width` against a printed door width is joined so far (`PRINTED_COLUMN_RULES`). The verdict
+ * The built-in width check runs directly. Other columns accept explicitly sourced verdicts. The width verdict
  * is the rule's own (`exitWidthVerdict`, the same lookup and comparison the rule runs), and the printed width is held to
  * the same exit table row. Nothing here is a code value: the minimum widths come from the exit table saved in the model,
  * and the tolerance for "the same width" is the caller's.
@@ -38,7 +38,17 @@ export interface DisagreementCall {
   readonly why: string;
 }
 
+export interface SuppliedVerdict {
+  readonly elementId: string;
+  readonly modelValue: string;
+  readonly printedValue: string;
+  readonly modelVerdict: "passes" | "fails" | null;
+  readonly printedVerdict: "passes" | "fails" | null;
+}
+
 export interface PrintedColumnInput {
+  /** For another rule, give its source and both verdicts. Use tolerance "exact" for the formatted text. */
+  readonly supplied?: { readonly source: string; readonly verdicts: readonly SuppliedVerdict[] };
   readonly rule: string;
   /** Where the printed values come from: the sheet, schedule and issue. */
   readonly source: string;
@@ -67,6 +77,7 @@ export interface JoinRow {
   readonly printed: string | null;
   /** The printed value and the model's, as lengths in the model's units; null when there is none or it doesn't read. */
   readonly printedLength: string | null;
+  readonly modelValue?: string;
   readonly modelLength: string | null;
   /** The rule's verdict on the model's door, and the same rule held to the printed value; null when it doesn't apply. */
   readonly modelVerdict: "passes" | "fails" | null;
@@ -77,7 +88,8 @@ export interface JoinRow {
 }
 
 export interface PrintedColumnJoin {
-  readonly rule: PrintedColumnRule;
+  readonly rule: string;
+  readonly verdictSource?: string;
   readonly printedValue: string;
   readonly source: string;
   readonly column: string;
@@ -105,11 +117,21 @@ function writtenLength(text: string): number | null {
 const byMark = (a: JoinRow, b: JoinRow) => (a.mark < b.mark ? -1 : a.mark > b.mark ? 1 : 0);
 
 export function printedColumnJoin(model: Pick<ModelState, "elements" | "settings">, input: PrintedColumnInput): PrintedColumnResult {
-  if (!(input.rule in PRINTED_COLUMN_RULES)) {
+  const width = input.rule === RULE_IDS.exitClearWidth;
+  if (width && input.supplied) return { refused: "The exit-width rule always uses the saved exit table." };
+  if (!width && !input.supplied) {
     return { refused: `A printed column can be joined to ${Object.keys(PRINTED_COLUMN_RULES).join(", ")} so far, not "${input.rule}".` };
   }
-  const rule = input.rule as PrintedColumnRule;
-  const toleranceMm = writtenLength(input.tolerance);
+  const rule = input.rule;
+  const supplied = new Map<string, SuppliedVerdict>();
+  if (input.supplied) {
+    if (input.tolerance !== "exact" || !input.supplied.source.trim()) return { refused: "Supply a rule source and use exact text comparison." };
+    for (const item of input.supplied.verdicts) {
+      if (supplied.has(item.elementId)) return { refused: "Duplicate verdict for door " + item.elementId };
+      supplied.set(item.elementId, item);
+    }
+  }
+  const toleranceMm = width ? writtenLength(input.tolerance) : 0;
   if (toleranceMm === null || toleranceMm < 0) return { refused: `The tolerance "${input.tolerance}" isn't a length of 0 or more with its unit, such as "1 mm" or "1/8\\"".` };
   const units = unitSystemOf(model);
   const len = (mm: number) => lengthText(mm, units);
@@ -160,6 +182,30 @@ export function printedColumnJoin(model: Pick<ModelState, "elements" | "settings
       continue;
     }
     const el = els[0]!;
+    if (input.supplied) {
+      const result = supplied.get(el.id);
+      if (!result || result.printedValue !== value || !value.trim() || !result.modelValue.trim()) {
+        rows.push({ ...base(mark, els, value), ...none, status: "not_checked", why: "no supplied verdict for this door and printed value" });
+        continue;
+      }
+      const { modelVerdict, printedVerdict, modelValue } = result;
+      const facts = { ...base(mark, els, value), ...none, modelValue, modelVerdict, printedVerdict };
+      if (modelVerdict === null || printedVerdict === null) {
+        rows.push({ ...facts, status: "not_checked", why: "the supplied rule left a verdict undecided" });
+        continue;
+      }
+      if (modelValue === value && modelVerdict === "passes" && printedVerdict === "passes") {
+        rows.push({ ...facts, status: "agree", why: "both supplied verdicts pass on identical values" });
+        continue;
+      }
+      const proposal: JoinedClass = modelValue !== value
+        ? { by: "proposed", value: "model", why: "the supplied model value differs from the printed text" }
+        : { by: "proposed", value: "design", why: "the values agree but a supplied verdict fails" };
+      const call = calls.get(mark);
+      const cls: JoinedClass = call ? { value: call.class, by: "person", why: call.why } : proposal;
+      rows.push({ ...facts, status: "disagree", class: cls, why: proposal.why });
+      continue;
+    }
     const printedMm = writtenLength(value);
     if (printedMm === null || printedMm <= 0) {
       rows.push({ ...base(mark, els, value), ...none, status: "unreadable", why: `the printed value "${value}" isn't a length above 0 with its unit, such as "900 mm" or "3'-0\\""` });
@@ -215,5 +261,7 @@ export function printedColumnJoin(model: Pick<ModelState, "elements" | "settings
     if (row.class) classes[row.class.value]++;
   }
   notes.push("A proposed class is the facts' reading, not a review: a model error says the model doesn't carry the printed value; a design question says the printed value itself fails the rule. A rule error is a person's call (calls).");
-  return { rule, printedValue: PRINTED_COLUMN_RULES[rule], source: input.source, column: input.column, tolerance: input.tolerance, counts, classes, rows, notes };
+  if (input.supplied) notes.push("The named source supplied both verdicts and model text. The join compares formatted text exactly.");
+  return { rule, ...(input.supplied ? { verdictSource: input.supplied.source } : {}),
+    printedValue: width ? PRINTED_COLUMN_RULES[RULE_IDS.exitClearWidth] : input.column, source: input.source, column: input.column, tolerance: input.tolerance, counts, classes, rows, notes };
 }

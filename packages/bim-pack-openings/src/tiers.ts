@@ -65,7 +65,7 @@ export const RULE_BASIS: { readonly [K in AnyOpeningsRuleId]: RuleBasis } = {
     // With no rating kind loaded the closing rules skip every door; with the host missing, or a wall rating that
     // doesn't read or reads as implausible, a door not rated itself.
     // Idea 326: the lite rules read the same table pick and row, so they go silent with it.
-    notChecked: { standsFor: ["openings.door_rating_mismatch", "openings.rated_door_closer", "openings.rated_door_latching", "openings.rated_door_leaf_closing", "openings.rated_door_hold_open", "openings.vision_lite_area"] },
+    notChecked: { standsFor: ["openings.door_rating_mismatch", "openings.rated_door_closer", "openings.rated_door_latching", "openings.rated_door_leaf_closing", "openings.rated_door_hold_open", "openings.vision_lite_area", "openings.glazing_type_mismatch", "openings.temperature_rise_over_limit"] },
   },
   "openings.door_rating_mismatch": { tier: "life_safety", citation: slot("Closure fire-protection rating by fire-separation rating (the closure rating table)") },
   "openings.door_rating_unreadable": {
@@ -131,6 +131,10 @@ export const RULE_BASIS: { readonly [K in AnyOpeningsRuleId]: RuleBasis } = {
   },
   // Idea 326: glazing in rated doors.
   "openings.vision_lite_area": { tier: "life_safety", citation: slot(GLAZING) },
+  "openings.glazing_type_mismatch": { tier: "life_safety", citation: slot(GLAZING) },
+  "openings.glazing_not_checked": { tier: "life_safety", citation: slot(GLAZING), notChecked: { standsFor: ["openings.glazing_type_mismatch"] } },
+  "openings.temperature_rise_over_limit": { tier: "life_safety", citation: slot("Door temperature rise for this separation and exit enclosure") },
+  "openings.temperature_rise_not_checked": { tier: "life_safety", citation: slot("Door temperature rise for this separation and exit enclosure"), notChecked: { standsFor: ["openings.temperature_rise_over_limit"] } },
   "openings.vision_lite_not_checked": { tier: "life_safety", citation: slot("Same clause as openings.vision_lite_area"), notChecked: { standsFor: ["openings.vision_lite_area"] } },
 
   // Layout rules (ids.ts LAYOUT_RULE_IDS). A leaf that can't open narrows the way out through the door.

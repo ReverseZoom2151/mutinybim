@@ -138,3 +138,54 @@ describe("the rating table's lite column", () => {
     expect(refusal(set, emptyModel("m"), saveTable({ ...LITE_TABLE, rows: [[1, 0.6, null]] }))).toContain("column max_lite_area, row 1");
   });
 });
+
+describe("saved wall and exit-enclosure criteria", () => {
+  const table = {
+    ...LITE_TABLE,
+    columns: [...LITE_TABLE.columns,
+      { key: "required_glazing_type", label: "Glass" },
+      { key: "max_temperature_rise", label: "Rise", unit: "K" },
+      { key: "exit_required_glazing_type", label: "Exit glass" },
+      { key: "exit_max_temperature_rise", label: "Exit rise", unit: "delta_degF" },
+      { key: "exit_max_lite_area", label: "Exit lite", unit: "mm2" },
+    ],
+    rows: [[1, 0.6, 0.5, "A", 18, "A", 18, 200000]],
+  };
+  function sample(glass: string | null, rise: number | null, exit: string | null = "YES", area = 0.2, entry: Record<string, unknown> = table) {
+    return apply(set, oneDoor(area, entry), [setValues(["D-1"], {
+      "openings.glazing_type": glass, "openings.temperature_rise": rise, "openings.exit_enclosure": exit,
+    })]);
+  }
+
+  it("uses temperature differences and square millimetres, including equality, only on the designated enclosure", () => {
+    expect(rules(sample("A", 10))).toEqual([]);
+    expect(rules(sample("B", 11, "YES", 0.21))).toEqual([R.glazingType, R.temperatureRise, R.visionLiteArea]);
+    expect(rules(sample("A", 11, "NO", 0.21))).toEqual([]);
+    expect(rules(sample("A", 19, "NO"))).toEqual([R.temperatureRise]);
+    expect(rules(sample(null, 19, "NO", 0))).toEqual([R.temperatureRise]);
+  });
+
+  it("distinguishes unknown designation, missing fields and missing limits from a mismatch", () => {
+    expect(rules(sample("A", 11, null))).toEqual([R.glazingNotChecked, R.temperatureNotChecked, R.visionLiteNotChecked]);
+    expect(rules(sample(null, null))).toEqual([R.glazingNotChecked, R.temperatureNotChecked]);
+    expect(rules(sample("A", 10, "NO", 0.2, LITE_TABLE))).toEqual([R.glazingNotChecked, R.temperatureNotChecked]);
+    expect(rules(sample("A", 10, "YES", 0.2, LITE_TABLE))).toEqual([R.glazingNotChecked, R.temperatureNotChecked, R.visionLiteNotChecked]);
+    expect(rules(sample("B", 19, null))).toContain(R.temperatureRise);
+  });
+
+  it("preserves a proven wall mismatch when exit rows conflict, regardless of order", () => {
+    const rows = [...table.rows, [1, 0.6, 0.5, "A", 18, "B", 36, 200000]];
+    for (const order of [rows, [...rows].reverse()]) {
+      const result = findings(sample("A", 19, "YES", 0.2, { ...table, rows: order }));
+      expect(result.map(f => f.rule).sort()).toEqual([R.glazingNotChecked, R.temperatureNotChecked, R.temperatureRise].sort());
+      for (const f of result) expect(f.elementIds).toEqual(["D-1", "W-1", RT].sort());
+    }
+  });
+
+  it("refuses empty designations, negative ratings and unrelated units before saving", () => {
+    for (const [index, bad] of [[3, " "], [4, -1], [5, 5], [6, null]] as const) {
+      expect(RATING_TABLE_SCHEMA.safeParse({ ...table, rows: [table.rows[0]!.map((v, i) => i === index ? bad : v)] }).success).toBe(false);
+    }
+    expect(RATING_TABLE_SCHEMA.safeParse({ ...table, columns: table.columns.map((c, i) => i === 4 ? { ...c, unit: "mm" } : c) }).success).toBe(false);
+  });
+});

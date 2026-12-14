@@ -47,6 +47,12 @@ export function toSquareMetres(value: number, unit: string | undefined): number 
 /** Square metres per one of `unit` (none means square metres), or null when it isn't an area. */
 export const squareMetresPer = (unit: string | undefined): number | null => toSquareMetres(1, unit);
 
+/** Temperature rise is a difference. Never apply an absolute temperature offset. */
+export function riseKelvin(value: number, unit: string | undefined): number | null {
+  const u = findUnit(unit?.trim() || "K", "temperature_delta") as UnitFor<"temperature_delta"> | null;
+  return u === null ? null : convert(value, u, "K");
+}
+
 /** A model length in millimetres, in feet (a finding's `at`), converted by bim-units. */
 export const feetOf = (mm: number): number => convert(mm, "mm", "ft");
 

@@ -101,18 +101,23 @@ existing rule's `version` moves:
   `openings.exit_clear_width` shares its lookup and comparison with the read (`exitWidthVerdict`) and decides exactly
   as before. A script gives one printed column read off an issued schedule (each door's mark and printed value, with
   where it comes from) and names the rule; the read joins each printed row to the door with that mark and reads the
-  rule's verdict. So far it joins printed door widths to `openings.exit_clear_width`, and holds the printed width to
+  rule's verdict. It joins printed door widths to `openings.exit_clear_width`, and holds the printed width to
   the same exit table row. Each row is `agree`, `disagree`, `not_checked`, `unreadable` (a printed value with no unit),
   `unprinted`, `unmodelled` or `ambiguous` (a mark twice), never a pass by default. A disagreement is classed: a model
   width that isn't the printed width is a proposed model error; a printed width the rule flags (or one at the limit) is
   a proposed design question; a rule error (the table row is wrong for the door) is a person's call, given in `calls`,
   which also overrides a proposal. The tolerance for "the same width" is the script's own. The worked script,
-  `examples/opt-in/openings-printed-column.ts`, uses a made-up printed schedule.
-- Vision lites in rated doors (idea 326, first step): the door field "Vision lite area (Openings)"
+  `examples/opt-in/openings-printed-column.ts`, uses a made-up printed schedule. For other rules, set
+  `tolerance` to `"exact"` and supply `supplied.source` and `supplied.verdicts` with the element ID, model
+  and printed text and the two verdicts. The example uses OP-5's actual operation and a sample brief.
+  Missing verdicts, including a changed printed value, leave the row unchecked. The rule author is
+  responsible for computing both verdicts from the same model and print issue.
+- Vision lites in rated doors (idea 326): the door field "Vision lite area (Openings)"
   (`openings.lite_area`, m²), an optional `max_lite_area` column on the rating table, and two rules, each version 1:
   `openings.vision_lite_area` and `openings.vision_lite_not_checked`. A rating table with a `max_lite_area` column
   that isn't an area, or with a cell that isn't an area of 0 or more, is now refused when it is saved. No existing
-  rule decides differently; `openings.rating_not_checked` now also stands for the lite check in the tier table.
+  rating threshold changes. The same saved wall row can carry glazing designations and temperature-rise limits,
+  with additional exit enclosure constraints. Four new rules report mismatches and missing evidence separately.
 - A door's lock function as typed data (idea 354, first step): the door field "Lock function (Openings)"
   (`openings.lock_function`: PASSAGE, PRIVACY, STOREROOM, ENTRANCE or CLASSROOM), the lock-function table
   (`openings.lock_function_table`, rows of a space use and a function it expects) and one layout rule, version 1:
@@ -190,7 +195,7 @@ detached values.
 | `openings.door_rating_handover` | `{ doors: [{ elementId, readBy? }] }` (1–200 doors, one row each) | `{ doors }`, with status, annotation, rated duration where known, and reading method |
 | `openings.access_gaps` | `{ levels: [{ name, doors }] }` (door ids) | `{ readerDoors, unnamed, unclear, notes }`; `unnamed` lists the card-reader doors no level names |
 | `openings.closure_label` | `{ elementId }` | `{ elementId, closure, operation, hostId, rating, schedule }`; `label` is null, with `why`, for an element that isn't a door |
-| `openings.printed_column` | `{ rule, source, column, rows: [{ mark, value }], tolerance, calls? }` (values and tolerance with their unit) | `{ counts, classes, rows: [{ mark, status, printedLength, modelLength, modelVerdict, printedVerdict, class?, why }], notes }` |
+| `openings.printed_column` | `{ rule, source, column, rows: [{ mark, value }], tolerance, supplied?, calls? }` (values and tolerance with their unit) | `{ counts, classes, rows: [{ mark, status, printedLength, modelLength, modelVerdict, printedVerdict, class?, why }], notes }` |
 | `openings.door_devices` | `{ elementId, mounting? }` (`reader`, `rex`: `{ alongMm?, heightMm? }`; `strike`: `{ heightMm? }`; `contact`: `{ alongMm? }`) | `{ placed: true, handing, secureSide, latchJamb, devices, notes }`, or `{ placed: false, why }` |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
@@ -216,8 +221,8 @@ Blank annotation, explicit NR/zero, and held/unreadable are distinct. None is re
   card reader when the opening library's "Reader" column for its security type starts with "Yes"; one that starts
   with "No" has none, and anything else (project-specific, TBD, a code the library doesn't hold) is listed as
   `unclear`, never guessed. A door that names no security type isn't counted as a reader door.
-- `printed_column` needs every door, since a printed mark with no door is one of the things it reports, and the exit
-  table the rule reads: a script whose reads leave out "opening" or "service_catalog" is refused.
+- `printed_column` needs every door, since a printed mark with no door is one of the things it reports, and the built-in width check also needs the exit
+  table. For widths, a script whose reads leave out "opening" or "service_catalog" is refused.
 - `showcase_commands` keeps the once-per-model rule for the example tables, which reads the model's catalog records.
   When it can see none (the script's reads leave out "service_catalog", or the model has none), it refuses rather
   than guess. `tables: "add"` says the model has no rating, exit or lock-function table and adds all three; `tables: "never"` adds none.
@@ -319,10 +324,29 @@ Each check, and what it rests on:
   in its optional `max_lite_area` column (m² unless the column names another area unit; converted by bim-units). The
   designer saves the limit; the add-on ships none. It reads the same table and row as the rating check, so it is
   silent where `openings.rating_not_checked` speaks. A door with no lite area written is left unchecked, never passed
-  as "no lite": write 0 for a door with none. Glazing type, wired glass and temperature rise are not checked.
+  as "no lite": write 0 for a door with none.
 - `openings.vision_lite_not_checked` (info, 0.11.0): a door in a rated wall has a lite area written, but it can't be
   compared: the value doesn't read as an area of 0 or more, the table has no `max_lite_area` column (for a lite above
   0), or the table's rows for the wall disagree on it.
+- `openings.glazing_type_mismatch` compares the door's `openings.glazing_type` with the saved
+  `required_glazing_type` for the wall rating. Use the same project designation, including case, on
+  both. The check trims outer whitespace. A recorded zero lite area skips glazing. When a table
+  asks for glazing and the lite area is unknown, `openings.glazing_not_checked` requests evidence.
+- `openings.temperature_rise_over_limit` compares the door's `openings.temperature_rise` with
+  `max_temperature_rise`, including for solid doors. Use a temperature difference in K on the door.
+  Table columns default to K and can declare a difference unit such as `delta_degF`. Supply ratings
+  and limits on the same test basis. The reader cannot reconcile different test methods or durations.
+- Set `openings.exit_enclosure` to YES or NO explicitly. YES also checks `exit_max_lite_area`,
+  `exit_required_glazing_type` and `exit_max_temperature_rise` in the same row. The smaller of two
+  supplied maxima governs. A blank designation leaves exit-specific criteria unchecked. The rule
+  never infers an enclosure from a door mark, swing or egress designation.
+- Missing evidence, absent applicable criteria and conflicting rows produce information findings
+  (`openings.glazing_not_checked`, `openings.temperature_rise_not_checked` or
+  `openings.vision_lite_not_checked`). An independent known violation can still appear. Legacy
+  records with neither the new fields nor corresponding columns leave those comparisons inactive.
+  On OP-101 run `openings-sort-findings` to compare OP-1's sample glazing and rise, read OP-2's
+  missing rating and see the separate OP-4 lock question. No code limits or product classifications
+  ship with these checks.
 
 Every finding about a hardware set names the door and the set's record (batch 13).
 - `openings.hardware_set_missing` (warning): flags a door that names no hardware set saved in the model, once the

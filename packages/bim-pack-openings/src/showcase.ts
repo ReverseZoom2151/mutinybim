@@ -14,7 +14,7 @@
  */
 import { catalogRecords, type BimElement, type CatalogEntryType } from "@permitzip/bim-kernel";
 import { DOOR_SCHEDULE } from "./schedules";
-import { EXIT_TABLE_TYPE, LIBRARY_KEYS, LITE_AREA_KEY, LOCK_FUNCTION_KEY, LOCK_TABLE_SLOT, LOCK_TABLE_TYPE, OCCUPANT_LOAD_KEY, RATING_TABLE_LITE_COLUMN, RATING_TABLE_TYPE, SECURE_SIDE_KEY } from "./ids";
+import { EXIT_ENCLOSURE_KEY, GLAZING_TYPE_KEY, TEMPERATURE_RISE_KEY, EXIT_TABLE_TYPE, LIBRARY_KEYS, LITE_AREA_KEY, LOCK_FUNCTION_KEY, LOCK_TABLE_SLOT, LOCK_TABLE_TYPE, OCCUPANT_LOAD_KEY, RATING_TABLE_LITE_COLUMN, RATING_TABLE_TYPE, SECURE_SIDE_KEY } from "./ids";
 
 /** Where the sheet's walls and doors go, and the prefix of every id it creates. */
 export interface ShowcaseOptions {
@@ -110,11 +110,16 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
         columns: [
           { key: "wall_rating_hr", label: "Wall rating", unit: "h" },
           { key: "min_door_rating_hr", label: "Minimum door rating", unit: "h" },
+          { key: "required_glazing_type", label: "Example glazing" },
+          { key: "max_temperature_rise", label: "Temperature rise", unit: "K" },
+          { key: "exit_max_temperature_rise", label: "Exit temperature rise", unit: "K" },
+          { key: "exit_required_glazing_type", label: "Exit glazing" },
+          { key: "exit_max_lite_area", label: "Exit lite area", unit: "m2" },
           { key: RATING_TABLE_LITE_COLUMN, label: "Largest vision lite", unit: "m2" },
         ],
         rows: [
-          [1, 0.6, 0.5],
-          [2, 1.25, 0.25],
+          [1, 0.6, "Sample A", 18, 12, "Sample A", 0.5, 0.5],
+          [2, 1.25, "Sample B", 12, 10, "Sample B", 0.25, 0.25],
         ],
         citation: { ...EXAMPLE },
       },
@@ -158,14 +163,14 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     hardwareSet("exterior", "Exterior: closer, latch", {}),
     door(1, 1500, {
       "arch.fire_rating": "60 min",
-      [LITE_AREA_KEY]: 0.8,
+      [LITE_AREA_KEY]: 0.8, [GLAZING_TYPE_KEY]: "Sample B", [TEMPERATURE_RISE_KEY]: 15, [EXIT_ENCLOSURE_KEY]: "YES",
       [OCCUPANT_LOAD_KEY]: 60,
       "openings.egress_direction": "INWARD",
       "openings.hardware_set": set("stair"),
       ...lib({ ...NO, doorType: "DT-HM-FR-60-SYS", frameType: "FT-HM-FR-60-SYS", hardwareSet: "HW-AC-STC46-98-9975-PANIC", securityType: "SEC-NONE", fire: "YES", fireRating: "60 min", egress: "YES" }),
     }),
     door(2, 4500, {
-      [SECURE_SIDE_KEY]: "INWARD",
+      [SECURE_SIDE_KEY]: "INWARD", [EXIT_ENCLOSURE_KEY]: "NO", [LITE_AREA_KEY]: 0,
       "arch.fire_rating": "NR",
       "openings.hardware_set": set("office"),
       ...lib({ ...NO, doorType: "DT-HM-AC-STC46-1.6MM", frameType: "FT-HM-AC-STC46-1.6MM", hardwareSet: "HW-AC-STC46-L9492-EPT", securityType: "SEC-EM-READER", electrified: "YES", securityDevices: "YES" }),
@@ -186,7 +191,7 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     cabinet("in-swing", x + 1300, y - 13500),
     cabinet("clear", x + 2260, y - 13500),
     // 0.10.0 (#358): a rolling door in the same rated wall, with no library fields: the rating rule reads it like the others.
-    door(5, 3000, { "architecture.door_operation": "ROLLINGUP", "arch.fire_rating": "45 min", "openings.hardware_set": set("exterior") }),
+    door(5, 3000, { [LITE_AREA_KEY]: 0, [EXIT_ENCLOSURE_KEY]: "NO", [TEMPERATURE_RISE_KEY]: 15, "architecture.door_operation": "ROLLINGUP", "arch.fire_rating": "45 min", "openings.hardware_set": set("exterior") }),
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },
@@ -194,8 +199,10 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
       paragraphs: [
         { runs: [{ text: "DOOR REVIEW  /  SYNTHETIC EXAMPLES", bold: true }] },
         { runs: [{ text: "OP-1   Compare the printed width with the exit rule using openings.printed_column. Check its 0.8 m² vision lite against the saved rating table." }] },
+        { runs: [{ text: "OP-1   Sample B instead of A. Rise 15 K exceeds the sample exit limit of 12 K. OP-2 has no rise entered. Run openings.sort_findings." }] },
         { runs: [{ text: "OP-2   Run openings.door_devices with sample mounting distances. The reader sits on the free face and the request-to-exit device on the secure face." }] },
         { runs: [{ text: "OP-4   Is passage intended for this sleeping room? The sample lock table suggests privacy. Ask the designer before changing it." }] },
+        { runs: [{ text: "OP-5   Compare rolling operation with the sample printed column using supplied rule verdicts in openings.printed_column." }] },
       ] },
     { type: "create_text_note", itemId: `${p}-rating-handover-note`, ownerId: `${p}-sheet`, at: { x: 24, y: 24 }, width: 270, textSize: 4,
       paragraphs: [

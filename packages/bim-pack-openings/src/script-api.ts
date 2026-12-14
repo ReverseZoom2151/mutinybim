@@ -186,9 +186,9 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
   {
     name: "openings.printedColumn",
     summary:
-      "Joins a printed schedule column to a rule's verdict by door mark, and classes each disagreement as a model error, a rule error or a design question. So far: printed door widths against openings.exit_clear_width, held to the same exit table row. A class is proposed only where the facts decide it; a rule error is a person's call, given in calls. Reads only.",
+      "Joins a printed schedule column to a rule's verdict by door mark, and classes each disagreement as a model error, a rule error or a design question. Exit widths use the saved exit table. Other columns accept sourced element verdicts and exact text comparison. A class is proposed only where the facts decide it; a rule error is a person's call, given in calls. Reads only.",
     signature:
-      'printedColumn(model: ModelState, input: { rule: "openings.exit_clear_width"; source: string; column: string; rows: { mark: string; value: string }[]; tolerance: string; calls?: { mark: string; class: "model" | "rule" | "design"; why: string }[] }): { counts, classes, rows: { mark, status, printedLength, modelLength, modelVerdict, printedVerdict, class?, why }[], notes } | { refused }',
+      'printedColumn(model: ModelState, input: { rule: string; supplied?: { source: string; verdicts: { elementId: string; modelValue: string; printedValue: string; modelVerdict: "passes" | "fails" | null; printedVerdict: "passes" | "fails" | null }[] }; source: string; column: string; rows: { mark: string; value: string }[]; tolerance: string; calls?: { mark: string; class: "model" | "rule" | "design"; why: string }[] }): { counts, classes, rows: { mark, status, printedLength, modelLength, modelVerdict, printedVerdict, class?, why }[], notes } | { refused }',
     example:
       'const r = openings.printedColumn(model, { rule: "openings.exit_clear_width", source: "A-601 door schedule (synthetic)", column: "WIDTH", tolerance: "1 mm", rows: [{ mark: "OP-1", value: "900 mm" }] });\nreturn "refused" in r ? r.refused : r.rows.map((x) => x.mark + ": " + x.status);',
     topics: ["printed schedule", "door schedule", "exit width", "door width", "second reviewer"],

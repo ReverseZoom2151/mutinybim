@@ -6,7 +6,7 @@
  */
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import type { ModelState } from "@permitzip/bim-kernel";
-import { OCCUPANT_LOAD_KEY, OPENINGS_READS, OPENINGS_READ_IDS, OPENINGS_SCRIPT_ENTRIES, RULE_IDS, openings, printedColumnJoin, type PrintedColumnInput, type PrintedColumnJoin } from "../src";
+import { OCCUPANT_LOAD_KEY, OPENINGS_READS, OPENINGS_READ_IDS, OPENINGS_SCRIPT_ENTRIES, RULE_IDS, openings, printedColumnJoin, type PrintedColumnInput, type SuppliedVerdict, type PrintedColumnJoin } from "../src";
 import { saveExitTable } from "./fixtures/exit-table";
 import { apply, door, emptyModel, level, openingsSet, wall } from "./helpers/model";
 
@@ -160,5 +160,32 @@ describe("the openings.printed_column read", () => {
     expect(read(PRINTED, { holdsAll: (k) => k !== "service_catalog" })).toEqual({ refused: 'This script\'s reads don\'t hold the exit table the rule reads. Add "service_catalog" to reads.kinds.' });
     expect(read({ ...PRINTED, colum: "WIDTH" }, { holdsAll: () => true })).toMatchObject({ refused: expect.stringContaining("openings.printed_column input") });
     expect(read({ ...PRINTED, source: " " }, { holdsAll: () => true })).toMatchObject({ refused: expect.stringContaining("where the printed values come from") });
+  });
+});
+
+describe("other printed columns with supplied rule verdicts", () => {
+  const m = model();
+  const verdict = { elementId: "D-1", modelValue: "A", printedValue: "B", modelVerdict: "passes", printedVerdict: "fails" } as const;
+  const input = {
+    ...PRINTED, column: "TYPE", tolerance: "exact", rule: "example.type", rows: [{ mark: "D-1", value: "B" }],
+    supplied: { source: "Synthetic type matrix", verdicts: [verdict] },
+  };
+
+  it("joins by mark and element, preserves source and allows an explicit rule call", () => {
+    const j = join(m, input);
+    expect(j.verdictSource).toBe("Synthetic type matrix");
+    expect(row(j, "D-1")).toMatchObject({ status: "disagree", modelVerdict: "passes", printedVerdict: "fails", class: { value: "model" } });
+    expect(row(join(m, { ...input, calls: [{ mark: "D-1", class: "rule", why: "wrong table" }] }), "D-1")?.class).toMatchObject({ value: "rule", by: "person" });
+    const check = (v: Partial<SuppliedVerdict>) => row(join(m, { ...input, supplied: { ...input.supplied, verdicts: [{ ...verdict, ...v }] } }), "D-1");
+    expect(check({ modelValue: "B" })?.class?.value).toBe("design");
+    expect(check({ modelValue: "B", printedVerdict: "passes" })?.status).toBe("agree");
+    expect(check({ modelVerdict: null })?.status).toBe("not_checked");
+    expect(check({ printedValue: "C" })?.status).toBe("not_checked");
+    expect(check({ elementId: "D-2" })?.status).toBe("not_checked");
+  });
+
+  it("never substitutes supplied verdicts for the saved exit table or guesses between duplicates", () => {
+    expect(printedColumnJoin(m, { ...input, rule: RULE_IDS.exitClearWidth })).toHaveProperty("refused");
+    expect(printedColumnJoin(m, { ...input, supplied: { ...input.supplied, verdicts: [verdict, verdict] } })).toHaveProperty("refused");
   });
 });

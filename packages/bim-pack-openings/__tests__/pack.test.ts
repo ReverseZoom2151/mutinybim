@@ -33,9 +33,9 @@ describe("openings pack manifest", () => {
     expect(set.has("openings")).toBe(true);
   });
 
-  it("owns exactly twenty rule ids (slice 1, OP-7's exit rules, egress rules from OP-6 and batches 7, 10 and 12, and batch 13 and 14's splits), all in its own namespace", () => {
-    expect(ALL_RULE_IDS).toHaveLength(22);
-    expect(new Set(ALL_RULE_IDS).size).toBe(22);
+  it("owns 26 door rule ids in its namespace", () => {
+    expect(ALL_RULE_IDS).toHaveLength(26);
+    expect(new Set(ALL_RULE_IDS).size).toBe(26);
     // Batch 13 (P5 F1): the combined closing rule is retired, never reused. Batch 14: likewise the combined pair rule.
     for (const id of RETIRED_RULE_IDS) expect(ALL_RULE_IDS).not.toContain(id);
     expect(RETIRED_RULE_IDS).toStrictEqual(["openings.rated_door_closing_latching", "openings.hardware_operation_mismatch"]);

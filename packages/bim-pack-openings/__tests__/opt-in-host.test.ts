@@ -227,7 +227,10 @@ export default defineScript({
     const body = await run("handover-pinned", example, declaredReads(example));
     expect(body.status).toBe("reported");
     expect(body.report?.[0]?.value).toMatchObject({ findings: [
+      { rule: "openings.glazing_type_mismatch", severity: "error", message: expect.stringContaining("Sample B, required Sample A") },
+      { rule: "openings.temperature_rise_over_limit", severity: "error", message: expect.stringContaining("15 K, required at most 12 K") },
       { rule: "openings.vision_lite_area", severity: "error", message: expect.stringContaining("OP-1") },
+      { rule: "openings.temperature_rise_not_checked", severity: "info", message: expect.stringContaining("OP-2") },
       { rule: "openings.lock_function_question", severity: "info", message: expect.stringContaining("OP-4") },
     ] });
   }, 120_000);
@@ -252,6 +255,7 @@ export default defineScript({
     expect(await reference({ target_add_ons: ["openings"], topic: "openings.printed_column" })).toMatchObject({ example });
     const body = await run("handover-pinned", example, declaredReads(example));
     expect(body.status).toBe("reported");
+    expect(body.report?.[1]?.value).toMatchObject({ rule: "example.rolling_requested", counts: { disagree: 1 }, classes: { model: 1 } });
     const joined = body.report?.[0]?.value as { counts: Record<string, number>; rows: { mark: string; status: string; class?: { value: string; by: string } }[] };
     expect(joined.rows.filter((r) => ["OP-1", "OP-2", "OP-9"].includes(r.mark)).map((r) => [r.mark, r.status, r.class?.value ?? null])).toEqual([
       ["OP-1", "disagree", "model"],

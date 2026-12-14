@@ -26,7 +26,7 @@ const decidedWarning = (f: Finding) => f.severity === "warning" && !isNotChecked
 // where its rule fires, never one that still runs; the four record-missing lists share one rule (src/tiers.ts).
 const STANDS_FOR: Readonly<Record<string, readonly string[]>> = {
   // Idea 326: the lite rules read the rating check's own table pick and row.
-  "openings.rating_not_checked": ["door_rating_mismatch", "rated_door_closer", "rated_door_latching", "rated_door_leaf_closing", "rated_door_hold_open", "vision_lite_area"],
+  "openings.rating_not_checked": ["door_rating_mismatch", "rated_door_closer", "rated_door_latching", "rated_door_leaf_closing", "rated_door_hold_open", "vision_lite_area", "glazing_type_mismatch", "temperature_rise_over_limit"],
   "openings.door_rating_unreadable": ["door_rating_mismatch", "rated_door_closer", "rated_door_latching", "rated_door_leaf_closing", "rated_door_hold_open"],
   "openings.hardware_set_missing": [
     "rated_door_closer",
@@ -44,6 +44,8 @@ const STANDS_FOR: Readonly<Record<string, readonly string[]>> = {
   ],
   "openings.exit_not_checked": ["exit_clear_width", "exit_swing_direction", "egress_blocked", "egress_held_fail_safe", "egress_lock_operation", "egress_lock_key", "egress_single_motion"],
   "openings.door_operation_not_checked": ["rated_door_leaf_closing", "pair_hardware_missing", "pair_hardware_on_single_leaf"],
+  "openings.glazing_not_checked": ["glazing_type_mismatch"],
+  "openings.temperature_rise_not_checked": ["temperature_rise_over_limit"],
   "openings.vision_lite_not_checked": ["vision_lite_area"],
   "openings.lib_door_type_missing": ["lib_fire_door_not_rated", "lib_compatibility_review", "lib_not_assignable", "lib_product_open", "lib_conditional_review"],
   "openings.lib_frame_type_missing": ["lib_compatibility_review", "lib_not_assignable", "lib_product_open", "lib_conditional_review"],
@@ -106,6 +108,10 @@ const TIER_FROZEN: Readonly<Record<Tier, readonly string[]>> = {
     "egress_single_motion",
     "door_operation_not_checked",
     "vision_lite_area",
+    "glazing_type_mismatch",
+    "glazing_not_checked",
+    "temperature_rise_over_limit",
+    "temperature_rise_not_checked",
     "vision_lite_not_checked",
     "lib_door_type_missing",
     "lib_requirement_unknown",
@@ -236,7 +242,7 @@ describe("an undecided life-safety rule sorts above every warning", () => {
     const found = runPackLint(base, set).filter((f) => f.rule.startsWith("openings."));
     const last = (fs: readonly Finding[]) => Math.max(...fs.flatMap((f, i) => (undecidedLifeSafety(f) ? [i] : [])));
     const first = (fs: readonly Finding[]) => Math.min(...fs.flatMap((f, i) => (decidedWarning(f) ? [i] : [])));
-    expect(found.filter(undecidedLifeSafety).map((f) => f.rule).sort()).toStrictEqual(["openings.door_operation_not_checked", "openings.door_rating_unreadable", "openings.exit_not_checked", "openings.hardware_set_missing", "openings.rating_not_checked", "openings.vision_lite_not_checked"]);
+    expect(found.filter(undecidedLifeSafety).map((f) => f.rule).sort()).toStrictEqual(["openings.door_operation_not_checked", "openings.door_rating_unreadable", "openings.exit_not_checked", "openings.glazing_not_checked", "openings.hardware_set_missing", "openings.rating_not_checked", "openings.temperature_rise_not_checked", "openings.vision_lite_not_checked"]);
     expect(found.filter(decidedWarning).length).toBeGreaterThan(0);
     // The hole S1 closes in the add-on: bim-lint sorts severity first, so an info "not checked" lands after the warnings.
     expect(last(found)).toBeGreaterThan(first(found));
@@ -266,6 +272,10 @@ describe("tiers change no finding, severity or verdict on the gate fixture", () 
     // Idea 326 adds two gate doors, one per new rule; every finding before it is unchanged.
     "D-F21+W-F21+etype:openings_rt:TEST-ONLY-RATING-TABLE openings.vision_lite_area error v1 openings.vision_lite_area:D-F21|W-F21|etype:openings_rt:TEST-ONLY-RATING-TABLE",
     "D-F22 openings.vision_lite_not_checked info v1 openings.vision_lite_not_checked:D-F22",
+    "D-F23+W-F23+etype:openings_rt:TEST-ONLY-RATING-TABLE openings.glazing_type_mismatch error v1 openings.glazing_type_mismatch:D-F23|W-F23|etype:openings_rt:TEST-ONLY-RATING-TABLE",
+    "D-F24+W-F24+etype:openings_rt:TEST-ONLY-RATING-TABLE openings.glazing_not_checked info v1 openings.glazing_not_checked:D-F24|W-F24|etype:openings_rt:TEST-ONLY-RATING-TABLE",
+    "D-F25+W-F25+etype:openings_rt:TEST-ONLY-RATING-TABLE openings.temperature_rise_over_limit error v1 openings.temperature_rise_over_limit:D-F25|W-F25|etype:openings_rt:TEST-ONLY-RATING-TABLE",
+    "D-F26+W-F26+etype:openings_rt:TEST-ONLY-RATING-TABLE openings.temperature_rise_not_checked info v1 openings.temperature_rise_not_checked:D-F26|W-F26|etype:openings_rt:TEST-ONLY-RATING-TABLE",
     "D-F3+etype:openings_hw:HW-F3 openings.rated_door_hold_open error v1 openings.rated_door_hold_open:D-F3|etype:openings_hw:HW-F3",
     "D-F4 openings.hardware_set_missing warning v1 openings.hardware_set_missing:D-F4",
     "D-F5+etype:openings_hw:HW-F5 openings.hardware_handing_mismatch warning v1 openings.hardware_handing_mismatch:D-F5|etype:openings_hw:HW-F5",
@@ -274,7 +284,7 @@ describe("tiers change no finding, severity or verdict on the gate fixture", () 
     "D-F8+W-F8 openings.rating_not_checked info v1 openings.rating_not_checked:D-F8|W-F8",
     "D-F9+etype:openings_et:TEST-ONLY-EXIT-TABLE openings.exit_swing_direction error v1 openings.exit_swing_direction:D-F9|etype:openings_et:TEST-ONLY-EXIT-TABLE",
   ];
-  const BEFORE_VERDICT = { error: 12, warning: 6, info: 4, passes: false };
+  const BEFORE_VERDICT = { error: 14, warning: 6, info: 6, passes: false };
 
   it("the openings findings and the verdict are as they were before tiers", () => {
     const found = runPackLint(base, set).filter((f) => f.rule.startsWith("openings."));
