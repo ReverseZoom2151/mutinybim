@@ -2236,6 +2236,11 @@ export interface VerticalViewSpec {
 }
 export interface EnlargedPlanSpec { parent: string; name: string; from?: PlanPoint; to?: PlanPoint; polygon?: readonly PlanPoint[]; showLabel?: boolean; scale?: number; label?: string; head?: PlanPoint; discipline?: string; cutHeight?: Measure; id?: string; calloutId?: string }
 export interface CalloutRefSpec { view: string; target: string; from?: PlanPoint; to?: PlanPoint; polygon?: readonly PlanPoint[]; showLabel?: boolean; head?: PlanPoint; label?: string; id?: string }
+export interface SpotElevationSpec {
+  readonly elementId: string;
+  readonly anchor?: "start" | "mid" | "end" | "insertion";
+  readonly label?: { readonly view: string; readonly head: { readonly x: Measure; readonly y: Measure }; readonly id?: string };
+}
 export interface Point3Spec { readonly x: Measure; readonly y: Measure; readonly z: Measure }
 export type LookFrom3d = "south_west" | "south_east" | "north_west" | "north_east" | "south" | "north" | "east" | "west" | "top";
 export interface Camera3dSpec {

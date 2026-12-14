@@ -14,6 +14,8 @@ import {
   documentIndex,
   executeCommand,
   formatLength,
+  modelAnchor,
+  asElementId,
   planAutoTags,
   tagHeadBox,
   tagLines,
@@ -122,6 +124,37 @@ describe("associative dimensions", () => {
     m = run(m, { type: "create_view", viewId: "det", name: "Detail", viewType: "detail" });
     m = run(m, { type: "add_drawing_item", itemId: "o", ownerId: "det", shape: "dimension", points: [{ x: 0, y: 0 }, { x: 609.6, y: 0 }], dim: { kind: "aligned", offsetMm: 6, prefix: "MIN. ", suffix: " CLR" } });
     expect(texts(m, "det")).toContain(`MIN. 2'-0" CLR`);
+  });
+
+  it.each([[14, 22], [0, 8], [-12, -4]])("uses project zero for duct, pipe, fitting and part labels on a %i ft level", (levelFt, projectFt) => {
+    const ft = 304.8;
+    const base = planModel();
+    const levelId = asElementId("spot-level");
+    const record = (id: string) => ({ id: asElementId(id), version: 1, authoredRev: {}, levelId });
+    const segment = { kind: "run_segment", domain: "duct", systemId: asElementId("sys"), size: { shape: "round", diameter: 200 },
+      start: { x: 0, y: 0, z: 8 * ft }, end: { x: 1000, y: 0, z: 8 * ft }, flow: 0, branches: [], links: {} } as const;
+    let m: ModelState = { ...base, elements: { ...base.elements,
+      [levelId]: { ...record(levelId), kind: "level", elevationMm: levelFt * ft, name: "Spot level" },
+      duct: { ...record("duct"), ...segment },
+      pipe: { ...record("pipe"), ...segment, domain: "pipe", size: { shape: "pipe", nominalMm: 25, material: "copper" } },
+      part: { ...record("part"), kind: "part", position: { x: 0, y: 0 }, offsetMm: 8 * ft, mark: "", typeId: asElementId("sample"), rotationDeg: 0, values: {} },
+      fitting: { ...record("fitting"), kind: "run_fitting", domain: "duct", systemId: segment.systemId, position: segment.end, fittingType: "cap", label: "Cap", ports: [] },
+    } };
+    for (const id of ["duct", "pipe", "fitting", "part"]) {
+      const anchor = id === "part" || id === "fitting" ? "insertion" : "mid";
+      const itemId = "spot-" + id;
+      m = run(m, { type: "add_drawing_item", itemId, ownerId: "plan", shape: "dimension",
+        points: [{ x: 0, y: 0 }, { x: 500, y: 500 }], dim: { kind: "spot_elevation", refs: [{ elementId: id, anchor }], offsetMm: 0 } });
+      const item = m.elements[itemId];
+      if (item?.kind !== "drawing_item") throw new Error("Missing spot");
+      expect(dimensionValues(m, null, item)[0]).toBeCloseTo(projectFt * ft);
+      expect(dimensionLabels(m, null, item)).toEqual(["EL. " + (projectFt < 0 ? "-" : "+") + Math.abs(projectFt) + "'-0\""]);
+    }
+    const sloped: ModelState = { ...m, elements: { ...m.elements, duct: { ...record("duct"), ...segment, end: { ...segment.end, z: 10 * ft } } } };
+    for (const [i, anchor] of (["start", "mid", "end"] as const).entries()) {
+      expect(modelAnchor(sloped, { elementId: "duct", anchor })?.z).toBeCloseTo((projectFt + i) * ft);
+    }
+    expect(segment.start.z).toBe(8 * ft);
   });
 
   it("spot elevation of a duct in a plan reads its height", () => {
