@@ -44,6 +44,7 @@ import { openSupabaseStore } from "./db-supabase";
 import { createThermalWorkerFetch } from "./thermal-fetch";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
 import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
+import { attachmentAction, nativeAttachmentStore } from "./native-attachments";
 import { nativeReferenceDigest, nativeReferenceRequest } from "./native-reference";
 import { ModelCreator } from "./model-creation";
 import { parseModelReviews, parseReviewContext, parseReviewSelection, ReviewAccessDenied, ReviewContextChanged, type ModelReview, type ModelReviewProvider } from "./model-reviews";
@@ -330,6 +331,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     void db.touchModel(modelId).catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }));
   });
   const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
+  const attachments = nativeAttachmentStore(diskObjectStore(path.join(config.dataDir, "native-reference-pins")));
   const filesRoot = path.join(config.dataDir, "assistant-files");
   const fileStore = createModelFileStore({
     store: diskObjectStore(filesRoot), files: db.files, origin: config.origin,
@@ -1868,27 +1870,54 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       return json(res, 200, { projectNumber: "", references: [], authority: branch ? { url: syncUrl, modelId: `${model.id}~${branch}`, mainModelId: model.id, branchId: branch } : { url: syncUrl, modelId: model.id } });
     }
 
-    if (pathname === "/api/hosted/native-reference" && method === "POST") {
+    if ((pathname === "/api/hosted/native-reference" || pathname === "/api/hosted/native-attachments") && method === "POST") {
       if (!user) return json(res, 401, { error: "You are signed out. Log in again." });
       const invalid = () => json(res, 400, { error: "Supply exact source and destination models, a saved version and selected wall IDs." });
       const unavailable = () => json(res, 404, { state: "unavailable" });
       const raw = await readBody(req);
       let body: unknown;
       try { body = JSON.parse(raw); } catch { return invalid(); }
-      const parsed = nativeReferenceRequest.safeParse(body);
-      if (!parsed.success) return invalid();
+      const action = pathname.endsWith("/native-attachments") ? attachmentAction.safeParse(body) : undefined;
+      if (action && !action.success) return invalid();
+      const operation = action?.data;
+      const write = operation?.action === "attach" || operation?.action === "repin";
+      let selection = body;
+      if (operation?.action === "attach") selection = operation.selection;
+      else if (operation) {
+        const saved = await attachments.load(operation.destinationModelId, operation.attachmentId).catch(() => null);
+        if (!saved) return unavailable();
+        selection = operation.action === "repin" ? { ...saved, revision: operation.revision,
+          versionId: operation.versionId, expectedDigest: operation.expectedDigest } : saved;
+      }
+      const parsed = nativeReferenceRequest.safeParse(selection);
+      if (!parsed.success || (write && !parsed.data.expectedDigest)) return invalid();
       const request = parsed.data;
       const admit = async (target: string) => {
         const baseId = parseBranchModelId(target)?.baseModelId ?? target;
         const found = await db.accessTo(user.id, baseId);
         return found && await models.copyAdmission(baseId, target, user.id, found.access !== "view").catch(() => null);
       };
-      if (!await admit(request.destinationModelId) || !await admit(request.sourceModelId)) return unavailable();
+      const admitted = async () => {
+        const destination = await admit(request.destinationModelId);
+        return destination && (!write || destination.canWrite) && await admit(request.sourceModelId);
+      };
+      if (!await admitted()) return unavailable();
       const reference = await models.savedNativeReference(request).catch(() => null);
-      if (!reference || !await admit(request.destinationModelId) || !await admit(request.sourceModelId)) return unavailable();
+      if (!reference || !await admitted()) return unavailable();
       const digest = nativeReferenceDigest(request, reference.walls);
       if (request.expectedDigest !== undefined && request.expectedDigest !== digest) return json(res, 409, { state: "reference_changed" });
+      let attachmentId: string | null = null;
+      if (operation) {
+        if (operation.action === "reopen") attachmentId = operation.attachmentId;
+        else {
+          if (reference.walls.some(w => w.state !== "included")) return unavailable();
+          attachmentId = await attachments.save(request).catch(() => null);
+          if (!await admitted()) return unavailable();
+          if (!attachmentId) return json(res, 503, { state: "pin_not_confirmed" });
+        }
+      }
       return json(res, 200, {
+        ...(attachmentId ? { attachmentId } : {}),
         state: reference.headRevision === request.revision ? "pinned_current" : "newer_saved_head",
         destinationModelId: request.destinationModelId, sourceModelId: request.sourceModelId, versionId: request.versionId,
         revision: request.revision, sourceHeadRevision: reference.headRevision, digest, walls: reference.walls,

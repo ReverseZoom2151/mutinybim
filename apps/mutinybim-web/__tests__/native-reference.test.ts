@@ -4,6 +4,8 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { diskObjectStore } from "@permitzip/bim-object-store/disk";
+import { nativeAttachmentStore } from "../src/native-attachments";
 import { AgentSession } from "@permitzip/bim-sync";
 import WebSocket from "ws";
 import { createApp } from "../src/app";
@@ -95,6 +97,30 @@ test("same-host pinned wall references independently admit both copies, keep the
       { copyId: source.id, creatorId: sourceOwner.id, userId: destinationOwner.id, capability });
     expect(await grant("read")).toBe(true);
 
+    const attach = (body: unknown, who = destinationOwner) => fetch(`${http}/api/hosted/native-attachments`, {
+      method: "POST", headers: { origin: http, cookie: who.cookie, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const selection = { ...req, elementIds: ["reviewed-wall"] };
+    const approved = await (await post(destinationOwner, selection)).json();
+    const approvedPin = { action: "attach", selection: { ...selection, expectedDigest: approved.digest } };
+    expect((await attach({ action: "attach", selection })).status).toBe(400);
+    expect((await attach(approvedPin, sourceOwner)).status).toBe(404);
+    const savedPin = await (await attach(approvedPin)).json();
+    expect(savedPin.attachmentId).toMatch(/^sha256:/);
+    expect(await (await attach(approvedPin)).json()).toEqual(savedPin);
+    const lookup = { action: "reopen", destinationModelId: destination.modelId, attachmentId: savedPin.attachmentId };
+    expect((await attach({ ...lookup, destinationModelId: destinationMain })).status).toBe(404);
+    expect((await attach({ ...lookup, sourceModelId: sibling.modelId })).status).toBe(400);
+    expect(await (await attach(lookup)).json()).toEqual(savedPin);
+    await app.db.share({ modelId: destinationMain, userId: sourceOwner.id, role: "view", invitedBy: destinationOwner.id });
+    await app.models.changeCopyShare(destinationMain, { copyId: destination.id, creatorId: destinationOwner.id,
+      userId: sourceOwner.id, capability: "read" });
+    expect(await (await attach(lookup, sourceOwner)).json()).toEqual(savedPin);
+    expect((await attach(approvedPin, sourceOwner)).status).toBe(404);
+    await app.models.changeCopyShare(destinationMain, { copyId: destination.id, creatorId: destinationOwner.id,
+      userId: sourceOwner.id, capability: null });
+    expect((await attach(lookup, sourceOwner)).status).toBe(404);
+
     const now = await post(destinationOwner, req);
     expect(now.status).toBe(200);
     expect(now.headers.get("cache-control")).toBe("no-store");
@@ -132,6 +158,15 @@ test("same-host pinned wall references independently admit both copies, keep the
       ],
     });
 
+    const next = await (await post(destinationOwner, { ...selection, ...newPin })).json();
+    const repin = { ...lookup, action: "repin", ...newPin, expectedDigest: next.digest };
+    expect((await attach({ ...repin, expectedDigest: approved.digest })).status).toBe(409);
+    expect((await attach(repin, sourceOwner)).status).toBe(404);
+    const refreshed = await (await attach(repin)).json();
+    expect(refreshed).toMatchObject({ digest: next.digest, walls: next.walls, revision: newPin.revision });
+    expect(refreshed.attachmentId).not.toEqual(savedPin.attachmentId);
+    expect(await (await attach(lookup)).json()).toMatchObject({ digest: approved.digest, walls: approved.walls, state: "newer_saved_head" });
+
     // Revoke while an exact source read is in flight, then exercise the normal denied read again.
     const originalRead = app.models.savedNativeReference.bind(app.models);
     const duringRead = jest.spyOn(app.models, "savedNativeReference").mockImplementationOnce(async (selection) => {
@@ -141,6 +176,8 @@ test("same-host pinned wall references independently admit both copies, keep the
     });
     await deny(destinationOwner, { ...req, expectedDigest: exact.digest });
     duringRead.mockRestore();
+    expect((await attach(lookup)).status).toBe(404);
+    expect((await attach(repin)).status).toBe(404);
     await deny(destinationOwner, req);
   } finally {
     sessions.forEach((session) => session.close());
@@ -148,3 +185,25 @@ test("same-host pinned wall references independently admit both copies, keep the
     await rm(dataDir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("pins survive a fresh store and cannot be relabelled, rewritten or silently repaired", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mutiny-native-pin-test-"));
+  try {
+    const backend = diskObjectStore(root);
+    const pin = { sourceModelId: "source-123", destinationModelId: "target-123", versionId: "v1",
+      revision: 1, elementIds: ["wall"], expectedDigest: "sha256:" + "1".repeat(64) };
+    const id = await nativeAttachmentStore(backend).save(pin);
+    if (!id) throw new Error("Missing attachment");
+    const fresh = nativeAttachmentStore(diskObjectStore(root));
+    expect(await fresh.load(pin.destinationModelId, id)).toEqual(pin);
+    expect(await fresh.load("target-456", id)).toBeNull();
+    const key = `pins/${id.replace(":", "-")}.json`;
+    const bytes = await backend.getBytes(key);
+    expect(bytes.ok && new TextDecoder().decode(bytes.value!)).not.toMatch(/walls|heightMm|history|privateNote/);
+    expect((await backend.put(key, new TextEncoder().encode("{}"))).ok).toBe(true);
+    expect(await fresh.load(pin.destinationModelId, id)).toBeNull();
+    expect(await fresh.save(pin)).toBeNull();
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

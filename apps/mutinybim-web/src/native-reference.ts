@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { canonicalJson, parseBranchModelId, payloadDigest, utf8Bytes, type BimElement } from "@permitzip/bim-kernel";
+import { CONTENT_DIGEST_RE, canonicalJson, parseBranchModelId, payloadDigest, utf8Bytes, type BimElement } from "@permitzip/bim-kernel";
 import { z } from "zod";
 
 const rootId = /^[a-z0-9-]{8,64}$/;
@@ -16,7 +16,7 @@ export const nativeReferenceRequest = z.object({
   versionId: exactId,
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   elementIds: z.array(exactId).min(1).max(8).refine((ids) => new Set(ids).size === ids.length),
-  expectedDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(),
+  expectedDigest: z.string().regex(CONTENT_DIGEST_RE).optional(),
 }).strict().refine((input) => input.destinationModelId !== input.sourceModelId);
 
 export type NativeReferenceRequest = z.infer<typeof nativeReferenceRequest>;
