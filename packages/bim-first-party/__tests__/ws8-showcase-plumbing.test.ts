@@ -411,6 +411,11 @@ describe("WS-8 Flagship Showcase Plumbing Set & Cross-Stream Integration", () =>
     expect(c101Lines.some((l) => l.kind === "line" && Math.abs(l.a.x - l.b.x) < 1 && Math.abs(l.b.y - l.a.y) > 90)).toBe(true);
     // Building storm storm-rd1 extends to x = -13' at y = 17.5' (meeting st-102); sanitary main connects to MH-1
     const stormSegs = elementsOfKind(model.elements, "run_segment").filter((s) => s.id.startsWith("storm-rd1"));
+    const header = stormSegs.find(s => s.id === "storm-rd1-header-s1");
+    if (!header) throw new Error("Missing RD-1 outlet");
+    expect(header.start.z).toBeGreaterThan(header.end.z);
+    const fitting = header.links.start && model.elements[header.links.start.elementId];
+    expect(fitting).toMatchObject({ kind: "run_fitting", label: expect.stringMatching(/combination wye/i) });
     expect(Math.min(...stormSegs.flatMap((s) => [s.start.x, s.end.x]))).toBeLessThanOrEqual(-3900);
 
     // 2. P-103 Fuel Gas: split into Level 1 Fuel Gas Plan (viewTopMm <= 3300 mm, zero L2 conference table bleed!) + Roof Fuel Gas Plan

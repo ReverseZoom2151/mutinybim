@@ -2364,10 +2364,18 @@ function buildShowcase(modelId: string): ModelState {
       levelId: "L1",
       domain: "pipe",
       size: castIron(4),
-      elevationMm: -1000,
+      elevationMm: -1600,
       slopeInPerFt: 0.125,
       system: PLUMB_STORM_SYS,
       from: { kind: "part", partId: "rd-1", connectorId: "out" },
+      points: [{ x: Math.round(1.6 * FT), y: Math.round(17.5 * FT), elevationMm: -1600 }],
+      capEnd: true,
+    },
+    {
+      type: "route_run", idPrefix: "storm-rd1-header", levelId: "L1", domain: "pipe", size: castIron(4),
+      elevationMm: -1000, slopeInPerFt: 0.125, system: PLUMB_STORM_SYS,
+      // The leader splits at each level. The fourth length runs from Level 1 to the buried cap.
+      from: { kind: "run_branch", segmentId: "storm-rd1-s4" },
       points: [
         { x: Math.round(1.6 * FT), y: Math.round(17.5 * FT), elevationMm: -1000 },
         { x: Math.round(-10.0 * FT), y: Math.round(17.5 * FT), elevationMm: -1000 },
@@ -4401,7 +4409,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-dwv-enlarged", sheetId: "sheet-p102", viewId: "view-plumb-dwv-enlarged", center: { x: 145, y: 270 } },
     { type: "place_viewport", viewportId: "vp-dwv-l2", sheetId: "sheet-p102", viewId: "view-plumb-dwv-l2", center: { x: 145, y: 450 } },
     { type: "place_viewport", viewportId: "vp-riser-dwv", sheetId: "sheet-p102", viewId: "view-plumb-riser-dwv", center: { x: 560, y: 145 } },
-    { type: "place_viewport", viewportId: "vp-plumb-iso", sheetId: "sheet-p102", viewId: "view-plumb-iso", center: { x: 530, y: 440 } },
+    { type: "place_viewport", viewportId: "vp-plumb-iso", sheetId: "sheet-p102", viewId: "view-plumb-iso", center: { x: 530, y: 425 } },
     {
       type: "add_field_block",
       itemId: "calc-outfall-audit",
@@ -4424,6 +4432,7 @@ function buildShowcase(modelId: string): ModelState {
       width: 185,
       paragraphs: [
         { runs: [{ text: "DRAINAGE COORDINATION", bold: true }] },
+        { runs: [{ text: "RD-1   The storm leader is capped below its outlet. Its graded header falls west from the combination wye." }] },
         { runs: [{ text: "Metric routing messages show the drain grade as a percentage. Changing message units does not change the pipe slope." }] },
       ],
     },

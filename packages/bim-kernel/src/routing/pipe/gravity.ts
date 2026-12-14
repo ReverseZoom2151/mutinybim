@@ -58,16 +58,26 @@ export function isPitchedOrLevel(seg: Pick<RunSegment, "start" | "end">): boolea
 }
 
 /**
- * A run that goes down and is capped at its low end: what comes down it can
- * only leave by a branch. A branch on it is then its outlet, falling away
- * from it, not an inlet draining into it. Read from what the run's low end
- * is joined to (through the straight lengths the run is cut into), not from
- * the way any one route was drawn.
+ * A vertical leader needs an outlet at this junction if its base is capped
+ * and no lower branch already carries flow away. Follow the joined lengths
+ * down, independent of which way each was drawn.
  */
-export function cappedBelow(elements: Readonly<Record<string, BimElement>>, run: Pick<RunSegment, "start" | "end" | "links">): boolean {
+export function isLeaderOutlet(elements: Readonly<Record<string, BimElement>>, run: RunSegment, junctionZ: number): boolean {
   let seg = run;
-  for (let hops = 0; hops < 1000; hops++) {
+  const seen = new Set<string>();
+  while (!seen.has(seg.id)) {
+    seen.add(seg.id);
     if (!isVerticalLeg({ x: seg.end.x - seg.start.x, y: seg.end.y - seg.start.y, z: seg.end.z - seg.start.z })) return false;
+    for (const id of seg.branches) {
+      const fitting = elements[id];
+      if (fitting?.kind !== "run_fitting" || fitting.position.z >= junctionZ - 0.1) continue;
+      const port = fitting.ports[0]?.link;
+      if (!port || (port.port !== "start" && port.port !== "end")) continue;
+      const branch = elements[port.elementId];
+      if (branch?.kind !== "run_segment" || isPumpedSegment(branch)) continue;
+      const far = port.port === "start" ? branch.end : branch.start;
+      if (far.z < branch[port.port].z - 0.1) return false;
+    }
     const low = seg.start.z < seg.end.z ? "start" : "end";
     const link = seg.links[low];
     const el = link ? elements[link.elementId] : undefined;

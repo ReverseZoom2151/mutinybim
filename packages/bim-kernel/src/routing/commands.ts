@@ -38,7 +38,7 @@ import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, runLabel } from "./validate";
 import { pitchNodes } from "./pipe/commands";
 import { inPerFtLabel, isGravity, MAX_PITCH_IN_PER_FT, minSlopeFor } from "./pipe/design";
 import { pipeBranchForAngle } from "./pipe/families";
-import { branchOrientation, cappedBelow, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, turnOrientation } from "./pipe/gravity";
+import { branchOrientation, isLeaderOutlet, isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment, turnOrientation } from "./pipe/gravity";
 import { resolveSegmentFlowSign } from "./flow-direction";
 import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
@@ -620,7 +620,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const slope = cmd.slopeInPerFt ?? need;
     if (slope + 1e-9 < need) refuse("invalid_value", `${inPerFtLabel(slope, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`);
     // A branch drains into the run it leaves, unless that run is capped below it: then the branch is the way out.
-    const outletOf = (a: Anchor | null) => a?.kind === "run_branch" && a.branch !== undefined && cappedBelow(b.working, a.branch.host);
+    const outletOf = (a: Anchor | null) => a?.kind === "run_branch" && a.branch !== undefined && isLeaderOutlet(b.working, a.branch.host, a.position.z);
     const flowWithPoints = cmd.flow ? cmd.flow === "with_points" : start?.kind === "run_branch" ? outletOf(start) : !outletOf(end);
     const kindOf = (a: Anchor | null): "rigid" | "slide" | "free" => (!a ? "free" : a.branch?.dir ? "slide" : "rigid");
     const down = flowWithPoints ? end : start;
@@ -851,7 +851,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     const hostGravity = host?.kind === "run_segment" && pipe && isGravity(system.systemKind) && !isPumpedSegment(host);
     const joins = !pa ? undefined : hostGravity ? branchOrientation(segmentAxis(host), pa.direction) : gravity && pb ? turnOrientation(pa.direction, pb.direction) : undefined;
     // A branch out of a run capped below takes the flow coming down it out level: vertical to horizontal.
-    const orientation = joins === "hv" && hostGravity && cappedBelow(b.working, host) ? "vh" : joins;
+    const orientation = joins === "hv" && hostGravity && isLeaderOutlet(b.working, host, f.position.z) ? "vh" : joins;
     const sizes = f.ports.map((p) => p.size);
     let effectiveSystem = fitSystem;
     if (pipe && (f.fittingType === "wye" || f.fittingType === "tee") && f.angleDeg !== undefined && Math.abs(f.angleDeg - 90) > 1) {
