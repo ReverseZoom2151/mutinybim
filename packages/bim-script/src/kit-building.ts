@@ -2539,9 +2539,9 @@ export const equipment = {
     if ([spec.onSlab, spec.onWall, spec.onPart].filter((h) => h !== undefined).length > 1) throw new ScriptRunError("equipment.place takes one of `onSlab`, `onWall` or `onPart`, not more.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
     const wallMount = spec.onWall ? resolveWallMount(ctx, levelId, spec.onWall, rawAt) : null;
-    const partMount = spec.onPart ? resolvePartMount(ctx, levelId, spec.onPart, rawAt, spec.height ? mm(spec.height, "Height") : 0, spec.rotationDeg) : null;
+    const partMount = spec.onPart !== undefined ? resolvePartMount(ctx, levelId, spec.onPart, rawAt, spec.height ? mm(spec.height, "Height") : 0, spec.rotationDeg) : null;
     const position = wallMount ? wallMount.position : partMount ? partMount.position : rawAt;
-    if (!position) throw new ScriptRunError("equipment.place needs `at` unless `onWall` specifies a wall and station.");
+    if (!position) throw new ScriptRunError("equipment.place needs `at` unless `onPart` supplies the origin or `onWall` specifies a wall and station.");
     // The working model when the script has one (it sees types outside the script's reads), else the slice.
     const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
     const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));

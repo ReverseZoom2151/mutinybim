@@ -295,6 +295,9 @@ function checkPartHosts(base: ModelState, working: Readonly<Record<string, BimEl
     if (carrier.host?.kind === "part") refuse("invalid_value", `${name} can't mount on ${carrier.mark || carrier.id}: that part is itself mounted on ${carrier.host.elementId}. Mount it on ${carrier.host.elementId} instead`, [id, carrier.id]);
     const prior = base.elements[id];
     if (prior?.kind === "part" && prior.host?.kind === "part" && prior.host.elementId === next.host.elementId) continue;
+    // Check both directions. An existing carrier cannot itself become a guest.
+    const child = partsHostedOnParts(base.elements, working, new Set([id]), touchedIds)[0];
+    if (child) refuse("invalid_value", `${name} already carries ${child.mark || child.id}. Detach it before mounting ${name} on another part`, [id, child.id]);
     if (!peerReads(PARTS_PART_HOST_FEATURE)) refuse("invalid_value", `${name} can't be saved mounted on another part yet: the model server this model is open on is an older version. Try again once the server is updated`, [id]);
   }
 }
@@ -325,7 +328,9 @@ function followPartHosts(base: ModelState, working: Record<string, BimElement>, 
     const carrier = working[guest.host.elementId];
     if (carrier?.kind === "part") working[guest.id] = { ...guest, host: partOnPartRef(model, carrier, guest) };
   }
-  for (const guest of partsHostedOnParts(base.elements, working, moved, touchedIds)) {
+  const followers = partsHostedOnParts(base.elements, working, moved, touchedIds);
+  const moving = new Set([...alreadyTouched, ...followers.map((guest) => guest.id)]);
+  for (const guest of followers) {
     if (guest.host?.kind !== "part") continue;
     const carrier = working[guest.host.elementId];
     if (carrier?.kind !== "part") continue;
@@ -333,7 +338,7 @@ function followPartHosts(base: ModelState, working: Record<string, BimElement>, 
     if (guest.position.x === frame.position.x && guest.position.y === frame.position.y && guest.rotationDeg === frame.rotationDeg && guest.offsetMm === frame.offsetMm) continue;
     if (guest.links && Object.keys(guest.links).length > 0) {
       if (frame.rotationDeg !== guest.rotationDeg) refuse("anchored_would_move", `${guest.mark || guest.id} has runs connected to it; disconnect them before turning ${carrier.mark || carrier.id}, the part it is mounted on`, [guest.id, carrier.id]);
-      if (!runs) runs = new RunPropagator(new TrackedReader(base), working, hookTouched, new Set([...alreadyTouched, guest.id]));
+      if (!runs) runs = new RunPropagator(new TrackedReader(base), working, hookTouched, moving);
       carryConnectedRuns(runs, guest, { x: round(frame.position.x - guest.position.x), y: round(frame.position.y - guest.position.y), z: round(frame.offsetMm - guest.offsetMm) });
     }
     working[guest.id] = { ...guest, position: frame.position, rotationDeg: frame.rotationDeg, offsetMm: frame.offsetMm };

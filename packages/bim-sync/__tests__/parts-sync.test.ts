@@ -74,6 +74,28 @@ describe("parts over live sync", () => {
     expect(canonicalJson(b.client.confirmedModel())).toBe(canonicalJson(head));
   });
 
+  it("deleting and undoing a carrier preserves the mount on a second client", async () => {
+    const { hub, store } = await startHub();
+    const a = attach(hub, avery, "a");
+    const b = attach(hub, priya, "b");
+    await settle();
+    const submit = async (command: Command) => {
+      expect(a.client.submit(command).ok).toBe(true);
+      await settle();
+      expect(last(a.outcomes).status).toBe("committed");
+    };
+    await submit({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
+    await submit(place("carrier", PANEL));
+    const host = { kind: "part", elementId: "carrier", at: { x: 100, y: 0 }, heightMm: 200 } as const;
+    await submit({ ...place("guest"), host } as Command);
+    await submit({ type: "delete_elements", ids: ["carrier"], policy: "disconnect" });
+    expect(b.client.confirmedModel()?.elements.carrier).toBeUndefined();
+    expect(b.client.confirmedModel()?.elements.guest).toMatchObject({ host });
+    await submit({ type: "undo", revision: (await store.head()).revision });
+    await submit({ type: "move_elements", ids: ["carrier"], delta: { x: 300, y: 0 } });
+    expect(b.client.confirmedModel()?.elements.guest).toMatchObject({ host, position: { x: 2400, y: 1000 } });
+  });
+
   it("the same request key twice (a retry after a lost answer) places one part and gets the first answer", async () => {
     const { hub, store } = await startHub();
     const answers: string[] = [];
