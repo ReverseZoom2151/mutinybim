@@ -6262,7 +6262,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "SYNTHETIC CLEARANCE EVIDENCE  •  NOT FOR CONSTRUCTION", bold: true }] },
         { runs: [{ text: "950 mm — drawing Page 2 and workbook Clearances!B2." }] },
         { runs: [{ text: "900 mm — competing workbook Clearances!B3; held separately, not reconciled." }] },
-        { runs: [{ text: "In hosted Files, choose Workbook evidence and enter det-g019-clearance. Register the synthetic workbook separately for each cited row." }] },
+        { runs: [{ text: "In hosted Files, choose Workbook evidence and enter det-g019-clearance. Register the synthetic workbook separately for each cited row. Use Review stored workbooks to check for inactive registrations." }] },
         { runs: [{ text: "Run the record-evidence script to list exact locators. The local evidence command can open an original you supply, without reading a different revision or neighboring cells." }] },
       ] },
     { type: "record_determination", determinationId: "det-g019-clearance", subject: { kind: "element", id: "sheet-g019-evidence" },

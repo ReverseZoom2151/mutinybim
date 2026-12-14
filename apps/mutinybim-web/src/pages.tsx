@@ -5,7 +5,7 @@
  * every form says what went wrong in words.
  */
 import type { RecordEvidenceRow } from "@permitzip/bim-script";
-import type { WorkbookCells } from "./workbook-evidence";
+import type { WorkbookCells, WorkbookRegistration } from "./workbook-evidence";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
@@ -935,11 +935,14 @@ function cellReading(value: unknown): string {
 
 export function workbookPage(config: WebConfig, user: UserRow, data: {
   baseId: string; branch: string | null; name: string; revision: number; recordId: string;
-  rows: readonly RecordEvidenceRow[]; manage: boolean;
+  rows: readonly RecordEvidenceRow[]; manage: boolean; registrations?: readonly WorkbookRegistration[];
   opened?: { index: number; cells: WorkbookCells }; message?: string;
 }): string {
   const { baseId, branch, name, revision, recordId, rows, manage, opened, message } = data;
   const path = `/models/${baseId}/workbooks`;
+  const scoped = (fields: Record<string, string>) => path + "?" + new URLSearchParams({
+    ...(branch === null ? {} : { branch }), ...fields,
+  });
   const action = (index: number, op: string) => path + "?" + new URLSearchParams({
     ...(branch === null ? {} : { branch }), record: recordId, revision: String(revision), index: String(index), action: op,
   });
@@ -957,8 +960,29 @@ export function workbookPage(config: WebConfig, user: UserRow, data: {
         </form>
         {message && <p role="status">{message}</p>}
         {recordId && !rows.length && <p>No cited sources on this record.</p>}
+        {manage && !data.registrations && <p className="mt-3"><a href={scoped({ inventory: "1" })}>Review stored workbooks</a></p>}
       </CardContent>
     </Card>
+    {manage && data.registrations && <Card>
+      <CardHeader>
+        <CardTitle>Stored workbooks</CardTitle>
+        <CardDescription>Registrations on {branch === null ? "Main" : "this copy"} only. Earlier files without a scope can only be managed through their exact saved citation.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {!data.registrations.length && <p>No scoped registrations.</p>}
+        {data.registrations.map(({ registration, storedAt, citation }) => <div key={registration} className="break-words">
+          <p>Stored {storedAt} · <span className="break-all">{registration}</span></p>
+          {citation ? <a href={scoped({ record: citation.recordId })}>{citation.recordId} · {citation.where}</a> : <details>
+            <summary>Inactive registration</summary>
+            <p>No current citation matches this file. Removal permanently deletes this copy. If you restore the citation, upload the original again.</p>
+            <form method="post" action={scoped({ inventory: "1", revision: String(revision), action: "remove-inactive" })}>
+              <Input type="hidden" name="registration" value={registration} />
+              <Button variant="outline" type="submit">Remove inactive registration</Button>
+            </form>
+          </details>}
+        </div>)}
+      </CardContent>
+    </Card>}
     {rows.map((row, index) => <Card key={index}>
       <CardHeader>
         <CardTitle>{row.supports}</CardTitle>

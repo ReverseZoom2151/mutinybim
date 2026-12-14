@@ -2715,7 +2715,7 @@ export default defineScript({
   },
   {
     name: "documents.recordEvidence",
-    summary: "List the exact PDF pages, image regions and worksheet cells one saved record cites, each beside the value it supports and the digest pinned for the source's bytes. Competing values stay on separate rows. In hosted Files, choose Workbook evidence and enter the saved record ID to open one registered citation. Opens no file: a host opens a source only from bytes matching that digest (`openRecordEvidence`, or `mutiny evidence --asset`).",
+    summary: "List the exact PDF pages, image regions and worksheet cells one saved record cites, each beside the value it supports and the digest pinned for the source's bytes. Competing values stay on separate rows. In hosted Files, choose Workbook evidence and enter the saved record ID to open one registered citation. Managers can review inactive registrations in Files. The script opens no file: a host opens a source only from bytes matching that digest (`openRecordEvidence`, or `mutiny evidence --asset`).",
     signature: "recordEvidence(ctx: ScriptContext, recordId: string): readonly RecordEvidenceRow[]",
     example: layout(`    const decision = ctx.model.ofKind("determination")[0];\n    if (!decision) { ctx.report("Cited sources", "Record a decision with evidence first."); return; }\n    ctx.report("Cited sources", documents.recordEvidence(ctx, decision.id).map((row) => \`\${row.supports}: \${row.assetRef} \${row.where} (\${row.digest})\`));`, '{ kinds: ["determination"] }'),
     topics: ["document evidence", "source trace", "page evidence", "workbook evidence", "worksheet cell", "pinned digest", "storybook"],

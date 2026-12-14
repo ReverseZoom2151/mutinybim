@@ -6,6 +6,8 @@
  * digest pinned for its bytes. Nothing is opened: a host that holds the
  * originals opens each one only from bytes matching that digest
  * (`mutiny evidence <model> <record> --asset <ref>=<file>`).
+ * In hosted Files, choose Workbook evidence and Review stored workbooks.
+ * Only an authorized manager can remove an inactive registration there.
  * npm run example -- record-evidence
  */
 import { defineScript, documents } from "@permitzip/bim-script";

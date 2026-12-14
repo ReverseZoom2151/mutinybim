@@ -1,12 +1,13 @@
 /** @jest-environment node */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
 import WebSocket from "ws";
 import { AgentSession } from "@permitzip/bim-sync";
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
-import { payloadDigest } from "@permitzip/bim-kernel";
+import { asRevision, canonicalJson, DEFAULT_SETTINGS, payloadDigest } from "@permitzip/bim-kernel";
 import { createApp } from "../src/app";
 import { workbookRegistry, XLSX_TYPE, type WorkbookCitation } from "../src/workbook-evidence";
 
@@ -31,11 +32,41 @@ it("binds the admitted original to the exact copy and row, then checks again bef
   await expect(registry.open({ ...citation, row: { ...citation.row, reading: "ocr_pending" } }, allowed)).rejects.toThrow(/directly/);
   await expect(registry.register(citation, bytes.subarray(5), allowed)).rejects.toThrow(/does not match/);
   let count = 0;
-  await expect(registry.open(citation, async () => ++count < 3)).rejects.toThrow(/Access/);
+  await expect(registry.open(citation, async () => ++count < 4)).rejects.toThrow(/Access/);
   count = 0;
   const second = { ...citation, index: 2 };
   await expect(registry.register(second, bytes, async () => ++count < 3)).rejects.toThrow(/Access/);
   await expect(registry.open(second, allowed)).rejects.toThrow(/unavailable/);
+  const empty = async () => ({ modelId: citation.scope, revision: asRevision(4), elements: {}, connections: [], settings: DEFAULT_SETTINGS });
+  const neighbor = { ...citation, scope: "sample~Private" };
+  await registry.register(neighbor, bytes, allowed);
+  await Promise.all([registry.register(second, bytes, allowed), registry.register(second, bytes, allowed)]);
+  const list = await registry.list(citation.scope, empty);
+  expect(list).toHaveLength(2);
+  expect(JSON.stringify(list)).not.toContain("identical.xlsx");
+  const item = list[0]!.registration;
+  const revoked = () => { let calls = 0; return async () => ++calls === 1 ? await empty() : null; };
+  await expect(registry.list(citation.scope, revoked())).rejects.toThrow(/Access/);
+  await expect(registry.removeInactive(citation.scope, item, revoked())).rejects.toThrow(/Access/);
+  await expect(registry.removeInactive(neighbor.scope, item, empty)).rejects.toThrow(/No matching/);
+  expect(store.size).toBe(3);
+  await registry.removeInactive(citation.scope, item, empty);
+  expect(store.size).toBe(2);
+  expect(await registry.open(neighbor, allowed)).toHaveProperty("B2");
+  await registry.register(citation, bytes, allowed);
+  await registry.register(second, bytes, allowed);
+  await expect(registry.removeInactive(citation.scope, item, empty)).rejects.toThrow(/No matching/);
+  expect(store.size).toBe(3);
+
+  // The old layout cannot prove which scope a file belongs to without the cited row.
+  const legacy = { ...citation, scope: "sample" };
+  const id = createHash("sha384").update(canonicalJson(legacy)).digest("hex");
+  const header = JSON.stringify({ id, digest: legacy.row.digest, size: bytes.length, type: XLSX_TYPE });
+  await store.put("models/sample/" + id + ".source", Buffer.concat([Buffer.from(header + "\n"), bytes]));
+  expect(await registry.list(legacy.scope, empty)).toEqual([]);
+  expect(await registry.open(legacy, allowed)).toHaveProperty("B2");
+  await registry.remove(legacy, allowed);
+  await expect(registry.open(legacy, allowed)).rejects.toThrow(/unavailable/);
   await registry.removeModel("sample");
   await expect(registry.open(citation, allowed)).rejects.toThrow(/unavailable/);
 });
@@ -90,6 +121,49 @@ it("checks actual Main and private copy permissions for registration, removal an
       expect(content).toContain(cell + " · " + raw + " (number)");
       expect(content).not.toContain("<p>" + other + " · ");
     }
+    const inventory = base + "/models/" + id + "/workbooks?inventory=1";
+    const list = (cookie = owner.cookie, branch = "") => fetch(inventory + (branch ? "&branch=" + branch : ""), { headers: { cookie } });
+    const remove = (registration: string, revision: number, cookie = owner.cookie, branch = "") =>
+      fetch(inventory + "&action=remove-inactive&revision=" + revision + (branch ? "&branch=" + branch : ""), {
+        method: "POST", headers: { cookie, origin: base }, body: new URLSearchParams({ registration }),
+      });
+    expect((await list(reader.cookie)).status).toBe(403);
+    const active = await list();
+    expect(active.headers.get("cache-control")).toContain("no-store");
+    const html = await active.text();
+    expect(html).toContain("Clearances!B2");
+    expect(html).not.toContain("Remove inactive registration");
+    // Simulate two saved revisions before the model is opened on the live sync server.
+    const fixture = path.join(dataDir, "models", id + ".json");
+    const changed = JSON.parse(JSON.stringify(head));
+    changed.revision++;
+    const record = changed.elements["det-g019-clearance"];
+    record.determination.inputs[1].value = 901;
+    await writeFile(fixture, JSON.stringify(changed));
+    expect((await request("open", 1, reader.cookie, "", changed.revision)).status).toBe(409);
+    expect((await request("open", 2, reader.cookie, "", changed.revision)).status).toBe(200);
+    const stale = await (await list()).text();
+    const token = stale.match(/name="registration" value="([a-f0-9]{32})"/)?.[1];
+    if (!token) throw new Error("Missing inactive registration");
+    expect(stale).not.toContain("Clearances!B2");
+    expect(stale).toContain("Clearances!B3");
+    expect((await remove(token, head.revision)).status).toBe(409);
+    expect((await remove(token, changed.revision, reader.cookie)).status).toBe(403);
+    await writeFile(fixture, JSON.stringify(head));
+    expect((await remove(token, head.revision)).status).toBe(409);
+    changed.revision++;
+    record.deleted = true;
+    await writeFile(fixture, JSON.stringify(changed));
+    expect((await request("open", 1, owner.cookie, "", changed.revision)).status).toBe(404);
+    const deleted = await (await list()).text();
+    expect(deleted.match(/Remove inactive registration/g)).toHaveLength(2);
+    expect(deleted).not.toContain("Clearances!");
+    expect((await remove(token, changed.revision)).status).toBe(200);
+    expect((await remove(token, changed.revision)).status).toBe(409);
+    await writeFile(fixture, JSON.stringify(head));
+    expect((await request("open", 1)).status).toBe(409);
+    expect((await request("open", 2)).status).toBe(200);
+    expect((await request("register", 1)).status).toBe(200);
     const main = await AgentSession.open({
       url: base.replace(/^http/, "ws") + "/sync", token: "local", modelId: id,
       actor: { id: owner.user.id, kind: "human", name: owner.user.display_name }, timeoutMs: 12000,
@@ -112,11 +186,17 @@ it("checks actual Main and private copy permissions for registration, removal an
       expect((await request("register", 1, owner.cookie, branch, copy.revision)).status).toBe(200);
       expect((await request("open", 1, owner.cookie, branch, copy.revision)).status).toBe(200);
       expect((await request("open", 1, reader.cookie, branch, copy.revision)).status).toBe(404);
+      expect((await list(reader.cookie, branch)).status).toBe(404);
+      const copied = await (await list(owner.cookie, branch)).text();
+      expect(copied).toContain("Clearances!B2");
+      expect(copied).not.toContain("Clearances!B3");
+      expect((await remove(token, copy.revision, owner.cookie, branch)).status).toBe(409);
     } finally { main.close(); }
     expect((await request("remove", 1, reader.cookie)).status).toBe(403);
     expect((await request("remove", 1)).status).toBe(200);
     expect((await request("open", 1)).status).toBe(409);
     expect(await app.db.unshare(id, reader.user.id, owner.user.id)).toBe(true);
+    expect((await list(reader.cookie)).status).toBe(404);
     expect((await request("open", 2, reader.cookie)).status).toBe(404);
     expect((await request("open", 2)).status).toBe(200);
     expect((await app.models.head(id)).revision).toBe(head.revision);

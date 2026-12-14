@@ -431,10 +431,21 @@ The server checks the original digest on every open and never evaluates formulas
 
 The host stores originals separately in `workbook-sources` under its data
 directory. Include that private directory in the same backup controls as
-the models. Remove the binding before changing or deleting a citation to
-discard its stored file. A changed row cannot open the old binding, which
-remains stored until the exact row is restored and unbound or the model
-is deleted. Copies do not inherit Main's registrations.
+the models. Copies do not inherit Main's registrations.
+
+Choose **Review stored workbooks** as the Main owner or the creator of
+an open, writable private copy. The list covers that scope only. Current
+entries link to the saved citation. If a citation changed or disappeared,
+the list shows an inactive entry with its storage time and registration ID.
+Open it and choose **Remove inactive registration** only if you intend to
+discard that file. Removal does not edit the model or any other registration.
+Restoring the original citation after removal requires another upload.
+
+There is no automatic expiration. An exact restored citation can still
+open a retained file under current access rules. Existing model deletion
+cleanup covers the whole model. Older, unscoped objects can be opened or
+removed through the exact original citation only. A digest or filename
+cannot establish their owner, so the scoped list excludes them.
 
 ## Getting back in
 

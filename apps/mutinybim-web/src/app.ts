@@ -1472,7 +1472,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     const workbookRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/workbooks$/);
     if (user && workbookRoute?.[1] && (method === "GET" || method === "POST")) {
       const baseId = workbookRoute[1];
-      if (["branch", "record", "action", "index", "revision"].some((key) => url.searchParams.getAll(key).length > 1)) {
+      if (["branch", "record", "action", "index", "revision", "inventory"].some((key) => url.searchParams.getAll(key).length > 1)) {
         throw new Refusal(400, "Choose one saved citation.");
       }
       const branch = url.searchParams.get("branch");
@@ -1506,6 +1506,36 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
             canonicalJson(recordEvidenceRows(projectModelForAudience(fresh.head), recordId)) === canonicalJson(rows);
         } catch { return false; }
       };
+      if (url.searchParams.has("inventory")) {
+        if (!manage) throw new Refusal(403, "Only the person managing access can review registrations.");
+        if (url.searchParams.get("inventory") !== "1" || url.searchParams.has("record") || url.searchParams.has("index")) {
+          throw new Refusal(400, "Choose one registration list.");
+        }
+        const read = async () => {
+          const fresh = await admit();
+          return fresh.manage && fresh.head.modelId === head.modelId && fresh.head.revision === head.revision
+            ? projectModelForAudience(fresh.head) : null;
+        };
+        try {
+          let message: string | undefined;
+          if (method === "POST") {
+            if (url.searchParams.get("action") !== "remove-inactive" || url.searchParams.get("revision") !== String(head.revision)) {
+              throw new Refusal(409, "Refresh the registration list.");
+            }
+            const form = await readForm(req);
+            const identifiers = form.getAll("registration");
+            if (identifiers.length !== 1 || !/^[a-f0-9]{32}$/.test(identifiers[0] ?? "")) throw new Refusal(400, "Select one inactive registration.");
+            await workbooks.removeInactive(scope, identifiers[0]!, read);
+            message = "Removed the inactive registration and its stored file.";
+          }
+          const registrations = await workbooks.list(scope, read);
+          if (!await current(true)) throw new Refusal(404, NO_FILE);
+          return html(res, 200, workbookPage(config, user, { baseId, branch, name, revision: head.revision, recordId: "", rows: [], manage, registrations, message }), { "cache-control": "private, no-store" });
+        } catch (error) {
+          if (error instanceof WorkbookRefusal) throw new Refusal(409, error.message);
+          throw error;
+        }
+      }
       let opened: { index: number; cells: WorkbookCells } | undefined;
       let message: string | undefined;
       if (method === "POST") {
