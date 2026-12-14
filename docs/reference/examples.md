@@ -4352,6 +4352,33 @@ export default defineScript({
 });
 ```
 
+## Check fractional placement on a linked wall face
+
+Reports the nearest linked finish face and outward rotation at a six-foot station, or explicitly reports no hit. Compare the synthetic A-103 detail.
+
+Run it: `npm run example -- linked-wall-station`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-wall-station.ts`](../../packages/bim-script/examples/linked-wall-station.ts).
+
+```ts
+/** A-103 reference case. Read-only, including on an unlinked model. */
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { linked: true },
+  parameters: {},
+  run(ctx) {
+    // All coordinates in mm. Probe both sides and the boundary of an 8-inch wall.
+    for (const y of [300, 203.2, 170, -80, 800]) {
+      const hit = ctx.model.snapToLinkedWall({ x: 1828.8, y }, { elevationMm: 1200, maxDistanceMm: 450 });
+      ctx.report("Y " + y, hit ? {
+        model: hit.wall.linkedModelId, id: hit.wall.globalId,
+        position: hit.pointOnFace, rotationDeg: hit.rotationDeg,
+      } : { status: "no_linked_wall_in_range" });
+    }
+  },
+});
+```
+
 ## Check a stair at its upper slab
 
 Binds a stair to its upper slab, extends the opening by 500 mm and restores it. Reports both the arrival status and the junction findings at each step.

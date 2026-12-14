@@ -1,4 +1,4 @@
-# Check native wall and door parity
+# Check native authoring parity
 
 The local parity fixture starts with one synthetic level at revision 0. It
 compares editor input commands, an isolated kit runner with the same server
@@ -19,6 +19,31 @@ kernel refusal and host ID. Additional controls cover the exact fractional
 station at either wall end. Editor mouse input can clamp to a valid station;
 the script's explicit distance is not silently moved.
 
-This fixture exercises the editor's actual input and command logic, not
-browser pixel picking. It does not claim linked-model, routing, or general
-IFC parity.
+## Constrained part
+
+The editor builds a starter box in place, then edits its type in the
+inspector. The kit builds a separate parametric box and changes the same
+dimension. At 36 inches and again at 4.5 feet the three exports must agree
+byte for byte. The STEP checks also require type and storey relationships,
+placement at (1828.8, 3048, 0) mm, and a closed twelve-triangle body with
+eight expected corners. Width and height stay at 24 inches.
+
+## Linked wall
+
+Run the read-only `linked-wall-station` example with the synthetic wall in
+the test to reproduce the five probe points on Showcase sheet A-103.
+An unlinked model reports no nearby wall. The editor uses the indexed
+reference candidates. Check that the station stays at 1828.8 mm and the
+outward direction stays the same just inside, on and outside the 203.2 mm
+face. The opposite face reverses direction. The final point is out of reach.
+
+## Pipe connection
+
+A copper branch ending 30 mm short of the main can connect squarely with
+one hosted fitting. All three paths produce the same IFC. With a 45-degree
+branch, all three return `unsupported_geometry` and identify the same
+elements. The refused preview offers no apply operation.
+
+These synthetic cases exercise actual editor intent and command logic.
+They do not establish browser picking accuracy, general IFC equivalence
+or compatibility with another authoring engine.

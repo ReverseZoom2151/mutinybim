@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { extractLinkedWalls, roundBore, snapToLinkedWallFace } from "@permitzip/bim-kernel";
 import {
   AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
@@ -560,6 +560,12 @@ function addShowcasePacks(model: ModelState, packs: readonly Pack[]): ModelState
 }
 
 function buildShowcase(modelId: string): ModelState {
+  // A local reference sample. Nothing is attached to the user's linked models.
+  const sampleWalls = extractLinkedWalls([{ modelId: "station-example", label: "Example", elements: [
+    { globalId: "north", name: "North", kind: "wall", ifcClass: "IfcWall", box: [0, 0, 0, 6000, 203.2, 3000] },
+  ] }]);
+  const station = snapToLinkedWallFace({ x: 1828.8, y: 170 }, sampleWalls, { maxDistanceMm: 450 });
+  if (!station) throw new Error("Missing linked wall station in the A-103 sample.");
   const wall = (
     elementId: string,
     levelId: string,
@@ -3217,6 +3223,18 @@ function buildShowcase(modelId: string): ModelState {
       paragraphs: [
         { runs: [{ text: "SHOWCASE EXERCISE: DOOR SCHEDULE CLASS", bold: true }] },
         { runs: [{ text: "Try the door-schedule-category script. A door is a class (arch.door), and the column for the door rating is fire_rating." }] },
+      ],
+    },
+    {
+      type: "create_text_note",
+      itemId: "note-a103-linked-station",
+      ownerId: "sheet-a103",
+      at: { x: 376, y: 332 },
+      width: 110,
+      textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "LINKED WALL FACE • SAMPLE", bold: true }] },
+        { runs: [{ text: `An 8-inch wall at a 6-foot station. The outward face reads (${station.pointOnFace.x}, ${station.pointOnFace.y}) mm at ${station.rotationDeg}°. Try linked-wall-station with a linked wall.` }] },
       ],
     },
     {

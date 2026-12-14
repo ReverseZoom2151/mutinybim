@@ -307,6 +307,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
   },
   {
+    name: "linked-wall-station",
+    title: "Check fractional placement on a linked wall face",
+    builds: "Reports the nearest linked finish face and outward rotation at a six-foot station, or explicitly reports no hit. Compare the synthetic A-103 detail.",
+    topics: ["linked wall", "face", "snap", "precision", "station"],
+  },
+  {
     name: "stair-arrival",
     title: "Check a stair at its upper slab",
     builds: "Binds a stair to its upper slab, extends the opening by 500 mm and restores it. Reports both the arrival status and the junction findings at each step.",

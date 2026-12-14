@@ -1,4 +1,4 @@
-import { MODEL_FRAME, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, nearestWallFace, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
+import { MODEL_FRAME, linkedElementKey, roundVec, wallFaceFrame, wallFaceSideToward, elementsOfKind, fromWorkFrame, isWallFaceMountable, mountingPlaneUnder, nearestWallFace, paperToModelPoint, toWorkFrame, viewModelLevel, type BimElement, type Command, type Level, type ModelState, type PartCategory, type PartHost, type PartInstance, type PartTypeDefinition, type ReferenceSnapCandidates, type Vec2, type ViewOnPaper, type WorkFrame, lengthText, type UnitSystem } from '@permitzip/bim-kernel'
 import { DEFAULT_SNAP_GRID_MM, snapGridLabel, snapToIncrement } from './snap-grid'
 
 /**
@@ -121,6 +121,12 @@ export function nearestLinkedWallFace(
   maxDistanceMm = WALL_FACE_SNAP_MM,
 ): { readonly position: Vec2; readonly rotationDeg: number; readonly label: string } | null {
   if (!linked || linked.lines.length === 0) return null
+  // Face winding can reverse between the two sides. Orient a mount away
+  // from its own centreline even with the pointer on or inside the wall.
+  const centres = new Map<string, Vec2>()
+  for (const l of linked.lines) {
+    if (l.kind === 'centre') centres.set(linkedElementKey(l.ref), { x: (l.start.x + l.end.x) / 2, y: (l.start.y + l.end.y) / 2 })
+  }
   // Prefer explicit wall face lines (`kind === 'face'`); fall back to outline segments if none are nearby.
   let best: { readonly position: Vec2; readonly rotationDeg: number; readonly label: string; readonly d: number; readonly priority: number } | null = null
   for (const l of linked.lines) {
@@ -135,18 +141,13 @@ export function nearestLinkedWallFace(
     const d = Math.hypot(raw.x - q.x, raw.y - q.y)
     if (d > maxDistanceMm) continue
     if (best && (priority > best.priority || (priority === best.priority && d >= best.d))) continue
-    // Wall local +X runs along the wall; local +Y points outward into the room (towards the pointer side).
-    const len = Math.sqrt(len2)
-    const tx = dx / len
-    const ty = dy / len
-    // Left normal (-ty, tx); if pointer lies on the opposite side, flip wall direction 180° so +Y faces the pointer.
-    const cross = -ty * (raw.x - q.x) + tx * (raw.y - q.y)
-    const dirX = cross >= 0 ? tx : -tx
-    const dirY = cross >= 0 ? ty : -ty
-    const angleDeg = ((Math.atan2(dirY, dirX) * 180) / Math.PI + 360) % 360
+    const centre = l.kind === 'face' ? centres.get(linkedElementKey(l.ref)) : undefined
+    const side = centre ? (wallFaceSideToward(l, centre) === 1 ? -1 : 1) : wallFaceSideToward(l, raw)
+    // The line already represents the finish face, so no additional offset.
+    const frame = wallFaceFrame({ start: l.start, end: l.end, thickness: 0 }, t * Math.sqrt(len2), side)
     best = {
-      position: { x: Math.round(q.x), y: Math.round(q.y) },
-      rotationDeg: Math.round(angleDeg * 10) / 10,
+      position: frame.position,
+      rotationDeg: frame.rotationDeg,
       label: l.label || 'linked IFC wall face',
       d,
       priority,
@@ -163,7 +164,7 @@ function linkedSnap(raw: Vec2, linked: ReferenceSnapCandidates): Snapped | null 
     const d = Math.hypot(p.at.x - raw.x, p.at.y - raw.y)
     if (d <= best) {
       best = d
-      point = { point: { x: Math.round(p.at.x), y: Math.round(p.at.y) }, kind: 'linked', label: p.label }
+      point = { point: roundVec(p.at), kind: 'linked', label: p.label }
     }
   }
   if (point) return point
@@ -178,7 +179,7 @@ function linkedSnap(raw: Vec2, linked: ReferenceSnapCandidates): Snapped | null 
     const d = Math.hypot(q.x - raw.x, q.y - raw.y)
     if (d <= best) {
       best = d
-      line = { point: { x: Math.round(q.x), y: Math.round(q.y) }, kind: 'linked', label: l.label }
+      line = { point: roundVec(q), kind: 'linked', label: l.label }
     }
   }
   return line
