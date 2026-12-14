@@ -2080,6 +2080,7 @@ export interface AssemblyThermalSummary {
   readonly missingThermalMaterials: readonly string[];
 }
 export interface AssemblyThermalResult extends AssemblyThermalSummary {
+  readonly complete: boolean;
   readonly warnings: readonly string[];
 }
 export interface AssemblyThermalInspection {

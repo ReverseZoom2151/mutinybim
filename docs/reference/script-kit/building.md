@@ -629,10 +629,10 @@ export default defineScript({
 
 ## building.assemblyThermal
 
-Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities. `warnings` names each layer with no conductivity, which the R-value leaves out.
+Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities. `warnings` names each layer with no conductivity, which the R-value leaves out. Check complete before using totals or set requireComplete to refuse incomplete assemblies.
 
 ```ts
-assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalResult
+assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean; readonly requireComplete?: boolean }): AssemblyThermalResult
 ```
 
 Topics: envelope, thermal, r-value, u-value, insulation, energy, architecture

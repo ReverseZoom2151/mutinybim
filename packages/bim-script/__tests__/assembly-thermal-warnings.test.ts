@@ -45,3 +45,13 @@ describe("building.assemblyThermal warns about layers it can't rate", () => {
     expect(env.rImperial).toBeGreaterThan(0);
   });
 });
+
+it("refuses partial results in strict mode and names each missing layer", () => {
+  const unknown = { materialId: "example.unknown", thickness: units.mm(10) };
+  expect(building.assemblyThermal([unknown]).complete).toBe(false);
+  expect(() => building.assemblyThermal([unknown, unknown], { requireComplete: true })).toThrow(/Layer 1 .*Layer 2 /);
+  expect(() => building.assemblyThermal([], { requireComplete: true })).toThrow(/at least one layer/);
+  const known = { materialId: "architecture.brick_red", thickness: units.mm(90) };
+  expect(building.assemblyThermal([known], { requireComplete: true, includeAirFilms: false }).complete).toBe(true);
+  expect(building.assemblyThermal([{ ...known, thickness: units.mm(0) }]).complete).toBe(false);
+});

@@ -1226,8 +1226,8 @@ export default defineScript({
   },
   {
     name: "building.assemblyThermal",
-    summary: "Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities. `warnings` names each layer with no conductivity, which the R-value leaves out.",
-    signature: "assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalResult",
+    summary: "Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities. `warnings` names each layer with no conductivity, which the R-value leaves out. Check complete before using totals or set requireComplete to refuse incomplete assemblies.",
+    signature: "assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean; readonly requireComplete?: boolean }): AssemblyThermalResult",
     example: layout(`    const env = building.assemblyThermal([{ materialId: "architecture.brick_red", thickness: units.in(4) }, { materialId: "architecture.batt_insulation", thickness: units.in(5.5) }, { materialId: "architecture.gypsum_partition", thickness: units.in(0.625) }]);\n    if (env.rImperial <= 0) throw new Error("expected positive R-value");\n    ctx.report("Thermal", { rImperial: env.rImperial, warnings: env.warnings });`),
     topics: ["envelope", "thermal", "r-value", "u-value", "insulation", "energy", "architecture"],
   },

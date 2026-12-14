@@ -4,6 +4,36 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Check every layer before using assembly totals
+
+Report a complete assembly and withhold totals for a second proposal that lacks material data.
+
+Run it: `npm run example -- thermal-coverage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/thermal-coverage.ts`](../../packages/bim-script/examples/thermal-coverage.ts).
+
+```ts
+/** Proposed layers only. This read does not change the saved envelope. */
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true },
+  run(ctx) {
+    const core = { materialId: "architecture.batt_insulation", thickness: units.mm(90) };
+    const rated = building.assemblyThermal([
+      { materialId: "architecture.brick_red", thickness: units.mm(100) },
+      core,
+      { materialId: "architecture.gypsum_partition", thickness: units.mm(15) },
+    ], { requireComplete: true });
+    const proposal = building.assemblyThermal([
+      { materialId: "example.unrated_finish", thickness: units.mm(10) }, core,
+    ]);
+    ctx.report("Complete proposed layers", rated);
+    ctx.report("Alternative finish", proposal.complete ? proposal : { complete: false, warnings: proposal.warnings });
+  },
+});
+```
+
 ## Short pipe takeoff
 
 Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.

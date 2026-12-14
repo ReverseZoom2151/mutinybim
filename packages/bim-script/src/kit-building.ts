@@ -120,7 +120,8 @@ type Values = NonNullable<CreateElements["values"]>;
 /** A plan point, as lengths. */
 /** `building.assemblyThermal`'s answer: the thermal summary, plus one warning for each layer the R-value leaves out. */
 export interface AssemblyThermalResult extends AssemblyThermalSummary {
-  /** One line per layer with no thermal conductivity (or no registered material): the R-value and U-value leave that layer out. Empty when every layer is rated. */
+  readonly complete: boolean;
+  /** One line per layer with no thermal conductivity (or no registered material): the R-value and U-value leave that layer out. Empty for a nonempty assembly with every layer rated and positive thickness. */
   readonly warnings: readonly string[];
 }
 
@@ -1457,10 +1458,18 @@ export const building = {
    * Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered materials.
    * A layer whose material has no thermal conductivity adds nothing to the R-value; `warnings` names each such layer, so a partial R is never read as the whole.
    */
-  assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalResult {
+  assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean; readonly requireComplete?: boolean }): AssemblyThermalResult {
     const parsed: MaterialLayer[] = layers.map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
     const summary = assemblyThermalSummary({ id: "script-assembly", layers: parsed }, opts);
-    return { ...summary, warnings: uncharacterisedLayerWarnings(parsed, summary.missingThermalMaterials) };
+    const warnings = uncharacterisedLayerWarnings(parsed, summary.missingThermalMaterials);
+    if (!parsed.length) warnings.push("Supply at least one layer before using the assembly result.");
+    parsed.forEach((layer, index) => {
+      if (!(layer.thicknessMm > 0) || !Number.isFinite(layer.thicknessMm)) {
+        warnings.push("Layer " + (index + 1) + " needs a finite positive thickness.");
+      }
+    });
+    if (opts?.requireComplete && warnings.length) throw new ScriptRunError("Incomplete thermal assembly. " + warnings.join(" "));
+    return { ...summary, complete: warnings.length === 0, warnings };
   },
   /**
    * Inspects the resolved envelope assembly & thermal metadata of a wall, slab,
