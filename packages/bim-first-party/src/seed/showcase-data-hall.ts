@@ -501,7 +501,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-asphalt",
       baseOffsetMm: -130,
-      size: { thicknessMm: 70 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(84 * FT, -32 * FT), pt(110 * FT, -32 * FT), pt(110 * FT, 94 * FT), pt(84 * FT, 94 * FT)] },
     },
     {
@@ -511,7 +511,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-asphalt",
       baseOffsetMm: -130,
-      size: { thicknessMm: 70 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(110 * FT, -32 * FT), pt(248 * FT, -32 * FT), pt(248 * FT, -10 * FT), pt(110 * FT, -10 * FT)] },
     },
     {
@@ -521,7 +521,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-asphalt",
       baseOffsetMm: -130,
-      size: { thicknessMm: 70 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(232 * FT, -10 * FT), pt(248 * FT, -10 * FT), pt(248 * FT, 94 * FT), pt(232 * FT, 94 * FT)] },
     },
     {
@@ -531,7 +531,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-concrete",
       baseOffsetMm: -25,
-      size: { thicknessMm: 85 },
+      size: { thicknessMm: 450 },
       placement: { kind: "area", outline: [pt(112 * FT, -10 * FT), pt(232 * FT, -10 * FT), pt(232 * FT, -4 * FT), pt(112 * FT, -4 * FT)] },
     },
     // Mulch Landscape Buffers screening the Generator/Chiller Yard (North) & East Perimeter
@@ -542,7 +542,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-mulch",
       baseOffsetMm: -60,
-      size: { thicknessMm: 50 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(110 * FT, 94 * FT), pt(252 * FT, 94 * FT), pt(252 * FT, 102 * FT), pt(110 * FT, 102 * FT)] },
     },
     {
@@ -552,7 +552,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-civil-mulch",
       baseOffsetMm: -60,
-      size: { thicknessMm: 50 },
+      size: { thicknessMm: 520 },
       placement: { kind: "area", outline: [pt(94 * FT, -10 * FT), pt(108 * FT, -10 * FT), pt(108 * FT, 40 * FT), pt(94 * FT, 40 * FT)] },
     },
 
@@ -603,6 +603,7 @@ export function showcaseDataHall(): readonly Command[] {
     { type: "place_part", partId: "cpiv-2", typeId: "civil-piv", levelId: "L1", discipline: "civil", position: pt(100 * FT, 49 * FT), offsetMm: Math.round(-5.60 * FT) + 1067, rotationDeg: 0, mark: "PIV-2" },
     { type: "place_part", partId: "cfh-2", typeId: "civil-fire-hydrant", levelId: "L1", discipline: "civil", position: pt(106 * FT, 45 * FT), offsetMm: Math.round(-5.60 * FT) + 1067, rotationDeg: -90, mark: "FH-2" },
     { type: "place_part", partId: "cfdc-2", typeId: "civil-fdc", levelId: "L1", discipline: "civil", position: pt(108 * FT, 56 * FT), offsetMm: Math.round(-5.60 * FT) + 1067, rotationDeg: 0, mark: "FDC-2" },
+    { type: "set_parameters", id: "cfdc-2", scope: "instance", connectorDispositions: { out: { status: "future", reason: "Future Bldg B fire-water loop tie-in stub" } } },
     {
       type: "route_run",
       idPrefix: "fm-201",
@@ -747,12 +748,13 @@ export function showcaseDataHall(): readonly Command[] {
       props: { discipline: "general", scheduleV2: takeoffScheduleDefinition("Campus Quantity Takeoff (QTO by Cost Code & Stage)") },
     },
 
-    // Architectural Data Center Exterior Wall Types (Fluted Precast, Natural Cedar, Weathered Corten, Charcoal Metal)
-    { type: "create_element_type", typeId: "type-wall-dc-precast", name: "Exterior Wall — Fluted Architectural Precast Concrete", forKinds: ["wall"], values: { "material.id": "architecture.fluted_precast", "architecture.is_external": true } },
-    { type: "create_element_type", typeId: "type-wall-dc-cedar", name: "Exterior Wall — Warm Natural Cedar Architectural Cladding", forKinds: ["wall"], values: { "material.id": "architecture.cedar_siding", "architecture.is_external": true } },
-    { type: "create_element_type", typeId: "type-wall-dc-corten", name: "Exterior Wall — Weathered Corten Architectural Steel", forKinds: ["wall"], values: { "material.id": "architecture.corten_steel", "architecture.is_external": true } },
-    { type: "create_element_type", typeId: "type-wall-dc-charcoal", name: "Exterior Wall — Charcoal Matte Metal Portal Cladding", forKinds: ["wall"], values: { "material.id": "architecture.charcoal_metal", "architecture.is_external": true } },
+    // Architectural Data Center Exterior Wall Types (Fluted Precast, Natural Cedar, Weathered Corten, Charcoal Metal — ASHRAE 90.1 CZ4A insulated thermal-mass assemblies)
+    { type: "create_element_type", typeId: "type-wall-dc-precast", name: "Exterior Wall — Fluted Architectural Precast Concrete", forKinds: ["wall"], values: { "material.id": "architecture.fluted_precast", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.22, "architecture.r_value": 4.38 } },
+    { type: "create_element_type", typeId: "type-wall-dc-cedar", name: "Exterior Wall — Warm Natural Cedar Architectural Cladding", forKinds: ["wall"], values: { "material.id": "architecture.cedar_siding", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
+    { type: "create_element_type", typeId: "type-wall-dc-corten", name: "Exterior Wall — Weathered Corten Architectural Steel", forKinds: ["wall"], values: { "material.id": "architecture.corten_steel", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
+    { type: "create_element_type", typeId: "type-wall-dc-charcoal", name: "Exterior Wall — Charcoal Matte Metal Portal Cladding", forKinds: ["wall"], values: { "material.id": "architecture.charcoal_metal", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
     { type: "create_element_type", typeId: "type-slab-dc-canopy", name: "Architectural Entry Canopy — Dark Bronze Metal", forKinds: ["slab"], values: { "material.id": "architecture.bronze_mullion" } },
+    { type: "create_element_type", typeId: "type-slab-dc-sog", name: 'Data Hall Ground Slab — 10" Reinforced Concrete (R-10 Perim.)', forKinds: ["slab"], values: { "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.42, "architecture.r_value": 1.76 } },
 
     // Building B Slabs, Honed Limestone Entry Plaza, Cantilevered Dark-Bronze Entry Canopy & Outdoor Yard Pad
     {
@@ -760,7 +762,7 @@ export function showcaseDataHall(): readonly Command[] {
       elementId: "slab-dh-l1",
       levelId: "L1",
       kind: "slab",
-      typeId: "type-slab-concrete",
+      typeId: "type-slab-dc-sog",
       placement: { kind: "area", outline: [pt(DC_X0 - HALF_EXT, DC_Y0 - HALF_EXT), pt(DC_X1 + HALF_EXT, DC_Y0 - HALF_EXT), pt(DC_X1 + HALF_EXT, DC_Y1 + HALF_EXT), pt(DC_X0 - HALF_EXT, DC_Y1 + HALF_EXT)] },
       size: { thicknessMm: Math.round(10 * IN) },
     },
@@ -1194,6 +1196,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
       !nonModelKinds.has(el.kind) &&
       (el.id.startsWith("w-dh-") ||
         el.id.startsWith("slab-dh-") ||
+        el.id === "deck-dh-roof" ||
         el.id.startsWith("roof-dh-") ||
         el.id.startsWith("col-dh-") ||
         el.id.startsWith("bm-dh-") ||
@@ -1217,6 +1220,13 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
     { type: "update_group", groupId: "grp-demolition", name: "Building B — Data Hall", description: "Phase 2 Tier III Data Center, 2N power yard and liquid cooling." },
     ...(buildingBPhaseIds.length > 0 ? [{ type: "assign_elements_to_group" as const, ids: buildingBPhaseIds, groupId: "grp-demolition" }] : []),
     ...(buildingBPhaseIds.length > 0 ? [{ type: "set_element_phases" as const, ids: buildingBPhaseIds, phaseCreated: "phase-2-data-center" }] : []),
+    ...(["view-3d-hero", "view-3d-realistic-exterior", "view-3d-walkthrough-reception", "view-3d-walkthrough-studio", "view-3d-walkthrough-conference", "view-3d-data-center"]
+      .filter((vid) => Boolean(model.elements[vid]))
+      .flatMap((viewId): Command[] => [
+        { type: "set_view_properties", viewId, props: { phaseId: "phase-2-data-center", phaseFilterId: "pf-complete" } },
+        // Refit the 3D crop box after Building B is added and keep the crop cage off so Building B and site context are never clipped.
+        { type: "set_3d_crop_box", viewId, fit: "model", enabled: false, show: false },
+      ])),
     ...(mepStageIds.length > 0 ? [{ type: "set_construction_stage" as const, elementIds: mepStageIds, stageId: "stage-campus-b-mep" }] : []),
     // CSI MasterFormat 2018 (AACE Class 1/2 Detailed Estimating & Contractor Bids)
     ...classify("firm:csi_2018", "03 30 00", concreteIds),
