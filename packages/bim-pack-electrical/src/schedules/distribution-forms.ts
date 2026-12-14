@@ -167,7 +167,8 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
   const spareCount = links.filter((l) => l.role === "branch" && l.members.length === 0).length;
   const linkValue = (link: ServiceLink, path: string): string => {
     if (path === "notes") return noteMarks(model, link, def.template.notes, opts);
-    if (path === "description") return circuitDescription(elements, link, def.template.body.layout === "slots");
+    if (link.source.positionState && (path === "positions" || path === "number")) return "-";
+    if (path === "description") return (link.source.positionState ? "UNASSIGNED - " : "") + circuitDescription(elements, link, def.template.body.layout === "slots");
     return resolveField(model.elements, link.id, path, opts).text;
   };
 
@@ -222,6 +223,13 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
     rows.push([...left, ...[...right].reverse()]);
     const ids = [schedule?.slots[r * 2]?.circuit?.linkId, schedule?.slots[r * 2 + 1]?.circuit?.linkId].filter((x): x is string => typeof x === "string");
     rowIds.push([...new Set(ids)]);
+  }
+  // Separate rows keep unassigned links visible without occupying numbered spaces.
+  for (const link of links) {
+    if (!link.source.positionState) continue;
+    const left = cols.map((c) => cell(c.value, (p) => linkValue(link, p))).concat(phases.map(() => ""));
+    rows.push([...left, ...left.map(() => "")]);
+    rowIds.push([link.id]);
   }
   const half = cols.map((c) => c.heading).concat(phases.map((p) => p));
   const halfAligns: FormAlign[] = cols.map((c) => c.align ?? "center").concat(phases.map(() => "right" as const));

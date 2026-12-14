@@ -2162,6 +2162,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     bag.set("MutinyBIM_Circuit", { kind: "text", name: "Role", value: link.role });
     bag.set("MutinyBIM_Circuit", { kind: "text", name: "Adapter", value: adapter });
     if (link.source.positions.length > 0) bag.set("MutinyBIM_Circuit", { kind: "text", name: "Positions", value: link.source.positions.join(",") });
+    if (link.source.positionState) bag.set("MutinyBIM_Circuit", { kind: "text", name: "PositionState", value: link.source.positionState });
     // Which member feeds the rest: the source product's GlobalId in this file, and its output. Left out when the source is not in the file.
     const source = products.get(link.source.elementId);
     if (source) {

@@ -1,6 +1,6 @@
 import type { ValidationIssue } from "../validate";
 import type { BimElement, ElementId } from "../types";
-import { linksFedFrom, serviceLinkName, tradeAdapter } from "./model";
+import { linksFedFrom, serviceLinkName, sourceTradeOf, tradeAdapter } from "./model";
 import { SERVICE_ROLES, linkAdapterId } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -48,6 +48,12 @@ function linkIssues(elements: Elements, link: Extract<BimElement, { kind: "servi
     issues.push({ code: "disconnected", message: `${name} is fed from ${source.mark || source.id}, which doesn't list it`, elementIds: [link.id, source.id] });
   }
   const positions = link.source.positions;
+  const trade = source?.kind === "part" ? sourceTradeOf(elements, source) : null;
+  const numbered = trade?.adapter.trade === linkAdapterId(link) ? trade.info.spaces : undefined;
+  if (link.source.positionState === "unassigned" ? positions.length !== 0 || numbered === "none"
+    : positions.length === 0 && numbered !== undefined && numbered !== "none") {
+    issues.push({ code: "invalid_value", message: `${name} needs numbered positions or an explicit unassigned state`, elementIds: [link.id] });
+  }
   if (positions.some((p) => !Number.isInteger(p) || p < 1) || new Set(positions).size !== positions.length) {
     issues.push({ code: "invalid_value", message: `${name} has invalid positions ${positions.join(",")}`, elementIds: [link.id] });
   }

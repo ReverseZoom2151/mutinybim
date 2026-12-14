@@ -85,14 +85,14 @@ export function AddToCircuitDialog({
   const [circuit, setCircuit] = useState<string>(() => (initialCircuitId && existing.some((c) => c.linkId === initialCircuitId) ? initialCircuitId : NEW))
   const choices = panelId && poles ? slotChoices(els, panelId, poles) : []
   const [slotsPick, setSlotsPick] = useState<{ panel: string; key: string } | null>(null)
-  const slotsKey = slotsPick && slotsPick.panel === panelId && (slotsPick.key === AUTO || choices.some((c) => c.join(',') === slotsPick.key)) ? slotsPick.key : AUTO
+  const slotsKey = slotsPick && slotsPick.panel === panelId && (slotsPick.key === AUTO || slotsPick.key === 'unassigned' || choices.some((c) => c.join(',') === slotsPick.key)) ? slotsPick.key : AUTO
   const [breaker, setBreaker] = useState('')
   const [description, setDescription] = useState(() => defaultCircuitDescription(els, loads))
   const [submitError, setSubmitError] = useState<string | null>(null)
 
   const breakerA = breaker.trim() === '' ? null : Number(breaker)
   const breakerBad = breakerA !== null && (!Number.isFinite(breakerA) || breakerA <= 0)
-  const target: CircuitTarget = circuit === NEW ? { kind: 'new', linkId: newLinkId, positions: slotsKey && slotsKey !== AUTO ? slotsKey.split(',').map(Number) : null, ratingA: breakerBad ? null : breakerA, description } : { kind: 'existing', linkId: circuit }
+  const target: CircuitTarget = circuit === NEW ? { kind: 'new', linkId: newLinkId, positions: slotsKey && slotsKey !== AUTO ? slotsKey === 'unassigned' ? 'unassigned' : slotsKey.split(',').map(Number) : null, ratingA: breakerBad ? null : breakerA, description } : { kind: 'existing', linkId: circuit }
   const plan = panelId ? planAddToCircuit(model, loads, panelId, target) : null
   const moving = loads.filter((id) => electricalConnections(els, id).some((c) => c.circuit !== null)).length
   const only = loads.length === 1 ? els[loads[0] ?? ''] : undefined
@@ -218,13 +218,14 @@ export function AddToCircuitDialog({
                   <FieldGroup className="grid grid-cols-2 gap-3">
                     <Field>
                       <FieldLabel htmlFor="bm-circuit-slots">Slots</FieldLabel>
-                      <Select value={slotsKey} onValueChange={(key) => setSlotsPick({ panel: panelId, key })} disabled={choices.length === 0}>
+                      <Select value={slotsKey} onValueChange={(key) => setSlotsPick({ panel: panelId, key })}>
                         <SelectTrigger id="bm-circuit-slots" data-testid="circuit-slots-select" aria-label="Slots">
                           <SelectValue placeholder={choices.length === 0 ? 'No free slots' : 'Slots'} />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
                             <SelectItem value={AUTO}>Balance the phases (recommended)</SelectItem>
+                            <SelectItem value="unassigned">Unassigned</SelectItem>
                             {choices.map((c) => (
                               <SelectItem key={c.join(',')} value={c.join(',')}>
                                 {slotChoiceLabel(els, panelId, c)}

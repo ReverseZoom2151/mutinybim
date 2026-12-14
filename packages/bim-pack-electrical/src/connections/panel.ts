@@ -32,6 +32,7 @@ export interface PanelCircuit {
   readonly name: string;
   readonly role: ServiceRole;
   readonly positions: readonly number[];
+  readonly positionState?: "unassigned";
   readonly poles: number;
   readonly phases: readonly PhaseName[];
   readonly ratingA: number | null;
@@ -59,6 +60,7 @@ export interface PanelFedBy {
   readonly sourceName: string;
   readonly name: string;
   readonly positions: readonly number[];
+  readonly positionState?: "unassigned";
   readonly ratingA: number | null;
 }
 
@@ -122,6 +124,7 @@ export function describeCircuit(elements: Elements, link: ServiceLink): PanelCir
     name: serviceLinkName(elements, link),
     role: link.role,
     positions,
+    ...(link.source.positionState ? { positionState: link.source.positionState } : {}),
     poles: circuitPoles(elements, link, positions),
     phases: system ? positions.map((s) => PHASE_NAMES[phaseOfSlot(s, system)] ?? "A") : [],
     ratingA: link.electrical?.ratingA ?? null,
@@ -234,7 +237,7 @@ export function panelSchedule(elements: Elements, panelId: string): PanelSchedul
     mainA: d.mainA,
     kva: d.kva,
     fedBy: feeder
-      ? { linkId: feeder.id, sourceId: feeder.source.elementId, sourceName: fedSource ? electricalName(elements, fedSource) : feeder.source.elementId, name: serviceLinkName(elements, feeder), positions: [...feeder.source.positions].sort((a, b) => a - b), ratingA: feeder.electrical?.ratingA ?? null }
+      ? { linkId: feeder.id, sourceId: feeder.source.elementId, sourceName: fedSource ? electricalName(elements, fedSource) : feeder.source.elementId, name: serviceLinkName(elements, feeder), ...(feeder.source.positionState ? { positionState: feeder.source.positionState } : {}), positions: [...feeder.source.positions].sort((a, b) => a - b), ratingA: feeder.electrical?.ratingA ?? null }
       : null,
     circuits,
     slots,

@@ -259,7 +259,35 @@ function resolveLuminaireIds(
   return [...ids];
 }
 
+export interface UnassignedCircuitSpec {
+  readonly linkId: string;
+  readonly sourceId: string;
+  readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
+  readonly description: string;
+  readonly ratingA: number;
+}
+
 export const electrical = {
+  unassignedCircuit(ctx: ScriptContext, spec: UnassignedCircuitSpec): void {
+    ctx.edit({
+      type: "create_service_link", linkId: spec.linkId, sourceId: spec.sourceId,
+      members: [...spec.members], description: spec.description, electrical: { ratingA: spec.ratingA },
+      positions: [], positionState: "unassigned",
+    });
+  },
+
+  circuitPositions(ctx: ScriptContext, linkId: string, positions: readonly number[] | "unassigned"): void {
+    ctx.edit({ type: "edit_service_link", linkId, ...(positions === "unassigned"
+      ? { positions: [], positionState: "unassigned" as const }
+      : { positions: [...positions] }) });
+  },
+
+  unassignedCircuits(ctx: ScriptContext, panelId: string) {
+    return onWorking(ctx, "electrical.unassignedCircuits", (m) => elementsOfKind(m.elements, "service_link")
+      .filter((l) => l.trade === "electrical" && l.source.elementId === panelId && l.source.positionState === "unassigned")
+      .map((l) => ({ linkId: String(l.id), memberIds: l.members.map((member) => String(member.elementId)), ratingA: l.electrical?.ratingA ?? null })));
+  },
+
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to
@@ -552,7 +580,7 @@ export const electrical = {
           type: "create_service_link",
           linkId: upstreamLinkId,
           sourceId: found.upstream.source.elementId,
-          ...(found.upstream.source.positions.length > 0 ? { positions: [...found.upstream.source.positions] } : {}),
+          ...(found.upstream.source.positions.length > 0 ? { positions: [...found.upstream.source.positions] } : found.upstream.source.positionState ? { positions: [], positionState: found.upstream.source.positionState } : {}),
           members: [{ elementId: disconnectId }],
           ...(found.upstream.description ? { description: found.upstream.description } : {}),
           ...(found.upstream.electrical ? { electrical: found.upstream.electrical } : { electrical: { ratingA: found.ratingA } }),
@@ -644,7 +672,7 @@ export const electrical = {
         type: "create_service_link",
         linkId: restoredLinkId,
         sourceId: found.upstream.source.elementId,
-        ...(found.upstream.source.positions.length > 0 ? { positions: [...found.upstream.source.positions] } : {}),
+        ...(found.upstream.source.positions.length > 0 ? { positions: [...found.upstream.source.positions] } : found.upstream.source.positionState ? { positions: [], positionState: found.upstream.source.positionState } : {}),
         members: [{ elementId: found.part.id }],
         ...(found.upstream.description ? { description: found.upstream.description } : {}),
         ...(found.upstream.electrical ? { electrical: found.upstream.electrical } : {}),

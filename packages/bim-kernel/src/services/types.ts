@@ -106,6 +106,8 @@ export const SERVICES_REGISTRY_FEATURE = "services:registry";
 
 /** Service links carry `adapter` and per-adapter `design` (connections/types.ts); writers emit them only to peers advertising this. */
 export const LINKS_DESIGN_FEATURE = "links:design";
+/** Numbered service sources may carry a link without reserving any positions. */
+export const LINKS_UNASSIGNED_FEATURE = "links:unassigned";
 
 /** Part-type connectors carry `values` keyed by parameter keys (bowl dimensions, an air gap); writers emit them only to peers advertising this. */
 export const PARTS_CONNECTOR_VALUES_FEATURE = "parts:connector_values";

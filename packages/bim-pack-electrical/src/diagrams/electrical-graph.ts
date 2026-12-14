@@ -301,7 +301,7 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
         const where = plannedOf(member);
         const rating = link.electrical?.ratingA;
         const poles = link.source.positions.length;
-        const circuit = poles > 0 ? `${c.name}-${[...link.source.positions].sort((a, b) => a - b).join(",")}` : "";
+        const circuit = poles > 0 ? `${c.name}-${[...link.source.positions].sort((a, b) => a - b).join(",")}` : link.source.positionState ? "UNASSIGNED" : "";
         const loadPhaseStyle = phaseCheck.demo
           ? ({ tone: "halftone", dashed: true } as const)
           : phaseCheck.existing
@@ -350,7 +350,7 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
       : phaseInfo.existing
         ? ({ tone: "halftone" } as const)
         : {};
-    const lines = [...withDisconnectRating(elements, c.part.id, c.kind, textLines(elements, c.part.id, labels(labelKind)), hints.labels?.equipment !== undefined), ...(afc ? [{ text: afc }] : []), ...(isDemo ? [{ text: "(TO BE DEMOLISHED)" }] : []), ...where.extra];
+    const lines = [...withDisconnectRating(elements, c.part.id, c.kind, textLines(elements, c.part.id, labels(labelKind)), hints.labels?.equipment !== undefined), ...(afc ? [{ text: afc }] : []), ...(isDemo ? [{ text: "(TO BE DEMOLISHED)" }] : []), ...(c.supply?.source.positionState ? [{ text: "SLOT UNASSIGNED" }] : []), ...where.extra];
     // Bus against the breaker that feeds it (V3: change one, forget the other).
     if (c.supply && parent && c.info && c.info.kind !== "transformer" && c.info.busA !== null) {
       const rating = c.supply.electrical?.ratingA;

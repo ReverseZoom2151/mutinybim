@@ -6,7 +6,7 @@ import type { BimElement, ElementId, PartTypeElement } from "../types";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "../part-model/formula";
 import { activeServiceRegistry, connectorDomainIds, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
 import { peerReads } from "../elements/feature";
-import { CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
+import { CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, LINKS_DESIGN_FEATURE, LINKS_UNASSIGNED_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SERVICES, BUILTIN_SYSTEM_KIND_IDS } from "./builtin";
 import { BUILTIN_LIBRARY_VERSION } from "../library/builtin";
 import { GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
@@ -250,6 +250,9 @@ function checkPartTypeFeatures(next: PartTypeElement, prior: BimElement | undefi
 
 /** A link written with `adapter` / `design` to a peer that doesn't read them goes out in the old shape, or is refused when the old shape can't say it. */
 function linkForPeer(working: Record<string, BimElement>, next: ServiceLink, prior: BimElement | undefined): void {
+  if (next.source.positionState === "unassigned" && !peerReadsServiceFeature(LINKS_UNASSIGNED_FEATURE)) {
+    refuse("invalid_value", "All connected peers must support links without assigned positions.", [next.id]);
+  }
   if (next.adapter === undefined && next.design === undefined) return;
   if (prior?.kind === "service_link" && prior.adapter === next.adapter && sameJson(prior.design, next.design)) return;
   if (peerReadsServiceFeature(LINKS_DESIGN_FEATURE)) return;

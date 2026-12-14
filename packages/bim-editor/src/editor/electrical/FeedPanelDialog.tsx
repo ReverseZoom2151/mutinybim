@@ -42,8 +42,8 @@ export function FeedPanelDialog({
   const poles = feederPolesFor(els, fedId)
   const choices = sourceId && poles && source?.spaces !== null ? slotChoices(els, sourceId, poles, fed?.fedBy?.linkId) : []
   const [slotsPick, setSlotsPick] = useState<{ source: string; key: string } | null>(null)
-  const current = fed?.fedBy && fed.fedBy.sourceId === sourceId ? fed.fedBy.positions.join(',') : null
-  const slotsKey = slotsPick?.source === sourceId && choices.some((c) => c.join(',') === slotsPick.key) ? slotsPick.key : (current ?? choices[0]?.join(',') ?? '')
+  const current = fed?.fedBy && fed.fedBy.sourceId === sourceId ? fed.fedBy.positionState ?? fed.fedBy.positions.join(',') : null
+  const slotsKey = slotsPick?.source === sourceId && (slotsPick.key === 'unassigned' || choices.some((c) => c.join(',') === slotsPick.key)) ? slotsPick.key : (current ?? fed?.fedBy?.positionState ?? choices[0]?.join(',') ?? '')
   const [breaker, setBreaker] = useState('')
   const [feederType, setFeederType] = useState('')
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -56,7 +56,7 @@ export function FeedPanelDialog({
   const fedInfo = fedPart?.kind === 'part' ? distributionOf(els, fedPart) : null
   const primaryFla = fedInfo?.kind === 'transformer' && fedInfo.kva ? ampsFromVa(q(fedInfo.kva * 1000, 'VA'), q(fedInfo.supply.lineToLine, 'V'), fedInfo.supply.phases) : null
   const needsBreaker = fedInfo?.kind === 'transformer' && source?.spaces !== null && breakerA === null
-  const plan = sourceId ? planFeed(model, fedId, sourceId, { linkId: newLinkId, positions: source?.spaces !== null && slotsKey ? slotsKey.split(',').map(Number) : null, ratingA: breakerBad ? null : breakerA, feederType }) : null
+  const plan = sourceId ? planFeed(model, fedId, sourceId, { linkId: newLinkId, positions: source?.spaces !== null && slotsKey ? slotsKey === 'unassigned' ? 'unassigned' : slotsKey.split(',').map(Number) : null, ratingA: breakerBad ? null : breakerA, feederType }) : null
   const why = !sourceId
     ? `Choose what feeds ${fed.name}.`
     : breakerBad
@@ -122,12 +122,13 @@ export function FeedPanelDialog({
                 <FieldGroup className="grid grid-cols-2 gap-3">
                   <Field>
                     <FieldLabel htmlFor="bm-feed-slots">Slots on {source?.name}</FieldLabel>
-                    <Select value={slotsKey} onValueChange={(key) => setSlotsPick({ source: sourceId, key })} disabled={choices.length === 0}>
+                    <Select value={slotsKey} onValueChange={(key) => setSlotsPick({ source: sourceId, key })}>
                       <SelectTrigger id="bm-feed-slots" data-testid="feed-slots-select">
                         <SelectValue placeholder={choices.length === 0 ? 'No free slots' : 'Slots'} />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
+                          <SelectItem value="unassigned">Unassigned</SelectItem>
                           {choices.map((c) => (
                             <SelectItem key={c.join(',')} value={c.join(',')}>
                               {slotChoiceLabel(els, sourceId, c)}

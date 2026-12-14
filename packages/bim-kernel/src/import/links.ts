@@ -127,7 +127,7 @@ const serviceLink: ImportRuleDef = {
       type: "create_service_link" as const,
       linkId: ctx.idFor(group.sourceId),
       sourceId: from.id,
-      ...(said && said.positions.length > 0 ? { positions: [...said.positions] } : {}),
+      ...(said && (said.positionState || said.positions.length > 0) ? { positions: [...said.positions], ...(said.positionState ? { positionState: said.positionState } : {}) } : {}),
       ...(said?.adapter ? { adapter: said.adapter } : {}),
       ...(said?.role ? { role: said.role } : {}),
       ...(said?.sourcePort ? { sourcePort: said.sourcePort } : {}),

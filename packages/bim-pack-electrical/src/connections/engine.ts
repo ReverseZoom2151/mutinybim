@@ -31,6 +31,9 @@ export interface LinkLoad {
   readonly role: ServiceLink["role"];
   readonly description: string;
   readonly positions: readonly number[];
+  readonly positionState?: "unassigned";
+  /** Member pole count when a numbered source has no assigned slots yet. */
+  readonly poles?: number;
   /** Phase of each position (0 = A). */
   readonly phases: readonly number[];
   readonly ratingA: number | null;
@@ -121,6 +124,7 @@ function onRotatedPhases(n: number, modulus: number, at: (step: number) => Inven
 }
 
 function phasesOf(link: ServiceLink, system: VoltageSystem, poles: number): number[] {
+  if (link.source.positionState) return [];
   if (link.source.positions.length > 0) return link.source.positions.map((p) => phaseOfSlot(p, system));
   return Array.from({ length: Math.min(poles, hotConductors(system)) }, (_, i) => i);
 }
@@ -210,11 +214,14 @@ export class ElectricalLoadEngine {
       deps.push([ftId, elements[ftId]]);
     }
     const built = linkConstruction(elements, link);
+    // Keep connected and demand VA while withholding unknown phase allocations.
+    const allocated = (inv: Inventory): Inventory => link.source.positionState ? { ...inv, perPhase: [0, 0, 0] } : inv;
     const base = {
       linkId: link.id,
       name: serviceLinkName(elements, link),
       role: link.role,
       description: link.description,
+      ...(link.source.positionState ? { positionState: link.source.positionState } : {}),
       positions: link.source.positions,
       ratingA: e?.ratingA ?? null,
       conductors: built.conductors,
@@ -234,7 +241,7 @@ export class ElectricalLoadEngine {
       const breaker = link.source.positions.length > 0 ? phases : [];
       const rotate = typical.spec !== null && breaker.length > 0 && rotatesPhases(typical.spec, true);
       const carried = !fed ? EMPTY_INVENTORY : rotate ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => acrossFeeder(fed.inventory, rotated(breaker, step, hotConductors(info.system)))) : scaleInventory(acrossFeeder(fed.inventory, breaker), typical.count);
-      return { ...base, phases, inventory: carried, members: [], feeds: m ? m.elementId : null, refusals: why && m ? [{ elementId: m.elementId, message: why }] : [], ...(typical.count > 1 ? { typicalCount: typical.count } : {}) };
+      return { ...base, phases, inventory: allocated(carried), members: [], feeds: m ? m.elementId : null, refusals: why && m ? [{ elementId: m.elementId, message: why }] : [], ...(typical.count > 1 ? { typicalCount: typical.count } : {}) };
     }
     const memberLoads: MemberLoad[] = [];
     const parts: Inventory[] = [];
@@ -269,7 +276,7 @@ export class ElectricalLoadEngine {
       if (typical.count > 1) typicalMax = Math.max(typicalMax, typical.count);
       parts.push(typical.spec !== null && rotatesPhases(typical.spec, false) ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => memberInventory(load, rotated(phases, step, hotConductors(info.system)))) : scaleInventory(memberInventory(load, phases), typical.count));
     }
-    return { ...base, phases, inventory: combineNode(undefined, parts, inventoryMonoid), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
+    return { ...base, ...(link.source.positionState ? { poles } : {}), phases, inventory: allocated(combineNode(undefined, parts, inventoryMonoid)), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
   }
 
   /** The panel-schedule numbers at a node, its supply, capacity chain and findings. */
@@ -406,6 +413,7 @@ export interface SupplyFrom {
   /** "MDP-1,3,5", or "T1 to L1" for a transformer secondary. */
   readonly name: string;
   readonly positions: readonly number[];
+  readonly positionState?: "unassigned";
   readonly ratingA: number | null;
   readonly poles: number;
   readonly conductors: ConductorSet | null;
@@ -537,7 +545,7 @@ function supplyOf(elements: Elements, part: PartInstance, info: DistributionInfo
   if (!sourceInfo) return null;
   const e = link.electrical;
   const built = linkConstruction(elements, link);
-  const poles = link.source.positions.length;
+  const poles = link.source.positionState ? hotConductors(info.supply) : link.source.positions.length;
   const device =
     sourceInfo.ocpdRole === "integral_ocpd"
       ? (sourceInfo.mainA ?? e?.ratingA) !== null && (sourceInfo.mainA ?? e?.ratingA) !== undefined
@@ -546,12 +554,12 @@ function supplyOf(elements: Elements, part: PartInstance, info: DistributionInfo
       : sourceInfo.ocpdRole === "branch_ocpd" && e?.ratingA !== undefined
         ? ` via ${e.ratingA} A ${poles > 0 ? `${poles}-pole ` : ""}breaker`
         : "";
-  const text = `${sourceInfo.name}${device}${e?.feederType ? ` (${e.feederType})` : ""}`;
+  const text = `${sourceInfo.name}${device}${link.source.positionState ? " (unassigned)" : ""}${e?.feederType ? ` (${e.feederType})` : ""}`;
   return {
     link,
     source,
     sourceInfo,
-    supply: { linkId: link.id, sourceId: source.id, sourceName: sourceInfo.name, name: serviceLinkName(elements, link), positions: link.source.positions, ratingA: e?.ratingA ?? null, poles, conductors: built.conductors, feederType: e?.feederType ?? null, text },
+    supply: { linkId: link.id, sourceId: source.id, sourceName: sourceInfo.name, name: serviceLinkName(elements, link), ...(link.source.positionState ? { positionState: link.source.positionState } : {}), positions: link.source.positions, ratingA: e?.ratingA ?? null, poles, conductors: built.conductors, feederType: e?.feederType ?? null, text },
   };
 }
 
@@ -619,7 +627,7 @@ function findingsOf(elements: Elements, part: PartInstance, info: DistributionIn
     if (l.ratingA === null) continue;
     if (a > l.ratingA + 1e-9) out.push({ kind: "circuit_overloaded", severity: "warning", message: `${l.name}${l.description ? ` (${l.description})` : ""} needs ${a.toFixed(1)} A with continuous loads at 125%, on a ${amps(l.ratingA)} breaker`, elementIds: [l.linkId] });
   }
-  const unbalance = loads.inventory.va > 0 ? phaseUnbalance(perPhase) : null;
+  const unbalance = perPhase.length && loads.inventory.va > 0 ? phaseUnbalance(perPhase) : null;
   if (unbalance) {
     const { worst, average: avg, fraction: off } = unbalance;
     out.push({ kind: "unbalanced", severity: "warning", message: `${info.name}'s phases are unbalanced: ${perPhase.map((p) => `${p.phase} ${vaText(p.va)}`).join(", ")}; ${worst.phase} is ${Math.round(off * 100)}% ${worst.va < avg ? "below" : "above"} the average (design target ${Math.round(PHASE_UNBALANCE_LIMIT * 100)}%). Move circuits ${worst.va < avg ? `onto ${worst.phase}` : `off ${worst.phase}`}`, elementIds: [part.id] });
@@ -695,7 +703,8 @@ function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, Report
   if (prior && prior.loads === loads && prior.supplyLink === (s?.link ?? null) && prior.up === up && prior.feederTypeRecord === feederTypeRecord) return prior.report;
   const demand = engine.demand(loads);
   const hots = hotConductors(info.system);
-  const perPhase = loads.inventory.perPhase.slice(0, hots).map((va, i) => ({ phase: PHASE_NAMES[i] ?? "A", va, amps: phaseAmps(va, info.system) }));
+  const incomplete = Math.abs(loads.inventory.va - loads.inventory.perPhase.reduce((a, b) => a + b, 0)) > 1e-6;
+  const perPhase = incomplete ? [] : loads.inventory.perPhase.slice(0, hots).map((va, i) => ({ phase: PHASE_NAMES[i] ?? "A", va, amps: phaseAmps(va, info.system) }));
   const capacity = capacityOf(engine.rules, part, info, demand, s, up);
   const supply = s?.supply ?? null;
   const report: ElectricalNodeReport = {

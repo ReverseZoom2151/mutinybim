@@ -218,7 +218,7 @@ export function PanelView({
         <Badge variant="outline">{s.system}</Badge>
         {!hasPositions(s.kind) ? <Badge variant="outline">{[s.kva ? `${s.kva} kVA` : null, s.busA ? `${s.busA} A` : null, s.mainA ? `${s.mainA} A fuses` : null, s.supply ? `fed at ${s.supply}` : null].filter(Boolean).join(', ') || s.kind.replace(/_/g, ' ')}</Badge> : <Badge variant="outline">{s.busA ? `${s.busA} A bus` : 'no bus rating'}, {s.mainA ? `${s.mainA} A main` : 'main lugs'}</Badge>}
         <span className="text-xs text-muted-foreground" data-testid="panel-view-supply">
-          Supply from: {s.fedBy ? `${s.fedBy.sourceName}${s.fedBy.positions.length > 0 ? ` via ${s.fedBy.ratingA ? `${s.fedBy.ratingA} A ` : ''}breaker ${s.fedBy.positions.join(',')}` : ''}` : 'not fed yet'}
+          Supply from: {s.fedBy ? `${s.fedBy.sourceName}${s.fedBy.positionState ? ' (unassigned)' : s.fedBy.positions.length > 0 ? ` via ${s.fedBy.ratingA ? `${s.fedBy.ratingA} A ` : ''}breaker ${s.fedBy.positions.join(',')}` : ''}` : 'not fed yet'}
         </span>
         {s.spaces !== null && <span className="text-xs text-muted-foreground">{s.freeSlots} of {s.spaces} slots free</span>}
         {onRebalance && hasPositions(s.kind) && s.circuits.length > 1 && (
@@ -328,6 +328,15 @@ export function PanelView({
                   </TableRow>
                 )
               })}
+              {s.circuits.filter((c) => c.positionState === 'unassigned').map((c) => (
+                <TableRow key={c.linkId}>
+                  <TableCell colSpan={11}>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => onEditCircuit(c.linkId)}>
+                      Unassigned - {c.description || c.name}{c.ratingA ? ' - ' + c.ratingA + ' A' : ''}
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              ))}
             </TableBody>
           </Table>
         </div>

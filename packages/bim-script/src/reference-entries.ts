@@ -1851,6 +1851,27 @@ export default defineScript({
     topics: ["switching", "switch leg", "0-10v", "dimmer", "occupancy sensor", "controls", "lighting control", "controlled receptacle", "emergency lighting", "ul 924"],
   },
   {
+    name: "electrical.unassignedCircuit",
+    summary: "Record a feeder or branch without choosing panel positions. It remains on the schedule and in lint until assigned.",
+    signature: "unassignedCircuit(ctx: ScriptContext, spec: UnassignedCircuitSpec): void",
+    example: KIT_EXAMPLE_SOURCES["unassigned-feeder"]!,
+    topics: ["unassigned", "panel", "feeder", "positions", "circuit"],
+  },
+  {
+    name: "electrical.circuitPositions",
+    summary: "Assign confirmed breaker slots on the same link or explicitly mark its positions unassigned.",
+    signature: "circuitPositions(ctx: ScriptContext, linkId: string, positions: readonly number[] | \"unassigned\"): void",
+    example: KIT_EXAMPLE_SOURCES["unassigned-feeder"]!,
+    topics: ["unassigned", "panel", "feeder", "positions", "circuit"],
+  },
+  {
+    name: "electrical.unassignedCircuits",
+    summary: "List electrical links still awaiting a directory position on a panel. Read service_link elements.",
+    signature: "unassignedCircuits(ctx: ScriptContext, panelId: string): { linkId: string; memberIds: string[]; ratingA: number | null }[]",
+    example: KIT_EXAMPLE_SOURCES["unassigned-feeder"]!,
+    topics: ["unassigned", "panel", "feeder", "positions", "circuit"],
+  },
+  {
     name: "electrical.setLuminaireIes",
     summary: "Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.",
     signature: "setLuminaireIes(ctx: ScriptContext, target: string | PlacedPart | readonly (string | PlacedPart)[], spec: LuminaireIesSpec): void",

@@ -14,6 +14,7 @@
  * with a wrapping rule; they still do, and still say what they said.
  */
 import {
+  withUpgradePolicy,
   DEFAULT_SETTINGS,
   KERNEL_IMPORT_RULES,
   asRevision,
@@ -117,6 +118,21 @@ describe("served-from links come back from the file's groups", () => {
     model = await build(electricalRoom);
     text = exported(model);
   });
+
+  it("round trips an explicitly unassigned circuit without silently taking a slot", () => withUpgradePolicy(() => true, () => {
+    const m = new Log(model);
+    const before = links(Object.values(model.elements))[0]!;
+    m.ok({ type: "edit_service_link", linkId: before.id, positions: [], positionState: "unassigned" });
+    const plan = readBack(exported(m.head));
+    expect(aboutGroups(plan.report.notes)).toEqual([]);
+    const landed = landImport(empty(), plan.records);
+    expect(landed.dropped).toEqual([]);
+    const now = links(Object.values(landed.model.elements));
+    expect(now).toHaveLength(2);
+    const pending = now.find((l) => l.description === before.description);
+    expect(pending?.source).toMatchObject({ positions: [], positionState: "unassigned" });
+    expect(pending?.members).toHaveLength(before.members.length);
+  }));
 
   it("electrical-room on a plain import: the board's values come back from the file, so both circuits do, with no wrapping rule", () => {
     const { report, records } = readBack(text);

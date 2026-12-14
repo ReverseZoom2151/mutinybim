@@ -52,5 +52,5 @@ export function serviceNeighbours(el: BimElement | undefined): ElementId[] {
 
 /** What a link authored: source, positions and members, as one comparable value (intents and conflict checks). */
 export function serviceFingerprint(link: ServiceLink): string {
-  return `${link.source.elementId}:${link.source.positions.join(",")}|${link.members.map((m) => `${m.elementId}#${m.connector}`).join(",")}`;
+  return `${link.source.elementId}:${link.source.positionState ?? link.source.positions.join(",")}|${link.members.map((m) => `${m.elementId}#${m.connector}`).join(",")}`;
 }

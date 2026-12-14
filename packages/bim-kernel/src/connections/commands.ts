@@ -89,6 +89,8 @@ export const serviceLinkCommandSchemas = [
     linkId: idSchema,
     sourceId: idSchema,
     positions: positionsSchema.optional(),
+    /** A numbered source with no confirmed positions. Requires an explicit empty positions list. */
+    positionState: z.literal("unassigned").optional(),
     members: z.array(memberSchema).max(200),
     description: z.string().trim().max(120).optional(),
     electrical: electricalSchema.optional(),
@@ -107,6 +109,8 @@ export const serviceLinkCommandSchemas = [
     /** Move the link to another source (its positions are chosen again unless given). */
     sourceId: idSchema.optional(),
     positions: positionsSchema.optional(),
+    /** A numbered source with no confirmed positions. Requires an explicit empty positions list. */
+    positionState: z.literal("unassigned").optional(),
     description: z.string().trim().max(120).optional(),
     electrical: electricalEditSchema.optional(),
     sourcePort: z.string().trim().min(1).max(40).optional(),
@@ -221,12 +225,29 @@ function refuseLoop(elements: Readonly<Record<string, BimElement>>, adapter: Tra
 
 function checkMembers(reader: TrackedReader, ctx: SourceContext, positions: readonly number[], members: readonly MemberCandidate[], role: ServiceRole): void {
   const elements = reader.model.elements;
+  if (positions.length === 0 && ctx.info.spaces !== "none") {
+    const poles = new Set(members.map((m) => ctx.adapter.positionsNeeded(elements, m, role)).filter((n) => n !== null));
+    if (poles.size > 1) refuse("invalid_value", "These members need different numbers of poles, so they can't share one circuit", members.map((m) => m.part.id));
+  }
   for (const m of members) {
     if (m.part.id === ctx.part.id) refuse("invalid_value", `${nameOf(elements, m.part)} can't be fed from itself`, [m.part.id]);
     const why = ctx.adapter.refusal(elements, ctx.part, positions, m, role);
     if (why) refuse("profile_incompatible", why, [m.part.id, ctx.part.id]);
     if (role === "feeder") refuseLoop(elements, ctx.adapter, ctx.part, m.part);
   }
+}
+
+/** Numbered sources can defer assignment, but never invent slots for an explicit empty list. */
+function pendingPositions(ctx: SourceContext, positions: readonly number[] | undefined, state: "unassigned" | undefined): boolean {
+  if (state === "unassigned") {
+    if (ctx.info.spaces === "none") refuse("invalid_value", "This source has no numbered positions to assign.", [ctx.part.id]);
+    if (positions?.length !== 0) refuse("invalid_value", "An unassigned link needs positions: [].", [ctx.part.id]);
+    return true;
+  }
+  if (positions?.length === 0 && ctx.info.spaces !== "none") {
+    refuse("invalid_value", "Give numbered positions, omit positions for automatic assignment, or set positionState to unassigned.", [ctx.part.id]);
+  }
+  return false;
 }
 
 /** The positions to use: as given (checked), else the lowest free ones that fit the members. */
@@ -372,6 +393,7 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
     const part = requirePart(reader, command.sourceId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, part);
     if (!found || found.adapter.trade !== command.adapter) {
+      if (command.positionState) refuse("invalid_value", "Only numbered sources can defer position assignment.");
       return newLogicalLink(reader, command);
     }
   }
@@ -381,7 +403,8 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
   const ctx = sourceContext(reader, command.sourceId);
   const members = resolveMembers(reader, ctx.adapter, command.members, command.linkId);
   const role = (command.role ?? roleOf(model.elements, ctx.adapter, members, "branch")) as ServiceRole;
-  const positions = choosePositions(reader, ctx, command.positions, members, role, command.linkId);
+  const pending = pendingPositions(ctx, command.positions, command.positionState);
+  const positions = pending ? [] : choosePositions(reader, ctx, command.positions, members, role, command.linkId);
   checkMembers(reader, ctx, positions, members, role);
   const defaults = ctx.adapter.defaultDesign?.(model.elements, members, role, positions) ?? {};
   const electrical = ctx.adapter.trade === "electrical" ? mergeElectrical(defaults.electrical, command.electrical ?? {}) : undefined;
@@ -394,7 +417,7 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
     trade: ctx.adapter.trade,
     ...(command.adapter ? { adapter: command.adapter } : {}),
     role,
-    source: { elementId: ctx.part.id, port: command.sourcePort ?? ctx.info.port, positions },
+    source: { elementId: ctx.part.id, port: command.sourcePort ?? ctx.info.port, positions, ...(pending ? { positionState: "unassigned" as const } : {}) },
     members: members.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector })),
     description: command.description ?? "",
     ...(electrical ? { electrical } : {}),
@@ -452,6 +475,7 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
     const existingSource = requirePart(reader, link.source.elementId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, existingSource);
     if (!found || found.adapter.trade !== linkAdapter) {
+      if (command.positionState) refuse("invalid_value", "Only numbered sources can defer position assignment.");
       if (!peerReads(LINKS_DESIGN_FEATURE)) {
         refuse("invalid_value", "Logical service links can't be updated yet: the model server this model is open on is an older version. Try again once the server is updated", []);
       }
@@ -485,19 +509,22 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
   const ctx = sourceContext(reader, command.sourceId ?? link.source.elementId);
   if (ctx.adapter.trade !== link.trade) refuse("invalid_value", `${ctx.info.name} is ${ctx.adapter.trade}; this link is ${link.trade}`, [ctx.part.id]);
   const members = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
+  const pending = command.positions === undefined && command.positionState === undefined && link.source.positionState === "unassigned"
+    ? pendingPositions(ctx, [], "unassigned")
+    : pendingPositions(ctx, command.positions, command.positionState);
   const repositions = moving || command.positions !== undefined;
   if (repositions) {
     const locked = lockedRefusal(model.elements, link, { ...(command.sourceId ? { sourceId: command.sourceId } : {}), ...(command.positions ? { positions: command.positions } : {}) });
     if (locked) refuse("invalid_value", locked, [link.id]);
   }
-  const positions = repositions ? choosePositions(reader, ctx, command.positions, members, link.role, link.id) : [...link.source.positions];
+  const positions = pending ? [] : repositions ? choosePositions(reader, ctx, command.positions, members, link.role, link.id) : [...link.source.positions];
   if (repositions) checkMembers(reader, ctx, positions, members, link.role);
   const electrical = command.electrical ? mergeElectrical(link.electrical, command.electrical) : link.electrical;
   const nextDesign = command.design ? { ...(link.design ?? {}), ...command.design } : link.design;
   const { electrical: _old, ...rest } = link;
   const next: ServiceLink = {
     ...rest,
-    source: { elementId: ctx.part.id, port: command.sourcePort ?? ctx.info.port, positions },
+    source: { elementId: ctx.part.id, port: command.sourcePort ?? ctx.info.port, positions, ...(pending ? { positionState: "unassigned" as const } : {}) },
     ...(command.description !== undefined ? { description: command.description } : {}),
     ...(electrical ? { electrical } : {}),
     ...(nextDesign ? { design: nextDesign } : {}),
@@ -559,7 +586,7 @@ function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { ty
   const existing = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
   const role = roleOf(model.elements, ctx.adapter, [...existing, ...incoming], link.role);
   if (role !== link.role) refuse("invalid_value", `${serviceLinkName(model.elements, link)} is a ${link.role}; it can't take these`, [link.id]);
-  checkMembers(reader, ctx, link.source.positions, incoming, role);
+  checkMembers(reader, ctx, link.source.positions, link.source.positionState ? [...existing, ...incoming] : incoming, role);
   const next: ServiceLink = { ...link, members: [...link.members, ...incoming.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector }))] };
   const working = draftElements(model.elements);
   working[link.id] = next;
@@ -610,7 +637,7 @@ function repositionLinks(model: ModelState, command: Extract<ServiceLinkCommand,
     const locked = lockedRefusal(elements, link, { positions });
     if (locked) refuse("invalid_value", locked, [link.id]);
     if (link.source.elementId !== ctx.part.id) refuse("invalid_value", `${serviceLinkName(elements, link)} isn't on ${ctx.info.name}`, [link.id]);
-    if (positions.length !== link.source.positions.length) refuse("invalid_value", `${serviceLinkName(elements, link)} takes ${link.source.positions.length} position${link.source.positions.length === 1 ? "" : "s"}, not ${positions.length}`, [link.id]);
+    if (!link.source.positionState && positions.length !== link.source.positions.length) refuse("invalid_value", `${serviceLinkName(elements, link)} takes ${link.source.positions.length} position${link.source.positions.length === 1 ? "" : "s"}, not ${positions.length}`, [link.id]);
     const why = ctx.adapter.positionsRefusal(elements, ctx.part, positions);
     if (why) refuse("invalid_value", why, [ctx.part.id, link.id]);
     for (const p of positions) {
@@ -623,7 +650,8 @@ function repositionLinks(model: ModelState, command: Extract<ServiceLinkCommand,
     }
     const members = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
     checkMembers(reader, ctx, positions, members, link.role);
-    const next: ServiceLink = { ...link, source: { ...link.source, positions } };
+    const { positionState: _pending, ...source } = link.source;
+    const next: ServiceLink = { ...link, source: { ...source, positions } };
     working[link.id] = next;
     touched.push(link.id);
     authored.push({ elementId: link.id, field: "service", value: serviceFingerprint(next) });

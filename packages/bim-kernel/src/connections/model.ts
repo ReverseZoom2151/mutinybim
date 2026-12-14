@@ -213,5 +213,6 @@ export function serviceLinkName(elements: Elements, link: ServiceLink): string {
   const first = link.members[0];
   const member = first ? partOf(elements, first.elementId) : null;
   const memberName = member ? (sourceTradeOf(elements, member)?.info.name ?? (member.mark || member.id)) : "";
-  return memberName ? `${sourceName} to ${memberName}` : sourceName;
+  const name = memberName ? `${sourceName} to ${memberName}` : sourceName;
+  return link.source.positionState === "unassigned" ? `${name} (unassigned)` : name;
 }

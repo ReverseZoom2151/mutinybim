@@ -2256,6 +2256,13 @@ export interface DaylightSpec {
   enabled?: boolean; skyModel?: DaylightSkyModel; outdoorHorizontalFc?: number;
   sunAzimuthDeg?: number; sunElevationDeg?: number; directSunNormalFc?: number; includeElectric?: boolean;
 }
+export interface UnassignedCircuitSpec {
+  readonly linkId: string;
+  readonly sourceId: string;
+  readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
+  readonly description: string;
+  readonly ratingA: number;
+}
 export interface LuminaireIesSpec {
   profile?: string; iesText?: string; saveAsProfile?: string;
   emergencyMode?: LuminaireEmergencyMode; emergencyLumens?: number; emergencyBallastFactor?: number;

@@ -38,7 +38,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
   const conductors = link?.kind === 'service_link' ? link.electrical?.conductors : undefined
   const [description, setDescription] = useState(circuit?.description ?? '')
   const [breaker, setBreaker] = useState(circuit?.ratingA ? String(circuit.ratingA) : '')
-  const [slotsKey, setSlotsKey] = useState(circuit?.positions.join(',') ?? '')
+  const [slotsKey, setSlotsKey] = useState(circuit?.positionState ?? circuit?.positions.join(',') ?? '')
   const [wire, setWire] = useState<string>(conductors?.phaseSize ?? DEFAULT_WIRE)
   const [material, setMaterial] = useState<'cu' | 'al'>(conductors?.material ?? 'cu')
   const [lengthFt, setLengthFt] = useState(link?.kind === 'service_link' && link.electrical?.lengthFt ? String(link.electrical.lengthFt) : '')
@@ -61,7 +61,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
   const sourceId = link.source.elementId
   const load = linkLoad(model, linkId)
   const memberVa = new Map(load?.members.map((m) => [m.elementId, m.va]) ?? [])
-  const choices = circuit.positions.length > 0 ? slotChoices(els, sourceId, circuit.poles, linkId) : []
+  const choices = circuit.positionState || circuit.positions.length > 0 ? slotChoices(els, sourceId, circuit.poles, linkId) : []
   const org = organizationOf(model)
   const designing = org.phaseIndex.get(org.activePhaseId) ?? org.phases.length - 1
   const earlier = designing > 0 ? org.phases[designing - 1] : undefined
@@ -98,7 +98,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
   }
   const plan = planEditCircuit(model, linkId, {
     description,
-    ...(choices.length > 0 && slotsKey ? { positions: slotsKey.split(',').map(Number) } : {}),
+    ...(slotsKey ? { positions: slotsKey === 'unassigned' ? 'unassigned' : slotsKey.split(',').map(Number) } : {}),
     ...(!breakerBad && breakerA !== (circuit.ratingA ?? null) ? { ratingA: breakerA } : {}),
     ...(wireChanged ? { conductors: nextConductors } : {}),
     ...(circuit.role === 'feeder' && !lengthBad ? { lengthFt: lengthNum } : {}),
@@ -168,7 +168,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
                       : 'Existing circuits keep their panel and circuit number, and Rebalance leaves them alone.'}
                 </FieldDescription>
               </Field>
-              {choices.length > 0 && (
+              {(circuit.positionState || choices.length > 0) && (
                 <Field>
                   <FieldLabel htmlFor="bm-edit-circuit-slots">Slots</FieldLabel>
                   <Select value={slotsKey} onValueChange={setSlotsKey} disabled={circuit.existing !== undefined}>
@@ -177,6 +177,7 @@ export function EditCircuitDialog({ model, linkId, submit, onClose, sizing }: { 
                     </SelectTrigger>
                     <SelectContent>
                       <SelectGroup>
+                        <SelectItem value="unassigned">Unassigned</SelectItem>
                         {choices.map((c) => (
                           <SelectItem key={c.join(',')} value={c.join(',')}>
                             {slotChoiceLabel(els, sourceId, c)}

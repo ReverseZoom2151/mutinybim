@@ -233,6 +233,7 @@ function supplyField(elements: Elements, part: PartInstance, rest: string): Fiel
     case "circuit":
       return serviceLinkName(elements, link);
     case "positions":
+      if (link.source.positionState) return "Unassigned";
       return link.source.positions.length > 0 ? [...link.source.positions].sort((a, b) => a - b).join(",") : null;
     case "breaker_a":
       return e?.ratingA ?? null;
@@ -463,6 +464,7 @@ function linkField(elements: Elements, link: ServiceLink, field: string, opts: F
       return { text: serviceLinkName(elements, link) };
     case "number":
     case "positions":
+      if (link.source.positionState) return { text: "Unassigned" };
       return positions.length > 0 ? { text: positions.join(","), number: positions[0] as number } : EMPTY;
     case "description":
       return { text: link.description };

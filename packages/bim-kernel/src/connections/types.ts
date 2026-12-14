@@ -34,8 +34,9 @@ export interface ServiceSource {
   readonly elementId: ElementId;
   /** Which output of the source: "bus" for a panel or switchboard, "secondary" for a transformer. */
   readonly port: string;
-  /** Numbered positions occupied (panel slots, one per pole). Empty when the source has none. */
+  /** Numbered positions occupied (panel slots, one per pole). Empty on a source without slots or when explicitly unassigned. */
   readonly positions: readonly number[];
+  readonly positionState?: "unassigned";
 }
 
 export const CONDUCTOR_MATERIALS = ["cu", "al"] as const;

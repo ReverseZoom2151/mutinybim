@@ -58,6 +58,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("unassigned-feeder retains the 60 A link without reserving any breaker slots", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["unassigned-feeder"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "HP-1 unassigned circuits", value: [{ linkId: "fdr-pending", memberIds: ["disc-pending"], ratingA: 60 }] }]);
+    const fresh = await run("unassigned-feeder");
+    expect(fresh.model.elements["fdr-pending"]).toMatchObject({ role: "feeder", source: { positions: [], positionState: "unassigned" } });
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

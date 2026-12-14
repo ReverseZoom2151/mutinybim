@@ -81,8 +81,15 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
+type SlotChoice = readonly number[] | 'unassigned'
+
+function positionFields(choice: SlotChoice | null | undefined) {
+  if (choice === 'unassigned') return { positions: [], positionState: 'unassigned' as const }
+  return choice ? { positions: [...choice] } : {}
+}
+
 export type CircuitTarget =
-  | { readonly kind: 'new'; readonly linkId: string; readonly positions: readonly number[] | null; readonly ratingA: number | null; readonly description: string }
+  | { readonly kind: 'new'; readonly linkId: string; readonly positions: SlotChoice | null; readonly ratingA: number | null; readonly description: string }
   | { readonly kind: 'existing'; readonly linkId: string }
 
 /**
@@ -115,7 +122,7 @@ export function planAddToCircuit(model: ModelState, memberIds: readonly string[]
       type: 'create_service_link',
       linkId: target.linkId,
       sourceId: panelId,
-      ...(target.positions ? { positions: [...target.positions] } : {}),
+      ...positionFields(target.positions),
       members: memberIds.map((elementId) => ({ elementId })),
       ...(target.description.trim() ? { description: target.description.trim() } : {}),
       ...(target.ratingA ? { electrical: { ratingA: target.ratingA } } : {}),
@@ -132,7 +139,7 @@ export function planAddToCircuit(model: ModelState, memberIds: readonly string[]
  * secondary). An existing feeder moves to the new source instead of making a
  * second one.
  */
-export function planFeed(model: ModelState, fedId: string, sourceId: string, opts: { readonly linkId: string; readonly positions: readonly number[] | null; readonly ratingA: number | null; readonly feederType: string }): CircuitPlanResult {
+export function planFeed(model: ModelState, fedId: string, sourceId: string, opts: { readonly linkId: string; readonly positions: SlotChoice | null; readonly ratingA: number | null; readonly feederType: string }): CircuitPlanResult {
   const fed = model.elements[fedId]
   if (fed?.kind !== 'part') return { ok: false, reason: 'Select the panel or transformer to feed.' }
   const fedSchedule = panelSchedule(model.elements, fedId)
@@ -140,8 +147,8 @@ export function planFeed(model: ModelState, fedId: string, sourceId: string, opt
   const current = fedSchedule.fedBy ? link(model, fedSchedule.fedBy.linkId) : null
   const electrical = { ...(opts.ratingA ? { ratingA: opts.ratingA } : {}), ...(opts.feederType.trim() ? { feederType: opts.feederType.trim() } : {}) }
   const command: Command = current
-    ? { type: 'edit_service_link', linkId: current.id, sourceId, ...(opts.positions ? { positions: [...opts.positions] } : {}), ...(Object.keys(electrical).length > 0 ? { electrical } : {}) }
-    : { type: 'create_service_link', linkId: opts.linkId, sourceId, ...(opts.positions ? { positions: [...opts.positions] } : {}), members: [{ elementId: fedId }], ...(Object.keys(electrical).length > 0 ? { electrical } : {}) }
+    ? { type: 'edit_service_link', linkId: current.id, sourceId, ...positionFields(opts.positions), ...(Object.keys(electrical).length > 0 ? { electrical } : {}) }
+    : { type: 'create_service_link', linkId: opts.linkId, sourceId, ...positionFields(opts.positions), members: [{ elementId: fedId }], ...(Object.keys(electrical).length > 0 ? { electrical } : {}) }
   const run = dryRun(model, [command])
   if (!run.ok) return run
   const linkId = current?.id ?? opts.linkId
@@ -150,7 +157,7 @@ export function planFeed(model: ModelState, fedId: string, sourceId: string, opt
 
 export interface CircuitChanges {
   readonly description?: string
-  readonly positions?: readonly number[]
+  readonly positions?: SlotChoice
   readonly ratingA?: number | null
   /** null: back to the default wire for the breaker. */
   readonly conductors?: ConductorSet | null
@@ -167,12 +174,12 @@ export function planEditCircuit(model: ModelState, linkId: string, changes: Circ
     ...(changes.conductors !== undefined && !sameConductors(changes.conductors, current.electrical?.conductors) ? { conductors: changes.conductors } : {}),
     ...(changes.lengthFt !== undefined && changes.lengthFt !== (current.electrical?.lengthFt ?? null) ? { lengthFt: changes.lengthFt } : {}),
   }
-  const samePositions = changes.positions === undefined || changes.positions.join(',') === [...current.source.positions].sort((a, b) => a - b).join(',')
+  const samePositions = changes.positions === 'unassigned' ? current.source.positionState === 'unassigned' : changes.positions === undefined || changes.positions.join(',') === [...current.source.positions].sort((a, b) => a - b).join(',')
   const command: Command = {
     type: 'edit_service_link',
     linkId,
     ...(changes.description !== undefined && changes.description !== current.description ? { description: changes.description } : {}),
-    ...(!samePositions && changes.positions ? { positions: [...changes.positions] } : {}),
+    ...(samePositions ? {} : positionFields(changes.positions)),
     ...(Object.keys(electrical).length > 0 ? { electrical } : {}),
   }
   if (Object.keys(command).length === 2) return { ok: false, reason: 'Nothing changed.' }

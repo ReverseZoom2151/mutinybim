@@ -1491,6 +1491,10 @@ function setPartType(model: ModelState, command: Extract<PartCommand, { type: "s
     for (const linkId of part.feeds ?? []) {
       const link = working[linkId];
       if (link?.kind !== "service_link" || link.source.elementId !== part.id) continue;
+      // A type swap cannot silently convert a pending directory entry to a slotless feed.
+      if (link.source.positionState && info.spaces === "none") {
+        refuse("invalid_value", "Move the unassigned circuit to a numbered source before changing this type.", [part.id, link.id]);
+      }
       const positions = info.spaces === "none" ? [] : link.source.positions;
       if (typeof info.spaces === "number") {
         const spaces = info.spaces;

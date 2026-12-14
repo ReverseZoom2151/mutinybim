@@ -6,6 +6,9 @@ IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress chec
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`electrical.unassignedCircuit`](#electricalunassignedcircuit): Record a feeder or branch without choosing panel positions.
+- [`electrical.circuitPositions`](#electricalcircuitpositions): Assign confirmed breaker slots on the same link or explicitly mark its positions unassigned.
+- [`electrical.unassignedCircuits`](#electricalunassignedcircuits): List electrical links still awaiting a directory position on a panel.
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.
 - [`electrical.runPhotometrics`](#electricalrunphotometrics): Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model.
 - [`electrical.runDaylightAnalysis`](#electricalrundaylightanalysis): Runs a CIE Sky Dome + direct solar beam daylighting and Daylight Factor (DF%) study across active spaces/rooms with 4-bounce diffuse patch radiosity, glazing visible transmittance (T_vis), and 3D wall/ceiling/roof/furniture occlusion (skyModel: "cie_overcast" | "cie_clear" | "cie_intermediate").
@@ -16,6 +19,138 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
 - [`electrical.setDisconnectRequirement`](#electricalsetdisconnectrequirement): Marks whether a piece of equipment requires a local disconnect switch (set required: false for integral factory disconnects or lockable breakers per NEC 430.102(B) Exception to silence equipment-missing-disconnect warnings).
+
+## electrical.unassignedCircuit
+
+Record a feeder or branch without choosing panel positions. It remains on the schedule and in lint until assigned.
+
+```ts
+unassignedCircuit(ctx: ScriptContext, spec: UnassignedCircuitSpec): void
+```
+
+Topics: unassigned, panel, feeder, positions, circuit
+
+<details><summary>Example script</summary>
+
+```ts
+/** Read Showcase HP-1 or create a synthetic feeder on an empty model. */
+import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "service_link"] },
+  parameters: { confirmed: { type: "boolean", label: "Synthetic directory confirms slots 15, 17 and 19", default: false } },
+  run(ctx, values) {
+    let panelId = "hp-1";
+    if (!ctx.model.find(panelId)) {
+      ctx.note({ publicNote: "Record the synthetic 60 A feeder while its breaker positions await confirmation." });
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      const panel = equipment.place(ctx, { level, type: "builtin:panelboard-225-480@1", at: { x: units.ft(4), y: units.ft(4) }, mark: "HP-1", values: { panel_name: "HP-1" } });
+      const disconnect = equipment.place(ctx, { level, type: "builtin:disconnect-fused-60-480@1", at: { x: units.ft(8), y: units.ft(4) }, mark: "SD-60", values: { panel_name: "SD-60" } });
+      panelId = panel.id;
+      electrical.unassignedCircuit(ctx, {
+        linkId: "fdr-pending", sourceId: panelId, members: [{ elementId: disconnect.id }], description: "SD-60", ratingA: 60,
+      });
+    }
+    const pending = electrical.unassignedCircuits(ctx, panelId);
+    ctx.report("HP-1 unassigned circuits", pending);
+    if (values.confirmed && pending.some((c) => c.linkId === "fdr-pending")) {
+      ctx.note({ publicNote: "Assign the synthetic feeder to positions 15, 17 and 19 confirmed in the exercise directory." });
+      electrical.circuitPositions(ctx, "fdr-pending", [15, 17, 19]);
+    }
+  },
+});
+```
+
+</details>
+
+## electrical.circuitPositions
+
+Assign confirmed breaker slots on the same link or explicitly mark its positions unassigned.
+
+```ts
+circuitPositions(ctx: ScriptContext, linkId: string, positions: readonly number[] | "unassigned"): void
+```
+
+Topics: unassigned, panel, feeder, positions, circuit
+
+<details><summary>Example script</summary>
+
+```ts
+/** Read Showcase HP-1 or create a synthetic feeder on an empty model. */
+import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "service_link"] },
+  parameters: { confirmed: { type: "boolean", label: "Synthetic directory confirms slots 15, 17 and 19", default: false } },
+  run(ctx, values) {
+    let panelId = "hp-1";
+    if (!ctx.model.find(panelId)) {
+      ctx.note({ publicNote: "Record the synthetic 60 A feeder while its breaker positions await confirmation." });
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      const panel = equipment.place(ctx, { level, type: "builtin:panelboard-225-480@1", at: { x: units.ft(4), y: units.ft(4) }, mark: "HP-1", values: { panel_name: "HP-1" } });
+      const disconnect = equipment.place(ctx, { level, type: "builtin:disconnect-fused-60-480@1", at: { x: units.ft(8), y: units.ft(4) }, mark: "SD-60", values: { panel_name: "SD-60" } });
+      panelId = panel.id;
+      electrical.unassignedCircuit(ctx, {
+        linkId: "fdr-pending", sourceId: panelId, members: [{ elementId: disconnect.id }], description: "SD-60", ratingA: 60,
+      });
+    }
+    const pending = electrical.unassignedCircuits(ctx, panelId);
+    ctx.report("HP-1 unassigned circuits", pending);
+    if (values.confirmed && pending.some((c) => c.linkId === "fdr-pending")) {
+      ctx.note({ publicNote: "Assign the synthetic feeder to positions 15, 17 and 19 confirmed in the exercise directory." });
+      electrical.circuitPositions(ctx, "fdr-pending", [15, 17, 19]);
+    }
+  },
+});
+```
+
+</details>
+
+## electrical.unassignedCircuits
+
+List electrical links still awaiting a directory position on a panel. Read service_link elements.
+
+```ts
+unassignedCircuits(ctx: ScriptContext, panelId: string): { linkId: string; memberIds: string[]; ratingA: number | null }[]
+```
+
+Topics: unassigned, panel, feeder, positions, circuit
+
+<details><summary>Example script</summary>
+
+```ts
+/** Read Showcase HP-1 or create a synthetic feeder on an empty model. */
+import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "service_link"] },
+  parameters: { confirmed: { type: "boolean", label: "Synthetic directory confirms slots 15, 17 and 19", default: false } },
+  run(ctx, values) {
+    let panelId = "hp-1";
+    if (!ctx.model.find(panelId)) {
+      ctx.note({ publicNote: "Record the synthetic 60 A feeder while its breaker positions await confirmation." });
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      const panel = equipment.place(ctx, { level, type: "builtin:panelboard-225-480@1", at: { x: units.ft(4), y: units.ft(4) }, mark: "HP-1", values: { panel_name: "HP-1" } });
+      const disconnect = equipment.place(ctx, { level, type: "builtin:disconnect-fused-60-480@1", at: { x: units.ft(8), y: units.ft(4) }, mark: "SD-60", values: { panel_name: "SD-60" } });
+      panelId = panel.id;
+      electrical.unassignedCircuit(ctx, {
+        linkId: "fdr-pending", sourceId: panelId, members: [{ elementId: disconnect.id }], description: "SD-60", ratingA: 60,
+      });
+    }
+    const pending = electrical.unassignedCircuits(ctx, panelId);
+    ctx.report("HP-1 unassigned circuits", pending);
+    if (values.confirmed && pending.some((c) => c.linkId === "fdr-pending")) {
+      ctx.note({ publicNote: "Assign the synthetic feeder to positions 15, 17 and 19 confirmed in the exercise directory." });
+      electrical.circuitPositions(ctx, "fdr-pending", [15, 17, 19]);
+    }
+  },
+});
+```
+
+</details>
 
 ## electrical.setLuminaireIes
 

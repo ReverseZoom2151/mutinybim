@@ -25,6 +25,26 @@ function atOf(ctx: RuleContext, id: string) {
 
 const distributionRules: readonly RuleDef[] = [
   {
+    id: "unassigned-circuit",
+    version: 1,
+    pack: "electrical",
+    severity: "warning",
+    title: "Circuit positions unassigned",
+    scope: "element",
+    kinds: ["service_link"],
+    run: (ctx, el) => {
+      if (el.kind !== "service_link" || el.trade !== "electrical" || !el.source.positionState) return;
+      ctx.emit({
+        rule: "unassigned-circuit",
+        severity: "warning",
+        elementIds: [el.id, el.source.elementId],
+        at: atOf(ctx, el.source.elementId),
+        message: clip((el.description || el.id) + " has unassigned positions on " + el.source.elementId),
+        fix: { tool: "bim_run_script", hint: "Use electrical.circuitPositions after confirming the directory." },
+      });
+    },
+  },
+  {
     id: "not-fed",
     version: 1,
     pack: "electrical",

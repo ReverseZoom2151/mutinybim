@@ -275,6 +275,7 @@ export interface ImportGroupLink {
   readonly sourceId: string | null;
   /** The output of that member the link leaves from, in the member's own words. */
   readonly sourcePort: string | null;
+  readonly positionState?: "unassigned";
   /** The numbered positions it takes on that member. Empty: none, or the file doesn't say. */
   readonly positions: readonly number[];
 }

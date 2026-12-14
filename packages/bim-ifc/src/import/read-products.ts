@@ -287,7 +287,7 @@ function groupLink(set: Readonly<Record<string, ParamValue>> | undefined): Impor
     return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
   };
   const positions = (text("Positions") ?? "").split(",").map((p) => Number(p.trim())).filter((n) => Number.isInteger(n) && n > 0);
-  return { adapter: text("Adapter"), role: text("Role"), sourceId: text("Source"), sourcePort: text("SourcePort"), positions };
+  return { adapter: text("Adapter"), role: text("Role"), sourceId: text("Source"), sourcePort: text("SourcePort"), positions, ...(text("PositionState") === "unassigned" ? { positionState: "unassigned" as const } : {}) };
 }
 
 /** The set the exporter writes on a member placed by a line: which face of its section that line is (`Vertical`). */
