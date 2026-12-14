@@ -1,14 +1,15 @@
-import { elementsOfKind, type BimElement, type ElementId, type ModelState, type PartInstance, combineNode, catalogElementId, linkServing, serviceLinkName, type ConductorSet, type ServiceLink, rotatesPhases, rotationCounts, typicalMultiplier, loadIndexOf } from "@permitzip/bim-kernel";
+import { elementsOfKind, type BimElement, type ElementId, type ModelState, type PartInstance, combineNode, catalogElementId, linkServing, serviceLinkName, type ConductorSet, type ServiceLink, rotatesPhases, rotationCounts, typicalMultiplier, loadIndexOf, partsHostedOnParts } from "@permitzip/bim-kernel";
 import { branchRefusal, electricalAdapter } from "./adapter";
 import { linkConstruction } from "../catalog/feeder-types";
 import { acrossFeeder, demandLoads, EMPTY_INVENTORY, inventoryMonoid, memberInventory, scaleInventory, type Inventory } from "./inventory";
 import { electricalLoadOf, type MemberLoad } from "./loads";
+import { hostedOnMembersKey, loadsThroughHost } from "./host-supply";
 import { estimatesAt, type EstimateShare, type NodeEstimates } from "./estimates";
 import type { DemandResult, ElectricalRules } from "./rules";
 import { equipmentNameplate } from "./equipment";
 import { fedFromTextMismatch } from "./fed-from";
 import { PHASE_UNBALANCE_LIMIT, phaseUnbalance } from "./balance";
-import { distributionOf, electricalConnectorOf, electricalName, hotConductors, phaseOfSlot, PHASE_NAMES, voltageSystemLabel, type DistributionInfo, type VoltageSystem } from "./systems";
+import { distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, hotConductors, phaseOfSlot, PHASE_NAMES, voltageSystemLabel, type DistributionInfo, type VoltageSystem } from "./systems";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -64,6 +65,8 @@ interface CacheEntry {
   readonly children: ReadonlyArray<readonly [string, NodeLoads]>;
   /** The loads naming this node as their source when it was built (a load that starts naming it is not in `deps`). */
   readonly servedBy: string;
+  /** The parts mounted on its branch members when it was built (a part mounted later is not in `deps`). */
+  readonly hosted: string;
   readonly value: NodeLoads;
 }
 
@@ -169,7 +172,8 @@ export class ElectricalLoadEngine {
     stack.add(nodeId);
     try {
       const servedBy = loadIndexOf(elements).servedBy(nodeId).join(",");
-      if (cached && cached.servedBy === servedBy && cached.deps.every(([id, el]) => elements[id] === el) && cached.children.every(([id, v]) => this.node(elements, id, stack) === v)) {
+      const hosted = hostedOnMembersKey(elements, part);
+      if (cached && cached.servedBy === servedBy && cached.hosted === hosted && cached.deps.every(([id, el]) => elements[id] === el) && cached.children.every(([id, v]) => this.node(elements, id, stack) === v)) {
         this.checked.add(nodeId);
         this.stats.reused += 1;
         return cached.value;
@@ -194,7 +198,7 @@ export class ElectricalLoadEngine {
       const estimates = estimatesAt(elements, nodeId, hotConductors(info.system), deps);
       const linked = combineNode(undefined, links.map((l) => l.inventory), inventoryMonoid);
       const value: NodeLoads = estimates && estimates.va > 0 ? { nodeId: part.id, info, inventory: inventoryMonoid.add(linked, estimates.inventory), links, estimates } : { nodeId: part.id, info, inventory: linked, links };
-      this.cache.set(nodeId, { deps, children, servedBy, value });
+      this.cache.set(nodeId, { deps, children, servedBy, hosted, value });
       this.checked.add(nodeId);
       this.stats.computed += 1;
       return value;
@@ -268,6 +272,25 @@ export class ElectricalLoadEngine {
       if (typical.groupId) deps.push([typical.groupId, elements[typical.groupId]]);
       if (typical.count > 1) typicalMax = Math.max(typicalMax, typical.count);
       parts.push(typical.spec !== null && rotatesPhases(typical.spec, false) ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => memberInventory(load, rotated(phases, step, hotConductors(info.system)))) : scaleInventory(memberInventory(load, phases), typical.count));
+      // Parts mounted on this member that take their supply from it (heads on a powered rail): on this circuit through it.
+      for (const hung of partsHostedOnParts(elements, elements, new Set([member.id]))) deps.push([hung.id, hung]);
+      for (const head of loadsThroughHost(elements, member)) {
+        deps.push([head.typeId, elements[head.typeId]]);
+        const connection = head.values.connection_type;
+        if (typeof connection === "string" && connection.trim() !== "") {
+          const id = catalogElementId("connection_type", connection);
+          deps.push([id, elements[id]]);
+        }
+        const connector = electricalConnectorIds(elements, head)[0] ?? "power";
+        // Inheriting a circuit does not exempt a device from its electrical constraints.
+        const mismatch = branchRefusal(elements, info, link.source.positions, { part: head, connector });
+        if (mismatch) refusals.push({ elementId: head.id, message: mismatch });
+        const through: MemberLoad = { ...electricalLoadOf(elements, link, { elementId: head.id, connector }, electricalName(elements, head), this.rules), throughHost: member.id };
+        memberLoads.push(through);
+        parts.push(typical.spec !== null && rotatesPhases(typical.spec, false)
+          ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => memberInventory(through, rotated(phases, step, hotConductors(info.system))))
+          : scaleInventory(memberInventory(through, phases), typical.count));
+      }
     }
     return { ...base, phases, inventory: combineNode(undefined, parts, inventoryMonoid), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
   }
@@ -341,6 +364,11 @@ export class ElectricalLoadEngine {
           if (el.servedBy) stale.add(el.servedBy);
         } else if (el.kind === "part") {
           stale.add(el.id);
+          // A part mounted on another part may count on the circuit of the part it hangs on.
+          if (el.host?.kind === "part") {
+            const host = els[el.host.elementId];
+            if (host?.kind === "part") for (const linkId of Object.values(host.served ?? {})) sourceOf(els, linkId);
+          }
           for (const linkId of Object.values(el.served ?? {})) sourceOf(els, linkId);
           // A device's load that names a source counts there until the device is circuited.
           for (const lid of loadIndexOf(els).ofPart(el.id)) {

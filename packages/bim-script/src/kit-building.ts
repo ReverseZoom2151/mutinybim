@@ -38,6 +38,9 @@ import {
   nearestWallFace,
   organizationOf,
   parseThermalTextValue,
+  partBaseMm,
+  partOnPartFrame,
+  partOnPartRef,
   planLevelSync,
   previewGroupAssignment,
   previewWallGapRepair,
@@ -778,7 +781,7 @@ const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
 });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
-  values: true, onSlab: true, onWall: true, zone: true, id: true,
+  values: true, onSlab: true, onWall: true, onPart: true, zone: true, id: true,
 });
 
 function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
@@ -2443,8 +2446,36 @@ export interface PlaceSpec {
    * finish-face position and rotation and keeps the part following wall edits.
    */
   readonly onWall?: WallMountSpec | "nearest";
+  /**
+   * Mounts on another placed part (its id): a card reader on a bollard. `at`
+   * is where on plan (default: the host's point), `height` is above the
+   * host's base, `rotationDeg` its plan turn; it then moves, turns and rises
+   * with the part it is on.
+   */
+  readonly onPart?: string;
   readonly zone?: string;
   readonly id?: string;
+}
+
+/** A part mounted on another: its host (the offset in the host's frame) from a plan point, a height above the host's base and a plan turn. */
+function resolvePartMount(
+  ctx: ScriptContext,
+  levelId: string,
+  hostId: string,
+  at: { x: number; y: number } | undefined,
+  heightMm: number,
+  rotationDeg: number | undefined,
+): { readonly host: Extract<PartHost, { kind: "part" }>; readonly position: { x: number; y: number }; readonly rotationDeg: number } {
+  return onWorking(ctx, "equipment.onPart", (model) => {
+    const carrier = model.elements[hostId];
+    if (carrier?.kind !== "part" || carrier.planned !== undefined) throw new ScriptRunError(`onPart: there is no placed part "${hostId}" to mount on. Place it first, and include "part" in \`reads.kinds\`.`);
+    const turn = rotationDeg ?? carrier.rotationDeg;
+    const level = model.elements[levelId];
+    const floor = level?.kind === "level" ? level.elevationMm : 0;
+    const host = partOnPartRef(model, carrier, { position: at ?? carrier.position, rotationDeg: turn, offsetMm: partBaseMm(model, carrier) + heightMm - floor, levelId });
+    const frame = partOnPartFrame(model, carrier, host, levelId);
+    return { host, position: frame.position, rotationDeg: frame.rotationDeg };
+  });
 }
 
 function resolveWallMount(
@@ -2505,16 +2536,17 @@ export const equipment = {
   place(ctx: ScriptContext, spec: PlaceSpec): PlacedPart {
     assertKnownOptions(spec, PLACE_OPTIONS, "equipment.place");
     const levelId = levelOf(ctx, spec.level);
-    if (spec.onSlab && spec.onWall) throw new ScriptRunError("equipment.place takes either `onSlab` or `onWall`, not both.");
+    if ([spec.onSlab, spec.onWall, spec.onPart].filter((h) => h !== undefined).length > 1) throw new ScriptRunError("equipment.place takes one of `onSlab`, `onWall` or `onPart`, not more.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
     const wallMount = spec.onWall ? resolveWallMount(ctx, levelId, spec.onWall, rawAt) : null;
-    const position = wallMount ? wallMount.position : rawAt;
-    if (!position) throw new ScriptRunError("equipment.place needs `at` unless `onWall` specifies a wall and station.");
+    const partMount = spec.onPart !== undefined ? resolvePartMount(ctx, levelId, spec.onPart, rawAt, spec.height ? mm(spec.height, "Height") : 0, spec.rotationDeg) : null;
+    const position = wallMount ? wallMount.position : partMount ? partMount.position : rawAt;
+    if (!position) throw new ScriptRunError("equipment.place needs `at` unless `onPart` supplies the origin or `onWall` specifies a wall and station.");
     // The working model when the script has one (it sees types outside the script's reads), else the slice.
     const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
     const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));
-    const host: PartHost | undefined = wallMount ? wallMount.host : spec.onSlab ? { kind: "slab", elementId: spec.onSlab } : undefined;
-    const rotationDeg = wallMount ? wallMount.rotationDeg : spec.rotationDeg;
+    const host: PartHost | undefined = wallMount ? wallMount.host : partMount ? partMount.host : spec.onSlab ? { kind: "slab", elementId: spec.onSlab } : undefined;
+    const rotationDeg = wallMount ? wallMount.rotationDeg : partMount ? partMount.rotationDeg : spec.rotationDeg;
     const command: PlacePart = {
       type: "place_part",
       partId: spec.id ?? ctx.id("part"),
@@ -2522,7 +2554,7 @@ export const equipment = {
       ...(libraryDefinition ? { partType: libraryDefinition } : {}),
       levelId,
       position,
-      ...(spec.height ? { offsetMm: mm(spec.height, "Height") } : {}),
+      ...(spec.height && !partMount ? { offsetMm: mm(spec.height, "Height") } : {}),
       ...(rotationDeg !== undefined ? { rotationDeg } : {}),
       ...(spec.mark ? { mark: spec.mark } : {}),
       ...(spec.values ? { values: spec.values } : {}),

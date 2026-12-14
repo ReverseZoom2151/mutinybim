@@ -6,6 +6,8 @@ check and apply (`bim_run_script` → check → `bim_apply_output`).
 
 | Example | What it builds |
 | --- | --- |
+| [`track-supply.ts`](track-supply.ts) | Two 50 VA heads contribute 100 VA through one powered track on Showcase E-102. |
+| [`bollard-reader.ts`](bollard-reader.ts) | Mount a reader and move its post. Try moving BOL-1 on Showcase C-100. |
 | [`inverse-trig-part-formulas.ts`](inverse-trig-part-formulas.ts) | Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show both atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters. |
 | [`issue-variants.ts`](issue-variants.ts) | Drafts a source floor plan and two explicit review selections. The script previews content without printing or issuing. |
 | [`small-office.ts`](small-office.ts) | Two floors of a 40 x 30 ft office. Exterior and interior walls, doors and windows, and rooms found from the walls around them (open office, conference room, office), each with a 9 ft ceiling. A plan of each floor on its own sheet, and a report of the level and room ids it made. |
