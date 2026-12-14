@@ -29,6 +29,28 @@ bytes directly as `{ "slot": "refs/levels.dwg", "provenance": "retained", "base6
 Use `alternate` when you selected a replacement copy. The provenance label is
 a declaration, and the review checks the actual bytes either way.
 
+## Share bytes across drawing sets
+
+Add `--blobs shared.json` to reuse the same drawing bytes across multiple
+revisions or sets. The shared file holds a `blobs` array. Each entry has a
+`digest` and canonical `base64`. In each copies file, replace the `base64`
+field for a shared drawing with `blobDigest` naming that exact digest.
+
+For example, one set can map `east/frame.dwg` to a shared DWG and another
+can map `west/structure.dwg` to it. A reference to `details/grid.dxf` inside
+the DWG then needs `east/details/grid.dxf` and `west/details/grid.dxf` in
+the respective sets. Both aliases retain their own provenance and manifest
+pins. A missing alias or missing blob is reported as `copy_missing` at
+the exact slot, even if another slot has the same bytes. Compare the
+SHA-384 `contentDigest` of reopened slots to identify duplicate bytes
+across sets that used different pin algorithms.
+
+Each review checks up to 64 shared blobs. The combined decoded size of
+shared and inline bytes is limited to 32 MiB. The limit on the pinned
+drawing set below counts each logical slot separately.
+
+## Read the result
+
 Drawing names resolve relative to the declaring file and match pinned bundle
 names exactly. The reviewer never opens a path written inside a drawing.
 An unsupported, absent, changed, unreadable, cyclic, or unused pin makes the

@@ -77,7 +77,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --current-dxf <file.dxf> --current-dxf-id <id> --current-pdf <file.pdf> --current-pdf-id <id>
                                                 reopen exact originals and pinned PDF pages without editing or copying any file
   review drawing-xrefs <saved.model.json> --manifest <file.json> --manifest-digest <digest>
-    --copies <file.json>                         reopen pinned CAD dependencies from explicit bytes only
+    --copies <file.json> [--blobs <file.json>]   reopen pinned CAD dependencies from explicit bytes only
   plot-receipt <author.pdf> --expect <review.json> [--out <receipt.json>]
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
@@ -395,18 +395,21 @@ async function cmdReviewDrawingXrefs(io: MutinyIo, p: Parsed, out: Out): Promise
     throw new UsageError("Use mutiny review drawing-xrefs <saved.model.json> with a pinned manifest and explicit copies.");
   }
   const flags = ["manifest", "manifest-digest", "copies"];
-  for (const flag of p.named.keys()) if (!flags.includes(flag)) throw new UsageError("--" + flag + " is not an Xref review option.");
+  for (const flag of p.named.keys()) if (flag !== "blobs" && !flags.includes(flag)) throw new UsageError("--" + flag + " is not an Xref review option.");
   for (const flag of flags) if (!p.named.get(flag)?.trim()) throw new UsageError("--" + flag + " is required for Xref review.");
   const readSelected = async (label: string, path: string) => {
     const data = await io.readFileIfExists(path);
     if (!data) throw new Refusal("The selected " + label + " is unavailable.");
     return data;
   };
-  const [modelBytes, manifestBytes, copiesBytes] = await Promise.all([
+  const pool = p.named.get("blobs");
+  if (pool !== undefined && !pool.trim()) throw new UsageError("--blobs needs a shared drawing file.");
+  const [modelBytes, manifestBytes, copiesBytes, blobsBytes] = await Promise.all([
     readSelected("snapshot", modelPath), readSelected("Xref manifest", p.named.get("manifest")!),
     readSelected("explicit copies", p.named.get("copies")!),
+    pool ? readSelected("shared drawing file", pool) : undefined,
   ]);
-  const receipt = await reviewArchivedDrawingXrefs({ modelPath, modelBytes, manifestBytes, copiesBytes, manifestDigest: p.named.get("manifest-digest")! });
+  const receipt = await reviewArchivedDrawingXrefs({ modelPath, modelBytes, manifestBytes, copiesBytes, ...(blobsBytes ? { blobsBytes } : {}), manifestDigest: p.named.get("manifest-digest")! });
   const diagnostics = [
     ...receipt.drawings.flatMap((drawing) => drawing.state === "reopened" ? [] : ["  " + drawing.slot + ": " + drawing.state.replaceAll("_", " ")]),
     ...receipt.edges.flatMap((edge) => edge.state === "listed" ? []

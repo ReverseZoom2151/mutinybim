@@ -41,15 +41,16 @@ function setup(model: ModelState, underlayId: string, pinned: Readonly<Record<st
     slots: Object.entries(pinned).map(([slot, data], i) => ({ slot, bytes: data.length, digest: digest(data, i % 2 ? "sha512" : "sha256") })) });
   const manifestDigest = digest(manifest);
   return {
-    async run(provided = pinned, alternate = "", overrides: { manifest?: Uint8Array; snapshot?: Uint8Array; manifestDigest?: string } = {}) {
+    async run(provided = pinned, alternate = "", overrides: { manifest?: Uint8Array; snapshot?: Uint8Array; manifestDigest?: string; blobs?: Uint8Array; aliases?: Readonly<Record<string, string>> } = {}) {
       const copies = json({ copies: Object.entries(provided).map(([slot, data]) => ({
-        slot, provenance: slot === alternate ? "alternate" : "retained", base64: Buffer.from(data).toString("base64"),
+        slot, provenance: slot === alternate ? "alternate" : "retained", ...(overrides.aliases?.[slot] ? { blobDigest: overrides.aliases[slot] } : { base64: Buffer.from(data).toString("base64") }),
       })) });
       const reads = new Map<string, Uint8Array>([["chosen.model.json", overrides.snapshot ?? snapshot], ["chosen-manifest.json", overrides.manifest ?? manifest], ["chosen-copies.json", copies]]);
+      if (overrides.blobs) reads.set("shared.json", overrides.blobs);
       const paths: string[] = [];
       let stdout = "", stderr = "";
       const exit = await runMutiny(["review", "drawing-xrefs", "chosen.model.json", "--manifest", "chosen-manifest.json", "--copies", "chosen-copies.json",
-        "--manifest-digest", overrides.manifestDigest ?? manifestDigest, "--json"], {
+        "--manifest-digest", overrides.manifestDigest ?? manifestDigest, ...(overrides.blobs ? ["--blobs", "shared.json"] : []), "--json"], {
         readFile: async () => { throw new Error("Unexpected read"); },
         readFileIfExists: async (name) => {
           paths.push(name);
@@ -59,7 +60,7 @@ function setup(model: ModelState, underlayId: string, pinned: Readonly<Record<st
         writeFile: async () => { throw new Error("Unexpected write"); },
         stdout: (out) => { stdout += out; }, stderr: (out) => { stderr += out; }, repoRoot: ".",
       });
-      expect(paths).toEqual(["chosen.model.json", "chosen-manifest.json", "chosen-copies.json"]);
+      expect(paths).toEqual([...reads.keys()]);
       return { exit, stdout, stderr, output: stdout ? JSON.parse(stdout) : undefined };
     },
   };
@@ -123,4 +124,75 @@ it("does not accept a replacement original just because a freshly constructed ma
   expect(await archived.run()).toMatchObject({ exit: 1, output: { status: "incomplete", drawings: [{ state: "bytes_differ" }] } });
   expect(await archived.run(undefined, "", { manifestDigest: digest(encode("not the pinned manifest")) }))
     .toMatchObject({ exit: 1, stdout: "", stderr: expect.stringContaining("independently supplied digest") });
+});
+
+it("reopens the same DWG bytes under distinct paths in two bundles and two revisions without sharing their graphs", async () => {
+  const shared = drawing("dwg", ["details\\grid.dxf"]);
+  const blob = { digest: digest(shared), base64: shared.toString("base64") };
+  const blobs = json({ blobs: [blob] });
+  const receipts = new Set<string>();
+  for (const bundle of ["architect", "engineer"]) {
+    const source = { ...floor, modelId: bundle };
+    const plan = (version: string) => {
+      const prefix = bundle + "/" + version;
+      const a = prefix + "/east/frame.dwg", b = prefix + "/west/structure.dwg";
+      const gridA = prefix + "/east/details/grid.dxf", gridB = prefix + "/west/details/grid.dxf";
+      const root = drawing("dxf", [a, b]);
+      const pins = { "plan.dxf": root, [a]: shared, [gridA]: drawing("dxf"), [gridB]: drawing("dxf"), [b]: shared };
+      return { a, b, gridA, gridB, root, pins, aliases: { [a]: blob.digest, [b]: blob.digest } };
+    };
+    const old = plan("retained"), updated = plan("current");
+    const before = place(source, "old-plan", old.root);
+    const superseded = commit(before, { type: "delete_underlays", underlayIds: ["old-plan"] });
+    const now = place(superseded, "new-plan", updated.root);
+    for (const [revision, id, files] of [[before, "old-plan", old], [now, "new-plan", updated]] as const) {
+      const { a, b, gridA, gridB, pins, aliases } = files;
+      const archive = setup(revision, id, pins);
+      const result = await archive.run(pins, b, { aliases, blobs });
+      expect(result).toMatchObject({ exit: 0, output: {
+        status: "complete", modelId: bundle, revision: revision.revision, underlayId: id,
+        originalDigest: payloadDigest(files.root), snapshotDigest: digest(encode(modelFileText(revision)), "sha512"),
+        drawings: [{ slot: "plan.dxf" },
+          { slot: a, contentDigest: blob.digest, copy: "retained", digest: digest(shared, "sha512") }, { slot: gridA },
+          { slot: b, contentDigest: blob.digest, copy: "alternate", digest: digest(shared, "sha256") }, { slot: gridB }],
+        edges: [{ from: "plan.dxf", to: a }, { from: a, to: gridA }, { from: "plan.dxf", to: b }, { from: b, to: gridB }],
+      } });
+      receipts.add(result.output.digest);
+      expect((await archive.run(pins, b)).stdout).toEqual(result.stdout);
+      const missing = { ...pins };
+      delete missing[b];
+      expect(await archive.run(missing, b, { aliases, blobs })).toMatchObject({ exit: 1, output: {
+        status: "incomplete", drawings: expect.arrayContaining([{ slot: b, state: "copy_missing", digest: digest(shared, "sha256") }]),
+        unopenedPins: [gridB],
+      } });
+      expect(await archive.run(pins, b, { aliases, blobs: json({ blobs: [] }) })).toMatchObject({ exit: 1, output: {
+        drawings: expect.arrayContaining([expect.objectContaining({ slot: a, state: "copy_missing" })]),
+      } });
+      const cycle = { ...pins, [gridA]: drawing("dxf", ["../frame.dwg"]) };
+      expect(await setup(revision, id, cycle).run(cycle, b, { aliases, blobs })).toMatchObject({ exit: 1, output: {
+        edges: expect.arrayContaining([{ from: gridA, to: a, state: "cycle" }, { from: b, to: gridB, state: "listed" }]),
+      } });
+    }
+  }
+  expect(receipts.size).toBe(4);
+}, 60_000);
+
+it("checks each shared alias against the selected manifest and rejects ambiguous or corrupt blobs", async () => {
+  const part = drawing("dwg"), other = drawing("dwg", ["other.dxf"]);
+  const root = drawing("dxf", ["part.dwg", "part.dxf"]);
+  const pins = { "plan.dxf": root, "part.dwg": part, "part.dxf": part };
+  const archive = setup(place(floor, "plan", root), "plan", pins);
+  const blob = { digest: digest(part), base64: part.toString("base64") };
+  const aliases = { "part.dwg": blob.digest, "part.dxf": blob.digest };
+  const run = (blobs: unknown[]) => archive.run(pins, "", { aliases, blobs: json({ blobs }) });
+  expect(await run([blob])).toMatchObject({ exit: 1, output: {
+    drawings: [{ state: "reopened" }, { slot: "part.dwg", state: "reopened" }, { slot: "part.dxf", state: "unreadable_drawing" }],
+  } });
+  expect(await run([blob, blob])).toMatchObject({ exit: 1, stdout: "", stderr: expect.stringContaining("only once") });
+  expect(await run([{ ...blob, base64: other.toString("base64") }])).toMatchObject({
+    exit: 1, stdout: "", stderr: expect.stringContaining("declared digest"),
+  });
+  const alternate = { digest: digest(other), base64: other.toString("base64") };
+  expect(await archive.run(pins, "", { aliases: { "part.dwg": alternate.digest }, blobs: json({ blobs: [alternate] }) }))
+    .toMatchObject({ exit: 1, output: { drawings: expect.arrayContaining([expect.objectContaining({ slot: "part.dwg", state: "bytes_differ" })]) } });
 });

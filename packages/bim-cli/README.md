@@ -3,6 +3,12 @@
 Run `node packages/bim-cli/bin/mutiny.mjs help` from the repository to see
 the commands.
 
+## Review saved drawing dependencies
+
+Use [the CAD archive guide](../../docs/CAD-XREF-ARCHIVE.md) to reopen
+pinned DWG and DXF references, share identical files across drawing sets,
+and locate missing dependencies without changing a saved model.
+
 ## Export a quantity handoff from a saved revision
 
 ```sh

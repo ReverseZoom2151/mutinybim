@@ -106,26 +106,49 @@ function archivedPins(bytes: Uint8Array) {
   return { underlayId: row.underlayId, snapshotDigest: digestPin(row.snapshotDigest), rootSlot, pins };
 }
 
-function explicitCopies(bytes: Uint8Array, pins: ReturnType<typeof archivedPins>["pins"]) {
-  const row = fields(readJson(bytes, maxCopiesBytes, "The explicit copies"), ["copies"], "The explicit copies");
-  if (!Array.isArray(row.copies) || row.copies.length > maxSlots) fail("Choose at most 64 explicitly supplied copies.");
-  const outcome = new Map<string, { bytes: Uint8Array; provenance: "retained" | "alternate" }>();
+function explicitCopies(bytes: Uint8Array, pins: ReturnType<typeof archivedPins>["pins"], shared?: Uint8Array) {
   let total = 0;
-  for (const entry of row.copies) {
-    const copy = fields(entry, ["slot", "provenance", "base64"], "An explicit copy");
-    const slot = exactSlot(copy.slot);
-    if (!pins.has(slot) || outcome.has(slot)) fail("Supply at most one copy for each exactly named, pinned drawing slot.");
-    if (copy.provenance !== "retained" && copy.provenance !== "alternate") fail("A copy must be declared retained or alternate.");
-    if (typeof copy.base64 !== "string" || copy.base64.length > Math.ceil(maxFileBytes / 3) * 4) {
+  function decode(base64: unknown) {
+    if (typeof base64 !== "string" || base64.length > Math.ceil(maxFileBytes / 3) * 4) {
       fail("A supplied copy exceeds the encoded drawing limit.");
     }
-    const decoded = Buffer.from(copy.base64, "base64");
-    if (decoded.length < 1 || decoded.length > maxFileBytes || decoded.toString("base64") !== copy.base64) {
+    const decoded = Buffer.from(base64, "base64");
+    if (decoded.length < 1 || decoded.length > maxFileBytes || decoded.toString("base64") !== base64) {
       fail("Each supplied drawing must use nonempty canonical base64.");
     }
     total += decoded.length;
     if (total > maxTotalBytes) fail("The supplied drawings exceed 32 MiB in total.");
-    outcome.set(slot, { bytes: decoded, provenance: copy.provenance });
+    return decoded;
+  }
+
+  const blobs = new Map<string, Uint8Array>();
+  if (shared) {
+    const pool = fields(readJson(shared, maxCopiesBytes, "The shared drawing bytes"), ["blobs"], "The shared drawing bytes");
+    if (!Array.isArray(pool.blobs) || pool.blobs.length > maxSlots) fail("Choose at most 64 shared drawings.");
+    for (const entry of pool.blobs) {
+      const blob = fields(entry, ["digest", "base64"], "A shared drawing");
+      const digest = digestPin(blob.digest);
+      if (blobs.has(digest)) fail("Supply each shared drawing digest only once.");
+      const data = decode(blob.base64);
+      if (!matches(data, digest)) fail("A shared drawing does not match its declared digest.");
+      blobs.set(digest, data);
+    }
+  }
+
+  const row = fields(readJson(bytes, maxCopiesBytes, "The explicit copies"), ["copies"], "The explicit copies");
+  if (!Array.isArray(row.copies) || row.copies.length > maxSlots) fail("Choose at most 64 explicitly supplied copies.");
+  const outcome = new Map<string, { bytes: Uint8Array; provenance: "retained" | "alternate" }>();
+  const declared = new Set<string>();
+  for (const entry of row.copies) {
+    const alias = entry && typeof entry === "object" && Object.hasOwn(entry, "blobDigest");
+    const copy = fields(entry, ["slot", "provenance", alias ? "blobDigest" : "base64"], "An explicit copy");
+    const slot = exactSlot(copy.slot);
+    if (!pins.has(slot) || declared.has(slot)) fail("Supply at most one copy for each exactly named, pinned drawing slot.");
+    declared.add(slot);
+    if (copy.provenance !== "retained" && copy.provenance !== "alternate") fail("A copy must be declared retained or alternate.");
+    // An absent alias is still missing, even if another slot has identical pinned bytes.
+    const data = alias ? blobs.get(digestPin(copy.blobDigest)) : decode(copy.base64);
+    if (data) outcome.set(slot, { bytes: data, provenance: copy.provenance });
   }
   return outcome;
 }
@@ -136,10 +159,11 @@ export interface ArchivedXrefInput {
   readonly manifestBytes: Uint8Array;
   readonly manifestDigest: string;
   readonly copiesBytes: Uint8Array;
+  readonly blobsBytes?: Uint8Array;
 }
 
 type XrefOutcome =
-  | { readonly slot: string; readonly state: "reopened"; readonly copy: "retained" | "alternate"; readonly digest: string; readonly bytes: number }
+  | { readonly slot: string; readonly state: "reopened"; readonly copy: "retained" | "alternate"; readonly digest: string; readonly contentDigest: string; readonly bytes: number }
   | { readonly slot: string; readonly state: "copy_missing" | "bytes_differ" | "unreadable_drawing"; readonly digest: string };
 type XrefEdge =
   | { readonly from: string; readonly state: "unusable_declaration" }
@@ -165,8 +189,10 @@ export async function reviewArchivedDrawingXrefs(input: ArchivedXrefInput) {
     fail("The snapshot has no matching saved CAD underlay with an exact original-file receipt.");
   }
   const originalDigest = underlay.source.sourceFileDigest;
-  const copies = explicitCopies(input.copiesBytes, archive.pins);
+  const copies = explicitCopies(input.copiesBytes, archive.pins, input.blobsBytes);
   const { inspectCadExternalDrawings } = await import("@permitzip/bim-cad");
+  // Only raw declarations are reusable. Every slot has its own directory, provenance and cycle ancestry.
+  const parsed = new Map<string, readonly (string | null)[]>();
   const visited = new Map<string, XrefOutcome>();
   const ancestors = new Set<string>();
   const edges: XrefEdge[] = [];
@@ -183,14 +209,20 @@ export async function reviewArchivedDrawingXrefs(input: ArchivedXrefInput) {
       visited.set(slot, { slot, state: "bytes_differ", digest: pin.digest });
       return;
     }
-    let declarations: readonly (string | null)[];
-    try {
-      declarations = inspectCadExternalDrawings(copy.bytes, cadFormat(slot)!);
-    } catch {
-      visited.set(slot, { slot, state: "unreadable_drawing", digest: pin.digest });
-      return;
+    const contentDigest = "sha384:" + createHash("sha384").update(copy.bytes).digest("hex");
+    const format = cadFormat(slot)!;
+    const key = format + ":" + contentDigest;
+    let declarations = parsed.get(key);
+    if (!declarations) {
+      try {
+        declarations = inspectCadExternalDrawings(copy.bytes, format);
+        parsed.set(key, declarations);
+      } catch {
+        visited.set(slot, { slot, state: "unreadable_drawing", digest: pin.digest });
+        return;
+      }
     }
-    visited.set(slot, { slot, state: "reopened", copy: copy.provenance, digest: pin.digest, bytes: pin.bytes });
+    visited.set(slot, { slot, state: "reopened", copy: copy.provenance, digest: pin.digest, contentDigest, bytes: pin.bytes });
     ancestors.add(slot);
     const targets = declarations.map((declaration) => declaredSlot(slot, declaration) ?? "").sort();
     for (const to of targets) {
