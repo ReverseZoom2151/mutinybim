@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { federationAt, prepareFederationMilestone, roundBore, sha256HexOf, verifyFederationArtifactBytes } from "@permitzip/bim-kernel";
 import {
   AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
@@ -6264,6 +6264,34 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  const fieldNote = new TextEncoder().encode("Synthetic inspection on January 8. West wall installed.");
+  const fieldSource = { id: "arch", modelId: m.modelId, revision: m.revision, contentSha256: sha256HexOf(JSON.stringify(m)),
+    discipline: "Architecture", registration: { coordinateSetupId: "local", translationMm: [0, 0, 0], rotationDeg: 0 } };
+  const walls = Object.values(m.elements).filter(el => el.kind === "wall").slice(0, 2);
+  const fieldReceipt = prepareFederationMilestone({
+    projectId: "sample", frameId: "local", milestoneId: "site-review", reviewedOn: "2027-01-12", sources: [fieldSource],
+    members: walls.map((wall, i) => ({ id: "wall-" + i, elementId: wall.id, sourceId: "arch", state: "linked" })),
+    activities: [{ id: "walls", title: "Walls", start: "2027-01-01", finish: "2027-01-04", memberIds: ["wall-0", "wall-1"] }],
+    observations: walls.map((wall, i) => ({ memberId: "wall-" + i, date: "2027-01-08", state: "complete", evidenceRef: "inspection",
+      fieldEvidence: { subject: { kind: "element", sourceId: "arch", elementId: wall.id, sourceRevision: m.revision, sourceSha256: fieldSource.contentSha256 },
+        artifact: { id: "field-note", revision: "1", sha256: sha256HexOf(fieldNote) },
+        ...(i ? {} : { locator: { kind: "location", location: "West wall" } }),
+        fidelity: "reviewed", completeness: "complete", reviewRef: "sample-review" } })),
+  });
+  const fieldProof = verifyFederationArtifactBytes([fieldNote]);
+  const earlier = federationAt(fieldReceipt, "2027-01-05", fieldProof);
+  const later = federationAt(fieldReceipt, "2027-01-12", fieldProof);
+  m = runCmds(m, [
+    { type: "create_sheet", sheetId: "sheet-q208-field", number: "Q-208", name: "FIELD OBSERVATIONS",
+      discipline: "general", group: "Coordination", titleBlock: "ansi_b_mutinybim" },
+    { type: "create_text_note", itemId: "note-q208-field", ownerId: "sheet-q208-field", at: { x: 28, y: 30 }, width: 290, textSize: 4.5,
+      paragraphs: [
+        { runs: [{ text: "FIELD OBSERVATIONS  /  SYNTHETIC REVIEW", bold: true }] },
+        { runs: [{ text: "Both walls were due January 4. A planned finish does not establish installation." }] },
+        ...later.map((row, i) => ({ runs: [{ text: row.member.elementId + "    January 5 — " + earlier[i]!.observed + "    January 12 — " + row.observed + " (" + row.evidenceStatus + ")" }] })),
+        { runs: [{ text: "Open Coordination playback to review saved models and original evidence. Run federation-field-observations for a local example." }] },
+      ] },
+  ]);
   m = runCmds(m, [
     { type: "create_sheet", sheetId: "sheet-g025-title", number: "G-025", name: "COVER AND DRAWING INDEX",
       discipline: "general", group: "Coordination", sortOrder: 812, titleBlock: "ansi_b_mutinybim",

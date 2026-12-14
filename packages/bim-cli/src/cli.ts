@@ -56,7 +56,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   federation prepare <plan.json> [--previous <milestone.json>]
                                                 print a content-pinned milestone with no model or file changes
   federation compare <retained.json> <current.json> --retained-first <model.json> --retained-second <model.json>
-    --current-first <model.json> --current-second <model.json> [--date YYYY-MM-DD] [--mode coordination|planned|observed]
+    --current-first <model.json> --current-second <model.json> [--date YYYY-MM-DD] [--mode coordination|planned|observed] [--field-files <JSON array of paths>]
     [--frame retained|current --out <new.glb>]   compare retained 3D milestones from exact sources in milestone order
   run <script.ts | example> --model <file> [--values <json>] [--apply]
                                                 check and preview a script on the model; --apply writes the file
@@ -316,7 +316,7 @@ async function cmdFederation(io: MutinyIo, p: Parsed, out: Out): Promise<number>
   if (action !== "compare" || !oldPath || !nextPath || p.positional.length !== 3) {
     throw new UsageError("Use mutiny federation prepare or mutiny federation compare.");
   }
-  const flags = ["retained-first", "retained-second", "current-first", "current-second", "date", "mode", "frame", "out"];
+  const flags = ["retained-first", "retained-second", "current-first", "current-second", "date", "mode", "frame", "out", "field-files"];
   for (const flag of p.named.keys()) if (!flags.includes(flag)) throw new UsageError(`--${flag} is not a federation comparison option.`);
   const a = p.named.get("retained-first"), b = p.named.get("retained-second");
   const c = p.named.get("current-first"), d = p.named.get("current-second");
@@ -327,7 +327,13 @@ async function cmdFederation(io: MutinyIo, p: Parsed, out: Out): Promise<number>
   if ((frame || target) && (!target || (frame !== "retained" && frame !== "current"))) {
     throw new UsageError("To write a GLB, give both --frame retained|current and --out <new.glb>.");
   }
+  let fieldFiles: unknown = [];
+  try { fieldFiles = JSON.parse(p.named.get("field-files") ?? "[]"); } catch { throw new UsageError("Use a JSON array of local field file paths."); }
+  if (!Array.isArray(fieldFiles) || fieldFiles.length > 64 || fieldFiles.some(path => typeof path !== "string" || !path.trim())) {
+    throw new UsageError("Choose up to 64 local field files.");
+  }
   const result = await reviewNativeFederation(io, {
+    fieldFiles,
     retainedMilestone: oldPath, currentMilestone: nextPath, retainedModels: [a, b], currentModels: [c, d], mode,
     ...(date && { date }), ...(target && (frame === "retained" || frame === "current") && { output: { frame, path: target } }),
   });

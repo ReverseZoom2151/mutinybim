@@ -2488,6 +2488,27 @@ export default defineScript({
     topics: ["connector disposition", "connectorDispositions", "open_as_designed", "future port", "free connector", "unconnected port"],
   },
   {
+    name: "checks.federationMilestone",
+    summary: "Prepare a digest-pinned review receipt from supplied model revisions, reviewed coordinate registrations, explicit members, activities and observations. Does not read files, approve the plan, or edit the model.",
+    signature: "federationMilestone(plan: unknown): { readonly sha256: string }",
+    example: KIT_EXAMPLE_SOURCES["federation-field-observations"]!,
+    topics: ["coordination", "federation", "milestone", "preview"],
+  },
+  {
+    name: "checks.federationFieldObservations",
+    summary: "Prepare a new milestone that appends dated field observations while preserving the previous receipt. Cite the same stable zone or element and source cut, artifact revision and digest, page, location or message, and review fidelity. This does not save, approve or change a model.",
+    signature: "federationFieldObservations(milestone: unknown, next: unknown): { readonly sha256: string; readonly previousSha256: string | null }",
+    example: KIT_EXAMPLE_SOURCES["federation-field-observations"]!,
+    topics: ["coordination", "federation", "field observation", "4D", "site review", "milestone"],
+  },
+  {
+    name: "checks.federationProgress",
+    summary: "Read the supplied milestone on a date. Planned and observed states are independent. Only reviewed and complete evidence from the exact source cut, with matching artifact bytes, is observed. Inline UTF-8 text is for small artifacts; load binary artifacts in the CLI or viewer.",
+    signature: "federationProgress(milestone: unknown, asOf: string, inlineTextArtifacts?: readonly string[]): readonly { readonly planned: string; readonly observed: string; readonly evidenceStatus: string }[]",
+    example: KIT_EXAMPLE_SOURCES["federation-field-observations"]!,
+    topics: ["coordination", "federation", "construction", "progress", "schedule"],
+  },
+  {
     name: "checks.stairArrival",
     summary: "Read a native stair by ID. Across the full final exit, slab material must begin within tolerance in the direction of travel, excluding authored holes. The floor takes the last rise. The same tolerance (default 12.7 mm) applies to arrivalMm versus slabTopMm. The top is the slab level plus offsetMm plus zero (top), half (center) or all (bottom) of the thickness. A legacy slab without placement tops out at its level. Status is valid, invalid, missing (confirmed absent target), unknown (incomplete data, slope, invalid rings or registered cutter) or unbound. The point in mm marks the exit or a gap, falling back to the foot for unresolved layouts. uncoveredWidthMm totals the missed spans. gapMm measures the gap at the marker if material lies ahead. This check covers neither landing depth, headroom, load capacity nor code compliance.",
     signature: "stairArrival(ctx: ScriptContext, stairId: string, spec?: { readonly tolerance?: Measure }): StairArrivalCheck",

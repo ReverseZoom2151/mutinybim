@@ -1,6 +1,6 @@
 import {
   buildFederationFrame, exportFederationFrame, FederationError, isFederationDate, prepareFederationMilestone,
-  readFederationMilestone, reopenFederationSource, sha256HexOf,
+  readFederationMilestone, reopenFederationSource, sha256HexOf, verifyFederationArtifactBytes,
   type FederationFrame, type FederationFrameMode, type FederationMilestone, type FederationModelInput, type ModelState,
 } from "@permitzip/bim-kernel";
 import type { MutinyIo } from "./cli";
@@ -15,6 +15,7 @@ export interface FederationReviewSpec {
   readonly retainedModels: Pair;
   readonly currentModels: Pair;
   readonly date?: string;
+  readonly fieldFiles?: readonly string[];
   readonly mode: FederationFrameMode;
   readonly output?: { readonly frame: Frame; readonly path: string };
 }
@@ -82,8 +83,18 @@ export async function reviewNativeFederation(io: MutinyIo, spec: FederationRevie
     throw new FederationError("The current milestone is not the direct successor of the retained milestone.");
   }
   const [oldInput, nextInput] = await Promise.all([reopen(io, retained, spec.retainedModels), reopen(io, current, spec.currentModels)]);
-  const oldFrame = buildFederationFrame(retained, spec.date ?? retained.plan.reviewedOn, spec.mode, oldInput);
-  const nextFrame = buildFederationFrame(current, spec.date ?? current.plan.reviewedOn, spec.mode, nextInput);
+  const known = new Set([retained, current].flatMap(record => record.plan.observations.map(row => row.fieldEvidence?.artifact.sha256)));
+  let artifacts = verifyFederationArtifactBytes([]);
+  let total = 0;
+  for (const path of spec.fieldFiles ?? []) {
+    const file = await bytes(io, path);
+    total += file.byteLength;
+    if (total > 128 * 1024 * 1024) throw new FederationError("Choose up to 128 MB of field artifacts.");
+    artifacts = verifyFederationArtifactBytes([file], artifacts);
+    if (artifacts.digests.some(digest => !known.has(digest))) throw new FederationError("A field artifact does not match either saved milestone.");
+  }
+  const oldFrame = buildFederationFrame(retained, spec.date ?? retained.plan.reviewedOn, spec.mode, oldInput, artifacts);
+  const nextFrame = buildFederationFrame(current, spec.date ?? current.plan.reviewedOn, spec.mode, nextInput, artifacts);
   let exported: { readonly frame: Frame; readonly sha256: string } | undefined;
   if (spec.output) {
     if (!io.writeNewFile || !/\.glb$/i.test(spec.output.path)) throw new FederationError("Choose a new .glb output on a host that can publish without overwriting.");

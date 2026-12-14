@@ -31,6 +31,14 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("federation-field-observations verifies the original bytes before showing installation", async () => {
+    const result = await run("federation-field-observations");
+    expect(result.report?.[0]?.value).toMatchObject({
+      missing: [{ observed: "not-observed" }, { observed: "not-observed" }],
+      verified: [{ observed: "in-progress", evidenceStatus: "verified" }, { observed: "not-observed", evidenceStatus: "incomplete-artifact" }],
+    });
+  }, 120_000);
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);

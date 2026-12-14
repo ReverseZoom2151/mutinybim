@@ -6,7 +6,7 @@ import { constructionStageIdOf } from "../qto/group";
 import { asElementId, type ModelState } from "../types";
 import {
   federationAt, FederationError, isFederationDate, readFederationMilestone,
-  type FederationActivity, type FederationMember, type FederationMilestone, type FederationSource, type FederationTimelineRow,
+  type FederationActivity, type FederationMember, type FederationMilestone, type FederationSource, type FederationTimelineRow, type VerifiedFederationArtifacts,
 } from "./federation";
 
 export type FederationFrameMode = "coordination" | "planned" | "observed";
@@ -65,10 +65,16 @@ function placeNode(node: ExportMeshNode, outId: string, member: FederationMember
   return { ...node, id: outId, name: `${source.discipline} · ${node.name} (${member.state})`, materialIndex: materialBase + node.materialIndex, positions, normals };
 }
 
+/** Keep the claimed observation visible for review without locating an asset by guesswork. */
+export function withFederationLocation(row: FederationTimelineRow, located: boolean): FederationTimelineRow {
+  return !located && row.evidenceStatus === "verified"
+    ? { ...row, observed: "not-observed", evidenceStatus: "unlocated-member" } : row;
+}
+
 /** Use native export geometry, keeping the model and all source snapshots untouched. */
-export function buildFederationFrame(candidate: FederationMilestone, day: string, mode: FederationFrameMode, input: FederationModelInput): FederationFrame {
+export function buildFederationFrame(candidate: FederationMilestone, day: string, mode: FederationFrameMode, input: FederationModelInput, artifacts?: VerifiedFederationArtifacts): FederationFrame {
   const milestone = readFederationMilestone(candidate);
-  const timeline = federationAt(milestone, day);
+  const timeline = federationAt(milestone, day, artifacts);
   const rowBySource = new Map<string, FederationTimelineRow[]>();
   const rows = new Map<string, FederationFrameRow>();
   for (const row of timeline) {
@@ -90,7 +96,7 @@ export function buildFederationFrame(candidate: FederationMilestone, day: string
     const model = reopenFederationSource(input, source);
     if (!model) {
       warnings.push(`Pinned source ${source.id} is unavailable. No geometry from it was shown.`);
-      for (const row of entries) rows.set(row.member.id, { ...row, geometry: "source-unavailable", nodeIds: [] });
+      for (const row of entries) rows.set(row.member.id, { ...withFederationLocation(row, false), geometry: "source-unavailable", nodeIds: [] });
       continue;
     }
     const scene = extractExportScene(model, { kind: "elements", ids: entries.map((entry) => asElementId(entry.member.elementId)) }, { detail: "coarse", centerAtOrigin: false });
@@ -128,7 +134,7 @@ export function buildFederationFrame(candidate: FederationMilestone, day: string
         missing++;
         warnings.push(`${row.member.id}: the model supplied no 3D geometry for the selected element.`);
       }
-      rows.set(row.member.id, { ...row, geometry: ids.length > 0 ? "included" : "no-3d-geometry", nodeIds: ids });
+      rows.set(row.member.id, { ...withFederationLocation(row, ids.length > 0), geometry: ids.length > 0 ? "included" : "no-3d-geometry", nodeIds: ids });
     }
   }
   const scene: ExportMeshScene = {

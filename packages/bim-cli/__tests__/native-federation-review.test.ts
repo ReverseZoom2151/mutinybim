@@ -42,11 +42,17 @@ function fixture() {
     ],
     observations: [],
   };
+  const note = encode("Frame installation started at column line 3.");
+  disk.set("note.txt", note);
   const later: FederationPlan = {
     ...base, milestoneId: "second", reviewedOn: "2027-01-20",
     sources: base.sources.map((row) => row.id === "arch" ? { ...row, revision: 3, contentSha256: sha256HexOf(a2) } : { ...row, revision: 7, contentSha256: sha256HexOf(s2) }),
     members: [base.members[0]!, { ...base.members[1]!, state: "provisional", reviewRef: undefined }],
-    observations: [{ memberId: "struct-wall", date: "2027-01-17", state: "in-progress", evidenceRef: "field-photo-12" }],
+    observations: [{ memberId: "struct-wall", date: "2027-01-17", state: "in-progress", evidenceRef: "field-photo-12", fieldEvidence: {
+      subject: { kind: "element", sourceId: "struct", elementId: "wall", sourceRevision: 7, sourceSha256: sha256HexOf(s2) },
+      artifact: { id: "field", revision: "12", sha256: sha256HexOf(note) }, locator: { kind: "location", location: "Column line 3" },
+      fidelity: "reviewed", completeness: "complete", reviewRef: "field-review-12",
+    } }],
   };
   async function invoke(...argv: string[]) {
     let out = "", err = "";
@@ -75,7 +81,10 @@ it("reopens both exact historical disciplines, keeps dated plan and observation 
   const f = fixture();
   expect((await f.prepare(f.base, "old.json")).code).toBe(0);
   expect((await f.prepare(f.later, "new.json", "old.json")).code).toBe(0);
-  const response = await f.compare("--frame", "current", "--out", "selected.glb");
+  const missing = await f.compare("--mode", "observed");
+  expect(JSON.parse(missing.out).current.rows[1]).toMatchObject({ observed: "not-observed", evidenceStatus: "artifact-not-loaded", geometry: "outside-date-filter" });
+  expect((await f.compare("--field-files", '["s1.json"]')).err).toContain("does not match either saved milestone");
+  const response = await f.compare("--field-files", '["note.txt"]', "--frame", "current", "--out", "selected.glb");
   expect(response).toMatchObject({ code: 0, err: "" });
   const glb = f.disk.get("selected.glb")!;
   const header = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
@@ -99,7 +108,7 @@ it("reopens both exact historical disciplines, keeps dated plan and observation 
   expect(f.disk.get("a2.json")).toEqual(f.a2);
   expect(f.disk.get("s1.json")).toEqual(f.s1);
   expect((await f.compare("--frame", "current", "--out", "selected.glb")).err).toContain("already exists");
-  const observed = await f.compare("--mode", "observed", "--date", "2027-01-17");
+  const observed = await f.compare("--field-files", '["note.txt"]', "--mode", "observed", "--date", "2027-01-17");
   expect(JSON.parse(observed.out)).toMatchObject({
     retained: { rows: [{ geometry: "outside-date-filter" }, { geometry: "outside-date-filter" }] },
     current: { rows: [{ geometry: "outside-date-filter" }, { geometry: "included" }] },

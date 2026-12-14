@@ -26,6 +26,24 @@ A `members` entry contains a stable `id`, `sourceId`, `elementId`, and
 `state` (`not-started`, `in-progress`, or `complete`), and `evidenceRef`.
 Use an empty array if no activities or observations are known.
 
+For observed playback supply fieldEvidence on each dated claim. The
+federation-field-observations example shows the full structure. Match
+the subject's sourceId, elementId, sourceRevision and sourceSha256 to
+the saved member and source. Its kind is element unless the member's
+targetKind explicitly selects zone. Name the artifact id, revision and
+sha256 of its original bytes. Give a locator with a page and location,
+a location alone, or a message reference. Set fidelity to linked,
+provisional or reviewed and completeness to complete or incomplete.
+Reviewed evidence needs a reviewRef.
+
+The timeline reports a state only for the latest applicable reviewed,
+complete claim with matching bytes and a locator on this exact source
+cut. A newer incomplete claim supersedes an earlier one. Older receipts
+with only an evidenceRef remain readable with unknown progress.
+The 3D view also needs geometry from the pinned source. A missing asset
+stays unknown. The file hash cannot authenticate a reviewer's statement.
+
+
 ```sh
 mutiny federation prepare retained-plan.json > retained.json
 mutiny federation prepare current-plan.json --previous retained.json > current.json
@@ -55,7 +73,26 @@ Each frame uses its milestone's review date unless you supply one shared
 `--mode observed` shows only geometry with an observation of work underway or
 complete by that date. A planned finish never becomes an observed completion.
 The JSON receipt includes model pins, member statuses, referenced evidence,
-and the native mesh bounds. It does not open or validate evidence references.
+and the native mesh bounds. Add --field-files '["early.txt","late.txt"]' to
+supply the field records explicitly. The command never follows paths
+taken from a milestone. Each selected file must match an artifact pin
+in one of the two milestones.
 
 Add `--frame retained --out retained.glb` or `--frame current --out current.glb`
 for a viewable 3D file. The command refuses to overwrite an existing file.
+
+## Inspect original files in the editor
+
+Open **Coordination playback** from Find a tool. Load the two milestone
+receipts, their original model snapshots and the field artifacts. Files
+stay local. Select a milestone, choose **Prepare local view**, then switch
+**Show** to **Observed by this date**. Move the date before and after the
+inspection. Select the other milestone and prepare it again to change
+source revisions. The table keeps source fidelity, schedule and field
+coverage separate even if 3D is unavailable. Closing the dialog discards
+this review session. The active drawing stays unchanged.
+
+Showcase Q-208 shows one verified installation and one missing location.
+Run federation-field-observations for a synthetic note comparison. The
+script checks supplied text and membership claims. It cannot verify
+external model geometry. Use original files in playback to check that.
