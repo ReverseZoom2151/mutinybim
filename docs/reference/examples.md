@@ -186,6 +186,39 @@ export default defineScript({
 });
 ```
 
+## Check a device's circuit load
+
+Report R-01 on Showcase E-001 beside the connected load its circuit counts, including any connection type override.
+
+Run it: `npm run example -- effective-device-load --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/effective-device-load.ts`](../../packages/bim-script/examples/effective-device-load.ts).
+
+```ts
+/** Read the load shown under Needs after choosing a connection type on Showcase R-01. */
+import { defineScript, electrical } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "part_type", "service_link", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    const device = ctx.model.find("rec-105");
+    if (device?.kind !== "part") {
+      ctx.report("Device load", "Open Showcase to check R-01 on E-001.");
+      return;
+    }
+    const panel = ctx.read<{ links: { linkId: string; members: { elementId: string; va: number }[] }[] }>("electrical.loads", { panel: "lp-1" });
+    const circuit = panel.links.find((l) => l.members.some((m) => m.elementId === device.id));
+    const member = circuit?.members.find((m) => m.elementId === device.id);
+    ctx.report("R-01 load", {
+      device: device.id,
+      needsVa: electrical.deviceLoadVa(ctx, device.id),
+      circuitId: circuit?.linkId ?? null,
+      memberVa: member?.va ?? null,
+    });
+  },
+});
+```
+
 ## Short pipe takeoff
 
 Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.

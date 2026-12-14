@@ -1,7 +1,7 @@
 import { linkConstruction } from "../catalog/feeder-types";
 import { linkServing, serviceLinkName, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
 import { electricalLoadOf, loadClassLabel } from "../connections/loads";
-import { connectorLoadVa, memberName } from "../connections/panel";
+import { deviceLoadVa, memberName } from "../connections/panel";
 import {
   distributionOf,
   electricalConnectorIds,
@@ -607,9 +607,11 @@ function loadField(elements: Elements, part: PartInstance, field: string): Field
     case "load_va":
     case "load_kva":
     case "load_class": {
-      const load = link ? electricalLoadOf(elements, link, { elementId: part.id, connector }, memberName(elements, part)) : null;
-      if (field === "load_class") return load ? { text: loadClassLabel(load.loadClass) } : null;
-      const va = load ? load.va : connectorLoadVa(elements, part, connector);
+      if (field === "load_class") {
+        const load = link ? electricalLoadOf(elements, link, { elementId: part.id, connector }, memberName(elements, part)) : null;
+        return load ? { text: loadClassLabel(load.loadClass) } : null;
+      }
+      const va = deviceLoadVa(elements, part, connector, link);
       if (va === null || !(va > 0)) return null;
       return field === "load_kva" ? numbered(kva(va), va / 1000) : numbered(n0(va), va);
     }
