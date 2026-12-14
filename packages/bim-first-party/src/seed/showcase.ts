@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { DEFAULT_DIMENSION_STYLE, formatLength, modelAnchor, roundBore } from "@permitzip/bim-kernel";
 import {
   AUTO_TAG_CATEGORIES,
   builtinFormTemplate,
@@ -3762,7 +3762,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m301-psych",
       sheetId: "sheet-m301",
-      at: { x: 45, y: 208 },
+      at: { x: 45, y: 270 },
       block: {
         template: "Psychrometric design conditions and coil check",
         title: "PSYCHROMETRIC DESIGN CONDITIONS & COIL SCHEDULE",
@@ -6792,6 +6792,29 @@ function buildShowcase(modelId: string): ModelState {
   ]);
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
+  // Match a sample duct to an actual Level 2 grille on a copy, keeping the duct out of quantities.
+  const grille = m.elements["eg-1"];
+  if (grille?.kind !== "part") throw new Error("Missing sample grille");
+  const spotModel = runCmds(m, [{
+    type: "route_run", idPrefix: "spot-duct", levelId: grille.levelId, domain: "duct",
+    size: { shape: "round", diameter: 200 }, elevationMm: grille.offsetMm,
+    system: { id: "spot-system", kind: "supply_air", name: "Spot sample" }, points: [pt(0, 0), pt(4000, 0)],
+  }]);
+  const spotText = (elementId: string, anchor: "mid" | "insertion") => {
+    const point = modelAnchor(spotModel, { elementId, anchor });
+    if (!point) throw new Error("Missing spot anchor " + elementId);
+    return (point.z < 0 ? "-" : "+") + formatLength(point.z, DEFAULT_DIMENSION_STYLE);
+  };
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-m301-spots", ownerId: "sheet-m301", at: { x: 425, y: 355 }, width: 340, textSize: 4,
+    paragraphs: [
+      { runs: [{ text: "LEVEL 2  /  PROJECT SPOT ELEVATIONS", bold: true }] },
+      { runs: [{ text: "Sample duct midpoint   EL. " + spotText("spot-duct-s1", "mid") }] },
+      { runs: [{ text: "Exhaust grille insertion   EL. " + spotText(grille.id, "insertion") }] },
+      { runs: [{ text: "Height above this floor   " + formatLength(grille.offsetMm, DEFAULT_DIMENSION_STYLE) }] },
+      { runs: [{ text: "Run spot-elevation for a plan with associated labels." }] },
+    ],
+  }]);
   m = runCmds(m, showcaseShortTakeoffRuns());
   m = runCmds(m, showcaseShortTakeoffSheet(m));
   const foldingDoor = exampleFoldingLeaves();

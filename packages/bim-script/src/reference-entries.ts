@@ -1732,6 +1732,13 @@ export default defineScript({
     topics: ["plan labels", "overlaps", "legibility", "tags", "inspect", "qa"],
   },
   {
+    name: "documents.spotElevation",
+    summary: "Read a length above project zero. Pipe and duct segments default to the midpoint, fittings and parts use insertion. Include levels, target elements and any existing label view in reads. Supply label to draw an associated dimension with the head in view coordinates. The dimension follows the anchor. Floor-relative height tags are unchanged.",
+    signature: "spotElevation(ctx: ScriptContext, spec: SpotElevationSpec): Measure",
+    example: KIT_EXAMPLE_SOURCES["spot-elevation"]!,
+    topics: ["spot elevation", "project datum", "pipe elevation", "duct elevation", "part insertion", "run midpoint", "project zero", "elevation label"],
+  },
+  {
     name: "documents.dimension",
     summary: "A dimension between two points in a view, tied to elements with refs so it follows them; returns its id.",
     signature: "dimension(ctx: ScriptContext, spec: { view: string; from: PlanPoint; to: PlanPoint; refs?: ({ elementId: string; anchor: string } | null)[]; offset?: Measure; kind?: \"linear\" | \"aligned\"; id?: string }): string",

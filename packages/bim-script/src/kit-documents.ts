@@ -22,6 +22,8 @@ import {
   allUnderlays,
   asElementId,
   autoDimensionCommand,
+  modelAnchor,
+  anchorInView,
   boxAroundAabb,
   boxForRegion,
   buildDeliverableMatrix,
@@ -188,7 +190,7 @@ import {
   type ScheduleRebasePreview,
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
@@ -498,6 +500,13 @@ export interface HomeRunSpec {
   readonly bendOffset?: { readonly x: Measure; readonly y: Measure };
   /** Optional offset from the arrow tip to reposition the circuit label independently. */
   readonly labelOffset?: { readonly x: Measure; readonly y: Measure };
+}
+
+export interface SpotElevationSpec {
+  readonly elementId: string;
+  readonly anchor?: "start" | "mid" | "end" | "insertion";
+  /** Optional associated dimension. Its head is in drawing coordinates. */
+  readonly label?: { readonly view: string; readonly head: { readonly x: Measure; readonly y: Measure }; readonly id?: string };
 }
 
 export interface DimensionSpec {
@@ -1749,6 +1758,32 @@ export interface UnderlaySummary {
 }
 
 export const documents = {
+  /** Return the project elevation of a native run, fitting or part and optionally label it. */
+  spotElevation(ctx: ScriptContext, spec: SpotElevationSpec): Measure {
+    const { label } = spec;
+    const { elevation, ref, at, viewId } = onWorking(ctx, "documents.spotElevation", model => {
+      const el = model.elements[spec.elementId];
+      if (el?.kind !== "run_segment" && el?.kind !== "run_fitting" && el?.kind !== "part") {
+        throw new ScriptRunError("Expected a run segment, fitting or part in the working model.");
+      }
+      if (model.elements[el.levelId]?.kind !== "level") throw new ScriptRunError("Spot elevations need the host level. Include levels in reads.");
+      const anchor = spec.anchor ?? (el.kind === "run_segment" ? "mid" : "insertion");
+      if (el.kind !== "run_segment" && anchor !== "insertion") throw new ScriptRunError("Use insertion for a fitting or part.");
+      const ref = { elementId: el.id, anchor };
+      const point = modelAnchor(model, ref);
+      if (!point) throw new ScriptRunError("The spot elevation anchor is unavailable.");
+      const view = label && viewIn(model, label.view, "Spot elevation view");
+      return { elevation: measure("length", point.z, "mm"), ref, at: view && anchorInView(model, view, ref), viewId: view?.id };
+    });
+    if (label && viewId) {
+      if (!at) throw new ScriptRunError("The anchor cannot be projected in the requested view.");
+      ctx.edit({ type: "add_drawing_item", itemId: label.id ?? ctx.id("spot"), ownerId: viewId, shape: "dimension",
+        points: [at, { x: mm(label.head.x, "Spot head x"), y: mm(label.head.y, "Spot head y") }],
+        dim: { kind: "spot_elevation", offsetMm: 0, refs: [ref] } });
+    }
+    return elevation;
+  },
+
   /**
    * Preview exact-audience dates without changing the model or sending anything.
    * Business-day rules need explicit weekends, holidays and coverage. Missing

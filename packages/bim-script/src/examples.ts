@@ -39,6 +39,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
+    name: "spot-elevation",
+    title: "One elevation datum for runs and parts",
+    builds: "Places a duct and part 8 ft above a level at +14 ft and labels both at +22 ft.",
+    topics: ["spot elevation", "project datum", "pipe", "duct", "annotation"],
+  },
+  {
     name: "audience-calendar-review",
     title: "Consultant calendar review",
     builds: "Projects only synthetic consultant dates, showing fixed dates, explicit calendar- and business-day offsets, pending events and estimated windows. Run report-only or preview an unissued review sheet.",

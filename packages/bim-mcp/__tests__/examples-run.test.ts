@@ -58,6 +58,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("spot-elevation reports a duct midpoint and diffuser at +22 ft", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["spot-elevation"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    const expected = { kind: "length", value: expect.closeTo(6.7056) };
+    expect(result.report).toEqual([{ label: "Duct midpoint", value: expected }, { label: "Part insertion", value: expected }]);
+  });
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
