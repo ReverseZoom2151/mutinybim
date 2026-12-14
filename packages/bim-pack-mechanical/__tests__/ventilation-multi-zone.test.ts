@@ -192,6 +192,26 @@ describe("evaluateMultiZoneVentilation — classic ASHRAE 62.1-2019 3-zone AHU",
     expect(corridor).toMatchObject({ zpz: 0.25, evz: 1.05, isCritical: false });
   });
 
+  it("withholds a split-dependent pass but keeps definite and diversity-one checks", () => {
+    const zones = [
+      { zoneId: "z1", name: "West", vozCfm: 200, primaryAirflowVpzCfm: 500 },
+      { zoneId: "z2", name: "East", vozCfm: 300, primaryAirflowVpzCfm: 1000 },
+    ];
+    const split = zones.map((zone, i) => ({ ...zone, rpPzCfm: (i + 1) * 100, raAzCfm: 100 }));
+    const spec = { zones, method: "appendix_a" as const, occupantDiversityD: 0.8, systemPrimaryAirflowVpsCfm: 1400, unitOutdoorAirCfm: 470 };
+    expect(evaluateMultiZoneVentilation({ ...spec, zones: split })).toMatchObject({ unitComparison: "short", votCfm: 481.25 });
+    const missing = evaluateMultiZoneVentilation(spec);
+    expect(missing).toMatchObject({ unitComparison: "insufficient_data", votCfm: null, vot: null, unitMarginCfm: null });
+    expect(missing.issues.some(i => /Insufficient data.*West, East/.test(i.message))).toBe(true);
+    expect(evaluateMultiZoneVentilation({ ...spec, zones: [split[0]!, { ...zones[1]!, rpPzCfm: 200 }] }).unitComparison).toBe("insufficient_data");
+    expect(evaluateMultiZoneVentilation({ ...spec, unitOutdoorAirCfm: 600 }).unitComparison).toBe("meets");
+    expect(evaluateMultiZoneVentilation({ ...spec, unitOutdoorAirCfm: 400 }).unitComparison).toBe("short");
+    const full = evaluateMultiZoneVentilation({ ...spec, occupantDiversityD: 1 });
+    expect(full.unitComparison).toBe("short");
+    expect(full.votCfm).toBe(evaluateMultiZoneVentilation({ ...spec, occupantDiversityD: 1, zones: split }).votCfm);
+    expect(evaluateMultiZoneVentilation({ ...spec, zones: [zones[0]!] }).unitComparison).toBe("meets");
+  });
+
   it("applies exact Equation 6-6 Vou = D·Σ(Rp·Pz) + Σ(Ra·Az) with occupant diversity D < 1", () => {
     const r = evaluateMultiZoneVentilation({
       systemLabel: "VAV-1",

@@ -3488,6 +3488,7 @@ export interface VentilationMultiZoneResult {
   readonly vpsCfm: number | null;
   readonly votCfm: number | null;
   readonly criticalZoneName: string | null;
+  /** A split-dependent verdict returns "insufficient_data" and null votCfm. */
   readonly unitComparison: string;
   readonly conflicts: readonly string[];
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
