@@ -1,7 +1,8 @@
 /** The door field this add-on owns: the id of a hardware-set record, typed on each door. */
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
+import { SECURE_SIDES } from "./devices";
 import { LOCK_FUNCTIONS } from "./lock-function";
-import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, LITE_AREA_KEY, LOCK_FUNCTION_KEY, PARAMETER_SET_ID } from "./ids";
+import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, LITE_AREA_KEY, LOCK_FUNCTION_KEY, PARAMETER_SET_ID, SECURE_SIDE_KEY } from "./ids";
 
 export const OPENINGS_PARAMETER_SET: PackParameterSet = {
   id: PARAMETER_SET_ID,
@@ -36,6 +37,16 @@ export const OPENINGS_PARAMETER_SET: PackParameterSet = {
       choices: [...LOCK_FUNCTIONS],
       group: "Openings",
       description: "What the lock does, as the owner and designer chose it. Compared with the lock-function table saved in this model, for the room uses on each side; a difference is asked about, never failed. Blank: not chosen yet.",
+    },
+    {
+      // Idea 367.
+      key: SECURE_SIDE_KEY,
+      label: "Secure side (Openings)",
+      classes: ["arch.door"],
+      valueType: "choice",
+      choices: [...SECURE_SIDES],
+      group: "Openings",
+      description: "Which face of the wall is the secure side, in the same terms as the door's swing (INWARD or OUTWARD). The door-devices read puts the card reader on the other face and the request-to-exit device on this one. Blank: not decided, so neither is placed.",
     },
   ],
 };

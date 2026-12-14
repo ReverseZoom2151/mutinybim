@@ -92,6 +92,9 @@ rule reads, so no existing rule's `version` moves.
   it draws. The Showcase adds OP-5, a 45 min rolling door in the 1-hour wall. The shape lives in this
   add-on for now; whether it belongs in the add-on contract, so another door add-on can fill it, is an open question.
 
+The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
+accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
+
 0.11.0 collects four Openings changes (ideas 309, 326, 354 and 367). Three rules are added, each version 1; no
 existing rule's `version` moves:
 - `openings.printed_column` (idea 309, first step; entry point `openings.printedColumn`) adds one read.
@@ -114,9 +117,15 @@ existing rule's `version` moves:
   (`openings.lock_function`: PASSAGE, PRIVACY, STOREROOM, ENTRANCE or CLASSROOM), the lock-function table
   (`openings.lock_function_table`, rows of a space use and a function it expects) and one layout rule, version 1:
   `openings.lock_function_question`. No existing rule decides differently.
-
-The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
-accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
+- A door's secure side and its access-control devices placed by rule (idea 367, first step). No rule is added. The
+  door field "Secure side (Openings)" (`openings.secure_side`) is INWARD or OUTWARD, in the same terms as the door's
+  swing. `openings.door_devices` (entry point `openings.doorDevices`) puts the card reader on the free face beside the
+  latch jamb, the electric strike in the latch jamb, the door contact in the frame head, the request-to-exit device
+  (REX) on the secure face. The latch jamb is the one opposite the hinge as the plan draws it (the operation, else the handing), so
+  re-handing the door moves every device to the other jamb, and changing the secure side swaps the reader and the REX
+  between the faces. Every distance and height is the caller's (`mounting`); one not given stays null, and each value
+  says where it came from. The contact's height is the door's head. A pair, a double-acting door and a door that
+  doesn't swing aren't placed in this step, and the result says why. It reads only; a script places the devices.
 
 ## Loading it in a host (opt-in)
 
@@ -155,6 +164,7 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 | `openings.accessGaps(model, levels)` | the doors whose security type has a card reader, and each one no access level given names |
 | `openings.closureLabel(model, doorId)` | a door's rating label and door-schedule cells, the same shape for a hinged or a rolling door; null otherwise |
 | `openings.printedColumn(model, input)` | a printed schedule column joined to a rule's verdict by door mark, each disagreement classed (model, rule or design) |
+| `openings.doorDevices(model, doorId, mounting?)` | a door's reader, strike, contact and REX placed from its handing and secure side, at the caller's mounting |
 | `openings.showcaseCommands(options)` | the Showcase sheet's commands (step 2) |
 
 Each entry has a summary, a signature and a worked example; a test runs every example. All are read only.
@@ -179,6 +189,7 @@ detached values.
 | `openings.access_gaps` | `{ levels: [{ name, doors }] }` (door ids) | `{ readerDoors, unnamed, unclear, notes }`; `unnamed` lists the card-reader doors no level names |
 | `openings.closure_label` | `{ elementId }` | `{ elementId, closure, operation, hostId, rating, schedule }`; `label` is null, with `why`, for an element that isn't a door |
 | `openings.printed_column` | `{ rule, source, column, rows: [{ mark, value }], tolerance, calls? }` (values and tolerance with their unit) | `{ counts, classes, rows: [{ mark, status, printedLength, modelLength, modelVerdict, printedVerdict, class?, why }], notes }` |
+| `openings.door_devices` | `{ elementId, mounting? }` (`reader`, `rex`: `{ alongMm?, heightMm? }`; `strike`: `{ heightMm? }`; `contact`: `{ alongMm? }`) | `{ placed: true, handing, secureSide, latchJamb, devices, notes }`, or `{ placed: false, why }` |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
 ```ts

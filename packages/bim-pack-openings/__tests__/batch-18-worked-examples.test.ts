@@ -30,6 +30,8 @@ const EXPECTED: Record<string, unknown> = {
   "openings.accessGaps": ["OP-2 has a card reader but no access level"],
   // Idea 309: the stair exit door's printed width is its modelled width; the doors the printed column leaves out are listed, not passed.
   "openings.printedColumn": ["OP-1: agree", "OP-2: unprinted", "OP-3: unprinted", "OP-4: unprinted", "OP-5: unprinted"],
+  // Idea #367: OP-1 is a right-hand single swing with no secure side written, so its reader isn't placed.
+  "openings.doorDevices": "RIGHT hinge; reader not placed: the secure side isn't known",
 };
 
 /** The batch 16 check, kept here to show what it let through. */

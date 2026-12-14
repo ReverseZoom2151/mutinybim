@@ -19,6 +19,7 @@ import { openingsShowcaseCommands, type ShowcaseOptions } from "./showcase";
 import { RULE_BASIS, TIERS, sortFindings, tierOf, type Citation, type Tier } from "./tiers";
 import { CLOSURE_KINDS, closureLabelOf, type ClosureRatingLabel } from "./closure-label";
 import { printedColumnJoin, type PrintedColumnInput, type PrintedColumnResult } from "./printed-column";
+import { doorDevices, type DoorDevices, type MountingTable } from "./devices";
 
 /** A library record found by its code, with the table it came from. */
 /** A rule's tier, the rules its "not checked" stands for (null when it isn't one), and its citation slot. */
@@ -95,6 +96,8 @@ export const openings = {
   },
   /** Idea 309: a printed column joined to a rule's verdict by mark, each disagreement classed (model, rule or design). */
   printedColumn: (model: Pick<ModelState, "elements" | "settings">, input: PrintedColumnInput): PrintedColumnResult => detached(printedColumnJoin(model, input)),
+  /** 0.11.0 (#367): a door's reader, strike, contact and REX placed by rule from its handing and secure side, at the caller's mounting. */
+  doorDevices: (model: Pick<ModelState, "elements">, doorId: string, mounting?: MountingTable): DoorDevices => detached(doorDevices(model, doorId, mounting)),
 } as const;
 
 export type OpeningsScriptName = keyof typeof openings;
@@ -189,5 +192,12 @@ export const OPENINGS_SCRIPT_ENTRIES: readonly OpeningsScriptEntry[] = [
     example:
       'const r = openings.printedColumn(model, { rule: "openings.exit_clear_width", source: "A-601 door schedule (synthetic)", column: "WIDTH", tolerance: "1 mm", rows: [{ mark: "OP-1", value: "900 mm" }] });\nreturn "refused" in r ? r.refused : r.rows.map((x) => x.mark + ": " + x.status);',
     topics: ["printed schedule", "door schedule", "exit width", "door width", "second reviewer"],
+  },
+  {
+    name: "openings.doorDevices",
+    summary: "Places a door's card reader, electric strike, door contact and request-to-exit device by rule from its handing and Secure side (Openings): the reader on the free face beside the latch jamb, the strike in the latch jamb, the contact in the head, the REX on the secure face. Re-handing the door moves them to the other jamb. Distances and heights are the caller's; one not given stays null. Reads only.",
+    signature: "doorDevices(model: ModelState, doorId: string, mounting?: { reader?: { alongMm?, heightMm? }; strike?: { heightMm? }; contact?: { alongMm? }; rex?: { alongMm?, heightMm? } }): { placed: true; handing; secureSide; latchJamb; devices: [{ device; at; x_mm; y_mm; height_mm; from }]; notes } | { placed: false; why }",
+    example: 'const d = openings.doorDevices(model, "op-door-1", { reader: { alongMm: 150 } });\nreturn d.placed ? d.handing.hinge + " hinge; reader " + d.devices[0].from.position : d.why;',
+    topics: ["access control", "card reader", "electric strike", "door contact", "request to exit", "secure side", "handing"],
   },
 ];

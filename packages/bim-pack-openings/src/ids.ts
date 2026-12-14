@@ -45,6 +45,8 @@ export const LOCK_TABLE_PREFIX = "openings_lf";
 export const LOCK_TABLE_SLOT = "openings.lock_function_matrix";
 export const LOCK_TABLE_USE_COLUMN = "space_use";
 export const LOCK_TABLE_FUNCTION_COLUMN = "lock_function";
+/** Idea 367: which face of the wall at a door is the secure one, in swing-direction terms (INWARD or OUTWARD). */
+export const SECURE_SIDE_KEY = "openings.secure_side";
 export const EXIT_TABLE_TYPE = "openings.egress_table";
 export const EXIT_TABLE_PREFIX = "openings_et";
 export const EXIT_TABLE_SLOT = "openings.exit_door_matrix";
