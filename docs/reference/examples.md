@@ -122,7 +122,7 @@ export default defineScript({
 });
 ```
 
-## Find plumbing stacks
+## Condensate stack
 
 Read the Stacks list on Showcase P-001 or name a synthetic condensate stack CD-1 on a new model.
 

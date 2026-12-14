@@ -26,7 +26,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "duct-top-bottom-taps-and-tees", title: "Duct top/bottom face taps and SMACNA tees",
     builds: "Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.",
     topics: ["duct", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "rectangular tee", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "branch"] },
-  { name: "condensate-stack", title: "Find plumbing stacks", builds: "Read the Stacks list on Showcase P-001 or name a synthetic condensate stack CD-1 on a new model.",
+  { name: "condensate-stack", title: "Condensate stack", builds: "Read the Stacks list on Showcase P-001 or name a synthetic condensate stack CD-1 on a new model.",
     topics: ["condensate stack", "plumbing", "CD", "riser"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
