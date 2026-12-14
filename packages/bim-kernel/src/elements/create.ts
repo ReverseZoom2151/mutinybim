@@ -398,7 +398,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         placement: placement.kind === "line" ? { kind: "line", start: roundVec(placement.start), end: roundVec(placement.end) } : placement.kind === "area" ? { kind: "area", outline: placement.outline.map(roundVec), holes: (placement.holes ?? []).map((h) => h.map(roundVec)) } : { kind: "point", position: roundVec(placement.position), rotationDeg: placement.rotationDeg ?? 0 },
         ...(type ? { typeId: type.id } : {}),
         ...(input.values ? { values: input.values } : {}),
-        ...(input.size ? { size: input.size } : {}),
+        ...(kindRowOf(input.kind)?.applyTypeSize ? { size } : input.size ? { size: input.size } : {}),
         ...(input.label !== undefined ? { label: input.label } : {}),
       },
       d.working,

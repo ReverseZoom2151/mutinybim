@@ -2068,6 +2068,13 @@ export interface RouteHandle { readonly prefix: string; segment(n: number): stri
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };
 export type WallBase = { offset: Measure } | "slab below" | { to: "slab below"; offset?: Measure };
+export interface RoofTypeSpec {
+  readonly id?: string;
+  readonly name: string;
+  readonly thickness?: Measure;
+  readonly values?: Readonly<Record<string, string | number | boolean>>;
+}
+
 export interface ChainSpec { level: string; points: readonly PlanPoint[]; closed?: boolean; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export interface WallSpec { level: string; from: PlanPoint; to: PlanPoint; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export type LockableCategory = string;

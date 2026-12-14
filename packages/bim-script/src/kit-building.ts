@@ -180,6 +180,13 @@ export type WallTop = { readonly level: string; readonly offset?: Measure } | To
 /** Where a wall's base is: on its level raised by an offset, or on the top of the slab under it ("slab below"), optionally offset. */
 export type WallBase = { readonly offset: Measure } | "slab below" | { readonly to: "slab below"; readonly offset?: Measure };
 
+export interface RoofTypeSpec {
+  readonly id?: string;
+  readonly name: string;
+  readonly thickness?: Measure;
+  readonly values?: Readonly<Record<string, string | number | boolean>>;
+}
+
 export interface ChainSpec {
   readonly level: string;
   readonly points: readonly PlanPoint[];
@@ -1017,10 +1024,21 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
+  /** A shared roof assembly for building.roof and building.setType. */
+  roofType(ctx: ScriptContext, spec: RoofTypeSpec): string {
+    const typeId = spec.id ?? ctx.id("roof-type");
+    ctx.edit({
+      type: "create_element_type", typeId, name: spec.name, forKinds: ["architecture.roof"],
+      ...(spec.thickness ? { size: { thicknessMm: mm(spec.thickness, "Roof type thickness") } } : {}),
+      ...(spec.values ? { values: { ...spec.values } } : {}),
+    });
+    return typeId;
+  },
   /** A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`); returns its id. */
   roof(
     ctx: ScriptContext,
     spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & {
+      readonly holes?: readonly (readonly PlanPoint[])[];
       readonly form?: "flat" | "shed" | "gable" | "hip";
       readonly slopeRise?: number;
       readonly slopeDirectionDeg?: number;
@@ -1051,7 +1069,11 @@ export const building = {
       elementId: spec.id ?? ctx.id("roof"),
       levelId: levelOf(ctx, spec.level),
       kind: "architecture.roof",
-      placement: { kind: "area", outline: spec.points.map((p, i) => planMm(p, `Outline point ${i + 1}`)) },
+      placement: {
+        kind: "area",
+        outline: spec.points.map((p, i) => planMm(p, `Outline point ${i + 1}`)),
+        ...(spec.holes ? { holes: spec.holes.map((h, i) => h.map((p, j) => planMm(p, `Roof hole ${i + 1} corner ${j + 1}`))) } : {}),
+      },
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
       ...(size ? { size } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),

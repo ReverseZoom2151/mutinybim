@@ -1,7 +1,7 @@
 import { schemaSteps, stepAllowed, type SchemaStep } from "../schema-version/registry";
 import type { MepSystem, RunSegment } from "../routing/types";
 import type { Space, Zone } from "../spaces/types";
-import type { BimElement, Beam, Column, Component, ElementTypeElement, GridLine, Opening, PartInstance, Room, Slab, Wall } from "../types";
+import type { BimElement, Beam, Column, Component, ElementTypeElement, GridLine, Opening, ParamValue, PartInstance, Room, Slab, Wall } from "../types";
 
 /**
  * Typed elements (KERNEL-FOUNDATION §3.1, FOUNDATION-COVERAGE §2.7 items 2–3):
@@ -25,6 +25,11 @@ const CORE_KINDS: ReadonlySet<string> = new Set(ELEMENT_CORE_KINDS);
 
 export function isCoreElement(el: BimElement | undefined): el is CoreElement {
   return el !== undefined && CORE_KINDS.has(el.kind);
+}
+
+/** Read shared type links on an add-on record even when its writer is unavailable. */
+export function hasElementTypeFields(el: BimElement): el is BimElement & { readonly typeId?: string; readonly values?: Readonly<Record<string, ParamValue>> } {
+  return isCoreElement(el) || el.kind.includes(".");
 }
 
 /** Kinds that carry `classId` and `provenance` (and, but for parts, `values`) without the rest of element core. */

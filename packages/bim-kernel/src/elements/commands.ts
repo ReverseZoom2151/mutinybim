@@ -179,7 +179,7 @@ export const elementCommandSchemas = strictCommands([
     name: z.string().trim().min(1).max(120),
     classId: z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a class id (zz.partition)").optional(),
     /** Kinds it may type (ceilings take types too: an acoustic tile, gypsum board, a rated assembly). Absent: any building or structure kind. */
-    forKinds: z.array(z.enum([...ELEMENT_CORE_KINDS, "ceiling"])).min(1).max(9).optional(),
+    forKinds: z.array(z.union([z.enum([...ELEMENT_CORE_KINDS, "ceiling"]), z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN).includes(".")])).min(1).max(80).optional(),
     values: z.record(paramKey, paramValue).refine((v) => Object.keys(v).length <= 80, { message: "at most 80 values" }).optional(),
     /** Drawn dimensions for elements of this type, mm (applied when creating or retyping an element). */
     size: z
@@ -660,6 +660,11 @@ function createElementType(reader: TrackedReader, working: Record<string, BimEle
   const id = asElementId(command.typeId);
   if (reader.find(id)) refuse("already_exists", `${command.typeId} already exists; choose a new id`, [id]);
   if (!peerReads(ELEMENT_TYPES_FEATURE)) refuse("invalid_value", `The type ${command.name} can't be saved yet: the model server this model is open on is an older version that doesn't store element types. Try again once the server is updated`);
+  for (const kind of command.forKinds ?? []) {
+    if (kind !== "ceiling" && !ELEMENT_CORE_KINDS.some(k => k === kind) && !kindRowOf(kind)?.applyTypeSize) {
+      refuse("invalid_value", `This model does not support shared element types for ${kind}.`);
+    }
+  }
   const type: ElementTypeElement = {
     id,
     version: 0,
@@ -743,7 +748,13 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         break;
       }
       case "set_element_type": {
-        const targets = core();
+        const targets = ids.map(id => {
+          const el = reader.get(asElementId(id));
+          if (!isCoreElement(el) && !kindRowOf(el.kind)?.applyTypeSize) refuse("wrong_kind", `${id} is a ${el.kind} and does not take a shared element type`, [el.id]);
+          if (!elementCoreWritable()) refuse("invalid_value", `${id} ${OLDER_SERVER}`, [el.id]);
+          return el;
+        });
+        const targetName = (el: BimElement) => isCoreElement(el) ? coreElementName(el) : el.id;
         let adopted: string | null = null;
         if (command.typeId !== null) {
           const existing = reader.find(asElementId(command.typeId));
@@ -751,7 +762,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           let found = existing;
           if (starter) {
             const wrongVariant = starter.variant === undefined ? undefined : targets.find((t) => t.kind === "opening" && t.openingType !== starter.variant);
-            if (wrongVariant) refuse("invalid_value", `${starter.name} is a ${starter.variant?.replace(/_/g, " ")} type; ${coreElementName(wrongVariant)} isn't one`, [wrongVariant.id]);
+            if (wrongVariant) refuse("invalid_value", `${starter.name} is a ${starter.variant?.replace(/_/g, " ")} type; ${targetName(wrongVariant)} isn't one`, [wrongVariant.id]);
             // A starter type the model doesn't have yet comes with the change, so one Undo takes both away.
             if (!peerReads(ELEMENT_TYPES_FEATURE)) refuse("invalid_value", `The type ${starter.name} can't be added yet: the model server this model is open on is an older version that doesn't store element types. Try again once the server is updated`);
             const record = starterTypeRecord(starter);
@@ -763,10 +774,10 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           const type = found;
           if (!type) refuse("element_not_found", `${command.typeId} isn't a type in this model`);
           const self = targets.find((t) => t.id === type.id);
-          if (self) refuse("invalid_value", `${coreElementName(self)} can't be its own type`, [type.id]);
+          if (self) refuse("invalid_value", `${targetName(self)} can't be its own type`, [type.id]);
           if (type.kind === "element_type" && type.forKinds) {
             const wrong = targets.find((t) => !type.forKinds?.includes(t.kind));
-            if (wrong) refuse("invalid_value", `${type.name} is a type for ${type.forKinds.map((k) => `${k}s`).join(" and ")}; ${coreElementName(wrong)} is a ${wrong.kind}`, [wrong.id]);
+            if (wrong) refuse("invalid_value", `${type.name} is a type for ${type.forKinds.map((k) => `${k}s`).join(" and ")}; ${targetName(wrong)} is a ${wrong.kind}`, [wrong.id]);
           }
         }
         // Every typed core kind takes its new type's name and stated drawn size (as creating an element of that type would).
@@ -778,6 +789,18 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         let wallThicknessMm: number | undefined;
         let resizedOther = 0;
         for (const el of targets) {
+          if (!isCoreElement(el)) {
+            if (command.typeId !== null && !newType) refuse("wrong_kind", `${command.typeId} is not a shared element type`, [el.id]);
+            const oldId = "typeId" in el ? el.typeId : undefined;
+            const resized = drawnSize && oldId !== command.typeId ? kindRowOf(el.kind)?.applyTypeSize?.(el, drawnSize) : undefined;
+            if (resized && resized !== el) resizedOther++;
+            const next = { ...(resized ?? el) } as BimElement & { typeId?: string };
+            if (command.typeId === null) delete next.typeId;
+            else next.typeId = command.typeId;
+            working[el.id] = next;
+            touched.push(el.id);
+            continue;
+          }
           const base = current(el);
           if (command.typeId === null) {
             write(el, clearElementType(base));

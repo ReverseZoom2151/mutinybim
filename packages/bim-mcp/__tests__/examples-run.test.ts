@@ -275,6 +275,12 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(slab?.kind === "slab" && slab.placement?.kind === "area" && slab.placement.holes?.[0]?.[1]?.x).toBe(4760);
   }, 120_000);
 
+  it("roof-opening keeps the courtyard and adopts R2 thickness", async () => {
+    const { model, report } = await run("roof-opening");
+    expect(model.elements["courtyard-roof"]).toMatchObject({ typeId: "courtyard-r2", thicknessMm: 240 });
+    expect(report).toEqual([{ label: "Roof coverage", value: { courtyardOpen: true, deckPresent: true } }]);
+  }, 120_000);
+
   it("roof-drains saves a roof whose four slope zones fall to the drain", async () => {
     const { model, report } = await run("roof-drains");
     expect(report).toEqual([{ label: "Roof underside (mm)", value: { drain: 4000, south: 4100, east: 4100, north: 4100, west: 4100 } }]);

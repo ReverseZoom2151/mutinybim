@@ -1,5 +1,5 @@
 import type { BimElement, ElementTypeElement, ParamValue } from "../types";
-import { isCoreElement, isValuedElement } from "./feature";
+import { hasElementTypeFields, isValuedElement } from "./feature";
 
 /**
  * Type values under instance values (KERNEL-FOUNDATION §3.1 TypeDef): an
@@ -11,7 +11,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 
 /** The `element_type` an element names, or null (no type, a part type, a deleted one). */
 export function elementTypeOf(elements: Elements, el: BimElement): ElementTypeElement | null {
-  if (!isCoreElement(el) || el.typeId === undefined) return null;
+  if (!hasElementTypeFields(el) || el.typeId === undefined) return null;
   const type = elements[el.typeId];
   return type?.kind === "element_type" ? type : null;
 }
@@ -25,7 +25,7 @@ export function elementTypeValue(elements: Elements, el: BimElement, key: string
     return type?.kind === "part_type" ? type.definition.typeValues[key] : undefined;
   }
   if (isValuedElement(el)) return el.values?.[key];
-  if (!isCoreElement(el)) return undefined;
+  if (!hasElementTypeFields(el)) return undefined;
   const own = el.values?.[key];
   if (own !== undefined) return own;
   if (el.typeId === undefined) return undefined;
@@ -47,7 +47,7 @@ export interface ElementValueSource {
 
 /** The type's own value for a key (an `element_type`'s values, a part type's type values). */
 function typeValueOf(elements: Elements, el: BimElement): (key: string) => ParamValue | undefined {
-  const typeId = el.kind === "part" ? el.typeId : isCoreElement(el) ? el.typeId : undefined;
+  const typeId = el.kind === "part" ? el.typeId : hasElementTypeFields(el) ? el.typeId : undefined;
   const type = typeId === undefined ? undefined : elements[typeId];
   if (type?.kind === "element_type") return (key) => type.values?.[key];
   if (type?.kind === "part_type") return (key) => type.definition.typeValues[key];
@@ -56,7 +56,7 @@ function typeValueOf(elements: Elements, el: BimElement): (key: string) => Param
 
 /** Any parameter, any kind: the element's own value overrides its type's; clearing the own value puts the type's back. */
 export function elementValueSource(elements: Elements, el: BimElement, key: string): ElementValueSource {
-  const own = el.kind === "part" ? el.values[key] : isValuedElement(el) || isCoreElement(el) ? el.values?.[key] : undefined;
+  const own = el.kind === "part" ? el.values[key] : isValuedElement(el) || hasElementTypeFields(el) ? el.values?.[key] : undefined;
   // A zone, space or system has no type: its own value is all there is.
   const typeValue = isValuedElement(el) ? undefined : typeValueOf(elements, el)(key);
   if (own !== undefined) return { value: own, from: "instance", typeValue, overridesType: typeValue === undefined || JSON.stringify(own) !== JSON.stringify(typeValue) };
@@ -66,6 +66,6 @@ export function elementValueSource(elements: Elements, el: BimElement, key: stri
 /** The elements that name a type (what a type edit reaches). */
 export function instancesOfType(elements: Elements, typeId: string): BimElement[] {
   const out: BimElement[] = [];
-  for (const el of Object.values(elements)) if (isCoreElement(el) && el.typeId === typeId) out.push(el);
+  for (const el of Object.values(elements)) if (hasElementTypeFields(el) && el.typeId === typeId) out.push(el);
   return out;
 }

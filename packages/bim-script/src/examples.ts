@@ -310,6 +310,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["stair", "arrival", "slab", "opening", "junctions", "coordination"],
   },
   {
+    name: "roof-opening",
+    title: "Typed roof with a courtyard opening",
+    builds: "Cuts a rectangular hole out of a sloping roof and changes its assembly from R1 to R2 while keeping the opening.",
+    topics: ["roof opening", "roof holes", "roof type", "assembly", "courtyard", "architecture"],
+  },
+  {
     name: "roof-drains",
     title: "Roof falling to a drain",
     builds: "A 12 m square low-slope roof in four slope zones, each falling 2 percent to one drain in the middle. Reads the roof's underside back at the drain and toward each edge.",

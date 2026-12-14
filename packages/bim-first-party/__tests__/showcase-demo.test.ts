@@ -222,6 +222,10 @@ describe("createShowcaseDemoModel", () => {
   it("prints four pitches around the low point on the East Studio roof on A-102", () => {
     const sheet = buildSheetSceneFor(model, "sheet-a102", { projectName: "Showcase" });
     const svg = sceneToSvg(sheet);
+    expect(svg.replace(/\u00a0/g, " ")).toContain("R1 - East Studio deck");
+    expect(model.elements["roof-east-flat"]).toMatchObject({
+      typeId: "type-east-roof", thicknessMm: 203, holes: [expect.any(Array)],
+    });
     expect(svg.match(/>2%<\/text>/g)).toHaveLength(2);
     expect(svg.match(/>2\.55%<\/text>/g)).toHaveLength(2);
   });

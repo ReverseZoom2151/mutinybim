@@ -205,6 +205,7 @@ const GUARD_H = Math.round(3.5 * FT);
 const pt = (x: number, y: number): Vec2 => ({ x: Math.round(x), y: Math.round(y) });
 
 // A-102. Keep the perimeter level so the four planes meet on the diagonals.
+const eastRoofTypeName = "R1 - East Studio deck";
 const eastRoof = [pt(W_MAIN, 0), pt(W_ALL, 0), pt(W_ALL, D_ALL), pt(W_MAIN, D_ALL)] as const;
 const eastDrain = { x: (eastRoof[0].x + eastRoof[1].x) / 2, y: eastRoof[2].y / 2 };
 const eastRoofZones = Object.fromEntries(eastRoof.map((corner, i) => {
@@ -1005,6 +1006,7 @@ function buildShowcase(modelId: string): ModelState {
     },
 
     // Architectural Roofs:
+    { type: "create_element_type", typeId: "type-east-roof", name: eastRoofTypeName, forKinds: ["architecture.roof"], size: { thicknessMm: Math.round(8 * IN) }, values: { "architecture.assembly_name": "R1 - Low-slope insulated deck" } },
     // 1. East Studio low-slope concrete roof at L2, falling to the centre drain.
     // 2. West Upper Wing standing-seam metal shed roof at ROOF (22'-0")
     {
@@ -1012,9 +1014,11 @@ function buildShowcase(modelId: string): ModelState {
       kind: "architecture.roof",
       elementId: "roof-east-flat",
       levelId: "L2",
-      placement: { kind: "area", outline: [...eastRoof] },
-      size: { thicknessMm: Math.round(8 * IN) },
-      values: { ...eastRoofZones, "architecture.assembly_name": 'Low-Slope Concrete Roof Deck — 8" Polyiso (R-31)', "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.18, "architecture.r_value": 5.38 },
+      typeId: "type-east-roof",
+      placement: { kind: "area", outline: [...eastRoof], holes: [
+        [pt(38 * FT, 19 * FT), pt(41 * FT, 19 * FT), pt(41 * FT, 22 * FT), pt(38 * FT, 22 * FT)],
+      ] },
+      values: { ...eastRoofZones, "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.18, "architecture.r_value": 5.38 },
     },
     {
       type: "create_element",
@@ -3173,6 +3177,14 @@ function buildShowcase(modelId: string): ModelState {
     },
 
     { type: "create_sheet", sheetId: "sheet-a102", number: "A-102", name: "LEVEL 2 PLAN & ENLARGED RESTROOM", discipline: "architecture", group: "Architectural", sortOrder: 102 },
+    {
+      type: "create_text_note", itemId: "note-a102-roof-opening", ownerId: "sheet-a102",
+      at: { x: 82, y: 465 }, width: 140, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: eastRoofTypeName, bold: true }] },
+        { runs: [{ text: "The four slopes meet at the centre drain. Keep the 3 ft square opening clear in the northwest corner." }] },
+      ],
+    },
     { type: "place_viewport", viewportId: "vp-plan-l2", sheetId: "sheet-a102", viewId: "view-plan-l2", center: { x: 235, y: 305 } },
     { type: "place_viewport", viewportId: "vp-enlarged-rr", sheetId: "sheet-a102", viewId: "view-enlarged-rr", center: { x: 615, y: 305 } },
 

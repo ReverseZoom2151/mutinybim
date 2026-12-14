@@ -519,7 +519,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - typeId: string
 - name: string
 - classId?: string
-- forKinds?: "wall"|"slab"|"opening"|"room"|"grid"|"column"|"beam"|"component"|"ceiling"[]
+- forKinds?: "wall"|"slab"|"opening"|"room"|"grid"|"column"|"beam"|"component"|"ceiling" | string[]
 - values?: object
 - size?: { thicknessMm?: number; widthMm?: number; heightMm?: number; depthMm?: number }
 
