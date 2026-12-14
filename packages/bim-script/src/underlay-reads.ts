@@ -196,7 +196,7 @@ export interface ReadFixtureSymbolsSpec {
 
 export interface FixtureSymbol {
   /** A sink: an outline holding one to three drain circles. A locker bank: an outline split into three or more equal leaves, with no drain. */
-  readonly kind: "sink" | "locker_bank";
+  readonly kind: "sink" | "locker_bank" | "water_closet" | "lavatory" | "shower" | "floor_drain";
   /** The outline's centre in the model, on the drawing's level. */
   readonly at: PlanPoint;
   /** The outline's long side, counter-clockwise from the model's x axis, 0 to 180 degrees. */
@@ -220,7 +220,7 @@ export interface FixtureSymbolRead {
   readonly sourceUnit: string;
   /** Every symbol read, left to right, then bottom to top. */
   readonly symbols: readonly FixtureSymbol[];
-  /** Outlines seen but not read as either kind, in plain words. Nothing is guessed. */
+  /** Outlines seen but not read as a known symbol, in plain words. Nothing is guessed. */
   readonly notes: readonly string[];
 }
 
@@ -374,7 +374,7 @@ const inside = (o: Outline, x: number, y: number, margin = 0) => {
 
 /**
  * Reads plumbing fixture and locker symbols from a linked drawing's linework.
- * Only two kinds so far: a sink (an outline holding one to three drain
+ * The fixture-symbols convention includes a sink (an outline holding one to three drain
  * circles, one per bowl) and a locker bank (an outline split by full-depth
  * lines into three or more equal leaves, with no drain). Anything else of
  * that size is listed in `notes`.
@@ -393,14 +393,15 @@ export function readFixtureSymbols(model: ModelState, ref: string, spec: ReadFix
 
   // 1. Drain circles: runs of connected short segments that close on one circle.
   const inCircle = new Array<boolean>(raw.length).fill(false);
+  const bowls: { cx: number; cy: number; r: number }[] = [];
   const drains: { cx: number; cy: number; r: number }[] = [];
   let i = 0;
   while (i < raw.length) {
     let j = i + 1;
-    while (j < raw.length && Math.hypot(raw[j]!.ax - raw[j - 1]!.bx, raw[j]!.ay - raw[j - 1]!.by) <= 0.5) j++;
+    while (j < raw.length && Math.hypot(raw[i]!.ax - raw[j - 1]!.bx, raw[i]!.ay - raw[j - 1]!.by) > 0.5 && Math.hypot(raw[j]!.ax - raw[j - 1]!.bx, raw[j]!.ay - raw[j - 1]!.by) <= 0.5) j++;
     const c = circleOf(raw.slice(i, j), tol);
-    if (c && c.r >= DRAIN_MM[0] && c.r <= DRAIN_MM[1]) {
-      drains.push(c);
+    if (c && c.r >= DRAIN_MM[0] && c.r <= 250) {
+      (c.r <= DRAIN_MM[1] ? drains : bowls).push(c);
       for (let k = i; k < j; k++) inCircle[k] = true;
     }
     i = j;
@@ -408,7 +409,7 @@ export function readFixtureSymbols(model: ModelState, ref: string, spec: ReadFix
 
   // 2. Outlines: rectangles of a fixture's size, outermost only (a bowl drawn inside a sink is part of the sink).
   const lines = mergeCollinear(raw.filter((_, k) => !inCircle[k]), tol);
-  const sized = rectangles(lines, tol).filter((o) => o.long >= LONG_MM[0] && o.long <= LONG_MM[1] && o.short >= SHORT_MM[0] && o.short <= SHORT_MM[1]);
+  const sized = rectangles(lines, tol).filter((o) => (o.long >= LONG_MM[0] && o.long <= LONG_MM[1] && o.short >= SHORT_MM[0] && o.short <= SHORT_MM[1]) || (o.short >= 98 && o.long <= 202 && Math.abs(o.long - o.short) <= tol));
   const outer = sized.filter((o) => !sized.some((p) => p !== o && p.long * p.short > o.long * o.short && inside(p, o.cx, o.cy)));
 
   const symbols: FixtureSymbol[] = [];
@@ -431,7 +432,31 @@ export function readFixtureSymbols(model: ModelState, ref: string, spec: ReadFix
     const base = { at: { x: mmM(centre.x), y: mmM(centre.y) }, rotationDeg: Math.round(deg * 10) / 10 + 0, width: mmM(o.long), depth: mmM(o.short) };
     const size = `${plan.length(o.long)} x ${plan.length(o.short)}`;
     const where = `(${plan.length(centre.x)}, ${plan.length(centre.y)})`;
-    if (held.length >= 1 && held.length <= 3) {
+    // Distinct linework in the worked legend. A tray and a grate both
+    // have a central drain and two full diagonals, at different scales.
+    const rings = bowls.filter((b) => inside(o, b.cx, b.cy, b.r));
+    const drain = held.length === 1 ? held[0] : undefined;
+    const ring = rings.length === 1 ? rings[0] : undefined;
+    const centred = drain && Math.hypot(drain.cx - o.cx, drain.cy - o.cy) <= tol;
+    const concentric = ring && drain && Math.hypot(ring.cx - drain.cx, ring.cy - drain.cy) <= tol;
+    const diagonals = lines.filter((l) => {
+      const a = local(o, l.ax, l.ay);
+      const b = local(o, l.bx, l.by);
+      return Math.abs(a.u + b.u) <= tol && Math.abs(a.v + b.v) <= tol &&
+        Math.abs(Math.abs(a.u) - o.long / 2) <= tol && Math.abs(Math.abs(a.v) - o.short / 2) <= tol;
+    });
+    const tank = cuts[0];
+    if (diagonals.length === 2 && centred && !rings.length && !cuts.length && (o.long < 250 || o.short >= 748)) {
+      symbols.push({ kind: o.long < 250 ? "floor_drain" : "shower", ...base, evidence: "Two corner diagonals and a central drain in a " + size + " outline" });
+    } else if (concentric && centred && !cuts.length && !diagonals.length && o.long <= 800 && o.short >= 300) {
+      symbols.push({ kind: "lavatory", ...base, evidence: "A circular basin and drain centred in a vanity outline" });
+    } else if (concentric && ring && cuts.length === 1 && tank !== undefined && !diagonals.length && o.long >= 550 && o.long <= 900 &&
+      o.short >= 300 && o.short <= 550 && Math.abs(tank) >= o.long / 6 && Math.abs(tank) <= o.long / 3 &&
+      local(o, ring.cx, ring.cy).u * Math.sign(tank) < 0 && Math.abs(local(o, ring.cx, ring.cy).u - tank) > ring.r) {
+      symbols.push({ kind: "water_closet", ...base, evidence: "A tank divider opposite a circular bowl and drain" });
+    } else if (diagonals.length || rings.length || o.long < 250 || (held.length === 1 && o.short >= 748)) {
+      notes.push("Unresolved fixture outline at " + where + ". Check the drawing legend.");
+    } else if (held.length >= 1 && held.length <= 3) {
       const n = held.length;
       symbols.push({
         kind: "sink",

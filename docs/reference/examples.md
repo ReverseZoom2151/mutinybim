@@ -3649,31 +3649,20 @@ export default defineScript({
 });
 ```
 
-## Sink and locker bank on a sheet
+## Plumbing fixtures and lockers on a staff room plan
 
-A synthetic 1:50 architectural sheet linked onto a level, with a double-bowl sink and a six-locker bank on its fixture layer. The drains make the sink a sink, not leaves; it is placed as a two-compartment sink that exports as IfcSanitaryTerminal, and the locker bank is reported for the furniture count.
+Recognise a double sink, lavatory, WC, shower and floor drain from calibrated vectors. Connect five fixtures to a sanitary branch and report six lockers separately.
 
 Run it: `npm run example -- fixture-symbols`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fixture-symbols.ts`](../../packages/bim-script/examples/fixture-symbols.ts).
 
 ```ts
 /**
- * A sink and a locker bank told apart on an architectural sheet.
- *
- * A synthetic vector PDF of a staff room at 1:50, sheet A-102, is linked
- * onto Level 1. On its fixture layer are a double-bowl kitchen sink (an
- * outline with two bowls, a drain circle in each) and a bank of six lockers
- * (an outline split into six equal leaves). Read by eye, the sink's two bowls
- * look like leaves too. `plumbing.readFixtureSymbols` reads the drains, so
- * the sink is a sink with two bowls and the lockers are a locker bank.
- *
- * The script places the sink as a two-compartment sink, a plumbing fixture
- * that exports as `IfcSanitaryTerminal` (SINK), not as furniture. The locker
- * bank is reported for the furniture count; the starter library has no
- * locker type to place.
- *
- * Run with `bim_run_script` or `npm run example -- fixture-symbols`.
+ * Read the fixture legend on a synthetic 1:50 staff-room plan. Place
+ * five plumbing fixtures, connect their waste ports to a demonstration
+ * branch and count the six lockers separately. These symbols describe
+ * this drawing convention only. Check the notes against the source sheet.
  */
-import { defineScript, building, documents, equipment, plumbing, units } from "@permitzip/bim-script";
+import { defineScript, building, documents, equipment, routes, plumbing, units } from "@permitzip/bim-script";
 
 /** Model millimetres per PDF point at 1:50. */
 const MM_PER_PT = (25.4 / 72) * 50;
@@ -3701,12 +3690,11 @@ const circle = (layer: string, cx: number, cy: number, r: number) =>
 const FIXT = "A-FIXT";
 
 export default defineScript({
-  kind: "layout",
+  kind: "route",
   parameters: {},
   reads: { levels: true, kinds: ["drawing_underlay", "part_type"] },
-  notes: { publicNote: "Read a sink and a locker bank from a linked architectural sheet, and placed the sink as a plumbing fixture." },
   run(ctx) {
-    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const level = building.level(ctx, { name: "Symbol exercise", elevation: units.mm(30000) });
     const sheet = documents.linkCad(ctx, {
       name: "A-102 Staff Room.pdf",
       format: "pdf",
@@ -3716,13 +3704,26 @@ export default defineScript({
       vectors: {
         layers: [{ name: "A-WALL" }, { name: FIXT }],
         segments: [
-          ...box("A-WALL", 0, 0, 6000, 4000), // the room
+          ...box("A-WALL", 0, 0, 10000, 4000), // the room
           // Double-bowl kitchen sink: the counter outline, two bowls, a drain in each.
           ...box(FIXT, 1000, 200, 1200, 600),
           ...box(FIXT, 1060, 300, 500, 400),
           ...box(FIXT, 1640, 300, 500, 400),
           ...circle(FIXT, 1310, 500, 30),
           ...circle(FIXT, 1890, 500, 30),
+          // Basin with a centred drain, then a WC with a tank and offset bowl.
+          ...box(FIXT, 2900, 275, 600, 450),
+          ...circle(FIXT, 3200, 500, 160), ...circle(FIXT, 3200, 500, 30),
+          ...box(FIXT, 4450, 275, 700, 450),
+          line(FIXT, [4630, 275], [4630, 725]),
+          ...circle(FIXT, 4900, 500, 160), ...circle(FIXT, 4900, 500, 35),
+          // A shower tray and a floor grate share the crossed outline.
+          ...[ [6400, 450], [8000, 75] ].flatMap(([x = 0, r = 0]) => [
+            ...box(FIXT, x - r, 500 - r, 2 * r, 2 * r),
+            line(FIXT, [x - r, 500 - r], [x + r, 500 + r]),
+            line(FIXT, [x + r, 500 - r], [x - r, 500 + r]),
+            ...circle(FIXT, x, 500, 30),
+          ]),
           // Six lockers, 300 mm wide and 450 mm deep, drawn as one outline split by five lines.
           ...box(FIXT, 3000, 3400, 1800, 450),
           ...[1, 2, 3, 4, 5].map((n) => line(FIXT, [3000 + 300 * n, 3400], [3000 + 300 * n, 3850])),
@@ -3732,13 +3733,28 @@ export default defineScript({
 
     const read = plumbing.readFixtureSymbols(ctx, sheet, { layers: [FIXT] });
     const sinks = read.symbols.filter((s) => s.kind === "sink");
-    sinks.forEach((s, n) => {
-      const type = `builtin:plumbing-sink-${s.bowls}@1`;
-      equipment.place(ctx, { level: read.levelId, type, at: s.at, rotationDeg: s.rotationDeg, mark: `SK-${n + 1}` });
+    const types = {
+      sink: ["SK", "sink"], water_closet: ["WC", "wc-flush-tank"],
+      lavatory: ["LAV", "lavatory"], shower: ["SH", "shower"], floor_drain: ["FD", "floor-drain"],
+    } as const;
+    const fixtures = read.symbols.flatMap((s) => {
+      if (s.kind === "locker_bank") return [];
+      const [prefix, slug] = types[s.kind];
+      const type = "builtin:plumbing-" + (s.kind === "sink" ? "sink-" + s.bowls : slug) + "@1";
+      const part = equipment.place(ctx, { level: read.levelId, type, at: s.at, rotationDeg: s.rotationDeg, mark: prefix + "-1" });
+      return [{ id: part.id, kind: s.kind }];
     });
-
-    ctx.label("Tell a sink from a locker bank on an architectural sheet");
+    const branch = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(units.in(4), "pvc"),
+      system: { id: "fixture-symbol-sanitary", kind: "sanitary", name: "Symbol exercise waste" },
+      height: units.mm(-305), slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points",
+      points: [10500, 500].map((x) => ({ x: units.mm(x), y: units.mm(-110) })),
+    });
+    routes.connectInto(ctx, { from: fixtures.map((f) => ({ elementId: f.id, port: "w" })), into: branch.segment(1) });
+    ctx.note({ publicNote: "Read staff room symbols and connect the five fixtures to a sanitary branch." });
+    ctx.label("Read staff room fixtures and count lockers separately");
     ctx.report("Fixture symbols read", {
+      fixtures,
       sinks: sinks.map((s) => ({ bowls: s.bowls, evidence: s.evidence })),
       lockerBanks: read.symbols.filter((s) => s.kind === "locker_bank").map((s) => ({ leaves: s.leaves, evidence: s.evidence })),
       notes: read.notes,
@@ -3749,7 +3765,7 @@ export default defineScript({
 
 ## Fixtures from plumbing plan tags
 
-A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each from the plan's schedule. A tag prefix not asked for is reported, not counted.
+A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each using a second linked schedule. A model schedule checks the resulting marks. A tag prefix not asked for is reported, not counted.
 
 Run it: `npm run example -- plumbing-plan-tags`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plumbing-plan-tags.ts`](../../packages/bim-script/examples/plumbing-plan-tags.ts).
 
@@ -3758,14 +3774,14 @@ Run it: `npm run example -- plumbing-plan-tags`, or paste it to an assistant con
  * Fixture tags read from a plumbing plan and placed as fixtures.
  *
  * A synthetic vector PDF plumbing plan of a 4 x 3 m toilet room, at 1:50,
- * is linked onto Level 1. Its text carries four fixture tags (WC-1, WC-2,
+ * is linked onto its own exercise level. Its text carries four fixture tags (WC-1, WC-2,
  * LAV-1, SK-1) and a floor drain tag, FD-1, that this script does not ask
  * for. `documents.readDrawingTags` reads the tags asked for, with where each
  * sits in the model and how many times each mark appears. The script then
  * places one fixture per tag, with the tag as its mark.
  *
- * Which type each prefix means is the plan's fixture schedule, so it is
- * written here, not guessed. A fixture lands where its tag's text sits: the
+ * A second linked sheet maps each prefix to a fixture description. The
+ * project maps those descriptions to approved part types. A fixture lands where its tag's text sits: the
  * read does not look for the fixture's symbol yet.
  *
  * Run with `bim_run_script` or `npm run example -- plumbing-plan-tags`.
@@ -3789,20 +3805,19 @@ const box = (x: number, y: number, w: number, h: number) => [
 ];
 const text = (s: string, xMm: number, yMm: number) => ({ ...pt(xMm, yMm), text: s, height: 7, layer: "PDF-TEXT" });
 
-/** The fixture schedule: what each tag prefix on this plan is. */
-const SCHEDULE: Readonly<Record<string, string>> = {
-  WC: "builtin:plumbing-wc-flush-tank@1",
-  LAV: "builtin:plumbing-lavatory@1",
-  SK: "builtin:plumbing-sink-1@1",
+/** Project-approved types by description from the second sheet. */
+const TYPES: Readonly<Record<string, string>> = {
+  "Water closet": "builtin:plumbing-wc-flush-tank@1",
+  Lavatory: "builtin:plumbing-lavatory@1",
+  Sink: "builtin:plumbing-sink-1@1",
 };
 
 export default defineScript({
   kind: "layout",
   parameters: {},
-  reads: { levels: true, kinds: ["drawing_underlay", "part_type"] },
-  notes: { publicNote: "Read four fixture tags from a linked plumbing plan and placed a fixture at each." },
+  reads: { levels: true, kinds: ["drawing_underlay", "part_type", "part", "view"] },
   run(ctx) {
-    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const level = building.level(ctx, { name: "Fixture exercise", elevation: units.mm(30000) });
     const plan = documents.linkCad(ctx, {
       name: "P-101 Plumbing Plan.pdf",
       format: "pdf",
@@ -3830,15 +3845,39 @@ export default defineScript({
       },
     });
 
-    const read = documents.readDrawingTags(ctx, plan, { prefixes: Object.keys(SCHEDULE) });
+    const cell = (x: number, y: number, value: string) => ({ x, y, text: value, height: 7, layer: "TABLE" });
+    const table = documents.linkCad(ctx, {
+      name: "P-601 Fixture Schedule.pdf", format: "pdf", page: 1, host: { kind: "level", level },
+      modelAt: { x: units.mm(6000), y: units.mm(0) }, paperScale: "1:50",
+      vectors: { layers: [{ name: "TABLE" }], segments: [{ x1: 0, y1: 0, x2: 200, y2: 0, layer: "TABLE" }],
+        texts: [cell(10, 80, "PREFIX"), cell(70, 80, "FIXTURE"), cell(10, 60, "WC"), cell(70, 60, "Water closet"),
+          cell(10, 40, "LAV"), cell(70, 40, "Lavatory"), cell(10, 20, "SK"), cell(70, 20, "Sink")] },
+    });
+    const source = documents.readDrawingSchedule(ctx, table, { edges: [0, 60, 200], minY: 10, maxY: 70, rowTolerance: 1 });
+    if (source.notes.length) throw new Error(source.notes.join(" "));
+    const schedule = new Map<string, string>();
+    for (const { cells } of source.rows) {
+      const prefix = cells[0]!.toUpperCase();
+      const type = TYPES[cells[1]!];
+      if (!Object.hasOwn(TYPES, cells[1]!) || !type || schedule.has(prefix)) throw new Error("Check fixture mapping for " + prefix);
+      schedule.set(prefix, type);
+    }
+    const read = documents.readDrawingTags(ctx, plan, { prefixes: Array.from(schedule.keys()) });
     const placed = read.tags.map((tag) => {
-      const type = SCHEDULE[tag.prefix];
+      const type = schedule.get(tag.prefix);
       if (!type) throw new Error(`No schedule type for ${tag.mark}.`);
       return equipment.place(ctx, { level: read.levelId, type, at: tag.at, mark: tag.mark }).id;
     });
 
+    const view = documents.schedule(ctx, { name: "Linked fixture review", classes: ["mep.plumbing_fixture"],
+      levels: ["Fixture exercise"], columns: ["mark", "family", "type_name"], sort: ["mark"] });
+    const scheduled = documents.scheduleRows(ctx, view).rows.filter(row => row.element && placed.includes(row.element)).map(row => row.cells.mark);
+    if (scheduled.length !== placed.length || read.counts.some(c => scheduled.filter(mark => mark === c.mark).length !== c.count)) {
+      throw new Error("Check fixture marks against the linked plan before applying.");
+    }
+    ctx.note({ publicNote: "Place the scheduled fixtures at their plan tags and report unmapped prefixes." });
     ctx.label("Place fixtures from the tags on a plumbing plan");
-    ctx.report("Fixture tags read", { counts: read.counts, placed: placed.length, notes: read.notes });
+    ctx.report("Fixture tags read", { counts: read.counts, placed: placed.length, scheduled, notes: read.notes });
   },
 });
 ```

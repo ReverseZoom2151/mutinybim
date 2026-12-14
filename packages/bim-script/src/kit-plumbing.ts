@@ -1146,12 +1146,11 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 
 export const plumbing = {
   /**
-   * Reads sinks and locker banks from a linked drawing's linework (a vector
-   * PDF or CAD sheet on a level, calibrated). A sink is an outline holding one
-   * to three drain circles, one per bowl; a locker bank is an outline split
-   * into three or more equal leaves with no drain. Other outlines of that size
-   * are listed in `notes`, never guessed. It places nothing: place a sink with
-   * `equipment.place` and it exports as a plumbing fixture, not furniture.
+   * Read a calibrated vector plan using the fixture-symbols legend. A ring
+   * around a drain denotes a basin, with a tank divider for a WC. A shower
+   * or floor grate has two diagonals and a central drain. Sinks have one
+   * to three drains, lockers three or more equal leaves without drains.
+   * Check the evidence and notes against the sheet before placing parts.
    */
   readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec: ReadFixtureSymbolsSpec = {}): FixtureSymbolRead {
     return onWorking(ctx, "plumbing.readFixtureSymbols", (model) => readFixtureSymbols(model, drawingRef, spec));

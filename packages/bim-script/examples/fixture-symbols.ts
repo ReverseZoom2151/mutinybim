@@ -1,21 +1,10 @@
 /**
- * A sink and a locker bank told apart on an architectural sheet.
- *
- * A synthetic vector PDF of a staff room at 1:50, sheet A-102, is linked
- * onto Level 1. On its fixture layer are a double-bowl kitchen sink (an
- * outline with two bowls, a drain circle in each) and a bank of six lockers
- * (an outline split into six equal leaves). Read by eye, the sink's two bowls
- * look like leaves too. `plumbing.readFixtureSymbols` reads the drains, so
- * the sink is a sink with two bowls and the lockers are a locker bank.
- *
- * The script places the sink as a two-compartment sink, a plumbing fixture
- * that exports as `IfcSanitaryTerminal` (SINK), not as furniture. The locker
- * bank is reported for the furniture count; the starter library has no
- * locker type to place.
- *
- * Run with `bim_run_script` or `npm run example -- fixture-symbols`.
+ * Read the fixture legend on a synthetic 1:50 staff-room plan. Place
+ * five plumbing fixtures, connect their waste ports to a demonstration
+ * branch and count the six lockers separately. These symbols describe
+ * this drawing convention only. Check the notes against the source sheet.
  */
-import { defineScript, building, documents, equipment, plumbing, units } from "@permitzip/bim-script";
+import { defineScript, building, documents, equipment, routes, plumbing, units } from "@permitzip/bim-script";
 
 /** Model millimetres per PDF point at 1:50. */
 const MM_PER_PT = (25.4 / 72) * 50;
@@ -43,12 +32,11 @@ const circle = (layer: string, cx: number, cy: number, r: number) =>
 const FIXT = "A-FIXT";
 
 export default defineScript({
-  kind: "layout",
+  kind: "route",
   parameters: {},
   reads: { levels: true, kinds: ["drawing_underlay", "part_type"] },
-  notes: { publicNote: "Read a sink and a locker bank from a linked architectural sheet, and placed the sink as a plumbing fixture." },
   run(ctx) {
-    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const level = building.level(ctx, { name: "Symbol exercise", elevation: units.mm(30000) });
     const sheet = documents.linkCad(ctx, {
       name: "A-102 Staff Room.pdf",
       format: "pdf",
@@ -58,13 +46,26 @@ export default defineScript({
       vectors: {
         layers: [{ name: "A-WALL" }, { name: FIXT }],
         segments: [
-          ...box("A-WALL", 0, 0, 6000, 4000), // the room
+          ...box("A-WALL", 0, 0, 10000, 4000), // the room
           // Double-bowl kitchen sink: the counter outline, two bowls, a drain in each.
           ...box(FIXT, 1000, 200, 1200, 600),
           ...box(FIXT, 1060, 300, 500, 400),
           ...box(FIXT, 1640, 300, 500, 400),
           ...circle(FIXT, 1310, 500, 30),
           ...circle(FIXT, 1890, 500, 30),
+          // Basin with a centred drain, then a WC with a tank and offset bowl.
+          ...box(FIXT, 2900, 275, 600, 450),
+          ...circle(FIXT, 3200, 500, 160), ...circle(FIXT, 3200, 500, 30),
+          ...box(FIXT, 4450, 275, 700, 450),
+          line(FIXT, [4630, 275], [4630, 725]),
+          ...circle(FIXT, 4900, 500, 160), ...circle(FIXT, 4900, 500, 35),
+          // A shower tray and a floor grate share the crossed outline.
+          ...[ [6400, 450], [8000, 75] ].flatMap(([x = 0, r = 0]) => [
+            ...box(FIXT, x - r, 500 - r, 2 * r, 2 * r),
+            line(FIXT, [x - r, 500 - r], [x + r, 500 + r]),
+            line(FIXT, [x + r, 500 - r], [x - r, 500 + r]),
+            ...circle(FIXT, x, 500, 30),
+          ]),
           // Six lockers, 300 mm wide and 450 mm deep, drawn as one outline split by five lines.
           ...box(FIXT, 3000, 3400, 1800, 450),
           ...[1, 2, 3, 4, 5].map((n) => line(FIXT, [3000 + 300 * n, 3400], [3000 + 300 * n, 3850])),
@@ -74,13 +75,28 @@ export default defineScript({
 
     const read = plumbing.readFixtureSymbols(ctx, sheet, { layers: [FIXT] });
     const sinks = read.symbols.filter((s) => s.kind === "sink");
-    sinks.forEach((s, n) => {
-      const type = `builtin:plumbing-sink-${s.bowls}@1`;
-      equipment.place(ctx, { level: read.levelId, type, at: s.at, rotationDeg: s.rotationDeg, mark: `SK-${n + 1}` });
+    const types = {
+      sink: ["SK", "sink"], water_closet: ["WC", "wc-flush-tank"],
+      lavatory: ["LAV", "lavatory"], shower: ["SH", "shower"], floor_drain: ["FD", "floor-drain"],
+    } as const;
+    const fixtures = read.symbols.flatMap((s) => {
+      if (s.kind === "locker_bank") return [];
+      const [prefix, slug] = types[s.kind];
+      const type = "builtin:plumbing-" + (s.kind === "sink" ? "sink-" + s.bowls : slug) + "@1";
+      const part = equipment.place(ctx, { level: read.levelId, type, at: s.at, rotationDeg: s.rotationDeg, mark: prefix + "-1" });
+      return [{ id: part.id, kind: s.kind }];
     });
-
-    ctx.label("Tell a sink from a locker bank on an architectural sheet");
+    const branch = routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(units.in(4), "pvc"),
+      system: { id: "fixture-symbol-sanitary", kind: "sanitary", name: "Symbol exercise waste" },
+      height: units.mm(-305), slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points",
+      points: [10500, 500].map((x) => ({ x: units.mm(x), y: units.mm(-110) })),
+    });
+    routes.connectInto(ctx, { from: fixtures.map((f) => ({ elementId: f.id, port: "w" })), into: branch.segment(1) });
+    ctx.note({ publicNote: "Read staff room symbols and connect the five fixtures to a sanitary branch." });
+    ctx.label("Read staff room fixtures and count lockers separately");
     ctx.report("Fixture symbols read", {
+      fixtures,
       sinks: sinks.map((s) => ({ bowls: s.bowls, evidence: s.evidence })),
       lockerBanks: read.symbols.filter((s) => s.kind === "locker_bank").map((s) => ({ leaves: s.leaves, evidence: s.evidence })),
       notes: read.notes,

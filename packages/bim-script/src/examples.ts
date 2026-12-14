@@ -263,14 +263,14 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "fixture-symbols",
-    title: "Sink and locker bank on a sheet",
-    builds: "A synthetic 1:50 architectural sheet linked onto a level, with a double-bowl sink and a six-locker bank on its fixture layer. The drains make the sink a sink, not leaves; it is placed as a two-compartment sink that exports as IfcSanitaryTerminal, and the locker bank is reported for the furniture count.",
-    topics: ["plumbing", "fixtures", "sink", "lockers", "furniture", "symbols", "pdf", "plan read", "ifc"],
+    title: "Plumbing fixtures and lockers on a staff room plan",
+    builds: "Recognise a double sink, lavatory, WC, shower and floor drain from calibrated vectors. Connect five fixtures to a sanitary branch and report six lockers separately.",
+    topics: ["plumbing", "fixtures", "sink", "lockers", "furniture", "symbols", "pdf", "plan read", "ifc", "shower", "floor drain"],
   },
   {
     name: "plumbing-plan-tags",
     title: "Fixtures from plumbing plan tags",
-    builds: "A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each from the plan's schedule. A tag prefix not asked for is reported, not counted.",
+    builds: "A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each using a second linked schedule. A model schedule checks the resulting marks. A tag prefix not asked for is reported, not counted.",
     topics: ["plumbing", "fixtures", "tags", "marks", "fixture count", "underlay", "pdf", "plan read", "import"],
   },
   {

@@ -92,6 +92,34 @@ describe("plumbing.readFixtureSymbols", () => {
     expect(flat(r)).toEqual([{ kind: "locker_bank", x: -3625, y: 3900, width: 1800, depth: 450, rotationDeg: 90, bowls: undefined, leaves: 6 }]);
   });
 
+  it("separates a WC, a lavatory and two sizes of crossed drain after rotation", async () => {
+    const crossed = (x: number, r: number) => [
+      ...box(F, x - r, -r, 2 * r, 2 * r),
+      line(F, [x - r, -r], [x + r, r]), line(F, [x + r, -r], [x - r, r]),
+      ...circle(F, x, 0, 30),
+    ];
+    const symbols = [
+      ...box(F, -350, -225, 700, 450), line(F, [-170, -225], [-170, 225]),
+      ...circle(F, 100, 0, 160), ...circle(F, 100, 0, 35),
+      ...box(F, 700, -225, 600, 450), ...circle(F, 1000, 0, 160), ...circle(F, 1000, 0, 30),
+      ...crossed(2000, 450), ...crossed(3000, 75),
+    ];
+    const r = await read(symbols, { rotationDeg: 31 });
+    expect(r.symbols.map((s) => s.kind)).toEqual(["water_closet", "lavatory", "shower", "floor_drain"]);
+    expect(r.notes).toEqual([]);
+  });
+
+  it("leaves a missing tank divider, partial tray and off-centre grate unresolved", async () => {
+    const r = await read([
+      ...box(F, -350, -225, 700, 450), ...circle(F, 100, 0, 160), ...circle(F, 100, 0, 35),
+      ...box(F, 550, -450, 900, 900), line(F, [550, -450], [1450, 450]), ...circle(F, 1000, 0, 30),
+      ...box(F, 1925, -75, 150, 150), line(F, [1925, -75], [2075, 75]),
+      line(F, [2075, -75], [1925, 75]), ...circle(F, 2020, 0, 30),
+    ]);
+    expect(r.symbols).toEqual([]);
+    expect(r.notes).toHaveLength(3);
+  });
+
   it("refuses a layer the sheet does not have", async () => {
     await expect(read(SINK, { layers: ["P-FIXT"] })).rejects.toThrow(/has no layer "P-FIXT"/);
   });

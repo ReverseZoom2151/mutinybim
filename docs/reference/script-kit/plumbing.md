@@ -6,7 +6,7 @@ Pack-decoupled plumbing & fuel-gas design, sizing, reports, cleanouts, vertical 
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`plumbing.readFixtureSymbols`](#plumbingreadfixturesymbols): Reads sinks (an outline with 1-3 drain circles, one per bowl) and locker banks (3+ equal leaves, no drain) from a scaled sheet linked on a level.
+- [`plumbing.readFixtureSymbols`](#plumbingreadfixturesymbols): Read a calibrated fixture layer for sinks, lockers, water closets, lavatories, showers and floor drains in the fixture-symbols drawing convention.
 - [`plumbing.setSystemDesign`](#plumbingsetsystemdesign): Configures design inputs on a pipe system via `set_system_design`: fuel gas (inlet pressure, allowable drop, `longest_length` vs `branch_length`, natural gas/propane, heating value), domestic water (static pressure, WS-1 `flowTest` curve, demand curve, fixed losses), DHWR (`dhwr` loop settings), storm (`rainfallInPerHr`), and drainage slopes/rules.
 - [`plumbing.sizeSystem`](#plumbingsizesystem): Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings.
 - [`plumbing.placeAccessory`](#plumbingplaceaccessory): Places a typed inline plumbing/gas accessory on a straight pipe segment (`place_run_accessory` for gas regulators with outlet/drop/vent params, shutoff/ball/gate/check/balancing valves, cleanouts, drip legs, P-traps; or inline `insertPartOnRun` for backflow devices `rpz`/`dcva`/`pvb`) using typed length units for `at` or `fromEnd`.
@@ -22,13 +22,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## plumbing.readFixtureSymbols
 
-Reads sinks (an outline with 1-3 drain circles, one per bowl) and locker banks (3+ equal leaves, no drain) from a scaled sheet linked on a level. Other outlines go to notes. Places nothing.
+Read a calibrated fixture layer for sinks, lockers, water closets, lavatories, showers and floor drains in the fixture-symbols drawing convention. Check evidence and unresolved outlines before placing parts.
 
 ```ts
 readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec?: ReadFixtureSymbolsSpec): FixtureSymbolRead
 ```
 
-Topics: sink, lockers, fixture symbols, pdf, plan read, furniture, import
+Topics: sink, shower, water closet, lavatory, floor drain, lockers, fixture symbols, pdf, plan read, furniture, import
 
 <details><summary>Example script</summary>
 

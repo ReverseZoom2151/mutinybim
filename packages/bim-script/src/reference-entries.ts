@@ -2090,10 +2090,17 @@ export default defineScript({
   },
   {
     name: "plumbing.readFixtureSymbols",
-    summary: "Reads sinks (an outline with 1-3 drain circles, one per bowl) and locker banks (3+ equal leaves, no drain) from a scaled sheet linked on a level. Other outlines go to notes. Places nothing.",
+    summary: "Read a calibrated fixture layer for sinks, lockers, water closets, lavatories, showers and floor drains in the fixture-symbols drawing convention. Check evidence and unresolved outlines before placing parts.",
     signature: "readFixtureSymbols(ctx: ScriptContext, drawingRef: string, spec?: ReadFixtureSymbolsSpec): FixtureSymbolRead",
     example: layout(`    const sheet = ctx.model.ofKind("drawing_underlay")[0];\n    if (!sheet) { ctx.report("Symbols", "Link the sheet first."); return; }\n    const read = plumbing.readFixtureSymbols(ctx, sheet.id, { layers: ["A-FIXT"] });\n    for (const s of read.symbols) if (s.kind === "sink") equipment.place(ctx, { level: read.levelId, type: \`builtin:plumbing-sink-\${s.bowls}@1\`, at: s.at, rotationDeg: s.rotationDeg });\n    ctx.report("Symbols", read);`, '{ levels: true, kinds: ["drawing_underlay", "part_type"] }'),
-    topics: ["sink", "lockers", "fixture symbols", "pdf", "plan read", "furniture", "import"],
+    topics: ["sink", "shower", "water closet", "lavatory", "floor drain", "lockers", "fixture symbols", "pdf", "plan read", "furniture", "import"],
+  },
+  {
+    name: "documents.readDrawingSchedule",
+    summary: "Read a calibrated vector plan schedule by source column edges (left inclusive, right exclusive) and inclusive y range without the header. Use PDF points or CAD drawing units. Read one text per cell. Check notes for omitted incomplete or ambiguous rows before placing anything.",
+    signature: "readDrawingSchedule(ctx: ScriptContext, drawingRef: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead",
+    example: KIT_EXAMPLE_SOURCES["plumbing-plan-tags"]!,
+    topics: ["fixture schedule", "linked drawing", "vector PDF", "CAD", "plumbing", "schedule rows"],
   },
   {
     name: "documents.readDrawingTags",

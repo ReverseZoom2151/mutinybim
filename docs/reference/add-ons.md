@@ -65,7 +65,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Add-on library rows | 4 |
 | Agent tools | 3 |
 | Block tables | 1 |
-| Built-in part types | 53 |
+| Built-in part types | 54 |
 | Calculation sheets | 4 |
 | Calculations | 15 |
 | Catalog record types | 2 |
@@ -98,7 +98,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Service inline codes | 12 |
 | Services | 15 |
 | Sheet chart kinds | 2 |
-| Starter connection types | 47 |
+| Starter connection types | 48 |
 | System words | 1 |
 | Tag style presets | 10 |
 | View graphics | 1 |

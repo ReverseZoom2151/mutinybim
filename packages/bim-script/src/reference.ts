@@ -2694,6 +2694,21 @@ export interface UnderlayControlReview {
     readonly residualMm?: number;
   }[];
 }
+export interface ReadDrawingScheduleSpec {
+  /** Source units, as linked. Give strictly increasing x boundaries and exclude the header. */
+  readonly edges: readonly number[];
+  readonly minY: number;
+  readonly maxY: number;
+  readonly rowTolerance: number;
+  readonly layers?: readonly string[];
+}
+export interface DrawingScheduleRead {
+  readonly underlayId: string;
+  readonly sourceUnit: string;
+  /** Rows in descending source y, then cells in increasing x. */
+  readonly rows: readonly { readonly y: number; readonly cells: readonly string[] }[];
+  readonly notes: readonly string[];
+}
 export interface ReadDrawingTagsSpec { readonly prefixes: readonly string[]; readonly layers?: readonly string[] }
 export interface DrawingTag {
   readonly mark: string; readonly prefix: string; readonly text: string; readonly at: PlanPoint; readonly locatedBy: "tag_text";
@@ -2705,7 +2720,7 @@ export interface DrawingTagRead {
 }
 export interface ReadFixtureSymbolsSpec { readonly layers?: readonly string[] }
 export interface FixtureSymbol {
-  readonly kind: "sink" | "locker_bank"; readonly at: PlanPoint; readonly rotationDeg: number; readonly width: Measure; readonly depth: Measure;
+  readonly kind: "sink" | "locker_bank" | "water_closet" | "lavatory" | "shower" | "floor_drain"; readonly at: PlanPoint; readonly rotationDeg: number; readonly width: Measure; readonly depth: Measure;
   readonly bowls?: number; readonly leaves?: number; readonly evidence: string;
 }
 export interface FixtureSymbolRead {
