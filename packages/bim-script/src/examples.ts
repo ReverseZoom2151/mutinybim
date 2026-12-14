@@ -23,6 +23,8 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "duct-face-grille", title: "Duct face grille", builds: "Mounts a side grille directly on a rectangular supply duct without a branch segment.",
+    topics: ["duct", "grille", "terminal", "mountTerminal", "face"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",

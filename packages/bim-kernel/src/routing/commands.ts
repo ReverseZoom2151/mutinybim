@@ -6,7 +6,7 @@ import { systemKindSchema, type SystemKind } from "../parts";
 import { DISCIPLINES_REGISTRY_FEATURE } from "../disciplines/types";
 import { GLOBAL_PARTITION, PARTITION_DISCIPLINES_FEATURE, storedDiscipline } from "../partition";
 import { peerReads } from "../elements/feature";
-import { ROUTING_TAP_FACES_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "../connections/connector-faces";
+import { ROUTING_FACE_TERMINAL_FEATURE, ROUTING_TAP_FACES_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "../connections/connector-faces";
 import { PUMPED_SEGMENT_KEY } from "../connections/regimes/from-model";
 import { activeServiceRegistry, serviceById } from "../services/registry";
 import { draftElements, elementsOfKind } from "../store";
@@ -75,6 +75,8 @@ export type RouteEndpoint = z.infer<typeof routeEndpointSchema>;
 export const routingCommandSchemas = [
   z.object({
     type: z.literal("route_run"),
+    /** A terminal neck directly on the duct face, with no branch segment. */
+    faceTerminal: z.literal(true).optional(),
     /** New element ids are this prefix plus -s1, -s2… (segments) and -f1, -f2… (fittings): a retried request routes the same run. */
     idPrefix: z.string().min(1).max(80),
     levelId: idSchema,
@@ -483,6 +485,39 @@ export function gripRoutesDomain(domain: RunSegment["domain"]): boolean {
   return connectorDomainOf(domain) !== connectorDomainOf("profile");
 }
 
+function attachTerminal(b: RouteBuilder, start: Anchor | null, end: Anchor | null, system: MepSystem): ExecuteResult {
+  const cmd = b.cmd;
+  if (!peerReads(ROUTING_FACE_TERMINAL_FEATURE)) refuse("unsupported_geometry", "Update the model server to attach a terminal directly to a duct face");
+  if (!start?.branch || end?.kind !== "part" || !end.ref || cmd.domain !== "duct" || cmd.points.length !== 1 || cmd.points[0]?.elevationMm !== undefined ||
+      cmd.capEnd || cmd.turnAtStart || cmd.fittings || cmd.insulation || cmd.riseStyle || cmd.slopeInPerFt !== undefined || cmd.pumped !== undefined || cmd.flow !== undefined) {
+    refuse("invalid_value", "Give one point on a duct, from its face to a terminal connector, without route options");
+  }
+  const { host, s, side, face, t } = start.branch;
+  const part = requireKind(b.reader.get(end.ref.elementId), "part");
+  const type = requireKind(b.reader.get(part.typeId), "part_type");
+  if (type.definition.category !== "air_terminal" || host.domain !== "duct" || host.size.shape !== "rect" || host.flex || host.levelId !== part.levelId) {
+    refuse("unsupported_geometry", "Use an air terminal on the same level as a straight rectangular duct", [host.id, part.id]);
+  }
+  if (end.size || !branchFitsTrunk(cmd.size, host.size, face, systemRules(system.systemKind).branchMayEqualTrunk).ok) {
+    refuse("profile_incompatible", "Use the terminal neck size and make sure it fits the duct face", [part.id, host.id]);
+  }
+  if (len3(sub3(start.position, end.position)) > b.model.settings.connectorToleranceMm || angleBetween(start.outward, end.outward) < 179.5) {
+    refuse("unsupported_geometry", "Place the terminal connector flush against the duct face and point it into the duct", [part.id, host.id]);
+  }
+  const id = asElementId(cmd.idPrefix + "-f1");
+  if (b.reader.find(id)) refuse("already_exists", "Choose another id for the terminal connection", [id]);
+  const linked = withLink(part, end.ref.port, { elementId: id, port: "branch" });
+  if (!linked) refuse("invalid_value", "Select an available terminal connector", [part.id]);
+  const point = hostedPoints(host, s, side, undefined, face, t);
+  b.put({ id, kind: "run_fitting", version: 0, authoredRev: {}, partition: host.partition,
+    levelId: host.levelId, domain: "duct", systemId: system.id, fittingType: "tap", label: "Flush terminal",
+    position: point.onAxis, host: { segmentId: host.id, s, side, faceTerminal: true, ...(face ? { face } : {}), ...(t ? { t } : {}) },
+    ports: [{ id: "branch", position: point.branch, direction: point.outward, size: cmd.size, link: end.ref }] });
+  b.put({ ...host, branches: [...host.branches, id] });
+  b.put(linked);
+  return finish(b.reader, b.working, b.touched, [], NO_INTENTS);
+}
+
 function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "route_run" }>): ExecuteResult {
   const cmd = withRouteHeight(model, given);
   if (!sizeFitsDomain(cmd.size, cmd.domain)) refuse("invalid_value", `${sizeLabel(cmd.size)} isn't a ${domainWord(cmd.domain)} size`);
@@ -519,6 +554,7 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     start = cmd.from ? b.anchor(cmd.from, level, system, "start") : null;
     end = cmd.to ? b.anchor(cmd.to, level, system, "end", start && start.kind !== "run_branch" ? { x: start.position.x, y: start.position.y } : null) : null;
   }
+  if (cmd.faceTerminal) return attachTerminal(b, start, end, system);
   if (start?.ref && end?.ref && start.ref.elementId === end.ref.elementId && start.ref.port === end.ref.port) refuse("invalid_value", "A route can't start and end on the same connector");  if (start?.kind === "run_branch" && end?.kind === "run_branch" && start.branch?.host.id === end.branch?.host.id) refuse("unsupported_geometry", "A route can't leave and rejoin the same trunk");
 
   const fitSystem: MepSystem = cmd.fittings ? { ...system, fittingDefaults: { ...(system.fittingDefaults ?? {}), ...cmd.fittings } } : system;

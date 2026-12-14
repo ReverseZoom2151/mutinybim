@@ -297,6 +297,20 @@ export const routes = {
     return send(ctx, command(ctx, { ...rest, points: spec.points ?? [] }, { from: { kind: "run_branch", segmentId: spec.trunk, ...(spec.face ? { face: spec.face } : {}) } }));
   },
 
+  /** Connect an aligned air terminal directly to a rectangular duct. Returns the hosted connection id. */
+  mountTerminal(ctx: ScriptContext, spec: {
+    level: string; trunk: string; system: RouteSpec["system"]; at: RoutePoint; size: RunSize;
+    part: string; connector: string; face?: "top" | "bottom"; id?: string;
+  }): string {
+    assertKnownOptions(spec, new Set(["level", "trunk", "system", "at", "size", "part", "connector", "face", "id"]), "routes.mountTerminal");
+    const cmd = command(ctx, { level: spec.level, domain: "duct", system: spec.system, size: spec.size,
+      points: [spec.at], ...(spec.id ? { id: spec.id } : {}),
+      from: { kind: "run_branch", segmentId: spec.trunk, ...(spec.face ? { face: spec.face } : {}) },
+      to: { kind: "part", partId: spec.part, connectorId: spec.connector } }, { faceTerminal: true });
+    ctx.edit(cmd);
+    return cmd.idPrefix + "-f1";
+  },
+
   /** Continue an existing open run end into the side of another run with a takeoff. */
   continueToSide(ctx: ScriptContext, spec: { readonly segment: string; readonly end: "start" | "end"; readonly trunk: string; readonly id?: string }): void {
     ctx.edit({ type: "stretch_to_side", from: { elementId: spec.segment, port: spec.end }, onto: spec.trunk, idPrefix: spec.id ?? ctx.id("takeoff") });

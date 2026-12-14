@@ -771,6 +771,13 @@ export default defineScript({
     topics: ["branch", "tee", "tap", "wye", "takeoff", "vertical drop", "top face", "bottom face", "pumped", "force main"],
   },
   {
+    name: "routes.mountTerminal",
+    summary: "Join an air terminal neck flush to a straight level rectangular duct. Give the point on the duct axis and the neck size. The connector must already face into the duct at that location. Omit face for either side. Returns the hosted connection id without adding any straight duct.",
+    signature: 'mountTerminal(ctx: ScriptContext, spec: { level: string; trunk: string; system: RouteSpec["system"]; at: { x: Measure; y: Measure }; size: RunSize; part: string; connector: string; face?: "top" | "bottom"; id?: string }): string',
+    example: KIT_EXAMPLE_SOURCES["duct-face-grille"]!,
+    topics: ["air terminal", "flush", "grille", "duct face", "side mount"],
+  },
+  {
     name: "routes.continueToSide",
     summary: "Continues an existing open end toward the side of another run with a takeoff. For a short level gap, the kernel can shorten the existing straight piece and add a full-length connecting piece in the same edit. It does not silently snap a skewed pipe.",
     signature: "continueToSide(ctx: ScriptContext, spec: { segment: string; end: \"start\" | \"end\"; trunk: string; id?: string }): void",

@@ -211,6 +211,8 @@ export interface RunPort {
 }
 
 export interface HostedOn {
+  /** A flush neck directly on the face, without a projecting takeoff. */
+  readonly faceTerminal?: true;
   readonly segmentId: ElementId;
   /** Authored: distance along the host from its start. */
   readonly s: number;
