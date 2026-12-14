@@ -1,7 +1,7 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { qty, to } from "@permitzip/bim-units";
 import { z } from "zod";
-import { givenCite, licensedReviewIssue, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
+import { givenCite, licensedReviewIssue, notChecked, reportedRatio, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
 
 /**
  * Footing settlement, two calcs:
@@ -282,7 +282,7 @@ export function runImmediateSettlement(i: z.output<typeof immediateSettlementInp
   const allowCite = i.allowable_settlement_in ? [ELASTIC_METHOD, givenCite("Allowable settlement", i.allowable_settlement_in, "design_criteria")] : [ELASTIC_METHOD];
   const values: CalcValueRow[] = [
     { key: "settlement", label: "Immediate settlement Se", value: roundTo(r.settlementIn, 3), unit: "in", cite: [ELASTIC_METHOD, ...given] },
-    { key: "utilisation", label: "Settlement ÷ allowable", value: r.utilisation === null ? null : roundTo(r.utilisation, 3), unit: "ratio", cite: allowCite },
+    { key: "utilisation", label: "Settlement ÷ allowable", value: reportedRatio(r.utilisation), unit: "ratio", cite: allowCite },
   ];
   const steps: CalcStepRow[] = [
     {
@@ -293,7 +293,7 @@ export function runImmediateSettlement(i: z.output<typeof immediateSettlementInp
   ];
   const issues: CalcIssueRow[] = [];
   if (r.utilisation === null) issues.push(notChecked("no allowable settlement was given, so the settlement is not compared. Give allowable_settlement_in with its source (the project criteria or the geotechnical report)."));
-  else if (r.utilisation > 1) issues.push({ severity: "error", message: `The settlement is ${(r.utilisation * 100).toFixed(0)}% of the allowable`, cite: allowCite });
+  else if (r.utilisation > 1) issues.push({ severity: "error", message: "Settlement exceeds the supplied allowance.", cite: allowCite });
   issues.push({ severity: "info", message: "Elastic settlement of a uniform half-space under the footing; the influence factor carries the shape, rigidity and point. Layering, depth corrections and time-dependent settlement are not part of this calc.", cite: [] });
   issues.push(licensedReviewIssue("Es, ν and the influence factor come from the geotechnical report and the source you name."));
   return { values, steps, issues, detail: r };

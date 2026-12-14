@@ -104,8 +104,10 @@ describe("examples: every showcase script runs through the core tools", () => {
     // Elastic: 2,000 × 6 × 0.91 × 1.12/300,000 × 12 = 0.489 in (no allowable: not checked).
     expect(result.report).toEqual([{ label: "Lateral and footing calcs (needs licensed review)", value: expect.objectContaining({
       seismic: expect.objectContaining({ t: "0.7408 s", cs: "0.101247 ratio", cs_governs: "Eq. 12.8-3", base_shear: "202.49 kip" }),
-      wind: expect.objectContaining({ qh: "33.18 psf" }),
+      wind: expect.objectContaining({ qh: "33.18 psf", p_windward_wall_30ft_neg_gcpi: "24.25 psf", p_leeward_wall_30ft_pos_gcpi: "-17.06 psf" }),
       diaphragm: expect.objectContaining({ unit_shear: "400 plf", chord_force: "6000 lbf", utilisation: "not checked" }),
+      wall: expect.objectContaining({ unit_shear: "400 plf", segment_1_holddown: "3569 lbf", warnings: [expect.stringMatching(/^Not checked: no wall capacity/)] }),
+      consolidation: expect.objectContaining({ layer_2_stress_increase: "357.9 psf", total_settlement: "0.996 in" }),
       bearing: expect.objectContaining({ ultimate: "16796 psf", allowable_gross: "5599 psf" }),
       immediate: expect.objectContaining({ settlement: "0.489 in", utilisation: "not checked", warnings: [expect.stringMatching(/^Not checked: no allowable settlement/)] }),
     }) }]);

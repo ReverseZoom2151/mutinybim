@@ -27,6 +27,16 @@ import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room
 
 describe("createShowcaseDemoModel", () => {
   const model = createShowcaseDemoModel("showcase-test");
+
+  it("prints the seven independent Structural pack examples with units on S-101", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-s101", { projectName: "Showcase" });
+    const text = sceneToSvg(sheet).replace(/\u00a0/g, " ");
+    for (const sample of ["250 kip", "33.18 psf", "400 plf", "3157.9 lbf", "5430 psf", "1.862 in", "0.734 in", "lateral-footing-calcs"]) {
+      expect(text).toContain(sample);
+    }
+    expect(text).toContain("Independent synthetic cases");
+  });
+
   const active = elementValues(model.elements).filter((el) => !("deleted" in el && el.deleted));
 
   it("checks ground contact and the specified finish grade on the south face of the north lawn wall on C-101", () => {

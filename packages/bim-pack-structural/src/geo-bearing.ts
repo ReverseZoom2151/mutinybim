@@ -1,6 +1,6 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
-import { givenCite, licensedReviewIssue, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
+import { givenCite, licensedReviewIssue, notChecked, reportedRatio, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
 
 /**
  * `struct.geo_bearing_capacity_general`: the ultimate bearing capacity of a shallow
@@ -172,7 +172,7 @@ export function runBearingCapacity(i: z.output<typeof bearingCapacityInputSchema
     { key: "net_ultimate", label: "Net ultimate bearing capacity qu − q", value: roundTo(r.netUltimatePsf, 0), unit: "psf", cite: [...all, ...soil] },
     { key: "allowable_gross", label: "Allowable bearing pressure, gross qu/FS", value: r.allowableGrossPsf === null ? null : roundTo(r.allowableGrossPsf, 0), unit: "psf", cite: fsCite },
     { key: "allowable_net", label: "Allowable bearing pressure, net (qu − q)/FS", value: r.allowableNetPsf === null ? null : roundTo(r.allowableNetPsf, 0), unit: "psf", cite: fsCite },
-    { key: "utilisation", label: "Applied ÷ allowable gross", value: r.utilisation === null ? null : roundTo(r.utilisation, 3), unit: "ratio", cite: fsCite },
+    { key: "utilisation", label: "Applied ÷ allowable gross", value: reportedRatio(r.utilisation), unit: "ratio", cite: fsCite },
   ];
   const f3 = (v: number) => roundTo(v, 3);
   const steps: CalcStepRow[] = [
@@ -189,9 +189,12 @@ export function runBearingCapacity(i: z.output<typeof bearingCapacityInputSchema
   if (r.allowableGrossPsf !== null && r.allowableNetPsf !== null) steps.push({ label: "Allowable", detail: `FS = ${i.factor_of_safety?.value}: gross ${roundTo(r.allowableGrossPsf, 0)} psf, net ${roundTo(r.allowableNetPsf, 0)} psf`, cite: fsCite });
   const issues: CalcIssueRow[] = [];
   if (r.allowableGrossPsf === null) issues.push(notChecked("no factor of safety was given, so the allowable bearing pressures are null. Give factor_of_safety with its source (the geotechnical report or the project criteria)."));
-  if (i.applied_pressure_psf !== undefined && r.utilisation === null) issues.push(notChecked("the applied pressure is not compared: there is no allowable bearing pressure without a factor of safety."));
-  if (i.applied_pressure_psf === undefined && r.allowableGrossPsf !== null) issues.push({ severity: "info", message: "No applied pressure was given, so nothing is compared with the allowable.", cite: [] });
-  if (r.utilisation !== null && r.utilisation > 1) issues.push({ severity: "error", message: `The applied pressure is ${(r.utilisation * 100).toFixed(0)}% of the allowable gross bearing pressure`, cite: fsCite });
+  if (r.allowableGrossPsf === null && i.applied_pressure_psf !== undefined) issues.push(notChecked("the applied pressure cannot be compared until a factor of safety is supplied."));
+  if (r.allowableGrossPsf === 0 && i.applied_pressure_psf !== undefined) {
+    issues.push({ severity: "error", message: "Positive applied pressure exceeds the zero gross allowance. Utilisation is undefined.", cite: fsCite });
+  }
+  if (i.applied_pressure_psf === undefined && r.allowableGrossPsf !== null) issues.push(notChecked("no applied pressure was given. Give applied_pressure_psf to compare against the gross allowance."));
+  if (r.utilisation !== null && r.utilisation > 1) issues.push({ severity: "error", message: "Applied pressure exceeds the gross bearing allowance.", cite: fsCite });
   if (i.friction_angle_deg.value > 0 && i.load_inclination_deg >= i.friction_angle_deg.value)
     issues.push({ severity: "warning", message: `The load inclination (${i.load_inclination_deg}°) is not less than φ (${i.friction_angle_deg.value}°): the soil-weight term is taken as zero and sliding governs; check sliding.`, cite: [BEARING_INCLINATION] });
   issues.push({

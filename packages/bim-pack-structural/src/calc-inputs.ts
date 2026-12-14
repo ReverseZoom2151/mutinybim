@@ -59,7 +59,20 @@ export function notChecked(message: string): CalcIssueRow {
   return { severity: "warning", message: `Not checked: ${message}`, cite: [] };
 }
 
-export const roundTo = (v: number, places: number): number => Math.round(v * 10 ** places) / 10 ** places;
+/** The registry turns a thrown range error into a refusal. JSON would silently encode Infinity as null. */
+export function roundTo(value: number, places: number): number {
+  if (!Number.isFinite(value)) throw new RangeError("Result is outside the finite numeric range. Check the input magnitudes and units.");
+  const scale = 10 ** places;
+  const scaled = value * scale;
+  return Number.isFinite(scaled) ? Math.round(scaled) / scale : value;
+}
+
+/** Preserve which side of the supplied limit the unrounded comparison found. */
+export function reportedRatio(value: number | null): number | null {
+  if (value === null) return null;
+  const rounded = roundTo(value, 3);
+  return rounded === 1 || rounded === 0 ? value : rounded;
+}
 
 /** A key-safe slug of a person's label ("Windward wall" → "windward_wall"). */
 export function slug(label: string, fallback: string): string {

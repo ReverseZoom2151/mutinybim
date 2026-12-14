@@ -1,7 +1,7 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { qty, to } from "@permitzip/bim-units";
 import { z } from "zod";
-import { givenCite, licensedReviewIssue, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
+import { givenCite, licensedReviewIssue, notChecked, reportedRatio, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcStepRow, type CalcValueRow } from "./calc-inputs";
 
 /**
  * `struct.shear_wall_unit_shear`: a wall line's shear shared by its
@@ -98,7 +98,7 @@ export function runShearWall(i: z.output<typeof shearWallInputSchema>): CalcOutp
   const capCite = i.capacity_plf ? [SHEAR_WALL_METHOD, givenCite("Wall capacity", i.capacity_plf, "code")] : cite;
   const values: CalcValueRow[] = [
     { key: "unit_shear", label: "Unit shear v = V/ΣL", value: roundTo(r.unitShearPlf, 1), unit: "plf", cite },
-    { key: "utilisation", label: "Unit shear ÷ capacity", value: r.utilisation === null ? null : roundTo(r.utilisation, 3), unit: "ratio", cite: capCite },
+    { key: "utilisation", label: "Unit shear ÷ capacity", value: reportedRatio(r.utilisation), unit: "ratio", cite: capCite },
   ];
   const steps: CalcStepRow[] = [{ label: "Unit shear", detail: `v = ${i.shear_lbf} lbf / ${r.totalLengthFt} ft = ${roundTo(r.unitShearPlf, 1)} plf`, cite }];
   const issues: CalcIssueRow[] = [];
@@ -120,7 +120,7 @@ export function runShearWall(i: z.output<typeof shearWallInputSchema>): CalcOutp
   });
   if (i.dead_load_plf === undefined) issues.push({ severity: "info", message: "No dead load was given, so no resisting moment is counted: the hold-down forces are the full overturning (conservative).", cite: [] });
   if (r.utilisation === null) issues.push(notChecked("no wall capacity was given, so the unit shear is not compared with one. Give capacity_plf with its source (the sheathing and nailing design table for the project)."));
-  else if (r.utilisation > 1) issues.push({ severity: "error", message: `The unit shear is ${(r.utilisation * 100).toFixed(0)}% of the capacity given`, cite: capCite });
+  else if (r.utilisation > 1) issues.push({ severity: "error", message: "Unit shear exceeds the supplied capacity.", cite: capCite });
   issues.push({
     severity: "info",
     message: "Shear shared by segment length and each segment's hold-down by statics. Aspect-ratio limits and their capacity reductions, perforated or force-transfer walls, compression chord and sill bearing, drift and anchor bolt design are not checked.",

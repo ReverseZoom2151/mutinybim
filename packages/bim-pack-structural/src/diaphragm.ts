@@ -1,6 +1,6 @@
 import { defineCalc, type CalcOutput } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
-import { givenCite, licensedReviewIssue, notChecked, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcValueRow } from "./calc-inputs";
+import { givenCite, licensedReviewIssue, notChecked, reportedRatio, roundTo, sourced, type CalcCitation, type CalcIssueRow, type CalcValueRow } from "./calc-inputs";
 
 /**
  * `struct.diaphragm_shear`: a flexible diaphragm spanning simply between two
@@ -68,7 +68,7 @@ export function runDiaphragmShear(i: z.output<typeof diaphragmShearInputSchema>)
     { key: "unit_shear", label: "Unit shear at the supporting lines v", value: roundTo(r.unitShearPlf, 1), unit: "plf", cite },
     { key: "max_moment", label: "Diaphragm moment at midspan", value: roundTo(r.momentLbfFt, 0), unit: "lbf.ft", cite },
     { key: "chord_force", label: "Chord force (tension and compression) at midspan", value: roundTo(r.chordForceLbf, 1), unit: "lbf", cite },
-    { key: "utilisation", label: "Unit shear ÷ capacity", value: r.utilisation === null ? null : roundTo(r.utilisation, 3), unit: "ratio", cite: capCite },
+    { key: "utilisation", label: "Unit shear ÷ capacity", value: reportedRatio(r.utilisation), unit: "ratio", cite: capCite },
   ];
   const steps = [
     { label: "Load", detail: `w = F/L = ${i.force_lbf} lbf / ${i.span_ft} ft = ${roundTo(r.uniformPlf, 1)} plf`, cite },
@@ -77,7 +77,7 @@ export function runDiaphragmShear(i: z.output<typeof diaphragmShearInputSchema>)
   ];
   const issues: CalcIssueRow[] = [];
   if (r.utilisation === null) issues.push(notChecked("no diaphragm capacity was given, so the unit shear is not compared with one. Give capacity_plf with its source (a design table or test report for the deck or sheathing)."));
-  else if (r.utilisation > 1) issues.push({ severity: "error", message: `The unit shear is ${(r.utilisation * 100).toFixed(0)}% of the capacity given`, cite: capCite });
+  else if (r.utilisation > 1) issues.push({ severity: "error", message: "Unit shear exceeds the supplied capacity.", cite: capCite });
   issues.push({
     severity: "info",
     message: "A flexible diaphragm on two supporting lines with the load spread evenly. Rigid or semi-rigid distribution and torsion (ASCE 7-22 §12.3.1, §12.8.4), openings, collectors and the diaphragm design force (§12.10) are not part of this calc; F is the force you give.",

@@ -175,6 +175,14 @@ describe("struct.diaphragm_shear", () => {
     ]);
   });
 
+  it("refuses overflow and preserves a small exceedance in the reported ratio", () => {
+    const inputs = { force_lbf: 24000, span_ft: 60, depth_ft: 30 };
+    expect(refused("struct.diaphragm_shear", { ...inputs, depth_ft: 1e-310 })).toMatch(/finite numeric range/);
+    const over = run("struct.diaphragm_shear", { ...inputs, capacity_plf: s(399.99) });
+    expect(value(over, "utilisation")).toBeGreaterThan(1);
+    expect(over.issues.some((issue) => issue.severity === "error" && issue.message.includes("exceeds"))).toBe(true);
+  });
+
   it("without a capacity the utilisation is null and not checked; over capacity is an error", () => {
     const r = run("struct.diaphragm_shear", { force_lbf: 24000, span_ft: 60, depth_ft: 30 });
     expect(value(r, "utilisation")).toBeNull();

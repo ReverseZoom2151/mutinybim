@@ -73,6 +73,15 @@ describe("struct.geo_bearing_capacity_general", () => {
     expect(value(r, "ultimate")).toBe(6390);
   });
 
+  it("distinguishes a zero allowance from a missing factor and a missing applied pressure", () => {
+    const calc = "struct.geo_bearing_capacity_general";
+    const zero = run(calc, { ...SQUARE, depth_ft: 0, friction_angle_deg: s(0), applied_pressure_psf: 1 });
+    expect(value(zero, "allowable_gross")).toBe(0);
+    expect(value(zero, "utilisation")).toBeNull();
+    expect(zero.issues).toContainEqual(expect.objectContaining({ severity: "error", message: expect.stringMatching(/zero gross allowance/) }));
+    expect(run(calc, SQUARE).issues.some((issue) => issue.message.startsWith("Not checked: no applied pressure"))).toBe(true);
+  });
+
   it("without a factor of safety the allowables are null and not checked; an applied pressure over the allowable is an error", () => {
     const { factor_of_safety: _fs, ...noFs } = SQUARE;
     const r = run("struct.geo_bearing_capacity_general", { ...noFs, applied_pressure_psf: 3000 });
