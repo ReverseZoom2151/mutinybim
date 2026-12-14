@@ -368,10 +368,14 @@ export function readXlsxCells(bytes: Uint8Array, sheetName: string, range: strin
   const { sheet, shared } = openWorksheet(bytes, sheetName);
   const found = new Map<string, XmlNode>();
   for (const row of kids(child(sheet, "sheetData"), "row")) {
+    const rowRef = attr(row, "r");
     for (const cell of kids(row, "c")) {
       const p = ganttCellPosition(attr(cell, "r") ?? "");
-      if (!p) throw new Error("An XLSX cell has an invalid or implicit reference.");
-      if (includes(bounds, p.column, p.row)) found.set(ganttCellAddress(p.column, p.row), cell);
+      if (!p || (rowRef !== undefined && int(rowRef) !== p.row)) throw new Error("An XLSX cell has an invalid or implicit reference.");
+      if (!includes(bounds, p.column, p.row)) continue;
+      const name = ganttCellAddress(p.column, p.row);
+      if (found.has(name)) throw new Error("A selected XLSX cell is repeated.");
+      found.set(name, cell);
     }
   }
   const out: Record<string, GanttCellValue> = {};
