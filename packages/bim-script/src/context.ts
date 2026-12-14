@@ -467,7 +467,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ) as Readonly<Record<string, BimElement>>,
       };
   let working: ModelState = initialModel;
-  const calcKeys = new Map<string, CalcModelKey>();
+  let calcKeys = new Map<string, CalcModelKey>();
   const steps: EditStep[] = [];
   const touched = new Set<string>();
   const modifiedOrDeleted = new Set<string>();
@@ -479,10 +479,10 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   let branchAction: ScriptBranchAction | null = null;
   const BRANCH_MIXED_ERROR = "Create, switch, or merge a branch in its own script first, then run your edit script on that branch.";
   let label = "";
-  // checks.whichChanged: while a result runs on the model without some elements, the run only reads.
+  // checks.whichChanged: while a result runs on the model with or without a group, the run only reads.
   let without: string | null = null;
   const readsOnly = (what: string) => {
-    if (without !== null) throw new ScriptRunError(`${what} can't run inside checks.whichChanged's result: it works the result out on the model without ${without}, and only reads. Report or edit after it returns.`);
+    if (without !== null) throw new ScriptRunError(`${what} can't run inside checks.whichChanged's result: it only reads ${without}. Report or edit after it returns.`);
   };
   let publicNote = definition.notes?.publicNote?.trim() ?? "";
   let privateNote = definition.notes?.privateNote?.trim() ?? "";
@@ -502,8 +502,14 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const ctx: ScriptContext = {
     kind,
     model: sliceReader(input.slice, () => working),
-    id: (prefix) => deterministicId(seed, counter++, prefix),
-    random,
+    id(prefix) {
+      readsOnly("ctx.id");
+      return deterministicId(seed, counter++, prefix);
+    },
+    random() {
+      readsOnly("ctx.random");
+      return random();
+    },
     label(text) {
       readsOnly("ctx.label");
       label = text.trim().slice(0, 160);
@@ -813,8 +819,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           key = new CalcModelKey(working, info.modelKinds);
           calcKeys.set(scope, key);
         }
-        // On the model without some elements (checks.whichChanged), key that content afresh: the cached key is the run's own model.
-        modelKey = without !== null ? new CalcModelKey(working, info.modelKinds).current(working) : key.current(working);
+        modelKey = key.current(working);
       }
       const enriched = {
         ...request,
@@ -862,6 +867,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       return answer;
     },
     acceptGhosts(ghosts, words) {
+      readsOnly("ctx.acceptGhosts");
       const command = acceptGhostsCommand(working, ghosts, { label: words, partIdPrefix: deterministicId(seed, counter++, "ghost") });
       if (typeof command === "string") throw new ScriptRunError(command);
       ctx.edit(command);
@@ -948,20 +954,30 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     withoutElements(ids, words, read) {
       if (without !== null) throw new ScriptRunError("checks.whichChanged can't run inside another whichChanged's result.");
       const kept = working;
-      const removed = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, { type: "delete_elements", ids: [...ids], policy: "cascade" } as Command, { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } })));
-      if (!removed.ok) return { removed: false, why: removed.error.message };
-      working = removed.model;
+      const keptKeys = calcKeys;
+      // The baseline also runs read-only. Each hypothetical deletion gets its own calc cache.
+      if (ids.length) {
+        const removed = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(
+          working, { type: "delete_elements", ids: [...ids], policy: "cascade" },
+          { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" } },
+        )));
+        if (!removed.ok) return { removed: false, why: removed.error.message };
+        working = removed.model;
+        calcKeys = new Map();
+      }
       without = words;
       try {
         return { removed: true, value: read() };
       } finally {
         working = kept;
+        calcKeys = keptKeys;
         without = null;
       }
     },
     // Removing a named target can leave a finding on the record that referred to it.
     packs: input.packs, touchedIds: () => [...touched, ...deletedModelIds], features, slice: input.slice,
     recordBranchAction(action) {
+      readsOnly("Branch actions");
       if (steps.length > 0 || types.length > 0) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
       if (branchAction !== null) {
         throw new ScriptBuildError("A script can emit at most one branch action per run. Create, switch, rebase, or merge a branch in separate scripts.");

@@ -58,6 +58,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("which-elements-changed isolates the VAV box and keeps both added parts", async () => {
+    const result = await run("which-elements-changed");
+    const [before, now, groups] = result.report ?? [];
+    expect(before?.value).toEqual({ avgFc: expect.any(Number), minFc: expect.any(Number) });
+    expect(now?.value).not.toEqual(before?.value);
+    expect(groups?.value).toEqual([
+      { group: "mechanical", value: before?.value, changes: true, restores: true },
+      { group: "devices", value: now?.value, changes: false, restores: false },
+    ]);
+    expect(ofKind(result.model, "part")).toHaveLength(3);
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

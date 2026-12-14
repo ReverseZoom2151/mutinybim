@@ -15,7 +15,7 @@ const { ft, in: inch } = units;
 const EMPTY: ModelState = { modelId: "which-changed", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 
 async function run(body: (ctx: ScriptContext) => void): Promise<ScriptOutput> {
-  const script = defineScript({ kind: "layout", reads: { levels: true }, parameters: {}, run: body });
+  const script = defineScript({ kind: "layout", reads: { levels: true, kinds: ["wall"] }, parameters: {}, run: body });
   return runScript(script, { slice: sliceModel(EMPTY, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "which-changed" });
 }
 
@@ -57,11 +57,31 @@ describe("checks.whichChanged", () => {
     expect(reported(out, "summary")).toBe("No group that could be taken out changes the result.");
   });
 
+  it("protects the first read and restores the working model when a later read throws", async () => {
+    const out = await run((ctx) => {
+      const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+      const groups = { walls: wall(ctx, level, 0) };
+      let first = true;
+      expect(() => checks.whichChanged(ctx, { groups, result: () => {
+        if (first) { first = false; ctx.label("unexpected"); }
+        return 1;
+      } })).toThrow("ctx.label can't run inside checks.whichChanged");
+      expect(() => checks.whichChanged(ctx, { groups, result: () => {
+        if (!ctx.model.ofKind("wall").length) ctx.report("unexpected", 0);
+        return 1;
+      } })).toThrow("the model without group walls");
+      expect(() => checks.whichChanged(ctx, { groups, result: () => 1, tolerance: Infinity })).toThrow("finite");
+      expect(() => checks.whichChanged(ctx, { groups, result: () => Promise.resolve(1) })).toThrow("synchronously");
+      ctx.report("walls after", ctx.model.ofKind("wall").length);
+    });
+    expect(reported(out, "walls after")).toBe(1);
+  });
+
   it("refuses an edit or report inside the result, and ids not in the model", async () => {
     await expect(run((ctx) => {
       const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
       checks.whichChanged(ctx, { groups: { walls: wall(ctx, level, 0) }, result: (c) => c.report("x", 1) });
-    })).rejects.toThrow("ctx.report can't run inside checks.whichChanged's result: it works the result out on the model without group walls, and only reads.");
+    })).rejects.toThrow("ctx.report can't run inside checks.whichChanged's result: it only reads the current model.");
     await expect(run((ctx) => {
       building.level(ctx, { name: "Level 1", elevation: ft(0) });
       checks.whichChanged(ctx, { groups: { ghost: ["no-such-wall"] }, result: () => 1 });

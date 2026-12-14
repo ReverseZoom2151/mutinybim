@@ -2,23 +2,24 @@
 import { building, checks, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
 
 const { ft, in: inch } = units;
-const corner = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const corner = (x: number, y: number) => ({ x: ft(x - 50), y: ft(y - 50) });
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true },
+  reads: { all: true },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Add a sample landing to compare how a VAV box and a receptacle affect floor lighting." });
     const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
     const outline = [corner(0, 0), corner(16, 0), corner(16, 8), corner(0, 8)];
     building.walls(ctx, { level, points: outline, closed: true, thickness: inch(6), height: ft(10) });
-    building.room(ctx, { level, number: "S0", name: "Stair 0 landing", outline });
+    const landing = building.room(ctx, { level, number: "S0", name: "Stair 0 landing", outline });
     equipment.place(ctx, { level, type: "builtin:troffer-2x4-led@1", at: corner(8, 4), height: ft(9), mark: "L-1" });
 
     // The lighting result: floor illuminance on a 2 ft grid, with parts shading the light (detailed mode).
     const lighting = () => {
       const out = electrical.runPhotometrics<{ run: { values: readonly { key: string; value: unknown }[] } }>(ctx, {
-        gridSpacing: ft(2), workplaneHeight: inch(0), calculationMode: "detailed",
+        spaceIds: [landing], gridSpacing: ft(2), workplaneHeight: inch(0), calculationMode: "detailed",
       });
       const fc = (key: string) => out.run.values.find((v) => v.key === key)?.value ?? null;
       return { avgFc: fc("overall_avg_fc"), minFc: fc("overall_min_fc") };

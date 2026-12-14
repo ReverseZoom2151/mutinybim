@@ -76,7 +76,7 @@ export function whichChanged<T>(ctx: ScriptContext, spec: WhichChangedSpec<T>): 
   if (entries.length === 0) refuse("name at least one group of element ids to take out.");
   if (entries.length > MAX_GROUPS) refuse(`at most ${MAX_GROUPS} groups a call (got ${entries.length}).`);
   const tol = spec.tolerance ?? 1e-9;
-  if (!(tol >= 0)) refuse("tolerance is zero or more.");
+  if (!Number.isFinite(tol) || tol < 0) refuse("tolerance must be a finite number of zero or more.");
   const hasBefore = spec.before !== undefined;
   for (const [group, ids] of entries) {
     if (!Array.isArray(ids) || ids.length === 0) refuse(`group ${group} has no element ids.`);
@@ -84,9 +84,18 @@ export function whichChanged<T>(ctx: ScriptContext, spec: WhichChangedSpec<T>): 
     const missing = ids.filter((id) => typeof id !== "string" || ctx.model.find(id) === undefined);
     if (missing.length > 0) refuse(`group ${group} names ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ` and ${missing.length - 3} more` : ""}, not in the script's model. Read them (reads.kinds or reads.all) or drop them.`);
   }
-  const now = spec.result(ctx);
+  const read = () => {
+    const value = spec.result(ctx);
+    if (value && typeof value === "object" && "then" in value && typeof value.then === "function") {
+      refuse("result must return its value synchronously.");
+    }
+    return value;
+  };
+  const baseline = onWorkingWithout(ctx, "checks.whichChanged", [], "the current model", read);
+  if (!baseline.removed) refuse(baseline.why);
+  const now = baseline.value;
   const groups: WhichChangedGroup<T>[] = entries.map(([group, ids]) => {
-    const out = onWorkingWithout(ctx, "checks.whichChanged", ids, `group ${group}`, () => spec.result(ctx));
+    const out = onWorkingWithout(ctx, "checks.whichChanged", ids, `the model without group ${group}`, read);
     if (!out.removed) return { group, ids, removed: false, why: out.why, changes: null, restores: null };
     return {
       group, ids, removed: true, value: out.value,
