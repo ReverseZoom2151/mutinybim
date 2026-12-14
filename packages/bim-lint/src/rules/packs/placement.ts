@@ -47,6 +47,15 @@ function isSite(part: PartInstance, type: PartTypeElement): boolean {
   return flag(part.values.site) || flag(type.definition.typeValues.site) || flag(part.values.location);
 }
 
+/**
+ * A part that says it belongs outside the building's walls (idea 61): a fire department connection, a soffit or
+ * dry sidewall head, a wall hydrant. Its `location` (instance, then type) is `exterior` or `outside`.
+ */
+function isExterior(part: PartInstance, type: PartTypeElement): boolean {
+  const raw = part.values.location ?? type.definition.typeValues.location;
+  return typeof raw === "string" && /^(exterior|outside)$/i.test(raw.trim());
+}
+
 interface Placed {
   readonly part: PartInstance;
   readonly type: PartTypeElement;
@@ -112,6 +121,16 @@ function bandSurfacesNear(ctx: RuleContext, p: Placed): Surface[] {
   return ctx.surfacesNear({ min: { x: q.min.x - reach, y: q.min.y - reach, z: q.min.z }, max: { x: q.max.x + reach, y: q.max.y + reach, z: q.max.z } }).filter((s) => inBand(s, p.bottom) && !isSiteSurface(s));
 }
 
+/**
+ * Every surface of the building within reach of a part in plan, on any level, over or under it (idea 61): the
+ * building is judged as a whole, so a head high in a double-height room, a part under a roof past the floors, or a
+ * part over a podium is inside it. The site's slabs are not the building.
+ */
+function buildingSurfacesNear(ctx: RuleContext, p: Placed): Surface[] {
+  const reach = 60_960;
+  return ctx.surfacesNear({ min: { x: p.cx - reach, y: p.cy - reach, z: -1e9 }, max: { x: p.cx + reach, y: p.cy + reach, z: 1e9 } }).filter((s) => !isSiteSurface(s));
+}
+
 /** Floor elevations of our levels and the linked models' storeys. */
 function levelElevations(ctx: RuleContext): number[] {
   const out = elementsOfKind(ctx.model.elements, "level").map((l) => l.elevationMm);
@@ -173,16 +192,21 @@ export const placementRules: readonly RuleDef[] = [
     kinds: ["part"],
     run: (ctx, el) => {
       const p = placed(ctx, el);
-      if (!p || isSite(p.part, p.type)) return;
+      if (!p || isSite(p.part, p.type) || isExterior(p.part, p.type)) return;
+      // Nothing near its own height to compare with: stay quiet rather than guess.
       const band = bandSurfacesNear(ctx, p);
       if (band.length === 0) return;
-      const inside = ctx.surfacesAt(p.cx, p.cy).some((s) => inBand(s, p.bottom) && !isSiteSurface(s));
+      // Inside when any floor, roof, space or room of the building is over or under it, whatever its level.
+      const inside = ctx.surfacesAt(p.cx, p.cy).some((s) => !isSiteSurface(s));
       if (inside) return;
+      // The surfaces near its own height first, so a tie names the floor or roof at the part's level.
+      const inBandKeys = new Set(band.map((s) => s.key));
+      const building = [...band, ...buildingSurfacesNear(ctx, p).filter((s) => !inBandKeys.has(s.key))];
       // Rooms alone are where someone traced, not the building's edge: say what was compared.
-      const roomsOnly = band.every((s) => s.kind === "room" || s.kind === "space");
+      const roomsOnly = building.every((s) => s.kind === "room" || s.kind === "space");
       let nearest: Surface | null = null;
       let d = Infinity;
-      for (const s of band) {
+      for (const s of building) {
         const e = edgeDistance(p.cx, p.cy, s.outline);
         if (e < d) {
           d = e;

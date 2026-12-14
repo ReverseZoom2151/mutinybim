@@ -1,4 +1,4 @@
-import { elementsOfKind, elementValues, modelLevels, normalizeLevelName, type BimElement, type Component, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { elementsOfKind, elementValues, modelLevels, normalizeLevelName, surfaceFaceRow, type BimElement, type Component, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { clearanceReach } from "./clearance-reach";
 import { aabbOfPoints, boxConvex, p3, prismConvex, type Aabb, type Convex, type PairMeasure } from "./geometry/convex";
 import { convexHull2, elementName, elementShape, levelElevation, placedFloor, type BodyRole } from "./shapes";
@@ -194,6 +194,8 @@ export class IndexState {
   private surfaceLinkedModelOf = new Int32Array(1024).fill(-1);
   private surfaceLinkedIdxOf = new Int32Array(1024);
   private readonly surfaceSlotOf = new Map<string, number>();
+  /** Our own add-on roofs in the surface index: a move of the level they stand on re-reads their height. */
+  private readonly roofSurfaceIds = new Set<string>();
   private readonly surfaceFree: number[] = [];
   // Systems, types, and ceilings.
   private readonly systems = new Map<string, Set<string>>();
@@ -562,6 +564,13 @@ export class IndexState {
     const changed = new Set(ids);
     const out: BimElement[] = [];
     if (movedIds.size > 0) for (const el of elementsOfKind(next, ...LEVEL_ID_KINDS)) if (!changed.has(el.id) && movedIds.has(el.levelId)) out.push(el);
+    if (movedIds.size > 0) {
+      for (const id of this.roofSurfaceIds) {
+        const el = next[id];
+        const levelId: unknown = el ? Reflect.get(el, "levelId") : undefined;
+        if (el && !changed.has(id) && typeof levelId === "string" && movedIds.has(levelId)) out.push(el);
+      }
+    }
     for (const el of elementsOfKind(next, ...LEVEL_NAME_KINDS)) {
       if (changed.has(el.id)) continue;
       const name = el.partition?.level;
@@ -758,7 +767,10 @@ export class IndexState {
   }
 
   private putSurface(el: BimElement): void {
-    if (!NATIVE_SURFACE_KINDS.has(el.kind)) return;
+    if (!NATIVE_SURFACE_KINDS.has(el.kind)) {
+      this.putRoofSurface(el);
+      return;
+    }
     const id = el.id as string;
     const levelName = el.partition?.level ?? null;
     if (el.kind === "slab" && el.outline.length >= 3) {
@@ -772,6 +784,34 @@ export class IndexState {
       return;
     }
     this.dropSurface(id);
+  }
+
+  /**
+   * An add-on's roof (a kind whose surface face row says `roof`): its footprint, from the lowest underside to the
+   * highest top over its corners, so a part under it reads as inside the building (idea 61). Any other kind is not a surface.
+   */
+  private putRoofSurface(el: BimElement): void {
+    const id = el.id as string;
+    const face = surfaceFaceRow(el.kind);
+    const outline = face?.role === "roof" ? face.footprint(el, this.elements) : null;
+    if (!face || !outline || outline.length < 3) {
+      if (this.roofSurfaceIds.delete(id)) this.dropSurface(id);
+      return;
+    }
+    let top = -Infinity;
+    let bottom = Infinity;
+    for (const q of outline) {
+      const pair = face.faceAt(el, this.elements, q);
+      if (!pair) continue;
+      top = Math.max(top, pair.top);
+      bottom = Math.min(bottom, pair.underside);
+    }
+    if (!Number.isFinite(top) || !Number.isFinite(bottom)) {
+      if (this.roofSurfaceIds.delete(id)) this.dropSurface(id);
+      return;
+    }
+    this.roofSurfaceIds.add(id);
+    this.setSurface({ key: id, elementId: id, linked: null, name: face.label.toLowerCase(), kind: "roof", outline, bottom, top, level: el.partition?.level ?? null });
   }
 
   private ensureSurface(slot: number): void {
@@ -824,6 +864,7 @@ export class IndexState {
   }
 
   private dropSurface(key: string): void {
+    this.roofSurfaceIds.delete(key);
     const slot = this.surfaceSlotOf.get(key);
     if (slot === undefined) return;
     this.surfaceGrid.remove(slot);
