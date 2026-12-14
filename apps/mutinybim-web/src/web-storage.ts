@@ -10,6 +10,7 @@ import { createJsonFileLibraryAssetRepository, createLibraryAssetStore, type Lib
 import { ModelCreator } from "./model-creation";
 import { createModelFileStore, type ModelFileStore } from "./model-file-store";
 import { ModelStore } from "./models";
+import { workbookRegistry } from "./workbook-evidence";
 import type { NotePublicationModels } from "./note-publication";
 
 /**
@@ -34,6 +35,8 @@ export interface WebStorage<Models extends WebModels = WebModels> {
   readonly creator: WebModelCreator;
   readonly files: ModelFileStore;
   readonly library: LibraryAssetStore;
+  /** Private originals and bindings. Preserve the access callbacks through the final read or mutation. */
+  readonly workbooks: ReturnType<typeof workbookRegistry>;
   /** Signal pending operations to stop retrying. Keep all resources usable until close. */
   beginShutdown?(): void | Promise<void>;
   /** Drain writes and release only resources owned by this bundle. The app closes db afterwards. */
@@ -79,6 +82,7 @@ export function createLocalWebStorage({ config, db }: WebStorageContext): WebSto
   });
   return {
     models, creator, files, library,
+    workbooks: workbookRegistry(diskObjectStore(path.join(config.dataDir, "workbook-sources"))),
     beginShutdown: () => models.beginShutdown(),
     async close() {
       try { await models.flush(); }

@@ -17,7 +17,9 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import postcss from "postcss";
 import { WebSocketServer, type WebSocket } from "ws";
-import { parseAgentSubject, parseBranchModelId } from "@permitzip/bim-kernel";
+import { recordEvidenceRows } from "@permitzip/bim-script";
+import { readWorkbookUpload, WorkbookRefusal, type WorkbookCells } from "./workbook-evidence";
+import { parseAgentSubject, parseBranchModelId, projectModelForAudience, canonicalJson } from "@permitzip/bim-kernel";
 import { createDefaultThermalAnalysisRunner, resolveThermalWorkerEnv, TOOL_FAMILIES } from "@permitzip/bim-mcp";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
@@ -55,7 +57,7 @@ import { createLinkedHosts, LINK_STATE_PREFIX, linkedReturnFor, readLinkKeys, ty
 import { readReviewFeedback, requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { approvalPlanMode } from "./approval-plan-view";
 import { approvalPlanEvidence } from "./approval-plan";
-import { approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
+import { workbookPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
 import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { bindOAuthState, CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
@@ -351,7 +353,8 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
     const done = () => { inFlight.delete(work); };
     void work.then(done, done);
   }
-  const { models, creator, files: fileStore, library: libraryAssetStore } = storage;
+  const { models, creator, files: fileStore, library: libraryAssetStore, workbooks } = storage;
+  if (!workbooks) throw new Error("Provide workbook storage in the web storage bundle.");
   const siteContextHandler = createSiteContextHandler();
   const throttle = new Throttle(20, 10 * 60_000);
   const mailer = options.mailer !== undefined ? options.mailer : config.mail ? smtpMailer(config.mail) : null;
@@ -1287,6 +1290,7 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
       disconnect(model.id, null);
       // Before the model's own file is set aside: this never throws, so the files go even if that fails.
       await fileStore.removeStored(model.id, stored);
+      await workbooks.removeModel(model.id).catch(() => console.error("[mutinybim-web] workbook cleanup failed", { modelId: model.id }));
       await models.remove(model.id);
       console.log("[mutinybim-web] model deleted", { modelId: model.id, userId: user.id, files: stored.length });
       return redirect(res, `/models?deleted=${encodeURIComponent(model.name)}`);
@@ -1471,6 +1475,101 @@ function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, sto
         kind: "edit", key: null, landing: { format: "mutiny-note-publication/v1", noteId: note.id, revision: note.revision, digest: note.digest, publicNote },
       });
       return redirect(res, `/approvals/${approval.id}`);
+    }
+
+    const workbookRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/workbooks$/);
+    if (user && workbookRoute?.[1] && (method === "GET" || method === "POST")) {
+      const baseId = workbookRoute[1];
+      if (["branch", "record", "action", "index", "revision", "inventory"].some((key) => url.searchParams.getAll(key).length > 1)) {
+        throw new Refusal(400, "Choose one saved citation.");
+      }
+      const branch = url.searchParams.get("branch");
+      const scope = branch === null ? baseId : `${baseId}~${branch}`;
+      if (branch !== null && !parseBranchModelId(scope)) throw new Refusal(404, NO_FILE);
+      const admit = async () => {
+        const { model, access } = await reachableModel(user, baseId);
+        const copy = branch === null ? null : await models.copyAdmission(baseId, scope, user.id, access !== "view");
+        if (branch !== null && !copy) throw new Refusal(404, NO_FILE);
+        // Same principals as Main sharing and private-copy sharing. A root owner
+        // does not acquire control over someone else's private working copy.
+        const manage = branch === null ? access === "owner" : Boolean(copy?.canWrite &&
+          (await models.copySharing(baseId, user.id)).some((item) => item.id === branch && item.open));
+        const head = await models.headFor(baseId, scope);
+        if (!head || head.modelId !== scope) throw new Refusal(404, NO_FILE);
+        return { model, head, manage, name: copy?.name ?? model.name };
+      };
+      const { head, manage, name } = await admit();
+      const recordId = url.searchParams.get("record")?.trim() ?? "";
+      const saved = projectModelForAudience(head);
+      if (recordId && (!Object.hasOwn(saved.elements, recordId) || recordId.length > 256)) throw new Refusal(404, NO_FILE);
+      let rows: ReturnType<typeof recordEvidenceRows> = [];
+      try { if (recordId) rows = recordEvidenceRows(saved, recordId); }
+      catch { throw new Refusal(404, NO_FILE); }
+      const current = async (write: boolean) => {
+        try {
+          const fresh = await admit();
+          if ((write && !fresh.manage) || fresh.head.modelId !== head.modelId || fresh.head.revision !== head.revision) return false;
+          // The host may reload or reuse a model object. Check its current public citation.
+          return !recordId ||
+            canonicalJson(recordEvidenceRows(projectModelForAudience(fresh.head), recordId)) === canonicalJson(rows);
+        } catch { return false; }
+      };
+      if (url.searchParams.has("inventory")) {
+        if (!manage) throw new Refusal(403, "Only the person managing access can review registrations.");
+        if (url.searchParams.get("inventory") !== "1" || url.searchParams.has("record") || url.searchParams.has("index")) {
+          throw new Refusal(400, "Choose one registration list.");
+        }
+        const read = async () => {
+          const fresh = await admit();
+          return fresh.manage && fresh.head.modelId === head.modelId && fresh.head.revision === head.revision
+            ? projectModelForAudience(fresh.head) : null;
+        };
+        try {
+          let message: string | undefined;
+          if (method === "POST") {
+            if (url.searchParams.get("action") !== "remove-inactive" || url.searchParams.get("revision") !== String(head.revision)) {
+              throw new Refusal(409, "Refresh the registration list.");
+            }
+            const form = await readForm(req);
+            const identifiers = form.getAll("registration");
+            if (identifiers.length !== 1 || !/^[a-f0-9]{32}$/.test(identifiers[0] ?? "")) throw new Refusal(400, "Select one inactive registration.");
+            await workbooks.removeInactive(scope, identifiers[0]!, read);
+            message = "Removed the inactive registration and its stored file.";
+          }
+          const registrations = await workbooks.list(scope, read);
+          if (!await current(true)) throw new Refusal(404, NO_FILE);
+          return html(res, 200, workbookPage(config, user, { baseId, branch, name, revision: head.revision, recordId: "", rows: [], manage, registrations, message }), { "cache-control": "private, no-store" });
+        } catch (error) {
+          if (error instanceof WorkbookRefusal) throw new Refusal(409, error.message);
+          throw error;
+        }
+      }
+      let opened: { index: number; cells: WorkbookCells } | undefined;
+      let message: string | undefined;
+      if (method === "POST") {
+        const op = url.searchParams.get("action");
+        const index = Number(url.searchParams.get("index"));
+        const row = rows[index];
+        if (!recordId || !row || !Number.isSafeInteger(index) || String(index) !== url.searchParams.get("index") ||
+            url.searchParams.get("revision") !== String(head.revision)) throw new Refusal(409, "Reopen the saved citation and try again.");
+        const citation = { scope, recordId, index, row };
+        if (op !== "open" && !manage) throw new Refusal(403, "Only the person managing access can register or remove a workbook.");
+        try {
+          if (op === "open") opened = { index, cells: await workbooks.open(citation, () => current(false)) };
+          else if (op === "register") {
+            await workbooks.register(citation, await readWorkbookUpload(req), () => current(true));
+            message = "Registered the exact workbook for " + row.where + ".";
+          } else if (op === "remove") {
+            await workbooks.remove(citation, () => current(true));
+            message = "Removed the binding for " + row.where + ".";
+          } else throw new Refusal(400, "Choose a workbook action.");
+        } catch (error) {
+          if (error instanceof WorkbookRefusal) throw new Refusal(409, error.message);
+          throw error;
+        }
+      }
+      if (!await current(false)) throw new Refusal(404, NO_FILE);
+      return html(res, 200, workbookPage(config, user, { baseId, branch, name, revision: head.revision, recordId, rows, manage, opened, message }), { "cache-control": "private, no-store" });
     }
 
     const filesRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files$/);
