@@ -13,11 +13,11 @@
  *
  * See README.md here.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { GATE_USAGE, gateControls } from "./gate";
-import { checkReport, checkRunFolder, passKOf } from "./check-run";
+import { scoreRunFolder } from "./check-run";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
@@ -94,7 +94,7 @@ async function main(argv: readonly string[]): Promise<number> {
       return 2;
     }
     const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as {
-      agent_name: string; agent_builtin: boolean; request_set: { external?: boolean; file: string | null };
+      agent_name: string; agent_builtin: boolean; request_set: { external?: boolean; file: string | null; label?: string; sha256?: string; count?: number };
       planned_reps?: Record<string, number>;
     };
     // The reader and check write artifacts, so also protect a previously external run moved into a checkout.
@@ -117,16 +117,9 @@ async function main(argv: readonly string[]): Promise<number> {
         say(sealed);
         return 2;
       }
-      const set = requestsFile ? (parseRequestSet(readFileSync(requestsFile, "utf8")) as unknown as Record<string, unknown>[]) : null;
-      const results = checkRunFolder(dir, { requests: set, requestsLabel: requestsFile ? (!outside ? path.relative(root, requestsFile).split(path.sep).join("/") : "external request set") : null });
-      const lines = new Map<string, Record<string, unknown>>();
-      for (const r of results) {
-        const trace = path.join(dir, r.request_id, String(r.rep), "trace.jsonl");
-        const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
-        lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
-      }
-      const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines, manifest.planned_reps);
-      writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify(passKOf(results, lines, manifest.planned_reps), null, 2)}\n`);
+      // The overlay: a set whose lines replace the bank's by id. Its hash goes beside the bank's in every score.
+      const overlay = requestsFile ? { text: readFileSync(requestsFile), name: !outside ? path.relative(root, requestsFile).split(path.sep).join("/") : "external request set" } : null;
+      const report = scoreRunFolder(dir, manifest, overlay, (text) => parseRequestSet(text) as unknown as Record<string, unknown>[]);
       for (const line of report.lines) say(line);
       writeReader(dir);
       return report.gateProblems.length > 0 ? 1 : 0;
