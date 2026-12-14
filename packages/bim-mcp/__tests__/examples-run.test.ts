@@ -93,6 +93,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("blocking-input asks for the pad height every option waits on and ranks none, without applying anything", async () => {
+    const result = await run("blocking-input");
+    expect(result.steps).toBe(0);
+    expect(result.model.revision).toBe(0);
+    expect(result.report).toEqual([
+      { label: "Ask first", value: 'Every one of the 6 results waits on "pad height". Enter it first: ranking them before it is known would mean nothing.' },
+      { label: "Missing inputs", value: [{ input: "pad height", blocks: 6, of: 6 }, { input: "breaker rating", blocks: 2, of: 6 }] },
+      { label: "Ranked options", value: "Not ranked: every option is waiting on the same input." },
+    ]);
+    expect(result.label).toBe("Ask for pad height (6 of 6 options)");
+  }, 120_000);
+
   it("inverse trig part formulas resolve both atan2 quadrants and known values on the model", async () => {
     const result = await run("inverse-trig-part-formulas");
     expect(result.report).toEqual([{

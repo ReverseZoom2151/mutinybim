@@ -33,6 +33,7 @@ import type { ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll, type ModelSlice } from "./slice";
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
+import { blockingInputs, type BlockedResultInput, type BlockingInputsReport } from "./blocking-inputs";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -521,6 +522,14 @@ export const checks = {
           "checks.rebaseCommands needs a complete working model when head is omitted. Set reads: { all: true } or supply the full head snapshot.",
         )
       : onWorkingWithTouched(ctx, "checks.rebaseCommands", runRebase);
+  },
+  /**
+   * Per missing input, how many of a run's results it holds back, and the
+   * one to ask for first (`ask`). Each result says what it is missing
+   * (`missing: []` when complete); one that doesn't is refused, never ready.
+   */
+  blockingInputs(_ctx: ScriptContext, results: readonly BlockedResultInput[]): BlockingInputsReport {
+    return blockingInputs(results);
   },
   /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
   historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {

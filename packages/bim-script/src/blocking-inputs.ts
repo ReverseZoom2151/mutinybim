@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * `checks.blockingInputs`: which missing input holds back the most results in
+ * one run, so a script asks for that input before it ranks anything.
+ *
+ * When every option carries the same unknown (no pad height, say), demoting
+ * the flagged ones changes nothing and the "top three" mean nothing. Counting,
+ * per input, how many results it blocks shows that at once and names what to
+ * ask for. A result must say what it is missing, `missing: []` when nothing:
+ * a result that doesn't say is refused, never counted as ready.
+ */
+
+/** One result of a run and the inputs it couldn't be worked out without. */
+export interface BlockedResultInput {
+  /** The result's id in the run (an option, a sheet line, a room). */
+  readonly id: string;
+  /** The inputs it is waiting for, in words a person can enter ("pad height"). `[]` when it is complete. */
+  readonly missing: readonly string[];
+}
+
+/** One missing input and the results it holds back. */
+export interface BlockingInput {
+  readonly input: string;
+  /** How many results wait on it. */
+  readonly blocks: number;
+  /** True when every result of the run waits on it. */
+  readonly blocksAll: boolean;
+  /** The first ids it blocks, in run order (at most 10). */
+  readonly firstIds: readonly string[];
+}
+
+export interface BlockingInputsReport {
+  /** How many results were counted. */
+  readonly results: number;
+  /** Results waiting on at least one input. */
+  readonly blocked: number;
+  /** Results that said they miss nothing. */
+  readonly ready: number;
+  /** Every missing input, the one blocking most results first (ties by name). */
+  readonly inputs: readonly BlockingInput[];
+  /** The input to ask for first; null when nothing is missing. */
+  readonly top: BlockingInput | null;
+  /** Other inputs that block as many results as `top`. */
+  readonly tiedWithTop: readonly string[];
+  /** What to ask, in words. */
+  readonly ask: string;
+}
+
+const MAX_RESULTS = 10_000;
+const FIRST_IDS = 10;
+
+function refuse(message: string): never {
+  throw new Error(`checks.blockingInputs: ${message}`);
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
+/** Count, per missing input, how many of a run's results it blocks, and name the one to ask for first. */
+export function blockingInputs(results: readonly BlockedResultInput[]): BlockingInputsReport {
+  if (!Array.isArray(results)) refuse("give the run's results as a list of { id, missing }.");
+  if (results.length > MAX_RESULTS) refuse(`a run has at most ${MAX_RESULTS.toLocaleString("en-US")} results here (got ${results.length.toLocaleString("en-US")}); count them in parts.`);
+  const seen = new Set<string>();
+  const byInput = new Map<string, string[]>();
+  let blocked = 0;
+  results.forEach((raw: unknown, i) => {
+    const r = raw as { id?: unknown; missing?: unknown } | null;
+    const id = r && typeof r.id === "string" ? r.id.trim() : "";
+    if (id === "") refuse(`result ${i + 1} has no id.`);
+    if (seen.has(id)) refuse(`result ${id} is listed twice.`);
+    seen.add(id);
+    const missing = r?.missing;
+    if (!Array.isArray(missing)) refuse(`result ${id} doesn't say what it is missing. Give missing: [] when it is complete, so an unknown result isn't counted as ready.`);
+    const names = new Set<string>();
+    for (const m of missing as unknown[]) {
+      const name = typeof m === "string" ? m.trim() : "";
+      if (name === "") refuse(`result ${id} names an empty missing input; name each one in words ("pad height").`);
+      names.add(name);
+    }
+    if (names.size > 0) blocked++;
+    for (const name of names) {
+      const ids = byInput.get(name) ?? [];
+      ids.push(id);
+      byInput.set(name, ids);
+    }
+  });
+  const total = results.length;
+  const inputs: BlockingInput[] = [...byInput.entries()]
+    .map(([input, ids]) => ({ input, blocks: ids.length, blocksAll: ids.length === total, firstIds: ids.slice(0, FIRST_IDS) }))
+    .sort((a, b) => b.blocks - a.blocks || (a.input < b.input ? -1 : a.input > b.input ? 1 : 0));
+  const top = inputs[0] ?? null;
+  const tiedWithTop = top ? inputs.slice(1).filter((x) => x.blocks === top.blocks).map((x) => x.input) : [];
+  return { results: total, blocked, ready: total - blocked, inputs, top, tiedWithTop, ask: askWords(total, top, tiedWithTop) };
+}
+
+function askWords(total: number, top: BlockingInput | null, tied: readonly string[]): string {
+  if (total === 0) return "There are no results to count.";
+  if (!top) return `None of the ${plural(total, "result")} is waiting on a missing input.`;
+  const also = tied.length === 0 ? "" : ` ${tied.map((t) => `"${t}"`).join(", ")} ${tied.length === 1 ? "holds" : "hold"} back as many.`;
+  if (top.blocksAll && total > 1) return `Every one of the ${plural(total, "result")} waits on "${top.input}". Enter it first: ranking them before it is known would mean nothing.${also}`;
+  return `Enter "${top.input}" first: it holds back ${top.blocks.toLocaleString("en-US")} of ${plural(total, "result")}.${also}`;
+}

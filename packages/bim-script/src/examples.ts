@@ -51,6 +51,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["discipline", "intake board", "portable brief", "evidence", "missing items"],
   },
   {
+    name: "blocking-input",
+    title: "Ask for the input every option waits on",
+    builds: "Six synthetic options all missing the pad height: names it instead of ranking. With pad_height_known it names the breaker rating (2 of 6) and ranks four.",
+    topics: ["missing inputs", "blocking input", "options", "unknown", "ask first", "ranking"],
+  },
+  {
     name: "issue-variants",
     title: "Drawing review variants",
     builds: "Drafts a synthetic floor plan and two explicit review selections. Owner includes two walls and an appendix; submission includes one wall and one page. No issue is made.",
