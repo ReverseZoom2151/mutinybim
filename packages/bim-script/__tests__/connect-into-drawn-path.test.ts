@@ -13,7 +13,7 @@
  * planner's own path and the drawn one was lost.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, asRevision, executeCommand, gatedRecordFeatures, validateModel, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, connectIntoCommandSchemas, executeCommand, gatedRecordFeatures, validateModel, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { defineScript, equipment, routes, runScript, sliceModel, units, type ScriptOutput } from "@permitzip/bim-script";
 
@@ -49,6 +49,7 @@ function script(points?: readonly { x: number; y: number }[]) {
       ctx.edit({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
       const trunk = routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(12)), system: { id: "sa-1", kind: "supply_air", name: "Supply Air" }, height: mm(3000), points: [{ x: mm(0), y: mm(0) }, { x: mm(6000), y: mm(0) }], id: "trunk" });
       const vav = equipment.place(ctx, { level: "L1", type: "builtin:vav-8@2", at: { x: mm(4000), y: mm(VAV_Y) }, height: mm(3000), mark: "VAV-1", id: "vav-1" });
+      if (points?.length === 0) return;
       routes.connectInto(ctx, { from: [{ elementId: vav.id, port: "inlet" }], into: trunk.segment(1), id: "dl", ...(points ? { points: points.map((p) => ({ x: mm(p.x), y: mm(p.y) })) } : {}) });
     },
   });
@@ -66,6 +67,21 @@ const branchSegs = (model: ModelState): Seg[] => Object.values(model.elements).f
 const plan = (p: { x: number; y: number; z: number }) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
 
 describe("routes.connectInto along drawn points", () => {
+  it("keeps the path through command validation and refuses incompatible servers", async () => {
+    const { model } = await built([]);
+    const command = connectIntoCommandSchemas[0]!.parse({
+      type: "connect_into", from: [{ elementId: "vav-1", port: "inlet" }],
+      into: "trunk-s1", idPrefix: "dl", points: DOG_LEG,
+    });
+    expect(command.points).toEqual(DOG_LEG);
+    expect(connectIntoCommandSchemas[0]!.safeParse({ ...command, points: [] }).success).toBe(false);
+    const old = withUpgradePolicy((feature) => feature !== PROTOCOL_FEATURES.routingConnectIntoPoints, () => executeCommand(model, command));
+    expect(old.ok).toBe(false);
+    const connected = commit(model, [command]);
+    expect(branchSegs(connected).map((seg) => plan(seg.end))).toEqual([...DOG_LEG, { x: 2550, y: TRUNK_EDGE }]);
+    expect(validateModel(connected)).toEqual([]);
+  });
+
   it("follows the drawn dog-leg from the VAV's inlet square into the trunk, at the inlet's size, on the trunk's system", async () => {
     const { model } = await built(DOG_LEG);
     const segs = branchSegs(model);

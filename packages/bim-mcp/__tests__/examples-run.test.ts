@@ -31,6 +31,14 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("duct-dogleg follows both specified bends to the side of the trunk", async () => {
+    const { model } = await run("duct-dogleg");
+    const path = Object.values(model.elements).filter((e) => e.kind === "run_segment" && e.id.startsWith("sample-path-"));
+    expect(path.map((e) => e.kind === "run_segment" && [e.end.x, e.end.y])).toEqual([
+      [-32050, -29197.6], [-32450, -29597.6], [-32450, -29847.6],
+    ]);
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);
