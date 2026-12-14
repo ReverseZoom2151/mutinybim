@@ -36,6 +36,11 @@ it('keeps a walker on the chosen floor and sweeps through a door, stopping at a 
   expect(cross(1900)).toBeLessThan(0) // shoulder clips the jamb
   expect(cross(4500)).toBeLessThan(0)
   expect(cross(6500)).toBeLessThan(0)
+  const cabinet = { ...record('cabinet'), kind: 'component', category: 'casework', typeName: 'Cabinet', rotationDeg: 0,
+    position: { x: 1160, y: 380 }, size: { x: 120, y: 120 }, partition: wall.partition } as const
+  const jammed = walkFloor(modelWith(wall, door, cabinet), floor)
+  expect(jammed.clear(door.position)).toBe(false)
+  expect(jammed.clear(cabinet.position)).toBe(false)
   const spawn = walk.spawn(camera)!
   expect(walk.clear(spawn)).toBe(true)
   expect(walkingPose(spawn, floor).eye.z).toBe(4800)

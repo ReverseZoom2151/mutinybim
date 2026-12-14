@@ -2355,6 +2355,23 @@ export interface RunReachability { readonly system: string | null; readonly seed
 /** checks.orphanRuns: one system (id or name), and the seeds; absent seeds: every part joined to a run of the system, directly or through a fitting port. */
 export interface OrphanRunsOptions { readonly system?: string; readonly seeds?: readonly string[]; }
 /** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
+export interface EgressWalkSpec {
+  readonly level: string;
+  readonly path: readonly { readonly x: Measure; readonly y: Measure }[];
+  readonly corridorWidth: Measure;
+}
+export interface EgressWalkLeg {
+  readonly distance: Measure;
+  readonly clearWidth: Measure;
+  readonly limitingIds: readonly string[];
+}
+export interface EgressWalkResult {
+  readonly status: "measured" | "blocked" | "unknown";
+  readonly distance: Measure;
+  readonly clearWidth: Measure | null;
+  readonly legs: readonly EgressWalkLeg[];
+  readonly unresolvedIds: readonly string[];
+}
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";

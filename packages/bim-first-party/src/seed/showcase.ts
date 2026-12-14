@@ -41,7 +41,7 @@ import { activityMapShowcaseCommands } from "./activity-map-showcase";
 import { showcaseBudgetReview } from "./showcase-budget-review";
 import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
 import { CURATED_VISUAL_ASSETS, CURATED_VISUAL_ASSET_ID } from "../curated-visual-assets";
-import { DOOR_SCHEDULE, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE } from "@permitzip/bim-pack-architecture";
+import { evaluateEgressWalk, DOOR_SCHEDULE, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE } from "@permitzip/bim-pack-architecture";
 import {
   ADA_CURB_RAMP_TYPE,
   CIVIL_CLASS,
@@ -102,7 +102,7 @@ import {
   stormProfileHydraulicSeries,
 } from "@permitzip/bim-pack-civil";
 import { LIGHTING_FIXTURE_SCHEDULE } from "@permitzip/bim-pack-electrical";
-import { convert, parseQuantity, PROFILE_METRIC_MM, to } from "@permitzip/bim-units";
+import { convert, measure, measureIn, parseQuantity, PROFILE_METRIC_MM, to } from "@permitzip/bim-units";
 import { spaceUseCatalog, spaceUseRateTargets, standardNoteParagraphs } from "@permitzip/bim-library";
 import {
   AIR_DEVICE_SCHEDULE,
@@ -6212,11 +6212,29 @@ function buildShowcase(modelId: string): ModelState {
     },
   ]);
 
+  // Evaluate a disposable design option so the example does not alter project quantities.
+  const walkOption = runCmds(m, [{ type: "add_architecture", levelId: "L1", walls: [], rooms: [], openings: [],
+    casework: [{ componentId: "station-cabinet", typeName: "Station cabinet", position: { x: -27000, y: -29300 }, size: { x: 1000, y: 400 } }],
+  }]);
+  const walkRoute = { level: "L1", corridorWidth: measure("length", 1800, "mm"),
+    path: [-30000, -24000].map(x => ({ x: measure("length", x, "mm"), y: measure("length", -30000, "mm") })) };
+  const walkWidth = (model: ModelState) => {
+    const { clearWidth } = evaluateEgressWalk(model, walkRoute);
+    return clearWidth ? Math.round(measureIn(clearWidth, "mm")) + " mm" : "unknown";
+  };
   m = runCmds(m, [
     { type: "create_sheet", sheetId: "sheet-g023-audience", number: "G-023", name: "ISSUE AUDIENCE PREFLIGHT",
       discipline: "general", group: "Coordination", sortOrder: 811, titleBlock: "ansi_b_mutinybim" },
     { type: "add_drawing_item", itemId: "g023-frame", ownerId: "sheet-g023-audience", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
     { type: "add_drawing_item", itemId: "g023-hdr-rule", ownerId: "sheet-g023-audience", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "create_text_note", itemId: "note-g023-walk", ownerId: "sheet-g023-audience", at: { x: 28, y: 145 }, width: 290, textSize: 3.9,
+      paragraphs: [
+        { runs: [{ text: "STATION 0  /  SYNTHETIC CORRIDOR REVIEW", bold: true }] },
+        { runs: [{ text: "Continuous clear width over 6 m before cabinet placement = " + walkWidth(m) }] },
+        { runs: [{ text: "Clear width with a 400 mm deep cabinet = " + walkWidth(walkOption) }] },
+        { runs: [{ text: "Run egress-walk for the limiting element. Review turns and stair connections separately." }] },
+      ],
+    },
     { type: "create_text_note", itemId: "note-g023-audience", ownerId: "sheet-g023-audience", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC SUBMISSION PREFLIGHT  •  DO NOT ISSUE", bold: true }] },

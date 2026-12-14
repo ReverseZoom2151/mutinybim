@@ -628,6 +628,8 @@ describe("createShowcaseDemoModel", () => {
         expect(svg.replace(/\u00a0/g, " ")).toContain("90 mm interval needs review");
       }
       if (sh.number === "G-023") {
+        expect(svg.replace(/\u00a0/g, " ")).toContain("placement = 1800 mm");
+        expect(svg.replace(/\u00a0/g, " ")).toContain("cabinet = 1400 mm");
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
         expect(svg.replace(/\u00a0/g, " ")).toContain("SYNTHETIC SUBMISSION PREFLIGHT");
         expect(svg.replace(/\u00a0/g, " ")).toContain("Worksheet 3 cell C9");

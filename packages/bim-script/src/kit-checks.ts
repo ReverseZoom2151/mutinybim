@@ -1,4 +1,5 @@
-import { asStair, checkStairArrival, STAIR_ARRIVAL_RULE, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
+export type { EgressWalkSpec, EgressWalkLeg, EgressWalkResult } from "@permitzip/bim-pack-architecture";
+import { asStair, evaluateEgressWalk, type EgressWalkSpec, type EgressWalkResult, checkStairArrival, STAIR_ARRIVAL_RULE, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 import { findingOnLevel, LintEngine, activeLintRules, readLintConfig, rulesFor, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
@@ -426,6 +427,10 @@ export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, tou
 }
 
 export const checks = {
+  /** Measure a floor route against every obstacle in the working model. */
+  egressWalk(ctx: ScriptContext, spec: EgressWalkSpec): EgressWalkResult {
+    return onCompleteWorking(ctx, "checks.egressWalk", model => evaluateEgressWalk(model, spec));
+  },
   /**
    * Segments and fittings that reach no equipment: by default no part joined
    * to a run of `system`, directly (`run_segment.links`) or through a fitting

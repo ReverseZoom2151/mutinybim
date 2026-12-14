@@ -2488,6 +2488,13 @@ export default defineScript({
     topics: ["connector disposition", "connectorDispositions", "open_as_designed", "future port", "free connector", "unconnected port"],
   },
   {
+    name: "checks.egressWalk",
+    summary: "Measure a single floor egress walk with reads: { all: true }. Supply a level ID, a path of 2 to 65 measured points, and the full corridor width centered on each leg. Reports travel distance, limiting element IDs and the continuous straight clear width between the nearest limits on either side, even at different stations. Includes walls, furniture, casework, parts, stair flights and hinged doors. A blocked door swing seals the opening. Centerline contact returns blocked. Unresolved geometry or unsupported door operation yields unknown with null overall width unless already blocked. Leg widths cover known geometry only. Conservative plan envelopes in a 50 to 1750 mm floor band. Excludes turn clearance, inter-floor routing and code approval.",
+    signature: "egressWalk(ctx: ScriptContext, spec: EgressWalkSpec): EgressWalkResult",
+    example: KIT_EXAMPLE_SOURCES["egress-walk"]!,
+    topics: ["egress walk", "door swing", "corridor width", "clear width", "floor walk", "travel distance", "blocked door", "cabinet clearance"],
+  },
+  {
     name: "checks.stairArrival",
     summary: "Read a native stair by ID. Across the full final exit, slab material must begin within tolerance in the direction of travel, excluding authored holes. The floor takes the last rise. The same tolerance (default 12.7 mm) applies to arrivalMm versus slabTopMm. The top is the slab level plus offsetMm plus zero (top), half (center) or all (bottom) of the thickness. A legacy slab without placement tops out at its level. Status is valid, invalid, missing (confirmed absent target), unknown (incomplete data, slope, invalid rings or registered cutter) or unbound. The point in mm marks the exit or a gap, falling back to the foot for unresolved layouts. uncoveredWidthMm totals the missed spans. gapMm measures the gap at the marker if material lies ahead. This check covers neither landing depth, headroom, load capacity nor code compliance.",
     signature: "stairArrival(ctx: ScriptContext, stairId: string, spec?: { readonly tolerance?: Measure }): StairArrivalCheck",

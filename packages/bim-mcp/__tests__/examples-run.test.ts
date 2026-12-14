@@ -58,6 +58,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("egress-walk measures the corridor on both sides of the cabinet edit", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["egress-walk"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.report).toMatchObject([
+      { value: { status: "measured", clearWidth: { value: 1.8 } } },
+      { value: { status: "measured", clearWidth: { value: expect.closeTo(1.4) },
+        legs: [{ limitingIds: [expect.stringMatching(/^cabinet-/)] }] } },
+    ]);
+  });
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

@@ -1,28 +1,13 @@
-import {
-  elementsOfKind, hostSolidBlocks, levelOf, lineJoinsOf, pointInPolygon, tiltedZ, wallBodyProfile,
-  type HostBlock, type Level, type ModelState, type Vec2, type Wall,
-} from '@permitzip/bim-kernel'
+import { elementsOfKind, levelOf, pointInPolygon, tiltedZ, type HostBlock, type Level, type Vec2, type ModelState } from '@permitzip/bim-kernel'
+import { floorObstacles, WALKER_FOOT_Z, WALKER_HEAD_Z } from '@permitzip/bim-pack-architecture'
 import type { CameraPose } from './camera-paths'
 
 const RADIUS = 200
 const CELL = 4000
 const EYE_HEIGHT = 1600
-const WALKER_FOOT_Z = 50
-const WALKER_HEAD_Z = 1750
-
 export interface Walker extends Vec2 {
   readonly yaw: number
   readonly pitch: number
-}
-
-function wallOutline(wall: Wall): Vec2[] {
-  const { start, end, thickness } = wall
-  const length = Math.hypot(end.x - start.x, end.y - start.y)
-  if (!length) return []
-  const dx = -(end.y - start.y) * thickness / (2 * length)
-  const dy = (end.x - start.x) * thickness / (2 * length)
-  return [start, end].map(p => ({ x: p.x + dx, y: p.y + dy }))
-    .concat([end, start].map(p => ({ x: p.x - dx, y: p.y - dy })))
 }
 
 function touches(block: HostBlock, p: Vec2): boolean {
@@ -41,37 +26,20 @@ function touches(block: HostBlock, p: Vec2): boolean {
 export function walkFloor(model: ModelState, level: Level) {
   const cells = new Map<string, HostBlock[]>()
   const large: HostBlock[] = []
-  const walls: Wall[] = []
-  const levelWalls: Wall[] = []
-  for (const wall of elementsOfKind(model.elements, 'wall')) {
-    const wallLevel = levelOf(model.elements, wall)
-    if (!wallLevel) continue
-    const dz = wallLevel.elevationMm - level.elevationMm
-    const profile = wallBodyProfile(wall)
-    const minZ = profile && profile.length >= 2 ? Math.min(...profile.map(p => p.baseMm)) + dz : dz
-    const maxZ = profile && profile.length >= 2 ? Math.max(...profile.map(p => p.topMm)) + dz : dz + wall.height
-    if (minZ >= WALKER_HEAD_Z || maxZ <= WALKER_FOOT_Z) continue
-    walls.push(wall)
-    if (wallLevel.id === level.id) levelWalls.push(wall)
-    const blocks = hostSolidBlocks(model.elements, wall, wall.height, profile)
-      ?? [{ outline: lineJoinsOf(model.elements, wall.id)?.outline ?? wallOutline(wall), z0: 0, z1: wall.height }]
-    for (const rawBlock of blocks) {
-      if (!rawBlock.outline.length) continue
-      const block: HostBlock = dz === 0 ? rawBlock : { ...rawBlock, z0: rawBlock.z0 + dz, z1: rawBlock.z1 + dz }
-      if (!block.tilt0 && !block.tilt1 && (block.z0 >= WALKER_HEAD_Z || block.z1 <= WALKER_FOOT_Z)) continue
-      const xs = block.outline.map(p => p.x), ys = block.outline.map(p => p.y)
-      const x0 = Math.floor((Math.min(...xs) - RADIUS) / CELL), x1 = Math.floor((Math.max(...xs) + RADIUS) / CELL)
-      const y0 = Math.floor((Math.min(...ys) - RADIUS) / CELL), y1 = Math.floor((Math.max(...ys) + RADIUS) / CELL)
-      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 256) {
-        large.push(block)
-        continue
-      }
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-        const key = `${x},${y}`
-        const group = cells.get(key)
-        if (group) group.push(block)
-        else cells.set(key, [block])
-      }
+  const { walls, levelWalls, obstacles } = floorObstacles(model, level)
+  for (const block of obstacles) {
+    const xs = block.outline.map(p => p.x), ys = block.outline.map(p => p.y)
+    const x0 = Math.floor((Math.min(...xs) - RADIUS) / CELL), x1 = Math.floor((Math.max(...xs) + RADIUS) / CELL)
+    const y0 = Math.floor((Math.min(...ys) - RADIUS) / CELL), y1 = Math.floor((Math.max(...ys) + RADIUS) / CELL)
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 256) {
+      large.push(block)
+      continue
+    }
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+      const key = `${x},${y}`
+      const group = cells.get(key)
+      if (group) group.push(block)
+      else cells.set(key, [block])
     }
   }
   const clear = (p: Vec2) => {

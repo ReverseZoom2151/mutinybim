@@ -6,6 +6,7 @@ Checks a script runs on its own output before a person sees it.
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`checks.egressWalk`](#checksegresswalk): Measure a single floor egress walk with reads: { all: true }.
 - [`checks.stairArrival`](#checksstairarrival): Read a native stair by ID.
 - [`checks.clashes`](#checksclashes): Configurable coordination & clash check on the model as the script has it so far: filter by clash types (hard, self, soft, clearance, dedicated_space, ceiling, placement, connectors, junctions), minSeverity, level, ids, tolerances and maxFindings.
 - [`checks.clashReport`](#checksclashreport): Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full').
@@ -15,6 +16,51 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`checks.historyGraph`](#checkshistorygraph): Build a deterministic Git-style branch, commit and saved-version DAG (`lanes`, `nodes`, `edges` including fork and full/partial merge curves, ahead/behind counts) from Main and branch commits.
 - [`checks.collapseHistoryRows`](#checkscollapsehistoryrows): Collapse consecutive repetitive micro-commits on the same lane and actor into expandable groups while preserving branch tips, tags, fork points, and merge endpoints.
 - [`checks.orphanRuns`](#checksorphanruns): Segments and fittings that reach no equipment: by default no part joined to a run of `system`, directly (run_segment.links) or through a fitting port (run_fitting.ports[].link).
+
+## checks.egressWalk
+
+Measure a single floor egress walk with reads: { all: true }. Supply a level ID, a path of 2 to 65 measured points, and the full corridor width centered on each leg. Reports travel distance, limiting element IDs and the continuous straight clear width between the nearest limits on either side, even at different stations. Includes walls, furniture, casework, parts, stair flights and hinged doors. A blocked door swing seals the opening. Centerline contact returns blocked. Unresolved geometry or unsupported door operation yields unknown with null overall width unless already blocked. Leg widths cover known geometry only. Conservative plan envelopes in a 50 to 1750 mm floor band. Excludes turn clearance, inter-floor routing and code approval.
+
+```ts
+egressWalk(ctx: ScriptContext, spec: EgressWalkSpec): EgressWalkResult
+```
+
+Topics: egress walk, door swing, corridor width, clear width, floor walk, travel distance, blocked door, cabinet clearance
+
+<details><summary>Example script</summary>
+
+```ts
+/** Synthetic Station 0. Run with npm run example -- egress-walk.
+ * Clear width is a continuous strip per leg. Staggered obstacles can narrow
+ * that strip even when individual cross sections are wider.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const { mm } = units;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const path = [-30000, -24000].map(x => ({ x: mm(x), y: mm(-30000) }));
+    const route = { level, path, corridorWidth: mm(1800) };
+    ctx.edit({ type: "add_architecture", levelId: level, openings: [], rooms: [], casework: [],
+      walls: [-30950, -29050].map(y => ({
+        wallId: ctx.id("corridor"), start: { x: -30000, y }, end: { x: -24000, y }, thicknessMm: 100, heightMm: 2700,
+      })),
+    });
+    ctx.report("Empty corridor", checks.egressWalk(ctx, route));
+    ctx.edit({ type: "add_architecture", levelId: level, walls: [], openings: [], rooms: [],
+      casework: [{ componentId: ctx.id("cabinet"), typeName: "Station cabinet", position: { x: -27000, y: -29300 }, size: { x: 1000, y: 400 } }],
+    });
+    ctx.report("With cabinet", checks.egressWalk(ctx, route));
+    ctx.note({ publicNote: "Synthetic Station 0 corridor for geometric review only." });
+  },
+});
+```
+
+</details>
 
 ## checks.stairArrival
 
