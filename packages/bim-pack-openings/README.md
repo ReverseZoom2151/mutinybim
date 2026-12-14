@@ -95,6 +95,43 @@ rule reads, so no existing rule's `version` moves.
 The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
 accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
 
+0.11.0 collects four Openings changes (ideas 309, 326, 354 and 367). Three rules are added, each version 1; no
+existing rule's `version` moves:
+- `openings.printed_column` (idea 309, first step; entry point `openings.printedColumn`) adds one read.
+  `openings.exit_clear_width` shares its lookup and comparison with the read (`exitWidthVerdict`) and decides exactly
+  as before. A script gives one printed column read off an issued schedule (each door's mark and printed value, with
+  where it comes from) and names the rule; the read joins each printed row to the door with that mark and reads the
+  rule's verdict. It joins printed door widths to `openings.exit_clear_width`, and holds the printed width to
+  the same exit table row. Each row is `agree`, `disagree`, `not_checked`, `unreadable` (a printed value with no unit),
+  `unprinted`, `unmodelled` or `ambiguous` (a mark twice), never a pass by default. A disagreement is classed: a model
+  width that isn't the printed width is a proposed model error; a printed width the rule flags (or one at the limit) is
+  a proposed design question; a rule error (the table row is wrong for the door) is a person's call, given in `calls`,
+  which also overrides a proposal. The tolerance for "the same width" is the script's own. The worked script,
+  `examples/opt-in/openings-printed-column.ts`, uses a made-up printed schedule. For other rules, set
+  `tolerance` to `"exact"` and supply `supplied.source` and `supplied.verdicts` with the element ID, model
+  and printed text and the two verdicts. The example uses OP-5's actual operation and a sample brief.
+  Missing verdicts, including a changed printed value, leave the row unchecked. The rule author is
+  responsible for computing both verdicts from the same model and print issue.
+- Vision lites in rated doors (idea 326): the door field "Vision lite area (Openings)"
+  (`openings.lite_area`, m²), an optional `max_lite_area` column on the rating table, and two rules, each version 1:
+  `openings.vision_lite_area` and `openings.vision_lite_not_checked`. A rating table with a `max_lite_area` column
+  that isn't an area, or with a cell that isn't an area of 0 or more, is now refused when it is saved. No existing
+  rating threshold changes. The same saved wall row can carry glazing designations and temperature-rise limits,
+  with additional exit enclosure constraints. Four new rules report mismatches and missing evidence separately.
+- A door's lock function as typed data (idea 354, first step): the door field "Lock function (Openings)"
+  (`openings.lock_function`: PASSAGE, PRIVACY, STOREROOM, ENTRANCE or CLASSROOM), the lock-function table
+  (`openings.lock_function_table`, rows of a space use and a function it expects) and one layout rule, version 1:
+  `openings.lock_function_question`. No existing rule decides differently.
+- A door's secure side and its access-control devices placed by rule (idea 367, first step). No rule is added. The
+  door field "Secure side (Openings)" (`openings.secure_side`) is INWARD or OUTWARD, in the same terms as the door's
+  swing. `openings.door_devices` (entry point `openings.doorDevices`) puts the card reader on the free face beside the
+  latch jamb, the electric strike in the latch jamb, the door contact in the frame head, the request-to-exit device
+  (REX) on the secure face. The latch jamb is the one opposite the hinge as the plan draws it (the operation, else the handing), so
+  re-handing the door moves every device to the other jamb, and changing the secure side swaps the reader and the REX
+  between the faces. Every distance and height is the caller's (`mounting`); one not given stays null, and each value
+  says where it came from. The contact's height is the door's head. A pair, a double-acting door and a door that
+  doesn't swing aren't placed in this step, and the result says why. It reads only; a script places the devices.
+
 ## Loading it in a host (opt-in)
 
 The add-on stays a private, opt-in workspace package: no host installs it by default, and no host file names it. It
@@ -110,10 +147,12 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
    OP-4 on a short wall 14 m south of the first: a base cabinet in its leaf swing raises the plan-overlap warning,
    and a second cabinet just past its hinge stays clear. 0.10.0 adds OP-5, a 45 min rolling door in the 1-hour wall:
    the rating rule reads it like the hinged doors, and its only finding says pair hardware and leaf closing aren't
-   checked, since its operation doesn't say how many leaves it has. Sheet OP-101 also gets two notes, one on the rating
-   handover read and one on the access-gaps read. Called
+   checked, since its operation doesn't say how many leaves it has. Sheet OP-101 shows rating handover, access gaps and the 0.11.0 door review.
+   Run the examples served by the `openings.printed_column`, `openings.door_devices` and `openings.sort_findings`
+   reference topics. They compare the OP-1 width, locate all four OP-2 devices, and distinguish the OP-1 lite area
+   error from the OP-4 sleeping-room lock question. All limits and mountings are synthetic. Called
    directly, `openingsShowcaseCommands({ levelId, elements })` takes `origin` and `idPrefix` to keep them clear of
-   the host's own content. Batch 18: the example rating and exit tables go in once per model, under fixed ids, and
+   the host's own content. Batch 18: the example rating, exit and lock-function tables go in once per model, under fixed ids, and
    only for a table type the model has no table of at all. A second Showcase reuses the first one's tables, and a
    project's own tables (any scope or stage) are left to decide; `tables: "never"` adds none;
 3. for scripts, `bim_script_reference({ target_add_ons: ["openings"] })` lists the add-on reads below, and a script on
@@ -131,6 +170,8 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 | `openings.doorRatingHandover(model, doors)` | read-only rating handover for selected doors, with rating field provenance and supplied reading method |
 | `openings.accessGaps(model, levels)` | the doors whose security type has a card reader, and each one no access level given names |
 | `openings.closureLabel(model, doorId)` | a door's rating label and door-schedule cells, the same shape for a hinged or a rolling door; null otherwise |
+| `openings.printedColumn(model, input)` | a printed schedule column joined to a rule's verdict by door mark, each disagreement classed (model, rule or design) |
+| `openings.doorDevices(model, doorId, mounting?)` | a door's reader, strike, contact and REX placed from its handing and secure side, at the caller's mounting |
 | `openings.showcaseCommands(options)` | the Showcase sheet's commands (step 2) |
 
 Each entry has a summary, a signature and a worked example; a test runs every example. All are read only.
@@ -154,6 +195,8 @@ detached values.
 | `openings.door_rating_handover` | `{ doors: [{ elementId, readBy? }] }` (1–200 doors, one row each) | `{ doors }`, with status, annotation, rated duration where known, and reading method |
 | `openings.access_gaps` | `{ levels: [{ name, doors }] }` (door ids) | `{ readerDoors, unnamed, unclear, notes }`; `unnamed` lists the card-reader doors no level names |
 | `openings.closure_label` | `{ elementId }` | `{ elementId, closure, operation, hostId, rating, schedule }`; `label` is null, with `why`, for an element that isn't a door |
+| `openings.printed_column` | `{ rule, source, column, rows: [{ mark, value }], tolerance, supplied?, calls? }` (values and tolerance with their unit) | `{ counts, classes, rows: [{ mark, status, printedLength, modelLength, modelVerdict, printedVerdict, class?, why }], notes }` |
+| `openings.door_devices` | `{ elementId, mounting? }` (`reader`, `rex`: `{ alongMm?, heightMm? }`; `strike`: `{ heightMm? }`; `contact`: `{ alongMm? }`) | `{ placed: true, handing, secureSide, latchJamb, devices, notes }`, or `{ placed: false, why }` |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
 ```ts
@@ -178,9 +221,11 @@ Blank annotation, explicit NR/zero, and held/unreadable are distinct. None is re
   card reader when the opening library's "Reader" column for its security type starts with "Yes"; one that starts
   with "No" has none, and anything else (project-specific, TBD, a code the library doesn't hold) is listed as
   `unclear`, never guessed. A door that names no security type isn't counted as a reader door.
+- `printed_column` needs every door, since a printed mark with no door is one of the things it reports, and the built-in width check also needs the exit
+  table. For widths, a script whose reads leave out "opening" or "service_catalog" is refused.
 - `showcase_commands` keeps the once-per-model rule for the example tables, which reads the model's catalog records.
   When it can see none (the script's reads leave out "service_catalog", or the model has none), it refuses rather
-  than guess. `tables: "add"` says the model has no rating or exit table, and adds both; `tables: "never"` adds none.
+  than guess. `tables: "add"` says the model has no rating, exit or lock-function table and adds all three; `tables: "never"` adds none.
 
 `__tests__/opt-in-host.test.ts` runs this route with no host file changed: the Showcase seed with and without the
 pack, and a local tool server started with and without the list, on a model that pins the add-on and one that
@@ -274,6 +319,34 @@ Each check, and what it rests on:
   These three were one rule, `openings.rated_door_closing_latching`, before batch 13.
 - `openings.rated_door_hold_open` (error): flags such a door when its hardware set's hold-open is `mechanical`. A
   hold-open recorded as releasing on a fire or smoke signal isn't flagged.
+- `openings.vision_lite_area` (error, 0.11.0): a door in a rated wall whose vision lite area ("Vision lite area
+  (Openings)", all leaves together, in m²) is over the largest lite area the rating table gives for the wall's rating,
+  in its optional `max_lite_area` column (m² unless the column names another area unit; converted by bim-units). The
+  designer saves the limit; the add-on ships none. It reads the same table and row as the rating check, so it is
+  silent where `openings.rating_not_checked` speaks. A door with no lite area written is left unchecked, never passed
+  as "no lite": write 0 for a door with none.
+- `openings.vision_lite_not_checked` (info, 0.11.0): a door in a rated wall has a lite area written, but it can't be
+  compared: the value doesn't read as an area of 0 or more, the table has no `max_lite_area` column (for a lite above
+  0), or the table's rows for the wall disagree on it.
+- `openings.glazing_type_mismatch` compares the door's `openings.glazing_type` with the saved
+  `required_glazing_type` for the wall rating. Use the same project designation, including case, on
+  both. The check trims outer whitespace. A recorded zero lite area skips glazing. When a table
+  asks for glazing and the lite area is unknown, `openings.glazing_not_checked` requests evidence.
+- `openings.temperature_rise_over_limit` compares the door's `openings.temperature_rise` with
+  `max_temperature_rise`, including for solid doors. Use a temperature difference in K on the door.
+  Table columns default to K and can declare a difference unit such as `delta_degF`. Supply ratings
+  and limits on the same test basis. The reader cannot reconcile different test methods or durations.
+- Set `openings.exit_enclosure` to YES or NO explicitly. YES also checks `exit_max_lite_area`,
+  `exit_required_glazing_type` and `exit_max_temperature_rise` in the same row. The smaller of two
+  supplied maxima governs. A blank designation leaves exit-specific criteria unchecked. The rule
+  never infers an enclosure from a door mark, swing or egress designation.
+- Missing evidence, absent applicable criteria and conflicting rows produce information findings
+  (`openings.glazing_not_checked`, `openings.temperature_rise_not_checked` or
+  `openings.vision_lite_not_checked`). An independent known violation can still appear. Legacy
+  records with neither the new fields nor corresponding columns leave those comparisons inactive.
+  On OP-101 run `openings-sort-findings` to compare OP-1's sample glazing and rise, read OP-2's
+  missing rating and see the separate OP-4 lock question. No code limits or product classifications
+  ship with these checks.
 
 Every finding about a hardware set names the door and the set's record (batch 13).
 - `openings.hardware_set_missing` (warning): flags a door that names no hardware set saved in the model, once the
@@ -367,6 +440,17 @@ kept: a restraint is only a label and how it opens.
   `openings.egress_lock_key`'s claim, so the door gets one finding. The finding names the door and the set's record, so its id changes when the
   door names another set or the set is renamed: an acceptance of one set never covers another. An edit inside the
   same set that still needs more than one operation keeps the id (see "Accepting a finding").
+
+### A door's lock function, compared with the room uses beside it (0.11.0)
+
+- `openings.lock_function_question` (info): asks about a door whose lock function isn't one the saved lock-function
+  table expects for the use of a space on either side of it. The finding names the door, the space and the table, and
+  ends with a question: a difference is an owner and designer decision, never a pass or a fail.
+- The table is the designer's: rows of a space use (the pinned use's id or name, case ignored) and a lock function that
+  use expects; a use may have several rows. The add-on ships none and expects nothing of its own. A room's name never
+  changes a lock function: only a pinned use the table names does.
+- Not asked: a door with no lock function, a model with no usable table, a space with no use, or a use the table
+  doesn't name. The spaces read are the ones that hold a point 300 mm past each face of the wall at the door's centre.
 
 ### A door swing that overlaps furniture in plan
 

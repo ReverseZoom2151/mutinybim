@@ -54,6 +54,8 @@ describe("the Showcase sheet", () => {
   it("each door raises the findings the sheet is there to show", () => {
     const found = runPackLint(m, set).filter((f) => f.rule.startsWith("openings."));
     const rulesOf = (id: string) => [...new Set(found.filter((f) => f.elementIds.includes(id)).map((f) => f.rule))].sort();
+    expect(rulesOf("op-door-1")).toContain("openings.vision_lite_area");
+    expect(rulesOf("op-door-4")).toContain("openings.lock_function_question");
     expect(rulesOf("op-door-1")).toContain("openings.lib_not_assignable");
     expect(rulesOf("op-door-1")).toContain("openings.lib_egress_review");
     expect(rulesOf("op-door-1")).not.toContain("openings.exit_clear_width");

@@ -14,7 +14,7 @@
  */
 import { catalogRecords, type BimElement, type CatalogEntryType } from "@permitzip/bim-kernel";
 import { DOOR_SCHEDULE } from "./schedules";
-import { EXIT_TABLE_TYPE, LIBRARY_KEYS, OCCUPANT_LOAD_KEY, RATING_TABLE_TYPE } from "./ids";
+import { EXIT_ENCLOSURE_KEY, GLAZING_TYPE_KEY, TEMPERATURE_RISE_KEY, EXIT_TABLE_TYPE, LIBRARY_KEYS, LITE_AREA_KEY, LOCK_FUNCTION_KEY, LOCK_TABLE_SLOT, LOCK_TABLE_TYPE, OCCUPANT_LOAD_KEY, RATING_TABLE_LITE_COLUMN, RATING_TABLE_TYPE, SECURE_SIDE_KEY } from "./ids";
 
 /** Where the sheet's walls and doors go, and the prefix of every id it creates. */
 export interface ShowcaseOptions {
@@ -25,7 +25,7 @@ export interface ShowcaseOptions {
   /** Prefix for every id the commands create, and (when not the default) the mark of the sheet's and view's names. Default "op". */
   readonly idPrefix?: string;
   /**
-   * Batch 18 (#437 review): whether the example rating and exit tables go in. "if_missing" (the default) adds each
+   * Batch 18 (#437 review): whether the example rating, exit and lock tables go in. "if_missing" (the default) adds each
    * one only when the model has no table of that type at all (a second Showcase, or the project's own tables, any
    * scope or stage), so a model never holds two applicable tables because of the Showcase; it needs `elements`.
    * "never" adds none.
@@ -36,7 +36,7 @@ export interface ShowcaseOptions {
 }
 
 /** The example tables' ids: one per model, whatever the prefix, so even a repeated save is the same record. */
-export const OPENINGS_SHOWCASE_TABLE_IDS = { rating: "openings-showcase-rating-table", exit: "openings-showcase-exit-table" } as const;
+export const OPENINGS_SHOWCASE_TABLE_IDS = { rating: "openings-showcase-rating-table", exit: "openings-showcase-exit-table", lock: "openings-showcase-lock-table" } as const;
 
 /** The sheet's number and name. */
 export const OPENINGS_SHOWCASE_SHEET = { number: "OP-101", name: "OPENINGS (OPT-IN ADD-ON): DOOR HARDWARE" } as const;
@@ -64,6 +64,7 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
   const has = (type: string) => options.elements !== undefined && catalogRecords({ elements: options.elements }, type as CatalogEntryType).length > 0;
   const wantRating = mode === "if_missing" && !has(RATING_TABLE_TYPE);
   const wantExit = mode === "if_missing" && !has(EXIT_TABLE_TYPE);
+  const wantLock = mode === "if_missing" && !has(LOCK_TABLE_TYPE);
   const { x, y } = options.origin ?? { x: 0, y: 0 };
   const p = options.idPrefix ?? "op";
   const wall = `${p}-wall`;
@@ -109,10 +110,16 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
         columns: [
           { key: "wall_rating_hr", label: "Wall rating", unit: "h" },
           { key: "min_door_rating_hr", label: "Minimum door rating", unit: "h" },
+          { key: "required_glazing_type", label: "Example glazing" },
+          { key: "max_temperature_rise", label: "Temperature rise", unit: "K" },
+          { key: "exit_max_temperature_rise", label: "Exit temperature rise", unit: "K" },
+          { key: "exit_required_glazing_type", label: "Exit glazing" },
+          { key: "exit_max_lite_area", label: "Exit lite area", unit: "m2" },
+          { key: RATING_TABLE_LITE_COLUMN, label: "Largest vision lite", unit: "m2" },
         ],
         rows: [
-          [1, 0.6],
-          [2, 1.25],
+          [1, 0.6, "Sample A", 18, 12, "Sample A", 0.5, 0.5],
+          [2, 1.25, "Sample B", 12, 10, "Sample B", 0.25, 0.25],
         ],
         citation: { ...EXAMPLE },
       },
@@ -140,18 +147,30 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
   return [
     ...(wantRating ? [ratingTable] : []),
     ...(wantExit ? [exitTable] : []),
+    ...(wantLock ? [{
+      type: "save_catalog_entry",
+      entry: {
+        type: LOCK_TABLE_TYPE, id: OPENINGS_SHOWCASE_TABLE_IDS.lock, slot: LOCK_TABLE_SLOT, scope: "project",
+        name: "Example lock functions (Openings Showcase)",
+        columns: [{ key: "space_use", label: "Space use" }, { key: "lock_function", label: "Lock function" }],
+        rows: [["openings-demo-sleeping", "PRIVACY"]],
+        citation: { ...EXAMPLE },
+      },
+    }] : []),
     { type: "create_element", elementId: wall, kind: "wall", levelId, size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x, y }, end: { x: x + 9000, y } }, values: { "arch.fire_resistance": 1 } },
     hardwareSet("stair", "Stair exit: closer, latch, panic", {}),
     hardwareSet("office", "Office: electrified lock, fail-secure, free egress", { electrifiedLock: "fail_secure", egressSide: "free" }),
     hardwareSet("exterior", "Exterior: closer, latch", {}),
     door(1, 1500, {
       "arch.fire_rating": "60 min",
+      [LITE_AREA_KEY]: 0.8, [GLAZING_TYPE_KEY]: "Sample B", [TEMPERATURE_RISE_KEY]: 15, [EXIT_ENCLOSURE_KEY]: "YES",
       [OCCUPANT_LOAD_KEY]: 60,
       "openings.egress_direction": "INWARD",
       "openings.hardware_set": set("stair"),
       ...lib({ ...NO, doorType: "DT-HM-FR-60-SYS", frameType: "FT-HM-FR-60-SYS", hardwareSet: "HW-AC-STC46-98-9975-PANIC", securityType: "SEC-NONE", fire: "YES", fireRating: "60 min", egress: "YES" }),
     }),
     door(2, 4500, {
+      [SECURE_SIDE_KEY]: "INWARD", [EXIT_ENCLOSURE_KEY]: "NO", [LITE_AREA_KEY]: 0,
       "arch.fire_rating": "NR",
       "openings.hardware_set": set("office"),
       ...lib({ ...NO, doorType: "DT-HM-AC-STC46-1.6MM", frameType: "FT-HM-AC-STC46-1.6MM", hardwareSet: "HW-AC-STC46-L9492-EPT", securityType: "SEC-EM-READER", electrified: "YES", securityDevices: "YES" }),
@@ -163,14 +182,28 @@ export function openingsShowcaseCommands(options: ShowcaseOptions): readonly Rec
     // 0.9.0: the plan-overlap demo. OP-4 is right-hinged and opens north, so its leaf sweeps x 1095..1905 mm (from the
     // wall start), up to 810 mm out. The first cabinet sits in that sweep; the second starts 55 mm past the hinge jamb.
     { type: "create_element", elementId: swingWall, kind: "wall", levelId, size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x, y: y - 14000 }, end: { x: x + 3000, y: y - 14000 } } },
-    door(4, 1500, { "openings.hardware_set": set("exterior") }, swingWall),
+    door(4, 1500, { "openings.hardware_set": set("exterior"), [LOCK_FUNCTION_KEY]: "PASSAGE" }, swingWall),
+    { type: "create_space", spaces: [{
+      spaceId: `${p}-sleeping`, number: `OP-4${own}`, name: "Sample sleeping room", levelId,
+      use: { libraryId: "openings-demo", useId: "openings-demo-sleeping", name: "Sample sleeping room" },
+      outline: [{ x, y: y - 13900 }, { x: x + 3000, y: y - 13900 }, { x: x + 3000, y: y - 11000 }, { x, y: y - 11000 }],
+    }] },
     cabinet("in-swing", x + 1300, y - 13500),
     cabinet("clear", x + 2260, y - 13500),
     // 0.10.0 (#358): a rolling door in the same rated wall, with no library fields: the rating rule reads it like the others.
-    door(5, 3000, { "architecture.door_operation": "ROLLINGUP", "arch.fire_rating": "45 min", "openings.hardware_set": set("exterior") }),
+    door(5, 3000, { [LITE_AREA_KEY]: 0, [EXIT_ENCLOSURE_KEY]: "NO", [TEMPERATURE_RISE_KEY]: 15, "architecture.door_operation": "ROLLINGUP", "arch.fire_rating": "45 min", "openings.hardware_set": set("exterior") }),
     { type: "create_view", viewId: `${p}-view-door-hardware`, name: `Door Hardware Schedule (Openings)${own}`, viewType: "schedule", props: { discipline: "architecture", scheduleV2: structuredClone(DOOR_SCHEDULE.item.definition) } },
     { type: "create_sheet", sheetId: `${p}-sheet`, number: `${OPENINGS_SHOWCASE_SHEET.number}${own}`, name: `${OPENINGS_SHOWCASE_SHEET.name}${own}`, discipline: "architecture", group: "Openings (add-on)", sortOrder: 901 },
     { type: "place_viewport", viewportId: `${p}-vp-door-hardware`, sheetId: `${p}-sheet`, viewId: `${p}-view-door-hardware`, center: { x: 420, y: 300 } },
+    { type: "create_text_note", itemId: `${p}-review-note`, ownerId: `${p}-sheet`, at: { x: 320, y: 24 }, width: 300, textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "DOOR REVIEW  /  SYNTHETIC EXAMPLES", bold: true }] },
+        { runs: [{ text: "OP-1   Compare the printed width with the exit rule using openings.printed_column. Check its 0.8 m² vision lite against the saved rating table." }] },
+        { runs: [{ text: "OP-1   Sample B instead of A. Rise 15 K exceeds the sample exit limit of 12 K. OP-2 has no rise entered. Run openings.sort_findings." }] },
+        { runs: [{ text: "OP-2   Run openings.door_devices with sample mounting distances. The reader sits on the free face and the request-to-exit device on the secure face." }] },
+        { runs: [{ text: "OP-4   Is passage intended for this sleeping room? The sample lock table suggests privacy. Ask the designer before changing it." }] },
+        { runs: [{ text: "OP-5   Compare rolling operation with the sample printed column using supplied rule verdicts in openings.printed_column." }] },
+      ] },
     { type: "create_text_note", itemId: `${p}-rating-handover-note`, ownerId: `${p}-sheet`, at: { x: 24, y: 24 }, width: 270, textSize: 4,
       paragraphs: [
         { runs: [{ text: "RATING HANDOVER — SYNTHETIC EXAMPLE", bold: true }] },

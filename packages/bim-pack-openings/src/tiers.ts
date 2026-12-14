@@ -54,6 +54,7 @@ const PRODUCT_IDENTITY = "No code clause: specification product identity";
 const SCHEDULE = "No code clause: hardware schedule";
 const WEATHERING = "No code clause: project weathering and envelope specification";
 const ELECTRIFIED = "Owner requirement against the electrified hardware schedule";
+const GLAZING = "Glazing in fire doors: glazed area limits by closure or fire-separation rating";
 
 /** One row per rule. The compiler refuses a missing or unknown rule id. */
 export const RULE_BASIS: { readonly [K in AnyOpeningsRuleId]: RuleBasis } = {
@@ -63,7 +64,8 @@ export const RULE_BASIS: { readonly [K in AnyOpeningsRuleId]: RuleBasis } = {
     citation: slot("Same clause as openings.door_rating_mismatch"),
     // With no rating kind loaded the closing rules skip every door; with the host missing, or a wall rating that
     // doesn't read or reads as implausible, a door not rated itself.
-    notChecked: { standsFor: ["openings.door_rating_mismatch", "openings.rated_door_closer", "openings.rated_door_latching", "openings.rated_door_leaf_closing", "openings.rated_door_hold_open"] },
+    // Idea 326: the lite rules read the same table pick and row, so they go silent with it.
+    notChecked: { standsFor: ["openings.door_rating_mismatch", "openings.rated_door_closer", "openings.rated_door_latching", "openings.rated_door_leaf_closing", "openings.rated_door_hold_open", "openings.vision_lite_area", "openings.glazing_type_mismatch", "openings.temperature_rise_over_limit"] },
   },
   "openings.door_rating_mismatch": { tier: "life_safety", citation: slot("Closure fire-protection rating by fire-separation rating (the closure rating table)") },
   "openings.door_rating_unreadable": {
@@ -127,9 +129,18 @@ export const RULE_BASIS: { readonly [K in AnyOpeningsRuleId]: RuleBasis } = {
     citation: slot("Same clause as openings.rated_door_leaf_closing"),
     notChecked: { standsFor: ["openings.rated_door_leaf_closing", "openings.pair_hardware_missing", "openings.pair_hardware_on_single_leaf"] },
   },
+  // Idea 326: glazing in rated doors.
+  "openings.vision_lite_area": { tier: "life_safety", citation: slot(GLAZING) },
+  "openings.glazing_type_mismatch": { tier: "life_safety", citation: slot(GLAZING) },
+  "openings.glazing_not_checked": { tier: "life_safety", citation: slot(GLAZING), notChecked: { standsFor: ["openings.glazing_type_mismatch"] } },
+  "openings.temperature_rise_over_limit": { tier: "life_safety", citation: slot("Door temperature rise for this separation and exit enclosure") },
+  "openings.temperature_rise_not_checked": { tier: "life_safety", citation: slot("Door temperature rise for this separation and exit enclosure"), notChecked: { standsFor: ["openings.temperature_rise_over_limit"] } },
+  "openings.vision_lite_not_checked": { tier: "life_safety", citation: slot("Same clause as openings.vision_lite_area"), notChecked: { standsFor: ["openings.vision_lite_area"] } },
 
   // Layout rules (ids.ts LAYOUT_RULE_IDS). A leaf that can't open narrows the way out through the door.
   "openings.door_swing_plan_overlap": { tier: "coordination", citation: slot("Clear width and maneuvering clearance at doors; plan overlap only, height not checked") },
+  // Idea 354: a question, so the add-on leaves the decision undecided (an empty list: it stands for no other rule).
+  "openings.lock_function_question": { tier: "coordination", citation: slot("Owner and designer lock-function schedule by room use (project table)"), notChecked: { standsFor: [] } },
 
   // Opening-library rules (ids.ts LIBRARY_RULE_IDS, one per gate).
   // The four "record missing" rules (no door type, frame type, security type or weathering set) share one rule: each

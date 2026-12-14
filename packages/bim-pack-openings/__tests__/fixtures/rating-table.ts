@@ -22,3 +22,17 @@ export const TEST_RATING_TABLE = {
 export function saveTable(entry: Record<string, unknown> = TEST_RATING_TABLE, replaces?: string): Record<string, unknown> {
   return { type: "save_catalog_entry", entry, ...(replaces ? { replaces } : {}) };
 }
+
+/**
+ * Idea 326: the gate's table, the test-only table with the optional lite column. Invented numbers, as above: a door in a
+ * 1 h wall may have up to 0.5 m² of vision lite, in a 2 h wall up to 0.1 m².
+ */
+export const GATE_RATING_TABLE = {
+  ...TEST_RATING_TABLE,
+  columns: [...TEST_RATING_TABLE.columns, { key: "max_lite_area", label: "Largest vision lite", unit: "m2" },
+    { key: "required_glazing_type", label: "Glass" }, { key: "max_temperature_rise", label: "Rise", unit: "K" }],
+  rows: [
+    [1, 0.6, 0.5, "A", 12],
+    [2, 1.25, 0.1, "A", 12],
+  ],
+} as const;

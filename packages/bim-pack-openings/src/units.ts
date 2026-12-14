@@ -32,6 +32,27 @@ export function toMillimetres(value: number, unit: string | undefined): number |
 /** Millimetres per one of `unit` (none means millimetres), or null when it isn't a length. */
 export const millimetresPer = (unit: string | undefined): number | null => toMillimetres(1, unit);
 
+/** The area unit a column's `unit` names in bim-units' registry (none means square metres), or null when it isn't an area. */
+export function areaUnitOf(unit: string | undefined): UnitFor<"area"> | null {
+  const text = (unit ?? "").trim();
+  return text === "" ? "m2" : (findUnit(text, "area") as UnitFor<"area"> | null);
+}
+
+/** Idea 326: `value` written in `unit`, in square metres, converted by bim-units; null when the unit isn't an area. */
+export function toSquareMetres(value: number, unit: string | undefined): number | null {
+  const u = areaUnitOf(unit);
+  return u === null ? null : convert(value, u, "m2");
+}
+
+/** Square metres per one of `unit` (none means square metres), or null when it isn't an area. */
+export const squareMetresPer = (unit: string | undefined): number | null => toSquareMetres(1, unit);
+
+/** Temperature rise is a difference. Never apply an absolute temperature offset. */
+export function riseKelvin(value: number, unit: string | undefined): number | null {
+  const u = findUnit(unit?.trim() || "K", "temperature_delta") as UnitFor<"temperature_delta"> | null;
+  return u === null ? null : convert(value, u, "K");
+}
+
 /** A model length in millimetres, in feet (a finding's `at`), converted by bim-units. */
 export const feetOf = (mm: number): number => convert(mm, "mm", "ft");
 

@@ -6,9 +6,11 @@
 import type { BimElement, CatalogEntryTypeRow } from "@permitzip/bim-kernel";
 import { lookupTableProblems, lookupTableSchema } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
-import { RATING_TABLE_DOOR_COLUMN, RATING_TABLE_PREFIX, RATING_TABLE_SLOT, RATING_TABLE_TYPE, RATING_TABLE_WALL_COLUMN } from "./ids";
+import { RATING_TABLE_DOOR_COLUMN, RATING_TABLE_LITE_COLUMN, RATING_TABLE_PREFIX, RATING_TABLE_SLOT, RATING_TABLE_TYPE, RATING_TABLE_WALL_COLUMN } from "./ids";
 import { pickTable, type TablePick } from "./table-pick";
-import { cellProblem, hoursPer, missingColumns, unitProblems } from "./units";
+import { riseKelvin, areaUnitOf, cellProblem, conversionProblem, hoursPer, missingColumns, squareMetresPer, toSquareMetres, unitProblems } from "./units";
+
+const AREA_WORDS = "an area (m2, mm2, ft2, in2 or another area bim-units knows)";
 
 export const RATING_TABLE_SCHEMA = lookupTableSchema
   .extend({
@@ -29,6 +31,30 @@ export const RATING_TABLE_SCHEMA = lookupTableSchema
       cellProblem(t.columns, t.rows, RATING_TABLE_DOOR_COLUMN, "the minimum door rating must be a number of 0 or more"),
     ];
     for (const message of cells) if (message !== null) ctx.addIssue({ code: "custom", message });
+    // Idea 326: the optional lite column, when the table has one: an area, every row a number of 0 or more.
+    for (const message of unitProblems(t.columns, [RATING_TABLE_LITE_COLUMN], squareMetresPer, AREA_WORDS)) ctx.addIssue({ code: "custom", message });
+    for (const key of ["required_glazing_type", "exit_required_glazing_type"]) {
+      const col = t.columns.findIndex(c => c.key === key);
+      if (col < 0) continue;
+      if (t.columns[col]!.unit) ctx.addIssue({ code: "custom", message: `column ${key} must have no unit` });
+      const row = t.rows.findIndex(r => typeof r[col] !== "string" || !(r[col] as string).trim() || (r[col] as string).trim().length > 80);
+      if (row >= 0) ctx.addIssue({ code: "custom", message: `column ${key}, row ${row + 1}: supply a glazing designation of 1–80 characters` });
+    }
+    for (const key of ["max_temperature_rise", "exit_max_temperature_rise", "exit_max_lite_area"]) {
+      const area = key === "exit_max_lite_area";
+      const convert = area ? toSquareMetres : riseKelvin;
+      const words = area ? AREA_WORDS : "a temperature difference";
+      for (const message of [
+        ...unitProblems(t.columns, [key], u => convert(1, u), words),
+        cellProblem(t.columns, t.rows, key, "expected a number of 0 or more"),
+        conversionProblem(t.columns, t.rows, key, convert, area ? "square metres" : "kelvins"),
+      ]) if (message !== null) ctx.addIssue({ code: "custom", message });
+    }
+    const lite = [
+      cellProblem(t.columns, t.rows, RATING_TABLE_LITE_COLUMN, "the largest vision lite area must be an area of 0 or more"),
+      conversionProblem(t.columns, t.rows, RATING_TABLE_LITE_COLUMN, toSquareMetres, "square metres"),
+    ];
+    for (const message of lite) if (message !== null) ctx.addIssue({ code: "custom", message });
   });
 
 export type RatingTableEntry = z.infer<typeof RATING_TABLE_SCHEMA>;
@@ -136,4 +162,68 @@ export function minDoorRating(elements: Elements, wallHours: number): TableLooku
   const most = Math.max(...nums);
   if (most - Math.min(...nums) > SAME) return { s: "bad", name: table.name, problem: `rows for a ${wallHours} h wall disagree` };
   return { s: "ok", name: table.name, minHours: most, recordId: pick.recordId };
+}
+
+/** Use only the same stage, scope and wall row as the primary rating check. */
+export function glazingCriteria(elements: Elements, wallHours: number) {
+  const pick = pickTable(elements, RATING_TABLE_TYPE, RATING_TABLE_SCHEMA, pickCache);
+  if (pick.s !== "ok" || minDoorRating(elements, wallHours).s !== "ok") return null;
+  const { columns, rows } = pick.table;
+  const wi = columns.findIndex(c => c.key === RATING_TABLE_WALL_COLUMN);
+  const factor = hoursPer(columns[wi]!.unit)!;
+  const matching = rows.filter(r => Math.abs(Number(r[wi]) * factor - wallHours) <= SAME);
+  function criterion(key: string) {
+    const i = columns.findIndex(c => c.key === key);
+    if (i < 0) return undefined;
+    const values = matching.map(r => {
+      if (key.endsWith("glazing_type")) return String(r[i]).trim();
+      const convert = key.endsWith("lite_area") ? toSquareMetres : riseKelvin;
+      return convert(Number(r[i]), columns[i]!.unit);
+    });
+    return new Set(values).size === 1 ? values[0] : null;
+  }
+  return { criterion, recordId: pick.recordId, name: pick.table.name };
+}
+
+export type LiteLimit =
+  /** The rating check itself can't run, or finds no row: `openings.rating_not_checked` says why. */
+  | { readonly s: "no_rating" }
+  /** The table has no lite column: it sets no lite limit. */
+  | { readonly s: "no_column"; readonly name: string; readonly recordId: string }
+  | { readonly s: "bad"; readonly name: string; readonly problem: string; readonly recordId: string }
+  | { readonly s: "ok"; readonly name: string; readonly maxM2: number; readonly recordId: string };
+
+/**
+ * Idea 326: the largest vision lite area, in square metres, the applicable rating table allows a door in a wall of
+ * `wallHours`, from its optional `max_lite_area` column. It reads the table only where the rating check reads it (the
+ * same pick, the same rows), so a table the rating check can't use gives `no_rating`. Rows for the wall must agree on
+ * the limit; a cell or unit that doesn't read stops it. The add-on ships no limit and never falls back to one.
+ */
+export function maxLiteArea(elements: Elements, wallHours: number): LiteLimit {
+  const rating = minDoorRating(elements, wallHours);
+  if (rating.s !== "ok") return { s: "no_rating" };
+  const pick = pickTable(elements, RATING_TABLE_TYPE, RATING_TABLE_SCHEMA, pickCache);
+  if (pick.s !== "ok") return { s: "no_rating" };
+  const table = pick.table;
+  const name = table.name;
+  const recordId = pick.recordId;
+  const li = table.columns.findIndex((c) => c.key === RATING_TABLE_LITE_COLUMN);
+  if (li < 0) return { s: "no_column", name, recordId };
+  const unit = table.columns[li]!.unit;
+  if (areaUnitOf(unit) === null) return { s: "bad", name, recordId, problem: unitProblems(table.columns, [RATING_TABLE_LITE_COLUMN], squareMetresPer, AREA_WORDS)[0]! };
+  const wi = table.columns.findIndex((c) => c.key === RATING_TABLE_WALL_COLUMN);
+  const wallPer = hoursPer(table.columns[wi]!.unit)!;
+  const limits: number[] = [];
+  for (const row of table.rows) {
+    const w = row[wi];
+    if (typeof w !== "number" || Math.abs(w * wallPer - wallHours) > SAME) continue;
+    const v = row[li];
+    // The schema refuses a bad cell when the table is saved; this guard reads a record stored past it.
+    const m2 = typeof v === "number" && Number.isFinite(v) && v >= 0 ? toSquareMetres(v, unit) : null;
+    if (m2 === null || !Number.isFinite(m2)) return { s: "bad", name, recordId, problem: `the largest vision lite area for a ${wallHours} h wall isn't an area of 0 or more` };
+    limits.push(m2);
+  }
+  // minDoorRating found a row for this wall, so there is at least one.
+  if (Math.max(...limits) - Math.min(...limits) > 1e-9) return { s: "bad", name, recordId, problem: `rows for a ${wallHours} h wall disagree on ${RATING_TABLE_LITE_COLUMN}` };
+  return { s: "ok", name, maxM2: limits[0]!, recordId };
 }

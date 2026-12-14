@@ -24,10 +24,14 @@ const EXPECTED: Record<string, unknown> = {
   "openings.sortFindings": ["b life_safety", "a coordination"],
   "openings.records": ["WEATHERING_SETS: Normal exterior hollow-metal complete weathering parent"],
   // The model already holds the example tables, so the commands add none: the sets, doors, the plan-overlap demo (a
-  // wall, its door and two cabinets), the rolling door OP-5, view, sheet, viewport, the rating handover note and the card reader review note.
-  "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_element", "create_hosted", "create_element", "create_element", "create_hosted", "create_view", "create_sheet", "place_viewport", "create_text_note", "create_text_note"],
+  // wall, its door, sleeping room and two cabinets), the rolling door OP-5, view, sheet, viewport, the three review notes.
+  "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_element", "create_hosted", "create_space", "create_element", "create_element", "create_hosted", "create_view", "create_sheet", "place_viewport", "create_text_note", "create_text_note", "create_text_note"],
   // Idea #371: the electrified office door has a card reader; the one level names only the stair door, which has none.
   "openings.accessGaps": ["OP-2 has a card reader but no access level"],
+  // Idea 309: the stair exit door's printed width is its modelled width; the doors the printed column leaves out are listed, not passed.
+  "openings.printedColumn": ["OP-1: agree", "OP-2: unprinted", "OP-3: unprinted", "OP-4: unprinted", "OP-5: unprinted"],
+  // Idea #367: OP-2 has a secure side, so its reader goes on the free face.
+  "openings.doorDevices": "RIGHT hinge; reader rule: free face, past the latch jamb by the supplied offset",
 };
 
 /** The batch 16 check, kept here to show what it let through. */

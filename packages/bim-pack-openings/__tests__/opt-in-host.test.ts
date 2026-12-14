@@ -221,6 +221,52 @@ export default defineScript({
     expect(body.status).toBe("reported");
   }, 120_000);
 
+  it("distinguishes a vision lite limit from a lock function design question on OP-101", async () => {
+    const example = OPT_IN_EXAMPLE_SOURCES["openings-sort-findings"] ?? "";
+    expect(await reference({ target_add_ons: ["openings"], topic: "openings.sort_findings" })).toMatchObject({ example });
+    const body = await run("handover-pinned", example, declaredReads(example));
+    expect(body.status).toBe("reported");
+    expect(body.report?.[0]?.value).toMatchObject({ findings: [
+      { rule: "openings.glazing_type_mismatch", severity: "error", message: expect.stringContaining("Sample B, required Sample A") },
+      { rule: "openings.temperature_rise_over_limit", severity: "error", message: expect.stringContaining("15 K, required at most 12 K") },
+      { rule: "openings.vision_lite_area", severity: "error", message: expect.stringContaining("OP-1") },
+      { rule: "openings.temperature_rise_not_checked", severity: "info", message: expect.stringContaining("OP-2") },
+      { rule: "openings.lock_function_question", severity: "info", message: expect.stringContaining("OP-4") },
+    ] });
+  }, 120_000);
+
+  it("the reference places all four devices on the electrified OP-2 door", async () => {
+    const example = OPT_IN_EXAMPLE_SOURCES["openings-door-devices"] ?? "";
+    expect(await reference({ target_add_ons: ["openings"], topic: "openings.door_devices" })).toMatchObject({ example });
+    const body = await run("handover-pinned", example, declaredReads(example));
+    expect(body.status).toBe("reported");
+    expect(body.report?.[0]?.value).toMatchObject({
+      placed: true, mark: "OP-2", devices: [
+        { device: "reader", at: "free", x_mm: 3900, y_mm: -100 },
+        { device: "strike", x_mm: 4050, y_mm: 0 },
+        { device: "contact", x_mm: 4150, y_mm: 0 },
+        { device: "rex", at: "secure", x_mm: 3900, y_mm: 100 },
+      ],
+    });
+  }, 120_000);
+
+  it("the reference's printed-column example joins a made-up printed width column to the exit-width rule, read only", async () => {
+    const example = OPT_IN_EXAMPLE_SOURCES["openings-printed-column"] ?? "";
+    expect(await reference({ target_add_ons: ["openings"], topic: "openings.printed_column" })).toMatchObject({ example });
+    const body = await run("handover-pinned", example, declaredReads(example));
+    expect(body.status).toBe("reported");
+    expect(body.report?.[1]?.value).toMatchObject({ rule: "example.rolling_requested", counts: { disagree: 1 }, classes: { model: 1 } });
+    const joined = body.report?.[0]?.value as { counts: Record<string, number>; rows: { mark: string; status: string; class?: { value: string; by: string } }[] };
+    expect(joined.rows.filter((r) => ["OP-1", "OP-2", "OP-9"].includes(r.mark)).map((r) => [r.mark, r.status, r.class?.value ?? null])).toEqual([
+      ["OP-1", "disagree", "model"],
+      ["OP-2", "not_checked", null],
+      ["OP-9", "unmodelled", null],
+    ]);
+    // The Showcase's other doors aren't in the printed column: listed as unprinted, never as agreeing.
+    expect(joined.counts).toMatchObject({ agree: 0, disagree: 1, unmodelled: 1 });
+    expect(joined.rows.filter((r) => !["OP-1", "OP-2", "OP-9"].includes(r.mark)).every((r) => r.status === "unprinted")).toBe(true);
+  }, 120_000);
+
   it("the reference's Showcase example proposes the Openings sheet on a pinned Showcase", async () => {
     const example = OPT_IN_EXAMPLE_SOURCES.showcase ?? "";
     expect(example).toContain(".showcase_commands");

@@ -1,6 +1,8 @@
 /** The door field this add-on owns: the id of a hardware-set record, typed on each door. */
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
-import { HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, PARAMETER_SET_ID } from "./ids";
+import { SECURE_SIDES } from "./devices";
+import { LOCK_FUNCTIONS } from "./lock-function";
+import { GLAZING_TYPE_KEY, TEMPERATURE_RISE_KEY, EXIT_ENCLOSURE_KEY, HARDWARE_SET_KEY, LIBRARY_KEYS, LIBRARY_PARAMETER_SET_ID, LITE_AREA_KEY, LOCK_FUNCTION_KEY, PARAMETER_SET_ID, SECURE_SIDE_KEY } from "./ids";
 
 export const OPENINGS_PARAMETER_SET: PackParameterSet = {
   id: PARAMETER_SET_ID,
@@ -14,6 +16,52 @@ export const OPENINGS_PARAMETER_SET: PackParameterSet = {
       maxLength: 40,
       group: "Openings",
       description: "The id of a hardware-set record saved in this model. Separate from the library's free-text Hardware set field.",
+    },
+    {
+      // Idea 326.
+      key: LITE_AREA_KEY,
+      label: "Vision lite area (Openings)",
+      classes: ["arch.door"],
+      valueType: "quantity",
+      kind: "area",
+      unit: "m2",
+      group: "Openings",
+      description: "The glazed area of the door's vision lites, all leaves together, as the designer supplies it. Blank is not known, never no lite: write 0 for a door with none. Checked against the rating table's max_lite_area column.",
+    },
+    {
+      key: GLAZING_TYPE_KEY, label: "Glazing type (Openings)", classes: ["arch.door"],
+      valueType: "text", maxLength: 80, group: "Openings",
+      description: "Project glazing designation for a door with a vision lite. Match the rating table text exactly.",
+    },
+    {
+      key: TEMPERATURE_RISE_KEY, label: "Temperature rise (Openings)", classes: ["arch.door"],
+      valueType: "quantity", kind: "temperature_delta", unit: "K", group: "Openings",
+      description: "Door temperature-rise rating on the test basis used by the project table. Supply a difference in kelvins.",
+    },
+    {
+      key: EXIT_ENCLOSURE_KEY, label: "Exit enclosure (Openings)", classes: ["arch.door"],
+      valueType: "choice", choices: ["YES", "NO"], group: "Openings",
+      description: "Does this door serve an exit enclosure? Blank leaves enclosure-specific comparisons unchecked.",
+    },
+    {
+      // Idea 354.
+      key: LOCK_FUNCTION_KEY,
+      label: "Lock function (Openings)",
+      classes: ["arch.door"],
+      valueType: "choice",
+      choices: [...LOCK_FUNCTIONS],
+      group: "Openings",
+      description: "What the lock does, as the owner and designer chose it. Compared with the lock-function table saved in this model, for the room uses on each side; a difference is asked about, never failed. Blank: not chosen yet.",
+    },
+    {
+      // Idea 367.
+      key: SECURE_SIDE_KEY,
+      label: "Secure side (Openings)",
+      classes: ["arch.door"],
+      valueType: "choice",
+      choices: [...SECURE_SIDES],
+      group: "Openings",
+      description: "Which face of the wall is the secure side, in the same terms as the door's swing (INWARD or OUTWARD). The door-devices read puts the card reader on the other face and the request-to-exit device on this one. Blank: not decided, so neither is placed.",
     },
   ],
 };

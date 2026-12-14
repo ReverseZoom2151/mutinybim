@@ -76,6 +76,8 @@ function widthOf(door: Door): number | null {
   return typeof w === "number" && Number.isFinite(w) && w > 0 ? w : null;
 }
 
+type Elements = Parameters<typeof exitRow>[0];
+
 interface ExitFacts {
   readonly door: Door;
   readonly name: string;
@@ -83,15 +85,59 @@ interface ExitFacts {
   readonly row: Extract<ExitLookup, { s: "ok" }>;
 }
 
+type Lookup = { readonly s: "not_exit" } | { readonly s: "not_checked"; readonly why: string } | { readonly s: "ok"; readonly door: Door; readonly occupants: number; readonly row: Extract<ExitLookup, { s: "ok" }> };
+
+/** The exit door's load and table row, or why there are none. */
+function lookup(elements: Elements, el: Parameters<RuleDef["run"]>[1]): Lookup {
+  const door = doorOf(el);
+  if (!door || !isExitDoor(door)) return { s: "not_exit" };
+  // Batch 12: a door designated No isn't an exit door, and one whose designation doesn't read isn't checked here.
+  if (exitDesignation(door).s === "bad") return { s: "not_checked", why: "its exit designation doesn't read as Yes or No" };
+  const load = occupantLoad(door);
+  if (load.s === "unset") return { s: "not_checked", why: "no occupant load is supplied" };
+  if (load.s === "bad") return { s: "not_checked", why: "its occupant load isn't a positive number" };
+  const row = exitRow(elements, load.occupants);
+  return row.s === "ok" ? { s: "ok", door, occupants: load.occupants, row } : { s: "not_checked", why: "no exit table row can be read for it" };
+}
+
 /** The exit door's load and table row; null when the door isn't an exit door or the check can't run. */
 function facts(ctx: RuleContext, el: Parameters<RuleDef["run"]>[1]): ExitFacts | null {
-  const door = doorOf(el);
-  // Batch 12: a door designated No isn't an exit door, and one whose designation doesn't read isn't checked here.
-  if (!door || !isExitDoor(door) || exitDesignation(door).s === "bad") return null;
-  const load = occupantLoad(door);
-  if (load.s !== "ok") return null;
-  const row = exitRow(ctx.model.elements, load.occupants);
-  return row.s === "ok" ? { door, name: doorName(ctx, door), occupants: load.occupants, row } : null;
+  const f = lookup(ctx.model.elements, el);
+  return f.s === "ok" ? { door: f.door, name: doorName(ctx, f.door), occupants: f.occupants, row: f.row } : null;
+}
+
+/** Whether a nominal width, less the row's deduction, gives the row's minimum clear width (compared in raw mm). */
+function clearEnough(widthMm: number, row: Extract<ExitLookup, { s: "ok" }>): boolean {
+  return Math.max(0, widthMm - row.deductionMm) + 1e-6 >= row.minWidthMm;
+}
+
+/**
+ * What `openings.exit_clear_width` decides about one door, for a caller outside lint (idea 309: a printed column joined
+ * to the rule's verdict). The same lookup and comparison as the rule: `fails` is exactly when the rule flags the door.
+ * `passesAt(mm)` applies the rule's own comparison to another width, such as a printed one, with the same table row.
+ */
+export type ExitWidthVerdict =
+  | { readonly s: "not_exit" }
+  | { readonly s: "not_checked"; readonly why: string }
+  | {
+      readonly s: "checked";
+      readonly widthMm: number;
+      readonly deductionMm: number;
+      readonly minWidthMm: number;
+      readonly occupants: number;
+      readonly table: string;
+      readonly recordId: string;
+      readonly fails: boolean;
+      readonly passesAt: (widthMm: number) => boolean;
+    };
+
+export function exitWidthVerdict(elements: Elements, el: Parameters<RuleDef["run"]>[1]): ExitWidthVerdict {
+  const f = lookup(elements, el);
+  if (f.s !== "ok") return f;
+  const w = widthOf(f.door);
+  if (w === null) return { s: "not_checked", why: "its width isn't a length above 0" };
+  const row = f.row;
+  return { s: "checked", widthMm: w, deductionMm: row.deductionMm, minWidthMm: row.minWidthMm, occupants: f.occupants, table: row.name, recordId: row.recordId, fails: !clearEnough(w, row), passesAt: (mm) => clearEnough(mm, row) };
 }
 
 // A stage change can change which exit table applies (the stage plan is a `stage_plan` record).
@@ -133,8 +179,7 @@ const exitClearWidth: RuleDef = {
     const w = widthOf(f.door);
     if (w === null) return;
     // Batch 8: the clear width is the nominal width less the table row's deduction (0 without the column).
-    const clear = Math.max(0, w - f.row.deductionMm);
-    if (clear + 1e-6 >= f.row.minWidthMm) return;
+    if (clearEnough(w, f.row)) return;
     // Batch 11: the widths the door has round down, the width it needs and the deduction round up. So the shown
     // subtraction is never more than the shown clear width, which is under the shown minimum: nothing displayed reads
     // as a pass ("888 mm clear, under the 888 mm"). The shortfall says by how much (finely under the display step),

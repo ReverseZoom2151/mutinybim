@@ -12,10 +12,11 @@ import { elementsOfKind } from "@permitzip/bim-kernel";
 import type { ModelState, PackReadDef, PackRefusal } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { doorOf } from "./door-facts";
+import { DISAGREEMENT_CLASSES } from "./printed-column";
 import { openings } from "./script-api";
 
 /** The read ids, in the order the README lists them. */
-export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.door_rating_handover", "openings.closure_label", "openings.read_part", "openings.records", "openings.access_gaps", "openings.rule_tiers", "openings.sort_findings", "openings.showcase_commands"] as const;
+export const OPENINGS_READ_IDS = ["openings.check", "openings.check_door", "openings.door_rating_handover", "openings.closure_label", "openings.door_devices", "openings.read_part", "openings.records", "openings.access_gaps", "openings.rule_tiers", "openings.sort_findings", "openings.showcase_commands", "openings.printed_column"] as const;
 export type OpeningsReadId = (typeof OPENINGS_READ_IDS)[number];
 
 const refuse = (refused: string): PackRefusal => ({ refused });
@@ -55,6 +56,19 @@ const CHECK_INPUT = z.strictObject({
   weathering: REQUIREMENT,
 });
 const CHECK_DOOR_INPUT = z.strictObject({ elementId: id });
+// 0.11.0 (#367): mounting distances and heights are the caller's, in mm; the add-on supplies none.
+const MM = z.number().finite().min(0).max(100_000).optional();
+const DEVICES_INPUT = z.strictObject({
+  elementId: id,
+  mounting: z
+    .strictObject({
+      reader: z.strictObject({ alongMm: MM, heightMm: MM }).optional(),
+      strike: z.strictObject({ heightMm: MM }).optional(),
+      contact: z.strictObject({ alongMm: MM }).optional(),
+      rex: z.strictObject({ alongMm: MM, heightMm: MM }).optional(),
+    })
+    .optional(),
+});
 const RATING_HANDOVER_INPUT = z.strictObject({
   doors: z.array(z.strictObject({ elementId: id.max(128), readBy: z.enum(["geometric", "visual", "held"]).optional() })).min(1).max(200),
 });
@@ -62,6 +76,21 @@ const READ_PART_INPUT = z.strictObject({ text });
 const RECORDS_INPUT = z.strictObject({ code: text });
 const ACCESS_INPUT = z.strictObject({
   levels: z.array(z.strictObject({ name: z.string().trim().min(1, "a non-blank name"), doors: z.array(id) })),
+});
+const PRINTED_COLUMN_INPUT = z.strictObject({
+  rule: id,
+  source: z.string().trim().min(1, "where the printed values come from"),
+  column: z.string().trim().min(1, "the printed column's heading"),
+  rows: z.array(z.strictObject({ mark: id.max(128), value: z.string().max(64) })).min(1).max(2000),
+  tolerance: z.string().trim().min(1, "a length with its unit, or exact for supplied verdicts"),
+  supplied: z.strictObject({
+    source: z.string().trim().min(1),
+    verdicts: z.array(z.strictObject({
+      elementId: id, modelValue: z.string().max(64), printedValue: z.string().max(64),
+      modelVerdict: z.enum(["passes", "fails"]).nullable(), printedVerdict: z.enum(["passes", "fails"]).nullable(),
+    })).max(2000),
+  }).optional(),
+  calls: z.array(z.strictObject({ mark: id.max(128), class: z.enum(DISAGREEMENT_CLASSES), why: z.string().trim().min(1, "the reason for the call") })).max(2000).optional(),
 });
 const SHOWCASE_INPUT = z.strictObject({
   levelId: id,
@@ -155,7 +184,7 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
   },
   {
     id: "openings.sort_findings",
-    label: "Openings: findings in the add-on's safety-first order, each with its tier",
+    label: "Openings: sort findings by tier, including vision lite, glazing type, temperature rise, exit enclosure and lock function checks",
     run(_model, input) {
       const p = parsed(SORT_INPUT, input, "openings.sort_findings");
       return isRefusal(p) ? p : { findings: openings.sortFindings(p.findings) };
@@ -173,21 +202,38 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
       const opts = { levelId: p.levelId, ...(p.idPrefix ? { idPrefix: p.idPrefix } : {}), ...(p.origin ? { origin: p.origin } : {}) };
       const mode = p.tables ?? "if_missing";
       if (mode === "never") return { commands: openings.showcaseCommands({ ...opts, tables: "never" }) };
-      // "add": the caller says the model has no rating or exit table; the example ones go in.
+      // "add": the caller says the model has no rating, exit or lock-function table; the example ones go in.
       if (mode === "add") return { commands: openings.showcaseCommands({ ...opts, elements: {} }) };
       // Batch 18's once-per-model rule reads the model's records, so it needs all of them. A host that says what the
       // model holds (#771) is trusted: a script whose reads leave some catalog records out (one pulled in by id) is
-      // refused, since replaying its tables could add a second pair or overwrite saved ones. With no scope (an older
+      // refused, since replaying its tables could add a second set or overwrite saved ones. With no scope (an older
       // host), the read can still tell when it sees no records at all.
       if (scope?.holdsAll && !scope.holdsAll("service_catalog"))
         return refuse(
-          'This script\'s reads don\'t hold every catalog record, so the read can\'t tell whether the model already has rating or exit tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
+          'This script\'s reads don\'t hold every catalog record, so the read can\'t tell whether the model already has rating, exit or lock-function tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
         );
       if (!hasCatalog(model))
         return refuse(
           'The read can\'t see the model\'s catalog records, so it can\'t tell whether the model already has rating or exit tables. Add "service_catalog" to reads.kinds; if the model really has none, pass tables: "add" (or "never" to add no table).',
         );
       return { commands: openings.showcaseCommands({ ...opts, elements: model.elements }) };
+    },
+  },
+  {
+    // 0.11.0 (idea 309): a printed column joined to a rule's verdict by mark, each disagreement classed.
+    id: "openings.printed_column",
+    label: "Openings: a printed schedule column joined to a rule's verdict by door mark, each disagreement classed",
+    run(model, input, scope?: ReadScope) {
+      const p = parsed(PRINTED_COLUMN_INPUT, input, "openings.printed_column");
+      if (isRefusal(p)) return p;
+      // A printed mark with no door is one of the things this read reports, so it needs every door; and the rule's
+      // verdict reads the exit table, a catalog record. A host that says what the model holds (#771) is trusted.
+      for (const [kind, what] of [["opening", "every door, so it can't tell a printed mark with no door from one outside the reads"], ["service_catalog", "the exit table the rule reads"]] as const) {
+        if (p.supplied && kind === "service_catalog") continue;
+        if (scope?.holdsAll && !scope.holdsAll(kind)) return refuse(`This script's reads don't hold ${what}. Add "${kind}" to reads.kinds.`);
+      }
+      if (!scope?.holdsAll && !hasOpening(model)) return refuse('The read can\'t see any door. Add "opening" and "service_catalog" to reads.kinds; if the model has no doors, there is nothing to join.');
+      return openings.printedColumn(model, p);
     },
   },
   {
@@ -201,6 +247,17 @@ export const OPENINGS_READS: readonly PackReadDef[] = [
       if (!el) return refuse(absent("element", p.elementId, 'add "opening" to reads.kinds, or the id to reads.ids'));
       const label = openings.closureLabel(model, p.elementId);
       return label ?? { elementId: p.elementId, label: null, why: `${p.elementId} isn't a door` };
+    },
+  },
+  {
+    // 0.11.0 (#367): access-control devices placed by rule from the door's handing and secure side.
+    id: "openings.door_devices",
+    label: "Openings: a door's card reader, strike, contact and request-to-exit device, placed from its handing and secure side",
+    run(model, input) {
+      const p = parsed(DEVICES_INPUT, input, "openings.door_devices");
+      if (isRefusal(p)) return p;
+      if (!model.elements[p.elementId]) return refuse(absent("element", p.elementId, 'add "opening" and "wall" to reads.kinds, or the ids to reads.ids'));
+      return openings.doorDevices(model, p.elementId, p.mounting ?? {});
     },
   },
 ];

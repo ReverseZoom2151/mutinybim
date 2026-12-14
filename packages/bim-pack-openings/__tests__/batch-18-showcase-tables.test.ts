@@ -40,14 +40,14 @@ describe("two Showcase copies in one model", () => {
 
   it("the example tables have one id per model, whatever the prefix", () => {
     const ids = tableCommands(openingsShowcaseCommands({ levelId: "L1", idPrefix: "zz", elements: {} })).map((c) => (c.entry as { id: string }).id);
-    expect(ids).toEqual([OPENINGS_SHOWCASE_TABLE_IDS.rating, OPENINGS_SHOWCASE_TABLE_IDS.exit]);
+    expect(ids).toEqual([OPENINGS_SHOWCASE_TABLE_IDS.rating, OPENINGS_SHOWCASE_TABLE_IDS.exit, OPENINGS_SHOWCASE_TABLE_IDS.lock]);
   });
 });
 
 describe("a project that already has its own tables", () => {
-  it("project tables: the Showcase adds none, and the project's tables decide", () => {
+  it("the Showcase fills only the missing lock table and keeps project rating and exit tables", () => {
     const own = apply(set, emptyModel("b18-own"), [level, saveTable(), saveExitTable()]);
-    expect(tableCommands(openingsShowcaseCommands({ levelId: "L1", elements: own.elements }))).toEqual([]);
+    expect(tableCommands(openingsShowcaseCommands({ levelId: "L1", elements: own.elements }))).toMatchObject([{ entry: { id: OPENINGS_SHOWCASE_TABLE_IDS.lock } }]);
     const m = addShowcase(own, "op");
     const l = lookups(m);
     expect(l.rating.s === "ok" && l.rating.recordId).toBe(recordIdOf("openings.rating_table", TEST_RATING_TABLE.id));

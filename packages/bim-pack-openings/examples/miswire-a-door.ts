@@ -38,10 +38,13 @@ const START: readonly unknown[] = [
       columns: [
         { key: "wall_rating_hr", label: "Wall rating", unit: "h" },
         { key: "min_door_rating_hr", label: "Minimum door rating", unit: "h" },
+        { key: "required_glazing_type", label: "Glass" },
+        { key: "max_temperature_rise", label: "Temperature rise", unit: "K" },
+        { key: "max_lite_area", label: "Largest vision lite", unit: "m2" },
       ],
       rows: [
-        [1, 0.6],
-        [2, 1.25],
+        [1, 0.6, "A", 12, 0.5],
+        [2, 1.25, "A", 12, 0.1],
       ],
       citation: { source: "Example values only; not compliance guidance" },
     },
@@ -70,7 +73,7 @@ const START: readonly unknown[] = [
   { type: "create_element", elementId: WALL, kind: "wall", levelId: "L1", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } }, values: { "arch.fire_resistance": 1 } },
   { type: "create_hosted", elementId: DOOR, kind: "opening", openingType: "door", mark: DOOR, hostId: WALL, s: 1500, side: 1, size: { widthMm: 900, heightMm: 2100 }, values: { "arch.fire_rating": "45 min", "architecture.door_operation": "SINGLE_SWING_RIGHT", "architecture.door_handing": "RH", "openings.occupant_load": 60, "openings.egress_direction": "INWARD" } },
   { type: "save_catalog_entry", entry: { type: "openings.hardware_set", id: SET, name: "Closer, latch, right hand", ...GOOD_SET } },
-  setDoor({ "openings.hardware_set": SET }),
+  setDoor({ "openings.hardware_set": SET, "openings.lite_area": 0.2, "openings.glazing_type": "A", "openings.temperature_rise": 10 }),
 ];
 
 export interface Mistake {
@@ -103,6 +106,12 @@ export const MISTAKES: readonly Mistake[] = [
   { what: "The set lists a bolt beside the latch that opens separately, so getting out takes two operations", rule: "openings.egress_single_motion", change: [saveSet({ egressRestraints: [{ label: "bolt", release: "separate" }] })] },
   // An exit door whose swing the table checks would also say its swing can't be checked, so this door stops serving as one.
   { what: "The door stops serving as an exit, and its operation becomes USERDEFINED, which doesn't say how many leaves it has", rule: "openings.door_operation_not_checked", change: [setDoor({ "openings.occupant_load": null, "architecture.door_operation": "USERDEFINED" })] },
+  { what: "The glazing designation changes from A to B", rule: "openings.glazing_type_mismatch", change: [setDoor({ "openings.glazing_type": "B" })] },
+  { what: "The glazing designation is missing", rule: "openings.glazing_not_checked", change: [setDoor({ "openings.glazing_type": null })] },
+  { what: "The rise exceeds the example's 12 K", rule: "openings.temperature_rise_over_limit", change: [setDoor({ "openings.temperature_rise": 13 })] },
+  { what: "The rise is missing", rule: "openings.temperature_rise_not_checked", change: [setDoor({ "openings.temperature_rise": null })] },
+  { what: "A 0.8 m² vision lite goes in, over the 0.5 m² the example table allows a door in a 1-hour wall", rule: "openings.vision_lite_area", change: [setDoor({ "openings.lite_area": 0.8 })] },
+  { what: "A 0.3 m² vision lite goes in, but the rating table is saved again without its lite column", rule: "openings.vision_lite_not_checked", change: [setDoor({ "openings.lite_area": 0.3 }), { type: "save_catalog_entry", entry: { type: "openings.rating_table", id: "example-rating-table", slot: "openings.fire_rating_matrix", scope: "project", name: "Example rating table", columns: [{ key: "wall_rating_hr", label: "Wall rating", unit: "h" }, { key: "min_door_rating_hr", label: "Minimum door rating", unit: "h" }, { key: "required_glazing_type", label: "Glass" }, { key: "max_temperature_rise", label: "Temperature rise", unit: "K" }], rows: [[1, 0.6, "A", 12], [2, 1.25, "A", 12]], citation: { source: "Example values only; not compliance guidance" } }, replaces: "example-rating-table" }] },
 ];
 
 export interface Step {

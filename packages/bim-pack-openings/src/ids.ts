@@ -6,7 +6,7 @@
 import { GATE_KEYS, type GateKey } from "./library/opening";
 
 export const PACK_ID = "openings";
-export const PACK_VERSION = "0.10.0";
+export const PACK_VERSION = "0.11.0";
 
 /** The door field holding the id of a hardware-set record (instance value only). */
 export const HARDWARE_SET_KEY = "openings.hardware_set";
@@ -20,6 +20,16 @@ export const RATING_TABLE_PREFIX = "openings_rt";
 export const RATING_TABLE_SLOT = "openings.fire_rating_matrix";
 export const RATING_TABLE_WALL_COLUMN = "wall_rating_hr";
 export const RATING_TABLE_DOOR_COLUMN = "min_door_rating_hr";
+/**
+ * Idea 326: an optional rating-table column, the largest vision lite area a door in a wall of the row's rating may have
+ * (an area; m2 unless the column names another unit). The designer saves the numbers; the add-on ships none.
+ */
+export const RATING_TABLE_LITE_COLUMN = "max_lite_area";
+export const GLAZING_TYPE_KEY = "openings.glazing_type";
+export const TEMPERATURE_RISE_KEY = "openings.temperature_rise";
+export const EXIT_ENCLOSURE_KEY = "openings.exit_enclosure";
+/** Idea 326: the door's vision lite area, all leaves together, as the designer supplies it (m2). */
+export const LITE_AREA_KEY = "openings.lite_area";
 
 /** OP-7: exit door fields and the exit table record. */
 export const OCCUPANT_LOAD_KEY = "openings.occupant_load";
@@ -30,6 +40,16 @@ export const EGRESS_DIRECTION_KEY = "openings.egress_direction";
  */
 export const EGRESS_DOOR_KEY = "openings.egress_door";
 export const EXIT_PARAMETER_SET_ID = "openings.exit_door";
+/** Idea 354: the door's lock function, a typed choice. */
+export const LOCK_FUNCTION_KEY = "openings.lock_function";
+/** Idea 354: the designer's lock-function table: the functions each space use expects. */
+export const LOCK_TABLE_TYPE = "openings.lock_function_table";
+export const LOCK_TABLE_PREFIX = "openings_lf";
+export const LOCK_TABLE_SLOT = "openings.lock_function_matrix";
+export const LOCK_TABLE_USE_COLUMN = "space_use";
+export const LOCK_TABLE_FUNCTION_COLUMN = "lock_function";
+/** Idea 367: which face of the wall at a door is the secure one, in swing-direction terms (INWARD or OUTWARD). */
+export const SECURE_SIDE_KEY = "openings.secure_side";
 export const EXIT_TABLE_TYPE = "openings.egress_table";
 export const EXIT_TABLE_PREFIX = "openings_et";
 export const EXIT_TABLE_SLOT = "openings.exit_door_matrix";
@@ -103,6 +123,14 @@ export const RULE_IDS = {
   egressSingleMotion: "openings.egress_single_motion",
   /** Batch 13 (P5 F4): a door's operation doesn't read, or doesn't say how many leaves it has, so leaf checks don't run. */
   operationNotChecked: "openings.door_operation_not_checked",
+  /** Idea 326: a rated door's vision lite area is over the saved limit for its wall's rating. */
+  visionLiteArea: "openings.vision_lite_area",
+  /** Idea 326: a rated door has a vision lite area written, but it can't be compared with a saved limit. */
+  visionLiteNotChecked: "openings.vision_lite_not_checked",
+  glazingType: "openings.glazing_type_mismatch",
+  glazingNotChecked: "openings.glazing_not_checked",
+  temperatureRise: "openings.temperature_rise_over_limit",
+  temperatureNotChecked: "openings.temperature_rise_not_checked",
 } as const;
 
 /**
@@ -111,6 +139,8 @@ export const RULE_IDS = {
  */
 export const LAYOUT_RULE_IDS = {
   swingPlanOverlap: "openings.door_swing_plan_overlap",
+  /** Idea 354: a question, not a pass or a fail. */
+  lockFunctionQuestion: "openings.lock_function_question",
 } as const;
 export type LayoutRuleId = (typeof LAYOUT_RULE_IDS)[keyof typeof LAYOUT_RULE_IDS];
 export const ALL_LAYOUT_RULE_IDS: readonly LayoutRuleId[] = Object.values(LAYOUT_RULE_IDS);
