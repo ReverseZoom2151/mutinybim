@@ -115,6 +115,51 @@ describe("a part takes its circuit from the part it hangs on (idea #242)", () =>
     expect(uncircuitedLoads(b.head).map((o) => o.id)).toEqual(expect.arrayContaining(["rail", "hd-1", "hd-2"]));
     expect(uncircuitedLoads(b.head).map((o) => o.id)).not.toContain("hd-3");
   });
+
+  it("checks a hosted head against the feeding circuit after a voltage edit and undo", () => {
+    const b = railWithHeads(true);
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const mismatch = () => electricalCheck(engine, b.head).filter((i) => i.kind === "incompatible" && i.elementIds.some((id) => id === "hd-1"));
+    expect(mismatch()).toHaveLength(0);
+    const change = withUpgradePolicy(ALL, () => b.ok({ type: "set_parameters", id: "hd-1", scope: "instance", values: { voltage: 277 } }));
+    engine.advance(b.head, change.elements.map((e) => e.id));
+    expect(mismatch()).toMatchObject([{ elementIds: ["hd-1", "c-track"] }]);
+    const undone = b.ok({ type: "undo", revision: change.revision });
+    engine.advance(b.head, undone.elements.map((e) => e.id));
+    expect(mismatch()).toHaveLength(0);
+  });
+
+  it("moves one load between rails and a direct branch, then restores service through deletion and undo", () => {
+    const b = railWithHeads(true);
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const edit = (cmd: Command) => {
+      const cs = withUpgradePolicy(ALL, () => b.ok(cmd));
+      engine.advance(b.head, cs.elements.map((e) => e.id));
+      return cs.revision;
+    };
+    const check = (track: number, second: number, direct: number, open = false) => {
+      for (const e of [engine, new ElectricalLoadEngine(CONNECTED_LOAD_ONLY)]) {
+        const panel = report(e, b);
+        expect(["c-track", "c-second", "direct"].map((id) => panel.links.find((l) => l.linkId === id)?.inventory.va ?? 0)).toEqual([track, second, direct]);
+      }
+      expect(uncircuitedLoads(b.head).some((load) => load.id === "hd-1")).toBe(open);
+    };
+    check(100, 0, 0);
+    edit({ type: "place_part", partId: "other", typeId: "type-light", levelId: "lvl-1", position: { x: 24000, y: 5000 }, mark: "TR-2", values: { voltage: 120, load_va: 0 } });
+    edit({ type: "create_service_link", linkId: "c-second", sourceId: "l1", positions: [23], members: [{ elementId: "other" }] });
+    edit({ type: "set_part_host", ids: ["hd-1"], host: { kind: "part", elementId: "other", at: { x: 25, y: 0 }, heightMm: -50 } });
+    expect(b.el("hd-1")).toMatchObject({ position: { x: 24025, y: 5000 } });
+    check(50, 50, 0);
+    const direct = edit({ type: "create_service_link", linkId: "direct", sourceId: "l1", positions: [25], members: [{ elementId: "hd-1" }] });
+    check(50, 0, 50);
+    edit({ type: "undo", revision: direct });
+    check(50, 50, 0);
+    const deleted = edit({ type: "delete_elements", ids: ["other"], policy: "disconnect" });
+    check(50, 0, 0, true);
+    edit({ type: "undo", revision: deleted });
+    check(50, 50, 0);
+  });
+
   it("an engine told only what changed (advance) still counts a head mounted later at the panel and the service", () => {
     const b = railWithHeads(true);
     const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);

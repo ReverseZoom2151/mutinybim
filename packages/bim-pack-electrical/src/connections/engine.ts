@@ -282,6 +282,9 @@ export class ElectricalLoadEngine {
           deps.push([id, elements[id]]);
         }
         const connector = electricalConnectorIds(elements, head)[0] ?? "power";
+        // Inheriting a circuit does not exempt a device from its electrical constraints.
+        const mismatch = branchRefusal(elements, info, link.source.positions, { part: head, connector });
+        if (mismatch) refusals.push({ elementId: head.id, message: mismatch });
         const through: MemberLoad = { ...electricalLoadOf(elements, link, { elementId: head.id, connector }, electricalName(elements, head), this.rules), throughHost: member.id };
         memberLoads.push(through);
         parts.push(typical.spec !== null && rotatesPhases(typical.spec, false)

@@ -61,6 +61,33 @@ describe("electrical.supplyFromHost (idea #242)", () => {
     expect(saved.elements["th-1"]).toMatchObject({ host: { kind: "part", elementId: "rail" }, values: { "electrical.supply_from_host": true } });
   });
 
+  it("keeps the mount independent of the supply switch and lets a missing-host fixture be disconnected", async () => {
+    const placed = await preview(base(), (ctx) => layout(ctx, true));
+    if (placed.kind !== "edits") throw new Error("Missing track layout");
+    const model = apply(base(), placed.batches);
+    const changed = await preview(model, (ctx) => {
+      electrical.supplyFromHost(ctx, "th-1", false);
+      ctx.edit({ type: "move_elements", ids: ["rail"], delta: { x: 150, y: 0 } });
+      ctx.report("loads", ctx.read("electrical.loads", { panel: "L1" }));
+    });
+    if (changed.kind !== "edits") throw new Error("Missing supply switch");
+    const loads = changed.report?.[0]?.value as Loads;
+    expect(loads.links.find((l) => l.linkId === "c-track")?.inventory.va).toBeCloseTo(50, 6);
+    const after = apply(model, changed.batches);
+    const original = model.elements["th-1"];
+    if (original?.kind !== "part") throw new Error("Missing head");
+    expect(after.elements["th-1"]).toMatchObject({
+      position: { x: original.position.x + 150 }, host: original.host, values: { "electrical.supply_from_host": false },
+    });
+    const removed = apply(after, [{ type: "delete_elements", ids: ["rail"], policy: "disconnect" }]);
+    await expect(preview(removed, (ctx) => { electrical.supplyFromHost(ctx, "th-2"); })).rejects.toThrow("Restore or replace rail");
+    const clear = await preview(removed, (ctx) => { electrical.supplyFromHost(ctx, "th-2", false); });
+    if (clear.kind !== "edits") throw new Error("Missing clear");
+    expect(apply(removed, clear.batches).elements["th-2"]).toMatchObject({
+      host: { kind: "part", elementId: "rail" }, values: { "electrical.supply_from_host": false },
+    });
+  });
+
   it("without it the heads are loads on no circuit, and a part on no host is refused with what to do", async () => {
     const out = await preview(base(), (ctx) => layout(ctx, false));
     if (out.kind !== "edits") throw new Error(JSON.stringify(out));
