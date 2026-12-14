@@ -68,6 +68,26 @@ describe("sheet-values-check", () => {
     expect(sheetValueWarnings(recipe?.example ?? "")).toEqual([]);
   });
 
+  it("catches bare, array, signed, scientific and multiline literals, even beside a default", () => {
+    const source = [
+      "// @sheet-values M-01",
+      'const label = "M-01 // ASSUMED: draft"; const x = 1_500;',
+      '/* const hidden = 32; */ const a = { default: units.mm(23), z: -4.5e2 };',
+      'const point = [0, .75]; // ASSUMED',
+      'const y = units.mm(',
+      '  12',
+      '); // M-01',
+      'const s = ctx.model.get("M-010")',
+    ].join("\n");
+    expect(sheetValueWarnings(source).map(w => w.line)).toEqual([1, 2, 3, 4, 6]);
+    expect(sheetValueWarnings(source)[2]?.message).not.toContain("23");
+  });
+
+  it("ignores markers in strings and block comments and accepts exact direct lookups", () => {
+    expect(sheetValueWarnings("/*\n// @sheet-values A\n*/\nconst x = 21;")).toEqual([]);
+    expect(sheetValueWarnings('// @sheet-values ABC\nctx.model.get("ABC")')).toEqual([]);
+  });
+
   it("never flags a script without the marker, so nothing the kit ships is flagged", () => {
     expect(sheetValueWarnings(GENERATOR.replace("// @sheet-values A-101\n", ""))).toEqual([]);
     for (const example of KIT_EXAMPLES) expect([example.name, sheetValueWarnings(example.source)]).toEqual([example.name, []]);

@@ -6256,6 +6256,14 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
     ],
   }]);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-sheet-values", ownerId: "sheet-g025-title", at: { x: 28, y: 162 }, width: 290, textSize: 3.9,
+    paragraphs: [
+      { runs: [{ text: "CHECK A GENERATOR AGAINST ITS SHEETS", bold: true }] },
+      { runs: [{ text: "Run sheet-values to read this cover. The example marks its 28 mm margin ASSUMED. Remove that comment and check again to see the typed value flagged." }] },
+      { runs: [{ text: "Add M-999 to the @sheet-values line to flag an unread sheet. Confirm the source and revision before relying on any measurement." }] },
+    ],
+  }]);
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {

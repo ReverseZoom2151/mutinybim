@@ -7,12 +7,7 @@
  * a parameter the person sets. A number typed into the code can't be traced
  * back to a sheet, and a revised sheet changes nothing it built.
  *
- * The check reads the source and runs nothing. In a marked script it flags
- * each length typed as a number (`units.ft(15)`, `offsetMm: 450`) on a line
- * that doesn't carry an `ASSUMED` comment saying where the value comes from,
- * and each sheet the marker names that nothing else in the script mentions.
- * A script without the marker is never flagged. Advisory: it warns, it
- * doesn't block a preview.
+ * Warn about nonzero numeric literals and unrecognized sheet reads.
  */
 
 export type SheetValueWarningCode = "typed_sheet_value" | "unread_sheet";
@@ -24,65 +19,80 @@ export interface SheetValueWarning {
   readonly message: string;
 }
 
-/** The marker: `// @sheet-values`, optionally followed by the sheets the script builds from (`M-101, M-102`). */
 export const SHEET_VALUES_MARKER = "@sheet-values";
 
-const MARKER_RE = /^\s*\/\/\s*@sheet-values\b(.*)$/;
-const COMMENT_LINE_RE = /^\s*(\/\/|\*|\/\*)/;
-/** A length typed into a units call: `units.ft(15)`, `units.mm(-450.5)`. */
-const UNITS_LITERAL_RE = /\bunits\.([A-Za-z]+)\(\s*(-?\d+(?:\.\d+)?)\s*[,)]/g;
-/** A millimetre field typed as a number: `offsetMm: 450`, `elevationMm: 3000`. */
-const MM_FIELD_LITERAL_RE = /\b([A-Za-z]\w*Mm)\s*:\s*(-?\d+(?:\.\d+)?)\b/g;
-const ASSUMED_RE = /\/\/.*\bASSUMED\b/;
-/** A parameter's default is an input the person sees and sets when the script runs. */
-const PARAMETER_DEFAULT_RE = /\bdefault\s*:/;
+/** The check is advisory. It recognizes direct source patterns, never executes a script or proves a sheet was current. */
+const MARKER_RE = /^\/\/\s*@sheet-values\b(.*)$/;
+const ASSUMED_RE = /^\/\/\s*ASSUMED\s*:\s*\S/;
+const NUMBER = /^(?:\d|\.\d)/;
 
-/** The line with string contents blanked, so a number inside a label or id isn't read as a value. */
-function codeOf(line: string): string {
-  const noStrings = line.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, (s) => `${s[0]}${" ".repeat(Math.max(0, s.length - 2))}${s[0]}`);
-  const comment = noStrings.indexOf("//");
-  return comment >= 0 ? noStrings.slice(0, comment) : noStrings;
+// Tokenize once so a block comment, a label or a URL cannot disguise a literal
+// or create a marker. Retain the source lines across multiline calls and CRLF.
+const TOKENS = /\/\/[^\r\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`|[a-zA-Z_$][\w$]*|0(?:[xX][\da-fA-F_]+|[bB][01_]+|[oO][0-7_]+)|(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?[\d_]+)?|===?|[^\s]/g;
+
+interface Token { text: string; line: number }
+
+/** Direct model/read calls and measurement or sheet selectors. A prose mention isn't a read. */
+function readLabel(prefix: string, value: string): string | undefined {
+  if (!/^["'`]/.test(value)) return;
+  if (!/(?:ctx\.model\.(?:get|find)\(|ctx\.read\(|\.(?:label|number|sheetNumber)===?)$/.test(prefix)) return;
+  return value.slice(1, -1).split(/\s/)[0];
 }
 
-/** The sheets a marker names: `M-101, M-102` or `M-101 M-102`. */
-function sheetsOf(rest: string): string[] {
-  return [...new Set(rest.split(/[\s,;]+/).map((s) => s.trim()).filter((s) => s.length > 0))];
-}
-
-/** Warnings for a script marked `// @sheet-values`; none for any other script. Runs no script code. */
 export function sheetValueWarnings(source: string): SheetValueWarning[] {
-  const lines = source.split("\n");
-  const markerAt = lines.findIndex((l) => MARKER_RE.test(l));
-  if (markerAt < 0) return [];
-  const out: SheetValueWarning[] = [];
-  const assumed = (i: number) => ASSUMED_RE.test(lines[i] ?? "") || (i > 0 && COMMENT_LINE_RE.test(lines[i - 1] ?? "") && /\bASSUMED\b/.test(lines[i - 1] ?? ""));
-
-  lines.forEach((raw, i) => {
-    if (COMMENT_LINE_RE.test(raw) || PARAMETER_DEFAULT_RE.test(raw) || assumed(i)) return;
-    const code = codeOf(raw);
-    const typed: string[] = [];
-    for (const m of code.matchAll(UNITS_LITERAL_RE)) if (Number(m[2]) !== 0) typed.push(`units.${m[1]}(${m[2]})`);
-    for (const m of code.matchAll(MM_FIELD_LITERAL_RE)) if (Number(m[2]) !== 0) typed.push(`${m[1]}: ${m[2]}`);
-    if (typed.length === 0) return;
-    const line = i + 1;
-    out.push({
-      line,
-      rule: "sheet_values",
-      code: "typed_sheet_value",
-      message: `Line ${line} types ${typed.join(", ")} into a script marked ${SHEET_VALUES_MARKER}. Take ${typed.length === 1 ? "it" : "them"} from a read (a reviewed reference measurement, ctx.read, the model, or a parameter the person sets), or mark the line // ASSUMED: <where the value comes from>.`,
-    });
-  });
-
-  const sheets = sheetsOf(MARKER_RE.exec(lines[markerAt] ?? "")?.[1] ?? "");
-  const elsewhere = lines.filter((_, i) => i !== markerAt).join("\n");
-  for (const sheet of sheets) {
-    if (elsewhere.includes(sheet)) continue;
-    out.push({
-      line: markerAt + 1,
-      rule: "sheet_values",
-      code: "unread_sheet",
-      message: `${SHEET_VALUES_MARKER} names sheet ${sheet}, and nothing else in the script mentions it: nothing has been read from it yet. Read the values from it, or take it off the list.`,
-    });
+  if (!source.includes(SHEET_VALUES_MARKER)) return [];
+  const tokens: Token[] = [];
+  const sheets = new Map<string, number>();
+  const assumed = new Set<number>();
+  let marked = false;
+  let line = 1;
+  let cursor = 0;
+  for (const match of source.matchAll(TOKENS)) {
+    const text = match[0];
+    const start = match.index!;
+    while (cursor < start) if (source[cursor++] === "\n") line++;
+    if (text.startsWith("/*")) continue;
+    if (!text.startsWith("//")) {
+      tokens.push({ text, line });
+      continue;
+    }
+    const marker = MARKER_RE.exec(text);
+    const alone = tokens[tokens.length - 1]?.line !== line;
+    if (alone && marker) {
+      marked = true;
+      for (const sheet of marker[1]!.split(/[\s,;]+/).filter(Boolean)) if (!sheets.has(sheet)) sheets.set(sheet, line);
+    }
+    if (ASSUMED_RE.test(text)) assumed.add(alone ? line + 1 : line);
   }
-  return out.sort((a, b) => a.line - b.line);
+  if (!marked) return [];
+
+  const typed = new Map<number, string[]>();
+  const by = (i: number) => tokens[i]?.text ?? "";
+  for (const [i, token] of tokens.entries()) {
+    const { line, text } = token;
+    const prefix = tokens.slice(Math.max(0, i - 6), i).map(t => t.text).join("");
+    const label = readLabel(prefix, text);
+    if (label) sheets.delete(label);
+    if (!NUMBER.test(text) || !Number(text.replaceAll("_", "")) || assumed.has(line)) continue;
+    // A parameter's default is visible and editable. Exempt only its value.
+    const j = by(i - 1) === "-" || by(i - 1) === "+" ? i - 1 : i;
+    const quantity = by(j - 4) === "units" && by(j - 3) === "." && by(j - 1) === "(";
+    const before = quantity ? j - 4 : j;
+    if (by(before - 2) === "default" && by(before - 1) === ":") continue;
+    const raw = j === i ? text : by(j) + text;
+    const description = quantity ? "units." + by(j - 2) + "(" + raw + ")" : by(j - 1) === ":" ? by(j - 2) + ": " + raw : raw;
+    const values = typed.get(line) ?? [];
+    values.push(description);
+    typed.set(line, values);
+  }
+  const warnings: SheetValueWarning[] = [];
+  for (const [sheet, line] of sheets) warnings.push({
+    line, rule: "sheet_values", code: "unread_sheet",
+    message: "No direct read or measurement selector found for sheet " + sheet + ". Check the source and verify the pinned read.",
+  });
+  for (const [line, values] of typed) warnings.push({
+    line, rule: "sheet_values", code: "typed_sheet_value",
+    message: "Line " + line + " types " + values.join(", ") + " into a script marked @sheet-values. Use a reviewed read or a parameter, or mark the line // ASSUMED: <source>.",
+  });
+  return warnings.sort((a, b) => a.line - b.line);
 }

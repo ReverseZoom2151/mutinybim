@@ -58,6 +58,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("sheet-values reads G-025 and reports the carried margin separately", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["sheet-values"] ?? "", {
+      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Sheet values", value: {
+      sheet: "G-025", name: "COVER AND DRAWING INDEX", marginMm: 28, source: "ASSUMED draft margin",
+    } }]);
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",

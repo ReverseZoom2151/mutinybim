@@ -3860,11 +3860,11 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
   {
     name: "No sheet values typed into generators",
     task: "sheet values",
-    summary: "Mark a script built from sheets // @sheet-values A-101: the check flags each length typed in as a number.",
+    summary: "Mark a script built from sheets // @sheet-values A-101: the check flags nonzero numeric literals.",
     steps: [
       "Take each size from a read: a reviewed reference measurement, ctx.read, the model, or a parameter.",
       "A value not on a sheet yet carries // ASSUMED: <its source> on its line.",
-      "The check and preview warn about each other typed length, and each listed sheet nothing mentions.",
+      "Check and preview warn about other nonzero literals. They recognize direct model lookups and label or number selectors. Confirm the pinned read and revision independently.",
     ],
     uses: ["documents.recordReferenceMeasurement", "documents.reviewReferenceMeasurement", "building.walls"],
     topics: ["sheet values", "typed values", "assumed", "transcribed", "generator", "reference measurement", "@sheet-values"],
@@ -3873,17 +3873,17 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     ctx.note({ publicNote: "North wall length read from the reviewed A-101 measurement; its type is assumed." });
     const levelId = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
     const underlayId = ctx.id("a101");
-    const digest = "sha256:" + "0".repeat(64);
-    ctx.edit({ type: "place_underlay", underlayId, levelId, source: { format: "pdf", provider: "example.synthetic", ref: "a101", name: "A-101 Floor Plan (synthetic)", page: 1, sourceDigest: digest } });
+    const digest = "sha256:" + "0".repeat(64); // ASSUMED: placeholder digest for synthetic page
+    ctx.edit({ type: "place_underlay", underlayId, levelId, source: { format: "pdf", provider: "example.synthetic", ref: "a101", name: "A-101 Floor Plan (synthetic)", page: 1, sourceDigest: digest } }); // ASSUMED: synthetic cover page
     // ASSUMED: the synthetic page's scale; a person confirms it on a project.
     ctx.edit({ type: "calibrate_underlay", underlayId, expectedDigest: digest, calibration: { method: "two_points", a: { x: 20, y: 20 }, b: { x: 120, y: 20 }, distanceMm: 5000 } });
     const measurementId = documents.recordReferenceMeasurement(ctx, {
-      underlayId, label: "A-101 north wall", kind: "length", expectedDigest: digest, expectedMmPerUnit: 50,
-      pageSize: { x: 250, y: 150 }, points: [{ x: 20, y: 20 }, { x: 140, y: 20 }],
+      underlayId, label: "A-101 north wall", kind: "length", expectedDigest: digest, expectedMmPerUnit: 50, // ASSUMED: synthetic calibration
+      pageSize: { x: 250, y: 150 }, points: [{ x: 20, y: 20 }, { x: 140, y: 20 }], // ASSUMED: sample points
     });
     documents.reviewReferenceMeasurement(ctx, { underlayId, measurementId, review: "accepted", observedDigest: digest, note: "Synthetic page with a known scale." });
-    const rows = ctx.model.get(underlayId).referenceMeasurements as readonly { id: string; quantity: ReturnType<typeof units.mm> }[] | undefined;
-    const north = rows?.find((m) => m.id === measurementId);
+    const rows = ctx.model.get(underlayId).referenceMeasurements as readonly { id: string; label: string; quantity: ReturnType<typeof units.mm> }[] | undefined;
+    const north = rows?.find((m) => m.id === measurementId && m.label === "A-101 north wall");
     if (!north) throw new Error("The A-101 north wall measurement isn't on the underlay.");
     building.walls(ctx, {
       level: levelId, points: [{ x: units.mm(0), y: units.mm(0) }, { x: north.quantity, y: units.mm(0) }],

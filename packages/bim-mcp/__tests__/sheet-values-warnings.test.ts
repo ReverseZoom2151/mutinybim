@@ -35,8 +35,8 @@ const MARKED = [
 const fixedRunner = {
   id: "fixed",
   limits: { memoryMb: 1024, wallMs: 30_000, outputBytes: 2 * 1024 * 1024 },
-  async run(_request: ScriptRunRequest): Promise<ScriptRunResult> {
-    return { ok: true, output: OUTPUT, bytes: 100, ms: 1 };
+  async run(request: ScriptRunRequest): Promise<ScriptRunResult> {
+    return { ok: true, output: request.source.includes('report only') ? { kind: 'edits', label: 'No edits', batches: [], steps: 0, report: [{ label: 'sheet', value: true }] } : OUTPUT, bytes: 100, ms: 1 };
   },
 };
 
@@ -64,9 +64,12 @@ describe("sheet-values-warnings", () => {
   it("the check and the preview name the typed length's line, not the read or the ASSUMED one; an unmarked script gets none", async () => {
     const c = await connect();
     const checked = await c.call("bim_check_output", { script: { source: MARKED, reads: READS } });
-    expect(sheetWarnings(checked)).toEqual([expect.objectContaining({ line: 6, message: expect.stringContaining("units.ft(30)") })]);
+    expect(sheetWarnings(checked)).toEqual([expect.objectContaining({ line: 2, code: "unread_sheet" }), expect.objectContaining({ line: 6, message: expect.stringContaining("units.ft(30)") })]);
     const preview = await c.call("bim_run_script", { model_id: "demo", script: { source: MARKED, reads: READS } });
-    expect(sheetWarnings(preview)).toEqual([expect.objectContaining({ line: 6, message: expect.stringContaining("units.ft(30)") })]);
+    expect(sheetWarnings(preview)).toEqual([expect.objectContaining({ line: 2, code: "unread_sheet" }), expect.objectContaining({ line: 6, message: expect.stringContaining("units.ft(30)") })]);
+    const report = await c.call("bim_run_script", { model_id: "demo", script: { source: MARKED + "// report only", reads: READS } });
+    expect(report.status).toBe("reported");
+    expect(sheetWarnings(report)).toEqual(sheetWarnings(checked));
     const plain = MARKED.replace("// @sheet-values A-101\n", "");
     expect(sheetWarnings(await c.call("bim_check_output", { script: { source: plain, reads: READS } }))).toEqual([]);
     expect(sheetWarnings(await c.call("bim_run_script", { model_id: "demo", script: { source: plain, reads: READS } }))).toEqual([]);
