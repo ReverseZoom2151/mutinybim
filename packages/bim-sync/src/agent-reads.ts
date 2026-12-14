@@ -11,6 +11,7 @@ import {
   evaluateEquipmentSchedule,
   partitionKey,
   partitionOf,
+  GLOBAL_LEVEL,
   resolveFitting,
   runLabel,
   scaleLabel,
@@ -26,7 +27,7 @@ import {
   type PartTypeDefinition,
   type Partition,
   type ScheduleRow,
-  elementCount,
+  isLiveElement,
   evidenceOfRecord,
   linksOfRecord,
   publicNoteOf,
@@ -41,6 +42,7 @@ import {
   loadPointHostState,
   loadPointLabel,
   loadPointQuantities,
+  partOpenConnectors,
   anchorWords,
   loadAnchorOf,
   pinnedUse,
@@ -50,8 +52,10 @@ import {
   linkServing,
   linksFedFrom,
   serviceLinkName,
+  type OpenEndDisposition,
   type ServiceLink,
 } from "@permitzip/bim-kernel";
+import { modelPackSet, modelStatePackSet } from "@permitzip/bim-kernel/packs";
 
 /**
  * Compact, plain read models for agents. Every read states the revision it
@@ -61,6 +65,14 @@ import {
 
 const MM_PER_FT = 304.8;
 const ft = (mm: number) => Math.round((mm / MM_PER_FT) * 100) / 100;
+
+export interface PinnedAddOnSummary {
+  readonly id: string;
+  readonly version: string;
+  readonly digest?: string;
+  readonly tier?: string;
+  readonly loaded: boolean;
+}
 
 export interface ModelSummary {
   readonly modelId: string;
@@ -72,6 +84,8 @@ export interface ModelSummary {
   /** Routed duct and pipe systems (route_run), by id. */
   readonly routedSystems: readonly { readonly id: string; readonly name: string; readonly system: string; readonly carriedIn: string }[];
   readonly openIssues: number;
+  /** Add-ons pinned in `model.settings.packs`, with whether each pinned version is loaded in the active pack set. */
+  readonly pinned_add_ons: readonly PinnedAddOnSummary[];
 }
 
 export function summarizeModel(model: ModelState): ModelSummary {
@@ -79,7 +93,10 @@ export function summarizeModel(model: ModelState): ModelSummary {
   const areas = new Map<string, { partition: Partition; elements: number }>();
   const systems: { equipmentId: string; mark: string; totalCfm: number }[] = [];
   const routedSystems: { id: string; name: string; system: string; carriedIn: string }[] = [];
+  let liveCount = 0;
   for (const el of elementValues(model.elements)) {
+    if (!isLiveElement(el)) continue;
+    liveCount += 1;
     if (el.kind === "mep_system") routedSystems.push({ id: el.id, name: el.name, system: systemRules(el.systemKind).label, carriedIn: el.domain });
     countsByKind[el.kind] = (countsByKind[el.kind] ?? 0) + 1;
     const p = partitionOf(el);
@@ -89,10 +106,18 @@ export function summarizeModel(model: ModelState): ModelSummary {
     areas.set(key, area);
     if (el.kind === "equipment") systems.push({ equipmentId: el.id, mark: el.mark, totalCfm: headlineKindValue(el)?.value ?? 0 });
   }
+  const loadedPacks = (modelStatePackSet(model) ?? modelPackSet(model.modelId))?.packs ?? [];
+  const pinned_add_ons: PinnedAddOnSummary[] = (model.settings.packs ?? []).map((pin) => ({
+    id: pin.id,
+    version: pin.version,
+    ...(pin.digest !== undefined ? { digest: pin.digest } : {}),
+    ...(pin.tier !== undefined ? { tier: pin.tier } : {}),
+    loaded: loadedPacks.some((p) => p.manifest.id === pin.id && p.manifest.version === pin.version),
+  }));
   return {
     modelId: model.modelId,
     revision: model.revision,
-    elementCount: elementCount(model.elements),
+    elementCount: liveCount,
     countsByKind,
     areas: [...areas.values()]
       .map((a) => ({ level: a.partition.level, zone: a.partition.zone, discipline: a.partition.discipline, elements: a.elements }))
@@ -100,6 +125,7 @@ export function summarizeModel(model: ModelState): ModelSummary {
     systems,
     routedSystems,
     openIssues: validateModel(model).length,
+    pinned_add_ons,
   };
 }
 
@@ -163,6 +189,21 @@ function partFacts(el: Extract<BimElement, { kind: "part" }>, model: ModelState)
   return facts;
 }
 
+/**
+ * A run piece's own level: the one its heights are measured from and the one
+ * connect-into matches a branch against. Its area files it under the floor it
+ * physically sits in, so a branch hung under Level 2's floor reads
+ * "Level 1|…" at "-1 ft"; without this an agent took that pipe for a Level 1
+ * pipe under the Level 1 slab (MutinyBench RJ-03).
+ */
+function runLevelFacts(el: Extract<BimElement, { kind: "run_segment" | "run_fitting" }>, model: ModelState): { level: string; level_note?: string } {
+  const own = model.elements[el.levelId];
+  const name = own?.kind === "level" ? own.name : el.levelId;
+  const filed = partitionOf(el).level;
+  if (filed === name || filed === GLOBAL_LEVEL) return { level: name };
+  return { level: name, level_note: `heights are from ${name}'s floor; its area says ${filed} because it sits below ${name}'s floor or above the next one, in ${filed}'s storey` };
+}
+
 function factsOf(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
   switch (el.kind) {
     case "part":
@@ -210,6 +251,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
           ? { insulation: insulationLabel(el.insulation), inside_size: sizeLabel(ductAirway(el.size, el.insulation)), outside_size: sizeLabel(ductOuterSize(el.size, el.insulation)) }
           : {}),
         system: el.systemId,
+        ...runLevelFacts(el, model),
         from_ft: `${ft(el.start.x)}, ${ft(el.start.y)} at ${ft(el.start.z)} ft`,
         to_ft: `${ft(el.end.x)}, ${ft(el.end.y)} at ${ft(el.end.z)} ft`,
         length_ft: ft(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)),
@@ -230,6 +272,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(el.coefficientOverride ? { engineer_c: `${el.coefficientOverride.c} (${el.coefficientOverride.role}, ${el.coefficientOverride.by})` } : {}),
         ...(el.insulation ? { insulation: insulationLabel(el.insulation) } : {}),
         system: el.systemId,
+        ...runLevelFacts(el, model),
         x_ft: ft(el.position.x),
         y_ft: ft(el.position.y),
         height_ft: ft(el.position.z),
@@ -525,6 +568,7 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
   const matches: ElementRow[] = [];
   let total = 0;
   for (const el of elementValues(model.elements)) {
+    if (!isLiveElement(el)) continue;
     if (kinds && !kinds.has(el.kind)) continue;
     if (ids && !ids.has(el.id)) continue;
     const p = partitionOf(el);
@@ -537,17 +581,27 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
   return { revision: model.revision, total, rows: matches };
 }
 
+export interface NetworkOpenConnector {
+  readonly port: string;
+  readonly label: string;
+  readonly domain: string;
+  readonly systemKind: string | null;
+  readonly disposition: OpenEndDisposition | null;
+}
+
 export interface NetworkInspection {
   readonly revision: number;
   readonly element: ElementRow;
   readonly connectedTo: readonly ElementRow[];
   /** From this element up to its equipment, nearest first (empty if it is not on a network). */
   readonly pathToEquipment: readonly ElementRow[];
+  /** Open (unconnected) connectors on a placed part, including intentionally open dispositions; omitted for non-part elements. */
+  readonly openConnectors?: readonly NetworkOpenConnector[];
 }
 
 export function inspectNetwork(model: ModelState, elementId: string): NetworkInspection | null {
   const el = model.elements[elementId];
-  if (!el) return null;
+  if (!isLiveElement(el)) return null;
   const neighbors = new Map<string, string[]>();
   const link = (a: string, b: string) => {
     const list = neighbors.get(a) ?? [];
@@ -609,12 +663,40 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
     if (r) path.unshift(r);
   }
   const self = row(elementId) as ElementRow;
-  return { revision: model.revision, element: self, connectedTo, pathToEquipment: found ? path : [] };
+  const openConnectors: readonly NetworkOpenConnector[] | undefined =
+    el.kind === "part"
+      ? partOpenConnectors(model.elements, el, { includeIntentional: true }).map((c) => ({
+          port: c.port,
+          label: c.label,
+          domain: c.domain,
+          systemKind: c.systemKind,
+          disposition: c.disposition,
+        }))
+      : undefined;
+  return {
+    revision: model.revision,
+    element: self,
+    connectedTo,
+    pathToEquipment: found ? path : [],
+    ...(openConnectors !== undefined ? { openConnectors } : {}),
+  };
 }
 
-export function validationIssues(model: ModelState, limit = 50): { readonly revision: number; readonly total: number; readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[] } {
+export function validationIssues(model: ModelState, limit = 50): {
+  readonly revision: number;
+  readonly scope: "model_invariants";
+  readonly note: string;
+  readonly total: number;
+  readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
+} {
   const issues = validateModel(model);
-  return { revision: model.revision, total: issues.length, issues: issues.slice(0, Math.max(1, Math.min(limit, 500))) };
+  return {
+    revision: model.revision,
+    scope: "model_invariants",
+    note: 'Covers broken links and invalid geometry/values only; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
+    total: issues.length,
+    issues: issues.slice(0, Math.max(1, Math.min(limit, 500))),
+  };
 }
 
 export function airDeviceSchedule(model: ModelState): { readonly revision: number; readonly rows: readonly ScheduleRow[] } {
