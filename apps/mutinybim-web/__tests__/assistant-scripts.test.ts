@@ -307,6 +307,60 @@ test("the hosted files list and downloads stay empty until the exact export-bear
   }
 }, 120_000);
 
+test("revoking a shared editor after approval blocks the exact pending export and its retry", async () => {
+  const owner = await signUp("owner@studio.example", "Studio Owner");
+  const email = "author@consultant.example";
+  const editor = await signUp(email, "Consultant");
+  const modelId = await makeModel(owner, "Review Coordination");
+  await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email, role: "edit" });
+  const user = await app!.db.userByEmail(email);
+  if (!user) throw new Error("Missing invited editor");
+  const before = await app!.models.head(modelId);
+  const target = { project_id: HOSTED_PROJECT_ID, model_id: modelId };
+  const client = await connect(await signInAssistant(editor));
+  try {
+    const script = { source: KIT_EXAMPLE_SOURCES["export-3d-object"]!, reads: { levels: true } };
+    const preview = await call(client, "bim_run_script", { ...target, script });
+    expect(preview).toMatchObject({
+      status: "previewed", export_manifest: { destination: { model_id: modelId }, status: "pending_approval" },
+    });
+    const args = (preview.apply_with as { args: Body }).args;
+    const pending = call(client, "bim_apply_output", args);
+    void pending.catch(() => {});
+    const approvalId = await waitingApproval(editor);
+    expect(await pending).toMatchObject({ status: "not_approved" });
+    await approveOnPage(editor, approvalId);
+    expect(await app!.models.head(modelId)).toEqual(before);
+    expect(await app!.db.files.of(modelId)).toEqual([]);
+
+    const removed = await post(`/models/${modelId}/share/${user.id}/delete`, {}, owner);
+    expect(removed.status).toBe(200);
+    expect(await removed.text()).toContain("They no longer have access.");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await call(client, "bim_apply_output", args);
+      expect(JSON.stringify(result)).toContain("isn't in your account or shared with you");
+      expect(result.exported_files).toBeUndefined();
+      expect(await app!.models.head(modelId)).toEqual(before);
+      expect(await app!.db.files.of(modelId)).toEqual([]);
+      expect(await app!.db.sharesOf(modelId)).toEqual([]);
+    }
+
+    // Re-admission can restore reads without restoring the previous write authority.
+    await shareByInvitation(base, dataDir, { owner, recipient: editor, modelId, email, role: "view" });
+    const readOnly = await app!.db.sharesOf(modelId);
+    expect(readOnly).toMatchObject([{ user_id: user.id, role: "view" }]);
+    expect(await call(client, "bim_model_summary", target)).toMatchObject({ revision: before.revision });
+    const replay = await call(client, "bim_apply_output", args);
+    expect(JSON.stringify(replay)).toContain("view-only");
+    expect(replay.exported_files).toBeUndefined();
+    expect(await app!.db.sharesOf(modelId)).toEqual(readOnly);
+    expect(await app!.models.head(modelId)).toEqual(before);
+    expect(await app!.db.files.of(modelId)).toEqual([]);
+  } finally {
+    await client.close();
+  }
+}, 120_000);
+
 test("a person returns a pinned plan only to its requesting assistant grant without applying or exporting", async () => {
   await app?.close();
   await start(10_000);
