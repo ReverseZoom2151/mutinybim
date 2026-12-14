@@ -8,7 +8,7 @@
  * Synthetic fixture: the reference building's panel L1.
  */
 import { withUpgradePolicy, type Changeset, type Command } from "@permitzip/bim-kernel";
-import { CONNECTED_LOAD_ONLY, ElectricalLoadEngine, circuitThroughHost, electricalCheck, uncircuitedLoads, SUPPLY_FROM_HOST_KEY, type ElectricalNodeReport } from "@permitzip/bim-pack-electrical";
+import { circuitServing, electricalConnections, electricalSourcesFor, equipmentConnectionOf, newUncircuitedDevices, ELECTRICAL_FIELD_RESOLVER, CONNECTED_LOAD_ONLY, ElectricalLoadEngine, circuitThroughHost, electricalCheck, uncircuitedLoads, SUPPLY_FROM_HOST_KEY, type ElectricalNodeReport } from "@permitzip/bim-pack-electrical";
 import { Building, TYPES, referenceDistribution } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const ALL = () => true;
@@ -73,6 +73,51 @@ describe("a part takes its circuit from the part it hangs on (idea #242)", () =>
     expect(uncircuitedLoads(b.head).map(o => o.id)).toContain("hd-1");
     const branches = report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).links.filter(l => l.linkId.startsWith("rail-"));
     expect(branches.map(l => l.inventory.va)).toEqual([0, 0]);
+  });
+
+  it("keeps schedule fields, source suggestions and totals consistent when a device changes host kind", () => {
+    const b = railWithHeads(true);
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const edit = (cmd: Command) => {
+      const cs = withUpgradePolicy(ALL, () => b.ok(cmd));
+      engine.advance(b.head, cs.elements.map(e => e.id));
+      return cs.revision;
+    };
+    const check = (id: string | null, va: number) => {
+      const elements = b.head.elements;
+      const field = (path: string) => ELECTRICAL_FIELD_RESOLVER.resolve(elements, "hd-1", path, {}, 0)?.text;
+      expect(circuitServing(elements, "hd-1")?.id ?? null).toBe(id);
+      expect(electricalConnections(elements, "hd-1")[0]?.circuit?.linkId ?? null).toBe(id);
+      expect(equipmentConnectionOf(elements, "hd-1")?.circuit?.linkId ?? null).toBe(id);
+      expect(field("circuit")).toBe(id === null ? "" : id === "c-track" ? "L1-21" : "L1-23");
+      expect(field("panel")).toBe(id === null ? "" : "L1");
+      expect(electricalSourcesFor(b.head, { elementId: b.el("hd-1").id }) === null).toBe(id !== null);
+      expect(newUncircuitedDevices(b.head, new Set()).includes("hd-1")).toBe(id === null);
+      expect(uncircuitedLoads(b.head).some(o => o.id === "hd-1")).toBe(id === null);
+      expect(report(engine, b).links.find(l => l.linkId === "c-track")?.inventory.va).toBe(va);
+    };
+    check("c-track", 100);
+    edit({ type: "create_element", kind: "component", elementId: "stand", levelId: "lvl-1", placement: { kind: "point", position: { x: 1000, y: 2000 } } });
+    const moved = edit({ type: "set_part_host", ids: ["hd-1"], host: { kind: "point_component", elementId: "stand", at: { x: 0, y: 50 }, heightMm: 900 } });
+    check(null, 50);
+    edit({ type: "undo", revision: moved });
+    check("c-track", 100);
+    const direct = edit({ type: "create_service_link", linkId: "direct", sourceId: "l1", positions: [23], members: [{ elementId: "hd-1" }] });
+    check("direct", 50);
+    edit({ type: "undo", revision: direct });
+    check("c-track", 100);
+  });
+
+  it("does not choose the first of several independent inputs on a head", () => {
+    const b = railWithHeads(true);
+    const port = TYPES.light.connectors[0]!;
+    withUpgradePolicy(ALL, () => b.ok({ type: "place_part", partId: "dual", typeId: "dual-head", levelId: "lvl-1",
+      position: { x: 0, y: 0 }, mark: "DUAL", values: { voltage: 120, load_va: 50, [SUPPLY_FROM_HOST_KEY]: true },
+      host: { kind: "part", elementId: "rail", at: { x: 150, y: 0 }, heightMm: -50 },
+      partType: { ...TYPES.light, typeName: "Dual head", connectors: [port, { ...port, id: "aux" }] },
+    }));
+    expect(uncircuitedLoads(b.head).map(o => o.id)).toContain("dual");
+    expect(report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).links.find(l => l.linkId === "c-track")?.inventory.va).toBe(100);
   });
 
   it("deleting the rail leaves both heads unsupplied and removes their loads", () => {

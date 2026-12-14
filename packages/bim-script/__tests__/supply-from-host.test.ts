@@ -17,7 +17,7 @@ function apply(m: ModelState, cmds: readonly Command[]): ModelState {
 }
 
 async function preview(model: ModelState, run: (ctx: ScriptContext) => void) {
-  const script = defineScript({ kind: "layout", reads: { levels: true, kinds: ["part", "part_type", "service_link", "service_catalog"] }, parameters: {}, run });
+  const script = defineScript({ kind: "layout", reads: { levels: true, kinds: ["component", "part", "part_type", "service_link", "service_catalog"] }, parameters: {}, run });
   return runScript(script, { slice: { ...sliceModel(model, script.manifest.reads), features: Object.values(PROTOCOL_FEATURES) }, values: {}, scriptHash: "sha256:supply-from-host" });
 }
 
@@ -86,6 +86,17 @@ describe("electrical.supplyFromHost (idea #242)", () => {
     expect(apply(removed, clear.batches).elements["th-2"]).toMatchObject({
       host: { kind: "part", elementId: "rail" }, values: { "electrical.supply_from_host": false },
     });
+  });
+
+  it("rejects a point component as a power source without disturbing its mount", async () => {
+    const out = await preview(base(), (ctx) => {
+      ctx.edit({ type: "create_element", kind: "component", elementId: "stand", levelId: "lvl-1", placement: { kind: "point", position: { x: 50, y: 0 } } });
+      equipment.place(ctx, { level: "lvl-1", type: "type-light", id: "head", onPointComponent: "stand", height: units.mm(900) });
+    });
+    if (out.kind !== "edits") throw new Error(JSON.stringify(out));
+    const model = apply(base(), out.batches);
+    await expect(preview(model, (ctx) => { electrical.supplyFromHost(ctx, "head"); })).rejects.toThrow("point component");
+    expect(model.elements.head).toMatchObject({ host: { kind: "point_component", elementId: "stand" } });
   });
 
   it("without it the heads are loads on no circuit, and a part on no host is refused with what to do", async () => {

@@ -1,3 +1,4 @@
+import { electricalLinkAt } from "./host-supply";
 import { paramValue, type BimElement, type ElementId, linkServing, serviceLinkName, type ServiceLink } from "@permitzip/bim-kernel";
 import { distributionOf, electricalConnectorIds } from "./systems";
 
@@ -74,7 +75,7 @@ export function circuitServing(elements: Elements, partId: string): ServiceLink 
   const part = elements[partId];
   if (part?.kind !== "part" || distributionOf(elements, part)) return null;
   for (const connector of electricalConnectorIds(elements, part)) {
-    const link = linkServing(elements, part.id, connector);
+    const link = electricalLinkAt(elements, part, connector);
     if (link && link.role === "branch") return link;
   }
   return null;

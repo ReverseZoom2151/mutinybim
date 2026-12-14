@@ -80,3 +80,28 @@ describe("equipment.place onPart", () => {
     expect((after.elements["cr-1"] as PartInstance).host).toMatchObject({ kind: "part", elementId: "bol-1" });
   });
 });
+
+describe("equipment.place onPointComponent", () => {
+  it("uses the current component position and gates the new mount independently", async () => {
+    const m = runCmds({ modelId: "point-host", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS }, [
+      { type: "create_level", levelId: "L1", name: "Site", elevationMm: 0 },
+      { type: "create_element", kind: "component", elementId: "post", levelId: "L1", placement: { kind: "point", position: { x: 200, y: 100 } } },
+      { type: "move_elements", ids: ["post"], delta: { x: 50, y: 0 } },
+      { type: "save_part_types", types: [{ typeId: "site.reader", definition: box("Site Reader", "CR-1", "electrical_device", [80, 40, 120]) }] },
+    ]);
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, kinds: ["component", "part", "part_type"] },
+      parameters: {},
+      run(ctx) {
+        equipment.place(ctx, { level: "L1", type: "site.reader", onPointComponent: "post", height: units.mm(900), id: "reader" });
+      },
+    });
+    const res = await runScript(script, { slice: { ...sliceModel(m, script.manifest.reads), features: serverProtocol().features }, values: {}, scriptHash: "on-point" });
+    if (res.kind !== "edits") throw new Error(JSON.stringify(res));
+    const live = (feature: string) => peerHas(serverProtocol(), feature) && peerHas(clientProtocol(), feature);
+    const after = runCmds(m, res.batches, live);
+    expect(after.elements.reader).toMatchObject({ position: { x: 250, y: 100 }, offsetMm: 900, host: { kind: "point_component", elementId: "post" } });
+    expect(() => runCmds(m, res.batches, (f) => live(f) && f !== PROTOCOL_FEATURES.partsPointComponentHost)).toThrow(/updated server/i);
+  });
+});

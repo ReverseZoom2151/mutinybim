@@ -1,3 +1,4 @@
+import { electricalLinkAt } from "./connections/host-supply";
 /**
  * The Electrical add-on (namespace `electrical`, first-party, round 6): every
  * row the kernel's generic hubs, the calc registry and the agent host read
@@ -144,7 +145,7 @@ function feedingBoard(elements: Elements, part: PartInstance): PartInstance | nu
   const info = distributionOf(elements, part);
   if (info) return info.input ? partOf(elements, linkServing(elements, part.id, info.input)?.source.elementId) : null;
   for (const connector of electricalConnectorIds(elements, part)) {
-    const link = linkServing(elements, part.id, connector);
+    const link = electricalLinkAt(elements, part, connector);
     if (link) return partOf(elements, link.source.elementId);
   }
   return null;

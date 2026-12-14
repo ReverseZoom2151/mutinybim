@@ -74,7 +74,7 @@ describe("parts over live sync", () => {
     expect(canonicalJson(b.client.confirmedModel())).toBe(canonicalJson(head));
   });
 
-  it("deleting and undoing a carrier preserves the mount on a second client", async () => {
+  it.each(["part", "point_component"] as const)("deleting and undoing a %s carrier preserves the mount on a second client", async (kind) => {
     const { hub, store } = await startHub();
     const a = attach(hub, avery, "a");
     const b = attach(hub, priya, "b");
@@ -85,8 +85,9 @@ describe("parts over live sync", () => {
       expect(last(a.outcomes).status).toBe("committed");
     };
     await submit({ type: "create_level", levelId: "lvl-1", name: "Level 1", elevationMm: 0 });
-    await submit(place("carrier", PANEL));
-    const host = { kind: "part", elementId: "carrier", at: { x: 100, y: 0 }, heightMm: 200 } as const;
+    if (kind === "part") await submit(place("carrier", PANEL));
+    else await submit({ type: "create_element", kind: "component", elementId: "carrier", levelId: "lvl-1", placement: { kind: "point", position: { x: 2000, y: 1000 } } });
+    const host = { kind, elementId: "carrier", at: { x: 100, y: 0 }, heightMm: 200 } as const;
     await submit({ ...place("guest"), host } as Command);
     await submit({ type: "delete_elements", ids: ["carrier"], policy: "disconnect" });
     expect(b.client.confirmedModel()?.elements.carrier).toBeUndefined();

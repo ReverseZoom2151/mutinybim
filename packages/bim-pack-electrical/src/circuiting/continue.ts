@@ -1,4 +1,5 @@
-import { elementValues, linkServing, linksFedFrom, serviceLinkName, type Command, type ElementId, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
+import { electricalLinkAt } from "../connections/host-supply";
+import { elementValues, linksFedFrom, serviceLinkName, type Command, type ElementId, type ModelState, type ServiceLink } from "@permitzip/bim-kernel";
 import { distributionEquipment, isCircuitableLoad } from "../connections/panel";
 import { electricalConnectorIds } from "../connections/systems";
 import { electricalConnect } from "./connect";
@@ -50,7 +51,7 @@ export function newUncircuitedDevices(model: Pick<ModelState, "elements">, known
   for (const el of elementValues(model.elements)) {
     if (el.kind !== "part" || known.has(el.id) || !isCircuitableLoad(model.elements, el)) continue;
     const connector = electricalConnectorIds(model.elements, el)[0];
-    if (connector === undefined || linkServing(model.elements, el.id, connector)) continue;
+    if (connector === undefined || electricalLinkAt(model.elements, el, connector)) continue;
     out.push(el.id);
   }
   return out;

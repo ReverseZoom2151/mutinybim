@@ -1,3 +1,4 @@
+import { electricalLinkAt } from "./host-supply";
 import { spaceOf } from "@permitzip/bim-kernel/spaces";
 import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
 import { electricalAdapter } from "./adapter";
@@ -282,7 +283,7 @@ export function electricalConnections(elements: Elements, partId: string): Elect
   const ids = d ? (d.input ? [d.input] : []) : electricalConnectorIds(elements, part);
   return ids.map((connector) => {
     const demand = electricalConnectorOf(elements, part, connector);
-    const link = linkServing(elements, part.id, connector);
+    const link = electricalLinkAt(elements, part, connector);
     const src = link ? partOf(elements, link.source.elementId) : null;
     return {
       connector,

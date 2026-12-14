@@ -620,6 +620,7 @@ export const electrical = {
       const id = typeof r === "string" ? r : r.id;
       const el = m.elements[id];
       if (el?.kind !== "part") throw new Error(`No placed part "${id}" in the working model.`);
+      if (on && el.host?.kind === "point_component") throw new Error(`${el.mark || el.id} is mounted on a point component. Connect it directly or mount it on a powered part with equipment.place({ onPart }).`);
       if (on && el.host?.kind === "part") {
         const carrier = m.elements[el.host.elementId];
         if (carrier?.kind !== "part" || carrier.planned !== undefined) throw new Error(`${el.mark || el.id} needs a placed supply host. Restore or replace ${el.host.elementId} first.`);

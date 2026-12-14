@@ -1,4 +1,5 @@
-import { pushTo, type BimElement, type ElementId, type ModelState, type PartInstance, type Room, type Vec2, executeCommand, type Command, catalogKey, type ServiceLinkCommand, linkServing, serviceLinkName, type ServiceBatchCommand } from "@permitzip/bim-kernel";
+import { electricalLinkAt } from "./host-supply";
+import { pushTo, type BimElement, type ElementId, type ModelState, type PartInstance, type Room, type Vec2, executeCommand, type Command, catalogKey, type ServiceLinkCommand, serviceLinkName, type ServiceBatchCommand } from "@permitzip/bim-kernel";
 import { electricalFieldsOf } from "../catalog/connection-fields";
 import { electricalAdapter } from "./adapter";
 import type { CircuitTemplateEntry, TemplateRule } from "../catalog/circuit-templates";
@@ -152,7 +153,7 @@ export function planCircuitTemplate(model: ModelState, template: CircuitTemplate
         const kind = deviceKind(elements, part);
         if (rule.devices !== "all" && kind !== rule.devices) continue;
         const connector = electricalConnectorIds(elements, part)[0] as string;
-        const on = linkServing(elements, part.id, connector);
+        const on = electricalLinkAt(elements, part, connector);
         if (on) {
           skipped.push({ elementId: part.id, name: electricalName(elements, part), reason: `already on ${serviceLinkName(elements, on)}` });
           continue;

@@ -1,4 +1,5 @@
-import { elementsOfKind, linkServing, occupiedPositions, type BimElement, type ModelState, type PartInstance, type SourceCandidate, type SourceCandidates, type SourceEndRef, type SourceRefusal } from "@permitzip/bim-kernel";
+import { electricalLinkAt } from "./host-supply";
+import { elementsOfKind, occupiedPositions, type BimElement, type ModelState, type PartInstance, type SourceCandidate, type SourceCandidates, type SourceEndRef, type SourceRefusal } from "@permitzip/bim-kernel";
 import { bestBalancedGroup, membersVa } from "./balance";
 import { isCircuitableLoad, slotChoices } from "./panel";
 import { distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, loadRefusal, voltageSystemLabel } from "./systems";
@@ -24,7 +25,7 @@ export function electricalSourcesFor(model: Pick<ModelState, "elements">, end: S
   const el = elements[end.elementId];
   if (el?.kind !== "part" || !isCircuitableLoad(elements, el)) return null;
   const connector = end.end ?? electricalConnectorIds(elements, el)[0];
-  if (connector === undefined || linkServing(elements, el.id, connector)) return null;
+  if (connector === undefined || electricalLinkAt(elements, el, connector)) return null;
   const demand = electricalConnectorOf(elements, el, connector);
   if (!demand) return null;
   const who = electricalName(elements, el);

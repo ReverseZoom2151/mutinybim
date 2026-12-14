@@ -223,7 +223,7 @@ export default defineScript({
 
 ## electrical.supplyFromHost
 
-Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`). They are then on the circuit feeding the part they hang on, appear as supplied when the host has a single branch circuit, and their load counts on that circuit and panel (`ctx.read("electrical.loads")` lists them with `throughHost`). A head with a circuit of its own counts there instead. `on: false` clears it.
+Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`). They are then on the circuit feeding the part they hang on, appear as supplied when the host has a single branch circuit, and their load counts on that circuit and panel (`ctx.read("electrical.loads")` lists them with `throughHost`). Circuit and panel fields follow the same path. A head with a circuit of its own counts there instead. Inheritance requires one electrical input and a powered part. Point components provide physical support only. `on: false` clears it.
 
 ```ts
 supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on?: boolean): readonly string[]

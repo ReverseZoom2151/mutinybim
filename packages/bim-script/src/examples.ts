@@ -90,6 +90,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["supply from host", "powered rail", "track lighting", "track head", "inherited circuit", "host supply", "supplyFromHost", "uncircuited"],
   },
   {
+    name: "point-component-reader",
+    title: "Mount a reader on a native point component",
+    builds: "Move a point component with its card reader using equipment.place and onPointComponent.",
+    topics: ["onPointComponent", "point component", "hosted device", "card reader", "equipment.place", "move host"],
+  },
+  {
     name: "bollard-reader",
     title: "Mount a reader on a site bollard",
     builds: "Move the post and carry its reader at a fixed offset with equipment.place and onPart.",

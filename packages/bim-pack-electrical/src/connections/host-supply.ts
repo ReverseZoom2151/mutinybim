@@ -48,7 +48,10 @@ export function suppliedThrough(elements: Elements, hostId: string): PartInstanc
 /** The circuit feeding the part a part takes its supply from, or null (no supply host, or the host is on no circuit). */
 export function circuitThroughHost(elements: Elements, part: PartInstance): ServiceLink | null {
   const host = supplyHostOf(elements, part);
-  if (!host || electricalConnectorIds(elements, part).some(c => linkServing(elements, part.id, c))) return null;
+  if (!host) return null;
+  const ports = electricalConnectorIds(elements, part);
+  // The host flag cannot choose between multiple independent power inputs.
+  if (ports.length !== 1 || linkServing(elements, part.id, ports[0]!)) return null;
   // More than one powered port needs an explicit choice. Never charge every feed.
   let circuit: ServiceLink | null = null;
   for (const c of electricalConnectorIds(elements, host)) {
@@ -58,6 +61,14 @@ export function circuitThroughHost(elements: Elements, part: PartInstance): Serv
     circuit = link;
   }
   return circuit;
+}
+
+/** Resolve one electrical input for display and source selection. A direct connection always wins. */
+export function electricalLinkAt(elements: Elements, part: PartInstance, connector: string): ServiceLink | null {
+  const direct = linkServing(elements, part.id, connector);
+  if (direct) return direct;
+  const inherited = circuitThroughHost(elements, part);
+  return inherited && electricalConnectorIds(elements, part)[0] === connector ? inherited : null;
 }
 
 /** The parts mounted on `part` that take supply from it and have no circuit of their own: their loads count on the host's circuit. */

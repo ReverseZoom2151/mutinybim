@@ -1,3 +1,4 @@
+import { circuitThroughHost, electricalLinkAt, supplyHostOf } from "../connections/host-supply";
 import { linkConstruction } from "../catalog/feeder-types";
 import { linkServing, serviceLinkName, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
 import { electricalLoadOf, loadClassLabel } from "../connections/loads";
@@ -206,7 +207,7 @@ interface Supply {
 /** The feeder that serves a part, through its input connector (else any served connector), and what is at the other end. */
 export function supplyLinkOf(elements: Elements, part: PartInstance, info: DistributionInfo | null = distributionOf(elements, part)): Supply | null {
   const connector = info?.input ?? Object.keys(part.served ?? {}).sort()[0] ?? null;
-  const link = connector ? linkServing(elements, part.id, connector) : null;
+  const link = connector ? electricalLinkAt(elements, part, connector) : circuitThroughHost(elements, part);
   const source = link ? elements[link.source.elementId] : undefined;
   if (!link || source?.kind !== "part") return null;
   return { link, source, sourceName: electricalName(elements, source) };
@@ -360,7 +361,7 @@ function paramField(elements: Elements, part: PartInstance, name: string): Field
 
 function circuitOf(elements: Elements, part: PartInstance): ServiceLink | null {
   for (const connector of electricalConnectorIds(elements, part)) {
-    const link = linkServing(elements, part.id, connector);
+    const link = electricalLinkAt(elements, part, connector);
     if (link && link.role === "branch") return link;
   }
   return null;
@@ -600,7 +601,7 @@ function loadField(elements: Elements, part: PartInstance, field: string): Field
   if (!LOAD_FIELDS.has(field)) return null;
   const connector = electricalConnectorIds(elements, part)[0];
   if (!connector) return null;
-  const link = linkServing(elements, part.id, connector);
+  const link = electricalLinkAt(elements, part, connector);
   const demand = electricalConnectorOf(elements, part, connector);
   switch (field) {
     case "load":
@@ -751,7 +752,10 @@ const COMPUTED_BARE = new Set([
 function supplyReads(elements: Elements, elementId: string): readonly ElementId[] {
   const el = elements[elementId];
   const supply = el?.kind === "part" ? supplyLinkOf(elements, el) : null;
-  return supply ? [supply.link.id, supply.source.id] : [];
+  const host = el?.kind === "part" ? supplyHostOf(elements, el) : null;
+  const reads = supply ? [supply.link.id, supply.source.id] : [];
+  if (host) reads.push(host.id, host.typeId);
+  return reads;
 }
 
 /** Distribution fields as a row of `FIELD_RESOLVER_POINT` (the Electrical pack's). Last in resolution order, first in the path list. */
