@@ -2079,6 +2079,9 @@ export interface AssemblyThermalSummary {
   readonly uValueImperial: number;
   readonly missingThermalMaterials: readonly string[];
 }
+export interface AssemblyThermalResult extends AssemblyThermalSummary {
+  readonly warnings: readonly string[];
+}
 export interface AssemblyThermalInspection {
   readonly elementId: string;
   readonly kind: string;

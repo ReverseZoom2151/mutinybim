@@ -118,6 +118,29 @@ type ElementSize = NonNullable<CreateElements["size"]>;
 type Values = NonNullable<CreateElements["values"]>;
 
 /** A plan point, as lengths. */
+/** `building.assemblyThermal`'s answer: the thermal summary, plus one warning for each layer the R-value leaves out. */
+export interface AssemblyThermalResult extends AssemblyThermalSummary {
+  /** One line per layer with no thermal conductivity (or no registered material): the R-value and U-value leave that layer out. Empty when every layer is rated. */
+  readonly warnings: readonly string[];
+}
+
+/** A warning for each layer whose material the thermal summary could not rate, by layer number. */
+function uncharacterisedLayerWarnings(layers: readonly MaterialLayer[], missing: readonly string[]): string[] {
+  if (missing.length === 0) return [];
+  const unrated = new Set(missing);
+  const warnings: string[] = [];
+  layers.forEach((layer, i) => {
+    if (layer.thicknessMm <= 0 || !unrated.has(layer.materialId)) return;
+    const mat = materialOf(layer.materialId);
+    warnings.push(
+      mat
+        ? `Layer ${i + 1} (${mat.name}, ${layer.materialId}) has no thermal conductivity, so the R-value and U-value leave this layer out. Use a material that has one (building.materials() lists thermalConductivityWPerMK), or treat this R-value as partial.`
+        : `Layer ${i + 1} (${layer.materialId}) is not a registered material, so the R-value and U-value leave this layer out. Use an id from building.materials().`,
+    );
+  });
+  return warnings;
+}
+
 export interface FloorOpeningSpec {
   readonly floor: string;
   readonly center: PlanPoint;
@@ -1430,10 +1453,14 @@ export const building = {
       ...(m.shgc !== undefined ? { shgc: m.shgc } : {}),
     }));
   },
-  /** Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered materials. */
-  assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary {
+  /**
+   * Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered materials.
+   * A layer whose material has no thermal conductivity adds nothing to the R-value; `warnings` names each such layer, so a partial R is never read as the whole.
+   */
+  assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalResult {
     const parsed: MaterialLayer[] = layers.map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
-    return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, opts);
+    const summary = assemblyThermalSummary({ id: "script-assembly", layers: parsed }, opts);
+    return { ...summary, warnings: uncharacterisedLayerWarnings(parsed, summary.missingThermalMaterials) };
   },
   /**
    * Inspects the resolved envelope assembly & thermal metadata of a wall, slab,
