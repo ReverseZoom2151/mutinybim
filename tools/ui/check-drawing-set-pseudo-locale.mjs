@@ -106,7 +106,10 @@ async function run(theme) {
       const pane = document.querySelector(s);
       const picks = [...pane.querySelectorAll("[data-testid=set-sheet-picker] [role=checkbox][aria-checked=true]")];
       if (picks.length < 2) throw new Error("Use a dense synthetic drawing set, not a component fixture.");
-      for (const box of picks.slice(1)) {
+      const target = picks.find(box => box.id === "set-sheet-sheet-g025-title");
+      if (!target) throw new Error("Open Showcase with G-025 selected.");
+      for (const box of picks) {
+        if (box === target) continue;
         box.click();
         await new Promise((done) => requestAnimationFrame(done));
       }
@@ -162,10 +165,11 @@ async function run(theme) {
       const state = document.querySelector("[data-testid=print-set-result]");
       const download = state?.querySelector("[data-testid=print-set-download]");
       const error = document.querySelector(s)?.querySelector("[role=alert]")?.textContent;
-      return error ? { error } : download && { confirmed: state.querySelectorAll("[data-testid=drawing-set-receipt] ol li").length, url: download.href };
+      return error ? { error } : download && { number: state.querySelector("[data-testid=drawing-set-receipt] ol li strong")?.textContent, confirmed: state.querySelectorAll("[data-testid=drawing-set-receipt] ol li").length, url: download.href };
     }, dialog), "The native keyboard action did not return a print receipt.", 40_000);
     assert.equal(receipt.error, undefined);
     assert.equal(receipt.confirmed, 1);
+    assert.equal(receipt.number, "G-025");
     assert.equal(new URL(receipt.url).origin, base.origin);
     const pdf = await request(receipt.url);
     assert.equal(pdf.status, 200);
@@ -174,7 +178,7 @@ async function run(theme) {
     assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
     assert.equal((await PDFDocument.load(bytes)).getPageCount(), receipt.confirmed, "The reopened PDF must match the confirmed page count.");
     assert.deepEqual(await snapshot(), before);
-    console.log(JSON.stringify({ theme, ...measured, confirmedPages: receipt.confirmed, pdfBytes: bytes.length, modelRevision: before.revision, modelUnchanged: true }));
+    console.log(JSON.stringify({ theme, ...measured, sheet: receipt.number, confirmedPages: receipt.confirmed, pdfBytes: bytes.length, modelRevision: before.revision, modelUnchanged: true }));
   } finally {
     socket?.close();
     if (chrome.exitCode === null && chrome.signalCode === null) {
@@ -182,7 +186,7 @@ async function run(theme) {
       await Promise.race([once(chrome, "exit").catch(() => undefined), pause(2_000)]);
     }
     const owned = await realpath(profile);
-    if (path.dirname(owned) === temp && path.basename(owned).startsWith("mutiny-drawing-layout-"))
+    if (!process.argv.includes("--keep-profile") && path.dirname(owned) === temp && path.basename(owned).startsWith("mutiny-drawing-layout-"))
       await rm(owned, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }

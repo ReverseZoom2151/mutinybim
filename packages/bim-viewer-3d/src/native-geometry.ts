@@ -8,6 +8,7 @@
  */
 import {
   beamDimensions,
+  rectangularBeamPrism,
   colourNumber,
   columnVerticalSpan,
   flatSlabTopOffsetMm,
@@ -60,6 +61,7 @@ import {
   activeClassRegistry,
   classSolidsOf,
   hasClassSolids,
+  MATERIAL_ID_KEY,
   materialOf,
   resolveElementFaceMaterials,
   resolveElementMaterial,
@@ -112,8 +114,16 @@ export interface Solid {
   readonly vertical?: boolean;
   /** Boxes and lying cylinders: rise along local X, radians (a drain's fall is negative). */
   readonly pitch?: number;
+  /** Shape "mesh": the plan rectangle of a thin body (a sloped beam), about `center`, so the plan pick finds it between pick rays. Half sizes in scene metres; `yaw` as on a box. */
+  readonly planFootprint?: { readonly halfLength: number; readonly halfWidth: number; readonly yaw: number };
   /** Shape "mesh": triangles in scene metres, relative to `center` (sheet-metal fittings, terrain TINs). */
-  readonly mesh?: { readonly positions: Float32Array; readonly indices: Uint32Array; readonly uvs?: Float32Array };
+  readonly mesh?: {
+    readonly positions: Float32Array;
+    readonly indices: Uint32Array;
+    readonly uvs?: Float32Array;
+    /** Exclusive index limits of closed prisms. Arbitrary meshes (terrain, sheet metal) may be open. */
+    readonly prismEnds?: readonly number[];
+  };
   /** 0xRRGGBB: the run's system colour, over the group's (pipe and duct runs on a system). */
   readonly tint?: number;
   /** Registered `kernel.material` id for PBR color, roughness, metalness and procedural texture. */
@@ -476,7 +486,26 @@ export function elementSolids(el: BimElement, rules: ElevationRules = DEFAULT_EL
     if (raw.length === 0) return raw;
     const mat = resolveElementMaterial(model, el);
     if (!mat) return raw;
-    return raw.map((s) => (s.group === "glazing" || s.materialId ? s : { ...s, materialId: mat.id }));
+    // Distinguish an explicit instance-level `el.values["material.id"]` override
+    // from default/type materials: when the user explicitly overrides a part, run,
+    // roof, stair, railing, or other element's material on the instance, that
+    // override must take precedence over default feature/run/class materials
+    // (preserving glazing, insulation, and wall/slab per-face splits).
+    const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+    const directRef = directValues?.[MATERIAL_ID_KEY] ?? directValues?.material_id;
+    const hasInstanceOverride =
+      el.kind !== "wall" &&
+      el.kind !== "slab" &&
+      typeof directRef === "string" &&
+      materialOf(directRef) !== null;
+    return raw.map((s) => {
+      if (s.group === "glazing" || s.group === "insulation") return s;
+      if (hasInstanceOverride) {
+        const { tint: _dropSystemTint, ...rest } = s;
+        return { ...rest, materialId: mat.id };
+      }
+      return s.materialId ? s : { ...s, materialId: mat.id };
+    });
   });
 }
 
@@ -693,6 +722,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const blocks = model ? hostSolidBlocks(model.elements, el, effectiveHeight, profile) : null;
       const faces = model ? resolveElementFaceMaterials(model, el) : null;
       const splitWallFaces = Boolean(faces?.exterior && faces?.interior && faces.exterior.id !== faces.interior.id);
+      const singleWallMatId = faces?.exterior?.id ?? faces?.interior?.id ?? faces?.primary?.id;
       if (blocks) {
         // A constant-depth elevation can be meshed in one pass. This keeps
         // hidden station faces from bleeding through around small bores.
@@ -767,7 +797,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           if (out.length > 0) return out;
         }
         const solid = prismsSolid(el.id, el.version, "wall", prismBlocks);
-        return solid ? [solid] : [];
+        return solid ? [{ ...solid, ...(singleWallMatId ? { materialId: singleWallMatId } : {}) }] : [];
       }
       if (splitWallFaces && faces?.exterior && faces?.interior && model) {
         const extSign = wallExteriorSideSign(model, el, floor, rules);
@@ -809,6 +839,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           center: kernelToScene((el.start.x + el.end.x) / 2, (el.start.y + el.end.y) / 2, floor + effectiveHeight / 2),
           size: [len * MM, effectiveHeight * MM, el.thickness * MM],
           yaw: planAngleToSceneYaw(dx, dy),
+          ...(singleWallMatId ? { materialId: singleWallMatId } : {}),
         },
       ];
     }
@@ -824,6 +855,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       const splitSlabFaces = Boolean(faces?.top && faces?.bottom && faces.top.id !== faces.bottom.id && el.thickness > 10);
       const topLayerThick = Math.min(el.thickness * 0.4, 45);
       const slabMid = slabTop - topLayerThick;
+      const singleSlabMatId = faces?.top?.id ?? faces?.bottom?.id ?? faces?.primary?.id;
       const holes = el.placement?.kind === "area" && el.placement.holes ? el.placement.holes.filter((h) => h.length >= 3) : [];
       if (holes.length > 0) {
         if (splitSlabFaces && faces?.top && faces?.bottom) {
@@ -840,7 +872,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           "slab",
           [{ outline: el.outline, holes, z0: slabBot, z1: slabTop }],
         );
-        return solid ? [solid] : [];
+        return solid ? [{ ...solid, ...(singleSlabMatId ? { materialId: singleSlabMatId } : {}) }] : [];
       }
       // Any outline but a plain rectangle is drawn as drawn (an L, a skewed corner), not as its bounding box.
       if (!isAxisRectangle(el.outline)) {
@@ -853,7 +885,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           return out;
         }
         const solid = prismsSolid(el.id, el.version, "slab", [{ outline: el.outline, z0: slabBot, z1: slabTop }]);
-        return solid ? [solid] : [];
+        return solid ? [{ ...solid, ...(singleSlabMatId ? { materialId: singleSlabMatId } : {}) }] : [];
       }
       const minX = Math.min(...xs);
       const maxX = Math.max(...xs);
@@ -890,6 +922,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           center: kernelToScene((minX + maxX) / 2, (minY + maxY) / 2, slabTop - el.thickness / 2),
           size: [(maxX - minX) * MM, el.thickness * MM, (maxY - minY) * MM],
           yaw: 0,
+          ...(singleSlabMatId ? { materialId: singleSlabMatId } : {}),
         },
       ];
     }
@@ -931,9 +964,14 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       if (planLen === 0) return [];
       const { widthMm: width, depthMm: depth } = beamDimensions(model?.elements ?? {}, el);
       const p = el.placement?.kind === "line" ? el.placement : null;
-      const dz = p ? p.endOffsetMm - p.startOffsetMm : 0;
-      const len3D = Math.hypot(planLen, dz);
-      const pitch = Math.abs(dz) > 1e-6 ? Math.atan2(dz, planLen) : 0;
+      const yaw = planAngleToSceneYaw(dx, dy);
+      if (p && Math.abs(p.endOffsetMm - p.startOffsetMm) > 1e-6) {
+        // Pitching a box would rotate the end faces and change the vertical depth.
+        const block = rectangularBeamPrism(el, { elements: model?.elements ?? {}, floorMm: floor });
+        const solid = block && prismsSolid(el.id, el.version, "structure", [block]);
+        // A mesh has no footprint in the plan pick. State the beam's, so it is found like a level beam's box.
+        return solid ? [{ ...solid, planFootprint: { halfLength: (planLen / 2) * MM, halfWidth: (width / 2) * MM, yaw } }] : [];
+      }
       const hasExplicitSize = el.widthMm !== undefined || el.depthMm !== undefined;
       const h = p || hasExplicitSize ? depth : 600;
       const w = p || hasExplicitSize ? width : 300;
@@ -946,9 +984,8 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           group: "structure",
           shape: "box",
           center: kernelToScene((el.start.x + el.end.x) / 2, (el.start.y + el.end.y) / 2, centerZ),
-          size: [len3D * MM, h * MM, w * MM],
-          yaw: planAngleToSceneYaw(dx, dy),
-          ...(pitch !== 0 ? { pitch } : {}),
+          size: [planLen * MM, h * MM, w * MM],
+          yaw,
         },
       ];
     }
@@ -1037,12 +1074,13 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       // An add-on kind with a body (a stair, a roof, another firm's kind) draws the body its row gives.
       const face = model ? kindRowOf(el.kind)?.solid : undefined;
       const shape = face && model ? face(el, { elements: model.elements, floorMm: floor }) : null;
-      const solids = shape ? kindShapeSolids(el, shape) : [];
-      // Add architectural 3D handrails & posts for stairs purely in the viewer (keeps kernel 1:1 step count for IFC round-trips).
-      if (String(el.kind) === "architecture.stair" && model && solids.length > 0) {
-        const rails = stairHandrailSolid(el, floor, model);
-        if (rails) solids.push(rails);
-      }
+      if (!shape) return [];
+      if (String(el.kind) !== "architecture.stair" || !model || shape.form !== "prisms") return kindShapeSolids(el, shape);
+
+      const details = stairDetails(el, floor, model);
+      if (!details) return kindShapeSolids(el, shape);
+      const solids = kindShapeSolids(el, { ...shape, blocks: [...shape.blocks, ...details.topRisers] });
+      if (solids.length && details.rails) solids.push(details.rails);
       return solids;
     }
   }
@@ -1268,8 +1306,8 @@ function polyArea2(poly: readonly Vec2[]): number {
   return Math.abs(s) / 2;
 }
 
-/** Architectural 3D guardrails & newel posts along all flights and open landing edges of straight, L-shape, and U-shape stairs. */
-function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): Solid | null {
+/** Viewer-only details. Each flight's top riser shares the stair finish, while the rails and posts share a separate mesh. */
+function stairDetails(el: BimElement, floor: number, model: ModelState): { topRisers: PrismBlock[]; rails: Solid | null } | null {
   const r = el as unknown as {
     readonly start?: Vec2;
     readonly end?: Vec2;
@@ -1374,6 +1412,7 @@ function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): S
 
   const railH = 915; // 36" code handrail height
   const barHalf = 18;
+  const topRisers: PrismBlock[] = [];
   const blocks: PrismBlock[] = [];
 
   for (const f of flights) {
@@ -1389,7 +1428,7 @@ function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): S
     // without adding an extra block to the kernel/IFC body so IFC round-trip preserves exact step counts.
     const capMm = Math.min(60, f.run * 0.05);
     if (capMm > 1) {
-      blocks.push({
+      topRisers.push({
         outline: [at(f.run - capMm, 1), at(f.run, 1), at(f.run, -1), at(f.run - capMm, -1)],
         z0: Math.max(f.z0, f.z1 - 215),
         z1: f.z1,
@@ -1439,7 +1478,7 @@ function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): S
   }
 
   const solid = prismsSolid(el.id, el.version, "filler", blocks);
-  return solid ? { ...solid, materialId: "architecture.bronze_mullion" } : null;
+  return { topRisers, rails: solid ? { ...solid, materialId: "architecture.bronze_mullion" } : null };
 }
 
 /** A ceiling's board, drawn up from its height. */
