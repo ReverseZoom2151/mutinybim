@@ -10,7 +10,7 @@ import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-sc
 import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
-import { reviewArchivedDrawingXrefs } from "./drawing-xref-archive";
+import { reviewArchivedDrawingDependencies, reviewArchivedDrawingXrefs } from "./drawing-xref-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
 import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
@@ -78,6 +78,9 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
                                                 reopen exact originals and pinned PDF pages without editing or copying any file
   review drawing-xrefs <saved.model.json> --manifest <file.json> --manifest-digest <digest>
     --copies <file.json> [--blobs <file.json>]   reopen pinned CAD dependencies from explicit bytes only
+  review drawing-dependencies <saved.model.json> --manifest <file.json> --manifest-digest <digest>
+    --copies <file.json> --assets <file.json> --assets-digest <digest> --asset-copies <file.json> [--blobs <file.json>]
+                                                verify original PNG bytes separately from a saved vector PDF page
   plot-receipt <author.pdf> --expect <review.json> [--out <receipt.json>]
   template help                                 preview a value-free reference template or scaffold a new workspace
   variants help                                prepare two restricted review PDFs from one retained snapshot
@@ -389,14 +392,25 @@ async function cmdSiteClashes(io: MutinyIo, p: Parsed, out: Out): Promise<number
   }
 }
 
+function xrefDiagnostics(receipt: Awaited<ReturnType<typeof reviewArchivedDrawingXrefs>>) {
+  return [
+    ...receipt.drawings.flatMap((drawing) => drawing.state === "reopened" ? [] : ["  " + drawing.slot + ": " + drawing.state.replaceAll("_", " ")]),
+    ...receipt.edges.flatMap((edge) => edge.state === "listed" ? []
+      : ["  " + edge.from + ("to" in edge ? " → " + edge.to : "") + ": " + edge.state.replaceAll("_", " ")]),
+    ...receipt.unopenedPins.map((slot) => "  " + slot + ": not reached from the root"),
+  ];
+}
+
 async function cmdReviewDrawingXrefs(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
-  const [, modelPath] = p.positional;
+  const [kind, modelPath] = p.positional;
+  const checkAssets = kind === "drawing-dependencies";
   if (!modelPath || p.positional.length !== 2 || [...p.on].some((flag) => flag !== "json")) {
-    throw new UsageError("Use mutiny review drawing-xrefs <saved.model.json> with a pinned manifest and explicit copies.");
+    throw new UsageError("Use mutiny review " + kind + " <saved.model.json> with pinned manifests and explicit copies.");
   }
   const flags = ["manifest", "manifest-digest", "copies"];
-  for (const flag of p.named.keys()) if (flag !== "blobs" && !flags.includes(flag)) throw new UsageError("--" + flag + " is not an Xref review option.");
-  for (const flag of flags) if (!p.named.get(flag)?.trim()) throw new UsageError("--" + flag + " is required for Xref review.");
+  if (checkAssets) flags.push("assets", "assets-digest", "asset-copies");
+  for (const flag of p.named.keys()) if (flag !== "blobs" && !flags.includes(flag)) throw new UsageError("--" + flag + " is not an option for " + kind + ".");
+  for (const flag of flags) if (!p.named.get(flag)?.trim()) throw new UsageError("--" + flag + " is required for " + kind + ".");
   const readSelected = async (label: string, path: string) => {
     const data = await io.readFileIfExists(path);
     if (!data) throw new Refusal("The selected " + label + " is unavailable.");
@@ -409,20 +423,28 @@ async function cmdReviewDrawingXrefs(io: MutinyIo, p: Parsed, out: Out): Promise
     readSelected("explicit copies", p.named.get("copies")!),
     pool ? readSelected("shared drawing file", pool) : undefined,
   ]);
-  const receipt = await reviewArchivedDrawingXrefs({ modelPath, modelBytes, manifestBytes, copiesBytes, ...(blobsBytes ? { blobsBytes } : {}), manifestDigest: p.named.get("manifest-digest")! });
-  const diagnostics = [
-    ...receipt.drawings.flatMap((drawing) => drawing.state === "reopened" ? [] : ["  " + drawing.slot + ": " + drawing.state.replaceAll("_", " ")]),
-    ...receipt.edges.flatMap((edge) => edge.state === "listed" ? []
-      : ["  " + edge.from + ("to" in edge ? " → " + edge.to : "") + ": " + edge.state.replaceAll("_", " ")]),
-    ...receipt.unopenedPins.map((slot) => "  " + slot + ": not reached from the root"),
-  ];
+  const drawingInput = { modelPath, modelBytes, manifestBytes, copiesBytes, ...(blobsBytes ? { blobsBytes } : {}), manifestDigest: p.named.get("manifest-digest")! };
+  if (checkAssets) {
+    const [assetsBytes, assetCopiesBytes] = await Promise.all([
+      readSelected("asset manifest", p.named.get("assets")!), readSelected("explicit asset copies", p.named.get("asset-copies")!),
+    ]);
+    const receipt = await reviewArchivedDrawingDependencies({ ...drawingInput, assetsBytes, assetsDigest: p.named.get("assets-digest")!, assetCopiesBytes });
+    const diagnostics = receipt.declarations.map((asset) => "  " + asset.drawing + ("slot" in asset ? " → " + asset.slot : "")
+      + " (" + asset.kind + "): " + asset.state.replaceAll("_", " ") + ("supply" in asset ? " (not supplied to this review)" : ""));
+    out(receipt, ["CAD Xrefs: " + receipt.xrefs.status + ". CAD raster bytes: " + receipt.rasterStatus.replaceAll("_", " ") + ".",
+      "Independent PDF: " + receipt.fallback.state.replaceAll("_", " ") + ". Receipt " + receipt.digest + ".", ...xrefDiagnostics(receipt.xrefs), ...diagnostics].join("\n"));
+    return receipt.rasterStatus !== "incomplete"
+      && (receipt.fallback.state === "not_requested" || receipt.fallback.state === "separately_reopened_vector_page") ? 0 : 1;
+  }
+  const receipt = await reviewArchivedDrawingXrefs(drawingInput);
+  const diagnostics = xrefDiagnostics(receipt);
   out(receipt, ["CAD Xref archive is " + receipt.status + " for revision " + String(receipt.revision) + ". Receipt " + receipt.digest + ".", ...diagnostics].join("\n"));
   return receipt.status === "complete" ? 0 : 1;
 }
 
 async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const [kind, retained, current] = p.positional;
-  if (kind === "drawing-xrefs") return cmdReviewDrawingXrefs(io, p, out);
+  if (kind === "drawing-xrefs" || kind === "drawing-dependencies") return cmdReviewDrawingXrefs(io, p, out);
   if (kind !== "drawings" || !retained || !current || p.positional.length !== 3 || [...p.on].some((flag) => flag !== "json")) {
     throw new UsageError("Use mutiny review drawings <retained.model.json> <current.model.json> with both original file pairs and underlay ids.");
   }

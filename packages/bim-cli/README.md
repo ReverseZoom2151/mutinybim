@@ -8,6 +8,9 @@ the commands.
 Use [the CAD archive guide](../../docs/CAD-XREF-ARCHIVE.md) to reopen
 pinned DWG and DXF references, share identical files across drawing sets,
 and locate missing dependencies without changing a saved model.
+`review drawing-dependencies` checks declared PNG bytes and a separate
+saved vector PDF page. Font and plot-style declarations identify files
+outside the review. Their availability on the author’s system is unknown.
 
 ## Export a quantity handoff from a saved revision
 
