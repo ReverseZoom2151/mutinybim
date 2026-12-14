@@ -18,6 +18,28 @@ export { WIDE_FLANGE_SECTIONS, sectionById, type WideFlangeSection } from "./sec
 export { LIVE_LOAD_RATES, LIVE_LOAD_RATE_KEY, LIVE_LOAD_RATE_TARGET, ROOF_ORDINARY_USE, STRUCT_RATE_VALUES, STRUCT_SPACE_USES, liveLoadRate, type LiveLoadRate } from "./live-loads";
 export { simpleBeam, simpleBeamCalcInputSchema, SimpleBeamInputError, SIMPLE_BEAM_CALC_ID, SIMPLE_BEAM_CALC_VERSION, type PointLoad, type SimpleBeamInput, type SimpleBeamResult, type SimpleBeamCalcInput } from "./simple-beam";
 export { SIMPLE_BEAM_CALC, SIMPLE_BEAM_METHOD, runSimpleBeam } from "./calc";
+export { givenCite, sourced, type Sourced } from "./calc-inputs";
+export { SEISMIC_BASE_SHEAR_CALC, SEISMIC_BASE_SHEAR_CALC_ID, seismicBaseShear, seismicBaseShearInputSchema, type SeismicBaseShearInput, type SeismicBaseShearResult } from "./seismic-elf";
+export { WIND_MWFRS_CALC, WIND_MWFRS_CALC_ID, velocityPressurePsf, windMwfrs, windMwfrsInputSchema, type WindMwfrsInput, type WindMwfrsResult } from "./wind-mwfrs";
+export { DIAPHRAGM_SHEAR_CALC, DIAPHRAGM_SHEAR_CALC_ID, diaphragmShear, diaphragmShearInputSchema, type DiaphragmShearInput, type DiaphragmShearResult } from "./diaphragm";
+export { SHEAR_WALL_CALC, SHEAR_WALL_CALC_ID, shearWall, shearWallInputSchema, type ShearWallInput, type ShearWallResult } from "./shear-wall";
+export { BEARING_CAPACITY_CALC, BEARING_CAPACITY_CALC_ID, bearingCapacity, bearingCapacityInputSchema, bearingFactors, type BearingCapacityInput, type BearingCapacityResult } from "./geo-bearing";
+export {
+  CONSOLIDATION_CALC,
+  CONSOLIDATION_CALC_ID,
+  IMMEDIATE_SETTLEMENT_CALC,
+  IMMEDIATE_SETTLEMENT_CALC_ID,
+  consolidationInputSchema,
+  consolidationSettlement,
+  immediateSettlement,
+  immediateSettlementInputSchema,
+  newmarkCornerFactor,
+  stressIncreasePsf,
+  type ConsolidationInput,
+  type ConsolidationResult,
+  type ImmediateSettlementInput,
+  type ImmediateSettlementResult,
+} from "./geo-settlement";
 export { tributaryStrips, carriesDeck, deckPointShares, type DeckSpan, type SpanSupport, type TributaryStrip, type DeckPointShare } from "./tributary";
 export { TRIBUTARY_RULE, TRIBUTARY_RULE_ID, TRIBUTARY_PURPOSE, beamStrips, deckStrips } from "./tributary-zone";
 export { frameOf, frameSupportsOf, STRUCT_KEYS, OPERATING_WEIGHT_STORAGE, STANDARD_GRAVITY, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameEquipment, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";

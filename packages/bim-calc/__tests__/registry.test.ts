@@ -156,6 +156,13 @@ describe("the catalogue", () => {
       "plumbing.water_heater",
       "plumbing.water_meter",
       // Round 14: Structural is first-party.
+      "struct.asce7_seismic_base_shear",
+      "struct.asce7_wind_mwfrs_directional",
+      "struct.diaphragm_shear",
+      "struct.geo_bearing_capacity_general",
+      "struct.geo_consolidation_settlement",
+      "struct.geo_immediate_settlement",
+      "struct.shear_wall_unit_shear",
       "struct.simple_beam",
     ]);
     for (const c of list) {
