@@ -3901,6 +3901,35 @@ export default defineScript({
 });
 ```
 
+## Check structural intersections before routing services
+
+One beam, wall and column intersect. The clear option opens the wall and moves the column.
+
+Run it: `npm run example -- structure-clash`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/structure-clash.ts`](../../packages/bim-script/examples/structure-clash.ts).
+
+```ts
+/** Three structure-first clashes and a coordinated alternative. See Showcase S-301. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: { clear: { type: "boolean", label: "Move the column clear and open the wall", default: false } },
+  run(ctx, { clear }) {
+    const { mm } = units;
+    const point = (x: number, y: number) => ({ x: mm(x - 40000), y: mm(y - 40000) });
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const wall = building.wall(ctx, { level, id: "sample-wall", from: point(0, 0), to: point(4000, 0), thickness: mm(421), height: mm(3000) });
+    const beam = building.beam(ctx, { level, id: "sample-beam", from: point(2000, -1000), to: point(2000, 1000), width: mm(200), depth: mm(300), baseOffset: mm(2800) });
+    const column = building.column(ctx, { level, id: "sample-column", at: clear ? point(3500, 1000) : point(2000, 0), width: mm(180), depth: mm(180), height: mm(3000) });
+    if (clear) building.wallOpening(ctx, { wall, along: mm(2000), sill: mm(2400), width: mm(300), height: mm(450) });
+    const result = checks.clashReport(ctx, { types: ["structure"], ids: [wall, beam, column], detail: "full" });
+    ctx.report("Structure-first pairs", result.structure);
+    ctx.note({ publicNote: "Check a beam and column against a wall and each other in an isolated sample." });
+  },
+});
+```
+
 ## Wall sleeve and floor openings
 
 Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations, then pass a beam through its own wall opening and run the opt-in structure-first check (checks.clashReport({ types: ["structure"] })).
@@ -3912,7 +3941,7 @@ import { building, checks, defineScript, equipment, parts, units } from "@permit
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["wall", "opening", "slab", "part_type", "part", "run_segment", "beam"] },
+  reads: { levels: true, kinds: ["wall", "opening", "slab", "part_type", "part", "run_segment", "beam", "column"] },
   parameters: {},
   run(ctx) {
     const p = (x: number, y: number) => ({ x: units.ft(300 + x), y: units.ft(y) });
@@ -3936,8 +3965,8 @@ export default defineScript({
     });
     // A beam through the same wall needs its own opening; the structure check is opt-in and says what it tested.
     building.wallOpening(ctx, { wall, along: units.ft(8), sill: units.ft(7.75), width: units.in(12), height: units.in(18), mark: "BO-01" });
-    building.beam(ctx, { level, from: p(8, -2), to: p(8, 2), width: units.in(8), depth: units.in(12), baseOffset: units.ft(9), mark: "B-01" });
-    const structure = checks.clashReport(ctx, { types: ["structure"], detail: "summary" });
+    const beam = building.beam(ctx, { level, from: p(8, -2), to: p(8, 2), width: units.in(8), depth: units.in(12), baseOffset: units.ft(9), mark: "B-01" });
+    const structure = checks.clashReport(ctx, { types: ["structure"], ids: [beam], detail: "summary" });
     if (structure.total > 0) throw new Error(`The beam should pass through BO-01: ${JSON.stringify(structure.structure)}`);
     ctx.report("Structure-first check", structure.structure);
     ctx.report("Sleeve hosts", { wall, floor });

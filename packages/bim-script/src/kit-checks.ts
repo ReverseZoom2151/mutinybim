@@ -6,6 +6,7 @@ import {
   buildHistoryGraph,
   collapseHistoryRows,
   elementValues,
+  elementLevel,
   openEndsOf,
   recordsOfKinds,
   rebaseCommands as kernelRebaseCommands,
@@ -73,7 +74,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure"). "structure" is opt-in: beams through walls with no opening, run only when named here; the report then lists each structure-first pair as clashes, clear or not tested. */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure"). "structure" is opt-in: beams and columns against walls and each other, run only when named here; the report then lists each structure-first pair as clashes, clear or not tested. */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -246,6 +247,7 @@ export function evaluateClashes(model: ModelState, options: RawClashReportOption
   }
   return raw.filter((f) => {
     if (rules && !rules.has(f.rule)) return false;
+    if (f.rule === STRUCTURE_CLASH_RULE_ID && idSet && !f.elementIds.some((id) => idSet.has(id))) return false;
     if (SEVERITY_RANK[f.severity] > minRank) return false;
     if (wantedLevel !== null && !findingOnLevel(f, model, wantedLevel)) return false;
     if (touched && !f.elementIds.some(id => touched.has(id) || affected.get(f.rule)?.has(id))) {
@@ -264,10 +266,38 @@ export function compactClashFinding(f: Finding): CompactClashFinding {
   return { rule: f.rule, severity: f.severity, elements: f.elementIds, level: f.at.level, message: f.message, ...(f.subject ? { subject: f.subject } : {}) };
 }
 
-function structurePairs(byRule: Readonly<Record<string, number>>): StructurePairStatus[] {
-  return STRUCTURE_PAIRS.map(({ between, tested }) => {
-    const count = tested ? byRule[STRUCTURE_CLASH_RULE_ID] ?? 0 : 0;
-    return { between, status: !tested ? "not tested" : count > 0 ? "clashes" : "clear", count };
+function structurePairs(model: ModelState, options: RawClashReportOptions, touched: readonly string[], findings: readonly Finding[]): StructurePairStatus[] {
+  const ids = options.ids?.length ? new Set(options.ids) : options.scope === "touched" ? new Set(touched) : null;
+  const level = options.level?.trim().toLowerCase();
+  const enabled = rulesFor([STRUCTURE_CLASH_RULE], readLintConfig({
+    ruleset: options.ruleset ?? "coordination", disabled_rules: [...(options.skipRules ?? [])],
+  })).length > 0;
+  let beams = 0, columns = 0, walls = 0;
+  let beamInScope = false, columnInScope = false, wallInScope = false;
+  for (const el of elementValues(model.elements)) {
+    if (el.kind !== "beam" && el.kind !== "column" && el.kind !== "wall") continue;
+    const storey = elementLevel(model.elements, el);
+    const inScope = (!ids || ids.has(el.id)) && (!level || storey?.id.toLowerCase() === level || storey?.name.toLowerCase() === level);
+    if (el.kind === "beam") { beams++; beamInScope ||= inScope; }
+    if (el.kind === "column") { columns++; columnInScope ||= inScope; }
+    if (el.kind === "wall") { walls++; wallInScope ||= inScope; }
+  }
+  // An empty collection, disabled rule or unrelated selection is never evidence of clearance.
+  const eligible = [
+    (beams > 0 && wallInScope) || (walls > 0 && beamInScope),
+    (columns > 0 && wallInScope) || (walls > 0 && columnInScope),
+    beams + columns >= 2 && (beamInScope || columnInScope),
+  ];
+  const counts = [0, 0, 0];
+  for (const f of findings) {
+    if (f.rule !== STRUCTURE_CLASH_RULE_ID) continue;
+    const kinds = f.elementIds.map((id) => model.elements[id]?.kind);
+    const index = kinds.includes("wall") ? kinds.includes("column") ? 1 : 0 : 2;
+    counts[index] = (counts[index] ?? 0) + 1;
+  }
+  return STRUCTURE_PAIRS.map(({ between, tested }, index) => {
+    const count = counts[index] ?? 0;
+    return { between, status: count ? "clashes" : enabled && tested && eligible[index] ? "clear" : "not tested", count };
   });
 }
 
@@ -283,7 +313,7 @@ export function evaluateClashReport(model: ModelState, options: RawClashReportOp
     bySeverity[f.severity] += 1;
     byRule[f.rule] = (byRule[f.rule] ?? 0) + 1;
   }
-  const structure = options.types?.includes("structure") ? structurePairs(byRule) : undefined;
+  const structure = options.types?.includes("structure") ? structurePairs(model, options, touchedIds, all) : undefined;
   if (detail === "summary") {
     return { scope, detail, total: all.length, shown: 0, by_severity: bySeverity, by_rule: byRule, ...(structure ? { structure } : {}) };
   }

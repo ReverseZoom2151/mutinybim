@@ -3322,8 +3322,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-struct-sec-ns", sheetId: "sheet-s201", viewId: "view-struct-sec-ns", center: { x: 400, y: 440 } },
 
     { type: "create_sheet", sheetId: "sheet-s301", number: "S-301", name: "STRUCTURAL COLUMN & BEAM SCHEDULES", discipline: "structure", group: "Structural", sortOrder: 354 },
-    { type: "place_viewport", viewportId: "vp-sched-columns", sheetId: "sheet-s301", viewId: "view-sched-columns", center: { x: 205, y: 240 } },
-    { type: "place_viewport", viewportId: "vp-sched-beams", sheetId: "sheet-s301", viewId: "view-sched-beams", center: { x: 590, y: 295 } },
+    { type: "place_viewport", viewportId: "vp-sched-columns", sheetId: "sheet-s301", viewId: "view-sched-columns", center: { x: 205, y: 160 } },
+    { type: "place_viewport", viewportId: "vp-sched-beams", sheetId: "sheet-s301", viewId: "view-sched-beams", center: { x: 590, y: 180 } },
     {
       type: "create_text_note",
       itemId: "note-s301-basis",
@@ -3349,8 +3349,9 @@ function buildShowcase(modelId: string): ModelState {
       textSize: 2.3,
       paragraphs: [
         { runs: [{ text: "STRUCTURE-FIRST CLASH CHECK (OPT-IN)", bold: true }] },
-        { runs: [{ text: "1. BEAMS THROUGH WALLS: TESTED, CLEAR. A BEAM THAT PASSES THROUGH A WALL NEEDS A WALL OPENING IT FITS; A BEAM THAT ENDS IN A WALL BEARS ON IT." }] },
-        { runs: [{ text: "2. COLUMNS IN WALLS AND STRUCTURE AGAINST STRUCTURE: NOT TESTED." }] },
+        { runs: [{ text: "1. BEAMS THROUGH WALLS: TESTED, CLEAR. CHECK OPENINGS AT THROUGH CROSSINGS." }] },
+        { runs: [{ text: "2. 81 COLUMN AND WALL OVERLAPS IN THE SEED MODEL. REVIEW INTENDED EMBEDS." }] },
+        { runs: [{ text: "3. BEAMS AND COLUMNS AGAINST EACH OTHER: CLEAR." }] },
       ],
     },
 

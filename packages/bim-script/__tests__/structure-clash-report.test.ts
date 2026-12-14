@@ -48,6 +48,20 @@ describe("checks.clashReport structure-first pairs (#80)", () => {
     ]);
   });
 
+  it("counts column intersections separately and never reports a skipped or empty scope as clear", () => {
+    const model = build([...BASE,
+      { type: "create_element", elementId: "c", kind: "column", levelId: "L1", size: { widthMm: 180, depthMm: 180, heightMm: 3000 }, placement: { kind: "point", position: { x: 2000, y: 0 } } },
+    ]);
+    const report = evaluateClashReport(model, { types: ["structure"], maxFindings: 1 });
+    expect(report.structure?.map((row) => row.count)).toEqual([1, 1, 1]);
+    expect(report.findings).toHaveLength(1);
+    expect(evaluateClashReport(model, { types: ["structure"], ids: ["c"] }).structure?.map((row) => row.count)).toEqual([0, 1, 1]);
+    for (const options of [{ skipRules: ["clash-structure"] }, { scope: "touched" as const }, { level: "Other" }]) {
+      const result = evaluateClashReport(model, { types: ["structure"], ...options });
+      expect(result.structure?.map((row) => row.status)).toEqual(["not tested", "not tested", "not tested"]);
+    }
+  });
+
   it("is clear once the wall has an opening the beam fits through", () => {
     const report = evaluateClashReport(build([...BASE, OPENING]), { types: ["structure"], detail: "summary" });
     expect(report.total).toBe(0);
@@ -66,15 +80,16 @@ describe("checks.clashReport structure-first pairs (#80)", () => {
   it("Showcase: S-301 says what the structure-first check found, and the check agrees", () => {
     const model = createShowcaseDemoModel();
     const report = evaluateClashReport(model, { types: ["structure"], detail: "summary" });
-    expect(report.total).toBe(0);
+    expect(report.total).toBe(81);
     expect(report.structure).toEqual([
       { between: "beams and walls", status: "clear", count: 0 },
-      { between: "columns and walls", status: "not tested", count: 0 },
-      { between: "structure and structure", status: "not tested", count: 0 },
+      { between: "columns and walls", status: "clashes", count: 81 },
+      { between: "structure and structure", status: "clear", count: 0 },
     ]);
     const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-s301" as never, { projectName: "MutinyBIM Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("STRUCTURE-FIRST CLASH CHECK (OPT-IN)");
     expect(svg).toContain("BEAMS THROUGH WALLS: TESTED, CLEAR.");
-    expect(svg).toContain("STRUCTURE AGAINST STRUCTURE: NOT TESTED.");
+    expect(svg).toContain("81 COLUMN AND WALL OVERLAPS");
+    expect(svg).toContain("BEAMS AND COLUMNS AGAINST EACH OTHER: CLEAR.");
   });
 });

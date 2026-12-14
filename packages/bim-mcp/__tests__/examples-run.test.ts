@@ -31,6 +31,15 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("structure-clash counts all three pair types independently", async () => {
+    const { report } = await run("structure-clash");
+    expect(report?.[0]?.value).toMatchObject([
+      { between: "beams and walls", count: 1 },
+      { between: "columns and walls", count: 1 },
+      { between: "structure and structure", count: 1 },
+    ]);
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);

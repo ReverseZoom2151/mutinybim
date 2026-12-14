@@ -274,6 +274,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "structure-clash",
+    title: "Check structural intersections before routing services",
+    builds: "One beam, wall and column intersect. The clear option opens the wall and moves the column.",
+    topics: ["structure clash", "beam through wall", "column in wall", "structure first", "column clash", "structural overlap", "clash report", "beam clash"],
+  },
+  {
     name: "sleeve-openings",
     title: "Wall sleeve and floor openings",
     builds: "Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations, then pass a beam through its own wall opening and run the opt-in structure-first check (checks.clashReport({ types: [\"structure\"] })).",

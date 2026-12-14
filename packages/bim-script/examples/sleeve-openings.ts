@@ -2,7 +2,7 @@ import { building, checks, defineScript, equipment, parts, units } from "@permit
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["wall", "opening", "slab", "part_type", "part", "run_segment", "beam"] },
+  reads: { levels: true, kinds: ["wall", "opening", "slab", "part_type", "part", "run_segment", "beam", "column"] },
   parameters: {},
   run(ctx) {
     const p = (x: number, y: number) => ({ x: units.ft(300 + x), y: units.ft(y) });
@@ -26,8 +26,8 @@ export default defineScript({
     });
     // A beam through the same wall needs its own opening; the structure check is opt-in and says what it tested.
     building.wallOpening(ctx, { wall, along: units.ft(8), sill: units.ft(7.75), width: units.in(12), height: units.in(18), mark: "BO-01" });
-    building.beam(ctx, { level, from: p(8, -2), to: p(8, 2), width: units.in(8), depth: units.in(12), baseOffset: units.ft(9), mark: "B-01" });
-    const structure = checks.clashReport(ctx, { types: ["structure"], detail: "summary" });
+    const beam = building.beam(ctx, { level, from: p(8, -2), to: p(8, 2), width: units.in(8), depth: units.in(12), baseOffset: units.ft(9), mark: "B-01" });
+    const structure = checks.clashReport(ctx, { types: ["structure"], ids: [beam], detail: "summary" });
     if (structure.total > 0) throw new Error(`The beam should pass through BO-01: ${JSON.stringify(structure.structure)}`);
     ctx.report("Structure-first check", structure.structure);
     ctx.report("Sleeve hosts", { wall, floor });

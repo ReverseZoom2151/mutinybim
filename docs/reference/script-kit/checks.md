@@ -114,13 +114,13 @@ export default defineScript({
 
 ## checks.clashReport
 
-Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full'). Use types: ['junctions'] and detail: 'full' for stair arrivals and wall junctions with marker coordinates in feet. The architecture.stair_arrival warning names the stair and slab. For bim_run_script edit previews request clashes: { types: ['junctions'], detail: 'full' } (scope defaults to 'touched'). Unbound stairs emit no warning. Use checks.stairArrival for positive evidence. types: ['structure'] is opt-in and starts from structure: a beam that passes through a wall with no opening it fits is a clash-structure error (a beam ending inside the wall is a bearing, not a clash), and report.structure lists beams and walls, columns and walls, and structure and structure as clashes, clear or not tested.
+Structured clash and clearance report with severity/rule totals and configurable verbosity (detail: 'summary' | 'compact' | 'full'). Use types: ['junctions'] and detail: 'full' for stair arrivals and wall junctions with marker coordinates in feet. The architecture.stair_arrival warning names the stair and slab. For bim_run_script edit previews request clashes: { types: ['junctions'], detail: 'full' } (scope defaults to 'touched'). Unbound stairs emit no warning. Use checks.stairArrival for positive evidence. types: ['structure'] is opt-in and starts from structure: a beam that passes through a wall with no opening it fits is a clash-structure error (a beam ending inside the wall is a bearing, not a clash), and the rule also checks columns in walls and beams and columns against one another. report.structure gives a separate count and status for each pair. A disabled check or missing pair is not tested.
 
 ```ts
 clashReport(ctx: ScriptContext, spec?: ClashCheckSpec & { detail?: "summary" | "compact" | "full" }): ClashReport
 ```
 
-Topics: clash, clash report, coordination, bim_run_script, clearance, summary, structure, beam through wall, wall junction, vertical roof clearance, wall base, wall top, slab underside, slab attachment
+Topics: clash, clash report, coordination, bim_run_script, clearance, summary, structure, beam through wall, column clash, structure clash, column in wall, structural overlap, wall junction, vertical roof clearance, wall base, wall top, slab underside, slab attachment
 
 <details><summary>Example script</summary>
 
