@@ -65,12 +65,27 @@ def check_pipe(product, element, dims, service, level_mm, scale):
         for i, axis in enumerate("xyz"):
             near(world[i, 3] * scale, element[port.Name.lower()][axis] + (level_mm if axis == "z" else 0), f"{label} {port.Name} {axis}")
     flow = element.get("flow", 0)
-    if flow:
+    if not flow:
+        require("GasLoad" not in sets["MutinyBIM_Run"] and "MutinyBIM_FixtureUnits" not in sets,
+                f"{label} invented load")
+    else:
         if service == "natural_gas":
             near(sets["MutinyBIM_Run"]["GasLoad"], flow * 293.0710701722222, f"{label} gas W")
         else:
             field = "DrainageFixtureUnits" if service == "sanitary" else "SupplyFixtureUnits"
             near(sets["MutinyBIM_FixtureUnits"][field], flow, f"{label} {field}")
+
+
+def check_branches(product, source, elements, ids):
+    expected = Counter(ids[key] for key in source["branches"] if elements[key]["ports"])
+    actual = Counter()
+    for port in ports(product):
+        if port.Name != "Branch":
+            continue
+        peers = [r.RelatedPort for r in port.ConnectedTo] + [r.RelatingPort for r in port.ConnectedFrom]
+        require(len(peers) == 1 and len(peers[0].Nests) == 1, f"{source['id']} ambiguous branch")
+        actual[peers[0].Nests[0].RelatingObject.GlobalId] += 1
+    require(actual == expected, f"{source['id']} branch host mismatch")
 
 
 def check_inline(product, host):
@@ -98,6 +113,7 @@ def check(model, evidence):
         if element["kind"] in ("determination", "vertical_run", "view_template"):
             require(key not in ids, f"{key} became a product")
         if key in dims:
+            check_branches(model.by_guid(ids[key]), element, elements, ids)
             check_pipe(model.by_guid(ids[key]), element, dims[key], elements[element["systemId"]]["systemKind"],
                        elements[element["levelId"]]["elevationMm"], scale)
         if element["kind"] == "run_fitting" and element.get("host") and not element["ports"]:
@@ -113,6 +129,14 @@ def check(model, evidence):
             insulation = element["insulation"]
             near(get_psets(cover)["Qto_CoveringBaseQuantities"]["Width"] * scale,
                  insulation["thicknessMm"], f"{key} thickness")
+            if key in dims:
+                solids = [s for rep in cover.Representation.Representations if rep.RepresentationIdentifier == "Body"
+                          for s in rep.Items]
+                require(len(solids) == 1 and solids[0].is_a("IfcExtrudedAreaSolid"), f"{key} missing wrap geometry")
+                profile = solids[0].SweptArea
+                require(profile.is_a("IfcCircleHollowProfileDef"), f"{key} wrap profile")
+                near(profile.WallThickness * scale, insulation["thicknessMm"], f"{key} wrap thickness")
+                near((profile.Radius - profile.WallThickness) * 2 * scale, dims[key]["odMm"], f"{key} wrap bore")
             require(get_material(cover).Name == insulation["material"], f"{key} insulation material")
     require(wraps == {c.id() for c in model.by_type("IfcCovering")}, "Orphaned covering")
     return len(dims), inline, len(wraps)

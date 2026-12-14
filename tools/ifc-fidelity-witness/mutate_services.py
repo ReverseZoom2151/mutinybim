@@ -59,6 +59,18 @@ class Mutations(unittest.TestCase):
         units.NumberValue += 1
         self.rejects("SupplyFixtureUnits")
 
+    def test_disconnected_branch(self):
+        branch = next(p for pipe in self.model.by_type("IfcPipeSegment")
+                      for p in ports(pipe) if p.Name == "Branch")
+        self.model.remove((branch.ConnectedTo + branch.ConnectedFrom)[0])
+        self.rejects("ambiguous branch")
+
+    def test_wrap_body_with_unchanged_quantity(self):
+        pipe = next(p for p in self.model.by_type("IfcPipeSegment") if p.HasCoverings)
+        cover = pipe.HasCoverings[0].RelatedCoverings[0]
+        cover.Representation.Representations[0].Items[0].SweptArea.Radius += 1
+        self.rejects("wrap bore")
+
     def test_missing_service(self):
         self.model.remove(self.pipe)
         self.rejects("unexpected IFC pipes")
