@@ -974,7 +974,7 @@ export function workbookPage(config: WebConfig, user: UserRow, data: {
           <p>Stored {storedAt} · <span className="break-all">{registration}</span></p>
           {citation ? <a href={scoped({ record: citation.recordId })}>{citation.recordId} · {citation.where}</a> : <details>
             <summary>Inactive registration</summary>
-            <p>No current citation matches this file. Removal permanently deletes this copy. If you restore the citation, upload the original again.</p>
+            <p>No current citation matches this file. Removal permanently deletes only this stored file. If you restore the citation, upload the original again.</p>
             <form method="post" action={scoped({ inventory: "1", revision: String(revision), action: "remove-inactive" })}>
               <Input type="hidden" name="registration" value={registration} />
               <Button variant="outline" type="submit">Remove inactive registration</Button>

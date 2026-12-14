@@ -149,6 +149,14 @@ it("checks actual Main and private copy permissions for registration, removal an
     expect(stale).toContain("Clearances!B3");
     expect((await remove(token, head.revision)).status).toBe(409);
     expect((await remove(token, changed.revision, reader.cookie)).status).toBe(403);
+    // A manager who already loaded the form loses removal rights on transfer, even with edit retained.
+    await app.db.transfers.offer("handoff", id, owner.user.id, reader.user.id, "edit");
+    expect(await app.db.transfers.respond("handoff", reader.user.id, "accept", 5)).toMatchObject({ state: "accepted" });
+    expect((await list(owner.cookie)).status).toBe(403);
+    expect((await remove(token, changed.revision, owner.cookie)).status).toBe(403);
+    expect(await (await list(reader.cookie)).text()).toContain(token);
+    await app.db.transfers.offer("return", id, reader.user.id, owner.user.id, "view");
+    expect(await app.db.transfers.respond("return", owner.user.id, "accept", 5)).toMatchObject({ state: "accepted" });
     await writeFile(fixture, JSON.stringify(head));
     expect((await remove(token, head.revision)).status).toBe(409);
     changed.revision++;

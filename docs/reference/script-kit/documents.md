@@ -3772,7 +3772,7 @@ export default defineScript({
 
 ## documents.recordEvidence
 
-List the exact PDF pages, image regions and worksheet cells one saved record cites, each beside the value it supports and the digest pinned for the source's bytes. Competing values stay on separate rows. In hosted Files, choose Workbook evidence and enter the saved record ID to open one registered citation. Opens no file: a host opens a source only from bytes matching that digest (`openRecordEvidence`, or `mutiny evidence --asset`).
+List the exact PDF pages, image regions and worksheet cells one saved record cites, each beside the value it supports and the digest pinned for the source's bytes. Competing values stay on separate rows. In hosted Files, choose Workbook evidence and enter the saved record ID to open one registered citation. Managers can review inactive registrations in Files. The script opens no file: a host opens a source only from bytes matching that digest (`openRecordEvidence`, or `mutiny evidence --asset`).
 
 ```ts
 recordEvidence(ctx: ScriptContext, recordId: string): readonly RecordEvidenceRow[]
