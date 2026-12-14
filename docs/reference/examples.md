@@ -775,7 +775,7 @@ export default defineScript({
 });
 ```
 
-## Draw exact detail lengths
+## Typed detail lengths
 
 Two full-scale lines match the 150 mm and 204 mm checks on Showcase G-024.
 

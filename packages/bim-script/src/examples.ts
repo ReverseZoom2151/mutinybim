@@ -85,7 +85,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "typed-detail-lengths",
-    title: "Draw exact detail lengths",
+    title: "Typed detail lengths",
     builds: "Two full-scale lines match the 150 mm and 204 mm checks on Showcase G-024.",
     topics: ["typed length", "150mm", "204mm", "line length", "detail lines", "exact length", "millimetres", "drawing line"],
   },
