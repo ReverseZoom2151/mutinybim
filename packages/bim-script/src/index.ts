@@ -59,3 +59,5 @@ export * from "./examples";
 export * from "./standard-notes";
 
 export { stairArrivalDependencies } from "./stair-reads";
+
+export type { FloorShapeSeed } from "@permitzip/bim-kernel";

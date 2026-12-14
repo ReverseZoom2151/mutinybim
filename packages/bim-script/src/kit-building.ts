@@ -1,4 +1,4 @@
-import { roundBore } from "@permitzip/bim-kernel";
+import { captureFloorShape, cleanFloorShape, type FloorShapeSeed, roundBore } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -790,6 +790,25 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
 }
 
 export const building = {
+  captureFloorShape(ctx: ScriptContext, floorId: string, unit: "mm" | "ft"): FloorShapeSeed {
+    return captureFloorShape(ctx.model.get(floorId), ctx.model.levels(), unit);
+  },
+  startFloorAlternative(ctx: ScriptContext, shape: FloorShapeSeed, thickness: Measure): { level: string; floor: string } {
+    const clean = cleanFloorShape(shape);
+    if (!(mm(thickness, "New slab thickness") > 0)) throw new ScriptRunError("Supply the new floor thickness.");
+    for (const kind of ["slab", "space", "room", "wall"]) {
+      if (ctx.model.ofKind(kind).length) throw new ScriptRunError("Open a fresh alternative without existing floors, rooms or walls.");
+    }
+    const levels = ctx.model.levels();
+    const starter = levels[0];
+    if (levels.length && (levels.length !== 1 || starter?.id !== "level-1" || starter.name !== "Level 1" || starter.elevationMm !== 0)) {
+      throw new ScriptRunError("Choose a fresh model with only its original Level 1, or an empty model.");
+    }
+    const level = starter && clean.elevation.value === 0 ? starter.id :
+      building.level(ctx, { name: "Alternative datum", elevation: clean.elevation });
+    const floor = building.floor(ctx, { level, points: clean.outline, holes: clean.holes, baseOffset: clean.offset, thickness });
+    return { level, floor };
+  },
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
   setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
     if (unitSystem !== "imperial" && unitSystem !== "metric") {

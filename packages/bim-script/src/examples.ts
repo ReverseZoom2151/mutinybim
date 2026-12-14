@@ -23,6 +23,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "shape-only-alternative", title: "Keep just the floor shape",
+    builds: "Capture G-908 on Showcase. In a separate empty model, replace the sample with the reviewed seed and preview a fresh slab and level.",
+    topics: ["keep shape", "floor outline", "carry datum", "fresh alternative"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",

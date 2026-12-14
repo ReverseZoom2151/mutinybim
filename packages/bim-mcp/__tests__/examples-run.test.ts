@@ -31,6 +31,28 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("shape-only-alternative carries the floor datum into a new model with no source assignments", async () => {
+    const source = KIT_EXAMPLE_SOURCES["shape-only-alternative"]!;
+    const original = await runExample(source, { repoRoot: REPO_ROOT, modelId: "source", start: "showcase" });
+    expect(original.steps).toBe(0);
+    const seed = original.report![0]!.value;
+    expect(seed).toMatchObject({ unit: "mm", elevation: { kind: "length", value: 0 } });
+    expect(JSON.stringify(seed)).not.toMatch(/slab-l1-main|sp-104|approval|typeId/);
+    const fresh = await runExample(source.replace("ctx, seed, units.mm(180)", `ctx, ${JSON.stringify(seed)}, units.mm(180)`),
+      { repoRoot: REPO_ROOT, modelId: "fresh" });
+    expect(fresh.steps).toBe(3); // public note, level and floor
+    const floor = ofKind(fresh.model, "slab")[0]!;
+    expect(floor.id).not.toBe("slab-l1-main");
+    expect(field(floor, "outline")).toEqual(field(original.model.elements["slab-l1-main"], "outline"));
+    expect(field(floor, "typeId")).toBeUndefined();
+    expect(ofKind(fresh.model, "room")).toEqual([]);
+    expect(ofKind(fresh.model, "space")).toEqual([]);
+    expect(original.model.elements["sp-104"]).toBeDefined();
+    const sample = await run("shape-only-alternative");
+    expect(ofKind(sample.model, "level")).toMatchObject([{ elevationMm: 2743.2 }]);
+    expect(ofKind(sample.model, "slab")).toMatchObject([{ thickness: 180, placement: { offsetMm: 50, holes: [expect.any(Array)] } }]);
+  }, 120_000);
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);

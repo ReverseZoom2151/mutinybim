@@ -1106,6 +1106,20 @@ export default defineScript({
     topics: ["wall", "partition", "one wall", "top", "structure above", "ceiling", "roof"],
   },
   {
+    name: "building.captureFloorShape",
+    summary: "Read a flat slab outline, voids, level elevation and top offset. Supply the display unit. The portable seed omits source IDs, assignments and approvals. Declare levels and slab reads.",
+    signature: "captureFloorShape(ctx: ScriptContext, floorId: string, unit: 'mm' | 'ft'): FloorShapeSeed",
+    example: KIT_EXAMPLE_SOURCES["shape-only-alternative"] ?? "",
+    topics: ["keep shape", "copy floor outline", "capture slab", "alternative datum"],
+  },
+  {
+    name: "building.startFloorAlternative",
+    summary: "Start a fresh alternative from a reviewed shape and new thickness. Declare levels and all slab, space, room and wall kinds. Preview before applying.",
+    signature: "startFloorAlternative(ctx: ScriptContext, shape: FloorShapeSeed, thickness: Measure): { level: string; floor: string }",
+    example: KIT_EXAMPLE_SOURCES["shape-only-alternative"] ?? "",
+    topics: ["fresh layout", "new alternative", "reuse footprint", "carry outline"],
+  },
+  {
     name: "building.floor",
     summary: "A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.",
     signature: "floor(ctx: ScriptContext, spec: Omit<ChainSpec, \"closed\" | \"topLevel\" | \"topOffset\" | \"top\" | \"base\"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly spanDirectionDeg?: number; readonly baseOffset?: Measure; readonly classId?: string; readonly occupancy?: string; readonly mark?: string }): string",

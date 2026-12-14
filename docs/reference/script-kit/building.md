@@ -8,6 +8,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
+- [`building.captureFloorShape`](#buildingcapturefloorshape): Read a flat slab outline, voids, level elevation and top offset.
+- [`building.startFloorAlternative`](#buildingstartflooralternative): Start a fresh alternative from a reviewed shape and new thickness.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
 - [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
@@ -118,6 +120,84 @@ export default defineScript({
   run(ctx) {
     building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(8) });
     building.wall(ctx, { level: "L1", from: { x: units.ft(5), y: units.ft(2) }, to: { x: units.ft(5), y: units.ft(18) }, thickness: units.in(5), top: { to: "structure above", offset: units.in(-1) } });
+  },
+});
+```
+
+</details>
+
+## building.captureFloorShape
+
+Read a flat slab outline, voids, level elevation and top offset. Supply the display unit. The portable seed omits source IDs, assignments and approvals. Declare levels and slab reads.
+
+```ts
+captureFloorShape(ctx: ScriptContext, floorId: string, unit: 'mm' | 'ft'): FloorShapeSeed
+```
+
+Topics: keep shape, copy floor outline, capture slab, alternative datum
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab", "space", "room", "wall"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review the floor shape or start a fresh alternative");
+    if (ctx.model.ofKind("slab").length) {
+      ctx.report("Floor shape only", building.captureFloorShape(ctx, "slab-l1-main", "mm"));
+      return;
+    }
+    // In a separate empty model replace this synthetic seed with the reviewed report value.
+    const point = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const seed = { unit: "ft" as const, elevation: units.ft(9), offset: units.mm(50),
+      outline: [point(0, 0), point(24, 0), point(24, 18), point(0, 18)],
+      holes: [[point(2, 2), point(2, 5), point(6, 5), point(6, 2)]] };
+    ctx.note({ publicNote: "Start a separate alternative from the selected floor geometry with a new slab thickness." });
+    ctx.report("New alternative", building.startFloorAlternative(ctx, seed, units.mm(180)));
+  },
+});
+```
+
+</details>
+
+## building.startFloorAlternative
+
+Start a fresh alternative from a reviewed shape and new thickness. Declare levels and all slab, space, room and wall kinds. Preview before applying.
+
+```ts
+startFloorAlternative(ctx: ScriptContext, shape: FloorShapeSeed, thickness: Measure): { level: string; floor: string }
+```
+
+Topics: fresh layout, new alternative, reuse footprint, carry outline
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab", "space", "room", "wall"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review the floor shape or start a fresh alternative");
+    if (ctx.model.ofKind("slab").length) {
+      ctx.report("Floor shape only", building.captureFloorShape(ctx, "slab-l1-main", "mm"));
+      return;
+    }
+    // In a separate empty model replace this synthetic seed with the reviewed report value.
+    const point = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    const seed = { unit: "ft" as const, elevation: units.ft(9), offset: units.mm(50),
+      outline: [point(0, 0), point(24, 0), point(24, 18), point(0, 18)],
+      holes: [[point(2, 2), point(2, 5), point(6, 5), point(6, 2)]] };
+    ctx.note({ publicNote: "Start a separate alternative from the selected floor geometry with a new slab thickness." });
+    ctx.report("New alternative", building.startFloorAlternative(ctx, seed, units.mm(180)));
   },
 });
 ```
