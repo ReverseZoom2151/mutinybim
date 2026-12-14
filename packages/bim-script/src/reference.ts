@@ -2355,6 +2355,58 @@ export interface RunReachability { readonly system: string | null; readonly seed
 /** checks.orphanRuns: one system (id or name), and the seeds; absent seeds: every part joined to a run of the system, directly or through a fitting port. */
 export interface OrphanRunsOptions { readonly system?: string; readonly seeds?: readonly string[]; }
 /** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
+export interface ExitMeasurement {
+  readonly value: Measure;
+  readonly verified: boolean;
+  readonly source: string;
+}
+export interface ExitWidthSpec {
+  readonly criteria: {
+    readonly source: string;
+    readonly maxCreditShare: number;
+    readonly maxRise: Measure;
+    readonly minRun: Measure;
+    readonly qualifyingStairPerPerson: Measure;
+    readonly otherStairPerPerson: Measure;
+    readonly levelPerPerson: Measure;
+  };
+  readonly exits: readonly {
+    readonly id: string;
+    readonly kind: "stair" | "level";
+    readonly minimum: Measure;
+    readonly rise?: ExitMeasurement;
+    readonly run?: ExitMeasurement;
+    readonly clearWidth?: ExitMeasurement;
+  }[];
+  readonly scenarios: readonly {
+    readonly name: string;
+    readonly occupants: number;
+    readonly assigned: Readonly<Record<string, number>>;
+  }[];
+}
+export interface ExitWidthRow {
+  readonly id: string;
+  readonly assigned: number;
+  readonly factor: "qualifying stair" | "other stair" | "level" | "unknown";
+  readonly perPerson: Measure | null;
+  readonly minimum: Measure;
+  readonly demand: Measure | null;
+  readonly required: Measure | null;
+  readonly cap: Measure | null;
+  readonly credited: Measure | null;
+  readonly status: "unknown" | "shortfall" | "met";
+  readonly message: string;
+}
+export interface ExitWidthReport {
+  readonly source: string;
+  readonly scenarios: readonly {
+    readonly name: string;
+    readonly occupants: number;
+    readonly rows: readonly ExitWidthRow[];
+    readonly status: "unknown" | "shortfall" | "met";
+  }[];
+  readonly review: string;
+}
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";

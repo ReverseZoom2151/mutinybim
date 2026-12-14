@@ -1,4 +1,5 @@
-import { asStair, checkStairArrival, STAIR_ARRIVAL_RULE, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
+export type { ExitMeasurement, ExitWidthSpec, ExitWidthRow, ExitWidthReport } from "@permitzip/bim-pack-architecture";
+import { evaluateExitWidth, type ExitWidthReport, type ExitWidthSpec, asStair, checkStairArrival, STAIR_ARRIVAL_RULE, type StairArrivalResult } from "@permitzip/bim-pack-architecture";
 import { arrivalReadIssue, previousArrivalReaders } from "./stair-reads";
 import { findingOnLevel, LintEngine, activeLintRules, readLintConfig, rulesFor, type Finding, type Ruleset, type Severity } from "@permitzip/bim-lint";
 import {
@@ -426,6 +427,19 @@ export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, tou
 }
 
 export const checks = {
+  /** Check supplied measurements and occupant allocations. Native stair geometry is nominal only. */
+  exitWidth(ctx: ScriptContext, spec: ExitWidthSpec): ExitWidthReport {
+    return onWorking(ctx, "checks.exitWidth", (model) => {
+      const exits = spec.exits.map((exit) => {
+        if (exit.kind !== "stair") return exit;
+        const el = model.elements[exit.id];
+        if (el && asStair(el)) return exit;
+        // A missing stair cannot inherit measurements for a different or unavailable object.
+        return { id: exit.id, kind: exit.kind, minimum: exit.minimum };
+      });
+      return evaluateExitWidth({ ...spec, exits });
+    });
+  },
   /**
    * Segments and fittings that reach no equipment: by default no part joined
    * to a run of `system`, directly (`run_segment.links`) or through a fitting
