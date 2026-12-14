@@ -16,6 +16,7 @@ export const ELEMENTS_CORE_FEATURE = "elements:core";
 
 /** The protocol feature for `element_type` records (shared types for the building and structure kinds). */
 export const ELEMENT_TYPES_FEATURE = "elements:types";
+export const PROJECT_ASSEMBLIES_FEATURE = "elements:project_assemblies";
 
 export const ELEMENT_CORE_KINDS = ["wall", "slab", "opening", "room", "grid", "column", "beam", "component"] as const;
 export type ElementCoreKind = (typeof ELEMENT_CORE_KINDS)[number];

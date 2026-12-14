@@ -16,6 +16,7 @@ import {
   addTotals,
   allMaterials,
   asElementId,
+  projectLayerSet,
   assemblyThermalSummary,
   bagFromTotals,
   builtinPartType,
@@ -1430,6 +1431,19 @@ export const building = {
       ...(m.shgc !== undefined ? { shgc: m.shgc } : {}),
     }));
   },
+  /** Read the project library from the shared types in the working slice. */
+  projectMaterials(ctx: ScriptContext): readonly { readonly typeId: string; readonly id: string; readonly name: string; readonly thermalConductivityWPerMK: number; readonly source: string }[] {
+    ctx.model.ofKind("element_type");
+    return onWorking(ctx, "building.projectMaterials", model =>
+      elementsOfKind(model.elements, "element_type").flatMap(t =>
+        (t.assembly?.materials ?? []).map(m => ({ ...m, typeId: t.id }))));
+  },
+  /** Store a shared project wall or slab type. First layer is local +Y on walls or the top of slabs. */
+  assemblyType(ctx: ScriptContext, spec: { readonly id: string; readonly name: string; readonly kind: "wall" | "slab"; readonly materials: readonly { readonly id: string; readonly name: string; readonly thermalConductivityWPerMK: number; readonly source: string }[]; readonly layers: readonly { readonly materialId: string; readonly thickness: Measure; readonly function?: string }[] }): AssemblyThermalSummary {
+    const layers = spec.layers.map(({ thickness, ...rest }, i) => ({ ...rest, thicknessMm: mm(thickness, `Layer ${i + 1} thickness`) }));
+    ctx.edit({ type: "create_element_type", typeId: spec.id, name: spec.name, forKinds: [spec.kind], assembly: { materials: spec.materials, layers } });
+    return assemblyThermalSummary({ id: spec.id, layers, materials: spec.materials });
+  },
   /** Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered materials. */
   assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary {
     const parsed: MaterialLayer[] = layers.map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
@@ -1485,9 +1499,11 @@ export const building = {
       const boundaryPick = pickVal(ELEMENT_BOUNDARY_CONDITION_KEY);
       const boundaryCondition = typeof boundaryPick.value === "string" ? boundaryPick.value : undefined;
 
+      const project = materialLayerSetId ? projectLayerSet(model.elements, materialLayerSetId) : undefined;
       const thicknessCandidate =
         ("thickness" in el && typeof el.thickness === "number" ? el.thickness : undefined) ??
         ("thicknessMm" in el && typeof el.thicknessMm === "number" ? el.thicknessMm : undefined) ??
+        (project ? assemblyThermalSummary(project).totalThicknessMm : undefined) ??
         (typeof pickVal("thicknessMm", "thickness_mm", "architecture.thickness_mm", "wall.thickness", "slab.thickness", "roof.thickness").value === "number"
           ? (pickVal("thicknessMm", "thickness_mm", "architecture.thickness_mm", "wall.thickness", "slab.thickness", "roof.thickness").value as number)
           : undefined);

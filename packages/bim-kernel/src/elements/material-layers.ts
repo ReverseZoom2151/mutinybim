@@ -60,7 +60,12 @@ export function layerSetOf(
       if (isCoreElement(type)) ref = type.values?.[MATERIAL_LAYER_SET_KEY];
     }
   }
-  return typeof ref === "string" ? (catalogue.get(ref) ?? null) : null;
+  return typeof ref === "string" ? projectLayerSet(elements, ref) ?? catalogue.get(ref) ?? null : null;
+}
+
+export function projectLayerSet(elements: Readonly<Record<string, BimElement>>, id: string): MaterialLayerSet | undefined {
+  const row = elements[id];
+  return row?.kind === "element_type" && row.assembly?.id === id ? row.assembly : undefined;
 }
 
 /** ISO 6946 / ASHRAE steady-state thermal summary for a layered building-envelope assembly. */
@@ -94,7 +99,7 @@ export function assemblyThermalSummary(
     totalThicknessMm += layer.thicknessMm;
     if (layer.thicknessMm <= 0) continue;
     const mat = materialOf(layer.materialId);
-    const k = mat?.thermalConductivityWPerMK;
+    const k = set.materials?.find(m => m.id === layer.materialId)?.thermalConductivityWPerMK ?? mat?.thermalConductivityWPerMK;
     if (typeof k === "number" && k > 0) {
       rSi += (layer.thicknessMm / 1000) / k;
     } else {

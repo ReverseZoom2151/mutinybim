@@ -1,3 +1,4 @@
+import { storedAssembly } from "./assembly-schema";
 import { z } from "zod";
 import { isRegistryIdShape } from "../ids";
 import { openingPosition } from "../model";
@@ -99,7 +100,7 @@ const CLASSIFIED_SCHEMAS: Readonly<Record<ClassifiedKind, z.ZodType>> = {
   space: z.looseObject({ ...base, ...valued, kind: z.literal("space"), number: z.string(), name: z.string(), bounds: kindOf, origin: kindOf }),
   mep_system: z.looseObject({ ...base, ...valued, kind: z.literal("mep_system"), name: z.string(), systemKind: z.string().min(1), domain: z.string().min(1) }),
   run_segment: z.looseObject({ ...base, ...valued, kind: z.literal("run_segment"), domain: z.string().min(1), systemId: z.string(), levelId: z.string(), start: runPoint, end: runPoint, size: z.looseObject({ shape: z.string().min(1) }), branches: z.array(z.string()), flow: z.number() }),
-  element_type: z.looseObject({ ...base, ...valued, kind: z.literal("element_type"), name: z.string(), forKinds: z.array(z.string()).optional(), size: elementTypeSizeSchema }),
+  element_type: z.looseObject({ ...base, ...valued, kind: z.literal("element_type"), name: z.string(), forKinds: z.array(z.string()).optional(), size: elementTypeSizeSchema, assembly: storedAssembly.optional() }),
   part: z.looseObject({ ...base, ...classified, kind: z.literal("part"), typeId: z.string(), levelId: z.string(), position: vec2, offsetMm: z.number(), rotationDeg: z.number(), mark: z.string(), values: z.record(z.string(), scalar) }),
 };
 
@@ -116,8 +117,15 @@ export function readClassifiedElement(raw: unknown): ClassifiedReadResult {
     const issue = r.error.issues[0];
     return { ok: false, kind, reason: issue ? `${issue.path.join(".") || "record"}: ${issue.message}` : "the record isn't readable" };
   }
-  // The checked record is the stored one: hand it back unchanged.
-  return { ok: true, element: raw as ClassifiedElement };
+  const row = raw as ClassifiedElement;
+  if (row.kind === "element_type" && row.assembly) {
+    const total = row.assembly.layers.reduce((n, l) => n + l.thicknessMm, 0);
+    if (row.assembly.id !== row.id || row.values?.["material.layer_set"] !== row.id || row.size?.thicknessMm !== total ||
+        !row.forKinds?.length || row.forKinds.some(k => k !== "wall" && k !== "slab")) {
+      return { ok: false, kind, reason: "The assembly id, reference, kind or thickness disagrees with its type." };
+    }
+  }
+  return { ok: true, element: row };
 }
 
 

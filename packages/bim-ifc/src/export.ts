@@ -29,6 +29,9 @@ import {
   linkAdapterId,
   loadAnchorOf,
   materialOf,
+  layerSetOf,
+  layerSetThicknessMm,
+  type MaterialLayerSet,
   hostedPoints,
   localBounds,
   mountPoint,
@@ -1000,6 +1003,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
 
   // ---------------------------------------------------------------- building elements
   const products = new Map<string, Product>();
+  const assemblyMembers = new Map<string, {
+    set: MaterialLayerSet;
+    types: Set<StepRef>;
+    occurrences: { id: string; ref: StepRef; wall: boolean }[];
+  }>();
   const materialMembers = new Map<string, StepRef[]>();
   const contained = new Map<string, { readonly structure: StepRef; readonly structureGuid: string; readonly items: StepRef[] }>();
   const contain = (structureKey: string, structure: StepRef, structureGuid: string, item: StepRef) => {
@@ -1469,6 +1477,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
 
     const elementType = el.kind === "part" ? null : namedElementType(els, el);
+    let assemblyTypeRef: StepRef | undefined;
     if (elementType) {
       const tb = new PropertyBag();
       parameterValues(tb, elementType.values ?? {}, "MutinyBIM_Type", cls.typeEntity ?? undefined);
@@ -1477,7 +1486,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         ...statedEnum("OperationType", elementType.values?.["architecture.door_operation"]),
         ...statedEnum("PartitioningType", elementType.values?.["architecture.window_partitioning"]),
       };
-      writeType(`etype:${elementType.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, elementType.name, null, tb, extraEnums, cls.objectType).members.push(product.ref);
+      const namedType = writeType(`etype:${elementType.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, elementType.name, null, tb, extraEnums, cls.objectType);
+      namedType.members.push(product.ref);
+      assemblyTypeRef = namedType.ref;
     }
     organizationSets(bag, el);
     // The subclass it is, so a reader can tell it from its parent where they share an IFC entity and predefined type
@@ -1505,6 +1516,19 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       typicalMembers.set(typical.groupId, t);
     } else containIn(levelId, planned ? spaceHint : hostSpace, product.ref);
     if (groupName) push(groupMembers, groupName, product.ref);
+    if (el.kind === "wall" || el.kind === "slab") {
+      const set = layerSetOf(els, el);
+      if (set) {
+        if (Math.abs(layerSetThicknessMm(set) - el.thickness) > 0.001) {
+          warn(`${el.id}: layer thickness differs from the drawn body. Its material layers were left out.`);
+        } else {
+          const group = assemblyMembers.get(set.id) ?? { set, types: new Set<StepRef>(), occurrences: [] };
+          if (assemblyTypeRef && elementType?.values?.["material.layer_set"] === set.id) group.types.add(assemblyTypeRef);
+          group.occurrences.push({ id: el.id, ref: product.ref, wall: el.kind === "wall" });
+          assemblyMembers.set(set.id, group);
+        }
+      }
+    }
     if (materialName) push(materialMembers, materialName, product.ref);
     // The covering shares the same IFC material table as the product it covers.
     for (const c of coverings) if (c.material) push(materialMembers, c.material, c.ref);
@@ -1538,6 +1562,30 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
   }
 
+  for (const { set, types, occurrences } of assemblyMembers.values()) {
+    guarded({ id: set.id, kind: "material layers" }, () => {
+      const local = new Map<string, StepRef>();
+      const layers = set.layers.map(l => {
+        let mat = local.get(l.materialId);
+        if (!mat) {
+          const name = set.materials?.find(m => m.id === l.materialId)?.name ?? materialOf(l.materialId)?.name ?? l.materialId;
+          mat = g.add("IFCMATERIAL", [str255(name), $, $]);
+          local.set(l.materialId, mat);
+        }
+        return g.add("IFCMATERIALLAYER", [mat, real(l.thicknessMm), $, l.function ? str255(l.function) : $, $, $, $]);
+      });
+      const ref = g.add("IFCMATERIALLAYERSET", [list(layers), str255(set.name ?? set.id), $]);
+      const associate = (role: string, id: string, members: StepRef[], material: StepRef) =>
+        g.add("IFCRELASSOCIATESMATERIAL", [str(guids.rel("IfcRelAssociatesMaterial", [role, id])), $, $, $, list(members), material]);
+      if (types.size) associate("assembly", set.id, [...types], ref);
+      // First wall layer starts on the positive local Y face of the centred strip.
+      // Slabs start at their top face. Both stack inward along the negative axis.
+      for (const item of occurrences) {
+        const usage = g.add("IFCMATERIALLAYERSETUSAGE", [ref, en(item.wall ? "AXIS2" : "AXIS3"), en("NEGATIVE"), real(item.wall ? layerSetThicknessMm(set) / 2 : 0), $]);
+        associate("usage", item.id, [item.ref], usage);
+      }
+    });
+  }
   for (const [name, members] of materialMembers) {
     const material = g.add("IFCMATERIAL", [str255(name), $, $]);
     g.add("IFCRELASSOCIATESMATERIAL", [str(guids.rel("IfcRelAssociatesMaterial", [name])), $, $, $, list(members), material]);

@@ -516,6 +516,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## create_element_type
 
+- assembly?: { materials: { id: string; name: string; thermalConductivityWPerMK: number; source: string }[]; layers: { materialId: string; thicknessMm: number; function?: string }[] }
 - typeId: string
 - name: string
 - classId?: string

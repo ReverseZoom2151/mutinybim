@@ -25,6 +25,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setWallEndAttachment`](#buildingsetwallendattachment): Record the end or side face of another straight wall that this straight wall end should meet.
 - [`building.moveWallEnd`](#buildingmovewallend): Stretch or move one end of a wall (`"start" | "end"`) to a plan point, carrying joined corners unless `disjoin: true`.
 - [`building.materials`](#buildingmaterials): List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`).
+- [`building.projectMaterials`](#buildingprojectmaterials): Read the project material library with conductivity and source.
+- [`building.assemblyType`](#buildingassemblytype): Save a project wall or slab type with ordered layers and sourced conductivities.
 - [`building.assemblyThermal`](#buildingassemblythermal): Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities.
 - [`building.setMaterial`](#buildingsetmaterial): Assign a registered material id (`building.materials()`) to one or more elements so both 2D plan poché and 3D textures reflect it.
 - [`building.setType`](#buildingsettype): Give elements a type (a custom type in the model or a starter type an add-on ships), or clear it with null.
@@ -621,6 +623,59 @@ export default defineScript({
     const mats = building.materials();
     if (mats.length === 0) throw new Error("expected architectural materials");
     ctx.report("Materials", { count: mats.length });
+  },
+});
+```
+
+</details>
+
+## building.projectMaterials
+
+Read the project material library with conductivity and source. Include element_type in reads.kinds. IDs belong to their type. Omit typeId when copying into another assembly.
+
+```ts
+projectMaterials(ctx: ScriptContext): readonly { readonly typeId: string; readonly id: string; readonly name: string; readonly thermalConductivityWPerMK: number; readonly source: string }[]
+```
+
+Topics: material library, project materials, layered assembly, conductivity
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["element_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Project materials", building.projectMaterials(ctx));
+  },
+});
+```
+
+</details>
+
+## building.assemblyType
+
+Save a project wall or slab type with ordered layers and sourced conductivities. Use building.setType to assign. IFC uses local +Y first on walls, top first on slabs. EnergyPlus uses resistance only.
+
+```ts
+assemblyType(ctx: ScriptContext, spec: { readonly id: string; readonly name: string; readonly kind: "wall" | "slab"; readonly materials: readonly { readonly id: string; readonly name: string; readonly thermalConductivityWPerMK: number; readonly source: string }[]; readonly layers: readonly { readonly materialId: string; readonly thickness: Measure; readonly function?: string }[] }): AssemblyThermalSummary
+```
+
+Topics: layered assembly, layer set, wall type, slab, project materials, conductivity, thermal, IFC, EnergyPlus
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const duty = building.assemblyType(ctx, { id: "demo.wall", name: "Synthetic panel", kind: "wall", materials: [{ id: "core", name: "Example core", thermalConductivityWPerMK: 0.05, source: "Synthetic exercise" }], layers: [{ materialId: "core", thickness: units.mm(100) }] });
+    ctx.report("Panel", duty);
   },
 });
 ```

@@ -23,6 +23,8 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "layered-assembly", title: "Layered assembly", builds: "Assigns a project wall type with two sourced materials, checks the drawn thickness and reports thermal transmittance.",
+    topics: ["layered assembly", "wall type", "IFC", "conductivity", "EnergyPlus"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",

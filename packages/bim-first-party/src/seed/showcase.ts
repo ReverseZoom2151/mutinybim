@@ -3858,6 +3858,11 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     {
+      type: "create_text_note",
+      itemId: "note-m303-panel", ownerId: "sheet-m303", at: { x: 45, y: 72 }, width: 720, textSize: 2.5,
+      paragraphs: [{ runs: [{ text: "SEPARATE EXERCISE - Run layered-assembly to inspect a synthetic 120 mm wall type. Compare the 20 mm facing and 100 mm core in IFC with the thermal resistance in EnergyPlus." }] }],
+    },
+    {
       type: "add_field_block",
       itemId: "blk-m303-envelope",
       sheetId: "sheet-m303",

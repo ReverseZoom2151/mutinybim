@@ -228,6 +228,28 @@ function makeRectRoom(opts: {
 }
 
 describe("Thermal-mass Material compilation (#853)", () => {
+  it("uses project layers in order with no external catalogue or invented mass", () => {
+    const id = "test.panel";
+    const panel: ElementTypeElement = {
+      ...makeElementType(id, "Panel", ["wall"], { "material.layer_set": id }),
+      size: { thicknessMm: 120 },
+      assembly: { id, name: "Panel", materials: [
+        { id: "skin", name: "Skin", thermalConductivityWPerMK: 0.2, source: "Fixture" },
+        { id: "core", name: "Core", thermalConductivityWPerMK: 0.05, source: "Fixture" },
+      ], layers: [{ materialId: "skin", thicknessMm: 20 }, { materialId: "core", thicknessMm: 100 }] },
+    };
+    const wall = { thickness: 120, typeId: id };
+    const model = makeRectRoom({ extraElements: [panel], walls: { south: wall, east: wall, west: wall, north: wall } });
+    const compiled = compileModelToEpJson(model);
+    expect(validateEpJsonDocument(compiled.epJson).errors).toEqual([]);
+    const doc = compiled.epJson as Record<string, Record<string, Record<string, unknown>>>;
+    expect(doc.Construction?.["Const_LayerSet_test.panel"]).toEqual({
+      outside_layer: "Project_test.panel_layer_1", layer_2: "Project_test.panel_layer_2",
+    });
+    expect(doc["Material:NoMass"]?.["Project_test.panel_layer_1"]?.thermal_resistance).toBeCloseTo(0.1);
+    expect(doc["Material:NoMass"]?.["Project_test.panel_layer_2"]?.thermal_resistance).toBe(2);
+  });
+
   it("compiles an uninsulated heavy masonry wall (brick_red + 200 mm) and concrete slab as mass-bearing EnergyPlus Material objects", () => {
     const brickType = makeElementType("type-brick", "8\" Uninsulated Red Brick", ["wall"], {
       "material.id": "architecture.brick_red",

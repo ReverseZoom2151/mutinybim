@@ -1,3 +1,7 @@
+import { assemblyInput } from "./assembly-schema";
+import { PROJECT_ASSEMBLIES_FEATURE } from "./feature";
+import { MATERIAL_LAYER_SET_KEY, layerSetThicknessMm } from "./material-layers";
+import { materialLayerSetOf } from "../materials";
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type ExecuteResult } from "../command-core";
@@ -174,6 +178,7 @@ export const elementCommandSchemas = strictCommands([
   }),
   z.object({
     type: z.literal("create_element_type"),
+    assembly: assemblyInput.optional(),
     /** Chosen by the sender so a retried request makes the same type. */
     typeId: idSchema,
     name: z.string().trim().min(1).max(120),
@@ -660,6 +665,19 @@ function createElementType(reader: TrackedReader, working: Record<string, BimEle
   const id = asElementId(command.typeId);
   if (reader.find(id)) refuse("already_exists", `${command.typeId} already exists; choose a new id`, [id]);
   if (!peerReads(ELEMENT_TYPES_FEATURE)) refuse("invalid_value", `The type ${command.name} can't be saved yet: the model server this model is open on is an older version that doesn't store element types. Try again once the server is updated`);
+  const assembly = command.assembly && { ...command.assembly, id: command.typeId, name: command.name };
+  if (assembly) {
+    if (!peerReads(PROJECT_ASSEMBLIES_FEATURE)) refuse("invalid_value", "Update the model server and connected clients before saving project assemblies.");
+    if (!/^[a-z][a-z0-9._-]{0,47}$/.test(command.typeId) || materialLayerSetOf(command.typeId)) {
+      refuse("invalid_value", "Choose a unique lower-case assembly id of up to 48 characters, starting with a letter.");
+    }
+    if (!command.forKinds?.length || command.forKinds.some(k => k !== "wall" && k !== "slab")) {
+      refuse("invalid_value", "A layered type needs wall or slab as its kind.");
+    }
+    if (command.size || command.values?.[MATERIAL_LAYER_SET_KEY] !== undefined || Object.keys(command.values ?? {}).length >= 80) {
+      refuse("invalid_value", "The assembly sets its own size and layer reference. Supply at most 79 other values.");
+    }
+  }
   const type: ElementTypeElement = {
     id,
     version: 0,
@@ -670,6 +688,11 @@ function createElementType(reader: TrackedReader, working: Record<string, BimEle
     ...(command.forKinds ? { forKinds: command.forKinds } : {}),
     ...(command.values ? { values: command.values } : {}),
     ...(command.size && Object.keys(command.size).length > 0 ? { size: command.size } : {}),
+    ...(assembly ? {
+      assembly,
+      values: { ...command.values, [MATERIAL_LAYER_SET_KEY]: command.typeId },
+      size: { thicknessMm: layerSetThicknessMm(assembly) },
+    } : {}),
   };
   if (command.classId !== undefined) {
     const why = classRefusal(command.classId, type);
@@ -865,6 +888,9 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           }
           const base = current(el);
           const effValues = resolveChangesFor(el, base.values ?? {});
+          if (base.kind === "element_type" && base.assembly && MATERIAL_LAYER_SET_KEY in effValues) {
+            refuse("invalid_value", "Create a new assembly type to change its layers.", [base.id]);
+          }
           const geomWhy = geometryValueRefusal(base, effValues, model.elements);
           if (geomWhy) refuse("invalid_value", geomWhy, [base.id]);
           const values: Record<string, ParamValue> = { ...(base.values ?? {}) };

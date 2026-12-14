@@ -1026,6 +1026,8 @@ const ENVELOPE_AND_ENERGYPLUS_RECIPE: KitRecipe = {
     ],
     uses: [
       "building.inspectAssembly",
+      "building.projectMaterials",
+      "building.assemblyType",
       "building.assemblyThermal",
       "building.materials",
       "building.spaceBoundaries",

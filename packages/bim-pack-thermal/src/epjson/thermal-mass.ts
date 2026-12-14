@@ -8,6 +8,7 @@ import {
   type AnalyticalSurface,
   type BimElement,
   type MaterialDef,
+  projectLayerSet,
   type MaterialLayerSet,
   type ModelState,
 } from "@permitzip/bim-kernel";
@@ -358,8 +359,8 @@ function buildEpMaterialLayer(
   };
 }
 
-function buildEpNoMassLayer(epMaterialName: string, thermalResistanceSi: number): ResolvedThermalMassLayer {
-  const rClamped = roundN(Math.max(0.001, thermalResistanceSi), 4);
+function buildEpNoMassLayer(epMaterialName: string, thermalResistanceSi: number, exact = false): ResolvedThermalMassLayer {
+  const rClamped = exact ? thermalResistanceSi : roundN(Math.max(0.001, thermalResistanceSi), 4);
   return {
     kind: "no_mass",
     epMaterialName,
@@ -410,8 +411,8 @@ export function resolveSurfaceThermalAssembly(
   const warnings: string[] = [];
 
   // 1. Explicit MaterialLayerSet
-  if (surface.materialLayerSetId && opts?.layerSets) {
-    const set = opts.layerSets.get(surface.materialLayerSetId);
+  if (surface.materialLayerSetId) {
+    const set = projectLayerSet(model.elements, surface.materialLayerSetId) ?? opts?.layerSets?.get(surface.materialLayerSetId);
     if (set && set.layers.length > 0) {
       const layers: ResolvedThermalMassLayer[] = [];
       let totalMaterialR = 0;
@@ -422,6 +423,16 @@ export function resolveSurfaceThermalAssembly(
 
       for (const layer of set.layers) {
         if (layer.thicknessMm <= 0) continue;
+        // Conductivity alone establishes resistance, not heat capacity.
+        const local = set.materials?.find(m => m.id === layer.materialId);
+        if (local) {
+          const resistance = layer.thicknessMm / 1000 / local.thermalConductivityWPerMK;
+          const name = sanitizeEpName(`Project_${set.id}_layer_${layers.length + 1}`);
+          layers.push(buildEpNoMassLayer(name, resistance, true));
+          totalMaterialR += resistance;
+          warnings.push(`Assembly "${set.id}" uses conductivity only for "${local.id}" (Material:NoMass).`);
+          continue;
+        }
         const mat = materialOf(layer.materialId);
         if (mat && typeof mat.thermalConductivityWPerMK === "number" && mat.thermalConductivityWPerMK > 0) {
           const solarAbs = mat.reflectance !== undefined ? roundN(Math.max(0.05, Math.min(0.98, 1 - mat.reflectance)), 3) : 0.7;

@@ -156,6 +156,13 @@ export interface MaterialLayer {
 
 /** A wall, slab or roof build-up, exterior (or top) first. Referenced by id from a type's or an element's `values` (`elements/material-layers.ts`). */
 export interface MaterialLayerSet {
+  /** Project definitions travel with the assembly. Their ids are scoped to this set. */
+  readonly materials?: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly thermalConductivityWPerMK: number;
+    readonly source: string;
+  }[];
   readonly id: string;
   /** Optional human-readable assembly name shown in pickers and schedules. */
   readonly name?: string;
@@ -458,6 +465,8 @@ export interface ElementTypeSize {
 
 export interface ElementTypeElement extends ModelElementBase, ValuedCore {
   readonly kind: "element_type";
+  /** A shared project assembly, referenced as material.layer_set by its type id. */
+  readonly assembly?: MaterialLayerSet;
   /** Codes from registered classification systems, inherited by its instances (`qto:classification`). */
   readonly classification?: readonly ClassificationAssignment[];
   readonly name: string;

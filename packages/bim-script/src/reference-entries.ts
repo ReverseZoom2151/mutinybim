@@ -1225,6 +1225,21 @@ export default defineScript({
     topics: ["material", "color", "texture", "poche", "thermal", "envelope", "architecture"],
   },
   {
+    name: "building.projectMaterials",
+    summary: "Read the project material library with conductivity and source. Include element_type in reads.kinds. IDs belong to their type. Omit typeId when copying into another assembly.",
+    signature: "projectMaterials(ctx: ScriptContext): readonly { readonly typeId: string; readonly id: string; readonly name: string; readonly thermalConductivityWPerMK: number; readonly source: string }[]",
+    example: layout(`    ctx.report("Project materials", building.projectMaterials(ctx));`, '{ kinds: ["element_type"] }'),
+    topics: ["material library", "project materials", "layered assembly", "conductivity"],
+  },
+  {
+    name: "building.assemblyType",
+    summary: "Save a project wall or slab type with ordered layers and sourced conductivities. Use building.setType to assign. IFC uses local +Y first on walls, top first on slabs. EnergyPlus uses resistance only.",
+    signature: 'assemblyType(ctx: ScriptContext, spec: { readonly id: string; readonly name: string; readonly kind: "wall" | "slab"; readonly materials: readonly { readonly id: string; readonly name: string; readonly thermalConductivityWPerMK: number; readonly source: string }[]; readonly layers: readonly { readonly materialId: string; readonly thickness: Measure; readonly function?: string }[] }): AssemblyThermalSummary',
+    example: layout(`    const duty = building.assemblyType(ctx, { id: "demo.wall", name: "Synthetic panel", kind: "wall", materials: [{ id: "core", name: "Example core", thermalConductivityWPerMK: 0.05, source: "Synthetic exercise" }], layers: [{ materialId: "core", thickness: units.mm(100) }] });
+    ctx.report("Panel", duty);`),
+    topics: ["layered assembly", "layer set", "wall type", "slab", "project materials", "conductivity", "thermal", "IFC", "EnergyPlus"],
+  },
+  {
     name: "building.assemblyThermal",
     summary: "Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities.",
     signature: "assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary",
