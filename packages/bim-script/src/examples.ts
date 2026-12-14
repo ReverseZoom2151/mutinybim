@@ -84,6 +84,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "audience", "issue", "preflight", "workbook", "privacy"],
   },
   {
+    name: "zone-airflow-splits",
+    title: "Check outdoor air with and without zone splits",
+    builds: "Compares Appendix A outdoor air checks for a two-zone system with and without people and area airflow components.",
+    topics: ["zone splits", "insufficient data", "occupant diversity", "multi-zone ventilation", "outdoor air"],
+  },
+  {
     name: "external-plot-review",
     title: "Check an external author plot",
     builds: "A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.",
