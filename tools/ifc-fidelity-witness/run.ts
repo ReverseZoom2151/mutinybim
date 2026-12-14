@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_SETTINGS, asRevision, canonicalJson, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { activePackSet } from "@permitzip/bim-kernel/packs";
+import { PART_TYPE_POINT, asElementId, type BimElement, DEFAULT_SETTINGS, asRevision, canonicalJson, planCommit, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc, readIfcSource } from "@permitzip/bim-ifc";
 import { runExample } from "@permitzip/bim-mcp/examples";
@@ -50,6 +51,7 @@ function foreignStructure() {
 
 interface Fixture {
   readonly name: string;
+  readonly discipline?: "plumbing";
   readonly text: string;
   readonly selectors: readonly { readonly label: string; readonly sourceName?: string; readonly globalId?: string }[];
 }
@@ -75,6 +77,32 @@ function beamCases(): Fixture[] {
     cases.push({ name: "native-" + rise, text: out.text, selectors: [{ label: "beam", globalId: out.report.globalIds.beam }] });
   }
   return cases;
+}
+
+function pressureCases(): Fixture[] {
+  const entry = activePackSet().items(PART_TYPE_POINT).find(row => row.entry.id === "builtin:plumbing-rpz@1")?.entry;
+  if (!entry) throw new Error("Missing synthetic RPZ type");
+  return ["psi", "zero", "metric", "unsupported"].map(name => {
+    const definition = { ...entry.definition, typeValues: { ...entry.definition.typeValues, pressure_drop_psi: name === "zero" ? 0 : 12 } };
+    const elements = [
+      { id: asElementId("pt"), kind: "part_type", version: 1, authoredRev: {}, definition },
+      { id: asElementId("valve"), kind: "part", version: 1, authoredRev: {}, typeId: asElementId("pt"),
+        levelId: asElementId("L1"), position: { x: 2000, y: 3000 }, offsetMm: 900, rotationDeg: 0, mark: "BFP-1", values: {} },
+    ] as BimElement[];
+    const base = hostModel();
+    const model = { ...base, elements: { ...base.elements, ...Object.fromEntries(elements.map(e => [e.id, e])) } };
+    const out = exportIfc({ model, project: PROJECT, timeStamp: TIME });
+    let text = out.text;
+    // Simulate another writer. The metric file carries 50 kPa, independent of the source's 12 psi.
+    if (name === "metric") {
+      text = text.replace(".PRESSUREUNIT.,$,.PASCAL.", ".PRESSUREUNIT.,.KILO.,.PASCAL.")
+        .replace(/IFCPRESSUREMEASURE\([^)]+\)/, "IFCPRESSUREMEASURE(50.)");
+    } else if (name === "unsupported") {
+      text = text.replace(/(IFCPRESSUREMEASURE\([^)]+\),)\$/, "$1#900001")
+        .replace("ENDSEC;\nEND-ISO", "#900000=IFCDIMENSIONALEXPONENTS(-1,1,-2,0,0,0,0);\n#900001=IFCCONTEXTDEPENDENTUNIT(#900000,.PRESSUREUNIT.,'Unspecified pressure scale');\nENDSEC;\nEND-ISO");
+    }
+    return { name, text, discipline: "plumbing", selectors: [{ label: "valve", globalId: out.report.globalIds.valve }] };
+  });
 }
 
 async function fixtures(): Promise<readonly Fixture[]> {
@@ -106,7 +134,7 @@ async function capture(fixture: Fixture, destination: string) {
   }, {
     main, actor: ACTOR, branchName: "Structured IFC evidence", referenceId: "synthetic-reference",
     sourceKey: "witness", source: readIfcSource(fixture.text, {
-      sourceId: fixture.name, label: fixture.name, disciplines: ["architecture", "structure", "mechanical"], collectObjectEvidence: true,
+      sourceId: fixture.name, label: fixture.name, disciplines: fixture.discipline ? [fixture.discipline] : ["architecture", "structure", "mechanical"], collectObjectEvidence: true,
     }),
   });
   if (result.status !== "done") throw new Error(`${fixture.name} did not land an import branch.`);
@@ -128,13 +156,15 @@ async function capture(fixture: Fixture, destination: string) {
 async function main() {
   const dest = process.argv[2];
   const beams = process.argv[3] === "--beams";
-  if (!dest || process.argv.length !== (beams ? 4 : 3)) throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams]");
+  const pressure = process.argv[3] === "--pressure";
+  if (!dest || process.argv.length !== (beams || pressure ? 4 : 3)) throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams|--pressure]");
   // Refuse existing directories and files so the earlier proof cannot be overwritten.
   await mkdir(dest);
   installFirstPartyAddOns();
   const cases = [];
-  for (const fixture of beams ? beamCases() : await fixtures()) cases.push(await capture(fixture, dest));
-  await writeFile(path.join(dest, "manifest.json"), canonicalJson({ schema: beams ? "mutiny.ifc-beams/1" : "mutiny.ifc-fidelity-witness/1", cases }) + "\n", { flag: "wx" });
+  const inputs = pressure ? pressureCases() : beams ? beamCases() : await fixtures();
+  for (const fixture of inputs) cases.push(await capture(fixture, dest));
+  await writeFile(path.join(dest, "manifest.json"), canonicalJson({ schema: pressure ? "mutiny.ifc-pressure/1" : beams ? "mutiny.ifc-beams/1" : "mutiny.ifc-fidelity-witness/1", cases }) + "\n", { flag: "wx" });
   console.log(`Captured ${cases.length} synthetic IFC cases in ${dest}`);
 }
 

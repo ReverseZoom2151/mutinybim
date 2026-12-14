@@ -180,8 +180,13 @@ def verify(directory):
             fact(name, "beam", "section and line", "preserved", [a, "center", 750], [b, placement["vertical"], placement["startOffsetMm"]])
         elif name == "foreign-structure":
             require(set(observed) == {"Level floor", "Raised floor", "Unknown section beam"}, "The foreign structure case is incomplete.")
-            require(observed["Unknown section beam"]["after"] is None and "section" in observed["Unknown section beam"]["row"]["reason"],
-                    "The unsupported beam was not independently identified.")
+            # A rectangular profile supplies dimensions even without a catalogue designation.
+            beam = observed["Unknown section beam"]["native"]
+            require(beam and beam["classId"] == "struct.beam" and beam["widthMm"] == 300
+                    and beam["depthMm"] == 500 and not beam.get("values", {}).get("struct.section"),
+                    "Expected the measured rectangle without an inferred steel section.")
+            fact(name, "Unknown section beam", "rectangular section in mm", "preserved",
+                 [300, 500], [beam["widthMm"], beam["depthMm"]])
             slab = observed["Level floor"]
             a = pset(slab["source"], "Pset_WitnessForeign", "ContractComment")
             b = pset(slab["after"], "Pset_WitnessForeign", "ContractComment")
