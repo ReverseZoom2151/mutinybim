@@ -1,12 +1,12 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 11 and seed 1 with 1 worker on 64 cores with 736MB heap and 64MB offheap memory [pid] (Windows 11 10.0 amd64, Eclipse Adoptium 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 35 and seed 1 with 1 worker on 64 cores with 736MB heap and 64MB offheap memory [pid] (Windows 11 10.0 amd64, Eclipse Adoptium 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file <TLC-stage>\DLY1Opening.tla
 Parsing file <TLC-scratch>\Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module DLY1Opening
-Starting... (2026-12-13 22:14:03)
+Starting... (2026-12-14 19:54:51)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-13 22:14:04.
+Finished computing initial states: 1 distinct state generated at 2026-12-14 19:54:52.
 Error: Action property IrrevocableOnceCommitted is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -19,7 +19,7 @@ State 1: <Initial predicate>
 /\ power = TRUE
 /\ released = FALSE
 
-State 2: <Push line 32, col 9 to line 36, col 56 of module DLY1Opening>
+State 2: <Push line 33, col 9 to line 39, col 56 of module DLY1Opening>
 /\ delayLeft = 30
 /\ pushing = TRUE
 /\ alarm = TRUE
@@ -29,7 +29,7 @@ State 2: <Push line 32, col 9 to line 36, col 56 of module DLY1Opening>
 /\ power = TRUE
 /\ released = FALSE
 
-State 3: <LetGo line 37, col 10 to line 41, col 57 of module DLY1Opening>
+State 3: <LetGo line 40, col 10 to line 44, col 57 of module DLY1Opening>
 /\ delayLeft = 0
 /\ pushing = FALSE
 /\ alarm = FALSE
@@ -42,4 +42,4 @@ State 3: <LetGo line 37, col 10 to line 41, col 57 of module DLY1Opening>
 5 states generated, 4 distinct states found, 2 states left on queue.
 The depth of the complete state graph search is 2.
 The average outdegree of the complete state graph is 3 (minimum is 3, the maximum 3 and the 95th percentile is 3).
-Finished in 01s at (2026-12-13 22:14:04)
+Finished in 00s at (2026-12-14 19:54:52)

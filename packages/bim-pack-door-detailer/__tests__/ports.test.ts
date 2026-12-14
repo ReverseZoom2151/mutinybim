@@ -22,15 +22,17 @@ const run = <S extends State>(spec: Spec<S>, names: readonly string[]): S => {
 const isEnabled = <S extends State>(spec: Spec<S>, s: S, name: string) => spec.actions.find((a) => a.name === name)!.next(s).length > 0;
 const holds = <S extends State>(spec: Spec<S>, s: S, name: string) => spec.invariants.find((i) => i.name === name)!.holds(s);
 
-describe("ASSUME: positive whole-number timers and Boolean switches, for every opening", () => {
+describe("ASSUME: whole-number timers and Boolean switches, for every opening", () => {
   it.each(MODEL_IDS.flatMap((id) => OPENING_MODELS[id].switches.map((k) => [id, k] as const)))("%s refuses a non-Boolean %s, as TLC refuses it at ASSUME", (id, k) => {
     const m = OPENING_MODELS[id];
     for (const bad of [1, "TRUE", null]) expect(() => m.spec({ ...m.design, [k]: bad } as never)).toThrow(`${id} ASSUME fails: ${k} must be Boolean`);
   });
 
-  it.each(MODEL_IDS.flatMap((id) => Object.keys(OPENING_MODELS[id].timerLimits).map((k) => [id, k] as const)))("%s refuses a %s of 0 or 1.5 ticks", (id, k) => {
+  it.each(MODEL_IDS.flatMap((id) => Object.keys(OPENING_MODELS[id].timerLimits).map((k) => [id, k] as const)))("%s refuses a %s below its minimum or fractional ticks", (id, k) => {
     const m = OPENING_MODELS[id];
-    for (const bad of [0, 1.5]) expect(() => m.spec({ ...m.design, [k]: bad })).toThrow(`${id} ASSUME fails: ${k} must be a whole number of ticks above 0`);
+    const min = id === "DLY-1" && k.endsWith("NuisanceTicks") ? 0 : 1;
+    const constraint = id === "DLY-1" ? "at least " + min : "above 0";
+    for (const bad of [min - 1, 1.5]) expect(() => m.spec({ ...m.design, [k]: bad })).toThrow(`${id} ASSUME fails: ${k} must be a whole number of ticks ${constraint}`);
   });
 
   it("each opening's timer limits name exactly its timer constants (every design constant that isn't a switch)", () => {

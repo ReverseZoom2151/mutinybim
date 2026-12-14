@@ -11,7 +11,7 @@ Every example and test uses made-up openings. The output is design intent only, 
 - It needs the Openings add-on (`requires: openings ^0.8.0`). It reads the Openings door field
   `openings.hardware_set` and the hardware-set record, and never edits either.
 - It is built only through the add-on contract: one catalog record type, three lint rules and two reads.
-  `door_detailer.showcase_commands` seeds DD-001. `door_detailer.counterexamples` takes `{ elementId }` and reports each broken property with its full step summary and set id. See `examples/opt-in/door-detailer-counterexamples.ts` in bim-script. The opt-in Showcase uses seven synthetic doors.
+  `door_detailer.showcase_commands` seeds DD-001. `door_detailer.counterexamples` takes `{ elementId }` and reports each broken property with its full step summary and set id. See `examples/opt-in/door-detailer-counterexamples.ts` in bim-script. The opt-in Showcase uses nine synthetic doors.
 
 | Opening | Detailer rules | Showcase findings and clean controls |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ Every example and test uses made-up openings. The output is design intent only, 
 | STA-1 | `egress_model`, `fire_reentry`, `model_not_checked` | Covered by package fixtures. |
 | CLS-1 | `egress_model`, `model_not_checked` | DD-4 fails `LockdownBlocksElectricalEntry`, DD-5 is clean. |
 | MAG-1 | `egress_model`, `model_not_checked` | DD-6 fails `FireRelease`, DD-7 is clean. |
-| DLY-1 | `egress_model`, `model_not_checked` | Covered by package fixtures. |
+| DLY-1 | `egress_model`, `model_not_checked` | DD-8 exceeds the approved interval. DD-9 meets it. |
 
 ## Licence and provenance
 
@@ -147,7 +147,7 @@ existing contract. It caches each verdict by model and constants. The largest su
 
 ## Step 4: DLY-1, delayed egress as timed duties
 
-DLY-1 checks a synthetic single-leaf delayed-egress lock. Pushing the exit device starts an irreversible delay, the
+DLY-1 checks a synthetic single-leaf delayed-egress lock. Holding the exit device through the qualifying interval starts an irreversible delay. The
 local alarm sounds, and the lock releases when the delay runs out. Loss of power or a fire alarm releases it too, and
 it stays released until a manual reset at the door. The Openings hardware set must describe a fail-safe lock holding
 the egress side.
@@ -160,15 +160,15 @@ warning, never a pass.
 | --- | --- | --- |
 | Initiating contact | `exitSwitchInput` | Required: `exit_request_input` |
 | Controller's egress delay | `egressDelayTicks` | 1–120 ticks (60 s), no default |
-| Approved egress delay (requirement) | `approvedEgressDelaySeconds` | 1–60 whole seconds, no default |
+| Approved egress delay (requirement) | `approvedEgressDelaySeconds` | 15 or 30 seconds, no default |
+| Qualifying press | `nuisanceTicks` | 0–120 half-second ticks, no default |
+| Approved qualifying time | `approvedNuisanceTicks` | 0–120 half-second ticks, no default |
 
-The bounds are what this version checks, not code limits. The model checks four duties in every reachable state:
+The bounds are what this version checks, not code limits. The model checks the qualifying interval against its allowance (`NuisanceBound`) before commitment. A shorter press clears without commitment. After commitment,
 the door is released by the approved delay (`ReleaseByDeadline`), the alarm sounds while a delay runs
 (`AlarmWhileCommitted`), a fire alarm releases the door (`FireRelease`), and a started delay ends only once the door
 has released (`IrrevocableOnceCommitted`). A controller set to 30 s against an approved 30 s passes; the same setting
-against an approved 15 s is an `egress_model` error for `ReleaseByDeadline`. TLC checked five configurations,
-including that 30 s pair and an initiating contact that also resets (letting go cancels the delay). The nuisance time
-before the delay starts, its own approved bound and the eventual-release liveness check are not modelled in this step.
+against an approved 15 s is an `egress_model` error for `ReleaseByDeadline`. TLC checked seven configurations, including a four-tick qualifying interval at its bound and a five-tick interval over it. For the four passing configurations, TLC separately checks eventual release under weak clock fairness. The TypeScript checker only evaluates safety properties. The opt-in DD-001 sheet and door_detailer.counterexamples example compare the two 30-second settings and report both requirements alongside the controller settings.
 
 ## Why the lint result can be trusted, and how far
 
@@ -178,8 +178,8 @@ before the delay starts, its own approved bound and the eventual-release livenes
    come from the P8 round. MOR-1's, STA-1's and CLS-1's 17 come from the step 2 run: TLC 2.19 (the pinned v1.7.4 jar)
    on a Colab CPU runtime, 4 Dec 2026. A graph over 512 KiB is pinned in the receipt by the SHA-256 of TLC's canonical
    JSON and its repeated-edge list instead of being committed (MAG-1's are 1.3 to 6.4 MB). MAG-1's 6 come from the
-   step 3 run: the same jar on a Colab CPU runtime, 6 Dec 2026, every graph pinned by hash. DLY-1's 5 come from its
-   own run: the same jar, one worker, on Windows, 13 Dec 2026.
+   step 3 run: the same jar on a Colab CPU runtime, 6 Dec 2026, every graph pinned by hash. DLY-1's 7 come from its
+   own run: the same jar, one worker, on Windows, 14 Dec 2026.
 3. `src/models/` holds a literal port of each model, and `src/explore.ts` explores it breadth-first.
 4. A mandatory test requires the port's complete graph to be byte-identical to TLC's for every configuration of
    every opening. It also requires each fault to reproduce TLC's exact property and counterexample, state for state.

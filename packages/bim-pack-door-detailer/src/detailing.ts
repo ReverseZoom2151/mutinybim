@@ -63,12 +63,12 @@ export const MAG1_DEFAULT_TIMERS = { strikeTimeTicks: 2, sensorHoldTicks: 2, pus
 export const MAX_SENSOR_HOLD_TICKS = 4;
 export const MAX_PUSH_BUTTON_HOLD_TICKS = 60;
 /**
- * DLY-1: the controller's egress delay setting, at most 120 ticks (60 s), and the authority-approved delay, at most
- * 60 s. These are the largest values this version checks (the state count grows with the setting), not code values:
+ * DLY-1: the controller's egress delay setting, at most 120 ticks (60 s), and the authority-approved delay, 15 or
+ * 30 s. These are the largest values this version checks (the state count grows with the setting), not code values:
  * the user enters both from the controller and from the approval, and neither has a default.
  */
 export const MAX_EGRESS_DELAY_TICKS = 120;
-export const MAX_APPROVED_EGRESS_DELAY_SECONDS = 60;
+export const MAX_APPROVED_EGRESS_DELAY_SECONDS = 30;
 /** What an absent optional field means: the opening's design.cfg. */
 export const DETAILING_DEFAULTS = {
   powerTransfer: "ept",
@@ -79,9 +79,9 @@ export const DETAILING_DEFAULTS = {
   sensorRelayMode: "fail_safe",
 } as const;
 /** The optional timer fields. Like the fields above, one an opening doesn't read is refused, never ignored. */
-export const TIMER_FIELDS = ["strikeTimeTicks", "entryWindowTicks", "exitUnlockTicks", "sensorHoldTicks", "pushButtonHoldTicks", "egressDelayTicks"] as const;
+export const TIMER_FIELDS = ["strikeTimeTicks", "entryWindowTicks", "exitUnlockTicks", "sensorHoldTicks", "pushButtonHoldTicks", "egressDelayTicks", "nuisanceTicks"] as const;
 /** Project requirement fields: what an authority approved, kept apart from any controller setting. No defaults. */
-export const REQUIREMENT_FIELDS = ["approvedEgressDelaySeconds"] as const;
+export const REQUIREMENT_FIELDS = ["approvedEgressDelaySeconds", "approvedNuisanceTicks"] as const;
 
 const ticks = z.number().int().min(MIN_TICKS).max(MAX_TICKS);
 
@@ -122,7 +122,10 @@ export const DETAILING_SCHEMA = z
      * DLY-1 only, and needed there: the egress delay the authority approved for this door, in whole seconds, as the
      * approval states it. A requirement, not the controller's setting. No default.
      */
-    approvedEgressDelaySeconds: z.number().int().min(1).max(MAX_APPROVED_EGRESS_DELAY_SECONDS).optional(),
+    approvedEgressDelaySeconds: z.union([z.literal(15), z.literal(30)]).optional(),
+    /** DLY-1, in half-second ticks. The setting and project allowance are independent. */
+    nuisanceTicks: z.number().int().min(0).max(MAX_EGRESS_DELAY_TICKS).optional(),
+    approvedNuisanceTicks: z.number().int().min(0).max(MAX_EGRESS_DELAY_TICKS).optional(),
   })
   .strict();
 

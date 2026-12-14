@@ -52,5 +52,21 @@
     },
     "completeGraph": { "generated": 158, "states": 41, "edges": 157 },
     "description": "Controller delay 4 s against an approved 6 s, so the two timers differ."
+  },
+  {
+    "id": "DLY-1/nuisance-boundary",
+    "module": "DLY1Opening",
+    "config": "nuisance-boundary.cfg",
+    "expected": { "kind": "pass" },
+    "completeGraph": { "generated": 350, "states": 89, "edges": 349 },
+    "description": "A four-tick qualifying press against a four-tick allowance."
+  },
+  {
+    "id": "DLY-1/nuisance-over",
+    "module": "DLY1Opening",
+    "config": "nuisance-over.cfg",
+    "expected": { "kind": "invariant", "name": "NuisanceBound", "witnessStates": 6 },
+    "completeGraph": { "generated": 354, "states": 90, "edges": 353 },
+    "description": "The controller is still waiting for a qualifying press at the approved bound."
   }
 ]

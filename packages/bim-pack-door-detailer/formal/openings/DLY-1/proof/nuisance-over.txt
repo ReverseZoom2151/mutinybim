@@ -1,0 +1,75 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 96 and seed 1 with 1 worker on 64 cores with 736MB heap and 64MB offheap memory [pid] (Windows 11 10.0 amd64, Eclipse Adoptium 17.0.20.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <TLC-stage>\DLY1Opening.tla
+Parsing file <TLC-scratch>\Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module DLY1Opening
+Starting... (2026-12-14 19:55:03)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-14 19:55:03.
+Error: Invariant NuisanceBound is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ delayLeft = 0
+/\ pushing = FALSE
+/\ alarm = FALSE
+/\ committed = FALSE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 2: <Push line 33, col 9 to line 39, col 56 of module DLY1Opening>
+/\ delayLeft = 5
+/\ pushing = TRUE
+/\ alarm = FALSE
+/\ committed = FALSE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 3: <Tick line 46, col 9 to line 52, col 55 of module DLY1Opening>
+/\ delayLeft = 4
+/\ pushing = TRUE
+/\ alarm = FALSE
+/\ committed = FALSE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 4: <Tick line 46, col 9 to line 52, col 55 of module DLY1Opening>
+/\ delayLeft = 3
+/\ pushing = TRUE
+/\ alarm = FALSE
+/\ committed = FALSE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 5: <Tick line 46, col 9 to line 52, col 55 of module DLY1Opening>
+/\ delayLeft = 2
+/\ pushing = TRUE
+/\ alarm = FALSE
+/\ committed = FALSE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+State 6: <Tick line 46, col 9 to line 52, col 55 of module DLY1Opening>
+/\ delayLeft = 1
+/\ pushing = TRUE
+/\ alarm = FALSE
+/\ committed = FALSE
+/\ fire = FALSE
+/\ doorOpen = FALSE
+/\ power = TRUE
+/\ released = FALSE
+
+63 states generated, 18 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
+Finished in 01s at (2026-12-14 19:55:03)

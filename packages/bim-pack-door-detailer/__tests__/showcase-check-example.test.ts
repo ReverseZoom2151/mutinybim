@@ -21,14 +21,16 @@ describe("examples/opt-in/showcase-check.ts on a model that pins the Door detail
     const out = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:dd-read", packs } as never)) as ScriptOutput;
     expect(out.report?.[0]?.value).toMatchObject({ s: "checked", setId: "dd-hw-1", violations: [{ property: "AuthorizedRelease", steps: 2, sequence: "in 2 steps: outside plate, controller releases strike" }] });
     expect(out.report?.[1]?.value).toMatchObject({ s: "checked", setId: "dd-hw-2", violations: [] });
+    expect(out.report?.[2]?.value).toMatchObject({ setId: "dd-hw-8", timing: { egressDelayTicks: 60, approvedEgressDelaySeconds: 15 }, violations: [{ property: "ReleaseByDeadline", steps: 31, sequence: "in 31 steps: exit device pushed, 0.5 s passes 30 times" }] });
+    expect(out.report?.[3]?.value).toMatchObject({ setId: "dd-hw-9", timing: { egressDelayTicks: 60, approvedEgressDelaySeconds: 30 }, violations: [] });
   }, 120_000);
 
-  it("adds the Showcase doors and reports exactly the four faulty doors' egress findings", async () => {
+  it("adds the Showcase doors and reports exactly the five faulty doors' egress findings", async () => {
     const { default: script } = (await import("../../bim-script/examples/opt-in/showcase-check")) as { default: ScriptDefinition };
     const model = createShowcaseDemoModel("dd-example", { optIn: [OPENINGS, addOnPack] });
     const packs = PackSet.create([OPENINGS, addOnPack]);
     const out = (await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:dd-example", packs } as never)) as ScriptOutput;
     const findings = ((out.report ?? []).find((r) => r.label === "Findings on the added Showcase")?.value ?? []) as { rule: string; message: string }[];
-    expect(findings.filter((f) => f.rule === RULE_IDS.egressModel).map((f) => f.message.split(" ")[0]).sort()).toEqual(["DD-1", "DD-3", "DD-4", "DD-6"]);
+    expect(findings.filter((f) => f.rule === RULE_IDS.egressModel).map((f) => f.message.split(" ")[0]).sort()).toEqual(["DD-1", "DD-3", "DD-4", "DD-6", "DD-8"]);
   }, 120_000);
 });

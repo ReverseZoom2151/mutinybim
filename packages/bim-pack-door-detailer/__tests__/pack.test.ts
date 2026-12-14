@@ -39,11 +39,11 @@ describe("the Door detailer pack", () => {
 
   it("DLY-1 at the longest delay the mapping passes (120 ticks, 60 s): a few hundred states, under 500 ms", () => {
     const m = OPENING_MODELS["DLY-1"];
-    expect([m.timerLimits, m.maxStates]).toEqual([{ DelayTicks: 120, ApprovedTicks: 120 }, 50_000]);
+    expect([m.timerLimits, m.maxStates]).toEqual([{ DelayTicks: 120, ApprovedTicks: 60, NuisanceTicks: 120, ApprovedNuisanceTicks: 120 }, 50_000]);
     const big = modelVerdict("DLY-1", { ...m.design, ...m.timerLimits });
-    expect([big.distinct, big.violations]).toEqual([265, []]);
+    expect([big.distinct, big.violations.map((v) => v.property)]).toEqual([385, ["ReleaseByDeadline"]]);
     const t0 = performance.now();
-    modelVerdict("DLY-1", { ...m.design, DelayTicks: 119, ApprovedTicks: 119 });
+    modelVerdict("DLY-1", { ...m.design, ...m.timerLimits, DelayTicks: 119 });
     expect(performance.now() - t0).toBeLessThan(500);
   });
 

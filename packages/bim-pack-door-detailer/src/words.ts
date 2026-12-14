@@ -59,6 +59,7 @@ export const PROPERTY_MEANINGS: Readonly<Record<OpeningId, Readonly<Record<strin
   },
   "DLY-1": {
     TypeOK: COMMON.TypeOK,
+    NuisanceBound: "qualifying press exceeds the approved time",
     ReleaseByDeadline: "door still locked when the approved delay runs out",
     AlarmWhileCommitted: "delay running with no alarm",
     FireRelease: "door stays locked in a fire alarm",

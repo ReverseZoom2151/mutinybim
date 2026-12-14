@@ -1,6 +1,6 @@
 /**
  * DLY-1 as a `Spec`: a literal port of formal/parts/DLY1Opening.tla. A delayed-egress lock on a single swinging leaf:
- * pushing the exit device starts an irreversible delay, and the lock releases when it runs out. Loss of power or a
+ * holding the exit device through its qualifying interval starts an irreversible delay, and the lock releases when it runs out. Loss of power or a
  * fire alarm releases it too, and it stays released until a manual reset at the door. A synthetic generic opening:
  * hardware classes only.
  *
@@ -21,6 +21,9 @@ export interface Dly1Constants {
   readonly DelayTicks: number;
   /** The delay the authority approved for the project: a requirement, not the controller's setting. */
   readonly ApprovedTicks: number;
+  /** Time before commitment and its independent project limit. Zero means immediate. */
+  readonly NuisanceTicks: number;
+  readonly ApprovedNuisanceTicks: number;
   /** Fault: the initiating contact also resets, so letting go of the device cancels a running delay. */
   readonly ResetOnRelease: boolean;
 }
@@ -41,21 +44,22 @@ export interface Dly1State {
 export const DLY1_VARIABLES = ["power", "fire", "pushing", "committed", "delayLeft", "released", "alarm", "doorOpen"] as const;
 
 /** design.cfg's constants: a 15 s controller delay against an approved 15 s. */
-export const DLY1_DESIGN: Dly1Constants = { DelayTicks: 30, ApprovedTicks: 30, ResetOnRelease: false };
+export const DLY1_DESIGN: Dly1Constants = { DelayTicks: 30, ApprovedTicks: 30, NuisanceTicks: 0, ApprovedNuisanceTicks: 4, ResetOnRelease: false };
 
 /** design.cfg's checks, in its order (a test holds this list to the file). */
-export const DLY1_DESIGN_INVARIANTS = ["TypeOK", "ReleaseByDeadline", "AlarmWhileCommitted", "FireRelease"] as const;
+export const DLY1_DESIGN_INVARIANTS = ["TypeOK", "NuisanceBound", "ReleaseByDeadline", "AlarmWhileCommitted", "FireRelease"] as const;
 export const DLY1_DESIGN_PROPERTIES = ["IrrevocableOnceCommitted"] as const;
 
 export const DLY1_SWITCHES = ["ResetOnRelease"] as const;
-export const DLY1_TIMERS = ["DelayTicks", "ApprovedTicks"] as const;
+export const DLY1_TIMERS = ["DelayTicks", "ApprovedTicks", "NuisanceTicks", "ApprovedNuisanceTicks"] as const;
 
-/** ASSUME: both timers whole numbers above 0, ResetOnRelease Boolean (TLC refuses anything else). */
+/** ASSUME: whole ticks, zero allowed for nuisance time, ResetOnRelease Boolean (TLC refuses anything else). */
 export function checkDly1Constants(c: Dly1Constants): void {
   const r = c as unknown as Readonly<Record<string, unknown>>;
   for (const k of DLY1_TIMERS) {
     const v = r[k];
-    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new Error(`DLY-1 ASSUME fails: ${k} must be a whole number of ticks above 0`);
+    const min = k === "NuisanceTicks" || k === "ApprovedNuisanceTicks" ? 0 : 1;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < min) throw new Error(`DLY-1 ASSUME fails: ${k} must be a whole number of ticks at least ${min}`);
   }
   for (const k of DLY1_SWITCHES) if (typeof r[k] !== "boolean") throw new Error(`DLY-1 ASSUME fails: ${k} must be Boolean`);
 }
@@ -71,19 +75,23 @@ export function dly1Spec(c: Dly1Constants, options: ModelOptions = {}): Spec<Dly
     name: "Push",
     next: (s) =>
       when(!s.pushing && !s.doorOpen, () =>
-        set(s, { pushing: true, ...(s.power && !s.committed && !s.released ? { committed: true, delayLeft: c.DelayTicks, alarm: true } : {}) }),
+        set(s, { pushing: true, ...(s.power && !s.committed && !s.released ? { committed: c.NuisanceTicks === 0, delayLeft: c.NuisanceTicks || c.DelayTicks, alarm: c.NuisanceTicks === 0 } : {}) }),
       ),
   };
   const letGo: Action<Dly1State> = {
     name: "LetGo",
     next: (s) =>
       when(s.pushing, () =>
-        set(s, { pushing: false, ...(c.ResetOnRelease && s.committed && !s.released ? { committed: false, delayLeft: 0, alarm: false } : {}) }),
+        set(s, { pushing: false, ...(!s.committed || (c.ResetOnRelease && !s.released) ? { committed: false, delayLeft: 0, alarm: false } : {}) }),
       ),
   };
   const tick: Action<Dly1State> = {
     name: "Tick",
-    next: (s) => when(s.power && s.committed && !s.released && s.delayLeft > 0, () => set(s, { delayLeft: s.delayLeft - 1, released: s.delayLeft === 1 })),
+    next: (s) => when(s.power && !s.released && s.delayLeft > 0, () =>
+      !s.committed && s.delayLeft === 1
+        ? set(s, { committed: true, delayLeft: c.DelayTicks, alarm: true })
+        : set(s, { delayLeft: s.delayLeft - 1, released: s.delayLeft === 1 }),
+    ),
   };
   const open: Action<Dly1State> = { name: "Open", next: (s) => when(!s.doorOpen && unlocked(s), () => set(s, { doorOpen: true, pushing: false })) };
   const close: Action<Dly1State> = { name: "Close", next: (s) => when(s.doorOpen, () => set(s, { doorOpen: false })) };
@@ -99,7 +107,8 @@ export function dly1Spec(c: Dly1Constants, options: ModelOptions = {}): Spec<Dly
   const isInt = (v: number, hi: number) => Number.isInteger(v) && v >= 0 && v <= hi;
   const invariants: Record<string, (s: Dly1State) => boolean> = {
     TypeOK: (s) =>
-      ["power", "fire", "pushing", "committed", "released", "alarm", "doorOpen"].every((k) => typeof s[k] === "boolean") && isInt(s.delayLeft, c.DelayTicks),
+      ["power", "fire", "pushing", "committed", "released", "alarm", "doorOpen"].every((k) => typeof s[k] === "boolean") && isInt(s.delayLeft, s.committed ? c.DelayTicks : c.NuisanceTicks),
+    NuisanceBound: (s) => s.committed || s.delayLeft === 0 || c.NuisanceTicks - s.delayLeft < c.ApprovedNuisanceTicks,
     // (committed /\ ~Unlocked) => DelayTicks - delayLeft < ApprovedTicks
     ReleaseByDeadline: (s) => !(s.committed && !unlocked(s)) || c.DelayTicks - s.delayLeft < c.ApprovedTicks,
     AlarmWhileCommitted: (s) => !s.committed || s.alarm,

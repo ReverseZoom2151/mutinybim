@@ -26,8 +26,10 @@ installation, and no file describes a real door, building or product.
     and `TimedExitButton.tla`) and checks eight invariants. Two disjuncts can generate the same labelled
     successor. The TypeScript port preserves its multiplicity when comparing against TLC.
   - `DLY1Opening.tla`: DLY-1, a delayed-egress lock. It reads the controller's delay (`DelayTicks`) and the
-    authority-approved delay (`ApprovedTicks`) as two constants, both inputs, and checks four invariants and one
-    action property. It instantiates no other module. Written in this package, not ported.
+    authority-approved delay (`ApprovedTicks`) alongside the qualifying press interval (`NuisanceTicks`) and its
+    approved bound (`ApprovedNuisanceTicks`). It checks five invariants and one action property. For each passing
+    config, check.mjs also runs FairSpec with EventuallyReleased, with weak fairness for Tick. The separate
+    .fair.txt logs and liveness records cover that temporal check only. It instantiates no other module. Written in this package, not ported.
 - `openings/<ID>/`: `design.cfg` (the nominal settings and every check), one `.cfg` per injected fault or supporting
   check, and `cases.json`, the expected verdict for each config: the property TLC must name, the counterexample length,
   and the size of the complete graph. STR-1, MOR-1 and STA-1 also have `unequal-timers.cfg` (the design wiring with
@@ -40,7 +42,7 @@ installation, and no file describes a real door, building or product.
     logs for every opening, and a graph file exactly where the receipt names one. STR-1's come from the P8
     round; MOR-1's, STA-1's and CLS-1's from the step 2 run (TLC 2.19, Colab CPU, 4 Dec 2026, 17 configs); MAG-1's
     from the step 3 run (TLC 2.19, Colab CPU, 6 Dec 2026, 6 configs, every graph pinned by hash, so it has no
-    `graph/` folder); DLY-1's from its own run (TLC 2.19, one worker, Windows, 13 Dec 2026, 5 configs). An opening added later may carry `graph/PENDING-TLC.md` until its TLC run lands, only while the
+    `graph/` folder); DLY-1's from its own run (TLC 2.19, one worker, Windows, 14 Dec 2026, 7 configs). An opening added later may carry `graph/PENDING-TLC.md` until its TLC run lands, only while the
     graph test lists it as allowed to wait.
   - A canonical graph over 512 KiB (`GRAPH_FILE_LIMIT_BYTES`) is not written as a file. The receipt pins it by the
     SHA-256 of TLC's canonical JSON (with `file: null` and its size), and the explorer's canonical JSON must hash the

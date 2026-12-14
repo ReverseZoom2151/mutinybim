@@ -136,7 +136,20 @@ try {
       generated: n?.generated ?? null, distinct: n?.distinct ?? null, depth: depthOf(run.log), traceStates: trace.length, trace };
     const proof = join(c.dir, "proof");
     mkdirSync(proof, { recursive: true });
-    writeFileSync(join(proof, `${c.id}.txt`), normalize(run.log));
+    writeFileSync(join(proof, c.id + ".txt"), normalize(run.log));
+    // Temporal properties need TLC's fairness semantics. Keep them out of the
+    // TypeScript safety explorer and graph dump, and retain separate evidence.
+    if (c.opening === "DLY-1" && c.expected.kind === "pass") {
+      const fair = cfgText.replace("SPECIFICATION Spec", "SPECIFICATION FairSpec") + "\nPROPERTY EventuallyReleased\n";
+      const file = join(stage, c.id + "-fair.cfg");
+      writeFileSync(file, fair);
+      const live = runTlc(stage, scratch, c.id + "-fair", file, c.module);
+      const passed = !live.error && verdict(live.log, live.status).kind === "pass" && live.log.includes("Checking temporal properties");
+      record.liveness = { property: "EventuallyReleased", configSha256: sha(fair), passed };
+      writeFileSync(join(proof, c.id + ".fair.txt"), normalize(live.log));
+      console.log(c.id + " eventual release under weak clock fairness " + (passed ? "OK" : "FAILED"));
+      if (!passed) failed = true;
+    }
     console.log(`${matched ? "OK" : "UNEXPECTED"} ${c.opening}/${c.id}: ${actual.name || actual.kind}; exit ${run.status}; ${record.generated ?? "-"}/${record.distinct ?? "-"} states; witness ${trace.length}`);
     if (!matched) {
       failed = true;

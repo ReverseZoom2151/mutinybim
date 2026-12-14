@@ -68,11 +68,11 @@ export const OPENING_MODELS: Readonly<Record<ModelId, OpeningModel>> = {
     designInvariants: MAG1_DESIGN_INVARIANTS, designProperties: MAG1_DESIGN_PROPERTIES, spec: erase(mag1Spec),
     timerLimits: { GrantTicks: 4, RexTicks: 4, PushTicks: 60 }, maxStates: 100_000,
   },
-  // design.cfg has 85 states; the count grows with the controller's delay only (the approved delay is a check, not a
-  // timer the model runs). The rules pass at most 120 ticks of delay (60 s) and 60 s of approved delay.
+  // design.cfg has 85 states; the count grows with the controller's two intervals (the approved delay is a check, not a
+  // timer the model runs). The rules pass at most 120 ticks of delay (60 s) and 30 s of approved delay.
   "DLY-1": {
     id: "DLY-1", module: "DLY1Opening", variables: DLY1_VARIABLES, design: constants(DLY1_DESIGN), switches: DLY1_SWITCHES,
     designInvariants: DLY1_DESIGN_INVARIANTS, designProperties: DLY1_DESIGN_PROPERTIES, spec: erase(dly1Spec),
-    timerLimits: { DelayTicks: 120, ApprovedTicks: 120 }, maxStates: 50_000,
+    timerLimits: { DelayTicks: 120, ApprovedTicks: 60, NuisanceTicks: 120, ApprovedNuisanceTicks: 120 }, maxStates: 50_000,
   },
 };

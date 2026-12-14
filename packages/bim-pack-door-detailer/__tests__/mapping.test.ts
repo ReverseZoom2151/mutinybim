@@ -118,7 +118,7 @@ describe("each opening checks only the operations it models (#877 review)", () =
     },
     "DLY-1": {
       hardware: { electrifiedLock: "fail_safe", egressSide: "held_when_locked" },
-      detailing: { opening: "DLY-1", egressDelayTicks: 30, approvedEgressDelaySeconds: 15 },
+      detailing: { opening: "DLY-1", egressDelayTicks: 30, approvedEgressDelaySeconds: 15, nuisanceTicks: 0, approvedNuisanceTicks: 4 },
     },
   };
   const NOT_A_SWING_LEAF = ["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "FOLDING_TO_LEFT", "FOLDING_TO_RIGHT", "DOUBLE_SWING_LEFT", "DOUBLE_SWING_RIGHT"];

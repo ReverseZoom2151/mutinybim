@@ -61,6 +61,8 @@ const EXPECTED: Readonly<Record<ModelId, readonly (readonly [string, string, str
     ["delay-over-approval", "invariant", "ReleaseByDeadline"],
     ["reset-on-release", "action", "IrrevocableOnceCommitted"],
     ["unequal-timers", "pass", null],
+    ["nuisance-boundary", "pass", null],
+    ["nuisance-over", "invariant", "NuisanceBound"],
   ],
 };
 
@@ -70,11 +72,12 @@ const SUPPORTING: Readonly<Record<string, readonly string[]>> = {
   "egress-with-ept-fault": ["AllowEPTBreak"],
   "MAG-1/unequal-timers": ["GrantTicks", "RexTicks", "PushTicks"],
   "DLY-1/unequal-timers": ["DelayTicks", "ApprovedTicks"],
+  "DLY-1/nuisance-boundary": ["NuisanceTicks"],
   "DLY-1/approved-30": ["DelayTicks", "ApprovedTicks"],
 };
 const supporting = (id: ModelId, short: string) => SUPPORTING[`${id}/${short}`] ?? SUPPORTING[short];
 /** Fault cases that change one timer rather than a switch: a setting against a requirement, both inputs. */
-const TIMER_FAULTS: Readonly<Record<string, string>> = { "DLY-1/delay-over-approval": "DelayTicks" };
+const TIMER_FAULTS: Readonly<Record<string, string>> = { "DLY-1/nuisance-over": "NuisanceTicks", "DLY-1/delay-over-approval": "DelayTicks" };
 
 const OPENINGS = MODEL_IDS.map((id) => ({ id, model: OPENING_MODELS[id], dir: openingDir(id), cases: loadCases(openingDir(id)) }));
 
@@ -130,6 +133,14 @@ describe.each(OPENINGS)("$id cases, checked as TLC checks them", ({ id, model, d
 
   it("TLC's receipt is committed (mandatory)", () => {
     expect(receipt).not.toBeNull();
+  });
+
+  if (id === "DLY-1") it("records the separate fair-clock temporal checks on every passing configuration", () => {
+    for (const c of cases.filter((k) => k.expected.kind === "pass")) {
+      expect(receipt!.cases.find((k) => k.id === c.short)).toMatchObject({
+        liveness: { property: "EventuallyReleased", passed: true, configSha256: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      });
+    }
   });
 
   it("every counterexample is TLC's own, action for action and state for state", () => {

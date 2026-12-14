@@ -3,7 +3,7 @@
  * with its own command schema in a pack set holding Openings, this add-on and Architecture. Nothing here runs unless a
  * host asks for it.
  *
- * Seven made-up doors, each with its own Openings hardware set and detailing record. Three STR-1 doors in one wall:
+ * Nine made-up doors, each with its own Openings hardware set and detailing record. Three STR-1 doors in one wall:
  * - DD-1: the outside plate wired to the controller's exit-request input, so the strike releases without a card or an
  *   inside exit (egress_model: AuthorizedRelease).
  * - DD-2: the same hardware wired as designed: no finding (the near miss).
@@ -35,6 +35,8 @@ export const DETAILER_SHOWCASE_DOORS = {
   "DD-4": "a classroom door whose card still unlocks it in lockdown (egress_model)",
   "DD-5": "the same classroom door with the card refused in lockdown: no finding",
   "DD-6": "the MAG-1 door that fails FireRelease (egress_model)",
+  "DD-8": "DLY-1, a 30 s setting exceeds the approved 15 s",
+  "DD-9": "DLY-1, a 30 s setting matches the approved 30 s",
   "DD-7": "the same MAG-1 door with the design fire relay setting: no finding",
 } as const;
 
@@ -53,7 +55,10 @@ export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): 
   };
   const classroom = { opening: "CLS-1", exitSwitchInput: "other_input", outsidePlate: "none", powerTransfer: "ept", lockdownAfterRestart: "kept" };
   const mag = { opening: "MAG-1", exitSwitchInput: "lock_power", outsidePlate: "none" };
-  const detailing: Record<number, Record<string, string>> = {
+  const delayed = { opening: "DLY-1", exitSwitchInput: "exit_request_input", outsidePlate: "none", egressDelayTicks: 60, nuisanceTicks: 0, approvedNuisanceTicks: 4 };
+  const detailing: Record<number, Record<string, string | number>> = {
+    8: { ...delayed, approvedEgressDelaySeconds: 15 },
+    9: { ...delayed, approvedEgressDelaySeconds: 30 },
     ...Object.fromEntries([1, 2, 3].map((n) => [n, { opening: "STR-1", ...wiring[n] }])),
     4: { ...classroom, cardDuringLockdown: "granted" },
     5: { ...classroom, cardDuringLockdown: "refused" },
@@ -64,6 +69,7 @@ export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): 
     { id: wall, doors: [1, 2, 3] },
     { id: `${p}-wall-2`, doors: [4, 5] },
     { id: `${p}-wall-3`, doors: [6, 7] },
+    { id: p + "-wall-4", doors: [8, 9] },
   ];
   const commands: Record<string, unknown>[] = rows.map(({ id, doors }, i) => ({
     type: "create_element", elementId: id, kind: "wall", levelId, size: { thicknessMm: 200, heightMm: 3000 },
@@ -96,6 +102,9 @@ export function doorDetailerShowcaseCommands(options: DetailerShowcaseOptions): 
     { type: "create_text_note", itemId: p + "-steps", ownerId: p + "-sheet", at: { x: 35, y: 35 }, width: 540, textSize: 4, paragraphs: [
       { runs: [{ text: "COUNTEREXAMPLE STEPS", bold: true }] },
       { runs: [{ text: "A synthetic 15-second wait, shown " + sample + "." }] },
+      { runs: [{ text: "DELAYED EGRESS / PROJECT REQUIREMENTS", bold: true }] },
+      { runs: [{ text: mark(8) + " and " + mark(9) + " have the same 30-second setting and immediate commitment. The qualifying press allowance is two seconds." }] },
+      { runs: [{ text: mark(8) + " exceeds the 15-second deadline. " + mark(9) + " meets the 30-second deadline. Compare the traces in door_detailer.counterexamples." }] },
       { runs: [{ text: "Each count covers consecutive actions. The total includes every half-second tick." }] },
       { runs: [{ text: "Run door_detailer.counterexamples for " + mark(1) + " and compare with " + mark(2) + ". These checks describe design intent only." }] },
     ] },

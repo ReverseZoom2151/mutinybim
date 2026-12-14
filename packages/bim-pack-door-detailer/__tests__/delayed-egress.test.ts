@@ -27,7 +27,7 @@ const isEnabled = (spec: Spec<Dly1State>, s: Dly1State, name: string) => spec.ac
 const ticks = (n: number) => Array.from({ length: n }, () => "Tick");
 
 describe("DLY-1 port: the delay as a timed duty", () => {
-  const spec = dly1Spec({ DelayTicks: 4, ApprovedTicks: 6, ResetOnRelease: false });
+  const spec = dly1Spec({ NuisanceTicks: 0, ApprovedNuisanceTicks: 4, DelayTicks: 4, ApprovedTicks: 6, ResetOnRelease: false });
 
   it("a push starts the delay and the alarm; letting go doesn't stop it; the lock releases when it runs out", () => {
     expect(run(spec, ["Push"])).toMatchObject({ committed: true, delayLeft: 4, alarm: true, released: false });
@@ -51,12 +51,12 @@ describe("DLY-1 port: the delay as a timed duty", () => {
   });
 
   it("with the initiating contact also resetting, letting go cancels a running delay and its alarm", () => {
-    const faulty = dly1Spec({ DelayTicks: 4, ApprovedTicks: 6, ResetOnRelease: true });
+    const faulty = dly1Spec({ NuisanceTicks: 0, ApprovedNuisanceTicks: 4, DelayTicks: 4, ApprovedTicks: 6, ResetOnRelease: true });
     expect(run(faulty, ["Push", "Tick", "LetGo"])).toEqual(faulty.init[0]);
   });
 
   it("the approved delay is a check, not a timer: the graph is the same for any approval, only the verdict changes", () => {
-    const at = (approved: number) => explore(dly1Spec({ DelayTicks: 60, ApprovedTicks: approved, ResetOnRelease: false }));
+    const at = (approved: number) => explore(dly1Spec({ NuisanceTicks: 0, ApprovedNuisanceTicks: 4, DelayTicks: 60, ApprovedTicks: approved, ResetOnRelease: false }));
     const [ok, short] = [at(60), at(30)];
     expect([ok.distinct, ok.violations]).toEqual([145, []]);
     expect([short.distinct, short.violations.map((v) => [v.property, v.trace.length])]).toEqual([145, [["ReleaseByDeadline", 32]]]);
@@ -71,7 +71,7 @@ type Fields = Record<string, unknown>;
 
 /** DLY-1 as designed: a fail-safe lock holding the egress side, a 15 s controller delay, approved 15 s. */
 const DESIGN_SET = { electrifiedLock: "fail_safe", egressSide: "held_when_locked" } as const;
-const DESIGN_DETAILING: Fields = { opening: "DLY-1", exitSwitchInput: "exit_request_input", egressDelayTicks: 30, approvedEgressDelaySeconds: 15 };
+const DESIGN_DETAILING: Fields = { opening: "DLY-1", exitSwitchInput: "exit_request_input", egressDelayTicks: 30, approvedEgressDelaySeconds: 15, nuisanceTicks: 0, approvedNuisanceTicks: 4 };
 
 function model(detailing: Fields = {}, hardware: Record<string, string | undefined> = {}, drop: readonly string[] = []): ModelState {
   const d: Fields = { ...DESIGN_DETAILING, ...detailing };
@@ -101,7 +101,7 @@ describe("DLY-1 through the rules: the approved delay is the project's, not a fi
   it("a 30 s setting against a 30 s approval passes (TLC's approved-30 case)", () => {
     const m = model({ egressDelayTicks: 60, approvedEgressDelaySeconds: 30 });
     const c = checked(m);
-    expect(c.s === "checked" && [c.verdict.constants, c.verdict.distinct, c.verdict.violations]).toEqual([{ DelayTicks: 60, ApprovedTicks: 60, ResetOnRelease: false }, 145, []]);
+    expect(c.s === "checked" && [c.verdict.constants, c.verdict.distinct, c.verdict.violations]).toEqual([{ NuisanceTicks: 0, ApprovedNuisanceTicks: 4, DelayTicks: 60, ApprovedTicks: 60, ResetOnRelease: false }, 145, []]);
     expect(ours(m)).toEqual([]);
   });
 
@@ -110,6 +110,20 @@ describe("DLY-1 through the rules: the approved delay is the project's, not a fi
     expect(out.map((f) => [f.rule, f.severity, f.message])).toEqual([
       [E, "error", "D-1: DLY-1 model fails ReleaseByDeadline (door still locked when the approved delay runs out) in 31 steps: exit device pushed, 0.5 s passes 30 times; set HW-1."],
     ]);
+  });
+
+  it("takes a qualifying press, then counts the delay from commitment", () => {
+    const timed = dly1Spec({ ...DLY1_DESIGN, NuisanceTicks: 4 });
+    expect(run(timed, ["Push", ...ticks(3), "LetGo"])).toMatchObject({ committed: false, delayLeft: 0, alarm: false });
+    expect(run(timed, ["Push", ...ticks(4), "LetGo"])).toMatchObject({ committed: true, delayLeft: 30, alarm: true });
+    expect(run(timed, ["Push", ...ticks(33)])).toMatchObject({ released: false });
+    expect(run(timed, ["Push", ...ticks(34)])).toMatchObject({ released: true });
+    expect(ours(model({ nuisanceTicks: 4 }))).toEqual([]);
+    expect(ours(model({ nuisanceTicks: 5 }))[0]?.message).toContain("NuisanceBound");
+    expect(ours(model({ nuisanceTicks: 5, approvedNuisanceTicks: 5 }))).toEqual([]);
+    for (const field of ["nuisanceTicks", "approvedNuisanceTicks"]) {
+      expect(checked(model({}, {}, [field]))).toMatchObject({ s: "not_checked", reason: expect.stringContaining(field) });
+    }
   });
 
   it("a shorter setting than the approval passes", () => {
@@ -147,9 +161,9 @@ describe("DLY-1 through the rules: the approved delay is the project's, not a fi
 
   it("the record refuses delays outside what this version checks", () => {
     const m = model();
-    for (const bad of [{ approvedEgressDelaySeconds: 0 }, { approvedEgressDelaySeconds: 61 }, { approvedEgressDelaySeconds: 15.5 }, { egressDelayTicks: 0 }, { egressDelayTicks: 121 }]) {
+    for (const bad of [{ approvedEgressDelaySeconds: 0 }, { approvedEgressDelaySeconds: 60 }, { approvedEgressDelaySeconds: 20 }, { nuisanceTicks: -1 }, { approvedNuisanceTicks: 1.5 }, { approvedEgressDelaySeconds: 15.5 }, { egressDelayTicks: 0 }, { egressDelayTicks: 121 }]) {
       expect([bad, refusal(set, m, saveDetailing("HW-2", { ...DESIGN_DETAILING, ...bad }))]).not.toEqual([bad, null]);
     }
-    expect(refusal(set, m, saveDetailing("HW-2", { ...DESIGN_DETAILING, egressDelayTicks: 120, approvedEgressDelaySeconds: 60 }))).toBeNull();
+    expect(refusal(set, m, saveDetailing("HW-2", { ...DESIGN_DETAILING, egressDelayTicks: 120, approvedEgressDelaySeconds: 30 }))).toBeNull();
   });
 });

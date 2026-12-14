@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * The Showcase through the opt-in route (#447): the seed given Openings and this add-on adds the seven example doors,
+ * The Showcase through the opt-in route (#447): the seed given Openings and this add-on adds the nine example doors,
  * and lint gives exactly the findings each door is there to show. All values are made up.
  */
 import { runPackLint } from "@permitzip/bim-pack";
@@ -17,9 +17,9 @@ describe("the Door detailer Showcase doors", () => {
   const model = createShowcaseDemoModel("dd-showcase", { optIn: [OPENINGS, addOnPack] });
   const findings = runPackLint(model, PackSet.create([OPENINGS, addOnPack]));
 
-  it("pins the add-on beside Openings and adds the seven doors", () => {
+  it("pins the add-on beside Openings and adds the nine doors", () => {
     expect(modelSetupOf(model).pins).toEqual(expect.arrayContaining([{ id: PACK_ID, version: PACK_VERSION }]));
-    for (const [n, mark] of [[1, "DD-1"], [2, "DD-2"], [3, "DD-3"], [4, "DD-4"], [5, "DD-5"], [6, "DD-6"], [7, "DD-7"]] as const) {
+    for (const [n, mark] of [[1, "DD-1"], [2, "DD-2"], [3, "DD-3"], [4, "DD-4"], [5, "DD-5"], [6, "DD-6"], [7, "DD-7"], [8, "DD-8"], [9, "DD-9"]] as const) {
       expect(model.elements[`dd-door-${n}`]).toMatchObject({ kind: "opening", mark });
       expect(DETAILER_SHOWCASE_DOORS[mark]).toBeTruthy();
     }
@@ -27,13 +27,15 @@ describe("the Door detailer Showcase doors", () => {
 
   it("keeps every Detailer finding exact, including the single MAG-1 error on DD-6", () => {
     const ours = findings.filter((f) => OURS.has(f.rule));
-    expect(ours.map((f) => [f.rule, f.severity])).toEqual(Array(4).fill([RULE_IDS.egressModel, "error"]));
+    expect(ours.map((f) => [f.rule, f.severity])).toEqual(Array(5).fill([RULE_IDS.egressModel, "error"]));
     expect(ours.map((f) => [f.elementIds, f.message])).toEqual([
       [["dd-door-1"], "DD-1: STR-1 model fails AuthorizedRelease (strike released without a card or inside exit) in 2 steps: outside plate, controller releases strike; set dd-hw-1."],
       [["dd-door-3"], "DD-3: STR-1 model fails NoFalseForcedDoorAlarm (forced-door alarm on a normal exit) in 1 step: inside exit; set dd-hw-3."],
       [["dd-door-4"], "DD-4: CLS-1 model fails LockdownBlocksElectricalEntry (outside lever unlocked in lockdown) in 2 steps: lockdown, card; set dd-hw-4."],
       [["dd-door-6"], "DD-6: MAG-1 model fails FireRelease (mag lock stays powered in a fire alarm) in 1 step: fire alarm; set dd-hw-6."],
+      [["dd-door-8"], "DD-8: DLY-1 model fails ReleaseByDeadline in 31 steps: exit device pushed, 0.5 s passes 30 times; set dd-hw-8."],
     ]);
+    expect(ours.some((f) => f.elementIds.includes("dd-door-9"))).toBe(false);
     for (const id of ["dd-door-2", "dd-door-5", "dd-door-7"]) {
       expect(findings.filter((f) => f.elementIds.includes(id))).toEqual([]);
     }

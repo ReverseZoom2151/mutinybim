@@ -12,7 +12,7 @@
   "command": "TLA2TOOLS=/abs/path/tla2tools.jar node scripts/check.mjs",
   "moduleSha256": {
     "CLS1Opening.tla": "6a54ea43d2bb1addf72e10bc6cc2085dcfa2d273c7b8e6e56dad8d073bfbb197",
-    "DLY1Opening.tla": "0e2c2ddd96fe97d16688e0126161ca9b6cc4a5edb0c484ee36da0a3fe7e2ebf3",
+    "DLY1Opening.tla": "1580b0aec8e948a7f462a57a264494019eae5abc1c59209853472db394d85f7f",
     "ElectrifiedMortise.tla": "ce158ae68a861de828d7fdfc8fb9b76da8a1c3e44089071c15728ab9d673b7df",
     "FireAlarmRelay.tla": "1af54cbbb981fb5808b2ebb22c775159021e01e710e4dc06afab1c229062faf9",
     "MAG1Opening.tla": "93be19ad6cc47ce16256695a7b76dff7eb47d1c6f2c1b64955ae2d949251482b",
@@ -27,14 +27,14 @@
     "Supply.tla": "9d3769c92f58432014452f1285075b4cb658b64f2e735343856c59778c54cff5",
     "TimedExitButton.tla": "eb3a532f1e719b0fcbbec92470c6c484a45021cd8459e7678399775fb71a4a78"
   },
-  "casesSha256": "5c4cb1a7227396dae6b4793d6b048674ec3e22f0a40782fe28eccde78dac63dd",
+  "casesSha256": "374cb9a567a80698d8876a563a16437a3a870ce5c314f1ba025e5f98de648dba",
   "allExpectedResultsMatched": true,
   "allGraphsAgree": true,
   "cases": [
     {
       "id": "design",
       "config": "design.cfg",
-      "configSha256": "a09843abbe1ea95fdf79039c6f669ab3a1f27625afc29c0b884e1f3443763aff",
+      "configSha256": "4fcb4bcc686363087191be53c72cfb508b4007085dbfa1e8809ca5d964b79cd6",
       "expected": {
         "kind": "pass"
       },
@@ -47,12 +47,17 @@
       "distinct": 85,
       "depth": 32,
       "traceStates": 0,
-      "trace": []
+      "trace": [],
+      "liveness": {
+        "property": "EventuallyReleased",
+        "configSha256": "8520b229bfe39863cf43da47ae208b61e6d6a59e4ad7d3cf5691b1538a0c93b5",
+        "passed": true
+      }
     },
     {
       "id": "approved-30",
       "config": "approved-30.cfg",
-      "configSha256": "15b5cd99761c3162a40606141b60996eac5e000493f685618790c0e60eed678c",
+      "configSha256": "b024693fb956970b69af6921194f6814e0f8a762c7e6cd2095a73e76128c11a5",
       "expected": {
         "kind": "pass"
       },
@@ -65,12 +70,17 @@
       "distinct": 145,
       "depth": 62,
       "traceStates": 0,
-      "trace": []
+      "trace": [],
+      "liveness": {
+        "property": "EventuallyReleased",
+        "configSha256": "8acb517fcfb6abfd015be400ff1ac4fc94310fba2706636db1e6c3d74d98bff9",
+        "passed": true
+      }
     },
     {
       "id": "delay-over-approval",
       "config": "delay-over-approval.cfg",
-      "configSha256": "c5917854defa1a6b5d84e744233d6b142d3782237ec2ba537bbbf476be63c69e",
+      "configSha256": "e4571777d1d818e011a2eec558c7c0647bd878e21cac35a7ad8403730ebb1ae6",
       "expected": {
         "kind": "invariant",
         "name": "ReleaseByDeadline",
@@ -508,7 +518,7 @@
     {
       "id": "reset-on-release",
       "config": "reset-on-release.cfg",
-      "configSha256": "9f730164a21977c6b5f9e8c1e81bb0f2e62e6b91e08d010037a73d25bdab19ec",
+      "configSha256": "3ae69b5547f2ff6a390a006c4ef0d48898007ffb6ae0ced631e102663d92a26a",
       "expected": {
         "kind": "action",
         "name": "IrrevocableOnceCommitted",
@@ -569,7 +579,7 @@
     {
       "id": "unequal-timers",
       "config": "unequal-timers.cfg",
-      "configSha256": "4b776d7cd58528b03229daa69d1d042aa6d66dd2f785fd4c2313244da3864c8d",
+      "configSha256": "22920bc2ae1843d1fa6a66e056a1d5abed52f55fac944c64da4bf4d1b58ef900",
       "expected": {
         "kind": "pass"
       },
@@ -582,7 +592,135 @@
       "distinct": 41,
       "depth": 10,
       "traceStates": 0,
-      "trace": []
+      "trace": [],
+      "liveness": {
+        "property": "EventuallyReleased",
+        "configSha256": "ee18509e4c5c46cc13601c6b34551e79d41356429bb94d650a348dd4547f0d29",
+        "passed": true
+      }
+    },
+    {
+      "id": "nuisance-boundary",
+      "config": "nuisance-boundary.cfg",
+      "configSha256": "72760b35a46c473699c128c3341bbecee31ae2661ecfefdd988e1562cf86ff85",
+      "expected": {
+        "kind": "pass"
+      },
+      "actual": {
+        "kind": "pass"
+      },
+      "exit": 0,
+      "matched": true,
+      "generated": 350,
+      "distinct": 89,
+      "depth": 36,
+      "traceStates": 0,
+      "trace": [],
+      "liveness": {
+        "property": "EventuallyReleased",
+        "configSha256": "fecb8f22faee725f316c5dc65e92e459edc389e02c5e0d0e915db5921b48e32c",
+        "passed": true
+      }
+    },
+    {
+      "id": "nuisance-over",
+      "config": "nuisance-over.cfg",
+      "configSha256": "0241b64e215b78223ec6f53a39c580703fd990b9e6c11ec58251d0f759e5a2b9",
+      "expected": {
+        "kind": "invariant",
+        "name": "NuisanceBound",
+        "witnessStates": 6
+      },
+      "actual": {
+        "kind": "invariant",
+        "name": "NuisanceBound"
+      },
+      "exit": 12,
+      "matched": true,
+      "generated": 63,
+      "distinct": 18,
+      "depth": 6,
+      "traceStates": 6,
+      "trace": [
+        {
+          "action": null,
+          "state": {
+            "delayLeft": 0,
+            "pushing": false,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Push",
+          "state": {
+            "delayLeft": 5,
+            "pushing": true,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 4,
+            "pushing": true,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 3,
+            "pushing": true,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 2,
+            "pushing": true,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        },
+        {
+          "action": "Tick",
+          "state": {
+            "delayLeft": 1,
+            "pushing": true,
+            "alarm": false,
+            "committed": false,
+            "fire": false,
+            "doorOpen": false,
+            "power": true,
+            "released": false
+          }
+        }
+      ]
     }
   ],
   "graphs": [
@@ -591,7 +729,7 @@
       "file": "graph/design.graph.json",
       "bytes": 5279,
       "sha256": "5da0ea147f1b8c967988385e97a5ddbef36cfe9b36876031b6600b73292890d5",
-      "graphConfigSha256": "2ad89529c4e0b82e4c4eca615b552a0acb92a0bc1ab6690bd3198f7dc2b9e896",
+      "graphConfigSha256": "3df6bb6ddbb5c8b55f6bedd5447feb16559d761900ba9be1fc6314b6b2bbccad",
       "generated": 334,
       "states": 85,
       "edges": 333,
@@ -606,7 +744,7 @@
       "file": "graph/approved-30.graph.json",
       "bytes": 9178,
       "sha256": "c20484e2d41caa8409620b77c628fa220a2e38d9fcdff31dd29a000bcd3cda15",
-      "graphConfigSha256": "9219fb2bf2b6d1e80e887b8e8f178ed51f00783e183af1f990282e1f835e521f",
+      "graphConfigSha256": "5fb0cd4d29d829ad85b831854306352904bb3c2fd2f14e26c49a1d177166c6bc",
       "generated": 574,
       "states": 145,
       "edges": 573,
@@ -621,7 +759,7 @@
       "file": "graph/delay-over-approval.graph.json",
       "bytes": 9178,
       "sha256": "c20484e2d41caa8409620b77c628fa220a2e38d9fcdff31dd29a000bcd3cda15",
-      "graphConfigSha256": "27cf0419fc4fda6cab5c1eebed5e0dc6a00b4f3f4fbaec2523e577b4ee5e09cc",
+      "graphConfigSha256": "407417fd418698100ea2850e226b03aa84536deab78df01c19122cc9b739b2f5",
       "generated": 574,
       "states": 145,
       "edges": 573,
@@ -636,7 +774,7 @@
       "file": "graph/reset-on-release.graph.json",
       "bytes": 3488,
       "sha256": "0eaec465e5f520f5cdae1a8e119f2661224f2d78ec5a3525afe2e0ea6e4213b6",
-      "graphConfigSha256": "0ba450ae2efca9a89c9837f9ca45318706c6b607591e1ee7953deec4803d6ae6",
+      "graphConfigSha256": "f54fb5e67144ee4421366f99cc81396dff9b6f8af7ecc5ebf08f307766909d14",
       "generated": 214,
       "states": 55,
       "edges": 213,
@@ -651,7 +789,7 @@
       "file": "graph/unequal-timers.graph.json",
       "bytes": 2620,
       "sha256": "1d41b230d1bf1f86260b52433e018126dcf3d647d3471a0e6aa70636e29d1550",
-      "graphConfigSha256": "ddcb4f8a1b62b8f2b0ed840612803f925b3b7d8ca8e49a62ce9e426d6b3b602c",
+      "graphConfigSha256": "c3cf8559f8bdfb4f689065a6570436c22ff2fd11b8237747ef6321ddc44ccfdf",
       "generated": 158,
       "states": 41,
       "edges": 157,
@@ -659,6 +797,36 @@
       "repeatedEdges": 0,
       "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
       "depth": 10,
+      "agreesWithCases": true
+    },
+    {
+      "id": "nuisance-boundary",
+      "file": "graph/nuisance-boundary.graph.json",
+      "bytes": 5502,
+      "sha256": "d9fe6a5a114d6ee9564595991725e86df88b57d18be6b393be78cf863ac04aa9",
+      "graphConfigSha256": "ae1e1b0afb88cda6365a13ef24c97b0620087280843c0d774ab7409e75f0b5b6",
+      "generated": 350,
+      "states": 89,
+      "edges": 349,
+      "occurrences": 349,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 36,
+      "agreesWithCases": true
+    },
+    {
+      "id": "nuisance-over",
+      "file": "graph/nuisance-over.graph.json",
+      "bytes": 5558,
+      "sha256": "c215d6de345d178f2c69b816b9a8e6a82558e795587832a6b0dc5bb554d58689",
+      "graphConfigSha256": "6e42749a6b5d967caa2b86b3ed49e6eacb4d97a92ae16a286c0ca26d9859a13e",
+      "generated": 354,
+      "states": 90,
+      "edges": 353,
+      "occurrences": 353,
+      "repeatedEdges": 0,
+      "repeatedSha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "depth": 37,
       "agreesWithCases": true
     }
   ],

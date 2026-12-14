@@ -20,7 +20,7 @@ const refuse = (refused: string): PackRefusal => ({ refused });
 export const DOOR_DETAILER_READS: readonly PackReadDef[] = [
   {
     id: "door_detailer.counterexamples",
-    label: "Door detailer counterexamples for { elementId }, with repeated steps counted and the hardware set id",
+    label: "Door detailer counterexamples for { elementId }, with repeated steps counted, hardware set id and DLY-1 delayed egress timing",
     run(model, input, scope) {
       const parsed = z.strictObject({ elementId: z.string().trim().min(1) }).safeParse(input);
       if (!parsed.success) return refuse("Specify a door elementId.");
@@ -34,6 +34,12 @@ export const DOOR_DETAILER_READS: readonly PackReadDef[] = [
       const { opening, violations } = check.verdict;
       return {
         s: check.s, setId: check.setId, opening,
+        ...(opening === "DLY-1" ? { timing: {
+          egressDelayTicks: check.detailing.egressDelayTicks,
+          approvedEgressDelaySeconds: check.detailing.approvedEgressDelaySeconds,
+          nuisanceTicks: check.detailing.nuisanceTicks,
+          approvedNuisanceTicks: check.detailing.approvedNuisanceTicks,
+        } } : {}),
         violations: violations.map((v) => ({ property: v.property, steps: v.trace.length - 1, sequence: whereText(v, opening) })),
       };
     },

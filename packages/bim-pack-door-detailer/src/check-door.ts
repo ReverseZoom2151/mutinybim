@@ -52,7 +52,7 @@ const OPENING_FIELDS: Readonly<Record<OpeningId, readonly OptionalField[]>> = {
   "STA-1": ["powerTransfer", "fireRelayCuts", ...PANEL_TIMER_FIELDS],
   "CLS-1": ["powerTransfer", "cardDuringLockdown", "lockdownAfterRestart", ...PANEL_TIMER_FIELDS],
   "MAG-1": ["fireRelayCuts", "pushButtonCuts", "sensorRelayMode", "strikeTimeTicks", "sensorHoldTicks", "pushButtonHoldTicks"],
-  "DLY-1": ["egressDelayTicks", "approvedEgressDelaySeconds"],
+  "DLY-1": ["egressDelayTicks", "approvedEgressDelaySeconds", "nuisanceTicks", "approvedNuisanceTicks"],
 };
 
 /**
@@ -189,7 +189,9 @@ function dly1ConstantsFor(set: HardwareSetEntry, d: DetailingEntry): ModelConsta
   if (d.exitSwitchInput !== "exit_request_input") return "DLY-1 models the exit device's initiating contact on the controller's exit-request input only";
   if (d.egressDelayTicks === undefined) return "the detailing gives no egressDelayTicks: enter the controller's egress delay setting";
   if (d.approvedEgressDelaySeconds === undefined) return "the detailing gives no approvedEgressDelaySeconds: enter the delay the authority approved for this door";
-  return { DelayTicks: d.egressDelayTicks, ApprovedTicks: d.approvedEgressDelaySeconds * 2, ResetOnRelease: false };
+  if (d.nuisanceTicks === undefined) return "the detailing gives no nuisanceTicks: enter the controller's qualifying press interval";
+  if (d.approvedNuisanceTicks === undefined) return "the detailing gives no approvedNuisanceTicks: enter the project's qualifying press allowance";
+  return { NuisanceTicks: d.nuisanceTicks, ApprovedNuisanceTicks: d.approvedNuisanceTicks, DelayTicks: d.egressDelayTicks, ApprovedTicks: d.approvedEgressDelaySeconds * 2, ResetOnRelease: false };
 }
 
 /** The detailing's opening and its constants for a hardware set, or why the pair can't be read as that opening. */

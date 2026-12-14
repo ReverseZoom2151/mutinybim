@@ -8,7 +8,7 @@
  * The gate is mandatory for every opening: without TLC's graphs this file fails. STR-1's graphs come from the P8 round;
  * MOR-1's, STA-1's and CLS-1's from the step 2 run (TLC 2.19, Colab CPU, 4 Dec 2026, 17 configurations); MAG-1's
  * from the step 3 run (TLC 2.19, Colab CPU, 6 Dec 2026, 6 configurations); DLY-1's from its own run (TLC 2.19, one
- * worker, 13 Dec 2026, 5 configurations). An opening added later may wait on its TLC run
+ * worker, 14 Dec 2026, 7 configurations). An opening added later may wait on its TLC run
  * only while MAY_BE_PENDING names it: then graph/PENDING-TLC.md stands alone in its folder, its byte-for-byte gate is
  * NOT checked, and the output lists it as a todo. Remove the id in the change that commits its graphs.
  *
