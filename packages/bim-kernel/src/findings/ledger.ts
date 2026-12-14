@@ -52,6 +52,7 @@ export interface LedgerStats {
 function sameFinding(a: FindingRef, b: FindingRef): boolean {
   if (a.severity !== b.severity || a.words !== b.words || a.source.version !== b.source.version || a.source.id !== b.source.id || a.subjects.length !== b.subjects.length) return false;
   for (let i = 0; i < a.subjects.length; i++) if (a.subjects[i] !== b.subjects[i]) return false;
+  if (a.blocked?.revision !== b.blocked?.revision || a.blocked?.words !== b.blocked?.words) return false;
   return a.fix?.commandHint === b.fix?.commandHint;
 }
 

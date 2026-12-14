@@ -44,6 +44,14 @@ export interface FindingRef {
   /** Plain words, at most `FINDING_WORDS_MAX` characters. */
   readonly words: string;
   readonly fix?: { readonly commandHint?: string };
+  /**
+   * The last re-check couldn't run (a value it needs is missing): severity,
+   * words, `revision` and `source.version` stay as the last complete check
+   * left them, and this says when and why it was blocked. Only a complete
+   * check changes or clears the finding, so a blocked check never reads as
+   * resolved.
+   */
+  readonly blocked?: { readonly revision: number; readonly words: string };
 }
 
 /** Longest local id kept as written; longer ones are shortened deterministically. */

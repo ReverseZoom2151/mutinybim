@@ -14,7 +14,11 @@ import type { FindingChange, FindingChangeContext, FindingReadContext, FindingSo
 /**
  * Requirement checks as findings: a governing requirement whose fulfilment
  * is `not_met` (blocking) or `open` (a warning: nothing fulfils it yet).
- * `unchecked` and `met` are not problems. The finding id is the
+ * `unchecked` and `met` are not problems. A listed `not_met` finding whose
+ * re-check can't run (it reads `open` or `unchecked` because a value the
+ * rule needs is missing) is held as the last complete check left it, marked
+ * `blocked` (`heldWhileBlocked`): a blocked check never reads as resolved
+ * or as closer to passing. The finding id is the
  * requirement's own stable id (`requirement:<provider>:<rule>:<key>:<anchor>`);
  * its version is the rule's version when the rule is stored with the model
  * (C10's `ruleVersion`), else "1". A requirement `overridden` state reads as
@@ -67,6 +71,23 @@ export function requirementFindingRef(r: Requirement, model: ModelState, lineage
   };
 }
 
+/** The check couldn't complete: its required value or what the model delivers can't be worked out (a withdrawn requirement is complete: it no longer applies). */
+function couldNotCheck(r: Requirement): boolean {
+  return r.standing === "governing" && r.status !== "withdrawn" && (r.fulfilment.state === "open" || r.fulfilment.state === "unchecked");
+}
+
+/**
+ * The finding to list for `r` given what the ledger holds now: when the last
+ * complete check found it not met (or it is already held) and this re-check
+ * couldn't run, the held finding with when and why it was blocked; otherwise
+ * `fresh` (the re-check's own result, null when it isn't a problem).
+ */
+export function heldWhileBlocked(r: Requirement, fresh: FindingRef | null, prior: FindingRef | undefined, model: ModelState): FindingRef | null {
+  if (!prior || !couldNotCheck(r) || (prior.blocked === undefined && prior.severity !== "blocking")) return fresh;
+  const { blocked: _was, ...last } = prior;
+  return { ...last, blocked: { revision: model.revision, words: findingWords(`Couldn't check again: ${r.problem ?? "what the model delivers can't be read"}`) } };
+}
+
 function keyOf(a: AnchorRef): string {
   return anchorKeyOf(a);
 }
@@ -117,8 +138,10 @@ function anchorFromKey(key: string): AnchorRef | null {
 
 function readAll(ctx: FindingReadContext): FindingRef[] {
   const out: FindingRef[] = [];
+  // A full re-read after an edit (a rule changed) holds blocked checks too; opening a model has nothing to hold.
+  const current = "current" in ctx ? (ctx as FindingChangeContext).current : undefined;
   for (const r of requirementsOf(ctx.model)) {
-    const f = requirementFindingRef(r, ctx.model, ctx.lineageId);
+    const f = heldWhileBlocked(r, requirementFindingRef(r, ctx.model, ctx.lineageId), current?.get(requirementFindingId(r.id)), ctx.model);
     if (f) out.push(f);
   }
   return out;
@@ -153,8 +176,9 @@ function changed(ctx: FindingChangeContext): FindingChange | null | "reread" {
   for (const a of anchors.values()) {
     const reqs = a.id === null || ctx.model.elements[a.id] ? requirementsAt(ctx.model, a) : [];
     for (const r of reqs) {
-      read.add(requirementFindingId(r.id));
-      const f = requirementFindingRef(r, ctx.model, ctx.lineageId);
+      const id = requirementFindingId(r.id);
+      read.add(id);
+      const f = heldWhileBlocked(r, requirementFindingRef(r, ctx.model, ctx.lineageId), ctx.current.get(id), ctx.model);
       if (f) put.set(f.id, f);
     }
   }
