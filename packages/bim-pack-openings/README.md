@@ -92,6 +92,18 @@ rule reads, so no existing rule's `version` moves.
   it draws. The Showcase adds OP-5, a 45 min rolling door in the 1-hour wall. The shape lives in this
   add-on for now; whether it belongs in the add-on contract, so another door add-on can fill it, is an open question.
 
+0.11.0 adds one read, `openings.printed_column` (idea 309, first step; entry point `openings.printedColumn`). No rule
+is added and no rule's `version` moves; `openings.exit_clear_width` shares its lookup and comparison with the read
+(`exitWidthVerdict`) and decides exactly as before. A script gives one printed column read off an issued schedule (each
+door's mark and printed value, with where it comes from) and names the rule; the read joins each printed row to the
+door with that mark and reads the rule's verdict. So far it joins printed door widths to `openings.exit_clear_width`,
+and holds the printed width to the same exit table row. Each row is `agree`, `disagree`, `not_checked`, `unreadable`
+(a printed value with no unit), `unprinted`, `unmodelled` or `ambiguous` (a mark twice), never a pass by default. A
+disagreement is classed: a model width that isn't the printed width is a proposed model error; a printed width the
+rule flags (or one at the limit) is a proposed design question; a rule error (the table row is wrong for the door) is
+a person's call, given in `calls`, which also overrides a proposal. The tolerance for "the same width" is the
+script's own. The worked script, `examples/opt-in/openings-printed-column.ts`, uses a made-up printed schedule.
+
 The read checks supplied level-to-door labels, not live access control. Give it non-personal, non-secret labels, not
 accounts, credential IDs, or schedules. The OP-101 example is linked from the `openings.access_gaps` reference topic.
 
@@ -131,6 +143,7 @@ reaches a host through the opt-in add-on list from #447 (see `docs/YOUR-FIRST-AD
 | `openings.doorRatingHandover(model, doors)` | read-only rating handover for selected doors, with rating field provenance and supplied reading method |
 | `openings.accessGaps(model, levels)` | the doors whose security type has a card reader, and each one no access level given names |
 | `openings.closureLabel(model, doorId)` | a door's rating label and door-schedule cells, the same shape for a hinged or a rolling door; null otherwise |
+| `openings.printedColumn(model, input)` | a printed schedule column joined to a rule's verdict by door mark, each disagreement classed (model, rule or design) |
 | `openings.showcaseCommands(options)` | the Showcase sheet's commands (step 2) |
 
 Each entry has a summary, a signature and a worked example; a test runs every example. All are read only.
@@ -154,6 +167,7 @@ detached values.
 | `openings.door_rating_handover` | `{ doors: [{ elementId, readBy? }] }` (1–200 doors, one row each) | `{ doors }`, with status, annotation, rated duration where known, and reading method |
 | `openings.access_gaps` | `{ levels: [{ name, doors }] }` (door ids) | `{ readerDoors, unnamed, unclear, notes }`; `unnamed` lists the card-reader doors no level names |
 | `openings.closure_label` | `{ elementId }` | `{ elementId, closure, operation, hostId, rating, schedule }`; `label` is null, with `why`, for an element that isn't a door |
+| `openings.printed_column` | `{ rule, source, column, rows: [{ mark, value }], tolerance, calls? }` (values and tolerance with their unit) | `{ counts, classes, rows: [{ mark, status, printedLength, modelLength, modelVerdict, printedVerdict, class?, why }], notes }` |
 | `openings.showcase_commands` | `{ levelId, idPrefix?, origin?, tables? }` | `{ commands }`, for `ctx.editSteps` or `ctx.edit` |
 
 ```ts
@@ -178,6 +192,8 @@ Blank annotation, explicit NR/zero, and held/unreadable are distinct. None is re
   card reader when the opening library's "Reader" column for its security type starts with "Yes"; one that starts
   with "No" has none, and anything else (project-specific, TBD, a code the library doesn't hold) is listed as
   `unclear`, never guessed. A door that names no security type isn't counted as a reader door.
+- `printed_column` needs every door, since a printed mark with no door is one of the things it reports, and the exit
+  table the rule reads: a script whose reads leave out "opening" or "service_catalog" is refused.
 - `showcase_commands` keeps the once-per-model rule for the example tables, which reads the model's catalog records.
   When it can see none (the script's reads leave out "service_catalog", or the model has none), it refuses rather
   than guess. `tables: "add"` says the model has no rating or exit table, and adds both; `tables: "never"` adds none.

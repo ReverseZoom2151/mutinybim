@@ -221,6 +221,22 @@ export default defineScript({
     expect(body.status).toBe("reported");
   }, 120_000);
 
+  it("the reference's printed-column example joins a made-up printed width column to the exit-width rule, read only", async () => {
+    const example = OPT_IN_EXAMPLE_SOURCES["openings-printed-column"] ?? "";
+    expect(await reference({ target_add_ons: ["openings"], topic: "openings.printed_column" })).toMatchObject({ example });
+    const body = await run("handover-pinned", example, declaredReads(example));
+    expect(body.status).toBe("reported");
+    const joined = body.report?.[0]?.value as { counts: Record<string, number>; rows: { mark: string; status: string; class?: { value: string; by: string } }[] };
+    expect(joined.rows.filter((r) => ["OP-1", "OP-2", "OP-9"].includes(r.mark)).map((r) => [r.mark, r.status, r.class?.value ?? null])).toEqual([
+      ["OP-1", "disagree", "model"],
+      ["OP-2", "not_checked", null],
+      ["OP-9", "unmodelled", null],
+    ]);
+    // The Showcase's other doors aren't in the printed column: listed as unprinted, never as agreeing.
+    expect(joined.counts).toMatchObject({ agree: 0, disagree: 1, unmodelled: 1 });
+    expect(joined.rows.filter((r) => !["OP-1", "OP-2", "OP-9"].includes(r.mark)).every((r) => r.status === "unprinted")).toBe(true);
+  }, 120_000);
+
   it("the reference's Showcase example proposes the Openings sheet on a pinned Showcase", async () => {
     const example = OPT_IN_EXAMPLE_SOURCES.showcase ?? "";
     expect(example).toContain(".showcase_commands");

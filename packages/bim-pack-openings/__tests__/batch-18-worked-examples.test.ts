@@ -28,6 +28,8 @@ const EXPECTED: Record<string, unknown> = {
   "openings.showcaseCommands": ["create_element", "save_catalog_entry", "save_catalog_entry", "save_catalog_entry", "create_hosted", "create_hosted", "create_hosted", "create_element", "create_hosted", "create_element", "create_element", "create_hosted", "create_view", "create_sheet", "place_viewport", "create_text_note", "create_text_note"],
   // Idea #371: the electrified office door has a card reader; the one level names only the stair door, which has none.
   "openings.accessGaps": ["OP-2 has a card reader but no access level"],
+  // Idea 309: the stair exit door's printed width is its modelled width; the doors the printed column leaves out are listed, not passed.
+  "openings.printedColumn": ["OP-1: agree", "OP-2: unprinted", "OP-3: unprinted", "OP-4: unprinted", "OP-5: unprinted"],
 };
 
 /** The batch 16 check, kept here to show what it let through. */
