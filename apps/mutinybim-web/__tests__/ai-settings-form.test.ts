@@ -42,6 +42,11 @@ test("the provider list offers OpenRouter, and each provider shows its models fr
   expect(root.getAttribute("data-model")).toBe("listed");
   expect(root.querySelector(".model-hint")?.textContent).toBe("MutinyBIM knows Claude Sonnet 5.5: up to 1,000,000 tokens of context.");
 
+  select(root, "provider").value = "openai";
+  fireEvent.change(select(root, "provider"));
+  expect(select(root, "modelChoice").value).toBe("gpt-5-mini");
+  expect(root.querySelector(".model-hint")?.textContent).toMatch(/^MutinyBIM uses its OpenAI \(Chat Completions\) settings for gpt-5-mini: up to [\d,]+ tokens of context\.$/);
+
   select(root, "provider").value = "openrouter";
   fireEvent.change(select(root, "provider"));
   expect(root.getAttribute("data-provider")).toBe("openrouter");

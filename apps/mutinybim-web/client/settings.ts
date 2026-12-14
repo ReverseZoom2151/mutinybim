@@ -46,9 +46,14 @@ export function mountAiSettings(root: HTMLElement): void {
       return;
     }
     const profile = profileFor({ provider: provider(), model: name });
+    const context = `up to ${profile.contextWindow.toLocaleString("en-US")} tokens of context`;
+    // A family profile (gpt-*, grok-*) covers the name by pattern: that is known, not a guess.
+    const family = profile.sources.matched !== undefined && profile.match !== undefined && profile.match.test(name.split("/").pop() ?? name);
     hint.textContent = profile.sources.matched === undefined
-      ? `MutinyBIM knows ${profile.label}: up to ${profile.contextWindow.toLocaleString("en-US")} tokens of context.`
-      : `MutinyBIM doesn't know ${name} by name, so it uses its ${profile.label} settings for it.`;
+      ? `MutinyBIM knows ${profile.label}: ${context}.`
+      : family
+        ? `MutinyBIM uses its ${profile.label} settings for ${name}: ${context}.`
+        : `MutinyBIM doesn't know ${name} by name, so it uses its ${profile.label} settings for it.`;
   }
 
   function showModelBox(): void {
