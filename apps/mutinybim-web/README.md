@@ -245,6 +245,80 @@ never touches the person's own models. A provider account whose email
 already has a password account here is not merged silently: the person logs in
 with the password and links the provider under Settings.
 
+### Shared reviews (optional)
+
+By default there is no Reviews button or outbound request. A deployment
+can connect a trusted review service. A signed-in person opens **Reviews** to see **Shared
+reviews** from a model to read summaries for its current saved revision.
+Switching copies closes the old review. Refresh checks the saved revision
+again. Reading a review never accepts a change or grants model access.
+
+Set both server variables or leave both unset.
+
+- `MUTINYBIM_WEB_REVIEWS_URL` is a fixed HTTPS endpoint on a separate origin.
+  Local tests can use HTTP when both servers are on loopback.
+- `MUTINYBIM_WEB_REVIEWS_KEY` is a dedicated service credential (32–512
+  printable non-space ASCII characters). Keep it in the server secret store.
+  Use a separate key for each deployment.
+
+After checking access, the web server sends the service a JSON POST with
+`Authorization: Bearer <service key>`. The request contains the hosted
+account ID, base model ID, bare copy ID (null on Main) and saved revision.
+The server also sends `X-Review-Session-Id`, the non-secret UUID of the
+current browser sign-in. An embedded provider receives it as `sessionId`.
+Use it to scope a lookup to one sign-in, even when the same account is open
+twice. It grants no access by itself. The server never forwards the browser
+cookie or a token hash. Legacy sessions without a UUID need a fresh sign-in.
+Only configure a service trusted to receive these identifiers.
+
+```json
+{"userId":"example-user","modelId":"m-example","branch":null,"revision":7}
+```
+
+The service must authenticate its caller, resolve those identifiers in that
+deployment and independently check the person's right to each summary.
+Return HTTP 200 with an application/json response such as
+
+```json
+{"reviews":[{"title":"Roof clearance","firm":"River Workshop","summary":"Allow space above the ceiling.","revision":7}]}
+```
+
+Return an empty list only for a successful lookup with no visible reviews.
+Return 403 or 404 when the sign-in cannot read this selection. Both show the
+same access guidance. Use 503 for an outage so the person can try again. The reader allows
+five seconds, 512 KiB and 50 reviews. Titles and firm names are limited to
+160 characters each, summaries to 2,000. Use readable single-line text.
+The app checks access and the saved revision again before displaying results.
+For an embedded deployment, supply a typed `reviews` callback to
+`createApp` instead. It returns the same array.
+
+#### Optional firm choice
+
+Set `MUTINYBIM_WEB_REVIEW_CONTEXT=1` only when the provider supports choosing
+a firm. Leave it unset for a read-only provider. The editor displays names
+and asks people to choose explicitly. A change applies to all tabs sharing
+the same sign-in. It grants no model access.
+
+The server appends `/context` to the review endpoint and posts the same
+target and sign-in headers to list the current person's choices. For example,
+the provider can respond with
+
+```json
+{"version":"v1","selected":null,"choices":[{"key":"east","name":"East Studio"}]}
+```
+
+Choosing a firm adds `"selection":{"key":"east","version":"v1"}` to the
+context request. The provider must verify current membership, reject a stale
+version with 409 and return the updated choices and a new version. Use unique
+readable names. Keys and versions are opaque letters, digits, underscores
+or hyphens up to 128 characters. The editor hides these references.
+
+Until a firm is selected, no summaries are requested. For each read the
+provider must check `X-Review-Context-Version` together with sign-in, model,
+copy, revision and access. Reject a changed choice before returning any
+summary. Embedded providers can implement `reviews.context` and check the
+second argument of `reviews` for the same version.
+
 ### Quote link (off)
 
 Unset, there is no quote button, page or wording anywhere, and nothing turns
@@ -429,6 +503,36 @@ fly certs add app.mutinybim.com --app mutinybim-web
 Always pass `--ha=false`: a second machine would start with an empty volume.
 Operator commands run as the app's user:
 `fly ssh console --app mutinybim-web --user mutinybim -C "sh -c 'cd /app && HOME=/tmp MUTINYBIM_WEB_DATA=/data MUTINYBIM_WEB_ORIGIN=https://app.mutinybim.com npm run web:reset-password -- person@example.com'"`.
+
+## Embedded storage backends
+
+An embedded host can pass a `storage` factory to `createApp`. It receives
+`{ config, db }` and returns one complete `WebStorage` bundle: `models`,
+`creator`, `files`, `library`, and `close`. The structural contracts live in
+`src/web-storage.ts`; the model publication capability needs only Main's
+sequencer reads and submit operation, plus confirmation that the model saved.
+
+Omitting the factory keeps the existing local constructors, paths and model
+durability. An injected factory supplies every component; there are no
+per-component local fallbacks. Prepare asynchronous connections before calling
+`createApp`. A backend with open-ended retries should supply `beginShutdown`
+to wake those operations and end retries without releasing resources. Forward
+that hook when wrapping local storage. The app then drains active requests,
+tool calls and background work before calling the
+bundle's `close`, then closes the app-owned records store, including when bundle
+cleanup fails. A bundle must not close that shared records store itself.
+
+This extension point does not make a backend safe for multiple replicas.
+The host must provide shared model ownership, durable creation/fork recovery,
+exact branch access, consistent file/library storage and appropriate metadata
+transactions. In particular, `hubFor` must reach the shared model owner rather
+than create a competing local authority. App authentication and route checks
+still apply; backend methods must preserve their documented scope checks.
+
+The bundle covers these web stores, not every local output in the process.
+Assistant tools still use a local drawing-tools host for some non-set outputs,
+and script work directories and the editor build remain local. Shared storage,
+restart, recovery and replica behavior need their own integration evidence.
 
 ## Limits today
 
