@@ -2533,6 +2533,7 @@ export interface ScriptExportRequest {
   readonly upAxis?: "y" | "z";
 }
 export interface ExportModelSpec {
+  /** IFC supports the whole model or native slab and run segment ids. */
   readonly format?: string;
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string };
   readonly label?: string;

@@ -1065,6 +1065,7 @@ export function showcaseDataHall(): readonly Command[] {
       width: 680,
       paragraphs: [
         { runs: [{ text: "BUILDING B — STRUCTURAL STEEL FRAMING (6×4 GRID: 24× W10×49 COLUMNS, W18×35 GIRDERS, W14×22 INFILL)", bold: true }] },
+        { runs: [{ text: "IFC sample   Run campus-ifc to inspect the Data Hall slab and cable tray segment separately from the Studio slab and duct." }] },
         { runs: [{ text: "All 24 steel columns bear on 5'-0\" / 6'-0\" reinforced concrete pad footings; 10\" heavy-duty data hall mat slab & 12\" exterior generator/chiller yard pad." }] },
       ],
     },

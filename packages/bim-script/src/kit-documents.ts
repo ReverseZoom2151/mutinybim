@@ -4251,6 +4251,7 @@ export const documents = {
    * Queues a 3D mesh, BIM, or CAD export (`glb`, `obj`, `stl`, `ifc`, `dwg`,
    * `dxf`, or an add-on export target) to be written by the host and returned
    * with a download URL or file path in `bim_run_script`'s answer.
+   * IFC supports the whole model or explicit native slab and run segment ids.
    */
   exportModel(ctx: ScriptContext, spec: ExportModelSpec = {}): ScriptExportRequest {
     const target = (spec.format ?? "glb").trim().toLowerCase();

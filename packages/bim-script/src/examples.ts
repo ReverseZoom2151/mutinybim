@@ -222,6 +222,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change type", "panelboard", "disconnect", "single line", "equipment"],
   },
   {
+    name: "campus-ifc",
+    title: "Check two Showcase IFC selections",
+    builds: "Inspect one slab and one route segment per building. Set write_files to export two explicit IFC samples.",
+    fixture: "showcase",
+    topics: ["campus", "selected IFC", "scoped IFC", "data hall", "slab", "run segment", "documents.exportModel"],
+  },
+  {
     name: "undo-delete-keeps-phase",
     title: "Undo a deletion in a different group and phase",
     builds: "On Showcase E-001, prepare and inspect an isolated review wall, delete it in another active group and phase, then undo your own delete. Check the implicit defaults and explicitly authored membership.",

@@ -613,6 +613,12 @@ const SPACE_DISPLAY_HEIGHT_MM = 2743.2;
 
 /** Export a model to IFC 4.3 ADD2 STEP text. Throws only on a writer defect; anything odd in the model is a warning in the report. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
+  return writeIfc(opts);
+}
+
+/** The format point resolves the exact record list. Keep the model intact for
+ * class, placement, insulation, type, system and fitting geometry lookups. */
+export function writeIfc(opts: IfcExportOptions, records?: readonly BimElement[]): IfcExportResult {
   const { model } = opts;
   const registry = opts.registry ?? activeClassRegistry();
   const fields = opts.registry ?? fieldProviderRegistry();
@@ -659,7 +665,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const g = new StepGraph();
   const units = new UnitSet();
   const index = buildClassIndex(registry, model);
-  for (const el of Object.values(model.elements).sort(byId)) {
+  const elements: BimElement[] = (records ? [...records] : Object.values(model.elements)).sort(byId);
+  for (const el of elements) {
     const definition: unknown = el.kind === "part_type" ? el.definition : undefined;
     if (el.kind === "part_type" && (typeof definition !== "object" || definition === null)) {
       warn(`${el.id}: this part type has no definition stored, so parts of this type can't be written. Load the part type again, then export again.`);
@@ -668,7 +675,6 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const org = organizationOf(model);
   const lastPhase = Math.max(0, org.phases.length - 1);
 
-  const elements: BimElement[] = Object.values(model.elements).sort(byId);
   const els = model.elements;
   const skipped: Record<string, number> = {};
   const byEntity: Record<string, number> = {};
@@ -1051,6 +1057,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   };
 
   const writeElement = (el: BimElement, cls: ResolvedIfcClass, name: string | null, tag: string | null, placement: StepRef | null, body: StepRef | null, extra: Readonly<Record<string, number | StepValue>> = {}): Product => {
+    if (records && !body) throw new Error("Missing geometry for selected IFC product " + el.id);
     const guid = guids.record(el);
     const tail = ownAttributes(cls.entity).map((a): StepValue => {
       if (a === "PredefinedType") return cls.predefinedType ? en(cls.predefinedType) : $;
@@ -1144,8 +1151,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     const resolved = resolveIfcClass(registry, index, el, el.kind === "part" ? (partTypeOf(el)?.definition ?? null) : null, routeHint);
     // A separation line bounds rooms and is never built.
     const cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
-    const levelId = levelOf(el);
-    const frame = frameOf(placementLevelOf(el));
+    const levelId = records && el.kind === "slab" ? el.placement?.levelId ?? null : levelOf(el);
+    const frame = frameOf(records ? levelId : placementLevelOf(el));
     const bag = new PropertyBag();
     let product: Product;
     let spaceHint: string | null = null;
