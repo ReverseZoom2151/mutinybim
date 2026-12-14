@@ -213,6 +213,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["electrical", "receptacles", "panel", "panel schedule", "circuits", "nec 210.52", "power plan"],
   },
   {
+    name: "electrical-outage",
+    title: "Electrical outage",
+    builds: "A panel MDP feeding HP-1, which feeds a rooftop unit and an office lighting circuit, then opens MDP-1,3,5 with ctx.read(\"electrical.outage\") and reports the panels, loads and rooms that lose power and what stays on (a battery-pack light) and why.",
+    topics: ["electrical", "outage", "open breaker", "fed from", "what loses power", "rooms", "mechanical equipment", "electrical.outage", "add-on read"],
+  },
+  {
     name: "change-equipment-type",
     title: "Change equipment type",
     builds: "A fused disconnect placed as P2, then changed to a 225A main-breaker panelboard. The part stays where it was; the panelboard's parameters and single-line symbol follow the new type.",

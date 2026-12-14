@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { NEC_EDITIONS, PERMITZIP_DESIGN_CRITERIA, resolveNecEdition, type NecEdition, type ProjectElectricalAdoption } from "@permitzip/bim-calc";
-import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, readActiveCodeAdoptions, type ModelState } from "@permitzip/bim-kernel";
+import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, readActiveCodeAdoptions, serviceLinkName, type ModelState } from "@permitzip/bim-kernel";
+import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
 import { feederTypeText, feederTypes } from "./catalog/feeder-types";
 import { necElectricalRules } from "./calc/aggregation-rules";
@@ -10,6 +11,7 @@ import { ElectricalLoadEngine, vaPerAmp } from "./connections/engine";
 import { distributionEquipment } from "./connections/panel";
 import { planRebalance } from "./connections/rebalance";
 import { CONNECTED_LOAD_ONLY } from "./connections/rules";
+import { outageFrom } from "./connections/outage";
 import { distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { exportRadianceScene } from "./photometrics/radiance-export";
@@ -306,6 +308,37 @@ function conduitProductsRead(_model: ModelState, input: unknown) {
   };
 }
 
+const OUTAGE_INPUT = z
+  .object({
+    breaker: z.string().min(1).max(200).optional().describe("The link that opens: its id or drawn name (\"HP-1-1,3,5\")."),
+    panel: z.string().min(1).max(200).optional().describe("A panel, transformer or disconnect whose outgoing circuits all open: its id or name."),
+  })
+  .strict();
+
+/** The kinds the outage walk reads: what each link feeds, the parts' types and connectors, and the rooms they stand in. */
+export const OUTAGE_READ_KINDS = ["level", "part", "part_type", "service_link", "room", "space"] as const;
+
+/** What loses power when a breaker opens: equipment, loads and rooms, and what stays on and why (IDEA-14). */
+function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
+  const parsed = OUTAGE_INPUT.safeParse(input ?? {});
+  if (!parsed.success) return issuesIn(parsed.error);
+  const { breaker, panel } = parsed.data;
+  if ((breaker === undefined) === (panel === undefined)) return { refused: "Say which breaker opens: give breaker (a link's id or drawn name, \"HP-1-1,3,5\") or panel (a panel whose circuits all open), not both." };
+  const missing = scope ? OUTAGE_READ_KINDS.filter((k) => !scope.holdsAll(k)) : [];
+  if (missing.length > 0) return { refused: `An outage follows every circuit to the rooms its loads stand in, and this script's reads don't bring every ${missing.join(", ")}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or read all).` };
+  const els = model.elements;
+  if (panel !== undefined) {
+    const id = findPanelId(els, panel) ?? (els[panel]?.kind === "part" ? panel : null);
+    if (!id) return noPanel(els, panel);
+    return outageFrom(els, { partId: id as never }) ?? noPanel(els, panel);
+  }
+  const key = breaker!.trim().toLowerCase().replace(/\s+/g, "");
+  const links = elementsOfKind(els, "service_link");
+  const link = links.find((l) => l.id === breaker) ?? links.find((l) => serviceLinkName(els, l).toLowerCase().replace(/\s+/g, "") === key);
+  const report = link ? outageFrom(els, { linkId: link.id }) : null;
+  return report ?? { refused: `No electrical circuit or feeder "${breaker}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
+}
+
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.conduit_products", label: "Conduit types, trade sizes, outside diameters and bend radii", run: conduitProductsRead },
   { id: "electrical.loads", label: "A panel's connected and demand loads, per phase", run: loadsRead },
@@ -314,5 +347,6 @@ export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [
   { id: "electrical.rebalance_plan", label: "Phase moves that balance a panel", run: rebalanceRead },
   { id: "electrical.circuit_template_plan", label: "A room template's circuits for the units given", run: templateRead },
   { id: "electrical.feeder_proposal", label: "The feeder a panel's demand load needs", run: feederRead },
+  { id: "electrical.outage", label: "What loses power when a breaker opens: equipment, loads and the rooms they serve, and what stays on and why", run: outageRead },
   { id: "electrical.export_radiance", label: "Export LBNL Radiance .rad, .ies, and .pts scene files from the model", run: radianceExportRead },
 ];

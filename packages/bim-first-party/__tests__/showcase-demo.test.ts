@@ -793,6 +793,8 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "E-201") {
         expect(svg.replace(/\u00a0/g, " ")).toContain("AFC 42 KA");
+        // The outage read (IDEA-14) is shown here: the note names the script that opens MDP-1,3,5.
+        expect(svg.replace(/\u00a0/g, " ")).toContain("electrical-outage");
         expect(svg).toMatch(/\d+(?:\.\d+)?\s*kVA/i);
       }
       if (sh.number === "M-501") {

@@ -4049,6 +4049,18 @@ function buildShowcase(modelId: string): ModelState {
 
     { type: "create_sheet", sheetId: "sheet-e201", number: "E-201", name: "ELECTRICAL ONE-LINE DIAGRAM", discipline: "electrical", group: "Electrical", sortOrder: 503 },
     { type: "place_viewport", viewportId: "vp-oneline", sheetId: "sheet-e201", viewId: "view-oneline", center: { x: 420, y: 295 } },
+    {
+      type: "create_text_note",
+      itemId: "note-e201-outage",
+      ownerId: "sheet-e201",
+      at: { x: 40, y: 545 },
+      width: 300,
+      textSize: 2.3,
+      paragraphs: [
+        { runs: [{ text: "OUTAGE CHECK", bold: true }] },
+        { runs: [{ text: "RUN electrical-outage WITH showcase = true TO OPEN MDP-1,3,5 (FEEDER TO HP-1) AND LIST THE PANELS, LOADS AND ROOMS THAT LOSE POWER, AND WHAT STAYS ON AND WHY (ctx.read(\"electrical.outage\")). IT CHANGES NOTHING." }] },
+      ],
+    },
 
     { type: "create_sheet", sheetId: "sheet-e202", number: "E-202", name: "LIGHTING CONTROLS & FIXTURE SCHEDULES", discipline: "electrical", group: "Electrical", sortOrder: 504 },
     { type: "place_viewport", viewportId: "vp-controls", sheetId: "sheet-e202", viewId: "view-controls", center: { x: 420, y: 175 } },

@@ -18,7 +18,8 @@ import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken }
 import { fieldText, lengthText, runNeighbours, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
-import { runExample, type ExampleRun } from "../src/examples";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { runExample, runScriptThroughCoreTools, type ExampleRun } from "../src/examples";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const DIR = resolve(__dirname, "../../bim-script/examples");
@@ -56,6 +57,24 @@ describe("examples: every showcase script runs through the core tools", () => {
     const { model: m } = await runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name, start: "starter" });
     const named = ofKind(m, "level").filter((l) => field<string>(l, "name") === "Level 1");
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
+  }, 120_000);
+
+  // E-201's outage note sends a person here: opening MDP-1,3,5 (the feeder to HP-1) darkens HP-1 and what it feeds.
+  it("electrical-outage with showcase opens MDP-1,3,5 on the Showcase, names what goes dark room by room, and changes nothing", async () => {
+    const start = createShowcaseDemoModel("showcase-demo");
+    const run = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["electrical-outage"] ?? "", { repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { showcase: true } });
+    expect(run.preview?.status).toBe("reported");
+    expect(run.model.revision).toBe(start.revision);
+    const report = run.preview?.report as { label: string; value: unknown }[];
+    const value = <T>(label: string) => report.find((r) => r.label === label)?.value as T;
+    expect(value<string>("Opened")).toBe("MDP-1,3,5");
+    expect(value<{ name: string }[]>("Equipment that loses supply").map((p) => p.name)).toEqual(expect.arrayContaining(["HP-1", "SD-RTU-1"]));
+    const lost = value<{ name: string; category: string }[]>("Loads that go dark");
+    expect(lost.find((p) => p.name === "RTU-1")?.category).toBe("mechanical_equipment");
+    expect(lost.map((p) => p.name)).toContain("WH-1");
+    // The Showcase's emergency luminaires and exit signs carry battery packs: they stay on, and say why.
+    expect(value<{ why: string }[]>("Stays on").length).toBeGreaterThan(0);
+    expect(value<{ room: string }[]>("Rooms that lose service").length).toBeGreaterThan(0);
   }, 120_000);
 
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
