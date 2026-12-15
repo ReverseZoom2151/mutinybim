@@ -6,7 +6,7 @@ import { sizeGasSystem } from "@permitzip/bim-pack-plumbing";
 import type { CheckItem, ModelInput, ModelView, RunFacts } from "./check";
 import { stableJson } from "./fingerprint";
 
-export const V34_PROFILE = "mutinybench.v34/1";
+export { V34_PROFILE } from "./reps";
 
 type Row = ModelView["elements"][number];
 type View = (model: ModelInput) => ModelView;

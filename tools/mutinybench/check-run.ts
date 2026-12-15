@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { effectiveAttribution } from "./attribution";
 import { controlGate, controlKindOf } from "./controls";
-import { PASS_K_SCHEMA, passK, passKLines, requiredCheckIds, requiredComplete, requiredCoverage, type PassK, type RequiredCoverage } from "./reps";
+import { PASS_K_SCHEMA, nativeEvidence, passK, passKLines, requiredCheckIds, requiredComplete, requiredCoverage, type PassK, type RequiredCoverage } from "./reps";
 import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type RunChecks } from "./check";
 import type { RunSummary } from "./run-one";
 
@@ -69,7 +69,9 @@ export type CheckedRun = RunChecks & { readonly required?: RequiredCoverage };
  */
 function requiredOf(start: Record<string, unknown> | undefined, fromTrace: Record<string, unknown> | null, request: Record<string, unknown>): string[] {
   const saved = start?.required_checks;
-  if (Array.isArray(saved) && saved.every((id) => typeof id === "string")) return saved;
+  if (Array.isArray(saved) && saved.every((id) => typeof id === "string")) {
+    return fromTrace ? Array.from(new Set(saved.concat(nativeEvidence(fromTrace)))) : saved;
+  }
   return requiredCheckIds(fromTrace ?? request);
 }
 
@@ -144,7 +146,14 @@ export function checkReport(results: readonly CheckedRun[], agent: { readonly na
   lines.push(...passKLines(passKOf(results, requests, planned)));
   lines.push(`${results.length} runs: ${by("pass")} pass, ${by("fail")} fail, ${by("unchecked")} with nothing checkable. ${items.length} checks: ${items.filter((i) => i.status === "pass").length} pass, ${items.filter((i) => i.status === "fail").length} fail, ${items.filter((i) => i.status === "unchecked").length} unchecked. Diagnostic only: no score.`);
   let gateProblems: string[] = [];
-  if (agent.builtin && agent.name.startsWith("reference")) gateProblems = referenceGateProblems(results);
+  if (agent.builtin && agent.name.startsWith("reference")) {
+    gateProblems = referenceGateProblems(results);
+    for (const run of results) {
+      for (const id of run.required?.missing ?? []) {
+        if (id.startsWith("v34.") || id === "check_profile") gateProblems.push(`${run.request_id}/${run.rep} missing native evidence for ${id}`);
+      }
+    }
+  }
   else if (agent.builtin && agent.name === "noop") gateProblems = noopGateProblems(results, requests);
   const control = agent.builtin ? controlKindOf(agent.name) : null;
   if (control) {

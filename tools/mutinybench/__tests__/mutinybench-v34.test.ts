@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { V34_PROFILE } from "../case-checks-v34";
 import { CHECKS_SCHEMA, counts, evaluateRun, referenceGateProblems, verdictOf, type RunFacts } from "../check";
+import { requiredCheckIds, requiredCoverage } from "../reps";
 import { parseRequestSet } from "../plan";
 
 const readBank = (file: string) => parseRequestSet(readFileSync(path.join(__dirname, "..", "requests", file), "utf8"));
@@ -85,4 +86,15 @@ describe("the opt-in native v3.4 case bank", () => {
     expect(wasteGate({ ...after, elements: { ...after.elements, vent: { ...vent, mark: "Edited vent" } } })).toMatchObject({ status: "fail", reason: expect.stringContaining("outside san-1") });
     expect(wasteGate({ ...after, elements: { ...after.elements, fixture: { ...fixtureAfter, position: { x: 1, y: 1 } } } })).toMatchObject({ status: "fail", reason: expect.stringContaining("other L-2C fields changed") });
   });
+});
+
+test("replacement requests cannot drop the native checks from either case", () => {
+  for (const request of readBank("v34/requests.jsonl")) {
+    const required = requiredCheckIds(request);
+    const native = items(request.id, null, null).map((item) => item.id);
+    expect(native.length).toBeGreaterThan(0);
+    expect(required.filter((id) => id.startsWith("v34."))).toEqual(native);
+    expect(requiredCoverage(required, []).missing).toEqual(required);
+    expect(requiredCheckIds({ ...request, check_profile: undefined })).toEqual(required.filter((id) => !native.includes(id)));
+  }
 });
