@@ -35,6 +35,8 @@ export const NO_LINKED_BACKGROUNDS: LinkedBackgrounds = { backgrounds: {}, missi
 export const ISSUED_FOLDER = "Issued drawings";
 
 export interface StoredFile {
+  /** For hosts that serve the manifest through the issued PDF's access grant. */
+  readonly manifestUrl?: string;
   readonly existed: boolean;
   readonly downloadUrl: string;
   readonly expiresInSeconds: number;
@@ -131,6 +133,8 @@ export type LinkedStoreysFor = (extra: Extra, projectId: string) => Promise<read
 /** Everything the drawing-set tools (save a previewed edit, views, sheets, layout, print and issue a set) need from their host. */
 export interface DrawingSetToolsHost {
   readonly setFiles: DrawingSetFilesFor;
+  /** Refuse access to the shared file destination before any sheet edits or file writes. */
+  readonly setFilesRefusal?: (extra: Extra, projectId: string, modelId: string) => Promise<string | null>;
   readonly sheetTitle: ResolveSheetTitle;
   readonly backgrounds: LinkedBackgroundsFor;
   readonly sheetImages: SheetImagesFor;

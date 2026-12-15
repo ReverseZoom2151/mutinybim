@@ -1,3 +1,4 @@
+import type { UnitSystem } from "../display-units";
 import type { ViewCategory } from "../documents";
 import type { SolidRole } from "../drawing/solids";
 import type { Tilt } from "../geometry";
@@ -21,11 +22,11 @@ export interface KindSymbol {
   readonly sizeMm?: number;
 }
 
-/** Where a click selects one record, in plan model mm. */
+/** Where a click selects one record, in plan model mm. `background: true` keeps broad terrain/surface hulls behind foreground parts, pipes, and smaller zones (still reachable via Tab cycling). */
 export type KindPickShape =
-  | { readonly form: "segment"; readonly a: Vec2; readonly b: Vec2; readonly halfWidthMm: number }
-  | { readonly form: "point"; readonly at: Vec2; readonly radiusMm: number }
-  | { readonly form: "outline"; readonly points: readonly Vec2[] };
+  | { readonly form: "segment"; readonly a: Vec2; readonly b: Vec2; readonly halfWidthMm: number; readonly background?: boolean }
+  | { readonly form: "point"; readonly at: Vec2; readonly radiusMm: number; readonly background?: boolean }
+  | { readonly form: "outline"; readonly points: readonly Vec2[]; readonly background?: boolean };
 
 /** Plan symbol for one record, or null when it draws no symbol (its shape is drawn instead). */
 export type KindSymbolFace = (el: BimElement, elements: Elements) => KindSymbol | null;
@@ -90,6 +91,8 @@ export type PlanPen = "thin" | "medium" | "wide" | "cut";
 
 export interface PlanGraphicsContext {
   readonly elements: Elements;
+  /** Model display units for automatic labels; omitted by older callers. */
+  readonly unitSystem?: UnitSystem;
   /** The view's scale denominator (100 for 1:100). */
   readonly scale: number;
   readonly levelId: string;
@@ -148,8 +151,8 @@ export type KindSolidShape =
   | { readonly form: "prism"; readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly category: ViewCategory; readonly role: KindSolidRole }
   /** Several upright prisms as one body (a wall left in blocks round its openings, a stepped footing). A tilted bottom or top is a sloped plane through `z0` / `z1` (a pitched roof). */
   | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
-  /** An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples). */
-  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly category: ViewCategory; readonly role: KindSolidRole };
+  /** An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples, optional `uvs` `[u0, v0, ...]` and `materialId`). */
+  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly uvs?: readonly number[]; readonly materialId?: string; readonly category: ViewCategory; readonly role: KindSolidRole };
 
 /** Plan bounding box of a queryable surface, in model millimetres. */
 export interface SurfaceBoundsMm {

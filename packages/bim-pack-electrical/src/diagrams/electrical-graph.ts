@@ -19,6 +19,7 @@ type Elements = Readonly<Record<string, BimElement>>;
 const KIND_WORDS: ReadonlyArray<readonly [RegExp, OneLineKind]> = [
   [/utility/i, "utility"],
   [/\bct\b|current transformer|ct cabinet/i, "ct_cabinet"],
+  [/meter[\s_-]*(stack|center|bank)|multi-?meter/i, "switchboard"],
   [/meter/i, "meter"],
   [/transfer switch|\bats\b/i, "ats"],
   [/generator|genset/i, "generator"],
@@ -45,6 +46,7 @@ export function oneLineKindOf(elements: Elements, part: PartInstance, info: Dist
   const explicit = resolveField(elements, part.id, "param.one_line_kind").value;
   if (typeof explicit === "string") {
     const k = explicit.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (k === "meter_stack" || k === "meter_center") return "switchboard";
     const known: readonly OneLineKind[] = ["utility", "meter", "ct_cabinet", "switchboard", "panelboard", "mcc", "transformer", "generator", "ats", "disconnect", "fused_disconnect", "vfd", "ups", "motor", "equipment"];
     const hit = known.find((x) => x === k);
     if (hit) return hit;
@@ -71,6 +73,36 @@ function textLines(elements: Elements, elementId: string, templates: readonly st
     if (line) out.push({ text: line, ...(i === 0 ? { bold: true } : {}) });
   });
   return out;
+}
+
+/**
+ * A disconnect is its own overcurrent device, and the equipment callout has no
+ * amp line. Every rating would otherwise print the mark, the voltage and the
+ * enclosure and leave the switch ampacity and the fuse off the one-line.
+ * Equal switch and fuse collapse to one line ("1200A FUSED"); a smaller fuse
+ * stays visible ("1200A, 1000A FUSES").
+ */
+function disconnectRatingLine(elements: Elements, elementId: string, kind: OneLineKind): OneLineTextLine | null {
+  if (kind !== "disconnect" && kind !== "fused_disconnect") return null;
+  const bus = resolveField(elements, elementId, "bus_rating");
+  const fuse = resolveField(elements, elementId, "main_rating");
+  const busText = bus.text;
+  const fuseText = fuse.text;
+  let text = "";
+  if (busText && fuseText && bus.value === fuse.value) text = `${busText}A FUSED`;
+  else if (busText && fuseText) text = `${busText}A, ${fuseText}A FUSES`;
+  else if (fuseText) text = `${fuseText}A FUSES`;
+  else if (busText) text = `${busText}A`;
+  return text ? { text: text.toUpperCase() } : null;
+}
+
+/** The rating sits under the mark. A custom equipment label already owns the lines, so it is left as written. */
+function withDisconnectRating(elements: Elements, elementId: string, kind: OneLineKind, body: readonly OneLineTextLine[], customEquipment: boolean): OneLineTextLine[] {
+  if (customEquipment) return [...body];
+  const rating = disconnectRatingLine(elements, elementId, kind);
+  if (!rating) return [...body];
+  const [name, ...rest] = body;
+  return name ? [name, rating, ...rest] : [rating, ...rest];
 }
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -320,7 +352,7 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
       : phaseInfo.existing
         ? ({ tone: "halftone" } as const)
         : {};
-    const lines = [...textLines(elements, c.part.id, labels(labelKind)), ...(afc ? [{ text: afc }] : []), ...(isDemo ? [{ text: "(TO BE DEMOLISHED)" }] : []), ...where.extra];
+    const lines = [...withDisconnectRating(elements, c.part.id, c.kind, textLines(elements, c.part.id, labels(labelKind)), hints.labels?.equipment !== undefined), ...(afc ? [{ text: afc }] : []), ...(isDemo ? [{ text: "(TO BE DEMOLISHED)" }] : []), ...where.extra];
     // Bus against the breaker that feeds it (V3: change one, forget the other).
     if (c.supply && parent && c.info && c.info.kind !== "transformer" && c.info.busA !== null) {
       const rating = c.supply.electrical?.ratingA;
@@ -380,7 +412,12 @@ export function electricalDiagramGraph(elements: Elements, hints: ElectricalDiag
     return {
       id: c.part.id,
       elementId: c.part.id,
-      kind: (c.kind === "motor" || c.kind === "equipment") && kids.length + loads.length > 0 ? "panelboard" : c.kind,
+      kind:
+        (c.kind === "motor" || c.kind === "equipment") && kids.length + loads.length > 0
+          ? "panelboard"
+          : c.kind === "meter" && kids.length > 1
+            ? "switchboard"
+            : c.kind,
       labelKind,
       name: c.name,
       lines,

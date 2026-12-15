@@ -60,7 +60,7 @@ describe("inputs", () => {
 
   it("an unknown calc lists what exists", () => {
     const r = registry.run({ calc: "nec.arc_flash", inputs: {} });
-    expect(!r.ok && r.reason).toMatch(/^No calc "nec\.arc_flash"\. Available: civil\.manning_full_capacity, civil\.rational_runoff, civil\.surface_cut_fill, electrical\.photometrics_egress/);
+    expect(!r.ok && r.reason).toMatch(/^No calc "nec\.arc_flash"\. Available: civil\.detention_routing, civil\.earthwork_balance, civil\.esc_quantities, civil\.fire_flow, civil\.hec22_hgl, civil\.inlet_capacity, civil\.landscape_compliance, civil\.manning_full_capacity, civil\.pressure_hydraulics, civil\.rational_runoff, civil\.sanitary_hydraulics, civil\.site_statistics, civil\.surface_cut_fill, civil\.swept_path, civil\.time_of_concentration, civil\.utility_demand, electrical\.photometrics_egress/);
   });
 
   it("model calcs refuse without a model", () => {
@@ -101,15 +101,36 @@ describe("the catalogue", () => {
 
   it("lists electrical, mechanical and plumbing calcs with a version, a JSON schema and an example", () => {
     expect(list.map((c) => c.id)).toEqual([
+      "civil.detention_routing",
+      "civil.earthwork_balance",
+      "civil.esc_quantities",
+      "civil.fire_flow",
+      "civil.hec22_hgl",
+      "civil.inlet_capacity",
+      "civil.landscape_compliance",
       "civil.manning_full_capacity",
+      "civil.pressure_hydraulics",
       "civil.rational_runoff",
+      "civil.sanitary_hydraulics",
+      "civil.site_statistics",
       "civil.surface_cut_fill",
+      "civil.swept_path",
+      "civil.time_of_concentration",
+      "civil.utility_demand",
       "electrical.photometrics_egress",
       "electrical.photometrics_normal",
+      "electrical.photometrics_site",
+      "mech.building_envelope_summary",
       "mech.duct_friction",
       "mech.duct_system_pressure",
       "mech.makeup_air_heat",
       "mech.pressurization",
+      "mech.psychrometric_coil",
+      "mech.psychrometric_erv",
+      "mech.psychrometric_mix",
+      "mech.psychrometric_state",
+      "mech.thermal_design_day_loads",
+      "mech.ventilation_multi_zone",
       "mech.ventilation_outdoor_air",
       "nec.conductor_ampacity",
       "nec.conduit_fill",

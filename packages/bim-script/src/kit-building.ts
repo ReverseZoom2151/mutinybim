@@ -1,41 +1,88 @@
+import { roundBore } from "@permitzip/bim-kernel";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
+  ELEMENT_BOUNDARY_CONDITION_KEY,
+  ELEMENT_TYPES_FEATURE,
+  LOCKABLE_CATEGORIES,
   MATERIAL_ID_KEY,
+  MATERIAL_LAYER_SET_KEY,
+  OPENING_SHAPE_KEY,
   OPENING_SILL_KEY,
+  PARTS_PACK_VALUES_FEATURE,
   SPACES_PARAMETER_RATES_FEATURE,
   TILE_2FT_MM,
   TILE_4FT_MM,
+  addTotals,
   allMaterials,
   asElementId,
   assemblyThermalSummary,
+  bagFromTotals,
   builtinPartType,
   ceilingGrid,
   ceilingGridCellCenter,
+  connectionTypeOf,
+  elementsOfKind,
+  extractModelAnalyticalBoundaries,
+  extractSpaceAnalyticalBoundaries,
+  floorRoomCoverage,
   isCoreElement,
+  isLockableCategory,
   lengthText,
+  loadPointQuantities,
+  loadTemplates as readLoadTemplates,
+  loadValueOf,
+  materialOf,
+  modelSpaceLocator,
+  nearestLockableCategory,
   nearestWallFace,
+  organizationOf,
+  parseThermalTextValue,
   planLevelSync,
+  previewGroupAssignment,
+  previewWallGapRepair,
   querySurfaceElevation,
+  resolveLoadTemplate,
+  siteBarometricPressurePa,
+  siteElevationMm,
   siteOf,
+  starterConnectionType,
   surfacesAt,
   unitSystemOf,
   wallFaceFrame,
   wallFaceSideToward,
   wallStationOf,
+  ZERO_TOTALS,
+  type AnalyticalSurface,
   type AssemblyThermalSummary,
   type Ceiling,
   type CeilingGrid,
   type Command,
+  type FloorRoomCoverage,
+  type GroupAssignmentReview,
   type LevelSyncPlan,
+  type LoadAnchor,
+  type LoadService,
+  type LoadTemplateItem,
+  type LockableCategory,
   type MaterialLayer,
+  type ParsedThermalValue,
   type PartHost,
   type PinnedSpaceUse,
+  type QuantityBag,
   type SiteCrs,
   type SiteLinearUnit,
   type SurfaceSample,
+  type ReflexVertex,
+  type SiteClimateRef,
+  type SiteDesignCondition,
+  type SiteLocation,
+  type SpaceAnalyticalBoundaries,
   type SurfacesAtResult,
   type SyncStorey,
+  type VerticalVoidLink,
   type Wall,
+  type WallGapRepairPreview,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
@@ -43,8 +90,11 @@ import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { existingLevel, levelOf } from "./levels";
-import { ScriptReadError } from "./slice";
-import { hasSliceFeature, onWorking, onWorkingIfAny } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
+import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
+
+export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -60,6 +110,7 @@ type CreateSpace = Extract<Command, { type: "create_space" }>;
 type EditSpace = Extract<Command, { type: "edit_space" }>;
 type CreateElement = Extract<Command, { type: "create_element" }>;
 type PlacePart = Extract<Command, { type: "place_part" }>;
+type SetPartType = Extract<Command, { type: "set_part_type" }>;
 type CreateLevel = Extract<Command, { type: "create_level" }>;
 type SpaceInWalls = Extract<Command, { type: "place_space_in_walls" }>;
 type CreateCeiling = Extract<Command, { type: "create_ceiling" }>;
@@ -67,6 +118,15 @@ type ElementSize = NonNullable<CreateElements["size"]>;
 type Values = NonNullable<CreateElements["values"]>;
 
 /** A plan point, as lengths. */
+export interface FloorOpeningSpec {
+  readonly floor: string;
+  readonly center: PlanPoint;
+  readonly diameter?: Measure;
+  readonly width?: Measure;
+  readonly depth?: Measure;
+}
+const FLOOR_CUT_KEYS = knownOptionKeys<FloorOpeningSpec>({ floor: true, center: true, diameter: true, width: true, depth: true });
+
 export interface PlanPoint {
   readonly x: Measure;
   readonly y: Measure;
@@ -383,6 +443,8 @@ export interface OpeningSpec {
 }
 
 export interface DoorSpec extends OpeningSpec {
+  /** A framed glass pane in a single swing leaf. Omit to use the door type, false for a solid leaf. */
+  readonly glazedLeaf?: boolean;
   /** Door operation type (IFC4 enum or alias, e.g. `"SINGLE_SWING_RIGHT"`, `"DOUBLE_DOOR_SINGLE_SWING"`, `"SLIDING_TO_LEFT"`, `"ROLLINGUP"`, `"REVOLVING"`, `"SWING_FIXED_LEFT"`, or `"double"`, `"overhead"`). */
   readonly operation?: DoorOperation;
   /** Convenience hinge side (`"left"` or `"right"`): picks `SINGLE_SWING_LEFT` / `SINGLE_SWING_RIGHT` when `operation` is omitted, or swaps left/right on a handed operation. */
@@ -391,7 +453,7 @@ export interface DoorSpec extends OpeningSpec {
   readonly swing?: DoorSwing;
   /** Standard US hardware handing (`"LH"`, `"RH"`, `"LHR"`, `"RHR"`): sets `architecture.door_handing` and defaults hinge + swing side when `operation` / `side` are omitted. */
   readonly handing?: DoorHanding;
-  /** Optional fire-protection rating (e.g. `"20 min"`, `"45 min"`, `"90 min"`), stored as `arch.fire_rating`. */
+  /** Optional fire-protection rating (e.g. `"20 min"`, `"45 min"`, `"90 min"`), stored as `arch.fire_rating`; a door schedule shows it as the `fire_rating` column. */
   readonly fireRating?: string;
 }
 
@@ -442,6 +504,10 @@ function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; reado
     if (!op) op = handing === "RH" || handing === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
   }
   if (op) extra["architecture.door_operation"] = op;
+  if (spec.glazedLeaf !== undefined && op && op !== "SINGLE_SWING_LEFT" && op !== "SINGLE_SWING_RIGHT") {
+    throw new Error("Use glazedLeaf on a left or right single swing door, or omit it for other operations.");
+  }
+  if (spec.glazedLeaf !== undefined) extra["architecture.glazed_leaf"] = spec.glazedLeaf;
   const swingUpper = spec.swing ? spec.swing.toUpperCase() : undefined;
   if (swingUpper === "INWARD" || swingUpper === "OUTWARD") extra["architecture.door_swing"] = swingUpper;
   if (spec.fireRating !== undefined) extra["arch.fire_rating"] = spec.fireRating;
@@ -464,6 +530,10 @@ export interface SpaceUseSummary {
   readonly name: string;
   readonly category: string;
   readonly occupantsPer1000Ft2?: number;
+  /** ASHRAE 90.1 lighting power density (W/ft²) from the active space-use catalog, when defined. */
+  readonly lpdWPerFt2?: number;
+  /** Thermal plug / equipment load density (W/ft²) from the active space-use catalog, when defined. */
+  readonly plugLoadWPerFt2?: number;
 }
 
 export interface SpaceSpec {
@@ -675,7 +745,60 @@ export interface SurfaceElevationSpec {
   readonly pick?: "highest" | "lowest" | "first";
 }
 
+/** Compile-time checked option allow-lists so misspelled keys in variable/spread specs fail loudly. */
+const LEVEL_OPTIONS = knownOptionKeys<LevelSpec>({ name: true, elevation: true, buildingStory: true, id: true });
+const SPACE_IN_WALLS_OPTIONS = knownOptionKeys<SpaceInWallsSpec>({ level: true, inside: true, number: true, name: true, use: true, occupants: true, id: true });
+const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, closed: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true });
+const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true });
+const STAIR_OPTIONS = knownOptionKeys<Parameters<typeof building.stair>[1]>({
+  level: true, from: true, to: true, width: true, topLevel: true, arrivalSlabId: true, risers: true,
+  flightRisers: true, flight1Risers: true, form: true, turn: true,
+  landingDepth: true, wellGap: true, material: true, id: true,
+});
+const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
+  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  typeId: true, mark: true, material: true, frameDepth: true, external: true,
+  values: true, id: true, operation: true, hinge: true, swing: true,
+  handing: true, fireRating: true, glazedLeaf: true,
+});
+const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
+  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  typeId: true, mark: true, material: true, frameDepth: true, external: true,
+  values: true, id: true, partitioning: true,
+});
+export interface WallOpeningSpec extends OpeningSpec {
+  /** Round through-bore. Give this instead of width and height. Sill is the bottom tangent. */
+  readonly diameter?: Measure;
+}
+const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
+  diameter: true,
+  wall: true, along: true, width: true, height: true, sill: true, side: true,
+  typeId: true, mark: true, material: true, frameDepth: true, external: true,
+  values: true, id: true,
+});
+const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
+  level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
+  values: true, onSlab: true, onWall: true, zone: true, id: true,
+});
+
+function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
+  const slice = sliceOf(ctx);
+  if (slabId !== null && slice && !sliceHoldsAll(slice, "slab") && !ctx.model.find(slabId)) {
+    throw new ScriptReadError(`The arrival slab ${slabId} is outside this read or missing. Add its id to reads.ids or "slab" to reads.kinds.`);
+  }
+  return { "architecture.arrival_slab": slabId };
+}
+
 export const building = {
+  /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
+  setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
+    if (unitSystem !== "imperial" && unitSystem !== "metric") {
+      throw new ScriptRunError(`Unknown unitSystem "${String(unitSystem)}". Expected "imperial" or "metric".`);
+    }
+    const current = onWorkingIfAny(ctx, (model) => unitSystemOf(model)) ?? "imperial";
+    if (current === unitSystem) return;
+    ctx.edit({ type: "set_model_unit_system", expected: current, unitSystem });
+  },
   /** Sets projected CRS, horizontal/vertical datum, linear unit (`m`, `ft`, `ftUS`), grid scale factor, and survey benchmarks on the project site. Pass `null` to clear. */
   setSiteCrs(ctx: ScriptContext, spec: SiteCrsSpec | null): void {
     if (spec === null) {
@@ -726,14 +849,28 @@ export const building = {
     ctx.edit({ type: "add_architecture", levelId: levelOf(ctx, spec.level), walls: [], openings: [], casework: [], rooms: [{ roomId, number: spec.number, name: spec.name, outline: spec.outline.map((p, i) => planMm(p, `Room corner ${i + 1}`)) }] });
     return roomId;
   },
+  /** Read only. Finds unclaimed/overlapping plan area on one rectangular slab, considering only the supplied rooms. */
+  floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage {
+    if (!sliceOf(ctx)?.reads.levels && !sliceOf(ctx)?.reads.all) {
+      return { status: "not_checked", slabId, reason: "Set reads.levels to true so room and slab levels can be compared.", excluded: [] };
+    }
+    return floorRoomCoverage((id) => ctx.model.find(id), slabId, roomIds, ctx.model.levels().filter((el) => el.kind === "level"));
+  },
   /**
    * The floor or roof under an element or point, the ceiling and roof over
    * it, and the structure above, each with its height (mm) and where it came
-   * from. The model's own surfaces; a linked model's slabs are the host's.
+   * from. Reads both this model's surfaces and any linked sources attached to the run.
    */
   surfacesAt(ctx: ScriptContext, target: SurfacesTargetSpec): Extract<SurfacesAtResult, { ok: true }> {
+    const linked = sliceOf(ctx)?.linkedSources ?? [];
     const result = onWorking(ctx, "building.surfacesAt", (model) =>
-      surfacesAt(model, "element" in target ? { elementId: asElementId(target.element) } : { point: planMm(target.at, "Point"), ...(target.level ? { levelId: asElementId(levelOf(ctx, target.level)) } : {}), ...(target.elevation ? { elevationMm: mm(target.elevation, "Elevation") } : {}) }),
+      surfacesAt(
+        model,
+        "element" in target
+          ? { elementId: asElementId(target.element) }
+          : { point: planMm(target.at, "Point"), ...(target.level ? { levelId: asElementId(levelOf(ctx, target.level)) } : {}), ...(target.elevation ? { elevationMm: mm(target.elevation, "Elevation") } : {}) },
+        linked,
+      ),
     );
     if (!result.ok) throw new ScriptRunError(result.reason);
     return result;
@@ -743,6 +880,11 @@ export const building = {
     const storeys = storeysOf(ctx, spec);
     return onWorking(ctx, "building.levelSyncPlan", (model) => planLevelSync(model, spec.reference, storeys));
   },
+  /** One review of assigning the eligible selected ids to one existing group; does not write. */
+  groupAssignmentReview(ctx: ScriptContext, spec: { readonly ids: readonly string[]; readonly group: string }): GroupAssignmentReview {
+    if (sliceOf(ctx)?.complete !== true) return { ok: false, message: "Include all model kinds (set reads: { all: true }) before reviewing group assignment, so the review sees the current group, category and element locks." };
+    return onWorking(ctx, "building.groupAssignmentReview", (model) => previewGroupAssignment(model, spec.ids, spec.group));
+  },
   /** Makes the model's levels match the storeys, as one edit (levels are matched by name and height first). */
   syncLevels(ctx: ScriptContext, spec: LevelSyncSpec): void {
     ctx.edit({ type: "sync_levels", referenceId: spec.reference, storeys: storeysOf(ctx, spec) });
@@ -750,6 +892,7 @@ export const building = {
 
   /** A level at an elevation; returns its id. A level the script read with this name at this elevation is used as it is (a new model starts with "Level 1"). */
   level(ctx: ScriptContext, spec: LevelSpec): string {
+    assertKnownOptions(spec, LEVEL_OPTIONS, "level");
     const elevationMm = mm(spec.elevation, "Elevation");
     const existing = existingLevel(ctx, spec.name, elevationMm, spec.id);
     if (existing) return existing;
@@ -765,6 +908,7 @@ export const building = {
   },
   /** A room found from the walls around a point; the kernel refuses an open room in words. Returns the space's id. */
   spaceInWalls(ctx: ScriptContext, spec: SpaceInWallsSpec): string {
+    assertKnownOptions(spec, SPACE_IN_WALLS_OPTIONS, "spaceInWalls");
     const unread = unreadBounding(ctx);
     if (unread) {
       const [first] = unread;
@@ -788,14 +932,47 @@ export const building = {
     }
     return command.spaceId;
   },
+  /** One short straight wall extension that closes the room at the point, or why none can be offered. Never writes. */
+  wallGapRepairPreview(ctx: ScriptContext, spec: Pick<SpaceInWallsSpec, "level" | "inside">): WallGapRepairPreview {
+    // A partial slice could hide a second candidate, a hosted opening or a
+    // room that opens when the wall moves. Don't infer uniqueness from it.
+    if (sliceOf(ctx)?.complete !== true) {
+      return { ok: false, message: "This run reads only part of the model. Set reads: { all: true } so all model elements and connections are included before checking for a wall-gap repair." };
+    }
+    return onWorking(ctx, "building.wallGapRepairPreview", (model) => previewWallGapRepair(model, asElementId(levelOf(ctx, spec.level)), planMm(spec.inside, "Point inside the room")));
+  },
   /** Walls along the points (one wall per leg). `closed` joins the last point to the first; `top` runs their tops to a level, the structure above, a ceiling or a roof, `base` stands them on the slab below. */
   walls(ctx: ScriptContext, spec: ChainSpec): ChainHandle {
+    assertKnownOptions(spec, CHAIN_OPTIONS, "walls");
     return chain(ctx, "wall", spec);
   },
   /** One wall from `from` to `to`; returns its id. `top` and `base` as for `walls`. */
   wall(ctx: ScriptContext, spec: WallSpec): string {
+    assertKnownOptions(spec, WALL_OPTIONS, "wall");
     const { from, to, ...rest } = spec;
     return chain(ctx, "wall", { ...rest, points: [from, to] }).element(1);
+  },
+  /** Append a through-hole to a slab, preserving all previous voids and its identity. */
+  floorOpening(ctx: ScriptContext, spec: FloorOpeningSpec): string {
+    assertKnownOptions(spec, FLOOR_CUT_KEYS, "floorOpening");
+    const floor = ctx.model.get(spec.floor);
+    if (floor.kind !== "slab" || floor.placement?.kind !== "area") throw new Error("Expected a floor slab.");
+    const { x, y } = planMm(spec.center, "Opening center");
+    const positive = (value: Measure, label: string) => {
+      const n = mm(value, label);
+      if (!Number.isFinite(n) || n <= 0) throw new Error(label + " must be positive.");
+      return n / 2;
+    };
+    let ring: { x: number; y: number }[];
+    if (spec.diameter !== undefined && spec.width === undefined && spec.depth === undefined) {
+      ring = roundBore({ x, y }, mm(spec.diameter, "Diameter"));
+    } else if (spec.diameter === undefined && spec.width !== undefined && spec.depth !== undefined) {
+      const a = positive(spec.width, "Width"), b = positive(spec.depth, "Depth");
+      ring = [{ x: x-a, y: y-b }, { x: x+a, y: y-b }, { x: x+a, y: y+b }, { x: x-a, y: y+b }];
+    } else throw new Error("Specify diameter or both width and depth.");
+    ctx.edit({ type: "set_element_placement", elementId: floor.id,
+      placement: { ...floor.placement, holes: [...(floor.placement.holes ?? []), ring] } });
+    return floor.id;
   },
   /** A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, and live-load `occupancy`); returns its id. */
   floor(
@@ -876,7 +1053,7 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A stair (`architecture.stair`) climbing from `from` to `to` — supports straight runs, 90° L-shape, and 180° U-shape switchbacks with landings (including unequal two-flight splits via `flightRisers: [r1, r2]` or `flight1Risers`); returns its id. */
+  /** A stair (`architecture.stair`) rising to `topLevel` or the next level. For L/U stairs `to` sets the first flight's direction. Use `arrivalSlabId` to check the actual exit against a floor. Returns the stair id. */
   stair(
     ctx: ScriptContext,
     spec: {
@@ -885,6 +1062,8 @@ export const building = {
       readonly to: PlanPoint;
       readonly width?: Measure;
       readonly topLevel?: string;
+      /** Expect the last flight to meet the top of this native slab. Does not adjust the stair or the slab. */
+      readonly arrivalSlabId?: string;
       readonly risers?: number;
       /** Explicit two-flight riser split `[flight1, flight2]` (e.g. `[14, 9]`); sets total risers and Flight 1 risers together. */
       readonly flightRisers?: readonly [number, number];
@@ -898,6 +1077,7 @@ export const building = {
       readonly id?: string;
     },
   ): string {
+    assertKnownOptions(spec, STAIR_OPTIONS, "stair");
     const size = sizeMm({ width: spec.width });
     const landingDepthMm = spec.landingDepth !== undefined ? mm(spec.landingDepth, "Stair landing depth") : undefined;
     const wellGapMm = spec.wellGap !== undefined ? mm(spec.wellGap, "Stair well gap") : undefined;
@@ -918,9 +1098,10 @@ export const building = {
       flight1Risers = r1;
     }
     const mergedValues =
-      spec.topLevel || totalRisers !== undefined || flight1Risers !== undefined || spec.form || spec.turn || landingDepthMm !== undefined || wellGapMm !== undefined || spec.material
+      spec.topLevel || spec.arrivalSlabId !== undefined || totalRisers !== undefined || flight1Risers !== undefined || spec.form || spec.turn || landingDepthMm !== undefined || wellGapMm !== undefined || spec.material
         ? {
             ...(spec.topLevel ? { "architecture.top_level": levelOf(ctx, spec.topLevel) } : {}),
+            ...(spec.arrivalSlabId !== undefined ? arrivalSlabValue(ctx, spec.arrivalSlabId) : {}),
             ...(totalRisers !== undefined ? { "architecture.risers": totalRisers } : {}),
             ...(flight1Risers !== undefined ? { "architecture.flight1_risers": flight1Risers } : {}),
             ...(spec.form ? { "architecture.stair_form": spec.form.toLowerCase() } : {}),
@@ -941,6 +1122,12 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /** Set or change the native slab expected at a stair's upper exit. Pass null to clear the expectation. */
+  setStairArrival(ctx: ScriptContext, stairId: string, slabId: string | null): void {
+    const kind: string = ctx.model.get(stairId).kind;
+    if (kind !== "architecture.stair") throw new Error(`${stairId} is not a native stair.`);
+    ctx.edit({ type: "set_element_values", elementIds: [stairId], values: arrivalSlabValue(ctx, slabId) });
   },
   /** A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight segment (`from` → `to`) or continuous polyline (`points`); defaults to 42" IBC commercial height; returns its id. */
   railing(
@@ -1071,13 +1258,15 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
-  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. */
+  /** A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`), with optional rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. */
   beam(
     ctx: ScriptContext,
     spec: {
       readonly level: string;
       readonly from: PlanPoint;
       readonly to: PlanPoint;
+      readonly width?: Measure;
+      readonly depth?: Measure;
       readonly section?: string;
       readonly grade?: string;
       readonly elasticModulus?: Measure;
@@ -1103,6 +1292,13 @@ export const building = {
             ...(spec.mark ? { mark: spec.mark } : {}),
           }
         : undefined;
+    const size =
+      spec.width !== undefined || spec.depth !== undefined
+        ? {
+            ...(spec.width !== undefined ? { widthMm: mm(spec.width, "Beam width") } : {}),
+            ...(spec.depth !== undefined ? { depthMm: mm(spec.depth, "Beam depth") } : {}),
+          }
+        : undefined;
     const command: CreateElement = {
       type: "create_element",
       elementId: spec.id ?? ctx.id("beam"),
@@ -1113,6 +1309,7 @@ export const building = {
       ...(spec.typeId ? { typeId: spec.typeId } : {}),
       ...(spec.section ? { label: spec.section } : {}),
       ...(spec.baseOffset ? { baseOffsetMm: mm(spec.baseOffset, "Beam offset") } : {}),
+      ...(size ? { size } : {}),
       ...(mergedValues ? { values: mergedValues } : {}),
     };
     ctx.edit(command);
@@ -1187,15 +1384,29 @@ export const building = {
   moveWall(ctx: ScriptContext, wallId: string, delta: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
     ctx.edit({ type: "move_wall", wallId, delta: planMm(delta, "Delta"), ...(opts?.disjoin ? { disjoin: true } : {}) });
   },
+  /** Compares two proposed edits on the same saved input snapshot without staging either. */
+  compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativesSpec): WallAlternativesResult {
+    return compareWallAlternatives(ctx, spec);
+  },
   /** Slide a hosted door or window along its host wall by a plan delta (without moving the host wall). */
   moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void {
     ctx.edit({ type: "move_elements", ids: [openingId], delta: planMm(delta, "Opening delta") });
+  },
+  /**
+   * Record the intended counterpart of a wall end. Pass null to clear that end's attachment.
+   * The attachment stays with the named end: set it again after placing a wall with its start and end swapped.
+   */
+  setWallEndAttachment(
+    ctx: ScriptContext, wallId: string, end: "start" | "end",
+    target: { readonly wallId: string; readonly part: "start" | "end" | "face" } | null,
+  ): void {
+    ctx.edit({ type: "set_wall_end_attachment", wallId, end, target });
   },
   /** Stretch or move one end of a wall (or any joinable line) to `to`, carrying joined ends unless `disjoin: true`. */
   moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
     ctx.edit({ type: "move_line_end", elementId: wallId, end, to: planMm(to, "Wall end"), ...(opts?.disjoin ? { disjoin: true } : {}) });
   },
-  /** Every material registered in the active add-ons (`kernel.material`), including visual and building-envelope thermal properties. */
+  /** Every material registered in the active add-ons (`kernel.material`), including visual and building-envelope thermal-mass properties. */
   materials(): readonly {
     readonly id: string;
     readonly name: string;
@@ -1204,6 +1415,7 @@ export const building = {
     readonly pattern?: string;
     readonly thermalConductivityWPerMK?: number;
     readonly densityKgPerM3?: number;
+    readonly specificHeatJPerKgK?: number;
     readonly shgc?: number;
   }[] {
     return allMaterials().map((m) => ({
@@ -1214,6 +1426,7 @@ export const building = {
       ...(m.pattern ? { pattern: m.pattern } : {}),
       ...(m.thermalConductivityWPerMK !== undefined ? { thermalConductivityWPerMK: m.thermalConductivityWPerMK } : {}),
       ...(m.densityKgPerM3 !== undefined ? { densityKgPerM3: m.densityKgPerM3 } : {}),
+      ...(m.specificHeatJPerKgK !== undefined ? { specificHeatJPerKgK: m.specificHeatJPerKgK } : {}),
       ...(m.shgc !== undefined ? { shgc: m.shgc } : {}),
     }));
   },
@@ -1222,10 +1435,137 @@ export const building = {
     const parsed: MaterialLayer[] = layers.map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
     return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, opts);
   },
+  /**
+   * Inspects the resolved envelope assembly & thermal metadata of a wall, slab,
+   * roof, ceiling, opening, or `element_type` in the working model: authored
+   * U-factor / R-value / SHGC (element overriding type), assigned material
+   * thermal-mass properties (conductivity, density, specific heat), layer-set
+   * reference, explicit boundary-condition override (`boundary.condition`), and
+   * any incomplete or legacy-text fields that need authoring before EnergyPlus.
+   */
+  inspectAssembly(ctx: ScriptContext, elementOrTypeId: string): AssemblyThermalInspection {
+    return onWorking(ctx, "building.inspectAssembly", (model) => {
+      const el = model.elements[elementOrTypeId];
+      if (!el || ("deleted" in el && el.deleted)) {
+        throw new ScriptRunError(
+          `Element or type "${elementOrTypeId}" not found in the script slice. Include its kind (and "element_type") in reads.kinds.`,
+        );
+      }
+      const elVals = "values" in el && el.values ? (el.values as Readonly<Record<string, unknown>>) : undefined;
+      const typeId = "typeId" in el && typeof el.typeId === "string" ? el.typeId : undefined;
+      const typeEl = typeId ? model.elements[typeId] : undefined;
+      const typeVals = typeEl && "values" in typeEl && typeEl.values ? (typeEl.values as Readonly<Record<string, unknown>>) : undefined;
+
+      const pickVal = (...keys: readonly string[]): { readonly value: unknown; readonly from: "element" | "type" | "none" } => {
+        for (const k of keys) {
+          if (elVals && elVals[k] !== undefined && elVals[k] !== null && elVals[k] !== "") {
+            return { value: elVals[k], from: "element" };
+          }
+        }
+        for (const k of keys) {
+          if (typeVals && typeVals[k] !== undefined && typeVals[k] !== null && typeVals[k] !== "") {
+            return { value: typeVals[k], from: "type" };
+          }
+        }
+        return { value: undefined, from: "none" };
+      };
+
+      const rawU = pickVal("architecture.thermal_transmittance", "thermal.u_value", "u_value");
+      const rawR = pickVal("architecture.r_value", "thermal.r_value", "r_value");
+      const rawShgc = pickVal("architecture.shgc", "thermal.shgc", "shgc");
+      const uValue = parseThermalTextValue(rawU.value, "u_value");
+      const rValue = parseThermalTextValue(rawR.value, "r_value");
+      const shgc = parseThermalTextValue(rawShgc.value, "shgc");
+
+      const matPick = pickVal(MATERIAL_ID_KEY);
+      const materialId = typeof matPick.value === "string" ? matPick.value : undefined;
+      const matDef = materialId ? materialOf(materialId) : undefined;
+      const layerSetPick = pickVal(MATERIAL_LAYER_SET_KEY);
+      const materialLayerSetId = typeof layerSetPick.value === "string" ? layerSetPick.value : undefined;
+      const boundaryPick = pickVal(ELEMENT_BOUNDARY_CONDITION_KEY);
+      const boundaryCondition = typeof boundaryPick.value === "string" ? boundaryPick.value : undefined;
+
+      const thicknessCandidate =
+        ("thickness" in el && typeof el.thickness === "number" ? el.thickness : undefined) ??
+        ("thicknessMm" in el && typeof el.thicknessMm === "number" ? el.thicknessMm : undefined) ??
+        (typeof pickVal("thicknessMm", "thickness_mm", "architecture.thickness_mm", "wall.thickness", "slab.thickness", "roof.thickness").value === "number"
+          ? (pickVal("thicknessMm", "thickness_mm", "architecture.thickness_mm", "wall.thickness", "slab.thickness", "roof.thickness").value as number)
+          : undefined);
+
+      const isGlazedOpening = el.kind === "opening" && el.openingType !== "door" && el.openingType !== "opening";
+      const incompleteFields: string[] = [];
+      if (uValue.needsUpgrade) incompleteFields.push("uValue (legacy text — upgrade to numeric SI)");
+      if (rValue.needsUpgrade) incompleteFields.push("rValue (legacy text — upgrade to numeric SI)");
+      if (shgc.needsUpgrade) incompleteFields.push("shgc (legacy text — upgrade to numeric)");
+      if (isGlazedOpening) {
+        if (uValue.parsedNumericSi === undefined) incompleteFields.push("uValue (using ASHRAE default)");
+        if (shgc.parsedNumericSi === undefined) incompleteFields.push("shgc (using ASHRAE default)");
+      } else if (
+        uValue.parsedNumericSi === undefined &&
+        rValue.parsedNumericSi === undefined &&
+        !materialLayerSetId &&
+        !(matDef?.thermalConductivityWPerMK && thicknessCandidate && thicknessCandidate > 0)
+      ) {
+        incompleteFields.push("uValue/rValue or thermal material + thickness (using ASHRAE default)");
+      }
+      if (matDef && (matDef.densityKgPerM3 === undefined || matDef.specificHeatJPerKgK === undefined)) {
+        incompleteFields.push("material thermal mass (densityKgPerM3 / specificHeatJPerKgK missing — compiles as Material:NoMass)");
+      }
+
+      const name =
+        ("name" in el && typeof el.name === "string" && el.name.trim()) ||
+        ("label" in el && typeof el.label === "string" && el.label.trim()) ||
+        el.id;
+      const typeName =
+        typeEl && "name" in typeEl && typeof typeEl.name === "string" && typeEl.name.trim()
+          ? typeEl.name.trim()
+          : undefined;
+
+      return {
+        elementId: el.id,
+        kind: el.kind,
+        name,
+        ...(typeId ? { typeId } : {}),
+        ...(typeName ? { typeName } : {}),
+        ...(thicknessCandidate !== undefined ? { thicknessMm: thicknessCandidate } : {}),
+        ...(materialId ? { materialId } : {}),
+        ...(matDef
+          ? {
+              material: {
+                id: matDef.id,
+                name: matDef.name,
+                ...(matDef.category ? { category: matDef.category } : {}),
+                ...(matDef.thermalConductivityWPerMK !== undefined ? { thermalConductivityWPerMK: matDef.thermalConductivityWPerMK } : {}),
+                ...(matDef.densityKgPerM3 !== undefined ? { densityKgPerM3: matDef.densityKgPerM3 } : {}),
+                ...(matDef.specificHeatJPerKgK !== undefined ? { specificHeatJPerKgK: matDef.specificHeatJPerKgK } : {}),
+                ...(matDef.shgc !== undefined ? { shgc: matDef.shgc } : {}),
+              },
+            }
+          : {}),
+        ...(materialLayerSetId ? { materialLayerSetId } : {}),
+        ...(boundaryCondition ? { boundaryCondition } : {}),
+        uValue,
+        rValue,
+        shgc,
+        incompleteFields,
+      };
+    });
+  },
   /** Assign a registered material id (`building.materials()`) to one or more elements. */
   setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
     ctx.edit({ type: "set_element_values", elementIds: ids, values: { [MATERIAL_ID_KEY]: materialId } });
+  },
+  /**
+   * Give one or more elements a type (a custom type the model has, or a starter
+   * type an add-on ships, which comes with the change), or clear it with null.
+   * Any typed element (wall, slab, beam, column, component, opening) takes its
+   * new type's name and stated drawn size (a face-placed wall keeps its face,
+   * and openings check host bounds and neighbor overlap); clearing keeps the size.
+   */
+  setType(ctx: ScriptContext, elementIds: string | readonly string[], typeId: string | null): void {
+    const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
+    ctx.edit({ type: "set_element_type", elementIds: ids, typeId });
   },
   /** Pin / lock elements (building, structure, parts, or MEP runs) so edits leave them alone. */
   lock(ctx: ScriptContext, elementIds: string | readonly string[], reason = "Pinned by script"): void {
@@ -1243,9 +1583,24 @@ export const building = {
     if (coreIds.length > 0) ctx.edit({ type: "unlock_elements", elementIds: coreIds });
     if (otherIds.length > 0) ctx.edit({ type: "set_element_locks", ids: otherIds, locked: false });
   },
-  /** Lock or unlock an entire view category across the model (e.g. "lighting_fixtures", "equipment"). */
+  /** Canonical lockable view categories accepted by `building.lockCategory` and the `lock_category` command. */
+  lockableCategories(): readonly LockableCategory[] {
+    return [...LOCKABLE_CATEGORIES] as readonly LockableCategory[];
+  },
+  /** Lock or unlock an entire view category across the model (validated against `building.lockableCategories()`). */
   lockCategory(ctx: ScriptContext, category: string, locked = true): void {
-    ctx.edit({ type: "lock_category", category, locked });
+    const normalized = category.trim();
+    const legacyUnlockAllowed =
+      locked === false &&
+      onWorkingIfAny(ctx, (model) => organizationOf(model).lockedCategories.has(normalized)) === true;
+    if (!isLockableCategory(normalized) && !legacyUnlockAllowed) {
+      const suggestion = nearestLockableCategory(normalized);
+      const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+      throw new ScriptRunError(
+        `Unknown category "${category}".${hint} Valid categories: ${LOCKABLE_CATEGORIES.join(", ")}.`,
+      );
+    }
+    ctx.edit({ type: "lock_category", category: normalized, locked });
   },
   /** Any kind the registry draws on a line (a beam, a grid line, a pack's own kind), by its id. */
   elements(ctx: ScriptContext, kind: string, spec: ChainSpec): ChainHandle {
@@ -1253,6 +1608,7 @@ export const building = {
   },
   /** A door in a wall with full operation, swing direction, hinge side, handing, and fire rating support; returns its id. */
   door(ctx: ScriptContext, spec: DoorSpec): string {
+    assertKnownOptions(spec, DOOR_OPTIONS, "door");
     const { values, side } = resolveDoorSpecValues(spec);
     return opening(ctx, "door", spec, values, side);
   },
@@ -1295,21 +1651,49 @@ export const building = {
     }
     ctx.edit({ type: "set_element_values", elementIds: [doorId], values: patch });
   },
+  /**
+   * A plain opening in a wall that nothing fills: a sleeve or framed hole a pipe or duct is meant to pass through.
+   * A straight run through it is listed as a penetration, not a clash. Give `diameter` or both `width` and `height`, plus `sill`; returns its id.
+   */
+  wallOpening(ctx: ScriptContext, spec: WallOpeningSpec): string {
+    assertKnownOptions(spec, WALL_OPENING_OPTIONS, "wallOpening");
+    if (spec.diameter !== undefined) {
+      if (spec.width !== undefined || spec.height !== undefined || !(mm(spec.diameter, "Diameter") > 0))
+        throw new Error("Specify a positive diameter alone or both width and height.");
+      return opening(ctx, "opening", { ...spec, width: spec.diameter, height: spec.diameter }, { [OPENING_SHAPE_KEY]: "round" });
+    }
+    if (spec.width === undefined || spec.height === undefined) throw new Error("A wall opening needs a width and a height.");
+    return opening(ctx, "opening", spec);
+  },
   /** A window in a wall with optional sill height, partitioning, frame depth, and external flag; returns its id. */
   window(ctx: ScriptContext, spec: WindowSpec): string {
+    assertKnownOptions(spec, WINDOW_OPTIONS, "window");
     const extra: Record<string, string | number | boolean> = {};
     if (spec.partitioning) extra["architecture.window_partitioning"] = normalizeWindowPartitioning(spec.partitioning);
     return opening(ctx, "window", spec, extra);
   },
-  /** Available built-in and add-on space uses (with default occupant density per 1,000 ft² where defined). */
+  /** Available built-in and add-on space uses (with default occupant density per 1,000 ft², ASHRAE 90.1 LPD, and plug-load density where defined). */
   spaceUses(ctx: ScriptContext): readonly SpaceUseSummary[] {
     return onWorking(ctx, "building.spaceUses", () =>
-      spaceUseCatalog().catalog.rows.map((r) => ({
-        id: r.id,
-        name: r.name,
-        category: r.category,
-        ...(r.occupantsPer1000Ft2 ? { occupantsPer1000Ft2: r.occupantsPer1000Ft2.value } : {}),
-      })),
+      spaceUseCatalog().catalog.rows.map((r) => {
+        const rateWPerFt2 = (key: string): number | undefined => {
+          const hit = r.rates.find((x) => x.key === key);
+          if (!hit) return undefined;
+          const u = hit.unit as "W/ft2" | "W/m2" | "VA/ft2" | "VA/m2";
+          if (u !== "W/ft2" && u !== "W/m2" && u !== "VA/ft2" && u !== "VA/m2") return undefined;
+          return Math.round(measureIn(measure("power_per_area", hit.value, u), "W/ft2") * 100) / 100;
+        };
+        const lpdWPerFt2 = rateWPerFt2("mechanical.lighting_power_density");
+        const plugLoadWPerFt2 = rateWPerFt2("mechanical.plug_load_density");
+        return {
+          id: r.id,
+          name: r.name,
+          category: r.category,
+          ...(r.occupantsPer1000Ft2 ? { occupantsPer1000Ft2: r.occupantsPer1000Ft2.value } : {}),
+          ...(lpdWPerFt2 !== undefined ? { lpdWPerFt2 } : {}),
+          ...(plugLoadWPerFt2 !== undefined ? { plugLoadWPerFt2 } : {}),
+        };
+      }),
     );
   },
   /** A space (room) on a level, with its number, name, optional space use and occupants; returns its id. */
@@ -1397,7 +1781,616 @@ export const building = {
     });
     return { x: measure("length", p.x, "mm"), y: measure("length", p.y, "mm") };
   },
+
+  /**
+   * Reads the model's site geographic location, climate reference, design-day
+   * conditions, true north angle, and derived ISA barometric pressure.
+   */
+  siteLocation(ctx: ScriptContext): SiteLocationReport {
+    return onWorking(ctx, "building.siteLocation", (model) => {
+      const site = siteOf(model);
+      return {
+        trueNorthDeg: site.trueNorthDeg,
+        planNorthLabel: site.planNorthLabel?.trim() || "Plan North",
+        isRotatedFromTrueNorth: Math.abs(site.trueNorthDeg) > 0.05,
+        elevationMm: siteElevationMm(site),
+        barometricPressurePa: Math.round(siteBarometricPressurePa(site) * 100) / 100,
+        ...(site.location ? { location: site.location } : {}),
+        ...(site.climate ? { climate: site.climate } : {}),
+        designConditions: site.designConditions ?? [],
+      };
+    });
+  },
+
+  /**
+   * Sets or updates geographic location, climate/weather reference, and
+   * design-day conditions on the model's `SiteElement` (`set_site_location`).
+   * Quantities (`elevation`, `dryBulb`, `wetBulb`, `dailyRange`, `windSpeed`)
+   * accept `@permitzip/bim-units` `Measure` values so units stay strictly typed.
+   */
+  setSiteLocation(ctx: ScriptContext, spec: SetSiteLocationSpec): void {
+    const tempC = (v: Measure | number, what: string): number => {
+      if (typeof v === "number") {
+        if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite number.`);
+        return v;
+      }
+      if (v.kind !== "temperature") throw new ScriptRunError(`${what} must be a temperature measure, got ${v.kind}.`);
+      return measureIn(v, "degC");
+    };
+    const deltaC = (v: Measure | number, what: string): number => {
+      if (typeof v === "number") {
+        if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite number.`);
+        return v;
+      }
+      if (v.kind !== "temperature_delta") throw new ScriptRunError(`${what} must be a temperature_delta measure, got ${v.kind}.`);
+      return measureIn(v, "delta_degC");
+    };
+    const speedMPerS = (v: Measure | number, what: string): number => {
+      if (typeof v === "number") {
+        if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite number.`);
+        return v;
+      }
+      if (v.kind !== "velocity") throw new ScriptRunError(`${what} must be a velocity measure, got ${v.kind}.`);
+      return measureIn(v, "m/s");
+    };
+    const location =
+      spec.location === undefined
+        ? undefined
+        : spec.location === null
+          ? null
+          : {
+              latitudeDeg: spec.location.latitudeDeg,
+              longitudeDeg: spec.location.longitudeDeg,
+              ...(spec.location.elevation !== undefined ? { elevationMm: mm(spec.location.elevation, "Site elevation") } : {}),
+              ...(spec.location.timeZoneOffsetHours !== undefined ? { timeZoneOffsetHours: spec.location.timeZoneOffsetHours } : {}),
+              ...(spec.location.label !== undefined ? { label: spec.location.label } : {}),
+            };
+    const enthalpyKJPerKg = (v: Measure | number, what: string): number => {
+      if (typeof v === "number") {
+        if (!Number.isFinite(v)) throw new ScriptRunError(`${what} must be a finite number.`);
+        return v;
+      }
+      if (v.kind !== "specific_enthalpy") throw new ScriptRunError(`${what} must be a specific_enthalpy measure, got ${v.kind}.`);
+      // ASHRAE IP moist-air enthalpy uses a 0 °F dry-air datum (~7.686 Btu/lb offset from 0 °C SI datum).
+      // Convert Btu/lb directly via measureIn("kJ/kg") when authored in SI; note Btu/lb offset if using IP enthalpy tables.
+      return measureIn(v, "kJ/kg");
+    };
+    const designConditions =
+      spec.designConditions === undefined
+        ? undefined
+        : spec.designConditions === null
+          ? null
+          : spec.designConditions.map((d) => ({
+              id: d.id,
+              label: d.label,
+              season: d.season,
+              ...(d.basis !== undefined ? { basis: d.basis } : {}),
+              dryBulbC: tempC(d.dryBulb, `Design condition "${d.id}" dryBulb`),
+              ...(d.wetBulb !== undefined ? { wetBulbC: tempC(d.wetBulb, `Design condition "${d.id}" wetBulb`) } : {}),
+              ...(d.dewPoint !== undefined ? { dewPointC: tempC(d.dewPoint, `Design condition "${d.id}" dewPoint`) } : {}),
+              ...(d.enthalpy !== undefined ? { enthalpyKJPerKg: enthalpyKJPerKg(d.enthalpy, `Design condition "${d.id}" enthalpy`) } : {}),
+              ...(d.relativeHumidity !== undefined ? { relativeHumidity: d.relativeHumidity } : {}),
+              ...(d.dailyRange !== undefined ? { dailyRangeC: deltaC(d.dailyRange, `Design condition "${d.id}" dailyRange`) } : {}),
+              ...(d.month !== undefined ? { month: d.month } : {}),
+              ...(d.day !== undefined ? { day: d.day } : {}),
+              ...(d.windSpeed !== undefined ? { windSpeedMPerS: speedMPerS(d.windSpeed, `Design condition "${d.id}" windSpeed`) } : {}),
+              ...(d.windDirectionDeg !== undefined ? { windDirectionDeg: d.windDirectionDeg } : {}),
+              ...(d.skyClearness !== undefined ? { skyClearness: d.skyClearness } : {}),
+            }));
+    ctx.edit({
+      type: "set_site_location",
+      ...(location !== undefined ? { location } : {}),
+      ...(spec.climate !== undefined ? { climate: spec.climate } : {}),
+      ...(designConditions !== undefined ? { designConditions } : {}),
+    });
+  },
+
+  /**
+   * Extracts deterministic 3D analytical space boundaries (walls, floors,
+   * roofs/ceilings, hosted sub-surfaces, outward normals, net/gross areas,
+   * WWR, watertight closure, and reflex corners) for one space or every
+   * footprinted space in the model.
+   */
+  spaceBoundaries(ctx: ScriptContext, spaceId?: string): SpaceAnalyticalBoundaries | BuildingSpaceBoundariesReport {
+    return onWorking(ctx, "building.spaceBoundaries", (model) => {
+      if (spaceId !== undefined) {
+        const one = extractSpaceAnalyticalBoundaries(model, asElementId(spaceId));
+        if (!one) {
+          throw new ScriptRunError(
+            `Space "${spaceId}" has no analytical boundary geometry (missing space or empty footprint). Include "space", "wall", "slab", and "opening" in reads.kinds.`,
+          );
+        }
+        return one;
+      }
+      const all = extractModelAnalyticalBoundaries(model);
+      return {
+        spaces: all.spaces,
+        shadingSurfaces: all.shadingSurfaces,
+        verticalVoidLinks: all.verticalVoidLinks,
+        totals: all.totals,
+      };
+    });
+  },
+
+  /**
+   * Runs a model-wide building-envelope and thermal-readiness audit over all
+   * extracted 3D space boundaries: flags non-convex spaces (reflex corners),
+   * unclosed spaces, ambiguous default heights, legacy text thermal values
+   * (e.g. text glazing U-values needing upgrade), out-of-bounds or overlapping
+   * hosted openings, and per-space / overall WWR.
+   */
+  envelopeAudit(ctx: ScriptContext): EnvelopeAuditReport {
+    return onWorking(ctx, "building.envelopeAudit", (model) => {
+      const extracted = extractModelAnalyticalBoundaries(model);
+      const nonConvexSpaces: EnvelopeAuditReport["nonConvexSpaces"][number][] = [];
+      const ambiguousHeightSpaces: EnvelopeAuditReport["ambiguousHeightSpaces"][number][] = [];
+      const legacyThermalValues: EnvelopeAuditReport["legacyThermalValues"][number][] = [];
+      const openingGeometryIssues: EnvelopeAuditReport["openingGeometryIssues"][number][] = [];
+      const seenLegacy = new Set<string>();
+      const seenOpening = new Set<string>();
+
+      for (const sp of extracted.spaces) {
+        if (!sp.isConvex && sp.reflexVertices.length > 0) {
+          nonConvexSpaces.push({
+            spaceId: sp.spaceId,
+            spaceNumber: sp.spaceNumber,
+            spaceName: sp.spaceName,
+            reflexVertices: sp.reflexVertices,
+          });
+        }
+        if (sp.verticalBounds.isAmbiguousDefault) {
+          ambiguousHeightSpaces.push({
+            spaceId: sp.spaceId,
+            spaceNumber: sp.spaceNumber,
+            spaceName: sp.spaceName,
+            fallbackHeightMm: sp.verticalBounds.heightMm,
+          });
+        }
+        for (const surf of sp.surfaces) {
+          if (surf.sourceElementId) {
+            for (const [field, tv] of [
+              ["uValue", surf.uValue],
+              ["rValue", surf.rValue],
+            ] as const) {
+              if (tv?.needsUpgrade) {
+                const key = `${surf.sourceElementId}:${field}`;
+                if (!seenLegacy.has(key)) {
+                  seenLegacy.add(key);
+                  legacyThermalValues.push({
+                    elementId: surf.sourceElementId,
+                    surfaceCategory: surf.category,
+                    field,
+                    originalText: tv.originalText ?? "",
+                    ...(tv.parsedNumericSi !== undefined ? { parsedNumericSi: tv.parsedNumericSi } : {}),
+                  });
+                }
+              }
+            }
+          }
+          for (const sub of surf.subSurfaces) {
+            for (const [field, tv] of [
+              ["uValue", sub.uValue],
+              ["shgc", sub.shgc],
+            ] as const) {
+              if (tv.needsUpgrade) {
+                const key = `${sub.elementId}:${field}`;
+                if (!seenLegacy.has(key)) {
+                  seenLegacy.add(key);
+                  legacyThermalValues.push({
+                    elementId: sub.elementId,
+                    surfaceCategory: sub.openingType,
+                    field,
+                    originalText: tv.originalText ?? "",
+                    ...(tv.parsedNumericSi !== undefined ? { parsedNumericSi: tv.parsedNumericSi } : {}),
+                  });
+                }
+              }
+            }
+            if ((!sub.withinHostBounds || sub.overlapsSiblingIds.length > 0) && !seenOpening.has(sub.elementId)) {
+              seenOpening.add(sub.elementId);
+              openingGeometryIssues.push({
+                elementId: sub.elementId,
+                hostSurfaceId: sub.hostSurfaceId,
+                withinHostBounds: sub.withinHostBounds,
+                overlapsSiblingIds: sub.overlapsSiblingIds,
+              });
+            }
+          }
+        }
+      }
+
+      const unclosedSpaces: EnvelopeAuditReport["unclosedSpaces"][number][] = [];
+      for (const sp of elementsOfKind(model.elements, "space")) {
+        if (sp.bounds.kind === "none") {
+          unclosedSpaces.push({ spaceId: sp.id, spaceNumber: sp.number, spaceName: sp.name, reason: "no_outline" });
+        } else if (sp.bounds.kind === "bounded" && sp.bounds.open) {
+          unclosedSpaces.push({ spaceId: sp.id, spaceNumber: sp.number, spaceName: sp.name, reason: "open_boundary" });
+        }
+      }
+
+      return {
+        totals: {
+          ...extracted.totals,
+          shadingSurfaceCount: extracted.shadingSurfaces.length,
+        },
+        nonConvexSpaces,
+        unclosedSpaces,
+        ambiguousHeightSpaces,
+        legacyThermalValues,
+        openingGeometryIssues,
+      };
+    });
+  },
+
+  /**
+   * Defines or updates a reusable unit/assembly `load_template` in the service catalog.
+   * Any `load_point` instances referencing `spec.key` via `templateKey` resolve their
+   * quantities live from `items` and/or `sourceGroupId`. Missing starter connection types
+   * named in `items` (e.g. `"WC-FT"`, `"LAV"`, `"SHW"`, `"KS"`) are adopted automatically.
+   */
+  loadTemplate(ctx: ScriptContext, spec: LoadTemplateSpec): LoadTemplateSummary {
+    const items: LoadTemplateItem[] = (spec.items ?? []).map((item) => ({
+      ...(item.connectionType ? { connectionType: item.connectionType } : {}),
+      count: item.count ?? 1,
+      ...(item.service ? { service: item.service } : {}),
+      ...(item.label ? { label: item.label } : {}),
+      ...(item.values ? { values: item.values } : {}),
+    }));
+    // Auto-adopt missing starter connection types referenced by the template's items.
+    const missingStarters = onWorkingIfAny(ctx, (model) => {
+      const needed: string[] = [];
+      for (const item of items) {
+        if (!item.connectionType) continue;
+        if (connectionTypeOf(model.elements, item.connectionType)) continue;
+        if (starterConnectionType(item.connectionType) && !needed.includes(item.connectionType)) {
+          needed.push(item.connectionType);
+        }
+      }
+      return needed;
+    }) ?? [];
+    for (const designator of missingStarters) {
+      const starter = starterConnectionType(designator);
+      if (starter) ctx.edit({ type: "save_connection_type", entry: starter } as Command);
+    }
+    ctx.edit({
+      type: "save_catalog_entry",
+      entry: {
+        type: "load_template",
+        key: spec.key,
+        name: spec.name,
+        description: spec.description ?? "",
+        items,
+        ...(spec.sourceGroupId ? { sourceGroupId: spec.sourceGroupId } : {}),
+      },
+      ...(spec.replaces ? { replaces: spec.replaces } : {}),
+    } as Command);
+    return onWorking(ctx, "building.loadTemplate", (model) => {
+      const resolved = resolveLoadTemplate(model.elements, spec.key);
+      if (!resolved) throw new ScriptRunError(`Load template "${spec.key}" was not found after saving.`);
+      const locator = modelSpaceLocator(model.elements);
+      let rolledUp = ZERO_TOTALS;
+      for (const id of resolved.linkedLoadIds) {
+        const lp = model.elements[id];
+        if (lp?.kind === "load_point") rolledUp = addTotals(rolledUp, loadValueOf(model.elements, lp, locator));
+      }
+      return {
+        key: resolved.entry.key,
+        name: resolved.entry.name,
+        description: resolved.entry.description,
+        ...(resolved.entry.sourceGroupId ? { sourceGroupId: resolved.entry.sourceGroupId } : {}),
+        itemCount: resolved.entry.items.length,
+        perInstance: resolved.bag,
+        byService: resolved.byService,
+        linkedLoadCount: resolved.linkedLoadCount,
+        linkedLoadIds: resolved.linkedLoadIds,
+        rolledUp: bagFromTotals(rolledUp),
+      };
+    });
+  },
+
+  /** Lists all `load_template` definitions with live per-instance quantities and rolled-up building totals across linked load points. */
+  loadTemplates(ctx: ScriptContext): readonly LoadTemplateSummary[] {
+    return onWorking(ctx, "building.loadTemplates", (model) => {
+      const locator = modelSpaceLocator(model.elements);
+      return readLoadTemplates(model).flatMap((rec) => {
+        const resolved = resolveLoadTemplate(model.elements, rec.entry.key);
+        if (!resolved) return [];
+        let rolledUp = ZERO_TOTALS;
+        for (const id of resolved.linkedLoadIds) {
+          const lp = model.elements[id];
+          if (lp?.kind === "load_point") rolledUp = addTotals(rolledUp, loadValueOf(model.elements, lp, locator));
+        }
+        return [{
+          key: resolved.entry.key,
+          name: resolved.entry.name,
+          description: resolved.entry.description,
+          ...(resolved.entry.sourceGroupId ? { sourceGroupId: resolved.entry.sourceGroupId } : {}),
+          itemCount: resolved.entry.items.length,
+          perInstance: resolved.bag,
+          byService: resolved.byService,
+          linkedLoadCount: resolved.linkedLoadCount,
+          linkedLoadIds: resolved.linkedLoadIds,
+          rolledUp: bagFromTotals(rolledUp),
+        }];
+      });
+    });
+  },
+
+  /**
+   * Instantiates or updates synced `load_point` instances referencing a `load_template`
+   * across run ends, spaces, zones, plan points, parts, or unhosted summary rows.
+   * Each instance inherits live template quantities projected to its service/host.
+   */
+  placeTemplateLoads(ctx: ScriptContext, spec: PlaceTemplateLoadsSpec): PlaceTemplateLoadsResult {
+    if (spec.instances.length === 0) throw new ScriptRunError("building.placeTemplateLoads requires at least one instance.");
+    const toKernelAnchor = (anchor: TemplateLoadAnchorSpec | undefined): LoadAnchor => {
+      if (!anchor || anchor.kind === "none") return { kind: "none" };
+      if (anchor.kind === "space") return { kind: "space", id: asElementId(anchor.space) };
+      if (anchor.kind === "zone") return { kind: "zone", id: asElementId(anchor.zone) };
+      if (anchor.kind === "run_end") return { kind: "run_end", hostId: asElementId(anchor.hostId), port: anchor.port };
+      if (anchor.kind === "point") return { kind: "point", levelId: asElementId(levelOf(ctx, anchor.level)), position: planMm(anchor.at, "Template load position") };
+      return { kind: "part", partId: asElementId(anchor.partId), ...(anchor.connector ? { connector: anchor.connector } : {}) };
+    };
+    const toCreate: Array<Record<string, unknown>> = [];
+    const ids: string[] = [];
+    for (const inst of spec.instances) {
+      const id = inst.id ?? ctx.id("lp-tpl");
+      ids.push(id);
+      const existing = onWorkingIfAny(ctx, (model) => model.elements[id]?.kind === "load_point") === true;
+      const count = inst.count !== undefined && inst.count > 1 ? inst.count : undefined;
+      if (existing) {
+        ctx.edit({
+          type: "edit_load_point",
+          loadId: id,
+          templateKey: spec.template,
+          ...(inst.service ? { service: inst.service } : {}),
+          ...(count ? { basis: "count", count } : {}),
+          ...(inst.servedBy ? { servedBy: inst.servedBy } : {}),
+          ...(inst.values ? { values: inst.values } : {}),
+          ...(inst.mark ? { mark: inst.mark } : {}),
+          ...(inst.note ? { note: inst.note } : {}),
+        } as Command);
+      } else {
+        toCreate.push({
+          id,
+          anchor: toKernelAnchor(inst.anchor),
+          templateKey: spec.template,
+          ...(inst.service ? { service: inst.service } : {}),
+          ...(count ? { basis: "count", count } : {}),
+          ...(inst.servedBy ? { servedBy: inst.servedBy } : {}),
+          ...(inst.values ? { values: inst.values } : {}),
+          ...(inst.mark ? { mark: inst.mark } : {}),
+          ...(inst.note ? { note: inst.note } : {}),
+        });
+      }
+    }
+    if (toCreate.length > 0) {
+      ctx.edit({ type: "create_load", loads: toCreate } as Command);
+    }
+    return onWorking(ctx, "building.placeTemplateLoads", (model) => {
+      const locator = modelSpaceLocator(model.elements);
+      let rolledUp = ZERO_TOTALS;
+      const instances = ids.map((id) => {
+        const lp = model.elements[id];
+        if (lp?.kind !== "load_point") return { id, mark: null, service: null, bag: {} as QuantityBag };
+        rolledUp = addTotals(rolledUp, loadValueOf(model.elements, lp, locator));
+        return {
+          id,
+          mark: lp.mark ?? null,
+          service: lp.service ?? null,
+          bag: loadPointQuantities(model.elements, lp),
+        };
+      });
+      return {
+        templateKey: spec.template,
+        ids,
+        instances,
+        rolledUp: bagFromTotals(rolledUp),
+      };
+    });
+  },
+
+  /** Deletes an unused `load_template` from the catalog (refused if any `load_point` still references it). */
+  deleteLoadTemplate(ctx: ScriptContext, key: string): void {
+    ctx.edit({ type: "delete_catalog_entry", entryType: "load_template", name: key } as Command);
+  },
 };
+
+export interface LoadTemplateItemSpec {
+  readonly connectionType?: string;
+  readonly count?: number;
+  readonly service?: LoadService;
+  readonly label?: string;
+  readonly values?: QuantityBag;
+}
+
+export interface LoadTemplateSpec {
+  readonly key: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly items?: readonly LoadTemplateItemSpec[];
+  readonly sourceGroupId?: string;
+  readonly replaces?: string;
+}
+
+export interface LoadTemplateSummary {
+  readonly key: string;
+  readonly name: string;
+  readonly description: string;
+  readonly sourceGroupId?: string;
+  readonly itemCount: number;
+  readonly perInstance: QuantityBag;
+  readonly byService: Readonly<Record<string, QuantityBag>>;
+  readonly linkedLoadCount: number;
+  readonly linkedLoadIds: readonly string[];
+  readonly rolledUp: QuantityBag;
+}
+
+export type TemplateLoadAnchorSpec =
+  | { readonly kind: "none" }
+  | { readonly kind: "space"; readonly space: string }
+  | { readonly kind: "zone"; readonly zone: string }
+  | { readonly kind: "run_end"; readonly hostId: string; readonly port: string }
+  | { readonly kind: "point"; readonly level: string; readonly at: PlanPoint }
+  | { readonly kind: "part"; readonly partId: string; readonly connector?: string };
+
+export interface TemplateLoadInstanceSpec {
+  readonly id?: string;
+  readonly anchor?: TemplateLoadAnchorSpec;
+  readonly service?: LoadService;
+  readonly count?: number;
+  readonly servedBy?: string;
+  readonly values?: QuantityBag;
+  readonly mark?: string;
+  readonly note?: string;
+}
+
+export interface PlaceTemplateLoadsSpec {
+  readonly template: string;
+  readonly instances: readonly TemplateLoadInstanceSpec[];
+}
+
+export interface PlaceTemplateLoadsResult {
+  readonly templateKey: string;
+  readonly ids: readonly string[];
+  readonly instances: readonly {
+    readonly id: string;
+    readonly mark: string | null;
+    readonly service: string | null;
+    readonly bag: QuantityBag;
+  }[];
+  readonly rolledUp: QuantityBag;
+}
+
+export interface AssemblyThermalInspection {
+  readonly elementId: string;
+  readonly kind: string;
+  readonly name: string;
+  readonly typeId?: string;
+  readonly typeName?: string;
+  readonly thicknessMm?: number;
+  readonly materialId?: string;
+  readonly material?: {
+    readonly id: string;
+    readonly name: string;
+    readonly category?: string;
+    readonly thermalConductivityWPerMK?: number;
+    readonly densityKgPerM3?: number;
+    readonly specificHeatJPerKgK?: number;
+    readonly shgc?: number;
+  };
+  readonly materialLayerSetId?: string;
+  readonly boundaryCondition?: string;
+  readonly uValue: ParsedThermalValue;
+  readonly rValue: ParsedThermalValue;
+  readonly shgc: ParsedThermalValue;
+  readonly incompleteFields: readonly string[];
+}
+
+export interface BuildingSpaceBoundariesReport {
+  readonly spaces: readonly SpaceAnalyticalBoundaries[];
+  readonly shadingSurfaces: readonly AnalyticalSurface[];
+  readonly verticalVoidLinks: readonly VerticalVoidLink[];
+  readonly totals: {
+    readonly spaceCount: number;
+    readonly floorAreaM2: number;
+    readonly occupiedFloorAreaM2: number;
+    readonly excludedVoidAreaM2: number;
+    readonly volumeM3: number;
+    readonly exteriorWallGrossAreaM2: number;
+    readonly exteriorWallNetAreaM2: number;
+    readonly windowAreaM2: number;
+    readonly wwr: number;
+    readonly watertightCount: number;
+    readonly nonConvexCount: number;
+  };
+}
+
+export interface EnvelopeAuditReport {
+  readonly totals: BuildingSpaceBoundariesReport["totals"] & { readonly shadingSurfaceCount: number };
+  readonly nonConvexSpaces: readonly {
+    readonly spaceId: string;
+    readonly spaceNumber: string;
+    readonly spaceName: string;
+    readonly reflexVertices: readonly ReflexVertex[];
+  }[];
+  readonly unclosedSpaces: readonly {
+    readonly spaceId: string;
+    readonly spaceNumber: string;
+    readonly spaceName: string;
+    readonly reason: "no_outline" | "open_boundary";
+  }[];
+  readonly ambiguousHeightSpaces: readonly {
+    readonly spaceId: string;
+    readonly spaceNumber: string;
+    readonly spaceName: string;
+    readonly fallbackHeightMm: number;
+  }[];
+  readonly legacyThermalValues: readonly {
+    readonly elementId: string;
+    readonly surfaceCategory: string;
+    readonly field: "uValue" | "rValue" | "shgc";
+    readonly originalText: string;
+    readonly parsedNumericSi?: number;
+  }[];
+  readonly openingGeometryIssues: readonly {
+    readonly elementId: string;
+    readonly hostSurfaceId: string;
+    readonly withinHostBounds: boolean;
+    readonly overlapsSiblingIds: readonly string[];
+  }[];
+}
+
+export interface SiteLocationSpec {
+  readonly latitudeDeg: number;
+  readonly longitudeDeg: number;
+  readonly elevation?: Measure;
+  readonly timeZoneOffsetHours?: number;
+  readonly label?: string;
+}
+
+export interface SiteDesignConditionSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly season: "summer" | "winter" | (string & {});
+  /** Sizing basis (`"cooling_dry_bulb"`, `"peak_enthalpy"`, `"peak_dew_point"`, `"peak_wet_bulb"`, `"heating_dry_bulb"`, `"custom"`). */
+  readonly basis?: "cooling_dry_bulb" | "peak_enthalpy" | "peak_dew_point" | "peak_wet_bulb" | "heating_dry_bulb" | "custom" | (string & {});
+  /** Dry-bulb temperature (`units.of("temperature", 94, "degF")` or °C number). */
+  readonly dryBulb: Measure | number;
+  /** Coincident wet-bulb temperature (`units.of("temperature", 76, "degF")` or °C number). */
+  readonly wetBulb?: Measure | number;
+  /** Coincident or peak dew-point temperature (`units.of("temperature", 75, "degF")` or °C number). */
+  readonly dewPoint?: Measure | number;
+  /** Peak or coincident moist-air specific enthalpy (`units.of("specific_enthalpy", 88, "kJ/kg")` or kJ/kg number, 0 °C datum). */
+  readonly enthalpy?: Measure | number;
+  /** Coincident relative humidity fraction in [0, 1]. */
+  readonly relativeHumidity?: number;
+  /** Daily dry-bulb range (`units.of("temperature_delta", 20, "delta_degF")` or K/°C number). */
+  readonly dailyRange?: Measure | number;
+  readonly month?: number;
+  readonly day?: number;
+  /** Design wind speed (`units.of("velocity", 7.5, "mph")` or m/s number). */
+  readonly windSpeed?: Measure | number;
+  readonly windDirectionDeg?: number;
+  readonly skyClearness?: number;
+}
+
+export interface SetSiteLocationSpec {
+  readonly location?: SiteLocationSpec | null;
+  readonly climate?: SiteClimateRef | null;
+  readonly designConditions?: readonly SiteDesignConditionSpec[] | null;
+}
+
+export interface SiteLocationReport {
+  readonly trueNorthDeg: number;
+  readonly planNorthLabel: string;
+  readonly isRotatedFromTrueNorth: boolean;
+  readonly elevationMm: number;
+  readonly barometricPressurePa: number;
+  readonly location?: SiteLocation;
+  readonly climate?: SiteClimateRef;
+  readonly designConditions: readonly SiteDesignCondition[];
+}
 
 /** A placed part: its id, and a route end at one of its connectors (for `routes.along({ from })`). */
 export interface PlacedPart {
@@ -1503,8 +2496,14 @@ function resolveWallMount(
 }
 
 export const equipment = {
+  /** Put placed parts in a named position of their respective types. */
+  setPosition(ctx: ScriptContext, partIds: string | readonly string[], position: string): void {
+    ctx.edit({ type: "set_part_position", ids: typeof partIds === "string" ? [partIds] : [...partIds], position });
+  },
+
   /** Places one part (equipment, a fixture, a device) on a level; connect it with `routes.along({ from: placed.connector("supply") })`. */
   place(ctx: ScriptContext, spec: PlaceSpec): PlacedPart {
+    assertKnownOptions(spec, PLACE_OPTIONS, "equipment.place");
     const levelId = levelOf(ctx, spec.level);
     if (spec.onSlab && spec.onWall) throw new ScriptRunError("equipment.place takes either `onSlab` or `onWall`, not both.");
     const rawAt = spec.at ? planMm(spec.at, "Position") : undefined;
@@ -1533,6 +2532,26 @@ export const equipment = {
     ctx.edit(command);
     const partId = command.partId;
     return { id: partId, connector: (connectorId) => ({ kind: "part", partId, connectorId }), command };
+  },
+
+  /**
+   * Points placed parts at another part type. Each part stays where it is,
+   * with its mark and its connections. The new type supplies the geometry,
+   * the parameters and, for electrical equipment, the single-line symbol.
+   */
+  changeType(ctx: ScriptContext, spec: { readonly parts: string | readonly string[]; readonly type: string }): void {
+    const ids = typeof spec.parts === "string" ? [spec.parts] : [...spec.parts];
+    if (ids.length === 0) throw new ScriptRunError("equipment.changeType needs at least one part.");
+    const known = onWorkingIfAny(ctx, (model) => model.elements[spec.type] !== undefined) ?? ctx.model.find(spec.type) !== undefined;
+    const libraryDefinition = known ? undefined : (builtinPartType(spec.type)?.definition ?? ctx.model.libraryPart(spec.type));
+    if (!known && !libraryDefinition) throw new ScriptRunError(`Part type "${spec.type}" isn't in this model or the starter library.`);
+    const command: SetPartType = {
+      type: "set_part_type",
+      partIds: ids,
+      typeId: spec.type,
+      ...(libraryDefinition ? { partType: libraryDefinition } : {}),
+    };
+    ctx.edit(command);
   },
 
   /**
@@ -1585,34 +2604,55 @@ export const equipment = {
   ): void {
     const leg = spec.leg.trim().toLowerCase();
     if (!leg) throw new ScriptRunError("equipment.controlZone needs a non-empty switch-leg designation (e.g. \"a\").");
+    if (spec.controllers.length === 0 && spec.loads.length === 0) {
+      throw new ScriptRunError("equipment.controlZone needs at least one controller or load.");
+    }
     const idOf = (x: string | PlacedPart) => (typeof x === "string" ? x : x.id);
-    const filterDeclared = (partId: string, candidate: Record<string, string | number | boolean>): Record<string, string | number | boolean> => {
-      return (
-        onWorkingIfAny(ctx, (m) => {
-          const part = m.elements[partId];
-          if (part?.kind !== "part") return candidate;
-          const pt = m.elements[part.typeId];
-          if (pt?.kind !== "part_type") return candidate;
-          const allowed = new Set(pt.definition.instanceParams.map((p) => p.name));
-          const out: Record<string, string | number | boolean> = {};
-          for (const [k, v] of Object.entries(candidate)) if (allowed.has(k)) out[k] = v;
-          return out;
-        }) ?? candidate
-      );
+    const PACK_CONTROL_KEYS: Readonly<Record<string, string>> = {
+      switch_leg: "electrical.switch_leg",
+      control_type: "electrical.control_type",
+      emergency_mode: "electrical.control_emergency_mode",
+    };
+    const applyControlValues = (partId: string, candidate: Record<string, string | number | boolean>): void => {
+      const split = onWorkingIfAny(ctx, (m) => {
+        const part = m.elements[partId];
+        if (!part) throw new ScriptRunError(`equipment.controlZone: element "${partId}" was not found. Make sure "part" is in reads.kinds.`);
+        if (part.kind !== "part") throw new ScriptRunError(`equipment.controlZone: "${partId}" is a ${part.kind}, not a placed part.`);
+        const pt = m.elements[part.typeId];
+        if (pt?.kind !== "part_type") return { instance: candidate, pack: {} as Record<string, string | number | boolean> };
+        const allowed = new Set(pt.definition.instanceParams.map((p) => p.name));
+        const instance: Record<string, string | number | boolean> = {};
+        const pack: Record<string, string | number | boolean> = {};
+        for (const [k, v] of Object.entries(candidate)) {
+          if (allowed.has(k)) {
+            instance[k] = v;
+          } else if (PACK_CONTROL_KEYS[k]) {
+            pack[PACK_CONTROL_KEYS[k] as string] = v;
+          }
+        }
+        return { instance, pack };
+      }) ?? { instance: candidate, pack: {} as Record<string, string | number | boolean> };
+      if (Object.keys(split.instance).length === 0 && Object.keys(split.pack).length === 0) {
+        throw new ScriptRunError(`equipment.controlZone could not write control parameters to "${partId}".`);
+      }
+      if (Object.keys(split.instance).length > 0) ctx.edit({ type: "set_parameters", id: partId, scope: "instance", values: split.instance });
+      const canWritePackValues = hasSliceFeature(ctx, ELEMENT_TYPES_FEATURE) && hasSliceFeature(ctx, PARTS_PACK_VALUES_FEATURE);
+      const needsPackForSwitchLeg = split.instance.switch_leg === undefined && split.pack["electrical.switch_leg"] !== undefined;
+      if (Object.keys(split.pack).length > 0 && (canWritePackValues || needsPackForSwitchLeg)) {
+        ctx.edit({ type: "set_element_values", elementIds: [partId], values: split.pack });
+      }
     };
     for (const c of spec.controllers) {
       const id = idOf(c);
-      const values = filterDeclared(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
-      if (Object.keys(values).length > 0) ctx.edit({ type: "set_parameters", id, scope: "instance", values });
+      applyControlValues(id, { switch_leg: leg, ...(spec.protocol ? { control_type: spec.protocol } : {}) });
     }
     for (const l of spec.loads) {
       const id = idOf(l);
-      const values = filterDeclared(id, {
+      applyControlValues(id, {
         switch_leg: leg,
         ...(spec.protocol ? { control_type: spec.protocol } : {}),
         ...(spec.emergencyMode !== undefined ? { emergency: spec.emergencyMode !== "none", emergency_mode: spec.emergencyMode } : {}),
       });
-      if (Object.keys(values).length > 0) ctx.edit({ type: "set_parameters", id, scope: "instance", values });
       if (spec.emergencyMode !== undefined) {
         const packState = onWorkingIfAny(ctx, (m) => {
           const part = m.elements[id];

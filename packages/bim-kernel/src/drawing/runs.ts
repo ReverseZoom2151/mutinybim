@@ -4,7 +4,10 @@ import { flexPlanLines } from "../routing/flex";
 import { FaceIndex, cellFor, planProjector, projectSolid, splitHidden } from "./projection";
 import { elementSolid } from "./solids";
 import { fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
-import { drawnWidth } from "../routing/pipe/geometry";
+import { resolveFitting } from "../routing/fittings/library";
+import { resolveSegmentFlowDirection } from "../routing/flow-direction";
+import { pipeBranchStyle, type PipeBranchStyle } from "../routing/pipe/families";
+import { drawnWidth, hostedHalfLength } from "../routing/pipe/geometry";
 import { sizeLabel, sizeWidth } from "../routing/rules";
 import type { BimElement, ModelState, PartInstance, RunFitting, RunSegment, Vec2 } from "../types";
 import { elementsOfKind } from "../store";
@@ -12,6 +15,7 @@ import type { Pen } from "./sheet";
 import { drawInsulationPlan } from "./insulation";
 import { styleOfSystemId, systemLineCode } from "../routing/system-graphics";
 import { partClearances } from "../spatial";
+import { clearanceLabel } from "../part-model/clearance";
 import { runViewCategory } from "../categories/element";
 import type { DetailLevel } from "../part-model/schema";
 import { resolveTextStyle } from "../organization/model";
@@ -41,6 +45,8 @@ export interface TextDrawStyle {
   readonly fontFamily?: string;
   readonly mask?: boolean;
   readonly color?: string;
+  /** Counter-clockwise rotation angle in model space (degrees) when text turns with an element. */
+  readonly rotationDeg?: number;
 }
 
 export type LineFn = (a: Vec2, b: Vec2, pen: Pen, dash?: number[]) => void;
@@ -143,6 +149,10 @@ export interface RunDrawOptions {
   readonly fittingIsSingleLine?: (f: RunFitting) => boolean;
   /** Optional 2D plan-only perpendicular display offset (model mm) for separating vertically stacked single-line runs without moving 3D geometry. */
   readonly displayOffset?: Vec2;
+  /** Optional start-endpoint display offset override (model mm) when a linked fitting shifted differently from this segment. */
+  readonly startDisplayOffset?: Vec2;
+  /** Optional end-endpoint display offset override (model mm) when a linked fitting shifted differently from this segment. */
+  readonly endDisplayOffset?: Vec2;
   /** Optional normalized [t0, t1] break intervals along a single-line segment where a higher run crosses over it. */
   readonly crossingGaps?: readonly (readonly [number, number])[];
   /** Optional true vector circle callback for rise/drop transitions so circles never look faceted. */
@@ -151,6 +161,10 @@ export interface RunDrawOptions {
   readonly takenBoxes?: PartLabelIndex;
   /** Annotative symbol scale multiplier (`ViewProps.symbolScale`, default `1`): scales schematic fitting ticks, elbow radii, and rise/drop symbols uniformly across all run trades. */
   readonly symbolScale?: number;
+  /** Optional formatted auto-label text (e.g. from the model's default pipe `TagStyle`) replacing the default `sizeLabel(seg.size)`. */
+  readonly labelText?: string;
+  /** Whether to draw run and fitting insulation graphics in plan (default `true`). */
+  readonly showInsulation?: boolean;
 }
 
 const plan = (p: { x: number; y: number }): Vec2 => ({ x: p.x, y: p.y });
@@ -456,6 +470,62 @@ function elbowOffsetMm(model: ModelState, f: RunFitting, scaleMmPerPaperMm: numb
   return maxR;
 }
 
+/** Resolve a branch fitting's schematic style from its family's `pipe.branch` metadata (not `fittingType` alone). */
+function resolvedBranchStyle(model: ModelState, f: RunFitting): PipeBranchStyle {
+  const sysEl = model.elements[f.systemId];
+  const sys = sysEl?.kind === "mep_system" ? sysEl : null;
+  const rf = resolveFitting(sys, f);
+  if (rf?.family.pipe?.branch) return pipeBranchStyle(rf.family);
+  if (f.fittingType === "wye") {
+    const ang = f.angleDeg ?? f.host?.angleDeg;
+    if (ang !== undefined && Math.abs(ang - 45) <= 1) return "wye";
+    return "combo_wye";
+  }
+  return "tee";
+}
+
+/**
+ * Coordinated schematic sweep length for swept branch fittings (combo-wye / legacy 90° wye),
+ * clamped to connected branch and host spans so short arms never gap or double-draw.
+ */
+function wyeSweepLenMm(model: ModelState, f: RunFitting, scaleMmPerPaperMm: number): number {
+  let maxS = SCHEMATIC_FITTING_OFFSET_MM * 1.45 * scaleMmPerPaperMm;
+  for (const pt of f.ports) {
+    const seg = pt.link ? model.elements[pt.link.elementId] : undefined;
+    if (seg?.kind === "run_segment") {
+      const legLen = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
+      if (legLen > 1e-3) maxS = Math.min(maxS, legLen * 0.42);
+    }
+  }
+  if (f.host) {
+    const host = model.elements[f.host.segmentId];
+    if (host?.kind === "run_segment") {
+      const hostLen = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y);
+      const distEnd = Math.min(f.host.s, Math.max(0, hostLen - f.host.s));
+      if (distEnd > 1e-3) maxS = Math.min(maxS, distEnd * 0.8);
+    }
+  }
+  return maxS;
+}
+
+/** Plan-projected downstream unit flow vector along a horizontal host segment. */
+function hostPlanFlowDir(model: ModelState, host: RunSegment): Vec2 {
+  const flow = resolveSegmentFlowDirection(model.elements, host);
+  const plen = Math.hypot(flow.x, flow.y);
+  if (plen > 1e-6) return { x: flow.x / plen, y: flow.y / plen };
+  return unit(sub(plan(host.end), plan(host.start)));
+}
+
+/** True when a hosted branch port already runs at ~45° to its host rather than 90° square. */
+function portIsAngledLateral(model: ModelState, f: RunFitting): boolean {
+  const pa = f.ports[0];
+  const host = f.host ? model.elements[f.host.segmentId] : undefined;
+  if (!pa || host?.kind !== "run_segment" || vertical(host) || !flatDir(pa.direction)) return false;
+  const bd = unit(plan(pa.direction));
+  const td = hostPlanFlowDir(model, host);
+  return Math.abs(bd.x * td.x + bd.y * td.y) > 0.3;
+}
+
 /** How far to trim a single-line segment's endpoint back so curved elbows and rise circles draw cleanly without lines bleeding through. */
 function schematicEndTrimMm(model: ModelState, seg: RunSegment, end: "start" | "end", scaleMmPerPaperMm: number, detail: DetailLevel, singleLineBelowMm: number | null, fittingIsSingleLine?: (f: RunFitting) => boolean): number {
   const link = seg.links[end];
@@ -483,9 +553,12 @@ function schematicEndTrimMm(model: ModelState, seg: RunSegment, end: "start" | "
       return 0;
     }
   }
-  if (f.fittingType === "wye" && f.host && f.ports[0] && flatDir(f.ports[0].direction)) {
-    // Stop the horizontal branch leg where the 45° wye lateral sweep begins so the junction reads as a true wye, not a 90° tee.
-    return SCHEMATIC_FITTING_OFFSET_MM * 1.45 * scaleMmPerPaperMm;
+  if ((f.fittingType === "wye" || f.fittingType === "tee" || f.fittingType === BRANCH_TAP_FITTING) && f.host && f.ports[0] && flatDir(f.ports[0].direction)) {
+    const style = resolvedBranchStyle(model, f);
+    // Combo-wye sweeps from 90° into 45° downstream: trim the 90° branch leg back by the exact coordinated sweep length.
+    if (style === "combo_wye") return wyeSweepLenMm(model, f, scaleMmPerPaperMm);
+    // Legacy 90° port with a 45° wye family also trims back for its diagonal lateral; a true 45° branch already meets the trunk at 45°.
+    if (style === "wye" && !portIsAngledLateral(model, f)) return wyeSweepLenMm(model, f, scaleMmPerPaperMm);
   }
   return 0;
 }
@@ -644,8 +717,29 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
   const { dash, weight } = systemLine(model, seg.systemId);
   const singlePen = weight ?? opts?.singleLinePen ?? "wide";
   const off = singleLine ? opts?.displayOffset : undefined;
-  const a = off ? add(plan(seg.start), off) : plan(seg.start);
-  const b = off ? add(plan(seg.end), off) : plan(seg.end);
+  let a = off ? add(plan(seg.start), off) : plan(seg.start);
+  let b = off ? add(plan(seg.end), off) : plan(seg.end);
+  let startBridge: Vec2 | undefined;
+  let endBridge: Vec2 | undefined;
+  if (singleLine && !seg.flex && !vertical(seg)) {
+    const rawLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (rawLen > 1e-3) {
+      const ru = { x: (b.x - a.x) / rawLen, y: (b.y - a.y) / rawLen };
+      const rn = { x: -ru.y, y: ru.x };
+      if (opts?.startDisplayOffset) {
+        const sPt = add(plan(seg.start), opts.startDisplayOffset);
+        const perpDelta = Math.abs((sPt.x - a.x) * rn.x + (sPt.y - a.y) * rn.y);
+        if (perpDelta <= 1.5) a = sPt;
+        else startBridge = sPt;
+      }
+      if (opts?.endDisplayOffset) {
+        const ePt = add(plan(seg.end), opts.endDisplayOffset);
+        const perpDelta = Math.abs((ePt.x - b.x) * rn.x + (ePt.y - b.y) * rn.y);
+        if (perpDelta <= 1.5) b = ePt;
+        else endBridge = ePt;
+      }
+    }
+  }
   if (seg.flex) {
     if (singleLine) {
       const pts = seg.flex.path;
@@ -664,7 +758,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     }
     const mid = seg.flex.path[Math.floor(seg.flex.path.length / 2)] ?? seg.start;
     if (label) {
-      const txt = `${sizeLabel(seg.size)} FLEX`;
+      const txt = opts?.labelText ?? `${sizeLabel(seg.size, model.settings.unitSystem)} FLEX`;
       const tagSz = resolveTextStyle(model, "tag")?.textSizeMm ?? 2.4;
       const fdx = Math.abs(seg.end.x - seg.start.x);
       const fdy = Math.abs(seg.end.y - seg.start.y);
@@ -676,7 +770,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     }
     return;
   }
-  drawInsulationPlan(model, seg, line);
+  if (opts?.showInsulation !== false) drawInsulationPlan(model, seg, line);
   if (vertical(seg)) {
     // A drop, rise, or through-riser seen from above.
     const ownedByFitting = [seg.links.start, seg.links.end].some((l) => {
@@ -708,7 +802,7 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     // Label full-storey vertical stacks/risers (>= 1.8 m vertical span) cleanly on floor plans.
     if (label && singleLine && dz >= 1800) {
       const code = opts?.lineCode ? ` ${opts.lineCode}` : "";
-      const txt = `${sizeLabel(seg.size)}${code} ${vertDir}`;
+      const txt = opts?.labelText ?? `${sizeLabel(seg.size, model.settings.unitSystem)}${code} ${vertDir}`;
       const tagSz = Math.min(2.2, resolveTextStyle(model, "tag")?.textSizeMm ?? 2.2);
       const baseAt = add(a, { x: h + (txt.length * 0.34 * tagSz + 2.5) * scaleMmPerPaperMm, y: 2.2 * scaleMmPerPaperMm });
       const at = opts?.takenBoxes ? placeRunLabel(baseAt, txt, tagSz, scaleMmPerPaperMm, opts.takenBoxes) : baseAt;
@@ -724,19 +818,67 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
   const piece = !singleLine && fromLibrary ? straightPiece(model.elements, seg) : null;
   const u = unit(sub(b, a));
   const n = perp(u);
+  const drawDoubleWalls = (pa: Vec2, pb: Vec2): void => {
+    const spanLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    if (spanLen < 1e-6) return;
+    const gaps: Array<[number, number]> = [];
+    if (seg.domain === "pipe" && seg.branches.length > 0) {
+      const sysEl = model.elements[seg.systemId];
+      const sys = sysEl?.kind === "mep_system" ? sysEl : null;
+      for (const bid of seg.branches) {
+        const bf = model.elements[bid];
+        if (bf?.kind !== "run_fitting" || !bf.host) continue;
+        const rf = resolveFitting(sys, bf);
+        if (!rf?.family.pipe) continue;
+        const half = hostedHalfLength(model.elements, bf, rf);
+        if (half <= 1e-3) continue;
+        const fp = plan(bf.position);
+        const along = (fp.x - pa.x) * u.x + (fp.y - pa.y) * u.y;
+        const lo = Math.max(0, along - half);
+        const hi = Math.min(spanLen, along + half);
+        if (hi > lo + 1e-3) gaps.push([lo, hi]);
+      }
+    }
+    const wallPen = weight ?? "medium";
+    if (gaps.length === 0) {
+      line(add(pa, scale(n, w / 2)), add(pb, scale(n, w / 2)), wallPen, dash);
+      line(add(pa, scale(n, -w / 2)), add(pb, scale(n, -w / 2)), wallPen, dash);
+      return;
+    }
+    gaps.sort((x, y) => x[0] - y[0]);
+    const merged: Array<[number, number]> = [];
+    for (const [g0, g1] of gaps) {
+      const last = merged[merged.length - 1];
+      if (last && g0 <= last[1]) last[1] = Math.max(last[1], g1);
+      else merged.push([g0, g1]);
+    }
+    let cur = 0;
+    for (const [g0, g1] of merged) {
+      if (g0 > cur + 1e-3) {
+        const p0 = add(pa, scale(u, cur));
+        const p1 = add(pa, scale(u, g0));
+        line(add(p0, scale(n, w / 2)), add(p1, scale(n, w / 2)), wallPen, dash);
+        line(add(p0, scale(n, -w / 2)), add(p1, scale(n, -w / 2)), wallPen, dash);
+      }
+      cur = Math.max(cur, g1);
+    }
+    if (spanLen - cur > 1e-3) {
+      const p0 = add(pa, scale(u, cur));
+      line(add(p0, scale(n, w / 2)), add(pb, scale(n, w / 2)), wallPen, dash);
+      line(add(p0, scale(n, -w / 2)), add(pb, scale(n, -w / 2)), wallPen, dash);
+    }
+  };
   if (piece) {
     // Fittings meeting end to end leave no straight run to draw.
     if (piece.lengthMm > 0) {
       const pa = plan(piece.start);
       const pb = plan(piece.end);
-      line(add(pa, scale(n, w / 2)), add(pb, scale(n, w / 2)), weight ?? "medium", dash);
-      line(add(pa, scale(n, -w / 2)), add(pb, scale(n, -w / 2)), weight ?? "medium", dash);
+      drawDoubleWalls(pa, pb);
       if (!seg.links.start) line(add(pa, scale(n, w / 2)), add(pa, scale(n, -w / 2)), "medium");
       if (!seg.links.end) line(add(pb, scale(n, w / 2)), add(pb, scale(n, -w / 2)), "medium");
     }
   } else if (!singleLine) {
-    line(add(a, scale(n, w / 2)), add(b, scale(n, w / 2)), weight ?? "medium", dash);
-    line(add(a, scale(n, -w / 2)), add(b, scale(n, -w / 2)), weight ?? "medium", dash);
+    drawDoubleWalls(a, b);
     // An open end shows as its end line.
     if (!seg.links.start) line(add(a, scale(n, w / 2)), add(a, scale(n, -w / 2)), "medium");
     if (!seg.links.end) line(add(b, scale(n, w / 2)), add(b, scale(n, -w / 2)), "medium");
@@ -765,10 +907,12 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
       }
     }
     drawSingleLineWithGaps(pa, pb, singlePen, dash, line, scaleMmPerPaperMm, opts?.lineCode, opts?.inlineText, opts?.clipBounds, gaps);
+    if (startBridge) line(startBridge, a, singlePen, dash);
+    if (endBridge) line(b, endBridge, singlePen, dash);
   }
   const run = Math.hypot(b.x - a.x, b.y - a.y);
   if (label && run / scaleMmPerPaperMm > 25) {
-    const txt = sizeLabel(seg.size);
+    const txt = opts?.labelText ?? sizeLabel(seg.size, model.settings.unitSystem);
     const tagSz = resolveTextStyle(model, "tag")?.textSizeMm ?? 2.4;
     const baseAt = add(scale(add(a, b), 0.5), scale(n, (!singleLine ? w / 2 : 0) + 6 * scaleMmPerPaperMm));
     const at = opts?.takenBoxes ? placeRunLabel(baseAt, txt, tagSz, scaleMmPerPaperMm, opts.takenBoxes) : baseAt;
@@ -881,7 +1025,8 @@ function drawSchematicFitting(
       return;
     }
     case "tee":
-    case BRANCH_TAP_FITTING: {
+    case BRANCH_TAP_FITTING:
+    case "wye": {
       const rd = classifyRiseDrop(model, f);
       const flatPorts = f.ports.filter((pt) => flatDir(pt.direction));
       if (rd) {
@@ -905,36 +1050,19 @@ function drawSchematicFitting(
         }
         return;
       }
-      for (const pt of flatPorts) {
-        const pp = displayOffset ? add(plan(pt.position), displayOffset) : plan(pt.position);
-        // Hosted branch ports sit on the trunk's outer face; bridge back to the single-line trunk centreline.
-        if (Math.hypot(pp.x - p.x, pp.y - p.y) > 1) line(p, pp, pen);
-        jointTick(pp, unit(plan(pt.direction)), offset, tickHalf, line);
-      }
-      return;
-    }
-    case "wye": {
-      const rd = classifyRiseDrop(model, f);
-      if (rd) {
-        const fSize = fittingSize(model, f);
-        drawRiseDropSymbol({
-          kind: rd.kind,
-          center: p,
-          axis: rd.axis,
-          singleLine: true,
-          shape: fSize?.shape === "rect" ? "rect" : "round",
-          radius: nodeR,
-          scaleMmPerPaperMm,
-          pen,
-          line,
-          circle: circleFn,
-        });
+      const style = resolvedBranchStyle(model, f);
+      if (style === "tee" || style === "swept_tee") {
+        for (const pt of flatPorts) {
+          const pp = displayOffset ? add(plan(pt.position), displayOffset) : plan(pt.position);
+          // Hosted branch ports sit on the trunk's outer face; bridge back to the single-line trunk centreline.
+          if (Math.hypot(pp.x - p.x, pp.y - p.y) > 1) line(p, pp, pen);
+          jointTick(pp, unit(plan(pt.direction)), offset, tickHalf, line);
+        }
         return;
       }
-      // ASPE/AIA 1D wye symbol: swept 45° lateral joining trunk in flow direction (distinct from a 90° tee).
-      const flatPorts = f.ports.filter((pt) => flatDir(pt.direction));
+      // Data-driven wye / combo-wye schematic symbol aligned with resolved downstream flow direction.
       const hostSeg = f.host ? model.elements[f.host.segmentId] : undefined;
-      const sweepLen = offset * 1.45;
+      const sweepLen = wyeSweepLenMm(model, f, scaleMmPerPaperMm);
       if (flatPorts.length >= 3) {
         const dirs = flatPorts.map((pt) => unit(plan(pt.direction)));
         let branchIdx = 2;
@@ -949,7 +1077,7 @@ function drawSchematicFitting(
         }
         for (let i = 0; i < flatPorts.length; i++) {
           const pt = flatPorts[i]!;
-          const pp = plan(pt.position);
+          const pp = displayOffset ? add(plan(pt.position), displayOffset) : plan(pt.position);
           if (i !== branchIdx && Math.hypot(pp.x - p.x, pp.y - p.y) > 1) line(p, pp, pen);
           jointTick(pp, unit(plan(pt.direction)), i === branchIdx ? sweepLen : offset, tickHalf, line);
         }
@@ -959,27 +1087,44 @@ function drawSchematicFitting(
           const branchPt = add(p, scale(bd, sweepLen));
           const trunkPt = add(p, scale(md, sweepLen));
           line(branchPt, trunkPt, pen);
-          const bp = flatPorts[branchIdx] ? plan(flatPorts[branchIdx]!.position) : p;
+          const bp = flatPorts[branchIdx] ? (displayOffset ? add(plan(flatPorts[branchIdx]!.position), displayOffset) : plan(flatPorts[branchIdx]!.position)) : p;
           if (Math.hypot(bp.x - p.x, bp.y - p.y) > 1) line(branchPt, bp, pen);
         }
       } else if (pa) {
-        // Hosted combination wye on a continuous trunk: sweep 45° downstream into flow direction.
         const bd = unit(plan(pa.direction));
-        let trunkDir: Vec2;
-        if (hostSeg?.kind === "run_segment" && !vertical(hostSeg)) {
-          const segDir = unit(sub(plan(hostSeg.end), plan(hostSeg.start)));
-          // Sweep downhill along sloped gravity drains so flow direction reads immediately on plan.
-          trunkDir = hostSeg.end.z < hostSeg.start.z - 0.5 ? segDir : hostSeg.start.z < hostSeg.end.z - 0.5 ? scale(segDir, -1) : segDir;
-        } else {
-          trunkDir = perp(bd);
+        const trunkDir: Vec2 =
+          hostSeg?.kind === "run_segment" && !vertical(hostSeg) ? hostPlanFlowDir(model, hostSeg) : perp(bd);
+        if (style === "wye" && Math.abs(bd.x * trunkDir.x + bd.y * trunkDir.y) > 0.3) {
+          // True 45° lateral wye: the branch segment itself already runs at 45° into `p` along downstream flow.
+          const tickOff = Math.min(offset, sweepLen);
+          jointTick(p, bd, tickOff, tickHalf, line);
+          jointTick(p, trunkDir, tickOff, tickHalf, line);
+          jointTick(p, scale(trunkDir, -1), tickOff, tickHalf, line);
+          return;
         }
         const branchPt = add(p, scale(bd, sweepLen));
         const trunkPt = add(p, scale(trunkDir, sweepLen));
-        // Only draw the swept 45° diagonal (never a straight branch-to-trunk chord that turns a wye into a T+Y).
-        line(branchPt, trunkPt, pen);
+        if (style === "combo_wye") {
+          // Smooth curved 90°->45° combination wye sweep tangent to branch at `branchPt` and downstream trunk at `trunkPt`.
+          const steps = 6;
+          let prev = branchPt;
+          for (let i = 1; i <= steps; i++) {
+            const t = i / steps;
+            const mt = 1 - t;
+            const q: Vec2 = {
+              x: mt * mt * branchPt.x + 2 * mt * t * p.x + t * t * trunkPt.x,
+              y: mt * mt * branchPt.y + 2 * mt * t * p.y + t * t * trunkPt.y,
+            };
+            line(prev, q, pen);
+            prev = q;
+          }
+        } else {
+          // Straight 45° diagonal lateral sweep.
+          line(branchPt, trunkPt, pen);
+        }
         jointTick(p, bd, sweepLen, tickHalf, line);
         jointTick(p, trunkDir, sweepLen, tickHalf, line);
-        jointTick(p, scale(trunkDir, -1), offset, tickHalf, line);
+        jointTick(p, scale(trunkDir, -1), Math.min(offset, sweepLen), tickHalf, line);
       }
       return;
     }
@@ -1060,8 +1205,8 @@ function fittingSize(model: ModelState, f: RunFitting): RunSegment["size"] | und
   return undefined;
 }
 
-export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "displayOffset" | "symbolScale">): void {
-  drawInsulationPlan(model, f, line);
+export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "displayOffset" | "symbolScale" | "showInsulation">): void {
+  if (opts?.showInsulation !== false) drawInsulationPlan(model, f, line);
   const detail = opts?.detail ?? (vanes ? "fine" : "medium");
   const threshold = opts?.singleLineBelowMm ?? null;
   const symScaleMm = scaleMmPerPaperMm * (opts?.symbolScale ?? 1);
@@ -1200,27 +1345,71 @@ function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn):
 const MARK_SIZE_MM = 2.5;
 const CLEARANCE_TEXT_MM = 1.8;
 
+const UNIT_CIRCLE_CACHE = new Map<number, { readonly cos: Float64Array; readonly sin: Float64Array }>();
+
+function unitCircle(steps: number): { readonly cos: Float64Array; readonly sin: Float64Array } {
+  let entry = UNIT_CIRCLE_CACHE.get(steps);
+  if (!entry) {
+    const cos = new Float64Array(steps);
+    const sin = new Float64Array(steps);
+    const step = (Math.PI * 2) / steps;
+    for (let i = 0; i < steps; i++) {
+      const a = i * step;
+      cos[i] = Math.cos(a);
+      sin[i] = Math.sin(a);
+    }
+    entry = { cos, sin };
+    UNIT_CIRCLE_CACHE.set(steps, entry);
+  }
+  return entry;
+}
+
 function circlePolygon(center: Vec2, r: number, steps = 20): Vec2[] {
-  return Array.from({ length: steps }, (_, i) => {
-    const a = (i / steps) * Math.PI * 2;
-    return { x: center.x + r * Math.cos(a), y: center.y + r * Math.sin(a) };
-  });
+  const { cos, sin } = unitCircle(steps);
+  const cx = center.x;
+  const cy = center.y;
+  const out = new Array<Vec2>(steps);
+  for (let i = 0; i < steps; i++) {
+    out[i] = { x: cx + r * cos[i]!, y: cy + r * sin[i]! };
+  }
+  return out;
 }
 
 function boxesOverlap(a: PartLabelBox, b: PartLabelBox): boolean {
   return a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y;
 }
 
-function worldTextBox(at: Vec2, text: string, sizeMm: number, viewScale: number, anchor: "start" | "middle" | "end" = "middle"): PartLabelBox {
+function worldTextBox(at: Vec2, text: string, sizeMm: number, viewScale: number, anchor: "start" | "middle" | "end" = "middle", rotationDeg = 0): PartLabelBox {
   const h = sizeMm * viewScale;
   const w = Math.max(h * 0.75, text.length * sizeMm * 0.74 * viewScale);
   const padX = 1.2 * viewScale;
   const padY = 0.55 * viewScale;
-  const minX = anchor === "start" ? at.x : anchor === "end" ? at.x - w : at.x - w / 2;
-  return {
-    min: { x: minX - padX, y: at.y - h / 2 - padY },
-    max: { x: minX + w + padX, y: at.y + h / 2 + padY },
-  };
+  const x0 = (anchor === "start" ? 0 : anchor === "end" ? -w : -w / 2) - padX;
+  const x1 = x0 + w + 2 * padX;
+  const y0 = -h / 2 - padY;
+  const y1 = h / 2 + padY;
+  if (!rotationDeg) {
+    return {
+      min: { x: at.x + x0, y: at.y + y0 },
+      max: { x: at.x + x1, y: at.y + y1 },
+    };
+  }
+  const rad = (rotationDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [lx, ly] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const) {
+    const wx = at.x + lx * c - ly * s;
+    const wy = at.y + lx * s + ly * c;
+    if (wx < minX) minX = wx;
+    if (wy < minY) minY = wy;
+    if (wx > maxX) maxX = wx;
+    if (wy > maxY) maxY = wy;
+  }
+  return { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } };
 }
 
 /** Pick a collision-free world-mm position for a part's default mark outside its symbol bounds. */
@@ -1420,31 +1609,45 @@ export function drawPartSymbol(
       case "text": {
         const baseAt = w(s.at);
         const uScale = s.units === "paper" ? viewScale * symScale : 1;
+        const withPart = s.orientation === "with_part";
+        const rotDeg = withPart ? part.rotationDeg : 0;
         let anchor = s.anchor;
         let rawAt = baseAt;
         if (s.uprightOffset) {
-          let ox = s.uprightOffset[0];
-          const oy = s.uprightOffset[1];
-          // When a wall-mounted part faces -X (mounted on an east/right wall), a positive
-          // start-anchored uprightOffset (+X) would push the label back into the host wall;
-          // mirror it to the room-facing side (-X, end-anchored) so labels stay clear of walls.
-          const normal = sub(w({ x: 0, y: 1 }), part.position);
-          if (anchor === "start" && ox > 0 && normal.x < -0.5) {
-            ox = -ox;
-            anchor = "end";
-          } else if (anchor === "end" && ox < 0 && normal.x > 0.5) {
-            ox = -ox;
-            anchor = "start";
+          if (withPart) {
+            rawAt = w({ x: s.at.x + s.uprightOffset[0] * uScale, y: s.at.y + s.uprightOffset[1] * uScale });
+          } else {
+            let ox = s.uprightOffset[0];
+            const oy = s.uprightOffset[1];
+            // When a wall-mounted part faces -X (mounted on an east/right wall), a positive
+            // start-anchored uprightOffset (+X) would push the label back into the host wall;
+            // mirror it to the room-facing side (-X, end-anchored) so labels stay clear of walls.
+            const normal = sub(w({ x: 0, y: 1 }), part.position);
+            if (anchor === "start" && ox > 0 && normal.x < -0.5) {
+              ox = -ox;
+              anchor = "end";
+            } else if (anchor === "end" && ox < 0 && normal.x > 0.5) {
+              ox = -ox;
+              anchor = "start";
+            }
+            rawAt = { x: baseAt.x + ox * uScale, y: baseAt.y + oy * uScale };
           }
-          rawAt = { x: baseAt.x + ox * uScale, y: baseAt.y + oy * uScale };
         }
         // Paper-space symbols plot at fixed paper mm (`heightMm * symScale`); model-space symbols plot
         // proportionally to their geometry (`heightMm / viewScale`, already scaled by `minPaperMm` boost in `part-outline.ts`).
         const sizeMm = s.units === "paper" ? s.heightMm * symScale : Math.max(0.65, Math.min(4.5, s.heightMm / viewScale));
-        // SVG/PDF text `y` is the baseline; shift down by 0.35em (negative world Y) so centered glyphs ("S", "J", "OS") sit dead-center.
-        const at = { x: rawAt.x, y: rawAt.y - sizeMm * 0.35 * viewScale };
-        text(at, s.text, sizeMm, anchor, s.mask ? { mask: true } : undefined);
-        const tb = worldTextBox(rawAt, s.text, sizeMm, viewScale, anchor ?? "middle");
+        // SVG/PDF text `y` is the baseline; shift down by 0.35em along local -Y so centered glyphs sit dead-center.
+        const shift = sizeMm * 0.35 * viewScale;
+        const rad = (rotDeg * Math.PI) / 180;
+        const at = withPart && rotDeg
+          ? { x: rawAt.x + Math.sin(rad) * shift, y: rawAt.y - Math.cos(rad) * shift }
+          : { x: rawAt.x, y: rawAt.y - shift };
+        const style: TextDrawStyle | undefined =
+          s.mask || rotDeg
+            ? { ...(s.mask ? { mask: true } : {}), ...(rotDeg ? { rotationDeg: rotDeg } : {}) }
+            : undefined;
+        text(at, s.text, sizeMm, anchor, style);
+        const tb = worldTextBox(rawAt, s.text, sizeMm, viewScale, anchor ?? "middle", rotDeg);
         growBox(bb, tb.min);
         growBox(bb, tb.max);
         addLabelBox(opts.takenBoxes, tb);
@@ -1740,7 +1943,7 @@ export function drawPartClearancesBatch(
 /** A placed part's clearance zones in plan: a dashed outline each, with wrapped text kept strictly inside the zone. */
 export function drawPartClearances(model: ModelState, part: PartInstance, line: LineFn, text: TextFn, viewScale = DEFAULT_SYMBOL_SCALE, takenBoxes?: PartLabelStore): void {
   const zones: BatchedClearanceZone[] = partClearances(model, part).map((z) => ({
-    name: z.name,
+    name: clearanceLabel(z),
     corners: z.corners,
     line,
     text,

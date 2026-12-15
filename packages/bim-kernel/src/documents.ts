@@ -1,5 +1,5 @@
 import type { DimSpec, TagSpec } from "./annotation/annotations";
-import type { BattSpec, ComponentPlacement, DraftingCategory, LineStyle, RegionFill } from "./annotation/detailing";
+import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
 import type { SheetFigureSpec } from "./annotation/figures";
 import type { SheetMarkupSpec } from "./annotation/markups";
 import type { RichTextNote } from "./annotation/rich-text";
@@ -7,6 +7,7 @@ import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
 import type { CropBox3d, View3dCamera } from "./view3d";
+import type { ViewAtmosphere } from "./view-atmosphere";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
@@ -100,8 +101,83 @@ export function isVerticalView(viewType: ViewType): boolean {
 }
 
 /** Categories a view can switch off. Linked models are switched per reference in `references`. */
-export const VIEW_CATEGORIES = ["duct", "duct_fitting", "pipe", "air_terminal", "equipment", "walls", "doors_windows", "rooms", "grids", "structure", "tags", "dimensions", "electrical_devices", "lighting_fixtures", "electrical_equipment", "insulation", "opening_tags"] as const;
+export const VIEW_CATEGORIES = ["duct", "duct_fitting", "pipe", "air_terminal", "equipment", "walls", "doors_windows", "rooms", "grids", "structure", "tags", "dimensions", "electrical_devices", "lighting_fixtures", "electrical_equipment", "insulation", "opening_tags", "run_labels", "part_marks", "space_labels", "explicit_tags"] as const;
 export type ViewCategory = (typeof VIEW_CATEGORIES)[number];
+
+/**
+ * Granular view-level annotation and run-graphics visibility toggles accepted by `hideDrafting`.
+ * Each maps directly onto one canonical `ViewCategory` in `view.props.hiddenCategories` so scripts,
+ * view templates, and the editor's Visibility / Graphics dialog always share one source of truth:
+ * - `"run_labels"` (alias `"pipe_labels"`) -> `"run_labels"`
+ * - `"run_insulation"` -> `"insulation"` (hides run/fitting insulation graphics while keeping insulation in model & schedules)
+ * - `"part_marks"` -> `"part_marks"`
+ * - `"space_labels"` (alias `"room_labels"`) -> `"space_labels"`
+ * - `"explicit_tags"` -> `"explicit_tags"` (hides explicit placed tags except room/space name tags)
+ */
+export const GRANULAR_HIDE_DRAFTING = ["run_labels", "run_insulation", "part_marks", "space_labels", "explicit_tags"] as const;
+export type GranularHideDrafting = (typeof GRANULAR_HIDE_DRAFTING)[number];
+
+/** Canonical `ViewCategory` backing each granular `hideDrafting` toggle. */
+export const GRANULAR_HIDE_DRAFTING_CATEGORY: Readonly<Record<GranularHideDrafting, ViewCategory>> = {
+  run_labels: "run_labels",
+  run_insulation: "insulation",
+  part_marks: "part_marks",
+  space_labels: "space_labels",
+  explicit_tags: "explicit_tags",
+};
+
+/** Set of the canonical `ViewCategory` ids managed by granular `hideDrafting` toggles. */
+export const GRANULAR_HIDE_DRAFTING_CATEGORIES: ReadonlySet<ViewCategory> = new Set(Object.values(GRANULAR_HIDE_DRAFTING_CATEGORY));
+
+/** Aliases accepted in `hideDrafting` lists and normalized onto canonical `GRANULAR_HIDE_DRAFTING` tokens. */
+export const HIDE_DRAFTING_ALIASES: Readonly<Record<"pipe_labels" | "room_labels", GranularHideDrafting>> = {
+  pipe_labels: "run_labels",
+  room_labels: "space_labels",
+};
+
+/** Every token accepted by `hideDrafting` on views and view templates: classic `DRAFTING_CATEGORIES` plus granular tokens and aliases. */
+export const HIDE_DRAFTING = [
+  ...DRAFTING_CATEGORIES,
+  ...GRANULAR_HIDE_DRAFTING,
+  "pipe_labels",
+  "room_labels",
+] as const;
+export type HideDrafting = (typeof HIDE_DRAFTING)[number];
+
+const DRAFTING_CATEGORY_SET: ReadonlySet<string> = new Set(DRAFTING_CATEGORIES);
+const GRANULAR_HIDE_DRAFTING_SET: ReadonlySet<string> = new Set(GRANULAR_HIDE_DRAFTING);
+
+/** Partition a mixed `HideDrafting` list into canonical `DraftingCategory` items and granular `GranularHideDrafting` toggles. */
+export function partitionHideDrafting(tokens: readonly HideDrafting[]): {
+  readonly drafting: DraftingCategory[];
+  readonly granular: GranularHideDrafting[];
+  readonly categories: ViewCategory[];
+} {
+  const drafting: DraftingCategory[] = [];
+  const granular: GranularHideDrafting[] = [];
+  const categories: ViewCategory[] = [];
+  for (const token of tokens) {
+    if (DRAFTING_CATEGORY_SET.has(token)) {
+      const d = token as DraftingCategory;
+      if (!drafting.includes(d)) drafting.push(d);
+    } else {
+      const g = token in HIDE_DRAFTING_ALIASES ? HIDE_DRAFTING_ALIASES[token as keyof typeof HIDE_DRAFTING_ALIASES] : GRANULAR_HIDE_DRAFTING_SET.has(token) ? (token as GranularHideDrafting) : null;
+      if (g && !granular.includes(g)) {
+        granular.push(g);
+        categories.push(GRANULAR_HIDE_DRAFTING_CATEGORY[g]);
+      }
+    }
+  }
+  return { drafting, granular, categories };
+}
+
+/** True when a view hides the canonical category backing a granular `hideDrafting` toggle (via `hiddenCategories` or `categoryOverrides`). */
+export function hasHiddenDrafting(view: Pick<ViewElement, "props">, token: GranularHideDrafting): boolean {
+  const cat = GRANULAR_HIDE_DRAFTING_CATEGORY[token];
+  const ov = view.props?.categoryOverrides?.[cat];
+  if (ov?.visible !== undefined) return ov.visible === false;
+  return view.props?.hiddenCategories?.includes(cat) === true;
+}
 
 export type DetailLevel = "coarse" | "medium" | "fine";
 
@@ -109,9 +185,10 @@ export type DetailLevel = "coarse" | "medium" | "fine";
  * How a view draws model geometry. Wireframe: every edge, nothing hides
  * anything. Hidden line: edges behind nearer elements are removed (or dashed,
  * with hidden lines shown). Shaded: surfaces filled grey, nearer over farther,
- * no edges. Shaded with edges: both.
+ * no edges. Shaded with edges: both. Realistic: physically based materials,
+ * ambient occlusion, sky lighting, and shadows in 3D (filled surfaces in 2D).
  */
-export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges"] as const;
+export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges", "realistic"] as const;
 export type VisualStyle = (typeof VISUAL_STYLES)[number];
 
 /** How a cut duct or pipe is filled in a section: an X across the shape, solid, or 45° hatch. */
@@ -177,15 +254,18 @@ export type ViewTopRef = (typeof VIEW_TOP_REFS)[number];
 /** Peers that store and evaluate level-relative view range (`viewTopRef`) and Project Browser view grouping/sorting (`browserGroup`, `sortOrder`). */
 export const VIEW_RANGE_AND_BROWSER_FEATURE = "views:range_and_browser";
 
+/** Peers that store and render reflected ceiling plan floor underlays (`ViewProps.showFloorUnderlay`). */
+export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
+
 /** Peers that store and resolve reusable first-class view templates (`view_template` elements & `ViewProps.viewTemplateId`). */
 export const VIEW_TEMPLATES_FEATURE = "views:templates";
 
 /**
  * Property groups a `view_template` can control and lock across all bound views.
- * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`
+ * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
- * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `cutPattern`
- * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`
+ * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`
+ * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
@@ -200,6 +280,17 @@ export const VIEW_TEMPLATE_LOCK_KEYS = [
   "pack_props",
 ] as const;
 export type ViewTemplateLockKey = (typeof VIEW_TEMPLATE_LOCK_KEYS)[number];
+
+/** Canonical mapping from every `ViewTemplateLockKey` to the kernel `ViewProps` keys it owns (add-on `pack_props` own all keys outside `KNOWN_VIEW_TEMPLATE_KERNEL_KEYS`). */
+export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey, readonly (keyof ViewProps)[]>> = {
+  view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
+  category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
+  detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
+  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere"],
+  discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
+  annotations: ["hideDeviceMarks", "showClearanceLabels"],
+  pack_props: [],
+};
 
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
@@ -230,13 +321,18 @@ export interface ResolvedViewProps {
   readonly lockedGroups: ReadonlySet<ViewTemplateLockKey>;
 }
 
-const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
+/** All kernel-owned `ViewProps` keys (templateable and view-instance-only); any other key is treated as add-on `pack_props`. */
+export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
+  "viewTemplateId",
+  "level",
+  "levelElevationMm",
   "scale",
   "cutHeightMm",
   "viewDepthMm",
   "viewBottomMm",
   "viewTopMm",
   "viewTopRef",
+  "showFloorUnderlay",
   "browserGroup",
   "sortOrder",
   "discipline",
@@ -253,6 +349,8 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "detailLevel",
   "showLineCodes",
   "offsetStackedRuns",
+  "stackedRunSpacingMm",
+  "stackedRunCallout",
   "showReferenceDisciplines",
   "symbolScale",
   "visualStyle",
@@ -261,6 +359,11 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "lineWeights",
   "categoryOverrides",
   "cutPattern",
+  "section",
+  "profile",
+  "cropView",
+  "cropPolygon",
+  "showCropBox",
   "annotationCrop",
   "annotationCropOffsetMm",
   "phaseId",
@@ -269,11 +372,32 @@ const KNOWN_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "orientation",
   "workingAngleDeg",
   "projection",
-  "viewTemplateId",
+  "schedule",
+  "formSchedule",
+  "scheduleV2",
+  "diagram",
   "linkedElementIds",
   "linkedSystemIds",
   "lastReviewedRevision",
+  "camera3d",
+  "cropBox3d",
+  "atmosphere",
+  "workingFor",
 ]);
+
+function isPlainTemplateRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function cloneTemplateValue<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => cloneTemplateValue(item)) as unknown as T;
+  if (isPlainTemplateRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) out[k] = cloneTemplateValue(v);
+    return out as unknown as T;
+  }
+  return value;
+}
 
 /**
  * Resolve a view's effective `ViewProps` by applying its bound `view_template` (if any).
@@ -292,49 +416,31 @@ export function resolveViewProps(
   const locked = new Set<ViewTemplateLockKey>(tpl.locks);
   const next: Record<string, unknown> = { ...base };
   const tp = tpl.props as Readonly<Record<string, unknown>>;
-  const copyIfDefined = (keys: readonly string[]) => {
+  const copyIfDefined = (keys: readonly (keyof ViewProps)[]) => {
     for (const k of keys) {
       if (tp[k] !== undefined) next[k] = tp[k];
     }
   };
   if (locked.has("view_range")) {
     // Replace the entire view-range tuple cleanly so stale view-level overrides don't leak past a template.
-    delete next.cutHeightMm;
-    delete next.viewTopMm;
-    delete next.viewTopRef;
-    delete next.viewBottomMm;
-    delete next.viewDepthMm;
-    copyIfDefined(["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm"]);
+    for (const k of VIEW_TEMPLATE_LOCK_GROUP_KEYS.view_range) delete next[k];
+    copyIfDefined(VIEW_TEMPLATE_LOCK_GROUP_KEYS.view_range);
   }
-  if (locked.has("category_overrides")) {
-    copyIfDefined(["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"]);
-  }
-  if (locked.has("detail_level")) {
-    copyIfDefined(["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "cutPattern"]);
-  }
-  if (locked.has("visual_style")) {
-    copyIfDefined(["visualStyle", "showHiddenLines", "hiddenLineCategories"]);
-  }
-  if (locked.has("discipline")) {
-    copyIfDefined(["discipline", "browserGroup", "showReferenceDisciplines"]);
-  }
-  if (locked.has("annotations")) {
-    copyIfDefined(["hideDeviceMarks", "showClearanceLabels"]);
+  for (const group of VIEW_TEMPLATE_LOCK_KEYS) {
+    if (group === "view_range" || group === "pack_props" || !locked.has(group)) continue;
+    copyIfDefined(VIEW_TEMPLATE_LOCK_GROUP_KEYS[group]);
   }
   if (locked.has("pack_props")) {
     for (const [k, v] of Object.entries(tp)) {
-      if (!KNOWN_TEMPLATE_KERNEL_KEYS.has(k) && v !== undefined) {
+      if (!KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(k) && v !== undefined) {
         const cur = next[k];
-        if (
-          typeof cur === "object" &&
-          cur !== null &&
-          !Array.isArray(cur) &&
-          typeof v === "object" &&
-          v !== null &&
-          !Array.isArray(v)
-        ) {
-          // Template keys override the view's style settings while preserving view-local drafting state (e.g. per-wire hints).
-          next[k] = { ...(cur as Record<string, unknown>), ...(v as Record<string, unknown>) };
+        if (isPlainTemplateRecord(cur) && isPlainTemplateRecord(v)) {
+          // Template keys override the view's style settings while preserving view-local drafting hints.
+          const { hints: _tplHints, ...tplRest } = v;
+          next[k] = { ...cur, ...tplRest };
+        } else if (isPlainTemplateRecord(v)) {
+          const { hints: _tplHints, ...tplRest } = v;
+          if (Object.keys(tplRest).length > 0) next[k] = tplRest;
         } else {
           next[k] = v;
         }
@@ -342,6 +448,83 @@ export function resolveViewProps(
     }
   }
   return { props: next as ViewProps, template: tpl, lockedGroups: locked };
+}
+
+/**
+ * Extract reusable template properties from a view's resolved props for the chosen lock groups.
+ * Excludes view-instance-only fields and strips per-view drafting `hints` inside add-on `pack_props`.
+ */
+export function extractTemplateProps(
+  resolvedProps: ViewProps,
+  locks: readonly ViewTemplateLockKey[],
+): ViewTemplateProps {
+  const lockSet = new Set<ViewTemplateLockKey>(locks);
+  const raw = resolvedProps as Readonly<Record<string, unknown>>;
+  const out: Record<string, unknown> = {};
+
+  for (const group of VIEW_TEMPLATE_LOCK_KEYS) {
+    if (group === "pack_props" || !lockSet.has(group)) continue;
+    for (const key of VIEW_TEMPLATE_LOCK_GROUP_KEYS[group]) {
+      const value = raw[key];
+      if (value !== undefined) out[key] = cloneTemplateValue(value);
+    }
+  }
+
+  if (lockSet.has("pack_props")) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (KNOWN_VIEW_TEMPLATE_KERNEL_KEYS.has(key) || value === undefined) continue;
+      if (isPlainTemplateRecord(value)) {
+        const cleaned: Record<string, unknown> = {};
+        for (const [subKey, subVal] of Object.entries(value)) {
+          if (subKey === "hints" || subVal === undefined) continue;
+          cleaned[subKey] = cloneTemplateValue(subVal);
+        }
+        if (Object.keys(cleaned).length > 0) out[key] = cleaned;
+      } else {
+        out[key] = cloneTemplateValue(value);
+      }
+    }
+  }
+
+  return out as ViewTemplateProps;
+}
+
+/**
+ * Bake a view's resolved template properties directly into its own `ViewProps` and omit `viewTemplateId`.
+ * Filters baked keys to those legal for `view.viewType` and merges add-on `pack_props` without overwriting
+ * view-local `hints`. When no live template is bound, returns `view.props` with `viewTemplateId` omitted.
+ */
+export function bakeResolvedTemplateProps(
+  elements: Readonly<Record<string, BimElement>>,
+  view: Pick<ViewElement, "viewType" | "props">,
+): ViewProps {
+  const base: ViewProps = view.props ?? {};
+  const resolved = resolveViewProps(elements, view);
+  if (!resolved.template) {
+    const { viewTemplateId: _dropped, ...rest } = base;
+    return cloneTemplateValue(rest);
+  }
+  const { viewTemplateId: _dropped, ...merged } = resolved.props;
+  const out = cloneTemplateValue(merged) as Record<string, unknown>;
+  const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
+  if (view.viewType !== "ceiling_plan") {
+    delete out.showFloorUnderlay;
+  }
+  if (!isPlan) {
+    delete out.cutHeightMm;
+    delete out.viewTopMm;
+    delete out.viewTopRef;
+    delete out.viewBottomMm;
+    delete out.viewDepthMm;
+  }
+  if (view.viewType !== "three_d") {
+    delete out.atmosphere;
+  }
+  if ((view.viewType === "schedule" || Boolean(base.diagram)) && out.scale !== undefined && out.scale !== 1) {
+    if (base.scale !== undefined) out.scale = base.scale;
+    else delete out.scale;
+  }
+  return out as ViewProps;
 }
 
 /** Return a copy of `view` with its `props` resolved through any bound `view_template` (returns `view` untouched when unbound). */
@@ -375,6 +558,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly viewTopMm?: number;
   /** Plans: reference datum for `viewTopMm` (`"associated_level"`, `"level_above"`, or `"unlimited"`). Absent: associated level when `viewTopMm` is set, else automatic to next level. */
   readonly viewTopRef?: ViewTopRef;
+  /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. Absent: off. */
+  readonly showFloorUnderlay?: boolean;
   /** Optional Project Browser folder/group label for organizing views alongside sheets. */
   readonly browserGroup?: string;
   /** Optional numeric sort key for ordering views in the Project Browser. */
@@ -404,8 +589,12 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly detailLevel?: DetailLevel;
   /** Plans: print repeating inline service codes (CW, SAN, G…) inside single-line runs when the service or system defines one. Absent: on. */
   readonly showLineCodes?: boolean;
-  /** Plans: visually offset horizontally stacked single-line runs at different elevations so coincident lines stay readable without moving 3D geometry. Absent: on for single-line runs. */
+  /** Plans: visually offset horizontally stacked single-line runs at different elevations so coincident lines stay readable without moving 3D geometry. Absent: on for floor plans, off for ceiling plans (pass `true` to opt in on ceiling plans). */
   readonly offsetStackedRuns?: boolean;
+  /** Plans: paper-space spacing between visually offset stacked single-line runs (paper mm, 0.6–6.0). Absent: 1.6. */
+  readonly stackedRunSpacingMm?: number;
+  /** Plans: emit a combined multi-line callout tag (service code, nominal size, and elevation) for each stacked single-line run group, suppressing redundant per-segment labels on grouped runs. Absent: off. */
+  readonly stackedRunCallout?: boolean;
   /** Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view). */
   readonly showReferenceDisciplines?: readonly string[];
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
@@ -442,7 +631,7 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly annotationCrop?: boolean;
   /** Paper mm notes may reach past the crop box when annotation crop is on. Absent: 6. */
   readonly annotationCropOffsetMm?: number;
-  /** The phase the view shows the model as of. Absent: the latest phase. */
+  /** The phase the view shows the model as of. Absent: the model's active phase. */
   readonly phaseId?: string;
   /** How new, existing, demolished and temporary elements draw. Absent: Show all. */
   readonly phaseFilterId?: string;
@@ -472,6 +661,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly camera3d?: View3dCamera;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
   readonly cropBox3d?: CropBox3d;
+  /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */
+  readonly atmosphere?: ViewAtmosphere;
   /** 3D views only: the user id whose working 3D view this is. */
   readonly workingFor?: string;
 }
@@ -557,7 +748,10 @@ export type PlanOrientation = (typeof PLAN_ORIENTATIONS)[number];
 
 export const DEFAULT_ANNOTATION_CROP_OFFSET_MM = 6;
 
-export const TITLE_BLOCK_TYPES = ["arch_d_mutinybim", "ansi_b_mutinybim"] as const;
+export const TITLE_BLOCK_TYPES = [
+  "arch_d_mutinybim", "ansi_b_mutinybim",
+  "iso_a0_mutinybim", "iso_a1_mutinybim", "iso_a2_mutinybim", "iso_a3_mutinybim", "iso_a4_mutinybim",
+] as const;
 export type TitleBlockType = (typeof TITLE_BLOCK_TYPES)[number];
 
 /** Editable title block text. Free-form keys beyond these print in order. */
@@ -675,6 +869,12 @@ export interface DrawingItem {
 export const PAPER_SIZES: Record<TitleBlockType, Vec2> = {
   arch_d_mutinybim: { x: 36 * 25.4, y: 24 * 25.4 },
   ansi_b_mutinybim: { x: 17 * 25.4, y: 11 * 25.4 },
+  // ISO 216 trimmed sheet sizes in millimetres, in landscape orientation.
+  iso_a0_mutinybim: { x: 1189, y: 841 },
+  iso_a1_mutinybim: { x: 841, y: 594 },
+  iso_a2_mutinybim: { x: 594, y: 420 },
+  iso_a3_mutinybim: { x: 420, y: 297 },
+  iso_a4_mutinybim: { x: 297, y: 210 },
 };
 
 /** A sheet's paper: its library title block's, else its built-in title block's. */

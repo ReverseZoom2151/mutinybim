@@ -20,15 +20,13 @@ import { Label } from '../../ui/label'
 import { RadioGroup, RadioGroupItem } from '../../ui/radio-group'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../../ui/select'
 import { Spinner } from '../../ui/spinner'
-import { VIEW_TYPE_LABEL, type CreatableViewType } from './types'
+import { VIEW_TYPE_LABEL, newId, type CreatableViewType } from './types'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { loadTitleBlocksFrom, type TitleBlockChoice } from './title-blocks-client'
 import { ParameterInput } from './ParameterInput'
-
-const TITLE_BLOCK_LABEL: Record<TitleBlockType, string> = {
-  arch_d_mutinybim: 'ARCH D, 36" x 24"',
-  ansi_b_mutinybim: 'ANSI B, 17" x 11"',
-}
+import { SHEET_DISCIPLINE_NONE, sheetDisciplineChoices, suggestSheetDiscipline } from './sheet-category'
+import { PAPER_NAMES, builtInTitleBlockLabel, isoSheetPaperLabel } from './sheet-paper-label'
+import { TitleBlockGraphicDialog, createStarterGraphicTitleBlock } from './TitleBlockGraphicDialog'
 
 const SHEET_FIELDS: ReadonlyArray<{ key: string; label: string; hint?: string }> = [
   { key: 'project_name', label: 'Project' },
@@ -65,6 +63,7 @@ const paperWords = (paper: { readonly x: number; readonly y: number }) => `${Mat
 
 const BUILT_IN = 'builtin:'
 const LIBRARY = 'library:'
+const SHEET_GRAPHIC = 'sheet:graphic'
 
 /** The title blocks a sheet can take: the built-in ones, then the firm library's (default first). */
 function useLibraryTitleBlocks(): { readonly choices: readonly TitleBlockChoice[]; readonly note: string | null; readonly loading: boolean } {
@@ -298,11 +297,19 @@ export function SheetDialog({
   /** Open Project info, where the facts every sheet prints are filled in once. */
   onProjectInfo?: () => void
   onCancel: () => void
-  /** `titleBlockRow`: a firm title block copied onto the sheet; null: the built-in `titleBlock`. */
-  onSave: (input: { number: string; name: string; titleBlock: TitleBlockType; titleBlockRow: TitleBlockRow | null; fields: Record<string, string> }) => string | null | Promise<string | null>
+  /** `titleBlockRow`: a firm title block copied onto the sheet; null: the built-in `titleBlock`. `discipline` and `group` are null when cleared. */
+  onSave: (input: { number: string; name: string; titleBlock: TitleBlockType; titleBlockRow: TitleBlockRow | null; fields: Record<string, string>; discipline: string | null; group: string | null }) => string | null | Promise<string | null>
 }) {
   const [number, setNumber] = useState(sheet?.number ?? suggestedNumber)
   const [name, setName] = useState(sheet?.title ?? 'Mechanical plan')
+  const [disciplineTouched, setDisciplineTouched] = useState(sheet != null)
+  const [discipline, setDiscipline] = useState(() => {
+    const stored = sheet?.props?.discipline?.trim()
+    if (sheet) return stored || SHEET_DISCIPLINE_NONE
+    return suggestSheetDiscipline(suggestedNumber) ?? SHEET_DISCIPLINE_NONE
+  })
+  const [group, setGroup] = useState(sheet?.props?.group ?? '')
+  const choices = sheetDisciplineChoices(discipline === SHEET_DISCIPLINE_NONE ? [] : [discipline])
   const [titleBlock, setTitleBlock] = useState<TitleBlockType>(sheet?.props?.titleBlock ?? 'arch_d_mutinybim')
   const library = useLibraryTitleBlocks()
   const keptRow = sheet?.props?.titleBlockRow ?? null
@@ -312,12 +319,31 @@ export function SheetDialog({
   const choice = picked ?? (firmDefault ? `${LIBRARY}${firmDefault.id}` : library.loading ? null : `${BUILT_IN}arch_d_mutinybim`)
   const libraryChoice = choice?.startsWith(LIBRARY) ? library.choices.find((c) => `${LIBRARY}${c.id}` === choice) : undefined
   // The sheet's own copy stays as it was unless another title block is picked.
-  const row: TitleBlockRow | null = choice?.startsWith(LIBRARY) ? (keptRow && choice === `${LIBRARY}${keptRow.id}` ? keptRow : (libraryChoice?.row ?? null)) : null
+  const [graphic, setGraphic] = useState<TitleBlockRow | null>(null)
+  const [editing, setEditing] = useState<Pick<TitleBlockRow, 'name' | 'definition'> | null>(null)
+  const row = choice === SHEET_GRAPHIC ? graphic
+    : choice?.startsWith(LIBRARY) ? (keptRow && choice === `${LIBRARY}${keptRow.id}` ? keptRow : (libraryChoice?.row ?? null)) : null
   const [fields, setFields] = useState<Record<string, string>>(() => ({ ...(sheet?.props?.fields ?? {}) }))
   const { error, busy, run } = useSave(onCancel)
+  const onNumber = (value: string) => {
+    setNumber(value)
+    if (disciplineTouched) return
+    setDiscipline(suggestSheetDiscipline(value) ?? SHEET_DISCIPLINE_NONE)
+  }
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    void run(() => onSave({ number: number.trim(), name: name.trim(), titleBlock, titleBlockRow: row, fields }))
+    const browserGroup = group.trim()
+    void run(() =>
+      onSave({
+        number: number.trim(),
+        name: name.trim(),
+        titleBlock,
+        titleBlockRow: row,
+        fields,
+        discipline: discipline === SHEET_DISCIPLINE_NONE ? null : discipline,
+        group: browserGroup ? browserGroup.slice(0, 80) : null,
+      }),
+    )
   }
   const pick = (value: string) => {
     // In a form, the dropdown reports an empty pick when its value moves to an option that has not rendered
@@ -327,6 +353,21 @@ export function SheetDialog({
     const builtIn = TITLE_BLOCK_TYPES.find((t) => `${BUILT_IN}${t}` === value)
     if (builtIn) setTitleBlock(builtIn)
   }
+  if (editing) return (
+    <TitleBlockGraphicDialog
+      open
+      initialName={editing.name}
+      initialDefinition={editing.definition}
+      canPublish={false}
+      onClose={() => setEditing(null)}
+      onApplyToSheet={(input) => {
+        // Each edit is a sheet-local copy. Never reuse the source library row's identity.
+        setGraphic({ ...input, id: newId('sheet-title-block'), revision: 1 })
+        setPicked(SHEET_GRAPHIC)
+        setEditing(null)
+      }}
+    />
+  )
   const shownFields = row ? [...SHEET_FIELDS.filter((f) => f.key !== 'client' && f.key !== 'status'), ...LIBRARY_SHEET_FIELDS] : SHEET_FIELDS
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
@@ -334,17 +375,51 @@ export function SheetDialog({
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>{sheet ? `Sheet ${sheet.number}` : 'New sheet'}</DialogTitle>
-            <DialogDescription>{sheet ? 'Number, name and title block text.' : 'After it opens, drag views from the panel onto it.'}</DialogDescription>
+            <DialogDescription>{sheet ? 'Number, name, category and title block.' : 'After it opens, drag views from the panel onto it. Category follows the sheet number (E, M, P…) until you pick one.'}</DialogDescription>
           </DialogHeader>
           <FieldGroup>
             <div className="grid grid-cols-3 gap-3">
               <Field>
                 <FieldLabel htmlFor="sh-number">Number</FieldLabel>
-                <Input id="sh-number" value={number} onChange={(e) => setNumber(e.target.value)} required maxLength={40} autoFocus={!sheet} />
+                <Input id="sh-number" value={number} onChange={(e) => onNumber(e.target.value)} required maxLength={40} autoFocus={!sheet} />
               </Field>
               <Field className="col-span-2">
                 <FieldLabel htmlFor="sh-name">Name</FieldLabel>
                 <Input id="sh-name" value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} />
+              </Field>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field>
+                <FieldLabel htmlFor="sh-discipline">Discipline</FieldLabel>
+                <Select
+                  value={discipline}
+                  onValueChange={(value) => {
+                    setDiscipline(value)
+                    setDisciplineTouched(true)
+                  }}
+                >
+                  <SelectTrigger id="sh-discipline" data-testid="sheet-discipline" data-value={discipline}>
+                    <SelectValue placeholder="None (Other)" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value={SHEET_DISCIPLINE_NONE} data-testid="sheet-discipline-none">
+                        None (Other)
+                      </SelectItem>
+                      {choices.map((d) => (
+                        <SelectItem key={d.value} value={d.value} data-testid={`sheet-discipline-${d.value}`}>
+                          {d.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>Groups this sheet in the Sheets sidebar. None leaves it under Other unless a browser group is set.</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="sh-group">Browser group</FieldLabel>
+                <Input id="sh-group" data-testid="sheet-browser-group" value={group} onChange={(e) => setGroup(e.target.value)} maxLength={80} placeholder="Optional" />
+                <FieldDescription>When this is filled in, it is the sidebar heading. Leave it blank to group by Discipline, or under Other when neither is set.</FieldDescription>
               </Field>
             </div>
             <Field>
@@ -354,6 +429,7 @@ export function SheetDialog({
                   <SelectValue placeholder="Loading the firm's title blocks…" />
                 </SelectTrigger>
                 <SelectContent>
+                  {graphic && <SelectItem value={SHEET_GRAPHIC}>{graphic.name} (sheet copy)</SelectItem>}
                   {library.choices.length > 0 && (
                     <SelectGroup>
                       <SelectLabel>Firm library</SelectLabel>
@@ -375,12 +451,27 @@ export function SheetDialog({
                     <SelectLabel>Built in</SelectLabel>
                     {TITLE_BLOCK_TYPES.map((t) => (
                       <SelectItem key={t} value={`${BUILT_IN}${t}`}>
-                        {TITLE_BLOCK_LABEL[t]}
+                        {builtInTitleBlockLabel(t)}
                       </SelectItem>
                     ))}
                   </SelectGroup>
                 </SelectContent>
               </Select>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={choice === null || busy}
+                onClick={() => setEditing(row ?? {
+                  name: `${PAPER_NAMES[titleBlock]} graphic`,
+                  definition: {
+                    ...createStarterGraphicTitleBlock('right'),
+                    paperName: PAPER_NAMES[titleBlock],
+                    paperMm: sheetPaperSize({ props: { titleBlock } }),
+                  },
+                })}
+              >
+                {row ? 'Edit title block graphics' : 'New graphic title block'}
+              </Button>
               {library.note ? <FieldDescription>{library.note}</FieldDescription> : <FieldDescription>Firm title blocks and the default: Settings › MutinyBIM library › Title blocks.</FieldDescription>}
             </Field>
             <FieldDescription>
@@ -531,7 +622,7 @@ export function PrintDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Print {sheet.number} to PDF</DialogTitle>
-          <DialogDescription>A vector PDF at true scale, {paperWords(sheetPaperSize(sheet))}. Printing doesn&apos;t issue the sheet.</DialogDescription>
+          <DialogDescription>A vector PDF at true scale, {isoSheetPaperLabel(sheet) ?? paperWords(sheetPaperSize(sheet))}. Printing doesn&apos;t issue the sheet.</DialogDescription>
         </DialogHeader>
         {pendingOnSheet > 0 ? (
           <RadioGroup value={choice} onValueChange={(v) => setChoice(v === 'saved' ? 'saved' : 'wait')} className="gap-3">

@@ -7,7 +7,32 @@ import { scriptItemSchema, type ScriptItem } from "./items/script";
 import { designLimitItemSchema, type DesignLimitItem } from "./items/design-limit";
 import { lookupTableItemSchema, type LookupTableItem } from "./items/lookup-table";
 import { elementTypeItemSchema, type ElementTypeItem } from "./items/element-type";
-import { keynoteTableItemSchema, titleBlockItemSchema, type KeynoteTableItem, type TitleBlockItem } from "./items/sheet-items";
+import {
+  detailAssemblyItemSchema,
+  keynoteTableItemSchema,
+  specSheetItemSchema,
+  standardLegendItemSchema,
+  titleBlockItemSchema,
+  type DetailAssemblyItem,
+  type KeynoteTableItem,
+  type SpecSheetItem,
+  type StandardLegendItem,
+  type TitleBlockItem,
+} from "./items/sheet-items";
+import {
+  decisionTemplateItemSchema,
+  stageProgramTemplateItemSchema,
+  type DecisionTemplateItem,
+  type StageProgramTemplateItem,
+} from "./items/decision-template";
+import { visualAssetItemSchema, type VisualAssetItem } from "./items/visual-asset";
+import { materialItemSchema, type MaterialItem } from "./items/material";
+import {
+  operatingScheduleItemSchema,
+  performanceCurveItemSchema,
+  type OperatingScheduleItem,
+  type PerformanceCurveItem,
+} from "./items/performance";
 
 export { CONTENT_HASH_PATTERN, ITEM_ID_PATTERN };
 
@@ -89,7 +114,7 @@ export const classItemSchema = z.object({
   discipline: disciplineId,
   parent: classId.optional(),
   abstract: z.boolean().optional(),
-  ifc: z.object({ entity: text(80), predefinedType: text(80).optional(), objectType: text(80).optional(), typeEntity: text(80).optional(), schema: text(40).optional() }).optional(),
+  ifc: z.object({ entity: text(80), predefinedType: text(80).optional(), objectType: text(80).optional(), typeEntity: text(80).optional(), schema: text(40).optional(), requiresPredefinedType: z.boolean().optional() }).optional(),
   recognize: recognitionSchema.optional(),
   /** The category its instances draw under (`electrical_devices`, another class). Absent: the kernel's mapping, then its parent. */
   drawsUnder: z.string().refine(isRegistryIdShape, "a category id such as electrical_devices or fp.sprinkler_head").optional(),
@@ -250,8 +275,26 @@ export const libraryBundleSchema = z.object({
   titleBlocks: z.array(titleBlockItemSchema).max(200).default([]),
   /** Keynote tables (round 15): a firm's keynotes by key. */
   keynoteTables: z.array(keynoteTableItemSchema).max(500).default([]),
+  /** Reusable CSI / discipline specification sheets for sheet placement. */
+  specSheets: z.array(specSheetItemSchema).max(500).default([]),
+  /** Reusable 2D detail assembly references or inline firm definitions. */
+  detailAssemblies: z.array(detailAssemblyItemSchema).max(1000).default([]),
+  /** Reusable live-legend sheet presets (`LegendTableSpec`). */
+  standardLegends: z.array(standardLegendItemSchema).max(500).default([]),
   /** View templates: reusable view range, V/G override, and pack-graphics presets for firms and add-ons. */
   viewTemplates: z.array(viewTemplateItemSchema).max(500).default([]),
+  /** Reusable Firm Decision Library templates (Basis-of-Design determinations + public/firm-private rationale). */
+  decisionTemplates: z.array(decisionTemplateItemSchema).max(500).default([]),
+  /** Reusable Firm 4D Stage Program templates (WBS construction sequences + CPM predecessor logic). */
+  stageProgramTemplates: z.array(stageProgramTemplateItemSchema).max(200).default([]),
+  /** Cross-project 3D visual assets (`.glb`/`.gltf` meshes, vegetation, context models) stored in firm/community libraries. */
+  visualAssets: z.array(visualAssetItemSchema).max(2000).default([]),
+  /** Cross-project PBR surface & thermal materials stored in firm/community libraries. */
+  materials: z.array(materialItemSchema).max(2000).default([]),
+  /** Reusable equipment performance curves (`table_lookup`, `table_lookup_nd`, `quadratic`, `cubic`, `biquadratic`). */
+  performanceCurves: z.array(performanceCurveItemSchema).max(2000).default([]),
+  /** Reusable hourly/seasonal operating schedules referenced by part types and simulation runs. */
+  operatingSchedules: z.array(operatingScheduleItemSchema).max(1000).default([]),
 });
 
 export type ViewTemplateItem = z.infer<typeof viewTemplateItemSchema>;
@@ -288,7 +331,16 @@ export const ITEM_SECTIONS = {
   element_type: "elementTypes",
   title_block: "titleBlocks",
   keynote_table: "keynoteTables",
+  spec_sheet: "specSheets",
+  detail_assembly: "detailAssemblies",
+  standard_legend: "standardLegends",
   view_template: "viewTemplates",
+  decision_template: "decisionTemplates",
+  stage_program_template: "stageProgramTemplates",
+  visual_asset: "visualAssets",
+  material: "materials",
+  performance_curve: "performanceCurves",
+  operating_schedule: "operatingSchedules",
 } as const satisfies Record<string, keyof LibraryBundle>;
 
 export type LibraryItemType = keyof typeof ITEM_SECTIONS;
@@ -310,7 +362,16 @@ export interface ItemBodyByType {
   readonly element_type: ElementTypeItem;
   readonly title_block: TitleBlockItem;
   readonly keynote_table: KeynoteTableItem;
+  readonly spec_sheet: SpecSheetItem;
+  readonly detail_assembly: DetailAssemblyItem;
+  readonly standard_legend: StandardLegendItem;
   readonly view_template: ViewTemplateItem;
+  readonly decision_template: DecisionTemplateItem;
+  readonly stage_program_template: StageProgramTemplateItem;
+  readonly visual_asset: VisualAssetItem;
+  readonly material: MaterialItem;
+  readonly performance_curve: PerformanceCurveItem;
+  readonly operating_schedule: OperatingScheduleItem;
 }
 
 /** One item with its type: what providers return and what pins hold. */
@@ -332,7 +393,16 @@ export const ITEM_TYPE_LABELS: Readonly<Record<LibraryItemType, string>> = {
   element_type: "Element type",
   title_block: "Title block",
   keynote_table: "Keynote table",
+  spec_sheet: "Specification sheet",
+  detail_assembly: "Detail assembly",
+  standard_legend: "Standard legend",
   view_template: "View template",
+  decision_template: "Decision template",
+  stage_program_template: "4D stage program template",
+  visual_asset: "3D visual asset",
+  material: "PBR material",
+  performance_curve: "Performance curve",
+  operating_schedule: "Operating schedule",
 };
 
 const ITEM_SCHEMAS = {
@@ -351,7 +421,16 @@ const ITEM_SCHEMAS = {
   element_type: elementTypeItemSchema,
   title_block: titleBlockItemSchema,
   keynote_table: keynoteTableItemSchema,
+  spec_sheet: specSheetItemSchema,
+  detail_assembly: detailAssemblyItemSchema,
+  standard_legend: standardLegendItemSchema,
   view_template: viewTemplateItemSchema,
+  decision_template: decisionTemplateItemSchema,
+  stage_program_template: stageProgramTemplateItemSchema,
+  visual_asset: visualAssetItemSchema,
+  material: materialItemSchema,
+  performance_curve: performanceCurveItemSchema,
+  operating_schedule: operatingScheduleItemSchema,
 } as const;
 
 /** Pairs a body with its type. (TypeScript can't correlate a generic key with the union it indexes, hence the one assertion.) */

@@ -1,6 +1,7 @@
 import { defineExtensionPoint } from "../packs/contract";
 import type { ObjectClass } from "../registry/types";
 import type { BimElement, ElementId, Level, ParamValue, Partition } from "../types";
+import type { HostFromShape } from "./host-from-shape";
 import { KERNEL_IMPORT_RULES } from "./rules";
 import type { ImportGroup, ImportJoin, ImportPort, ImportProduct, ImportRuleResult } from "./types";
 
@@ -53,7 +54,7 @@ export interface ImportRuleContext {
   group(sourceId: string): ImportGroup | null;
   /** A record several products share (their type, their system), made once per key. */
   shared<T extends BimElement>(key: string, make: () => T | string): T | string;
-  /** Values the registry maps from the product's property sets (`ifc` homes on the class's fields), by parameter key. */
+  /** Values the registry maps from the product's IFC attributes or property sets (`ifc` homes on the class's fields), by parameter key. */
   values(product: ImportProduct): Readonly<Record<string, ParamValue>>;
   /**
    * Whether the file says the product is the class it resolved to, rather than `recognisedAs` (the class recognition
@@ -64,8 +65,18 @@ export interface ImportRuleContext {
   saysClass?(product: ImportProduct, recognisedAs: string | null): boolean;
   /** What every record remembers: the GlobalId and the linked model version. */
   provenance(product: ImportProduct): { readonly ifcGlobalId: string; readonly source: string };
-  /** A note for the report ("Door D-12's swing wasn't brought in"), once per text. */
+  /** A note for the report, once per text. */
   note(text: string): void;
+  /**
+   * The one wall a door or window the file doesn't link to a wall sits inside, found from where it is
+   * (`host-from-shape.ts`), or why there is none. Absent: hosts are only read from the file.
+   */
+  hostFromShape?(product: ImportProduct): HostFromShape;
+  /**
+   * The doors and windows in a wall: those the file links to it, and those the file links to no wall that sit inside
+   * it. Absent: none are known.
+   */
+  openingsIn?(wall: ImportProduct): readonly ImportProduct[];
 }
 
 /** What a rule that converts a group is given: the class the group resolved to, and the plan so far. */

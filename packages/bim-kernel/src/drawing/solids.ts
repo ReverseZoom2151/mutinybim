@@ -1,4 +1,5 @@
 import type { ViewCategory } from "../documents";
+import { rectangularBeamPrism } from "../elements/beam-prism";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { kindRowOf } from "../kinds/rows";
 import type { KindSolidShape } from "../registry/kind-row-faces";
@@ -8,7 +9,7 @@ import { localBounds, partToWorld, resolveGeometry } from "../parts";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { mountedPositions } from "../part-mount";
 import { flexRings } from "../routing/flex";
-import { fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
+import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { partViewCategory } from "../view-categories";
@@ -40,7 +41,8 @@ export interface Piece {
   readonly edge1: boolean;
 }
 
-export type SolidRole = "mep" | "architecture" | "equipment";
+const EQUIPMENT_CATEGORY = "equipment" as const;
+export type SolidRole = "mep" | "architecture" | typeof EQUIPMENT_CATEGORY;
 
 export interface ElementSolid {
   readonly owner: string;
@@ -131,7 +133,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
   switch (el.kind) {
     case "run_segment": {
       const z = levelElevation(model, el.levelId);
-      const category: ViewCategory = el.domain === "duct" ? "duct" : "pipe";
+      const category: ViewCategory = el.domain === "duct" ? "duct" : el.domain === "profile" ? EQUIPMENT_CATEGORY : "pipe";
       if (el.flex) {
         const rings = flexRings(el).map((r) => ({ ...r, center: lift(r.center, z) }));
         const pieces: Piece[] = [];
@@ -153,24 +155,28 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
         const f = l ? model.elements[l.elementId] : undefined;
         return f?.kind === "run_fitting" && f.family !== undefined;
       });
-      const piece = el.domain !== "conduit" && fromLibrary ? straightPiece(model.elements, el) : null;
+      const piece = fromLibrary ? straightPiece(model.elements, el) : null;
       const s = piece ? lift(piece.start, z) : a;
       const e = piece ? lift(piece.end, z) : b;
       // A riser is turned the way the elbows into it turn it.
       const rings = el.domain === "duct" ? segmentRings(model.elements, el) : null;
       const end0 = rings ? { ...rings.start, center: s } : sizeRing(s, along, el.size);
       const end1 = rings ? { ...rings.end, center: e } : sizeRing(e, along, el.size);
-      const pieces = piece && piece.lengthMm <= 0 ? [] : [loft(end0, end1, true, true)];
+      const pieces = piece && piece.lengthMm <= 0 ? []
+        : el.domain === "profile" && el.size.shape === "rect" && el.size.openWallMm !== undefined
+          ? openSectionTubes([{ rings: [end0, end1], faceted: true }], el.size).flatMap(({ rings: [from, to] }) =>
+            from && to ? [loft(from, to, true, true)] : [])
+          : [loft(end0, end1, true, true)];
       return { owner: el.id, category, role: "mep", pieces, centerline: [[a, b]], sizeMm: sizeWidth(el.size) };
     }
     case "run_fitting": {
       const z = levelElevation(model, el.levelId);
-      const category: ViewCategory = el.domain === "duct" ? "duct_fitting" : "pipe";
+      const category: ViewCategory = el.domain === "duct" ? "duct_fitting" : el.domain === "profile" ? EQUIPMENT_CATEGORY : "pipe";
       const center = lift(el.position, z);
       const centerline = el.ports.map((port) => [lift(port.position, z), center] as const);
       const size = el.ports[0]?.size;
       const pieces: Piece[] = [];
-      if (el.domain !== "conduit" && el.family !== undefined) {
+      if (el.family !== undefined) {
         for (const tube of fittingBody(model.elements, el).tubes) {
           const rings = tube.rings.map((r) => ({ ...r, center: lift(r.center, z) }));
           for (let i = 0; i + 1 < rings.length; i++) {
@@ -196,8 +202,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       const type = model.elements[el.typeId];
       if (type?.kind !== "part_type") return null;
       const z = levelElevation(model, el.levelId) + el.offsetMm;
-      const drawnAs = PART_CATEGORY[type.definition.category] ?? "equipment";
-      const role: SolidRole = drawnAs === "air_terminal" || drawnAs === "equipment" ? "equipment" : "mep";
+      const drawnAs = PART_CATEGORY[type.definition.category] ?? EQUIPMENT_CATEGORY;
+      const role: SolidRole = drawnAs === "air_terminal" || drawnAs === EQUIPMENT_CATEGORY ? EQUIPMENT_CATEGORY : "mep";
       const category = partViewCategory(model, el) ?? drawnAs;
       // A curb is real: drawn from the host up to the base under the part's footprint, so 3D, sections and elevations show what it stands on.
       const curb: Piece[] = [];
@@ -285,28 +291,10 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       };
     }
     case "beam": {
-      const d = sub(el.end, el.start);
-      const len = Math.hypot(d.x, d.y);
-      if (len < 1e-6) return null;
-      const u = { x: d.x / len, y: d.y / len };
-      const n = perp(u);
-      const halfW = 100;
-      const depth = 400;
-      const p = el.placement?.kind === "line" ? el.placement : null;
-      const startOff = p?.startOffsetMm ?? 0;
-      const endOff = p?.endOffsetMm ?? 0;
-      const vAlign = p?.vertical ?? "top";
-      const zShift = vAlign === "bottom" ? depth : vAlign === "center" ? depth / 2 : 0;
-      const zTopStart = floorMm + startOff + zShift;
-      const dz = endOff - startOff;
-      const tilt = Math.abs(dz) > 1e-6 ? { at: el.start, rise: { x: (dz / len) * u.x, y: (dz / len) * u.y } } : undefined;
-      const outline = [
-        { x: el.start.x + n.x * halfW, y: el.start.y + n.y * halfW },
-        { x: el.end.x + n.x * halfW, y: el.end.y + n.y * halfW },
-        { x: el.end.x - n.x * halfW, y: el.end.y - n.y * halfW },
-        { x: el.start.x - n.x * halfW, y: el.start.y - n.y * halfW },
-      ];
-      return { owner: el.id, category: "structure", role: BUILDING_ROLE, pieces: [prism(outline, zTopStart - depth, zTopStart, tilt, tilt)] };
+      const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
+      if (!block) return null;
+      const piece = prism(block.outline, block.z0, block.z1, block.tilt0, block.tilt1);
+      return { owner: el.id, category: "structure", role: BUILDING_ROLE, pieces: [piece] };
     }
     case "load_point": {
       // A short octagonal stub at its pipe end ("nub"), so it shows and can be picked in 3D.

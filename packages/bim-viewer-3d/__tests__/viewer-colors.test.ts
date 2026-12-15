@@ -18,6 +18,9 @@ describe("3D view colors come from the theme", () => {
     expect(hex(palette.edge.color)).toBe("#182126");
     expect(hex(palette.selectedEdge.color)).toBe("#5c6b00");
     expect(palette.selectedEdge.transparent).toBe(false);
+    expect(palette.selected.transparent).toBe(true);
+    expect(palette.selected.opacity).toBeLessThan(0.5);
+    expect(palette.selected.depthWrite).toBe(false);
     expect(palette.css("selectionOutline")).toBe("#5c6b00");
     expect(hex(palette.provisional.color)).toBe("#e3a33a");
     expect(palette.axes.map(hex)).toEqual(["#c8402f", "#3e8a3a", "#2f5fbf"]);
@@ -35,6 +38,20 @@ describe("3D view colors come from the theme", () => {
     expect(hex(selected.color)).toBe("#a8471b");
     expect(hex(background)).toBe("#ebe7df");
     expect(hex(palette.edge.color)).toBe(DEFAULT_VIEWER_COLORS.edges);
+  });
+
+  it("keeps dashed previous and solid applied outlines legible when the theme changes", () => {
+    const palette = new ViewerPalette({ hover: "#224488", selectionOutline: "#996600" });
+    const { redlineBefore, redlineAfter } = palette;
+    expect(hex(redlineBefore.color)).toBe("#224488");
+    expect(hex(redlineAfter.color)).toBe("#996600");
+    expect(redlineBefore).toBeInstanceOf(THREE.LineDashedMaterial);
+    expect(redlineAfter).not.toBeInstanceOf(THREE.LineDashedMaterial);
+    expect(redlineBefore.depthTest).toBe(false);
+    expect(redlineAfter.depthTest).toBe(false);
+    palette.apply({ hover: "#99ccff", selectionOutline: "#ffee88" });
+    expect(hex(redlineBefore.color)).toBe("#99ccff");
+    expect(hex(redlineAfter.color)).toBe("#ffee88");
   });
 
   it("logs and keeps the default for a color it can't read", () => {

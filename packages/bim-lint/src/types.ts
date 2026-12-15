@@ -1,3 +1,4 @@
+import type { LinkedSurfaceSource } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import type { Aabb, Convex, P3 } from "./geometry/convex";
 
@@ -29,13 +30,22 @@ export interface LinkedRef {
 }
 
 export interface Finding {
-  /** Stable: the rule plus the sorted element ids and linked GlobalIds. Acceptances suppress by it. */
+  /** Stable: the rule, the sorted element ids and linked GlobalIds, then the subject when there is one. Acceptances suppress by it. */
   readonly id: string;
   readonly rule: string;
   readonly severity: Severity;
   /** Ours, sorted. */
   readonly elementIds: readonly string[];
+  /** Additional records that affect this finding's scope, outside its stable identity. */
+  readonly dependencyIds?: readonly string[];
   readonly linked?: readonly LinkedRef[];
+  /**
+   * What the rule reviewed when that is not a model element: a library code,
+   * a saved table's edition, a pricing baseline digest ("pricing_baseline:<hash>").
+   * Part of the finding id so an acceptance covers this subject only and returns
+   * automatically when the reviewed subject changes.
+   */
+  readonly subject?: string;
   readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number };
   /** Plain words, at most 160 characters. */
   readonly message: string;
@@ -108,6 +118,48 @@ export interface LinkedModelIndex {
   readonly discipline: "architecture" | "structure" | "mep" | "other";
   readonly storeys: readonly LinkedStorey[];
   readonly elements: readonly LinkedElement[];
+}
+
+const LINKED_KIND_SET: ReadonlySet<string> = new Set(LINKED_KINDS);
+const LINKED_DISCIPLINE_SET: ReadonlySet<string> = new Set(["architecture", "structure", "mep", "other"]);
+
+function normalizeLinkedKind(raw: string): LinkedKind {
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "curtain_wall") return "wall";
+  return LINKED_KIND_SET.has(normalized) ? (normalized as LinkedKind) : "other";
+}
+
+function normalizeLinkedDiscipline(raw: LinkedSurfaceSource["discipline"]): LinkedModelIndex["discipline"] {
+  return raw && LINKED_DISCIPLINE_SET.has(raw) ? (raw as LinkedModelIndex["discipline"]) : "other";
+}
+
+/**
+ * Pure adapter from host/kernel `LinkedSurfaceSource` records to `bim-lint`
+ * `LinkedModelIndex` records: normalizes element kinds against `LINKED_KINDS`
+ * (`"curtain_wall"` -> `"wall"`, unknown -> `"other"`), preserves optional
+ * storey/discipline/hull metadata, and fills safe defaults (`null` / `[]` / `"other"`).
+ */
+export function linkedIndexesFromSources(sources: readonly LinkedSurfaceSource[]): readonly LinkedModelIndex[] {
+  return sources.map((source): LinkedModelIndex => {
+    const rawLinkId = "linkId" in source ? (source as { readonly linkId?: unknown }).linkId : undefined;
+    const linkId = typeof rawLinkId === "string" && rawLinkId.length > 0 ? rawLinkId : undefined;
+    return {
+      modelId: source.modelId,
+      ...(linkId !== undefined ? { linkId } : {}),
+      label: source.label,
+      discipline: normalizeLinkedDiscipline(source.discipline),
+      storeys: source.storeys ? source.storeys.map((s) => ({ name: s.name, elevationMm: s.elevationMm })) : [],
+      elements: source.elements.map((el): LinkedElement => ({
+        globalId: el.globalId,
+        name: el.name,
+        ifcClass: el.ifcClass,
+        kind: normalizeLinkedKind(el.kind),
+        storey: el.storey ?? null,
+        box: el.box,
+        ...(el.hull !== undefined ? { hull: el.hull } : {}),
+      })),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------

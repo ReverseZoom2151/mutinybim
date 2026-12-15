@@ -2,9 +2,10 @@ import { z } from "zod";
 import { lengthText, unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { viewFloorMm } from "./levels";
-import { localBounds, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
-import { placeClearance, resolveClearances, resolvePositionEnvelopes, type PlacedClearance } from "./part-model/clearance";
+import { localBounds, paramValue, partSweep, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
+import { placeClearance, resolveClearances, resolvePositionEnvelopes, type ClearanceFace, type PlacedClearance, type ResolvedEnvelope } from "./part-model/clearance";
 import type { Dim } from "./part-dim";
+import { mountPoint } from "./part-mount";
 import { pathLength, profileElevationAt } from "./placement/geometric-math";
 import { registerRevisionCarry } from "./revision-carry";
 import { elementsOfKind } from "./store";
@@ -27,9 +28,24 @@ const idSchema = z.string().min(1).max(200);
 export const HOST_SURFACES = ["slab", "roof"] as const;
 export type HostSurface = (typeof HOST_SURFACES)[number];
 
+const facePoint = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+
 export const partHostSchema = z.discriminatedUnion("kind", [
   /** One of our slabs; its top is its level's floor. */
   z.object({ kind: z.literal("slab"), elementId: idSchema }).strict(),
+  // Snapshot the oriented finish segment so replay and offline moves need no external IFC.
+  z.object({
+    kind: z.literal("linked_wall_face"),
+    linkedModelId: idSchema,
+    globalId: idSchema,
+    start: facePoint,
+    end: facePoint,
+    // A finish segment may start at a doorway. The full axis survives offline moves.
+    wallAxis: z.object({ start: facePoint, end: facePoint }).strict().optional(),
+    stationMm: z.number().finite().min(0).max(10_000_000),
+    side: z.union([z.literal(1), z.literal(-1)]),
+    faceOffsetMm: z.number().finite().min(-1000).max(1000).optional(),
+  }).strict(),
   /** A linked model's slab or roof. */
   z
     .object({
@@ -74,6 +90,13 @@ export type PartHost = z.infer<typeof partHostSchema>;
 
 /** The protocol feature for a part mounted on a wall's finish face (`PartHost` kind `wall_face`). */
 export const PARTS_WALL_FACE_HOST_FEATURE = "parts:wall_face_host";
+
+export const PARTS_LINKED_WALL_FACE_FEATURE = "parts:linked_wall_face";
+export type LinkedWallHost = Extract<PartHost, { kind: "linked_wall_face" }>;
+
+export function linkedWallFrame(host: LinkedWallHost): WallFaceFrame {
+  return wallFaceFrame({ ...host, thickness: 0 }, host.stationMm, host.side, host.faceOffsetMm);
+}
 
 export interface WallFaceFrame {
   readonly position: Vec2;
@@ -450,6 +473,22 @@ export function resolveMovedWallFacePart(
 ): { readonly position: Vec2; readonly rotationDeg: number; readonly host: PartHost | undefined; readonly changed: boolean } {
   const hasLinks = Boolean(prev.links && Object.keys(prev.links).length > 0);
   const maxDistanceMm = opts.maxDistanceMm ?? 450;
+  if (prev.host?.kind === "linked_wall_face") {
+    const host = prev.host;
+    const { stationMm } = wallStationOf({ ...host, thickness: 0 }, candidatePos);
+    const next = { ...host, stationMm };
+    const frame = linkedWallFrame(next);
+    const distance = Math.hypot(candidatePos.x - frame.position.x, candidatePos.y - frame.position.y);
+    const native = nearestWallFace(model, prev.levelId, candidatePos, { ...opts, maxDistanceMm });
+    if (distance <= maxDistanceMm && (!native || distance <= native.distanceMm) && (!hasLinks || frame.rotationDeg === prev.rotationDeg)) {
+      return { position: frame.position, rotationDeg: frame.rotationDeg, host: next, changed: true };
+    }
+    if (native && (!hasLinks || native.rotationDeg === prev.rotationDeg)) {
+      return { position: native.position, rotationDeg: native.rotationDeg,
+        host: { kind: "wall_face", elementId: native.wallId, side: native.side, stationMm: native.stationMm }, changed: true };
+    }
+    return { position: candidatePos, rotationDeg: prev.rotationDeg, host: undefined, changed: true };
+  }
   if (prev.host?.kind === "wall_face") {
     const snap = nearestWallFace(model, prev.levelId, candidatePos, {
       maxDistanceMm,
@@ -628,6 +667,7 @@ export function lineHostTopMm(model: ModelState, elementId: string, stationMm: n
 
 /** Top of the surface a host names, or null when it is gone. */
 export function hostTopMm(model: ModelState, host: PartHost): number | null {
+  if (host.kind === "linked_wall_face") return null;
   if (host.kind === "linked") return host.topMm;
   if (host.kind === "element") return lineHostTopMm(model, host.elementId, host.stationMm);
   if (host.kind === "wall_face") {
@@ -642,6 +682,7 @@ export function hostTopMm(model: ModelState, host: PartHost): number | null {
 }
 
 export function hostName(model: ModelState, host: PartHost): string {
+  if (host.kind === "linked_wall_face") return `linked wall ${host.globalId}`;
   if (host.kind === "linked") return `${host.name} (linked)`;
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
@@ -665,8 +706,8 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
   if (part.planned !== undefined) return { status: "none", label: "Not placed yet", topMm: null, curbMm, gapMm: null };
   if (!part.host) return { status: "none", label: "No host", topMm: null, curbMm, gapMm: null };
   const name = hostName(model, part.host);
-  if (part.host.kind === "wall_face") {
-    const wall = model.elements[part.host.elementId];
+  if (part.host.kind === "wall_face" || part.host.kind === "linked_wall_face") {
+    const wall = part.host.kind === "wall_face" ? model.elements[part.host.elementId] : { ...part.host, kind: "wall" as const, thickness: 0 };
     if (wall?.kind !== "wall") return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
     const top = hostTopMm(model, part.host);
     const expected = wallFaceFrame(wall, part.host.stationMm, part.host.side, part.host.faceOffsetMm ?? 0);
@@ -774,8 +815,64 @@ function autoShiftClearanceForWalls(
   return { ...z, min: nextMin, max: nextMax };
 }
 
-/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions). Empty when its type has none. */
-export function partClearances(model: ModelState, part: PartInstance): PlacedClearance[] {
+/**
+ * The space each travel position's sweep takes, worked out from the part's
+ * bodies (`part-model/motion.ts`): one box per sweep, kept clear whatever
+ * position the part is in, like any travel envelope. Its id is
+ * `<position>.swept`. `face` names the side of the part's box the swept space
+ * reaches furthest beyond, so a finding reads the way a drawn envelope's
+ * does. The box is where the part's mount puts it (a part turned over hangs
+ * its travel below its insertion point). A sweep the part can't be posed
+ * through gives no box here; the part type's own issues say why. One whose
+ * sampling bound can't be shown gives its tested box, marked `uncertified`,
+ * with a separate reach when proved.
+ */
+function sweptEnvelopes(def: PartTypeDefinition, part: PartInstance, drawnBox: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] }): ResolvedEnvelope[] {
+  const out: ResolvedEnvelope[] = [];
+  // A box in the part's frame as drawn, where the part's mount puts it (turned over, on its side): still in its own frame, before its plan turn.
+  const mounted = (min: readonly [number, number, number], max: readonly [number, number, number]): { min: [number, number, number]; max: [number, number, number] } => {
+    const lo: [number, number, number] = [Infinity, Infinity, Infinity];
+    const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (const x of [min[0], max[0]]) {
+      for (const y of [min[1], max[1]]) {
+        for (const z of [min[2], max[2]]) {
+          const q = mountPoint(part.mount, [x, y, z]);
+          for (const a of [0, 1, 2] as const) {
+            lo[a] = Math.min(lo[a], q[a]);
+            hi[a] = Math.max(hi[a], q[a]);
+          }
+        }
+      }
+    }
+    return { min: lo, max: hi };
+  };
+  const box = mounted(drawnBox.min, drawnBox.max);
+  for (const p of def.positions ?? []) {
+    if (p.role !== "travel" || !p.sweep) continue;
+    const result = partSweep(def, part.values, p.sweep);
+    if ("refusedAt" in result) continue;
+    const swept = mounted(result.bounds.min, result.bounds.max);
+    const reach: Array<[ClearanceFace, number]> = [
+      ["front", swept.max[0] - box.max[0]],
+      ["back", box.min[0] - swept.min[0]],
+      ["left", swept.max[1] - box.max[1]],
+      ["right", box.min[1] - swept.min[1]],
+      ["top", swept.max[2] - box.max[2]],
+      ["bottom", box.min[2] - swept.min[2]],
+    ];
+    const face = reach.reduce((best, r) => (r[1] > best[1] ? r : best))[0];
+    out.push({
+      id: `${p.id}.swept`, name: p.name, purpose: p.sweep.purpose ?? "keep_out", face, fromFloor: false, min: swept.min, max: swept.max,
+      overridden: false, position: { id: p.id, name: p.name, role: p.role },
+      ...(result.uncertified ? { uncertified: result.uncertified } : {}),
+      ...(result.reach ? { reach: mounted(result.reach.min, result.reach.max) } : {}),
+    });
+  }
+  return out;
+}
+
+/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions, drawn or swept). Obstacle lint can request only the swept envelopes. */
+export function partClearances(model: ModelState, part: PartInstance, scope: "all" | "swept" = "all"): PlacedClearance[] {
   if (part.planned !== undefined) return [];
   const type = model.elements[part.typeId];
   if (type?.kind !== "part_type") return [];
@@ -783,13 +880,14 @@ export function partClearances(model: ModelState, part: PartInstance): PlacedCle
   if (!def.clearances?.length && !part.clearances && !def.positions?.length) return [];
   const box = localBounds(resolveGeometry(def, part.values));
   const dim = (d: Dim) => resolveDim(def, part.values, d);
-  const zones = [
+  const zones = scope === "swept" ? sweptEnvelopes(def, part, box) : [
     ...resolveClearances(def.clearances, part.clearances, box, dim).map((z) => autoShiftClearanceForWalls(model, part, box, z)),
-    ...resolvePositionEnvelopes(def.positions, part.positionId, box, dim),
+    ...resolvePositionEnvelopes(def.positions, part.positionId, box, dim, (name) => paramValue(def, part.values, name)),
+    ...sweptEnvelopes(def, part, box),
   ];
   if (zones.length === 0) return [];
   const base = partBaseMm(model, part);
-  const floor = partFloorMm(model, part);
+  const floor = scope === "swept" ? base : partFloorMm(model, part);
   return zones.map((z) => placeClearance(z, part, base, floor));
 }
 

@@ -1,4 +1,6 @@
+import { z } from "zod";
 import type { Precision, UnitCode } from "@permitzip/bim-units";
+import type { SheetTableGraphics } from "../drawing/table-graphics";
 import { PART_CATEGORY_LABELS } from "../parts";
 import type { FormScheduleDefinition } from "./forms/types";
 
@@ -72,6 +74,8 @@ export interface ScheduleDefinition {
   readonly textSizeMm?: number;
   /** The row an empty schedule prints under its headings. Absent: "NONE"; "": headings only. */
   readonly emptyText?: string;
+  /** Optional shared sheet table graphics overrides. */
+  readonly graphics?: SheetTableGraphics;
 }
 
 // ---------------------------------------------------------------- v2 (§5a, §5b)
@@ -125,10 +129,55 @@ export interface ScheduleScope {
   readonly links?: boolean;
 }
 
+export type StaticScheduleAlign = "left" | "center" | "right";
+export type StaticScheduleCellValue = string | number | boolean | null;
+
+export interface StaticScheduleColumn {
+  readonly key: string;
+  readonly label: string;
+  readonly align?: StaticScheduleAlign;
+  readonly widthMm?: number;
+}
+
+export type StaticScheduleRow = Readonly<Record<string, StaticScheduleCellValue>>;
+
+export interface StaticScheduleSource {
+  readonly kind: "static";
+  readonly columns: readonly StaticScheduleColumn[];
+  readonly rows: readonly StaticScheduleRow[];
+}
+
+export const staticScheduleColumnSchema = z
+  .object({
+    key: z.string().trim().min(1).max(80),
+    label: z.string().trim().min(1).max(120),
+    align: z.enum(["left", "center", "right"]).optional(),
+    widthMm: z.number().finite().min(8).max(200).optional(),
+  })
+  .strict();
+
+export const staticScheduleCellValueSchema = z.union([
+  z.string().max(2000),
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+]);
+
+export const staticScheduleRowSchema = z.record(z.string().min(1).max(80), staticScheduleCellValueSchema);
+
+export const staticScheduleSourceSchema = z
+  .object({
+    kind: z.literal("static"),
+    columns: z.array(staticScheduleColumnSchema).min(1).max(60).readonly(),
+    rows: z.array(staticScheduleRowSchema).max(2000).readonly(),
+  })
+  .strict();
+
 export type ScheduleSource =
   | { readonly kind: "classes"; readonly classes: readonly string[]; readonly includeSubclasses: boolean; readonly scope?: ScheduleScope }
   | { readonly kind: "related"; readonly from: string; readonly relationship: string; readonly depth?: number }
-  | { readonly kind: "catalog"; readonly catalog: string };
+  | { readonly kind: "catalog"; readonly catalog: string }
+  | StaticScheduleSource;
 
 export type FilterOp = "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
 
@@ -165,6 +214,178 @@ export interface SchedulePin {
   readonly body: unknown;
 }
 
+const FILTER_OP_ALIASES: Readonly<Record<string, FilterOp>> = {
+  eq: "equals",
+  "=": "equals",
+  "==": "equals",
+  is: "equals",
+  ne: "not_equals",
+  neq: "not_equals",
+  "!=": "not_equals",
+  "<>": "not_equals",
+  gt: "greater_than",
+  ">": "greater_than",
+  lt: "less_than",
+  "<": "less_than",
+  exists: "present",
+  not_empty: "present",
+  is_not_empty: "present",
+  not_null: "present",
+  empty: "absent",
+  is_empty: "absent",
+  is_null: "absent",
+  missing: "absent",
+};
+
+/** Normalize common operator aliases (eq/!=/>/exists/empty) onto canonical `FilterOp`. */
+export function normalizeScheduleFilterOp(op: unknown): unknown {
+  if (typeof op !== "string") return op;
+  const trimmed = op.trim().toLowerCase();
+  return FILTER_OP_ALIASES[trimmed] ?? op;
+}
+
+/**
+ * Normalize agent- and shorthand-authored `scheduleV2` objects into canonical
+ * `ScheduleDefinitionV2` shape before schema validation:
+ * - maps shorthand `field` -> `path` (and `header` -> `heading`, default `id`/`kind`) on columns, filters, sort, and groups;
+ * - defaults omitted group flags (`header: true, footer: false, totals: false`);
+ * - promotes optional `groups[].direction` (`"asc" | "desc"`) into `sort` when not already sorted on that path;
+ * - maps filter operator aliases (`eq`, `!=`, `exists`, `empty`, …) onto `FilterOp`;
+ * - maps `{ kind: "aggregate", fn: "count" }` without a `relationship` onto `{ kind: "field", path: "count" }`.
+ */
+export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const rec = raw as Record<string, unknown>;
+  const next: Record<string, unknown> = { ...rec };
+
+  const usedColIds = new Set<string>();
+  const allocColId = (path: string): string => {
+    const base = path.replace(/[^A-Za-z0-9_]+/g, "_").slice(0, 80) || "column";
+    let id = base;
+    for (let n = 2; usedColIds.has(id); n++) id = `${base}_${n}`;
+    usedColIds.add(id);
+    return id;
+  };
+
+  if (
+    rec.source &&
+    typeof rec.source === "object" &&
+    !Array.isArray(rec.source) &&
+    (rec.source as Record<string, unknown>).kind === "static" &&
+    Array.isArray((rec.source as Record<string, unknown>).columns) &&
+    (!Array.isArray(rec.columns) || rec.columns.length === 0)
+  ) {
+    const srcCols = (rec.source as { columns: unknown[] }).columns;
+    next.columns = srcCols.flatMap((rawCol) => {
+      if (!rawCol || typeof rawCol !== "object" || Array.isArray(rawCol)) return [];
+      const sc = rawCol as Record<string, unknown>;
+      if (typeof sc.key !== "string" || !sc.key.trim()) return [];
+      const key = sc.key.trim();
+      const label = typeof sc.label === "string" && sc.label.trim() ? sc.label.trim() : key;
+      return [
+        {
+          id: allocColId(key),
+          kind: "field",
+          path: key,
+          heading: label,
+          ...(typeof sc.widthMm === "number" ? { widthMm: sc.widthMm } : {}),
+        },
+      ];
+    });
+  } else if (Array.isArray(rec.columns)) {
+    next.columns = rec.columns.map((col) => {
+      if (!col || typeof col !== "object" || Array.isArray(col)) return col;
+      const c = { ...(col as Record<string, unknown>) };
+      if (typeof c.path !== "string" && typeof c.field === "string") {
+        c.path = c.field;
+        delete c.field;
+      }
+      if (c.heading === undefined && typeof c.header === "string") {
+        c.heading = c.header;
+        delete c.header;
+      }
+      if (c.kind === "aggregate" && c.fn === "count" && (c.relationship === undefined || c.relationship === "")) {
+        delete c.fn;
+        delete c.relationship;
+        c.kind = "field";
+        c.path = typeof c.path === "string" && c.path.trim() ? c.path : "count";
+      }
+      if (c.kind === undefined && typeof c.path === "string") {
+        c.kind = "field";
+      }
+      if ((typeof c.id !== "string" || !c.id.trim()) && typeof c.path === "string") {
+        c.id = allocColId(c.path);
+      } else if (typeof c.id === "string") {
+        usedColIds.add(c.id);
+      }
+      return c;
+    });
+  }
+
+  if (Array.isArray(rec.filters)) {
+    next.filters = rec.filters.map((f) => {
+      if (!f || typeof f !== "object" || Array.isArray(f)) return f;
+      const fr = { ...(f as Record<string, unknown>) };
+      if (typeof fr.path !== "string" && typeof fr.field === "string") {
+        fr.path = fr.field;
+        delete fr.field;
+      }
+      return { ...fr, op: normalizeScheduleFilterOp(fr.op) };
+    });
+  }
+
+  if (Array.isArray(rec.sort)) {
+    next.sort = rec.sort.map((s) => {
+      if (!s || typeof s !== "object" || Array.isArray(s)) return s;
+      const sr = { ...(s as Record<string, unknown>) };
+      if (typeof sr.path !== "string" && typeof sr.field === "string") {
+        sr.path = sr.field;
+        delete sr.field;
+      }
+      return sr;
+    });
+  }
+
+  const promotedSort: Array<{ path: string; direction: "asc" | "desc" }> = [];
+  if (Array.isArray(rec.groups)) {
+    next.groups = rec.groups.map((g) => {
+      if (typeof g === "string") {
+        return { path: g, header: true, footer: false, totals: false };
+      }
+      if (!g || typeof g !== "object" || Array.isArray(g)) return g;
+      const gr = g as Record<string, unknown>;
+      const rest: Record<string, unknown> = { ...gr };
+      if (typeof rest.path !== "string" && typeof rest.field === "string") {
+        rest.path = rest.field;
+        delete rest.field;
+      }
+      if ((gr.direction === "asc" || gr.direction === "desc") && typeof rest.path === "string") {
+        promotedSort.push({ path: rest.path, direction: gr.direction });
+      }
+      delete rest.direction;
+      return {
+        ...rest,
+        header: gr.header === undefined ? true : gr.header,
+        footer: gr.footer === undefined ? false : gr.footer,
+        totals: gr.totals === undefined ? false : gr.totals,
+      };
+    });
+  }
+
+  if (promotedSort.length > 0) {
+    const existingSort = Array.isArray(next.sort) ? [...next.sort] : [];
+    const existingPaths = new Set(
+      existingSort
+        .map((s) => (s && typeof s === "object" && "path" in s && typeof (s as { path?: unknown }).path === "string" ? (s as { path: string }).path : null))
+        .filter((p): p is string => p !== null),
+    );
+    const additions = promotedSort.filter((s) => !existingPaths.has(s.path));
+    if (additions.length > 0) next.sort = [...additions, ...existingSort];
+  }
+
+  return next;
+}
+
 /** How the schedule prints: a list of rows, or a form (panel slot grid, feeder schedule…) laid out by a template. */
 export type SchedulePresentation =
   | { readonly kind: "list" }
@@ -187,6 +408,8 @@ export interface ScheduleDefinitionV2 {
   /** False: rows whose shown values all match combine into one, with a count. */
   readonly itemize: boolean;
   readonly presentation: SchedulePresentation;
-  readonly display: { readonly profile?: string; readonly textSizeMm: number; readonly emptyText: string };
+  readonly display: { readonly profile?: string; readonly textSizeMm: number; readonly emptyText: string; readonly graphics?: SheetTableGraphics };
   readonly pins?: readonly SchedulePin[];
+  /** Optional general notes rendered below the table / grand totals on sheets. */
+  readonly footerNotes?: readonly string[];
 }

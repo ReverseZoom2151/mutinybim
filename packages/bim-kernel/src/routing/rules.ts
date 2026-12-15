@@ -1,5 +1,5 @@
 import type { ConnectorDomain } from "../parts";
-import { activeServiceRegistry, serviceRoutingRules, type ServiceRegistry } from "../services/registry";
+import { activeServiceRegistry, serviceById, serviceRoutingRules, type ServiceRegistry } from "../services/registry";
 import type { Discipline } from "../types";
 import { defaultPipeSpec, pipeRow, pipeSpecLabel } from "./pipe/specs";
 import { pipeMaterialOf } from "./pipe/material-rows";
@@ -36,10 +36,12 @@ export function systemRules(kind: string): SystemRules {
 
 /** The part-connector domain a run domain plugs into. */
 export function connectorDomainOf(domain: RunDomain): ConnectorDomain {
-  return domain === "conduit" ? "electrical" : domain;
+  return domain === "conduit" || domain === "profile" ? "electrical" : domain;
 }
 
 export function sizeFitsDomain(size: RunSize, domain: RunDomain): boolean {
+  if (domain === "profile") return size.shape === "rect";
+  if (size.shape === "rect" && size.openWallMm !== undefined) return false;
   switch (size.shape) {
     case "rect":
     case "round":
@@ -52,7 +54,17 @@ export function sizeFitsDomain(size: RunSize, domain: RunDomain): boolean {
   }
 }
 
-const DOMAIN_WORD: Readonly<Record<RunDomain, string>> = { duct: "duct", pipe: "pipe", conduit: "conduit" };
+const DOMAIN_WORD: Readonly<Record<RunDomain, string>> = { duct: "duct", pipe: "pipe", conduit: "conduit", profile: "profile path" };
+
+/** Whether the authored shape fits this service's registered open or enclosed profile. */
+export function profileSizeIssue(systemKind: string, size: RunSize): string | null {
+  const profile = serviceById(systemKind)?.routeProfile;
+  if (!profile || size.shape !== "rect") return "Select a registered rectangular profile and exact dimensions";
+  const wall = size.openWallMm;
+  if (profile === "enclosed") return wall === undefined ? null : "An enclosed profile doesn't take an open wall thickness";
+  return wall !== undefined && wall < size.height && 2 * wall < size.width
+    ? null : "An open profile needs a wall thickness smaller than its height and half its width";
+}
 
 export function domainWord(domain: RunDomain): string {
   return DOMAIN_WORD[domain];
@@ -84,6 +96,7 @@ export function sameSize(a: RunSize, b: RunSize): boolean {
   const close = (x: number, y: number) => Math.abs(x - y) < 0.5;
   switch (a.shape) {
     case "rect":
+      return b.shape === "rect" && close(a.width, b.width) && close(a.height, b.height) && a.openWallMm === b.openWallMm;
     case "oval":
       return b.shape === a.shape && close(a.width, b.width) && close(a.height, b.height);
     case "round":
@@ -113,6 +126,85 @@ export function sizeWidth(size: RunSize): number {
 /** Height seen in section. */
 export function sizeHeight(size: RunSize): number {
   return size.shape === "rect" || size.shape === "oval" ? size.height : sizeWidth(size);
+}
+
+/**
+ * Whether a branch of `branch` size fits on `trunk` through `face` (`"top"`,
+ * `"bottom"`, or undefined for a side takeoff).
+ *
+ * On a flat-sided horizontal trunk (`rect` / `oval`):
+ * - a side takeoff sits on the vertical side wall, so the branch's vertical
+ *   height (or diameter) must fit within the trunk's height (its width runs
+ *   along the trunk's length rather than across its face);
+ * - a `"top"` or `"bottom"` takeoff sits on the horizontal face, so the
+ *   branch's width (or diameter) must fit within the trunk's width.
+ * On symmetric trunks, every face is bounded by the trunk's cross-section.
+ */
+export function branchFitsTrunk(
+  branch: RunSize,
+  trunk: RunSize,
+  face: string | undefined,
+  mayEqual: boolean,
+  offsetMm = 0,
+): { readonly ok: boolean; readonly axis: "height" | "width"; readonly trunkSpanMm: number } {
+  const flatSidedTrunk = trunk.shape === "rect" || trunk.shape === "oval";
+  if (flatSidedTrunk && face !== "top" && face !== "bottom") {
+    const trunkSpanMm = trunk.height;
+    const branchSpanMm = sizeHeight(branch);
+    const ok =
+      branch.shape === "rect" || branch.shape === "oval" || mayEqual
+        ? branchSpanMm <= trunkSpanMm + 0.5
+        : branchSpanMm <= trunkSpanMm + 0.5 && branchSpanMm < sizeWidth(trunk) - 0.5;
+    return { ok, axis: "height", trunkSpanMm };
+  }
+  const trunkSpanMm = sizeWidth(trunk);
+  const branchSpanMm = sizeWidth(branch);
+  const ok =
+    mayEqual || (flatSidedTrunk && (branch.shape === "rect" || branch.shape === "oval"))
+      ? branchSpanMm <= trunkSpanMm + 0.5
+      : branchSpanMm < trunkSpanMm - 0.5;
+  // A tap can be narrower than the trunk while its off-centre opening crosses an edge.
+  const withinFace = (face !== "top" && face !== "bottom") || branchSpanMm + 2 * Math.abs(offsetMm) <= trunkSpanMm + 0.5;
+  return { ok: ok && withinFace, axis: "width", trunkSpanMm };
+}
+
+/** Effective host cross-section and face when branching off a vertical flat-sided riser perpendicular to one of its faces. */
+export function riserBranchFitTarget(
+  hostSize: RunSize,
+  branchDir: { readonly x: number; readonly y: number },
+  riserWidthAxis: { readonly x: number; readonly y: number },
+): { readonly trunk: RunSize; readonly face: "top" } | null {
+  if (hostSize.shape !== "rect" && hostSize.shape !== "oval") return null;
+  if (Math.abs(hostSize.width - hostSize.height) <= 0.5) return null;
+  const leavesNarrowFace = Math.abs(branchDir.x * riserWidthAxis.x + branchDir.y * riserWidthAxis.y) > 0.5;
+  const faceSpan = leavesNarrowFace ? hostSize.height : hostSize.width;
+  return {
+    trunk: { shape: "rect", width: faceSpan, height: Math.max(faceSpan, hostSize.width, hostSize.height) },
+    face: "top",
+  };
+}
+
+/** Plain-English reason when `branch` does not fit `trunk` on `face`, or `null` when it fits. */
+export function branchFitMessage(
+  branch: RunSize,
+  trunk: RunSize,
+  face: string | undefined,
+  mayEqual: boolean,
+  possessive: "the" | "its" = "its",
+  offsetMm = 0,
+): string | null {
+  const fit = branchFitsTrunk(branch, trunk, face, mayEqual, offsetMm);
+  if (fit.ok) return null;
+  if (offsetMm !== 0 && (face === "top" || face === "bottom") && branchFitsTrunk(branch, trunk, face, mayEqual).ok) {
+    return `a ${sizeLabel(branch)} branch extends beyond the ${face} face of ${possessive} ${sizeLabel(trunk)} trunk at that offset`;
+  }
+  if (fit.axis === "height") {
+    if (sizeWidth(branch) >= sizeWidth(trunk) - 0.5 && !mayEqual) {
+      return `a ${sizeLabel(branch)} branch is taller than and as wide as ${possessive} ${sizeLabel(trunk)} trunk`;
+    }
+    return `a ${sizeLabel(branch)} branch is taller than the side of ${possessive} ${sizeLabel(trunk)} trunk`;
+  }
+  return `a ${sizeLabel(branch)} branch is ${mayEqual ? "larger than" : "as wide as"} ${possessive} ${sizeLabel(trunk)} trunk`;
 }
 
 function inches(mm: number): string {
@@ -146,15 +238,17 @@ const MATERIAL_LABEL: Readonly<Record<string, string>> = {
   pe: "PE",
 };
 
-/** A size as people say it: 12"x8", 10"Ø, 2" copper. */
-export function sizeLabel(size: RunSize): string {
+/** A size as people say it: 12"x8" (or 300x200 mm in metric), 10"Ø, 2" copper. */
+export function sizeLabel(size: RunSize, unitSystem?: "imperial" | "metric"): string {
+  const metric = unitSystem === "metric";
+  const mmInt = (v: number) => `${Math.round(v)}`;
   switch (size.shape) {
     case "rect":
-      return `${inches(size.width)}x${inches(size.height)}`;
+      return metric ? `${mmInt(size.width)}x${mmInt(size.height)}` : `${inches(size.width)}x${inches(size.height)}`;
     case "oval":
-      return `${inches(size.width)}x${inches(size.height)} oval`;
+      return metric ? `${mmInt(size.width)}x${mmInt(size.height)} oval` : `${inches(size.width)}x${inches(size.height)} oval`;
     case "round":
-      return `${inches(size.diameter)}Ø`;
+      return metric ? `${mmInt(size.diameter)}Ø` : `${inches(size.diameter)}Ø`;
     case "pipe": {
       const spec = size.spec ? (pipeRow(size)?.designation ?? pipeSpecLabel(size.spec)) : "";
       // A pack's material prints its own name (kept by id when this host lacks the pack); a built-in its usual word.

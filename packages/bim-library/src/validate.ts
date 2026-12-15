@@ -1,4 +1,15 @@
-import { KIND_IDS, builtinRegistry, disciplineLabel, listDisciplines, type DisciplineDef, type Kind, type Registry, type UnitCatalog } from "@permitzip/bim-kernel";
+import {
+  KIND_IDS,
+  builtinRegistry,
+  disciplineLabel,
+  listDisciplines,
+  operatingScheduleIssues,
+  performanceCurveIssues,
+  type DisciplineDef,
+  type Kind,
+  type Registry,
+  type UnitCatalog,
+} from "@permitzip/bim-kernel";
 import type { z } from "zod";
 import { extendRegistry } from "./apply";
 import type { FormulaEngine, FormulaFieldContext, FormulaTypeContext, FormulaValue } from "./formula";
@@ -77,7 +88,16 @@ export function bundleItems(bundle: LibraryBundle): LibraryItem[] {
     ...bundle.elementTypes.map((body) => makeItem("element_type", body)),
     ...bundle.titleBlocks.map((body) => makeItem("title_block", body)),
     ...bundle.keynoteTables.map((body) => makeItem("keynote_table", body)),
+    ...bundle.specSheets.map((body) => makeItem("spec_sheet", body)),
+    ...bundle.detailAssemblies.map((body) => makeItem("detail_assembly", body)),
+    ...bundle.standardLegends.map((body) => makeItem("standard_legend", body)),
     ...bundle.viewTemplates.map((body) => makeItem("view_template", body)),
+    ...bundle.decisionTemplates.map((body) => makeItem("decision_template", body)),
+    ...bundle.stageProgramTemplates.map((body) => makeItem("stage_program_template", body)),
+    ...bundle.visualAssets.map((body) => makeItem("visual_asset", body)),
+    ...bundle.materials.map((body) => makeItem("material", body)),
+    ...bundle.performanceCurves.map((body) => makeItem("performance_curve", body)),
+    ...bundle.operatingSchedules.map((body) => makeItem("operating_schedule", body)),
   ];
 }
 
@@ -100,7 +120,16 @@ export function bundleWithItems(header: LibraryBundle, items: readonly LibraryIt
     elementTypes: items.flatMap((i) => (i.type === "element_type" ? [i.body] : [])),
     titleBlocks: items.flatMap((i) => (i.type === "title_block" ? [i.body] : [])),
     keynoteTables: items.flatMap((i) => (i.type === "keynote_table" ? [i.body] : [])),
+    specSheets: items.flatMap((i) => (i.type === "spec_sheet" ? [i.body] : [])),
+    detailAssemblies: items.flatMap((i) => (i.type === "detail_assembly" ? [i.body] : [])),
+    standardLegends: items.flatMap((i) => (i.type === "standard_legend" ? [i.body] : [])),
     viewTemplates: items.flatMap((i) => (i.type === "view_template" ? [i.body] : [])),
+    decisionTemplates: items.flatMap((i) => (i.type === "decision_template" ? [i.body] : [])),
+    stageProgramTemplates: items.flatMap((i) => (i.type === "stage_program_template" ? [i.body] : [])),
+    visualAssets: items.flatMap((i) => (i.type === "visual_asset" ? [i.body] : [])),
+    materials: items.flatMap((i) => (i.type === "material" ? [i.body] : [])),
+    performanceCurves: items.flatMap((i) => (i.type === "performance_curve" ? [i.body] : [])),
+    operatingSchedules: items.flatMap((i) => (i.type === "operating_schedule" ? [i.body] : [])),
   };
 }
 
@@ -233,6 +262,8 @@ export function checkBundle(bundle: LibraryBundle, env: LibraryEnvironment): Lib
     if (item.type === "tag_type" && env.checkTagType) for (const m of env.checkTagType(item.body.definition)) problems.push(problemFor(item, m));
     if (item.type === "tag_type" && reg.ok) for (const cls of item.body.appliesTo) if (!reg.registry.getClass(cls)) problems.push(problemFor(item, `applies to class ${cls}, which does not exist.`));
     if (item.type === "part_type" || item.type === "script") for (const m of scriptOrPartIssues(item)) problems.push(problemFor(item, m));
+    if (item.type === "performance_curve") for (const m of performanceCurveIssues(item.body.curve)) problems.push(problemFor(item, m));
+    if (item.type === "operating_schedule") for (const m of operatingScheduleIssues(item.body.schedule)) problems.push(problemFor(item, m));
   }
 
   if (reg.ok) problems.push(...checkCalculations(items, reg.registry, env));

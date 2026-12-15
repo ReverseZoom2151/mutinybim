@@ -1,4 +1,5 @@
 import {
+  isWallFaceMountable,
   clipSegment,
   copyPoint,
   copyText,
@@ -25,6 +26,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
+import { electricalConnectorOf } from "../connections/systems";
+import { readControlProtocol, readSwitchLeg } from "../controls/values";
 import {
   HASH_MARK_LOCATIONS,
   HASH_MARK_STYLES,
@@ -114,6 +117,19 @@ export function resolveCircuitGraphics(view: ViewElement): ResolvedCircuitGraphi
   };
 }
 
+function linkHotConductors(elements: ModelState["elements"], link: ServiceLink): number {
+  if (link.source.positions.length > 0) return link.source.positions.length;
+  let maxPoles = 0;
+  for (const m of link.members) {
+    const member = elements[m.elementId];
+    if (member?.kind === "part") {
+      const p = electricalConnectorOf(elements, member, m.connector)?.poles ?? 1;
+      if (p > maxPoles) maxPoles = p;
+    }
+  }
+  return Math.max(1, maxPoles);
+}
+
 /** The conductors a circuit's home run marks, in order: one per hot, the neutral on a single-pole or a circuit that states one, then the ground. */
 export function circuitConductorMarks(model: Pick<ModelState, "elements">, linkId: string | null, style: CircuitHashMarkStyle): ReadonlyArray<"hot" | "neutral" | "ground"> {
   if (style === "off" || !linkId) return [];
@@ -122,7 +138,7 @@ export function circuitConductorMarks(model: Pick<ModelState, "elements">, linkI
   const rawSrc = model.elements[raw.source.elementId];
   const upstream = rawSrc?.kind === "part" && isLocalDisconnectPart(model, rawSrc) ? upstreamLinkOfPart(model, rawSrc.id) : null;
   const link = upstream ?? raw;
-  const hots = Math.max(1, link.source.positions.length);
+  const hots = linkHotConductors(model.elements, link);
   const neutral = hots === 1 || link.electrical?.conductors?.neutralSize !== undefined;
   return [...Array.from({ length: hots }, () => "hot" as const), ...(neutral ? ["neutral" as const] : []), ...(style === "hots_neutral_ground" ? ["ground" as const] : [])];
 }
@@ -721,7 +737,7 @@ function squarePath(a: Node, b: Node, corners: readonly Vec2[]): Vec2[] {
 
 /** Outward room unit normal for a wall-hosted part (`+Y` in part local space), or null for free-standing parts. */
 function wallRoomNormal(node: Node): Vec2 | null {
-  if (node.part.host?.kind !== "wall_face") return null;
+  if (node.part.host?.kind !== "wall_face" && node.part.host?.kind !== "linked_wall_face") return null;
   const rad = (node.part.rotationDeg * Math.PI) / 180;
   return { x: -Math.sin(rad), y: Math.cos(rad) };
 }
@@ -990,7 +1006,7 @@ function joinPath(style: CircuitGraphicStyle, a: Node, b: Node, waypoints: reado
   let roomX = 0;
   let roomY = 0;
   for (const node of [a, b]) {
-    if (node.part.host?.kind !== "wall_face") continue;
+    if (node.part.host?.kind !== "wall_face" && node.part.host?.kind !== "linked_wall_face") continue;
     const rad = (node.part.rotationDeg * Math.PI) / 180;
     roomX += -Math.sin(rad);
     roomY += Math.cos(rad);
@@ -1085,7 +1101,7 @@ function joinPairs(style: CircuitGraphicStyle, start: Node, rest: readonly Node[
  * and home runs should radiate from the symbol's circle / body center rather
  * than the wall-face prong tip so trimmed wires stop cleanly at the symbol rim.
  */
-function wireAnchorPoint(base: Vec2, part: PartInstance, outline: readonly Outline[], bounds: { readonly min: Vec2; readonly max: Vec2 } | null): Vec2 {
+function wireAnchorPoint(model: ModelState, base: Vec2, part: PartInstance, outline: readonly Outline[], bounds: { readonly min: Vec2; readonly max: Vec2 } | null): Vec2 {
   let circleCount = 0;
   let allOutside = true;
   let sx = 0;
@@ -1107,7 +1123,9 @@ function wireAnchorPoint(base: Vec2, part: PartInstance, outline: readonly Outli
   if (circleCount > 0 && allOutside) {
     return { x: sx / circleCount, y: sy / circleCount };
   }
-  if (part.host?.kind === "wall_face" && bounds) {
+  const type = model.elements[part.typeId];
+  if (bounds && (part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face" ||
+      (type?.kind === "part_type" && isWallFaceMountable(type.definition)))) {
     const cx = (bounds.min.x + bounds.max.x) * 0.5;
     const cy = (bounds.min.y + bounds.max.y) * 0.5;
     if (
@@ -1126,7 +1144,7 @@ function wireAnchorPoint(base: Vec2, part: PartInstance, outline: readonly Outli
 function nodeOf(model: ModelState, part: PartInstance, connector: string, scale: number, detail: DetailLevel = "medium", symbolScale = 1): Node {
   const base = connectionPoint(model, part, connector);
   const { outline, bounds } = symbolOutline(model, part, scale, detail, symbolScale);
-  return { id: part.id, part, point: wireAnchorPoint(base, part, outline, bounds), outline };
+  return { id: part.id, part, point: wireAnchorPoint(model, base, part, outline, bounds), outline };
 }
 
 export function isLocalDisconnectPart(model: Pick<ModelState, "elements">, part: PartInstance): boolean {
@@ -1286,13 +1304,11 @@ function isControlDevice(model: ModelState, part: PartInstance): boolean {
 }
 
 function legOf(part: PartInstance): string {
-  const v = part.values.switch_leg;
-  return typeof v === "string" ? v.trim().toLowerCase() : "";
+  return readSwitchLeg(part);
 }
 
 function controlProtocolOf(part: PartInstance): string {
-  const v = part.values.control_type;
-  return typeof v === "string" ? v.trim().toLowerCase() : "";
+  return readControlProtocol(part);
 }
 
 function isLowVoltageControl(parts: readonly PartInstance[]): boolean {
@@ -1498,7 +1514,7 @@ export function deriveCircuitGraphics(model: ModelState, view: ViewElement, show
       const linksInGroup = indices.map((idx) => ({ idx, g: out[idx]!, link: model.elements[out[idx]!.linkId!] as ServiceLink }));
       linksInGroup.sort((a, b) => (a.link.source.positions[0] ?? 0) - (b.link.source.positions[0] ?? 0));
       const slots = linksInGroup.flatMap((x) => x.link.source.positions).sort((a, b) => a - b);
-      const totalHots = linksInGroup.reduce((s, x) => s + Math.max(1, x.link.source.positions.length), 0);
+      const totalHots = linksInGroup.reduce((s, x) => s + linkHotConductors(model.elements, x.link), 0);
       const leader = linksInGroup[0]!;
       const combinedLabel = serviceLinkName(model.elements, {
         ...leader.link,
@@ -2084,10 +2100,15 @@ function drawCircuitGraphicsInk(
           for (let k = 0; k < arrowCount; k++) {
             const head = { x: tip.x - u.x * (k * arrowPitch), y: tip.y - u.y * (k * arrowPitch) };
             const back = { x: head.x - u.x * ARROW_HEAD_MM, y: head.y - u.y * ARROW_HEAD_MM };
-            ctx.prims.push({ kind: "line", a: head, b: { x: back.x + n.x * ARROW_HEAD_MM * 0.4, y: back.y + n.y * ARROW_HEAD_MM * 0.4 }, pen: "medium" });
-            ctx.prims.push({ kind: "line", a: head, b: { x: back.x - n.x * ARROW_HEAD_MM * 0.4, y: back.y - n.y * ARROW_HEAD_MM * 0.4 }, pen: "medium" });
+            const wingA = clipSegment(head, { x: back.x + n.x * ARROW_HEAD_MM * 0.4, y: back.y + n.y * ARROW_HEAD_MM * 0.4 }, min, max);
+            if (wingA) ctx.prims.push({ kind: "line", a: wingA[0], b: wingA[1], pen: "medium" });
+            const wingB = clipSegment(head, { x: back.x - n.x * ARROW_HEAD_MM * 0.4, y: back.y - n.y * ARROW_HEAD_MM * 0.4 }, min, max);
+            if (wingB) ctx.prims.push({ kind: "line", a: wingB[0], b: wingB[1], pen: "medium" });
           }
-          for (const [a, b] of hashMarkLinesAlongPath(hrPaper, conductorMarks, arrowCount > 1 ? 0.36 : 0.44)) ctx.prims.push({ kind: "line", a, b, pen: "thin" });
+          for (const [a, b] of hashMarkLinesAlongPath(hrPaper, conductorMarks, arrowCount > 1 ? 0.36 : 0.44)) {
+            const c = clipSegment(a, b, min, max);
+            if (c) ctx.prims.push({ kind: "line", a: c[0], b: c[1], pen: "thin" });
+          }
         }
         if (drawLabels) {
           const rawText = source.homeRun.label;

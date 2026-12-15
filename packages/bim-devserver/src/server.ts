@@ -18,6 +18,9 @@
  * on the first editor page (the default with BIM_DEV_MODEL, so browser tests
  * that only need the model don't pay for it), `off` serves no editor.
  *
+ * BIM_DEV_UNITS=metric (with BIM_DEV_MODEL=showcase): the Showcase opens as a
+ * metric model, so Properties and Selection read in millimetres and m².
+ *
  * BIM_DEV_AUTHORITY_URL (with BIM_DEV_SIGNIN_URL): the editor opens that model
  * server instead of the in-process one, signed in through the local sign-in
  * service (`docker compose up`; services/bim-authority/src/local-stack). `/demo-config.json` tells
@@ -33,9 +36,14 @@ import { WebSocketServer } from "ws";
 import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definitionTypes, demoSheetDefinition, documentIndex, elementValues, exampleRooftopUnit, executeCommand, isBranchId, parseBranchModelId, type Command, type DrawingItem, type ModelState, type RunSegment } from "@permitzip/bim-kernel";
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
-import { InMemoryBranchHost, type SyncHub } from "@permitzip/bim-sync";
+import { InMemoryBranchHost, kernelScheduleEvaluator, type SyncHub } from "@permitzip/bim-sync";
+import { seedShowcaseCopies } from "./showcase-copies";
+import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
+import { loadLocalOptInAddOns } from "../../bim-mcp/src/local/opt-in";
+import { AnalyticalDesignDaySolver, compileModelToEpJson, extractThermalEnvelopeAndAssumptions, HttpThermalSolver, validateEpJsonDocument } from "../../bim-pack-thermal/src";
 import { buildSampleMarketGas } from "../../bim-kernel/__tests__/fixtures/sample-market-gas";
 import { createEditorDemo, type EditorDemo } from "../../bim-editor/demo/server";
 import { createElectricalDemoModel } from "./electrical-demo";
@@ -44,6 +52,8 @@ import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
+import { createLocalLibraryHandler } from "./local-library";
+import { createLocalSiteContextHandler } from "./local-site-context";
 
 // The kernel carries no trade: gas, plumbing and air systems are first-party add-ons, installed before any model is built.
 installFirstPartyAddOns();
@@ -53,6 +63,9 @@ const root = path.resolve(here, "../../..");
 const port = Number(process.env.BIM_DEV_PORT ?? 3095);
 const RENDERER = "mutinybim-devserver/0.2 pdf-lib/1.17.1";
 const ISSUE_DIR = process.env.BIM_ISSUE_DIR ?? "/tmp/mutinybim-issued/dev";
+const LOCAL_LIBRARY_DIR = process.env.BIM_DEV_LIBRARY_DIR ?? path.join(tmpdir(), "mutinybim-dev-library");
+const localLibraryHandler = createLocalLibraryHandler(LOCAL_LIBRARY_DIR);
+const localSiteContextHandler = createLocalSiteContextHandler();
 
 /** 7301 Demo Site: the demo system placed inside the linked architecture (same origin as the feasibility site model). */
 const SITE_7301_ORIGIN = { x: 119_500, y: -26_000 } as const;
@@ -94,9 +107,13 @@ function firmPartsDemo(id: "firm-parts-a" | "firm-parts-b"): ModelState {
   return model;
 }
 
+// Opt-in add-ons (#447) the demo was started with: models that pin them can use them, and the Showcase seeds their sheets.
+const optInAddOns = await loadLocalOptInAddOns();
+if (optInAddOns.length) installOptInPacks(optInAddOns);
+
 const startingModel =
   process.env.BIM_DEV_MODEL === "showcase"
-    ? createShowcaseDemoModel("showcase-demo")
+    ? createShowcaseDemoModel("showcase-demo", { optIn: optInAddOns, ...(process.env.BIM_DEV_UNITS === "metric" ? { unitSystem: "metric" as const } : {}) })
     : process.env.BIM_DEV_MODEL === "arch-overhaul"
       ? createArchOverhaulDemoModel("arch-overhaul-demo")
       : process.env.BIM_DEV_MODEL === "electrical-plan"
@@ -115,9 +132,19 @@ const startingModel =
                     ? firmPartsDemo(process.env.BIM_DEV_MODEL)
                     : createDemoModel("f-a-demo");
 // Main plus branches, versions and copies, all in memory (bim-sync's in-memory branch host).
-const models = await InMemoryBranchHost.start(startingModel);
+const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() });
+// The Showcase Campus opens with working copies (a private MEP option, a contractor coordination copy, an owner review copy).
+if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_COPIES !== "0") {
+  const copies = await seedShowcaseCopies(models);
+  if (copies.length > 0) console.log("[bim-devserver] showcase working copies", copies.map((c) => `${c.name} (${c.modelId})`));
+}
 const { sequencer, hub } = models.main;
 const mainModelId = startingModel.modelId;
+const proposalQueue = new DevProposalQueue(models);
+if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_PROPOSALS !== "0") {
+  const seeded = await seedShowcaseProposals(proposalQueue, mainModelId);
+  if (seeded.length > 0) console.log("[bim-devserver] showcase review queue", seeded.map((p) => `${p.id}: ${p.title}`));
+}
 
 /**
  * The hub a connection's first hello names. Main, or a branch or copy made on
@@ -302,6 +329,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   }
   if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null);
   if (firmParts && url.pathname === "/api/bim/library/part-types") return serveFirmParts(req, res, url, firmParts);
+  if (await localLibraryHandler(req, res, url)) return;
+  if (await localSiteContextHandler(req, res, url)) return;
   if (drawingSets && await drawingSets(req, res, url)) return;
   if (req.method === "GET" && url.pathname === "/feasibility") return send(res, 200, "text/html; charset=utf-8", INDEX_HTML);
   if (req.method === "GET" && url.pathname === "/feasibility/client.js") return send(res, 200, "text/javascript", await clientJs());
@@ -356,6 +385,133 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
   if (req.method === "POST" && url.pathname === "/debug/drop-next-broadcast") {
     hub.dropNextBroadcasts(1);
     return send(res, 200, "application/json", JSON.stringify({ ok: true }));
+  }
+  if (url.pathname === "/api/dev/proposals" && req.method === "GET") {
+    const targetModelId = url.searchParams.get("model") ?? undefined;
+    const proposals = await proposalQueue.list(targetModelId);
+    return send(res, 200, "application/json", JSON.stringify({ proposals }));
+  }
+  if (url.pathname === "/api/dev/proposals" && req.method === "POST") {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    try {
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Partial<EnqueueProposalInput>;
+      if (!body.title || !body.agent || !Array.isArray(body.commands) || body.commands.length === 0) {
+        return send(res, 400, "application/json", JSON.stringify({ error: "Provide title, agent, and at least one command." }));
+      }
+      const created = await proposalQueue.enqueue({
+        ...(body.id ? { id: body.id } : {}),
+        title: String(body.title),
+        summary: String(body.summary ?? body.title),
+        agent: String(body.agent),
+        modelId: String(body.modelId ?? mainModelId),
+        commands: body.commands,
+        ...(body.publicNote ? { publicNote: String(body.publicNote) } : {}),
+      });
+      const view = await proposalQueue.describeById(created.id);
+      return send(res, 201, "application/json", JSON.stringify({ proposal: view }));
+    } catch (err) {
+      return send(res, 400, "application/json", JSON.stringify({ error: err instanceof Error ? err.message : "Could not enqueue proposal." }));
+    }
+  }
+  const proposalAction = /^\/api\/dev\/proposals\/([^/]+)\/(approve|rebase|return|decline)$/.exec(url.pathname);
+  if (proposalAction && req.method === "POST") {
+    let id: string;
+    try {
+      id = decodeURIComponent(proposalAction[1]!);
+    } catch {
+      return send(res, 400, "application/json", JSON.stringify({ error: "Invalid proposal id." }));
+    }
+    const action = proposalAction[2]!;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    let body: Record<string, unknown> = {};
+    if (chunks.length > 0) {
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+      } catch {
+        return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
+      }
+    }
+    if (action === "approve") {
+      const result = await proposalQueue.approve(id, typeof body.actor === "string" && body.actor.trim() ? body.actor.trim() : "Reviewer");
+      return send(res, result.ok ? 200 : 409, "application/json", JSON.stringify(result));
+    }
+    if (action === "rebase") {
+      const overrides = Array.isArray(body.overrideDeterminationIds)
+        ? body.overrideDeterminationIds.filter((v): v is string => typeof v === "string" && v.length > 0)
+        : undefined;
+      const result = await proposalQueue.rebase(id, { ...(overrides ? { overrideDeterminationIds: overrides } : {}) });
+      return send(res, result.ok ? 200 : 409, "application/json", JSON.stringify(result));
+    }
+    if (action === "return") {
+      const result = await proposalQueue.returnForChanges(
+        id,
+        typeof body.note === "string" ? body.note : "",
+        typeof body.elementId === "string" ? body.elementId : undefined,
+      );
+      return send(res, result.ok ? 200 : 400, "application/json", JSON.stringify(result));
+    }
+    const result = await proposalQueue.decline(id);
+    return send(res, result.ok ? 200 : 409, "application/json", JSON.stringify(result));
+  }
+  if (req.method === "POST" && url.pathname === "/api/thermal/run") {
+    const targetModelId = url.searchParams.get("model") ?? mainModelId;
+    const served = await models.open(targetModelId);
+    if (!served) return send(res, 404, "application/json", JSON.stringify({ error: "No such model or branch here." }));
+    const head = await served.sequencer.head();
+    const compiled = compileModelToEpJson(head);
+    const validation = validateEpJsonDocument(compiled.epJson);
+    if (!validation.ok) {
+      return send(res, 422, "application/json", JSON.stringify({ ok: false, engine: "epjson_compiler", errors: validation.errors, warnings: compiled.warnings }));
+    }
+    let remoteUrl = process.env.THERMAL_WORKER_URL?.trim();
+    if (!remoteUrl) {
+      // Auto-detect a locally running services/thermal-worker container on :8090 if healthy.
+      try {
+        const probe = await fetch("http://127.0.0.1:8090/health", { signal: AbortSignal.timeout(300) });
+        if (probe.ok) {
+          const info = (await probe.json()) as { energyPlusAvailable?: boolean };
+          if (info.energyPlusAvailable) remoteUrl = "http://127.0.0.1:8090";
+        }
+      } catch {
+        // No local thermal worker running on :8090 — fall back to built-in ASHRAE design-day reference.
+      }
+    }
+    if (remoteUrl) {
+      const httpSolver = new HttpThermalSolver({ endpoint: remoteUrl, ...(process.env.THERMAL_WORKER_API_KEY ? { apiKey: process.env.THERMAL_WORKER_API_KEY } : {}) });
+      const solved = await httpSolver.solve({ model: head });
+      return send(res, solved.status === "succeeded" ? 200 : 502, "application/json", JSON.stringify({ ok: solved.status === "succeeded", mode: "http_worker", result: solved, counts: compiled.counts }));
+    }
+
+    const refSolver = new AnalyticalDesignDaySolver();
+    const solved = await refSolver.solve({ model: head });
+    return send(res, 200, "application/json", JSON.stringify({ ok: solved.status === "succeeded", mode: "ashrae_design_day_reference", result: solved, counts: compiled.counts, note: "Native EnergyPlus binary not found on host; set THERMAL_WORKER_URL=http://127.0.0.1:8090 (services/thermal-worker) for native EnergyPlus 26.1.0 execution." }));
+  }
+  if (req.method === "GET" && url.pathname === "/api/thermal/epjson") {
+    const targetModelId = url.searchParams.get("model") ?? mainModelId;
+    const served = await models.open(targetModelId);
+    if (!served) return send(res, 404, "application/json", JSON.stringify({ error: "No such model or branch here." }));
+    const head = await served.sequencer.head();
+    const compiled = compileModelToEpJson(head);
+    res.setHeader("X-EnergyPlus-Digest", compiled.digest);
+    res.setHeader("Content-Disposition", `attachment; filename="${(head.modelId || "mutinybim").replace(/[^A-Za-z0-9._-]+/g, "_")}-energyplus-26.1.epJSON"`);
+    return send(res, 200, "application/json", compiled.jsonText);
+  }
+  if (req.method === "GET" && url.pathname === "/api/thermal/envelope") {
+    const targetModelId = url.searchParams.get("model") ?? mainModelId;
+    const served = await models.open(targetModelId);
+    if (!served) return send(res, 404, "application/json", JSON.stringify({ error: "No such model or branch here." }));
+    const head = await served.sequencer.head();
+    const report = extractThermalEnvelopeAndAssumptions(head);
+    return send(res, 200, "application/json", JSON.stringify({
+      assemblies: report.assemblies,
+      byOrientation: report.byOrientation,
+      totals: report.totals,
+      spaceAssumptions: report.spaceAssumptions,
+      simulationBasis: report.simulationBasis,
+      warnings: report.warnings,
+    }, null, 2));
   }
   if (req.method === "GET" && url.pathname === "/debug/head") {
     const served = await models.open(url.searchParams.get("model") ?? mainModelId);
@@ -482,7 +638,7 @@ async function main() {
     });
   });
 
-  const wss = new WebSocketServer({ server, path: "/sync" });
+  const wss = new WebSocketServer({ server, path: "/sync", maxPayload: 8 * 1024 * 1024 });
   wss.on("connection", (socket) => {
     const conn = { id: randomUUID(), send: (data: string) => socket.send(data) };
     // One address serves Main and every branch (as the model server does): the first hello names the model.

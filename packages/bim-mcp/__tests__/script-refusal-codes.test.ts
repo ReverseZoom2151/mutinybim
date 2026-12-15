@@ -207,7 +207,9 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
     const preview = await run(c, script('    ctx.edit({ type: "create_level", levelId: "level-1", name: "Mine", elevationMm: 0 });', "{}"), {});
     expect(preview).toMatchObject({
       status: "has_issues", kernel_code: "already_exists", element_ids: ["level-1"], nothing_changed: true,
-      message: "Step 1 of 1 (create level): level-1 already exists; choose a new id",
+      // The words name the cause: the script read no levels, so it couldn't see level-1 (idea #243).
+      message:
+        `Step 1 of 1 (create level): level-1 already exists; choose a new id. This ID wasn't in the script's reads. Check the ID with reads.ids or set reads.levels to true for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`,
     });
     await c.close();
   }, 180_000);
@@ -271,12 +273,22 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
       },
     };
 
-    it("answers exactly as before: the same fields, no refusal", async () => {
+    it("answers without fabricated refusal fields (while attaching line excerpt and fix_hint)", async () => {
       const c = await connect({ runner: oldRunner });
       const stopped = await run(c, script('    ctx.edit({ type: "create_level", levelId: "level-1", name: "Again", elevationMm: 3000 });'));
       const { script_id: scriptId, ...rest } = stopped;
       expect(typeof scriptId === "string" || scriptId === undefined).toBe(true);
-      expect(rest).toEqual({ status: "stopped", code: "script_error", message: "The script stopped: Line 7: Step 1 (create_level) was refused: level-1 already exists; choose a new id", fix_with: expect.any(String), nothing_changed: true });
+      expect(rest).toEqual({
+        status: "stopped",
+        code: "script_error",
+        message: "The script stopped: Line 7: Step 1 (create_level) was refused: level-1 already exists; choose a new id",
+        excerpt: expect.stringContaining("> 7|"),
+        fix_with: expect.any(String),
+        fix_hint: expect.stringContaining("bim_script_reference"),
+        nothing_changed: true,
+      });
+      expect(rest).not.toHaveProperty("refusal");
+      expect(rest).not.toHaveProperty("kernel_code");
       await c.close();
     });
   });

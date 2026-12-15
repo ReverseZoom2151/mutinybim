@@ -1,4 +1,4 @@
-import { type BimElement, type Changeset, type Connection, type ModelState } from "@permitzip/bim-kernel";
+import { readModelSettings, type BimElement, type Changeset, type Connection, type ModelSettings, type ModelState } from "@permitzip/bim-kernel";
 import { readLineageCheckpoint } from "@permitzip/bim-kernel/lineages";
 import { LINEAGE_CHECKPOINT_EVERY, lineageCheckpointBody, type LineageCheckpointBody, type LineageCheckpointStore } from "@permitzip/bim-sync/lineages";
 import type postgres from "postgres";
@@ -31,12 +31,18 @@ interface ChunkBody {
   readonly removedIds?: readonly string[];
   readonly addedConnections?: readonly Connection[];
   readonly removedConnections?: readonly Connection[];
+  readonly settings?: ModelSettings;
 }
 
 export function checkpointChunks(body: LineageCheckpointBody): ChunkBody[] {
   const chunks: ChunkBody[] = [];
   for (let i = 0; i < body.elements.length; i += CHECKPOINT_CHUNK_RECORDS) chunks.push({ elements: body.elements.slice(i, i + CHECKPOINT_CHUNK_RECORDS) });
-  chunks.push({ removedIds: body.removedIds, addedConnections: body.addedConnections, removedConnections: body.removedConnections });
+  chunks.push({
+    removedIds: body.removedIds,
+    addedConnections: body.addedConnections,
+    removedConnections: body.removedConnections,
+    ...(body.settings ? { settings: body.settings } : {}),
+  });
   return chunks;
 }
 
@@ -84,6 +90,7 @@ export class PgLineageCheckpointStore implements LineageCheckpointStore {
     const removedIds: string[] = [];
     const addedConnections: Connection[] = [];
     const removedConnections: Connection[] = [];
+    let settings: ModelSettings | undefined;
     for (const { body } of chunks) {
       if (!isChunkBody(body)) {
         console.error("[bim-authority] a copy checkpoint chunk isn't an object; the copy replays from its fork instead", { modelId, revision: head.revision });
@@ -93,8 +100,17 @@ export class PgLineageCheckpointStore implements LineageCheckpointStore {
       removedIds.push(...(body.removedIds ?? []));
       addedConnections.push(...(body.addedConnections ?? []));
       removedConnections.push(...(body.removedConnections ?? []));
+      if (body.settings !== undefined) settings = readModelSettings(body.settings);
     }
-    return { checkpoint: { ...read.value, lineageId: modelId }, forkRevision: Number(head.fork_revision), elements, removedIds, addedConnections, removedConnections };
+    return {
+      checkpoint: { ...read.value, lineageId: modelId },
+      forkRevision: Number(head.fork_revision),
+      elements,
+      removedIds,
+      addedConnections,
+      removedConnections,
+      ...(settings ? { settings } : {}),
+    };
   }
 
   async write(modelId: string, body: LineageCheckpointBody): Promise<void> {
@@ -120,6 +136,11 @@ export class PgLineageCheckpointStore implements LineageCheckpointStore {
     if ("begin" in sql) await sql.begin((tx: Tx) => run(tx));
     else await run(sql);
   }
+
+  async clear(modelId: string): Promise<void> {
+    if (!(await this.stored())) return;
+    await this.sql`delete from bim.lineage_checkpoints where model_id = ${modelId}`;
+  }
 }
 
 /**
@@ -131,18 +152,25 @@ export function lineageCheckpointer(input: {
   readonly store: LineageCheckpointStore;
   readonly modelId: string;
   readonly lineageId: string;
-  readonly forkRevision: number;
+  readonly forkRevision: number | (() => number);
   readonly head: () => Promise<ModelState>;
   readonly ownChanges: (since: number) => Promise<readonly Changeset[]>;
   readonly every?: number;
 }): (revision: number) => void {
-  let last = input.forkRevision;
+  const forkOf = typeof input.forkRevision === "function" ? input.forkRevision : () => input.forkRevision as number;
+  let last = forkOf();
+  let lastFork = last;
   let writing: Promise<void> | null = null;
   return (revision) => {
+    const forkRevision = forkOf();
+    if (forkRevision !== lastFork) {
+      lastFork = forkRevision;
+      last = forkRevision;
+    }
     if (writing || revision - last < (input.every ?? LINEAGE_CHECKPOINT_EVERY)) return;
     writing = (async () => {
       const head = await input.head();
-      await input.store.write(input.modelId, lineageCheckpointBody(input.lineageId, input.forkRevision, head, await input.ownChanges(input.forkRevision)));
+      await input.store.write(input.modelId, lineageCheckpointBody(input.lineageId, forkRevision, head, await input.ownChanges(forkRevision)));
       last = head.revision;
       console.log("[bim-authority] copy checkpoint written", { modelId: input.modelId, revision: head.revision });
     })()
