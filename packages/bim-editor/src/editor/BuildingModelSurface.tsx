@@ -74,6 +74,7 @@ const ChecklistPane = dynamic(() => import('./checklist/ChecklistPane').then((m)
 const DivergenceBadge = dynamic(() => import('./submittals/DivergenceBadge').then((m) => m.DivergenceBadge), { ssr: false })
 // Sheets and detail views only: the model view never needs the drawing canvas on first load.
 const DrawingCanvas = dynamic(() => import('./views-sheets/DrawingCanvas').then((m) => m.DrawingCanvas), { ssr: false })
+const PublishedModelReviewPanel = dynamic(() => import('./proposals/PublishedModelReview').then((m) => m.PublishedModelReviewPanel), { ssr: false })
 const RedlineReview3D = dynamic(() => import('./views-sheets/RedlineReview3D').then((m) => m.RedlineReview3D), { ssr: false })
 const VisualBranchDiff = dynamic(() => import('./branches/VisualBranchDiff').then((m) => m.VisualBranchDiff), { ssr: false })
 const AgentProposalQueueDrawer = dynamic(() => import('./proposals/AgentProposalQueue').then((m) => m.AgentProposalQueueDrawer), { ssr: false })
@@ -168,6 +169,7 @@ import { isElementPinnedInModel, resolve3dPinCommands } from './views-sheets/pin
 import { ANGLE_SNAP_OPTIONS, angleSnapLabel, setAngleSnap, setSnapGridMm, useAngleSnap, useSnapGridMm } from './snap-grid'
 import { getSelectionLocks, setSelectionLocks } from './selection-locks'
 import { readLastOpenItem, readOpenTabs, writeLastOpenItem, writeOpenTabs } from './views-sheets/last-open-view'
+import type { PublishedModelReview } from './proposals/published-comparison'
 import type { RedlineReviewRequest } from './views-sheets/redline-review'
 import { routeSlope, slopeChoiceOf } from './route-slope'
 import type { ClickHandler, InheritPick } from './model-session'
@@ -293,6 +295,13 @@ interface Props {
   sidebarShortcuts?: { readonly left?: string | null; readonly right?: string | null }
   /** Called after "Open in new window" launches standalone MutinyBIM so an embedded host can suspend its inline copy. */
   onOpenedNewWindow?: () => void
+  /** Host-owned watched publication; cleared immediately on access/context loss. */
+  publishedReview?: PublishedModelReview | null
+  onClosePublishedReview?: () => void
+  onPublishedReviewDetails?: () => void
+  publishedReviewDetailsLabel?: string
+  /** Display the connected branch in host controls. Clear it on disconnect or navigation. */
+  onBranchChange?: (branch: Pick<BranchRef, 'branchId' | 'name'> | null) => void
 }
 
 interface SurfaceConfig {
@@ -348,7 +357,7 @@ function RibbonTrailing({ targetId, children }: { targetId: string; children: Re
 /** The project's black-only printing choice (Sheets › Black only), re-read only when the model changes. */
 const printBlackOnlySelector: ModelSelector<boolean> = (snapshot) => (snapshot.model ? organizationOf(snapshot.model).printBlackOnly : false)
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow }: Props) {
+export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -1033,7 +1042,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     }
     lastAnnouncedApprovalCountRef.current = pendingMergeApprovals.count
   }, [pendingMergeApprovals.count])
-  const reviewRailActive = !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
+  const reviewRailActive = !!publishedReview || !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
   const propertiesOpen = reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
@@ -1107,12 +1116,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const topDownPlan = useRef(new TopDownPlanMemory())
   // A settle while a placement is still running says where the camera was, not where this person is.
   const cameraPlacing = useRef(new CameraPlacement())
+  const publicationPreview = publishedReview?.publicationPreview ? publishedReview : null
+  const [previewCanvas, setPreviewCanvas] = useState<{ review: PublishedModelReview; viewer: ModelViewer3D } | null>(null)
   // Read before the canvas resizes under the drawing and the viewer re-fits the plan beneath it.
   useLayoutEffect(() => {
     if (viewer && showDrawing && shownCamera.current?.viewer === viewer) topDownPlan.current.coveredByDrawing(viewer, shownCamera.current.key)
   }, [viewer, showDrawing])
   // The camera follows what is open; drawings are drawn by the sheet engine instead.
   useEffect(() => {
+    setPreviewCanvas(null)
     if (!viewer || showDrawing) return
     const previousKey = shownCamera.current?.viewer === viewer ? shownCamera.current.key : null
     const returning = previousKey === cameraKey
@@ -1127,6 +1139,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         await openWholeModel(viewer, cameraKey === 'model:plan' ? 'plan' : '3d', levelFilter, { frame: !returning, planCamera })
         // The model's own 3D reopens where this person left it.
         if (cameraKey !== 'model:3d' || cancelled) return
+        // Let the publication overlay frame its own bounds after the mode switch.
+        // Restoring a saved camera or fitting the site can hide a proposed addition.
+        if (publicationPreview) {
+          setPreviewCanvas({ review: publicationPreview, viewer })
+          return
+        }
         const left = cameraFor(FREE_3D_KEY)
         const fit = cameraPlacing.current.openFree3d(viewer, previousKey, Boolean(left))
         if (left) await viewer.setCamera3d(left)
@@ -1187,10 +1205,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     return () => {
       cancelled = true
     }
-  }, [cameraKey, showDrawing, viewer, currentModel, cameraMemory.loaded])
+  }, [cameraKey, showDrawing, viewer, currentModel, cameraMemory.loaded, publicationPreview])
 
   // Remember where this person is in a 3D view each time the camera rests (saved per person, per view, in the database).
-  const cameraRememberKey = redlineReview ? null : cameraMemoryKey(open, openView, showDrawing)
+  const cameraRememberKey = redlineReview || publicationPreview ? null : cameraMemoryKey(open, openView, showDrawing)
   const rememberCamera = cameraMemory.remember
   useEffect(() => {
     if (!viewer || !cameraRememberKey || !cameraMemory.loaded) return
@@ -1485,6 +1503,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [switchAuthorityUrl, switchModelId, openBranch])
   const { personChose } = useFollowThreadBranchFrom({ agent: host.agent, threadBranch: host.data.threadBranch }, { projectId, pageBranch, navigate: openBranch })
   const onBranch = sessionChrome.branch
+  const connectedBranch = socketLive && onBranch?.branchId === pageBranch && !loadError && !problem ? onBranch : null
+  const connectedId = connectedBranch?.branchId
+  const connectedName = connectedBranch?.name
+  useLayoutEffect(() => {
+    if (!onBranchChange || !connectedId || !connectedName) return
+    onBranchChange({ branchId: connectedId, name: connectedName })
+    return () => onBranchChange(null)
+  }, [connectedId, connectedName, onBranchChange])
   const showBranches = syncChannel !== null && (onBranch !== null || (socketLive && sessionChrome.branchesAvailable))
   const mergeBlocked = !canEdit ? blockedReason : syncChannel && !sessionChrome.mergeAvailable ? "This model server doesn't merge branches yet." : null
   /** Manage › Copies: one copy question to the model server. */
@@ -5227,7 +5253,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               side="right"
               surface={PROPERTIES_SURFACE}
               title={
-                !redlineReview && reviewDrawer === 'branch_diff'
+                publishedReview ? (publishedReview.publicationPreview ? 'Publication preview' : 'Published comparison') : !redlineReview && reviewDrawer === 'branch_diff'
                   ? 'Compare branches'
                   : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available
                     ? 'Agent review queue'
@@ -5241,7 +5267,37 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               className={`absolute inset-y-0 right-0 z-30 border-l shadow-sm ${propertiesSurfaceClass(showDrawing, scheduleGridOpen || reviewRailActive)}`}
               bodyClassName="gap-3 p-3"
             >
-              {!redlineReview && reviewDrawer === 'branch_diff' ? (
+              {publishedReview ? (
+                <ModelFromStore store={modelStore}>
+                  {(shown) => <PublishedModelReviewPanel
+                    review={publishedReview} model={shown} connected={socketLive && !loadError && !problem}
+                    branchId={pageBranch}
+                    onClose={() => onClosePublishedReview?.()} onDetails={onPublishedReviewDetails} detailsLabel={publishedReviewDetailsLabel}
+                    docked overlayHost={sheetDiffHost} rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                    viewer={live3dOpen && (!publicationPreview ||
+                      (previewCanvas?.review === publicationPreview && previewCanvas.viewer === viewer)) ? viewer : null}
+                    selectedIds={selectedIds}
+                    onShowInModel={() => {
+                      // Free-view display only: show the proposed phase and
+                      // already-authorized affected groups, never edit a view.
+                      const phases = new Set(publishedReview.comparison.changes.map(change =>
+                        change.after.phaseCreated ?? shown?.elements[change.id]?.phaseCreated).filter((id): id is string => !!id))
+                      const groups = publishedReview.comparison.changes.map(change => shown?.elements[change.id]?.groupId).filter((id): id is string => !!id)
+                      setFreeDisplay(prev => ({ ...prev,
+                        ...(phases.size === 1 ? { phaseId: [...phases][0] } : {}),
+                        groupDisplay: { ...prev.groupDisplay, ...Object.fromEntries(groups.map(id => [id, 'show' as const])) },
+                      }))
+                      // The temporary review owns its overlays. Global X-Ray outlives the review.
+                      setFocusIsolation(null)
+                      openItem({ kind: 'model', mode: '3d' })
+                    }}
+                    onOpenSheet={(sheetId) => {
+                      onClosePublishedReview?.()
+                      openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                    }}
+                  />}
+                </ModelFromStore>
+              ) : !redlineReview && reviewDrawer === 'branch_diff' ? (
                 <ModelFromStore store={modelStore}>
                   {(shown) => (
                     <VisualBranchDiff
@@ -5362,6 +5418,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       ? `${travelViewOpen ? 'live-travel' : privatePositionTargetKey}:${selection.element.id}`
                       : undefined}
                     projectId={projectId}
+                    backgrounds={backgrounds?.[openView?.id ?? sheetModelView ?? '']}
                     onPartPositionPreview={previewPositionForDrawing}
                     travelViewOpen={travelViewOpen}
                     equipmentParameters={equipmentLibrary.parameters}
