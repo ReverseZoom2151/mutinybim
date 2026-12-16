@@ -42,11 +42,11 @@ export class TrackedReader {
 
   /** Track the record and, when inferred, the query that selected it. */
   trackPlacementRead(id: ElementId, span?: Omit<StoryRead, "topId">): void {
-    this.find(id);
+    const top = this.find(id);
     if (!span) return;
     this.resolvedStoreys.push({ ...span, topId: id });
     const base = this.model.elements[span.baseId];
-    if (span.inferred && base?.kind === "level") this.reads.set(storyReadKey(base.elevationMm, id), QUERY_READ);
+    if (span.inferred && base?.kind === "level" && top?.kind === "level") this.reads.set(storyReadKey(this.model, base.elevationMm, top), QUERY_READ);
   }
 
   connectionsOf(id: ElementId): readonly Connection[] {

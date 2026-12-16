@@ -68,6 +68,31 @@ describe("set_element_placement on an add-on kind", () => {
     expect(readSetStillValid(concurrent.head, made.readSet)).toBe(false);
   });
 
+  it("tracks a storey inserted below a top raised earlier in the same batch", () => {
+    const m = twoLevels();
+    const before = m.head;
+    const command = { type: "batch_edits", commands: [
+      { type: "update_level", levelId: "L2", elevationMm: 6000 },
+      { type: "create_element", elementId: "flight", kind: "architecture.stair", levelId: "L1",
+        placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } },
+    ] };
+    const made = m.ok(command);
+    expect(asStair(element(m.head, "flight"))?.end.x).toBe(9240);
+    expect(readSetStillValid(before, made.readSet)).toBe(true);
+
+    const concurrent = new Log(before);
+    concurrent.ok({ type: "create_level", levelId: "high", name: "Level 3", elevationMm: 7000 });
+    concurrent.ok({ type: "create_level", levelId: "datum", name: "Ceiling", elevationMm: 4500 });
+    expect(readSetStillValid(concurrent.head, made.readSet)).toBe(true);
+
+    // L2 is still the next storey before the batch, but no longer after its first step.
+    concurrent.ok({ type: "create_level", levelId: "mid", name: "Mezzanine", elevationMm: 5000 });
+    const changed = concurrent.head;
+    concurrent.ok(command);
+    expect(asStair(element(concurrent.head, "flight"))?.end.x).toBe(7840);
+    expect(readSetStillValid(changed, made.readSet)).toBe(false);
+  });
+
   it("moves a stair through the add-on's own rules, keeping its id, width and values", () => {
     const m = withStair();
     const before = element(m.head, "repro-stair");
