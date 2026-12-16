@@ -3,9 +3,12 @@ import {
   asElementId,
   branchAcceptsEdits,
   branchClosedMessage,
+  elementsOfKind,
   ForkHistoryError,
   MODEL_SETTINGS_MERGE_ID,
   planCommit,
+  orphanedMarkups,
+  markupOwnerWarning,
   resolveThreeWayMerge,
   settingsAt,
   stateAt,
@@ -164,10 +167,11 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     branch: netConnectionChanges(branchChanges, oldBase, branchHead),
     main: netConnectionChanges(mainChanges, oldBase, mainHead),
   };
+  const mainDocElements = elementsOfKind(mainHeadModel.elements, "view", "viewport", "drawing_item");
   const merged =
     input.resolutions && input.resolutions.length > 0
-      ? resolveThreeWayMerge(readBase, readMain, readBranch, onBranch, onMain, input.resolutions, connChanges)
-      : threeWayMerge(readBase, readMain, readBranch, onBranch, onMain, connChanges);
+      ? resolveThreeWayMerge(readBase, readMain, readBranch, onBranch, onMain, input.resolutions, connChanges, mainDocElements)
+      : threeWayMerge(readBase, readMain, readBranch, onBranch, onMain, connChanges, mainDocElements);
 
   let baseSettings: ModelSettings;
   try {
@@ -278,6 +282,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     ...decision.changeset,
     rebased: true,
   };
+  const warning = markupOwnerWarning(orphanedMarkups(decision.model, "whole-model"));
   const autoPart = autoMergedIds.length > 0 ? `, ${autoMergedIds.length} auto-merged` : "";
   const settingsPart =
     settingsMerged.nextSettings !== null
@@ -301,6 +306,6 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     ownChangeset,
     autoMergedIds,
     conflicts: [],
-    message: `Rebased "${branch.name}" onto Main Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).`,
+    message: `Rebased "${branch.name}" onto Main Rev ${mainHead} (from Rev ${oldBase}; ${replayDesc}${autoPart}).${warning ? " " + warning : ""}`,
   };
 }

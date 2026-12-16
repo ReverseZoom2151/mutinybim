@@ -50,6 +50,21 @@ assistant learns the kit instead of a hundred tools.
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 
+For sheet review, query `kinds: ["drawing_item"]`. Each row identifies its
+shape and `owner_id`. The first point is in paper mm on a sheet or model mm
+in a view, including plans, sections, elevations and details. For a computed
+table, `table_kind` identifies its source. Scoped tables also report
+`table_scope` and, for a level or zone, `table_scope_id`.
+
+The `text` preview contains up to 160 UTF-16 code units of authored text.
+For field blocks this is the template or table caption, before rendering.
+If `text_truncated` is true, use a script with
+`reads: { kinds: ["drawing_item"] }` on the same branch and revision.
+Find the item with `ctx.model.ofKind("drawing_item").find(item => item.id === id)`.
+Read `item.note.paragraphs` for rich text, `item.text` for plain text or
+`item.block.template` for field blocks. Report long text in slices to fit
+report limits.
+
 Add-on packs register more tools on the same server through the extension
 point (`BimToolPack` in `packages/bim-mcp/src/server.ts`), without touching
 the core. Pack membership lives in one place, the `packages/bim-plugin`
@@ -96,6 +111,11 @@ npm run mcp                          # stdio (normally your assistant starts it;
 | `--packs none\|all` | `none` | **Deprecated.** Adds legacy single-purpose tool families from `bim-mcp-packs`; use `@permitzip/bim-script` through the core server instead. |
 | `--files <dir>` | `./mutinybim-files` | Where printed sheets, issued sets and saved pictures go. |
 
+For cut sheets, the server reads from the `--files` directory. Sheet images
+come from its `images/` folder. Either root can point to another volume.
+If you use symbolic links or Windows junctions inside these folders, copy
+the files into place or link the root folder itself before upgrading.
+
 The in-memory model server keeps nothing after the server stops.
 
 When the OS-local tool server edits Main through a hosted MutinyBIM agent key,
@@ -104,6 +124,23 @@ and `committed_revision` only after saving that snapshot. Approval and an
 in-memory update alone do not produce it. If the save is unconfirmed, check
 the model before trying again. The in-memory demo and older authorities do
 not provide this snapshot receipt.
+
+### Try a linked wall on local Showcase
+
+Start `npm run demo` and wait for Showcase to connect. In another terminal
+at the repository root run `node --import tsx scripts/bim/showcase-ifc.mjs`.
+Connect to `http://127.0.0.1:3397/mcp`. This opt-in launcher cuts the synthetic
+studio IFC at 1219.2 mm and supplies it to the local Showcase script host.
+It uses loopback and asks for approval. Set `BIM_DEV_PORT` and `BIM_MCP_PORT`
+to change the default ports of 3095 and 3397.
+
+Find `linked-wall-receptacle` with `bim_script_reference`. Check and preview
+its source on a fresh demo. Expect one duplex at station 533.25 mm on the
+partition west of the building on E-101. The existing R-IFC sits at 1066 mm.
+A script calling `ctx.model.snapToLinkedWall` at R-IFC with `cutZMm: 1219.2`
+should return the same wall and station. Requesting 1300 mm should return
+`null`. This fixture supplies script geometry only. The editor's live link
+refresh requires a loaded reference.
 
 ### Approvals
 
