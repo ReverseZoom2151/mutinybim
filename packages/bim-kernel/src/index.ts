@@ -3,6 +3,7 @@ export * from "./store";
 export * from "./geometry";
 export * from "./display-units";
 export * from "./model";
+export type { StoryRead } from "./story-reads";
 export * from "./topology";
 export * from "./derived";
 export * from "./tree-network";

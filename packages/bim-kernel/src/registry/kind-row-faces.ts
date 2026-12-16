@@ -1,3 +1,4 @@
+import type { StoryRead } from "../story-reads";
 import type { UnitSystem } from "../display-units";
 import type { ViewCategory } from "../documents";
 import type { SolidRole } from "../drawing/solids";
@@ -226,6 +227,10 @@ export interface KindCreateInput {
   readonly label?: string;
 }
 
+/** Report a direct dependency. For a lookup of the next storey, include
+ * its base and rise so adding a new intermediate storey invalidates a preview. */
+export type TrackKindRead = (id: string, span?: Omit<StoryRead, "topId">) => void;
+
 /** Placements a kind can be drawn with. */
 export const KIND_CREATE_PLACEMENTS = ["point", "line", "area"] as const;
 
@@ -238,14 +243,14 @@ export const KIND_CREATE_PLACEMENTS = ["point", "line", "area"] as const;
  */
 export interface KindCreateFace {
   readonly placements: readonly (typeof KIND_CREATE_PLACEMENTS)[number][];
-  make(input: KindCreateInput, elements: Elements, trackRead?: (id: string) => void): BimElement | { readonly refused: string };
+  make(input: KindCreateInput, elements: Elements, trackRead?: TrackKindRead): BimElement | { readonly refused: string };
   /**
    * Optional: how `set_element_placement` moves a saved record on its own level. It gets the record as stored and
    * the new plan placement, and returns the record moved and checked by the kind's own rules against what that record
    * keeps (an imported riser count, a path drawn through several points), or a refusal in words. The command keeps the
    * record's id, level, zone, group, phases and source. Absent: the kind's records are not moved this way.
    */
-  relocate?(saved: BimElement, placement: KindCreateInput["placement"], elements: Elements, trackRead?: (id: string) => void): BimElement | { readonly refused: string };
+  relocate?(saved: BimElement, placement: KindCreateInput["placement"], elements: Elements, trackRead?: TrackKindRead): BimElement | { readonly refused: string };
 }
 
 /** Problems with the faces on one row (pack conformance), in words. */

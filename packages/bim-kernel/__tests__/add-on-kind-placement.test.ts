@@ -36,6 +36,11 @@ describe("set_element_placement on an add-on kind", () => {
     const move = { type: "set_element_placement", elementId: "rise", placement: line({ x: 0, y: 0 }, { x: 5400, y: 0 }) };
     const moved = m.ok(move);
     expect(asStair(element(m.head, "rise"))?.end.x).toBe(5400);
+    const concurrent = new Log(base);
+    concurrent.ok({ type: "create_level", levelId: "mid", name: "Mezzanine", elevationMm: 1500 });
+    for (const change of [moved, made]) {
+      expect(readSetStillValid(concurrent.head, change.readSet)).toBe(top === "explicit");
+    }
     const upper = element(base, "L2");
     if (upper.kind !== "level") throw new Error("Expected a level");
     const raised = { ...base, elements: { ...base.elements, L2: { ...upper, version: upper.version + 1, elevationMm: 4400 } } };
@@ -47,6 +52,20 @@ describe("set_element_placement on an add-on kind", () => {
       expect(readSetStillValid(raised, change.readSet)).toBe(false);
       if (top === "explicit") expect(change.readSet.L3).toBeUndefined();
     }
+  });
+
+  it("validates an inferred storey created by the batch against its original input", () => {
+    const m = twoLevels();
+    const before = m.head;
+    const made = m.ok({ type: "batch_edits", commands: [
+      { type: "create_level", levelId: "mid", name: "Mezzanine", elevationMm: 1500 },
+      { type: "create_element", elementId: "flight", kind: "architecture.stair", levelId: "L1",
+        placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } },
+    ] });
+    expect(readSetStillValid(before, made.readSet)).toBe(true);
+    const concurrent = new Log(before);
+    concurrent.ok({ type: "create_level", levelId: "nearer", name: "Intermediate", elevationMm: 1000 });
+    expect(readSetStillValid(concurrent.head, made.readSet)).toBe(false);
   });
 
   it("moves a stair through the add-on's own rules, keeping its id, width and values", () => {

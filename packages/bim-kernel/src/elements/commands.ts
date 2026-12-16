@@ -395,7 +395,7 @@ function relocatedAddOnRecord(reader: TrackedReader, el: BimElement, p: Placemen
   if (savedLevel !== p.levelId) refuse("invalid_value", `A ${what} moves on its own level (${String(savedLevel)}); to put it on ${p.levelId}, delete it and draw it again there`, [el.id]);
   if (!face.relocate) refuse("invalid_value", `The add-on that defines ${what}s doesn't say how to move one; delete it and draw it again where you want it`, [el.id]);
   const placement = checkedKindPlacement(p, el.id);
-  const moved = face.relocate(el, placement, reader.model.elements, (id) => reader.find(asElementId(id)));
+  const moved = face.relocate(el, placement, reader.model.elements, (id, span) => reader.trackPlacementRead(asElementId(id), span));
   if ("refused" in moved) refuse("invalid_value", moved.refused, [el.id]);
   if (moved.kind !== el.kind || (moved as unknown as { readonly levelId?: unknown }).levelId !== savedLevel) {
     refuse("invalid_value", `The add-on that defines ${what}s returned a different kind or level for a move; nothing was moved`, [el.id]);
