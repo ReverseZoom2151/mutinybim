@@ -4,6 +4,7 @@ import { finish, refuse, type ExecuteResult } from "../command-core";
 import { TrackedReader, requireKind } from "../model";
 import { draftElements } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
+import { drawnWidth } from "./pipe/geometry";
 import { widthAxisFor, type Ring } from "./fittings/geometry";
 import { add3, connectorSize, dot3, len3, p3, partConnector, portInfo, round3, scale3, sub3, unit3, withLink } from "./geometry";
 import { floorForPiece, frameShiftMm, levelsByHeight, partitionOnFloor } from "./levels-across";
@@ -117,7 +118,7 @@ export function flexLengthMm(seg: Pick<RunSegment, "start" | "end" | "flex">): n
 /** Cross-section rings along a flex segment (for the 3D mesh and the printed solid). */
 export function flexRings(seg: Pick<RunSegment, "start" | "end" | "flex" | "size">): Ring[] {
   const pts = flexPoints(seg);
-  const r = (seg.size.shape === "round" ? seg.size.diameter : seg.size.shape === "pipe" ? seg.size.nominalMm : seg.size.shape === "conduit" ? seg.size.tradeSizeMm : seg.size.width) / 2;
+  const r = (seg.size.shape === "pipe" ? seg.size.nominalMm : drawnWidth(seg.size)) / 2;
   let prevA = p3(0, 1, 0);
   return pts.map((c, i) => {
     const before = pts[Math.max(0, i - 1)] ?? c;
@@ -250,7 +251,12 @@ function routeFlex(model: ModelState, cmd: FlexCommand): ExecuteResult {
   working[linkedPart.id] = linkedPart;
   const touched: ElementId[] = [id, linkedFrom.id, linkedPart.id];
   const summary = [`${sizeLabel({ shape: "round", diameter: neckDia })} flex, ${lengthText(length, unitSystemOf(model))}, from ${runLabel(working, fromEl)} to ${neckName}`];
-  if (length > FLEX_LENGTH_WARNING_MM) summary.push(`Longer than ${lengthText(FLEX_LENGTH_WARNING_MM, unitSystemOf(model), { round: "down" })}: flex runs are usually held to 5 to 6 ft; check the project's specification, or route duct closer`);
+  if (length > FLEX_LENGTH_WARNING_MM) {
+    const units = unitSystemOf(model);
+    const maximum = lengthText(FLEX_LENGTH_WARNING_MM, units, { round: "down" });
+    const usualLimit = units === "metric" ? `${lengthText(5 * MM_PER_FT, units)} to ${maximum}` : "5 to 6 ft";
+    summary.push(`Longer than ${maximum}: flex runs are usually held to ${usualLimit}; check the project's specification, or route duct closer`);
+  }
   return finish(reader, working, touched, [{ elementId: id, field: "size", value: size }], () => [], { summary });
 }
 

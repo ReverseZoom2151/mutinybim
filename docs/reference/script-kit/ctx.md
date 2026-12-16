@@ -12,7 +12,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.model.linkedOpenings`](#ctxmodellinkedopenings): Lists doors, windows, and wall openings extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedSpaces`](#ctxmodellinkedspaces): Lists rooms/spaces (bounding box, plan polygon, elevation span, and area in m²) extracted from linked IFC/architectural models attached to the run.
 - [`ctx.model.linkedElements`](#ctxmodellinkedelements): Lists raw elements from linked IFC/architectural models attached to the run, optionally filtered by `ifcClass`, `kind`, `levelId`, `elevationMm`, `toleranceMm`, or `modelId`.
-- [`ctx.model.snapToLinkedWall`](#ctxmodelsnaptolinkedwall): Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }` where local `+Y` points outward into the room along `normal` (matching native `wall_face` hosting).
+- [`ctx.model.snapToLinkedWall`](#ctxmodelsnaptolinkedwall): Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, host, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }`.
 - [`ctx.id`](#ctxid): A new id, the same on every run with the same script, values and model revision.
 - [`ctx.random`](#ctxrandom): Seeded randomness in [0, 1): use it, never Math.random, so every run gives the same result.
 - [`ctx.edit`](#ctxedit): One kernel command, applied at once to the script's working copy (later steps see it).
@@ -42,7 +42,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 ## ctx.model
 
-The model as far as the script's reads go. Elements: `ctx.model.ofKind("part")` lists every element of a kind the script read (reads.kinds); pick from it with the list's find or filter: `ctx.model.ofKind("part").find((p) => p.mark === "LP-1")`. Note: view tags created by `documents.tag` / `documents.autoTag` are stored under `kind: "drawing_item"` (`shape: "tag"`, with `tag.elementId`), not `kind: "tag"`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()`, `partTypes(pattern)`, and linked architectural/IFC readers `linkedWalls()`, `linkedOpenings()`, `linkedSpaces()`, `linkedElements()`, and `snapToLinkedWall()`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.
+The model as far as the script's reads go. Elements: `ctx.model.ofKind("part")` lists the parts declared in reads.kinds. TypeScript preserves a literal kind on each result. Check unknown add-on fields before use. Pick a part with find or filter, for example `ctx.model.ofKind("part").find((p) => p.mark === "LP-1")`. Note: view tags created by `documents.tag` / `documents.autoTag` are stored under `kind: "drawing_item"` (`shape: "tag"`, with `tag.elementId`), not `kind: "tag"`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()`, `partTypes(pattern)`, and linked architectural/IFC readers `linkedWalls()`, `linkedOpenings()`, `linkedSpaces()`, `linkedElements()`, and `snapToLinkedWall()`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.
 
 ```ts
 readonly model: SliceReader
@@ -97,7 +97,7 @@ export default defineScript({
 
 ## ctx.model.linkedWalls
 
-Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
+Lists wall centerlines, thicknesses, and local room-facing normals extracted from linked IFC/architectural models attached to the run. Use `cutZMm` to require an exact mesh cut. Filter by `levelId` (level id or exact name), `elevationMm`, `toleranceMm`, or `modelId`.
 
 ```ts
 model.linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[]
@@ -205,7 +205,7 @@ export default defineScript({
 
 ## ctx.model.snapToLinkedWall
 
-Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }` where local `+Y` points outward into the room along `normal` (matching native `wall_face` hosting).
+Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, host, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }`. Pass `host` to place_part or set_part_host to lock to the IFC GlobalId and station. An explicit cutZMm requires a matching mesh cut at that absolute elevation. Without one the snap returns null. The result gives the face frame where local `+Y` points outward into the room along `normal` (matching native `wall_face` hosting).
 
 ```ts
 model.snapToLinkedWall(point: { readonly x: number; readonly y: number }, opts?: LinkedWallSnapScriptOptions): LinkedWallSnap | null
@@ -223,7 +223,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const snap = ctx.model.snapToLinkedWall({ x: 1000, y: 200 }, { levelId: "L1", maxDistanceMm: 600 });
-    ctx.report("Linked wall snap", snap ? { pointOnFace: snap.pointOnFace, rotationDeg: snap.rotationDeg, distanceMm: snap.distanceMm } : null);
+    ctx.report("Linked wall snap", snap ? { host: snap.host, pointOnFace: snap.pointOnFace, rotationDeg: snap.rotationDeg, distanceMm: snap.distanceMm } : null);
   },
 });
 ```
@@ -503,13 +503,13 @@ export default defineScript({
 
 ## ctx.calc
 
-Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition). Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete.
+Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition; nec_edition, plumbing_edition and fuel_gas_edition, the names a refusal gives, work too). Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete.
 
 ```ts
-calc(request: { calc: string; inputs: unknown; necEdition?: "2020" | "2023"; plumbingEdition?: string; fuelGasEdition?: string; editions?: Record<string, string>; jurisdiction?: string; state?: string }): { ok: true; run: CalcRun } | { ok: false; reason: string }
+calc(request: { calc: string; inputs: unknown; necEdition?: "2020" | "2023"; nec_edition?: "2020" | "2023"; plumbingEdition?: string; plumbing_edition?: string; fuelGasEdition?: string; fuel_gas_edition?: string; editions?: Record<string, string>; jurisdiction?: string; state?: string }): { ok: true; run: CalcRun } | { ok: false; reason: string }
 ```
 
-Topics: calculation, size a drain, pipe size, duct size, voltage drop, service size, pressure, calc
+Topics: calculation, calculate, code edition, NEC edition, plumbing edition, fuel gas edition, size a drain, pipe size, duct size, voltage drop, service size, pressure, calc
 
 <details><summary>Example script</summary>
 
@@ -596,13 +596,13 @@ export default defineScript({
 
 ## ctx.read
 
-Runs one add-on read on the model as the script has it so far and returns its answer (plain data; type it with read<T>). For `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal`, omit `nec_edition` to follow the model's active `code_of_record.electrical` (or `jurisdiction` adoption, else connected-load-only fallback); passing an explicit `nec_edition` that differs from the model's recorded code appends a concise override note. A plan's command is sent with ctx.editSteps when the script keeps it. A refusal fails the run with the add-on's words.
+Runs one add-on read on the model as the script has it so far and returns its answer (plain data; type it with read<T>). For `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal`, omit `nec_edition` to follow the model's active `code_of_record.electrical` (or `jurisdiction` adoption, else connected-load-only fallback); passing an explicit `nec_edition` that differs from the model's recorded code appends a concise override note. Check modeled EMT conduit fill with `ctx.read("electrical.conduit_fill", { segmentId })`. Read complete run_segment, service_link, service_catalog and determination kinds. The check needs recorded NEC, assigned individual conductors and licensed review. An unverified result gives the missing evidence. A plan's command is sent with ctx.editSteps when the script keeps it. A refusal fails the run with the add-on's words.
 
 ```ts
 read<T = unknown>(id: string, input?: unknown): T
 ```
 
-Topics: duct size, suggest duct size, panel loads, phase totals, read, computed, catalogue, feeder size, electrical.loads, electrical.check, electrical.feeder_proposal, code_of_record, nec_edition
+Topics: duct size, suggest duct size, panel loads, phase totals, read, computed, catalogue, feeder size, electrical.loads, electrical.check, electrical.feeder_proposal, code_of_record, nec_edition, conduit fill, raceway fill, installed conduit, electrical.conduit_fill, conductor area, shared raceway, NEC Chapter 9, EMT fill
 
 <details><summary>Example script</summary>
 

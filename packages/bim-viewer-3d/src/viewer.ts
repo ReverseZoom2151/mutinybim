@@ -35,7 +35,7 @@ import { buildPbrMaterial } from "./pbr-textures";
 import { GameWalkController } from "./game-walk";
 import { renderBackendFactory, type RenderBackend, type RenderBackendProgress } from "./render-backend";
 import type { RenderStyleDef } from "./render-style-point";
-import type { VisualAssetManager } from "./visual-assets";
+import type { VisualAssetDecoderConfig, VisualAssetManager } from "./visual-assets";
 import type { PhysicalSkyController, SunCsmController } from "./realistic-pipeline";
 import { updateDeviceGpuProfile, type DeviceResourceBudgets } from "./device-profile";
 import { PlanFootprintGrid } from "./plan-near-miss";
@@ -72,6 +72,7 @@ import { walkKeyOf } from "./walk-keys";
 import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, toneMaterial, type ReferenceTone } from "./reference-tone";
 import { NO_INSETS, planFit, type FrameInsets } from "./plan-fit";
 import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, gripsOnScreen, keptByPlanes, type GripOnScreen } from "./crop-box";
+import { CropCaps } from "./crop-caps";
 import { facingRay, SurfacePicker, toSurfaceHit, type SceneSurfaceHit, type SurfaceHit, type SurfaceQuery } from "./surface-pick";
 import { solidRotation } from "./solid-pose";
 import { nativeHiddenByLinked } from "./hover-occlusion";
@@ -104,6 +105,8 @@ interface LoadedEntry {
   /** Items of the IFC categories the open view hides. */
   toneHiddenIds: number[];
   readonly categoryIds: Map<string, number[]>;
+  /** True when tone paint/category hides were deferred while the reference was hidden. */
+  dirtyTone?: boolean;
 }
 export type ReferenceDiscipline = "architecture" | "mep";
 
@@ -152,6 +155,8 @@ export interface ViewerStats {
 export interface ViewerOptions {
   /** URL of the Fragments worker (bundled with the app; never fetched from a CDN). */
   readonly workerUrl: string;
+  /** Trusted decoder base URLs for compressed GLB assets, including site scatter. */
+  readonly visualAssetDecoderConfig?: VisualAssetDecoderConfig;
   readonly elevations?: ElevationRules;
   /** Called after every rendered frame where stats changed meaningfully. */
   readonly onStats?: (stats: ViewerStats) => void;
@@ -245,6 +250,7 @@ function planTextTexture(text: string, color: string): { texture: THREE.CanvasTe
 
 interface NativeEntry {
   readonly object: THREE.Object3D;
+  readonly solids: readonly Solid[];
   readonly elementId: ElementId;
   /** One mesh for many elements (walls per level): `elementId` is only its first; picks read the triangle's owner. */
   readonly batch?: { readonly owners: MeshBatch["owners"]; readonly triangleOwner: MeshBatch["triangleOwner"] };
@@ -380,6 +386,7 @@ export class ModelViewer3D {
   /** Grounded first-person walkthrough controller (gravity, stair-stepping, wall collision, pointer lock). */
   private readonly gameWalk = new GameWalkController();
   private gameWalkOn = false;
+  private pendingTeleport: { readonly eye: THREE.Vector3; readonly target: THREE.Vector3 } | null = null;
   private releaseGameWalkMode: (() => void) | null = null;
   private readonly gameWalkListeners = new Set<(active: boolean) => void>();
   private paused = false;
@@ -443,7 +450,7 @@ export class ModelViewer3D {
   private readonly groupRoot = new THREE.Group();
   /** A selected element drawn inside a batch, as its own body over the batch; never picked. */
   private readonly selectedRoot = new THREE.Group();
-  /** Elements drawn inside a batch (joined walls per level). */
+  /** Elements drawn inside a batch (joined walls or sloped beams per level). */
   private batchedIds = new Set<string>();
   private selectedOverlayShown = false;
   /** Plan only: the plan symbols the printed drawing draws (a door's swing, a window's lines), over the cut; never picked. */
@@ -505,6 +512,8 @@ export class ModelViewer3D {
   /** The open 3D view's crop box (kernel mm), its planes while cropping, and its outline (drawn unclipped, over the model). */
   private cropBox: CropBox3d | null = null;
   private cropBoxPlanes: THREE.Plane[] = [];
+  private cropCaps: CropCaps | null = null;
+  private assetCapsDirty = false;
   private readonly overlayScene = new THREE.Scene();
   private readonly cropOutline: CropBoxOutline;
   private readonly cameraListeners = new Set<() => void>();
@@ -721,9 +730,13 @@ export class ModelViewer3D {
     });
     // "sleep": the first frame with no movement after moving (a zoom or orbit has eased out, or an instant move landed).
     controls.addEventListener("sleep", () => {
+      this.pendingTeleport = null;
       this.syncCameraEnclosureLighting(true);
       if (this.cameraMode() === "camera-tools") return;
       for (const listener of this.cameraSettledListeners) listener();
+    });
+    controls.addEventListener("controlstart", () => {
+      this.pendingTeleport = null;
     });
     return controls;
   }
@@ -797,6 +810,9 @@ export class ModelViewer3D {
 
   private tick() {
     if (this.disposed || this.paused || this.contextLost) return;
+    // Cached assets can replace many fallback bodies between frames. Refresh
+    // once before either render backend sees the newly visible assets.
+    if (this.assetCapsDirty) this.syncCropCaps();
     const delta = this.nextFrameDelta();
     if (this.gameWalkOn) {
       if (this.gameWalk.step(delta)) this.renderDirty = true;
@@ -898,6 +914,7 @@ export class ModelViewer3D {
     model.object.applyMatrix4(placement.multiply(toIfc));
     model.object.updateMatrixWorld(true);
     this.referenceRoot.add(model.object);
+    this.gameWalk?.invalidateColliders();
     this.styleReferences(model.object);
     // Lets Fragments skip clipped geometry when streaming and when picking.
     model.getClippingPlanesEvent = () => this.renderer.clippingPlanes;
@@ -906,9 +923,10 @@ export class ModelViewer3D {
     const hiddenIds = Object.values(hidden).flat();
     if (hiddenIds.length > 0) await model.setVisible(hiddenIds, false);
     await this.fragments.update(true);
+    this.gameWalk?.invalidateColliders();
     const levels = await storeyItems(model);
     const info: LoadedReference = { id: spec.id, label: spec.label, discipline: spec.discipline, loadMs: Math.round(performance.now() - t0), levels };
-    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map() };
+    const entry: LoadedEntry = { model, info, hiddenIds, toneHiddenIds: [], categoryIds: new Map(), dirtyTone: false };
     this.references.set(spec.id, entry);
     this.referencesBoxCache = null;
     if (this.referenceTones.has(spec.id) || this.sessionHiddenReferences.has(spec.id)) await this.applyReferenceTone(spec.id, entry);
@@ -924,6 +942,7 @@ export class ModelViewer3D {
     this.references.delete(id);
     this.setMarkers(id, []);
     this.referenceRoot.remove(ref.model.object);
+    this.gameWalk?.invalidateColliders();
     this.referencesBoxCache = null;
     await this.fragments.disposeModel(id);
     await this.fragments.update(true);
@@ -939,6 +958,12 @@ export class ModelViewer3D {
     if (visible) this.sessionHiddenReferences.delete(id);
     else this.sessionHiddenReferences.add(id);
     this.showReference(id);
+    if (visible) {
+      const entry = this.references.get(id);
+      if (entry?.dirtyTone && this.referenceToneOf(id).visible) {
+        void this.applyReferenceTone(id, entry);
+      }
+    }
   }
 
   private referenceShown(id: string): boolean {
@@ -948,8 +973,7 @@ export class ModelViewer3D {
   private showReference(id: string) {
     const visible = this.referenceShown(id);
     const ref = this.references.get(id);
-    if (ref && ref.model.object.visible !== visible) {
-      ref.model.object.visible = visible;
+    if (ref && this.setWalkColliderVisible(ref.model.object, visible)) {
       this.invalidateShadows();
       this.referencesBoxCache = null;
       void this.refreshOrbitFallback();
@@ -964,9 +988,9 @@ export class ModelViewer3D {
    * (`reference-tone.ts`). Set before or after it loads; a new version keeps it.
    */
   async setReferenceTone(id: string, tone: ReferenceTone): Promise<void> {
-    if (sameReferenceTone(this.referenceTones.get(id) ?? NORMAL_REFERENCE_TONE, tone)) return;
-    this.referenceTones.set(id, tone);
     const entry = this.references.get(id);
+    if (sameReferenceTone(this.referenceTones.get(id) ?? NORMAL_REFERENCE_TONE, tone) && !(entry?.dirtyTone && tone.visible)) return;
+    this.referenceTones.set(id, tone);
     if (entry) await this.applyReferenceTone(id, entry);
   }
 
@@ -986,6 +1010,11 @@ export class ModelViewer3D {
   private async applyReferenceTone(id: string, entry: LoadedEntry): Promise<void> {
     const tone = this.referenceToneOf(id);
     this.showReference(id);
+    if (!tone.visible) {
+      entry.dirtyTone = true;
+      return;
+    }
+    entry.dirtyTone = false;
     const hidden: number[] = [];
     for (const o of tone.overrides) if (!o.visible) hidden.push(...(await this.categoryItems(entry, o.category)));
     const hiddenChanged = hidden.length !== entry.toneHiddenIds.length || hidden.some((v, i) => v !== entry.toneHiddenIds[i]);
@@ -993,6 +1022,7 @@ export class ModelViewer3D {
     await this.paintReference(id, entry);
     if (hiddenChanged) await this.applyReferenceVisibility(entry);
     await this.fragments.update(true);
+    if (hiddenChanged) this.gameWalk?.invalidateColliders();
   }
 
   /** The whole-model tone on its own materials, category exceptions as opaque overlays, then the selection on top. */
@@ -1079,6 +1109,7 @@ export class ModelViewer3D {
     for (const entry of this.references.values()) await this.applyReferenceVisibility(entry, false);
     if (this.mode === "plan") await this.setPlanCategoriesVisible(false);
     await this.fragments.update(true);
+    this.gameWalk?.invalidateColliders();
   }
 
   /** The isolated level, bookkeeping categories, the view's hidden linked categories and (in plan) roofs and slabs. */
@@ -1117,7 +1148,7 @@ export class ModelViewer3D {
     const previousView = this.lastAuthored?.view;
     const travelGhostSelection = this.travelGhostSelection;
     this.clearTravelGhost();
-    this.clearPositionPreview();
+    this.clearPositionPreview(false);
     this.lastAuthored = { accepted, view };
     for (const entry of this.nativeEntries) {
       this.nativeRoot.remove(entry.object);
@@ -1135,22 +1166,14 @@ export class ModelViewer3D {
       } else if (siteOf(view).visualContext?.scatterGroups?.length) {
         void this.loadVisualAssetModule().then((mod) => {
           if (this.disposed) return;
-          if (!this.visualAssetManager) {
-            this.visualAssetManager = new mod.VisualAssetManager();
-            this.visualAssetManager.configureDecoders(this.renderer);
-          }
-          this.siteContextRenderer?.setAssetManager(this.visualAssetManager);
+          this.ensureVisualAssetManager(mod);
         }).catch(() => {
           // Fallback instanced scatter remains visible if visual asset module fails to load.
         });
       }
       this.siteContextRenderer.sync(view);
-      this.siteContextRenderer.group.visible = this.mode === "3d";
     }
-    if (this.surfaceDecalRenderer) {
-      this.surfaceDecalRenderer.sync(siteOf(view).visualContext?.decals);
-      this.surfaceDecalRenderer.group.visible = this.mode === "3d";
-    }
+    this.surfaceDecalRenderer?.sync(siteOf(view).visualContext?.decals);
     this.gameWalk?.invalidateColliders();
     this.renderDirty = true;
     this.nativeEntries = [];
@@ -1188,7 +1211,6 @@ export class ModelViewer3D {
       return tone ? this.toneMaterial(s.group, tone, s.tint) : this.material(s.group, s.tint, s.materialId);
     };
 
-    // Joined walls draw as one mesh per level, category and material; a provisional, toned, UV-overridden, or planar-reflective wall draws alone.
     const selectedId = this.selected?.source === "native" ? this.selected.elementId : null;
     const drawOverlaySelected = selectedId !== null && !provisional.has(selectedId);
     this.drawOverlay(this.selectedRoot, drawOverlaySelected ? new Set([selectedId]) : null, this.palette.selected);
@@ -1198,15 +1220,21 @@ export class ModelViewer3D {
       if (!el) return false;
       return !isIdentityMaterialUvTransform(resolveElementMaterialUvTransform(view, el)) || resolveElementPlanarReflection(view, el).enabled;
     };
+    // Sloped beams used to instance as boxes. Batch their plumb-ended meshes like
+    // joined walls, keeping the same threshold for the remaining primitives.
+    let batchedBeams = 0;
     const { batches, rest } = batchMeshSolids(solids, (s) => {
       const el = view.elements[s.elementId];
-      return s.group === "wall" && s.tint === undefined && !provisional.has(s.elementId) && !tones.has(s.elementId) && !needsIndividualSolid(s) && !skip(s)
-        ? `${el?.partition?.level ?? ""}:${s.group}:${s.materialId ?? ""}`
-        : null;
+      const beam = s.group === "structure" && el?.kind === "beam" && solids.length > INSTANCE_THRESHOLD;
+      if (!beam && s.group !== "wall") return null;
+      if (s.tint !== undefined || provisional.has(s.elementId) || tones.has(s.elementId) || needsIndividualSolid(s) || skip(s)) return null;
+      if (beam) batchedBeams++;
+      return `${el?.partition?.level ?? ""}:${s.group}:${s.materialId ?? ""}`;
     });
-    for (const b of batches) this.drawBatch(b);
+    const instance = rest.length + batchedBeams > INSTANCE_THRESHOLD;
+    for (const b of batches) this.drawBatch(b, b.group === "wall" || !instance);
 
-    if (rest.length > INSTANCE_THRESHOLD) {
+    if (instance) {
       this.drawInstanced(rest.filter((s) => !provisional.has(s.elementId) && !skip(s) && s.shape !== "mesh" && !needsIndividualSolid(s)), (s) => tones.get(s.elementId) ?? "normal", materialFor);
       for (const s of rest) if ((s.shape === "mesh" || needsIndividualSolid(s)) && !provisional.has(s.elementId) && !skip(s)) this.drawSolid(s, materialFor(s), true, tones.get(s.elementId) === "dashed");
       for (const s of rest) if (provisional.has(s.elementId) && !skip(s)) this.drawSolid(s, this.palette.provisional, false);
@@ -1238,10 +1266,11 @@ export class ModelViewer3D {
     this.drawPlanSymbols();
     this.drawCadUnderlays();
     this.applyTerrainVisibility();
+    this.syncCropCaps();
     if (this.planarReflectionController) {
       this.planarReflectionController.syncFromRoot(this.nativeRoot);
-      this.planarReflectionController.group.visible = this.mode === "3d";
     }
+    this.sync3dLayerVisibility();
     this.invalidateShadows();
     if (travelGhostSelection) {
       const travelPart = view.elements[travelGhostSelection.partId];
@@ -1472,8 +1501,9 @@ export class ModelViewer3D {
       const posed = { ...part, ...pose, values: { ...part.values, ...pose.values } };
       const solids = elementSolids(posed, this.elevations, view);
       if (!this.positionPreview || this.positionPreview.part !== part) {
-        this.clearPositionPreview();
+        this.clearPositionPreview(false);
         this.positionPreview = { part, pose, restore: this.hidePartForPreview(part.id) };
+        this.syncCropCaps();
       }
       this.positionPreview.pose = pose;
       this.clearPoseMeshes();
@@ -1526,11 +1556,12 @@ export class ModelViewer3D {
     this.positionPreviewRoot.clear();
   }
 
-  private clearPositionPreview(): void {
+  private clearPositionPreview(refreshCaps = true): void {
     if (!this.positionPreview) return;
     for (const restore of this.positionPreview.restore) restore();
     this.positionPreview = null;
     this.clearPoseMeshes();
+    if (refreshCaps) this.syncCropCaps();
     this.invalidateShadows();
   }
 
@@ -1547,6 +1578,7 @@ export class ModelViewer3D {
         const body = solidGeometry(solid);
         const mesh = new THREE.Mesh(body, fillMat);
         placeSolid(mesh, solid);
+        mesh.userData.redlineElementId = solid.elementId;
         mesh.renderOrder = order - 2;
         root.add(mesh);
         const line = new THREE.LineSegments(new THREE.EdgesGeometry(body, 30), lineMat);
@@ -1556,6 +1588,24 @@ export class ModelViewer3D {
         root.add(line);
       }
     }
+  }
+
+  /** Fit both sides of the displayed comparison, including additions outside the saved model.
+   * A partial overlay cannot confirm a request to review every proposed part. */
+  async frameRedlineComparison(proposedIds: readonly string[]): Promise<boolean> {
+    const canvas = this.renderer.domElement;
+    const ready = () => canvas.isConnected && canvas.clientWidth > 0 && canvas.clientHeight > 0 && !this.renderer.getContext().isContextLost();
+    if (!ready() || !proposedIds.length) return false;
+    const missing = new Set(proposedIds);
+    for (const child of this.redlineAfterRoot.children) {
+      const id: unknown = child.userData.redlineElementId;
+      if (typeof id === "string") missing.delete(id);
+    }
+    if (missing.size) return false;
+    const box = new THREE.Box3().setFromObject(this.redlineAfterRoot).expandByObject(this.redlineBeforeRoot);
+    if (box.isEmpty() || ![...box.min.toArray(), ...box.max.toArray()].every(Number.isFinite)) return false;
+    await this.frame(box.expandByScalar(1.5), false);
+    return ready();
   }
 
   /** Showing another side only changes outline visibility, not model geometry or the camera. */
@@ -1643,6 +1693,7 @@ export class ModelViewer3D {
     if (!next) {
       restoreAll();
       this.palette.edge.visible = this.visualStyle === "hidden_line" || this.visualStyle === "shaded_edges";
+      this.syncCropCaps();
       return;
     }
     for (const entry of this.materials.values()) dimMat(entry.material);
@@ -1654,6 +1705,7 @@ export class ModelViewer3D {
       }
     });
     this.palette.edge.visible = true;
+    this.syncCropCaps();
     this.setGroupSelection(next);
   }
 
@@ -1833,6 +1885,13 @@ export class ModelViewer3D {
     return this.palette.colors;
   }
 
+  private setWalkColliderVisible(object: THREE.Object3D, visible: boolean): boolean {
+    if (object.visible === visible) return false;
+    object.visible = visible;
+    this.gameWalk?.invalidateColliders();
+    return true;
+  }
+
   setVisualStyle(style: ViewerVisualStyle) {
     if (style === this.visualStyle) return;
     const wasRealistic = this.visualStyle === "realistic";
@@ -1845,12 +1904,12 @@ export class ModelViewer3D {
     const showVisualAssets = style !== "wireframe" && style !== "hidden_line";
     this.visualAssetRoot.visible = showVisualAssets;
     for (const fallbacks of this.visualFallbackMeshes.values()) {
-      for (const obj of fallbacks) obj.visible = !showVisualAssets;
+      for (const obj of fallbacks) this.setWalkColliderVisible(obj, !showVisualAssets);
     }
     this.renderDirty = true;
     if (wasRealistic !== nowRealistic && this.lastAuthored) {
       this.setAuthored(this.lastAuthored.accepted, this.lastAuthored.view);
-    }
+    } else this.syncCropCaps();
     this.syncRealisticPipeline();
   }
 
@@ -2133,6 +2192,15 @@ export class ModelViewer3D {
     return this.pathTracerModulePromise;
   }
 
+  private ensureVisualAssetManager(mod: typeof import("./visual-assets")): VisualAssetManager {
+    if (!this.visualAssetManager) {
+      this.visualAssetManager = new mod.VisualAssetManager();
+      this.visualAssetManager.configureDecoders(this.renderer, this.options.visualAssetDecoderConfig);
+      this.siteContextRenderer?.setAssetManager(this.visualAssetManager);
+    }
+    return this.visualAssetManager;
+  }
+
   private loadVisualAssetModule(): Promise<typeof import("./visual-assets")> {
     if (!this.visualAssetModulePromise) {
       this.visualAssetModulePromise = import("./visual-assets");
@@ -2190,13 +2258,17 @@ export class ModelViewer3D {
     };
   }
 
+  /** Mode gates the parent groups. Each site layer keeps its own visibility choice. */
+  private sync3dLayerVisibility(): void {
+    const show = this.mode === "3d";
+    if (this.siteContextRenderer) this.siteContextRenderer.group.visible = show;
+    if (this.surfaceDecalRenderer) this.surfaceDecalRenderer.group.visible = show;
+    if (this.planarReflectionController) this.planarReflectionController.group.visible = show;
+  }
+
   private syncRealisticPipeline(): void {
     const active = this.mode === "3d" && this.visualStyle === "realistic" && !this.disposed;
-    if (this.siteContextRenderer) {
-      this.siteContextRenderer.group.visible = this.mode === "3d";
-    }
-    if (this.surfaceDecalRenderer) this.surfaceDecalRenderer.group.visible = this.mode === "3d";
-    if (this.planarReflectionController) this.planarReflectionController.group.visible = this.mode === "3d";
+    this.sync3dLayerVisibility();
     if (!active) {
       const hadCsm = this.sunCsm?.isActive() ?? false;
       if (this.sunCsm) {
@@ -2362,43 +2434,35 @@ export class ModelViewer3D {
       mesh.add(edges);
     } else if (outline) mesh.add(new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), material === this.palette.selected ? this.palette.selectedEdge : this.palette.edge));
     this.nativeRoot.add(mesh);
-    const entry = { object: mesh, elementId: s.elementId };
+    const entry = { object: mesh, elementId: s.elementId, solids: [s] };
     this.nativeEntries.push(entry);
     this.indexNativeEntry(s.elementId, entry);
 
     if (s.visualAsset && s.visualAnchor) {
       const asset = s.visualAsset;
       const anchor = s.visualAnchor;
-      const fallbacks = this.visualFallbackMeshes.get(s.elementId) ?? [];
-      fallbacks.push(mesh);
-      this.visualFallbackMeshes.set(s.elementId, fallbacks);
       void this.loadVisualAssetModule().then((mod) => {
         if (this.disposed || mesh.parent !== this.nativeRoot) return;
-        if (!this.visualAssetManager) {
-          this.visualAssetManager = new mod.VisualAssetManager();
-          this.visualAssetManager.configureDecoders(this.renderer);
-          this.siteContextRenderer?.setAssetManager(this.visualAssetManager);
-        }
+        const manager = this.ensureVisualAssetManager(mod);
         const directVals = modelEl && "values" in modelEl ? (modelEl.values as Readonly<Record<string, unknown>> | undefined) : undefined;
         const hasInstanceMatOverride = typeof directVals?.[MATERIAL_ID_KEY] === "string" || typeof directVals?.material_id === "string";
-        this.visualAssetManager.mount(
+        manager.mount(
           this.visualAssetRoot,
           s.elementId,
           asset,
           { position: anchor.position, yawRad: anchor.yaw },
           () => {
             if (this.disposed || mesh.parent !== this.nativeRoot) return;
+            // Only a mounted asset can replace the native solids. Remember every sibling
+            // even in wireframe so switching back to shaded hides the whole fallback.
+            const fallbacks = this.nativeEntriesByElement.get(s.elementId)?.map(({ object }) => object) ?? [mesh];
+            this.visualFallbackMeshes.set(s.elementId, fallbacks);
             const showAsset = this.visualStyle !== "wireframe" && this.visualStyle !== "hidden_line";
             this.visualAssetRoot.visible = showAsset;
             if (showAsset) {
-              const allEntries = this.nativeEntriesByElement.get(s.elementId);
-              if (allEntries) {
-                const tracked = this.visualFallbackMeshes.get(s.elementId) ?? [];
-                for (const ne of allEntries) {
-                  ne.object.visible = false;
-                  if (!tracked.includes(ne.object)) tracked.push(ne.object);
-                }
-                this.visualFallbackMeshes.set(s.elementId, tracked);
+              for (const object of fallbacks) {
+                if (this.cropCaps && object.visible) this.assetCapsDirty = true;
+                this.setWalkColliderVisible(object, false);
               }
               this.patchSceneMaterialsForCsm();
             }
@@ -2418,8 +2482,8 @@ export class ModelViewer3D {
     else this.nativeEntriesByElement.set(elementId, [entry]);
   }
 
-  /** Many elements' meshes as one draw (walls on one level), with one outline. */
-  private drawBatch(b: MeshBatch) {
+  /** One draw per level and material. Large beam sets omit edges like the instanced boxes. */
+  private drawBatch(b: MeshBatch, outline = true) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.BufferAttribute(b.positions, 3));
     geometry.setIndex(new THREE.BufferAttribute(b.indices, 1));
@@ -2429,10 +2493,10 @@ export class ModelViewer3D {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.userData.group = b.group;
-    mesh.add(new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), this.palette.edge));
+    if (outline) mesh.add(new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), this.palette.edge));
     this.nativeRoot.add(mesh);
     const first = b.owners[0];
-    if (first !== undefined) this.nativeEntries.push({ object: mesh, elementId: first, batch: b });
+    if (first !== undefined) this.nativeEntries.push({ object: mesh, elementId: first, batch: b, solids: b.solids });
     for (const id of b.owners) this.batchedIds.add(id);
   }
 
@@ -2480,7 +2544,7 @@ export class ModelViewer3D {
       const owners = list.map((s) => s.elementId);
       this.instanceLookup.set(mesh, owners);
       this.nativeRoot.add(mesh);
-      const entry = { object: mesh, elementId: list[0]!.elementId };
+      const entry = { object: mesh, elementId: list[0]!.elementId, solids: list };
       this.nativeEntries.push(entry);
       list.forEach((solid, index) => {
         const slots = this.instanceSlotsByElement.get(solid.elementId);
@@ -2509,6 +2573,8 @@ export class ModelViewer3D {
     const enabled = this.controls.enabled;
     this.controls.dispose();
     this.mode = mode;
+    // Switching between whole-model views can reuse every authored draw.
+    this.sync3dLayerVisibility();
     if (mode === "plan") {
       this.last3dTarget.copy(target);
       const work = this.authoredBox();
@@ -2567,6 +2633,7 @@ export class ModelViewer3D {
       void this.refreshOrbitFallback();
     }
     this.applyClipping();
+    this.syncCropCaps();
     this.placeMarkers();
     this.drawPlanSymbols();
     this.drawCadUnderlays();
@@ -2696,6 +2763,7 @@ export class ModelViewer3D {
   private async setPlanCategoriesVisible(visible: boolean) {
     for (const entry of this.references.values()) await this.planCategoriesOf(entry, visible);
     await this.fragments.update(true);
+    this.gameWalk?.invalidateColliders();
   }
 
   private async planCategoriesOf(entry: LoadedEntry, visible: boolean) {
@@ -2927,6 +2995,8 @@ export class ModelViewer3D {
         ? { ...this.atmosphere.siteContext, ...patch.siteContext }
         : this.atmosphere.siteContext,
     };
+    // Walk includes site massing, but imagery and scatter are visual only.
+    if (next.siteContext.massing !== this.atmosphere.siteContext.massing) this.gameWalk.invalidateColliders();
     this.atmosphere = next;
     this.siteContextRenderer?.setVisibility(next.siteContext);
     this.applyTerrainVisibility();
@@ -2959,7 +3029,7 @@ export class ModelViewer3D {
       const entries = this.nativeEntriesByElement.get(surf.id);
       if (!entries) continue;
       for (const entry of entries) {
-        entry.object.visible = showTerrain;
+        this.setWalkColliderVisible(entry.object, showTerrain);
       }
     }
     if (this.groundShadowPlane) {
@@ -3298,6 +3368,17 @@ export class ModelViewer3D {
     if (next === this.gameWalkOn) return;
     if (next) {
       if (this.projection !== "perspective") this.setProjection("perspective");
+      if (this.pendingTeleport) {
+        const { eye, target } = this.pendingTeleport;
+        this.pendingTeleport = null;
+        // A walk drop or saved view can replace the destination without firing controlstart or sleep.
+        const end = new THREE.Vector3();
+        if (this.controls.getTarget(end, true).equals(target) && this.controls.getPosition(end, true).distanceTo(eye) < 1e-6) {
+          void this.controls.setFocalOffset(0, 0, 0, false);
+          void this.controls.setLookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, false);
+          this.controls.update(0);
+        }
+      }
       this.releaseCameraMode();
       this.releaseGameWalkMode = this.claimCameraMode("game-walk", () => this.finishGameWalk());
       this.gameWalkOn = true;
@@ -3351,23 +3432,16 @@ export class ModelViewer3D {
     const dy = Math.sin(pitchRad);
     const dz = -Math.cos(yawRad) * Math.cos(pitchRad);
     if (this.gameWalkOn) {
+      this.pendingTeleport = null;
       this.perspective.position.set(sx, sy, sz);
       this.perspective.lookAt(sx + dx, sy + dy, sz + dz);
-      this.gameWalk.stop();
-      this.gameWalk.setSpeedScale(this.walk.speedScale);
-      this.gameWalk.start(
-        this.perspective,
-        this.renderer.domElement,
-        () => [this.nativeRoot, this.referenceRoot, this.siteContextRenderer.massingGroup],
-        () => {
-          const rel = this.releaseGameWalkMode;
-          this.finishGameWalk();
-          rel?.();
-        },
-        (direction) => this.setWalkSpeed(Math.pow(10, Math.log10(this.walk.speedScale) + direction * WALK_SPEED_WHEEL_LOG_STEP)),
-      );
+      this.gameWalk.resetFromCamera();
     } else {
-      void this.controls.setLookAt(sx, sy, sz, sx + dx * 4, sy + dy * 4, sz + dz * 4, true);
+      const target = new THREE.Vector3(sx + dx * 4, sy + dy * 4, sz + dz * 4);
+      this.pendingTeleport = { eye: new THREE.Vector3(sx, sy, sz), target };
+      // An off-centre orbit pin leaves a focal offset that setLookAt alone would preserve.
+      void this.controls.setFocalOffset(0, 0, 0, true);
+      void this.controls.setLookAt(sx, sy, sz, target.x, target.y, target.z, true);
     }
     this.renderDirty = true;
   }
@@ -3563,6 +3637,23 @@ export class ModelViewer3D {
     void this.fragments.update(true);
   }
 
+  /** Draw the cut in the same lit scene, outside the authored and pickable roots. */
+  private syncCropCaps() {
+    this.assetCapsDirty = false;
+    if (this.disposed || this.mode !== "3d" || !this.cropBoxPlanes?.length || this.visualStyle === "wireframe" || !this.nativeEntries.length) {
+      this.cropCaps?.dispose();
+      this.cropCaps = null;
+      return;
+    }
+    if (this.cropCaps?.draws !== this.nativeEntries) {
+      this.cropCaps?.dispose();
+      this.cropCaps = new CropCaps(this.nativeEntries);
+      this.scene.add(this.cropCaps.root);
+    }
+    this.cropCaps.update(this.cropBoxPlanes);
+    this.renderDirty = true;
+  }
+
   /**
    * The 3D crop box (kernel mm): `crop` clips everything outside it (linked
    * models, authored work, previews; picking skips what is clipped away),
@@ -3572,9 +3663,12 @@ export class ModelViewer3D {
   setCropBox(box: CropBox3d | null, opts: { readonly crop: boolean; readonly show: boolean } = { crop: true, show: true }) {
     this.cropBox = box;
     // 3 mm outward render epsilon prevents GPU clipping-plane z-shredding on model faces lying flush on the crop box boundary.
-    this.cropBoxPlanes = box && opts.crop ? cropBoxScenePlanes(box, 3) : [];
+    const planes = box && opts.crop ? cropBoxScenePlanes(box, 3) : [];
+    const changed = planes.length !== this.cropBoxPlanes.length || planes.some((plane, i) => !plane.equals(this.cropBoxPlanes[i]!));
+    this.cropBoxPlanes = planes;
     this.cropOutline.set(box && opts.show ? box : null);
     this.applyClipping();
+    if (changed) this.syncCropCaps();
     for (const listener of this.cameraListeners) listener();
   }
 
@@ -4383,6 +4477,7 @@ export class ModelViewer3D {
       this.selectedOverlayShown = nextSelectedId !== null;
     }
     if (this.highlightIds) this.drawHighlight();
+    this.syncCropCaps();
     this.renderDirty = true;
     // Selecting does not move the orbit point: a completed click (setOrbitPoint) or a wheel zoom sets it.
     await this.fragments.update(true);
@@ -4405,7 +4500,7 @@ export class ModelViewer3D {
       for (const entry of this.nativeEntries) {
         if (entry.elementId === pick.elementId && !entry.batch && !(entry.object instanceof THREE.InstancedMesh)) box.expandByObject(entry.object);
       }
-      // A batched wall: its own solids (batched solids are built in world axes, so centre plus vertices).
+      // A batched element contributes only its own solids, built in world axes.
       if (this.batchedIds.has(pick.elementId)) {
         const v = new THREE.Vector3();
         for (const s of this.solidsById.get(pick.elementId) ?? []) {
@@ -4470,6 +4565,9 @@ export class ModelViewer3D {
       this.planFootprintsIdle = null;
     }
     this.disposed = true;
+    this.assetCapsDirty = false;
+    this.cropCaps?.dispose();
+    this.cropCaps = null;
     this.releaseCameraMode();
     this.cameraModeListeners.clear();
     this.stopWalkOnBlur();

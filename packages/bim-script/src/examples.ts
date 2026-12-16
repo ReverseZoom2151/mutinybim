@@ -23,12 +23,40 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "duct-top-bottom-taps-and-tees", title: "Duct top/bottom face taps and SMACNA tees",
+    builds: "Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.",
+    topics: ["duct", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "rectangular tee", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "branch"] },
+  { name: "linked-wall-receptacle", title: "Linked wall receptacle",
+    builds: "Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.",
+    topics: ["snapToLinkedWall", "linked wall", "IFC wall", "receptacle", "wall hosting"] },
+  { name: "aav-trap-arm", title: "AAV trap arm",
+    builds: "Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents.",
+    topics: ["air admittance valve", "AAV", "trap arm", "vent", "island sink", "vent takeoff", "sanitary tee", "branch off sanitary", "vent_in", "open vent connector", "open vent_in connector", "vent off sanitary pipe", "connect AAV", "NO SOURCE CONNECTED", "branch it on that system", "IPC 918", "studor"] },
+  { name: "plumbing-venting-check", title: "Plumbing venting check",
+    builds: "Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses.",
+    topics: ["plumbing", "venting", "vent", "trap arm", "trap arm length", "trap to vent", "vent length", "IPC 909", "Table 909.1", "wet vent", "IPC 912", "dry vent", "IPC 905", "air admittance valve", "AAV", "IPC 918", "vent header", "lint", "code check", "onlyRules", "named rules", "checks.rules", "large model"] },
+  { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
+    topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
+  { name: "dwv-fitting-rules", title: "DWV fitting rules",
+    builds: "Routes a sloped 3 in. drain with a 45 degree wye branch and a 3 1/2 in. close-nipple stub, then resizes the trunk to 6 in. while its branch fitting slides clear of the elbow. Set slide_hosted off to read the refusal that names the fitting, the direction and the distance.",
+    topics: ["sanitary", "drain", "DWV", "wye", "45 degree", "angleDeg", "trap arm", "short stub", "shortest straight piece", "resize", "resize_stretch", "slideHosted", "slide branch", "refusal"] },
+  { name: "move-stack", title: "Move stack",
+    builds: "Draws a sanitary stack with a vent, open stubs and a lateral on a combination wye, then moves the whole stack with plumbing.moveStack. The wye follows the sloped building drain and the lateral keeps its slope.",
+    topics: ["plumbing", "move stack", "stack", "riser", "lateral", "building drain", "sloped drain", "combination wye", "slide along trunk", "move_elements", "redline"] },
+  { name: "pipe-plan-offset", title: "Pipe plan offset",
+    builds: "Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.",
+    topics: ["pipe", "offset", "routing", "elbow", "refusal"] },
+  { name: "door-schedule-category", title: "Door schedule category", builds: "Create a door schedule with the mark and fire rating fields. An optional control refuses the unsupported door category without staging an edit.",
+    topics: ["door schedule", "schedule category", "fire rating", "classes", "refusal"] },
+  { name: "acoustic-treatment", title: "Acoustic treatment and panel cut list",
+    builds: "Place three wall panels and a ceiling cloud, change one air gap, swap a reflector for an absorber and compare the native schedule to the cut list.",
+    topics: ["acoustics", "acoustic treatment", "absorber", "reflector", "ceiling cloud", "mounting", "cut list"] },
   { name: "inverse-trig-part-formulas", title: "Inverse trig part formulas",
     builds: "Two formula-driven angle markers share y = 1 and the same asin/acos inputs; x = 1 and x = -1 show the two atan2 quadrants. Their schedule reads evaluated atan2, asin, acos and atan parameters.",
     topics: ["parts", "formula", "inverse trig", "asin", "acos", "atan", "atan2", "angle"] },
   { name: "folding-door-mechanism", title: "Folding door mechanism", builds: "Two rigid leaves with a driven jamb pivot and a fold hinge solved by a head track.", topics: ["folding door", "rigid bodies", "joints", "closures"] },
   { name: "folding-door-positions", title: "Folding door positions and travel", builds: "A folding door with flat and folded positions and a travel sweep; places it and sets it to Folded.", topics: ["folding door", "position", "travel", "sweep"] },
-  { name: "technical-room-fit", title: "Technical room plan fit",
+  { name: "technical-room-fit", title: "Technical room fit",
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
@@ -48,6 +76,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Drawing review variants",
     builds: "Drafts a synthetic floor plan and two explicit review selections. Owner includes two walls and an appendix; submission includes one wall and one page. No issue is made.",
     topics: ["issue variants", "preflight", "owner", "submission", "drawing set", "review", "scope"],
+  },
+  {
+    name: "check-rule-settings",
+    title: "Check rule settings",
+    builds: "Two rooms whose labels print on the same spot, then a project setting that makes that check an error and loosens one tolerance. Lists the changed rules with their defaults and the values in force. The setting is one staged edit kept in the model.",
+    topics: ["lint", "checks", "rules", "rule settings", "severity", "parameters", "project standard", "firm standard", "configure rules"],
   },
   {
     name: "print-proof",
@@ -94,7 +128,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "duct-bank",
     title: "Duct bank and conduit",
-    builds: "A 2 x 3 duct bank of 4 in. PVC buried 3 ft below grade, bending at each way's minimum radius from the add-on's conduit table, with a 90° stub-up into the building. Inside, a 3/4 in. EMT run with one-shot bends and a 30° kick. A site power plan on sheet E-102.",
+    builds: "A 2 x 3 duct bank of 4 in. PVC buried 3 ft below grade, bending at each way's minimum radius from the add-on's conduit table, with a 90° stub-up into the building. Inside, a 3/4 in. EMT run with one-shot bends and a 30° kick. A site power plan on sheet E-105.",
     topics: ["conduit", "duct bank", "ductbank", "emt", "pvc", "rmc", "raceway", "bend radius", "stub-up", "site electric", "underground", "below grade"],
   },
   {
@@ -116,10 +150,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["construction stage", "schedule", "activity", "quantity", "takeoff", "procurement", "payment", "milestone", "source receipt"],
   },
   {
+    name: "sized-delta-pricing",
+    title: "Price a sized change order line",
+    builds: "Prices a 40 ft change using its explicit code and reports an ambiguous legacy row as unpriced.",
+    topics: ["cost", "change order", "quantity delta", "classification", "size"],
+  },
+  {
     name: "budget-reconciliation",
     title: "Budget and estimate reconciliation",
     builds: "Compares exact approved budget and detailed estimate snapshots, separating missing lines, explicit rounding tolerance, and material differences without editing the model.",
     topics: ["budget", "estimate", "cost", "rollup", "reconciliation", "rounding", "pin"],
+  },
+  {
+    name: "change-order-pricing",
+    title: "Change order priced with each party's own book",
+    builds: "Prices one change order's shared quantity lines with an owner estimate and a GC bid, each read only by its own party. A line a book has no rate for is named as unpriced, never $0. Report-only; nothing is stored in the model.",
+    topics: ["change order", "cost", "price book", "quantity delta", "owner", "gc", "no price", "5d"],
   },
   {
     name: "quantity-handoff",
@@ -132,6 +178,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Bulk group review",
     builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
+  },
+  {
+    name: "markup-notes",
+    title: "Markup notes",
+    builds: "Draws a sheet with three hand-drawn review marks, finds the strokes that have no note with markups.list, writes one with markups.setNote and queues a check-set image where every mark prints its note beside it.",
+    topics: ["markups", "markup note", "check set", "redline", "review", "print note", "sheets"],
   },
   {
     name: "wall-gap-review",
@@ -152,16 +204,28 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["action receipt", "approval", "preview", "review inputs", "excluded file"],
   },
   {
+    name: "grouped-lengths",
+    title: "Grouped lengths",
+    builds: "Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.",
+    topics: ["units", "length", "metric", "parse", "schedule", "grouped numbers"],
+  },
+  {
     name: "small-office",
     title: "Small office",
     builds: "Two floors of a 40 x 30 ft office: exterior and interior walls, doors and windows, rooms found from the walls (open office, conference, office), and a plan of each floor on its own sheet.",
     topics: ["office", "walls", "rooms", "doors", "windows", "levels", "sheets", "floor plan", "architecture"],
   },
   {
+    name: "door-trim",
+    title: "Door trim",
+    builds: "A door schedule rounds the length of two jambs and a head to whole feet. Read the same estimate for D104 on Showcase sheet A-103.",
+    topics: ["door schedule", "round", "formula", "trim"],
+  },
+  {
     name: "door-schedule-handing",
     title: "Door schedule handing",
-    builds: "A synthetic door and editable Architecture handing field on A-103. Reads the field before and after a door hinge edit, or verifies D102 on the Showcase Door Schedule.",
-    topics: ["architecture", "door schedule", "handing", "add-on field", "sheets"],
+    builds: "One glazed swing door with four panes. Flips the hinge, reads the horizontal and vertical dividers and checks the A-103 Door Schedule, or verifies D102 on Showcase.",
+    topics: ["architecture", "door schedule", "handing", "glazed leaf", "glass door", "divided glazing", "glazing dividers", "add-on field", "sheets"],
   },
   {
     name: "rooftop-unit",
@@ -172,8 +236,15 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "plumbing-riser",
     title: "Plumbing riser",
-    builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size and slope.",
-    topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary"],
+    builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",
+    topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary", "pipe.carries.dfu", "drain tag", "outfall"],
+  },
+  {
+    name: "feeder-schedule",
+    title: "Feeder schedule",
+    builds: "Lists the two feeders using F225 and updates their shared description on Showcase E-101. Add a remarks column in Edit template to see the change.",
+    fixture: "showcase",
+    topics: ["edit feeder type", "feeder schedule", "save_catalog_entry", "electrical catalog", "remarks"],
   },
   {
     name: "electrical-room",
@@ -188,10 +259,31 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change type", "panelboard", "disconnect", "single line", "equipment"],
   },
   {
+    name: "service-runs",
+    title: "Service runs",
+    builds: "Read the HP-1 feeder's assigned conduit and the unassigned transformer feeder. Preview clearing or restoring the HP-1 coordination span without rewiring the panels.",
+    fixture: "showcase",
+    topics: ["feeder", "service link", "conduit", "raceway", "assign", "clear", "realizedBy"],
+  },
+  {
+    name: "draco-coffee-table",
+    title: "Draco coffee table",
+    builds: "Inspect the shared coffee table on Showcase A-101 or attach a replacement GLB while retaining its fallback geometry and plan symbol.",
+    fixture: "showcase",
+    topics: ["coffee table", "draco", "glb", "visual asset", "rendering", "furniture", "showcase"],
+  },
+  {
+    name: "undo-delete-keeps-phase",
+    title: "Undo a deletion in a different group and phase",
+    builds: "On Showcase E-001, prepare and inspect an isolated review wall, delete it in another active group and phase, then undo your own delete. Check the implicit defaults and explicitly authored membership.",
+    fixture: "showcase",
+    topics: ["undo", "delete", "restore", "active group", "active phase", "wall", "showcase"],
+  },
+  {
     name: "mechanical-details",
-    title: "Mechanical details sheet",
+    title: "Mechanical details",
     builds: "Two permit-ready CAD mechanical details (RTU on 14 in insulated roof curb with concentric diffuser dog-leg, and ceiling toilet exhaust fan with 6 in hooded exterior wall cap) using halftone/screened hatches, mechanical 2D components, break lines, CAD dimensions, aligned callout stacks, and automated overlap QA on sheet M-501.",
-    topics: ["mechanical details", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
+    topics: ["mechanical details sheet", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
   },
   {
     name: "terrain-wall-contact",
@@ -224,6 +316,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
   },
   {
+    name: "typical-bath-group-stack",
+    title: "Typical bath group stack",
+    builds: "A three-storey soil stack and building drain with typical bath-group load points from a load template (5 DFU, 3 in. waste connection) instead of drawn fixtures, drains laid at the nominal 1/8 and 1/4 in per ft, and plumbing.sizeSystem's proposal showing no drain below a bath group under 3 in.",
+    topics: ["plumbing", "typical unit", "load template", "bath group", "bathroom group", "load point", "soil stack", "stack", "sanitary", "dfu", "water closet", "minimum drain size", "waste connection", "size system", "slope"],
+  },
+  {
     name: "export-3d-object",
     title: "Export 3D",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
@@ -234,6 +332,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Sheet table graphics (keynotes, schedules & legends)",
     builds: "A mechanical sheet M-101 demonstrating unified SheetTableGraphics across Plan Reference Notes (hex key badges, column headers, groups, zebra striping), an equipment schedule, and a live model legend.",
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
+  },
+  {
+    name: "opening-effective-sill",
+    title: "Opening effective sill",
+    builds: "Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.",
+    topics: ["window", "hosted opening", "sill height", "type inheritance", "wall fit"],
   },
   {
     name: "sleeve-openings",

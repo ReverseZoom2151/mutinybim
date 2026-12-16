@@ -1,9 +1,12 @@
+import { packRunEnvelope } from "../../registry/fitting-family-point";
 import type { BimElement } from "../../types";
 import type { ConnectorFace, FittingBody, Plate, Ring, Tube } from "../fittings/geometry";
 import type { FittingFamily, ResolvedFitting } from "../fittings/library";
 import { add3, dot3, len3, p3, scale3, segmentAxis, sub3, unit3 } from "../geometry";
+import { resolveSegmentFlowDirection } from "../flow-direction";
 import { sizeWidth } from "../rules";
 import type { RunFitting, RunPoint, RunPort, RunSegment, RunSize } from "../types";
+import { pipeBranchStyle } from "./families";
 import { pipeDims, pipeJointEndType, pipeProductTable } from "./specs";
 
 /**
@@ -47,17 +50,43 @@ function num(params: Readonly<Record<string, number | string>>, key: string, fal
   return typeof v === "number" ? v : typeof v === "string" && Number.isFinite(Number(v)) ? Number(v) : fallback;
 }
 
-export function odOf(size: RunSize): number {
-  return size.shape === "pipe" ? pipeDims(size).odMm : size.shape === "round" ? size.diameter : size.shape === "conduit" ? size.tradeSizeMm : 0;
+/** The active product envelope for a trade size. Null means the drawn width is nominal. */
+export function tradeSizeEnvelope(size: RunSize): ReturnType<typeof packRunEnvelope> {
+  return "tradeSizeMm" in size ? packRunEnvelope(size) : null;
 }
 
-/** Width a run's body draws at in 3D, sections and print: a pipe's real outside diameter by its product standard, otherwise its size. */
+export function odOf(size: RunSize): number {
+  return size.shape === "rect" || size.shape === "oval" ? 0 : drawnWidth(size);
+}
+
+/** Body width in 3D, sections and print. Ports and labels keep their nominal dimensions. */
 export function drawnWidth(size: RunSize): number {
-  return size.shape === "pipe" ? pipeDims(size).odMm : sizeWidth(size);
+  if (size.shape === "pipe") return pipeDims(size).odMm;
+  return "tradeSizeMm" in size ? tradeSizeEnvelope(size)?.diameterMm ?? size.tradeSizeMm : sizeWidth(size);
 }
 
 /** A joint no product here sizes a hub for draws this one (outside diameter and length over the pipe's OD). */
 const GENERIC_HUB = { od: 1.3, len: 0.5 } as const;
+
+/**
+ * The shortest straight piece routing takes for a run of `size`, node to node (mm).
+ *
+ * Duct, conduit and channel keep the model's setting. A pipe piece only has to
+ * seat in the joint at each end (a close nipple between two fittings): two
+ * joint engagements, one outside diameter with the generic hub, and never
+ * more than the model's setting. So small pipe may be shorter than the
+ * setting and pipe whose diameter reaches it is unchanged. The fittings'
+ * own take-outs are a separate check (`straightPiece`) and still refuse a
+ * piece too short for them at any size.
+ *
+ * This is a routing default, not a code value: it uses the generic hub
+ * proportion for every joint rather than the run's own joint row, which
+ * errs long for solvent-weld sockets.
+ */
+export function shortestStraightMm(settings: { readonly minStraightMm: number }, size: RunSize): number {
+  if (size.shape !== "pipe") return settings.minStraightMm;
+  return Math.min(settings.minStraightMm, 2 * GENERIC_HUB.len * pipeDims(size).odMm);
+}
 
 /** A fitting's hub (socket, coupling band, threaded end): its joint's, from the pipe products' rows. */
 function hubOf(params: Readonly<Record<string, number | string>>): { od: number; len: number } {
@@ -87,12 +116,33 @@ export function bendTakeout(family: FittingFamily, params: Readonly<Record<strin
 }
 
 /** Tee / wye proportions: how far the body reaches along the run each way, and into the branch. */
-export function teeProportions(family: FittingFamily, params: Readonly<Record<string, number | string>>, runOd: number, branchOd: number): { runHalf: number; branchTakeout: number } {
+export function teeProportions(
+  family: FittingFamily,
+  params: Readonly<Record<string, number | string>>,
+  runOd: number,
+  branchOd: number,
+  lateral45 = false,
+): { runHalf: number; branchTakeout: number } {
+  const style = pipeBranchStyle(family);
   const sweep = family.pipe?.branch?.sweep ?? false;
-  const combination = family.id === "dwv.combo_wye_eighth";
-  const runHalf = combination ? branchOd / (2 * Math.sin(Math.PI / 4)) + 0.5 * runOd : sweep ? 0.5 * branchOd + 0.5 * runOd : 0.5 * branchOd + 0.2 * runOd;
+  const combination = family.id === "dwv.combo_wye_eighth" || family.pipe?.branch?.style === "combo_wye";
+  const isTrueLateralWye = lateral45 && style === "wye";
+  const runHalf =
+    combination || isTrueLateralWye
+      ? branchOd / (2 * Math.sin(Math.PI / 4)) + 0.5 * runOd
+      : sweep
+        ? 0.5 * branchOd + 0.5 * runOd
+        : 0.5 * branchOd + 0.2 * runOd;
   const own = ownTakeout(params);
-  const branchTakeout = own ?? (combination ? 0.5 * runOd + 1.1 * branchOd : sweep ? 0.5 * runOd + 0.75 * branchOd : 0.5 * runOd + 0.2 * branchOd);
+  const branchTakeout =
+    own ??
+    (combination
+      ? 0.5 * runOd + 1.1 * branchOd
+      : isTrueLateralWye
+        ? (0.5 * runOd) / Math.sin(Math.PI / 4) + 0.85 * branchOd
+        : sweep
+          ? 0.5 * runOd + 0.75 * branchOd
+          : 0.5 * runOd + 0.2 * branchOd);
   return { runHalf, branchTakeout };
 }
 
@@ -106,6 +156,13 @@ export function reducerLength(params: Readonly<Record<string, number | string>>,
   return ownTakeout(params) ?? Math.max(0.6 * odLarge, 0.6 * odLarge + 1.5 * Math.abs(odLarge - odSmall));
 }
 
+/** Use the same lateral classification for clearance, plan cuts and the 3D barrel. */
+function hasLateralPort(f: RunFitting, family: FittingFamily, direction: RunPoint, axis: RunPoint): boolean {
+  const nominal = family.pipe?.branch?.angleDeg ?? 90;
+  if (pipeBranchStyle(family) !== "wye" && Math.abs(nominal - 45) > 1) return false;
+  return Math.abs((f.host?.angleDeg ?? 90) - 45) <= 1 || Math.abs(dot3(unit3(direction), axis)) > 0.3;
+}
+
 /** How far a hosted pipe fitting (tee, valve, cleanout) reaches along its host each way from its centre: what keeps hosted items apart and off the ends. */
 export function hostedHalfLength(elements: Elements, f: RunFitting, rf: ResolvedFitting): number {
   const host = f.host ? elements[f.host.segmentId] : undefined;
@@ -113,7 +170,7 @@ export function hostedHalfLength(elements: Elements, f: RunFitting, rf: Resolved
   const runOd = odOf(host.size);
   if (f.fittingType === "accessory") return layingLength(rf.family, rf.params, runOd) / 2;
   const branch = f.ports[0];
-  return branch ? teeProportions(rf.family, rf.params, runOd, odOf(branch.size)).runHalf : 0;
+  return branch ? teeProportions(rf.family, rf.params, runOd, odOf(branch.size), hasLateralPort(f, rf.family, branch.direction, segmentAxis(host))).runHalf : 0;
 }
 
 // ------------------------------------------------------------------ bodies
@@ -197,22 +254,26 @@ function teeBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
   const u = segmentAxis(host);
   const runOd = odOf(host.size);
   const branchOd = odOf(port.size);
-  const { runHalf, branchTakeout } = teeProportions(rf.family, rf.params, runOd, branchOd);
   const P = f.position;
   const n = unit3(port.direction);
+  const sweep = rf.family.pipe?.branch?.sweep ?? false;
+  const combination = rf.family.id === "dwv.combo_wye_eighth" || rf.family.pipe?.branch?.style === "combo_wye";
+  // Downstream flow vector along the host run (slope -> flowForestOf -> neighbour slope -> axis).
+  const flow = resolveSegmentFlowDirection(elements, host);
+  const has45LateralPort = hasLateralPort(f, rf.family, port.direction, u);
+  const { runHalf, branchTakeout } = teeProportions(rf.family, rf.params, runOd, branchOd, has45LateralPort);
   const end = add3(P, scale3(n, branchTakeout));
   const run: Tube = { rings: [ring(add3(P, scale3(u, -runHalf)), u, runOd * 1.04), ring(add3(P, scale3(u, runHalf)), u, runOd * 1.04)], faceted: true };
-  const sweep = rf.family.pipe?.branch?.sweep ?? false;
-  const combination = rf.family.id === "dwv.combo_wye_eighth";
-  // Gravity flow sweeps downhill along the host run; when flat, align with host axis `u`.
-  const dz = host.end.z - host.start.z;
-  const flow = dz < -0.5 ? u : dz > 0.5 ? neg3(u) : u;
   // Orthogonalize `flow` against `n` so swept branch stays cleanly in the (flow, n) plane.
   const flowProj = sub3(flow, scale3(n, dot3(flow, n)));
   const dFlow = len3(flowProj) > 1e-4 ? unit3(flowProj) : axisAcross(n);
   let branch: Tube;
-  if (combination || sweep) {
-    // ASTM D2665 Combination Wye + 1/8 Bend (or swept branch):
+  if (has45LateralPort) {
+    // True 45° lateral wye: straight lateral barrel entering the trunk at 45° in the direction of flow.
+    const throat = add3(P, scale3(n, (0.5 * runOd) / Math.SQRT1_2));
+    branch = { rings: [ring(P, n, branchOd * 1.04), ring(throat, n, branchOd * 1.04), ring(end, n, branchOd * 1.04)], faceted: true };
+  } else if (combination || sweep) {
+    // Combination wye + 1/8 bend (or swept branch):
     // Cubic Bezier centerline from downstream run entry sweeping smoothly at 45° into the perpendicular branch hub `end`.
     const p0 = add3(P, scale3(dFlow, combination ? 0.55 * branchOd : 0.25 * branchOd));
     const tStart = unit3(add3(scale3(n, 0.7071), scale3(dFlow, combination ? -0.7071 : -0.45)));

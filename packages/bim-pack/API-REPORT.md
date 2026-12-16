@@ -39,6 +39,7 @@ Contract version: **1.14.0**
 | `kernel.derived_zone_rule` | 1 | Derived-zone rules |
 | `kernel.design_limit_default` | 1 | Design limit defaults |
 | `kernel.design_limit_measure` | 1 | Design limit measures |
+| `kernel.detail_assembly` | 1 | Detail assemblies |
 | `kernel.diagram_graph` | 1 | Diagram graphs |
 | `kernel.diagram_layout` | 1 | Diagram layouts |
 | `kernel.discipline` | 1 | Disciplines |
@@ -87,6 +88,7 @@ Contract version: **1.14.0**
 | `kernel.schematic_role_glyph` | 1 | Schematic role glyphs |
 | `kernel.serves_rule` | 1 | Serves relationships |
 | `kernel.service` | 1 | Services |
+| `kernel.service_branch` | 1 | Services that branch off other services |
 | `kernel.service_line_code` | 1 | Service inline codes |
 | `kernel.stage_set` | 1 | Stage lists |
 | `kernel.starter_connection_type` | 1 | Starter connection types |
@@ -747,8 +749,10 @@ Contract version: **1.14.0**
 - `separatorsOnLevel`
 - `SERVES_RULE_POINT`
 - `type ServesRuleDef`
+- `SERVICE_BRANCH_POINT`
 - `SERVICE_LINE_CODE_POINT`
 - `SERVICE_POINT`
+- `type ServiceBranchDef`
 - `type ServiceDef`
 - `type ServiceHandoff`
 - `type ServiceHandoffOptions`

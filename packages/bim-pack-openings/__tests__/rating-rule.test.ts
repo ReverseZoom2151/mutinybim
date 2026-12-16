@@ -58,7 +58,7 @@ describe("door_rating_mismatch", () => {
 
   it("an unrated door says what it needs", () => {
     const [f] = findings(oneDoor({ "arch.fire_resistance": 1 }, null));
-    expect(f?.message).toBe("D-1: unrated, but wall W-1 (1-hour) needs a door rated at least 36-minute (Test-only rating table).");
+    expect(f?.message).toBe("D-1: no fire rating written, but wall W-1 (1-hour) needs a door rated at least 36-minute (Test-only rating table).");
   });
 
   it("a door in an unrated wall is never checked against the table", () => {
@@ -117,6 +117,21 @@ describe("rating_not_checked", () => {
     const m = oneDoor({ "arch.fire_resistance": 1 }, "45 min", [saveTable({ ...TEST_RATING_TABLE, rows: [[1, 0.6], [1, 0.9]] })]);
     expect(rulesOn(m)).toEqual([R.ratingNotChecked]);
     expect(msgOf(m)[0]).toMatch(/rating table Test-only rating table: .+\.$/);
+  });
+
+  it("reports conflicting matching rows in either order", () => {
+    const modelWithRows = (rows: number[][]) =>
+      oneDoor({ "arch.fire_resistance": 1 }, "45 min", [saveTable({ ...TEST_RATING_TABLE, rows })]);
+    const lower = [1, 0.6];
+    const higher = [1, 0.9];
+
+    expect(rulesOn(modelWithRows([lower]))).toEqual([]);
+    expect(rulesOn(modelWithRows([higher]))).toEqual([R.doorRatingMismatch]);
+    for (const rows of [[lower, higher], [higher, lower]]) {
+      const m = modelWithRows(rows);
+      expect(rulesOn(m)).toEqual([R.ratingNotChecked]);
+      expect(msgOf(m)[0]).toMatch(/disagree/i);
+    }
   });
 
   it("a table missing its minimum column, or with a minimum that isn't a number", () => {

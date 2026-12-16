@@ -1,4 +1,4 @@
-import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
+import { OUTLINE_WITH_HOLES, polygonAreaAndCentroid, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { cappedPrism, clipTopCut, withTopCut } from "./top-cuts";
@@ -16,6 +16,8 @@ import { cappedPrism, clipTopCut, withTopCut } from "./top-cuts";
 
 /** What to read beyond the bounds of a mesh. */
 export interface ReadShapeOptions {
+  /** Product axes for bounding circular extrusions in placement coordinates as well as world coordinates. */
+  readonly boundsFrame?: Frame;
   /**
    * Read a faceted brep that is one footprint pushed straight up as that extrusion (see `meshPrism`). For walls and
    * slabs only: a brep beam or a lying member is upright too, and reading it as a vertical prism would turn it on its end.
@@ -108,7 +110,7 @@ export interface ShapeReading {
   topCut?: boolean;
 }
 
-function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
+export function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
   return token?.kind === "list" && token.items.length === dimensions && token.items.every((v) => v.kind === "number" && Number.isFinite(v.value));
 }
 
@@ -191,23 +193,93 @@ export class GeometryReader {
     return placed;
   }
 
-  /** Evidence only: check that neither body frame nor profile frame needed a reading fallback. */
-  readsRectangularBody(t: StepToken | undefined): boolean {
+  /** Whether a product's shape has a Body with something in it (not only an axis, a footprint or a box). */
+  hasBody(t: StepToken | undefined): boolean {
+    const reps = this.entity(t)?.args[2];
+    return reps?.kind === "list" && reps.items.some((ref) => this.isBody(ref));
+  }
+
+  isBody(ref: StepToken | undefined): boolean {
+    const rep = this.entity(ref);
+    const [label, items] = [rep?.args[1], rep?.args[3]];
+    return label?.kind === "string" && label.value.toLowerCase() === "body" && items?.kind === "list" && items.items.length > 0;
+  }
+
+  /** Direct items of a single Body representation, in the order readShape visits them. */
+  bodyItems(t: StepToken | undefined): readonly StepToken[] {
     const shape = this.entity(t);
-    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return false;
+    if (shape?.type !== "IFCPRODUCTDEFINITIONSHAPE" || shape.args[2]?.kind !== "list") return [];
     const bodies = shape.args[2].items.map((rep) => this.entity(rep)).filter((rep) => {
       const label = rep?.args[1];
       return label?.kind === "string" && label.value.toLowerCase() === "body";
     });
     const [rep] = bodies;
-    if (bodies.length !== 1 || rep?.type !== "IFCSHAPEREPRESENTATION") return false;
+    if (bodies.length !== 1 || rep?.type !== "IFCSHAPEREPRESENTATION") return [];
     const items = rep.args[3];
-    if (items?.kind !== "list" || items.items.length !== 1) return false;
-    const solid = this.entity(items.items[0]);
-    if (solid?.type !== "IFCEXTRUDEDAREASOLID" || solid.args.length !== 4) return false;
-    if (solid.args[1]?.kind !== "null" && !this.readsAxisPlacement(solid.args[1], 3)) return false;
-    if (!this.readsDirection(solid.args[2], 3) || !this.positive(solid.args[3])) return false;
-    const profile = this.entity(solid.args[0]);
+    return items?.kind === "list" ? items.items : [];
+  }
+
+  /** Evidence only: check that neither body frame nor profile frame needed a reading fallback. */
+  readsRectangularBody(t: StepToken | undefined): boolean {
+    const items = this.bodyItems(t);
+    return items.length === 1 && this.readsRectangularSolid(items[0]);
+  }
+
+  private extrusionProfile(t: StepToken | undefined): ReadEntity | null {
+    const solid = this.entity(t);
+    if (solid?.type !== "IFCEXTRUDEDAREASOLID" || solid.args.length !== 4) return null;
+    if (solid.args[1]?.kind !== "null" && !this.readsAxisPlacement(solid.args[1], 3)) return null;
+    if (!this.readsDirection(solid.args[2], 3) || !this.positive(solid.args[3])) return null;
+    return this.entity(solid.args[0]);
+  }
+
+  /** Validate the straight-edged extrusions the writer emits, including triangular facets. */
+  readsPolygonalExtrusion(t: StepToken | undefined): boolean {
+    return this.readsStraightProfile(t, "polygon");
+  }
+
+  /** A plain rectangle or a complete straight loop. Never a profile represented only by its envelope. */
+  readsBoxProfile(t: StepToken | undefined): boolean {
+    return this.readsStraightProfile(t, "box");
+  }
+
+  private readsStraightProfile(t: StepToken | undefined, shape: "polygon" | "box"): boolean {
+    const profile = this.extrusionProfile(t);
+    if (profile?.args[0]?.kind !== "enum" || profile.args[0].value !== "AREA") return false;
+    if (profile.type === "IFCRECTANGLEPROFILEDEF") return this.rectangularProfile(profile);
+    if (profile.type !== "IFCARBITRARYCLOSEDPROFILEDEF" || profile.args.length !== 3) return false;
+    const curve = this.entity(profile.args[2]);
+    if (curve?.type === "IFCPOLYLINE") {
+      const refs = curve.args[0];
+      if (refs?.kind !== "list" || refs.items.length < 4 || (shape === "box" && refs.items.length !== 5)) return false;
+      for (const ref of refs.items) {
+        const point = this.entity(ref);
+        if (point?.type !== "IFCCARTESIANPOINT" || !numberList(point.args[0], 2)) return false;
+      }
+      // Box evidence checks corners in the kernel. A direct export needs its own closed, non-empty outline.
+      if (shape === "box") return true;
+      const points = this.curvePoints(curve);
+      if (!points) return false;
+      const first = points[0]!;
+      const last = points[points.length - 1]!;
+      if (first.x !== last.x || first.y !== last.y) return false;
+      const { areaMm2 } = polygonAreaAndCentroid(points);
+      return Number.isFinite(areaMm2) && areaMm2 > 0;
+    }
+    if (shape !== "box" || curve?.type !== "IFCINDEXEDPOLYCURVE") return false;
+    const points = this.entity(curve.args[0]);
+    const coords = points?.args[0];
+    if (points?.type !== "IFCCARTESIANPOINTLIST2D" || coords?.kind !== "list" || !coords.items.every((c) => numberList(c, 2))) return false;
+    // curvePoints validates every segment and drops only a closing index. Without segments
+    // the kernel must also see the repeated closing point to distinguish an open outline.
+    return curve.args[1]?.kind === "null" ? coords.items.length === 5 : segmentsClose(curve);
+  }
+
+  readsRectangularSolid(t: StepToken | undefined): boolean {
+    return this.rectangularProfile(this.extrusionProfile(t));
+  }
+
+  private rectangularProfile(profile: ReadEntity | null): boolean {
     return profile?.type === "IFCRECTANGLEPROFILEDEF" && profile.args.length === 5
       && (profile.args[2]?.kind === "null" || this.readsAxisPlacement(profile.args[2], 2))
       && this.positive(profile.args[3]) && this.positive(profile.args[4]);
@@ -225,7 +297,7 @@ export class GeometryReader {
       && Number.isFinite(Math.hypot(...ratios.items.map((v) => v.value))) && ratios.items.some((v) => v.value !== 0);
   }
 
-  private readsAxisPlacement(t: StepToken | undefined, dimensions: 2 | 3): boolean {
+  readsAxisPlacement(t: StepToken | undefined, dimensions: 2 | 3): boolean {
     const axis = this.entity(t);
     if (axis?.type !== (dimensions === 3 ? "IFCAXIS2PLACEMENT3D" : "IFCAXIS2PLACEMENT2D") || axis.args.length !== dimensions) return false;
     const point = this.entity(axis.args[0]);
@@ -283,15 +355,22 @@ export class GeometryReader {
       const members = curve.args[0]?.kind === "list" ? curve.args[0].items : [];
       curve = members.length === 1 ? this.entity(members[0]) : null;
     }
+    const pts = this.closedCurvePoints(curve);
+    if (!pts) return null;
+    const inside = (v: number, lo: number, size: number) => v >= lo - FOOTPRINT_IN_BOX_MM && v <= lo + size + FOOTPRINT_IN_BOX_MM;
+    if (!pts.every((p) => inside(p.x, corner.x, dx) && inside(p.y, corner.y, dy))) return null;
+    return { base: pts.map((p) => apply(frame, { x: p.x, y: p.y, z: corner.z })), along: rotate(frame, { x: 0, y: 0, z: dz }) };
+  }
+
+  /** A measurable boundary must actually close, including an indexed curve's last segment. */
+  closedCurvePoints(curve: ReadEntity | null): { x: number; y: number }[] | null {
     const read = this.curvePoints(curve);
     // An indexed curve's explicit segments that end where they start close it; `curvePoints` leaves that last point off.
     const pts = read && read.length > 0 && segmentsClose(curve) ? [...read, read[0] as { x: number; y: number }] : read;
     const first = pts?.[0];
     const last = pts?.[pts.length - 1];
     if (!pts || !first || !last || Math.hypot(first.x - last.x, first.y - last.y) > MESH_PRISM_MM || pts.length < 4) return null;
-    const inside = (v: number, lo: number, size: number) => v >= lo - FOOTPRINT_IN_BOX_MM && v <= lo + size + FOOTPRINT_IN_BOX_MM;
-    if (!pts.every((p) => inside(p.x, corner.x, dx) && inside(p.y, corner.y, dy))) return null;
-    return { base: pts.map((p) => apply(frame, { x: p.x, y: p.y, z: corner.z })), along: rotate(frame, { x: 0, y: 0, z: dz }) };
+    return pts;
   }
 
   /** One IfcShapeRepresentation's items under `frame`, into `out`. */
@@ -341,6 +420,20 @@ export class GeometryReader {
         };
         out.extrusions.push(extrusion);
         for (const p of base) out.points.push(p, add(p, along));
+        // A sampled circle can miss its extrema. Project each bounds axis onto the two
+        // transformed section axes to find the actual support points, including for mapped items.
+        if (extrusion.circle && opts.boundsFrame) {
+          const { centre, radius } = extrusion.circle;
+          const f = opts.boundsFrame;
+          for (const axis of [IDENTITY.x, IDENTITY.y, IDENTITY.z, f.x, f.y, f.z]) {
+            const x = dot(axis, local.x), y = dot(axis, local.y);
+            const projection = Math.hypot(x, y);
+            if (!projection) continue;
+            const offset = mul(add(mul(local.x, x), mul(local.y, y)), radius / projection);
+            const high = add(centre, offset), low = add(centre, mul(offset, -1));
+            out.points.push(high, low, add(high, along), add(low, along));
+          }
+        }
         return;
       }
       case "IFCBOOLEANCLIPPINGRESULT":
@@ -806,7 +899,7 @@ export class GeometryReader {
   }
 
   /** IfcCartesianTransformationOperator3D (uniform scale) as a frame. */
-  private operator(t: StepToken | undefined): Frame {
+  operator(t: StepToken | undefined): Frame {
     const e = this.entity(t);
     if (!e) return IDENTITY;
     const o = this.point(e.args[2]) ?? { x: 0, y: 0, z: 0 };

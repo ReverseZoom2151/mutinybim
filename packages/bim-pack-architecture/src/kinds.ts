@@ -1,4 +1,5 @@
 import { elementsOfKind, hostVoidsOf, nextStoryLevel, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { creationOnlyValueRefusal } from "./creation-only";
 import { RAILING_KIND_ROW } from "./railing";
 
 /**
@@ -93,6 +94,17 @@ export interface StairFlightLayout {
   readonly treads: number;
   readonly riserMm: number;
   readonly treadMm: number;
+}
+
+/** The walking surface of one tread in the resolved flight. Shared by the solid and import fidelity check. */
+export function stairTread(f: StairFlightLayout, index: number): { readonly outline: readonly Vec2[]; readonly zTop: number } {
+  const at = (d: number, side: number): Vec2 => ({
+    x: f.start.x + f.u.x * d + f.n.x * (f.widthMm / 2) * side,
+    y: f.start.y + f.u.y * d + f.n.y * (f.widthMm / 2) * side,
+  });
+  const a = index * f.treadMm;
+  const b = (index + 1) * f.treadMm;
+  return { outline: [at(a, 1), at(b, 1), at(b, -1), at(a, -1)], zTop: f.z0 + (index + 1) * f.riserMm };
 }
 
 export interface StairLandingLayout {
@@ -420,6 +432,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
   nature: "physical",
   newForOlderPeers: true,
   shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
+  validateValues: (el, incoming) => creationOnlyValueRefusal(el, incoming, "roof"),
   anchor: (el) => {
     const r = asRoof(el);
     return r ? centroid(r.outline) : null;
@@ -654,6 +667,27 @@ export function roofPlane(r: RoofRecord): { readonly low: Vec2; readonly rise: V
   return { low, rise: { x: u.x * r.slope.rise, y: u.y * r.slope.rise } };
 }
 
+/** One face of a roof's body in plan: its outline, and its underside's plane (rising `rise` per unit run from `low`). */
+export interface RoofFacet {
+  readonly outline: readonly Vec2[];
+  readonly low: Vec2;
+  readonly rise: Vec2;
+}
+
+/**
+ * The faces a roof's body is drawn as, before any void: one for a flat or shed roof, two for a gable, four for a
+ * hip. Each face's underside is `baseOffsetMm` above the level at `low` and rises `rise` per unit run from there.
+ */
+export function roofFacets(r: RoofRecord): readonly RoofFacet[] {
+  const form = roofFormOf(r);
+  const gable = form === "gable" ? gableSpec(r) : null;
+  if (gable) return [gable.negHalf, gable.posHalf].map((h) => ({ outline: h.poly, low: h.low, rise: h.rise }));
+  const hip = form === "hip" ? hipPlanes(r) : null;
+  if (hip) return hip.faces.map((f) => ({ outline: f.poly, low: f.low, rise: f.rise }));
+  const plane = roofPlane(r);
+  return [{ outline: r.outline, low: plane?.low ?? r.outline[0] ?? { x: 0, y: 0 }, rise: plane?.rise ?? { x: 0, y: 0 } }];
+}
+
 interface RoofFaceGeometry {
   readonly facets: readonly (readonly Vec2[])[];
   undersideAt(baseMm: number, p: Vec2): number;
@@ -773,6 +807,8 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     points: (el) => { const s = asStair(el); return s ? [s.start, s.end] : []; },
   },
   validateValues(el, incoming, elements) {
+    const creationOnly = creationOnlyValueRefusal(el, incoming, "stair");
+    if (creationOnly) return creationOnly;
     for (const k of Object.keys(incoming)) {
       if (k === "risers") return 'Use "architecture.risers" (not bare "risers") on a stair so geometry updates';
       if (STAIR_FLIGHT1_SHADOW_KEYS.has(k)) return `Use "architecture.flight1_risers" (not "${k}") on a stair to set Flight 1's riser count`;
@@ -1026,22 +1062,12 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     if (!s || !g) return null;
     const z0 = elevationOf(ctx.elements, s.levelId) ?? ctx.floorMm;
     const layout = stairLayout(s, g, z0);
-    const halfW = s.widthMm / 2;
     const waistMm = 215;
     const blocks: Array<{ readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number }> = [];
     for (const f of layout.flights) {
-      const at = (d: number, side: number): Vec2 => ({
-        x: f.start.x + f.u.x * d + f.n.x * halfW * side,
-        y: f.start.y + f.u.y * d + f.n.y * halfW * side,
-      });
       for (let i = 0; i < f.treads; i++) {
-        const stepTop = f.z0 + (i + 1) * f.riserMm;
-        const stepBot = Math.max(f.z0, stepTop - waistMm);
-        blocks.push({
-          outline: [at(i * f.treadMm, 1), at((i + 1) * f.treadMm, 1), at((i + 1) * f.treadMm, -1), at(i * f.treadMm, -1)],
-          z0: stepBot,
-          z1: stepTop,
-        });
+        const { outline, zTop } = stairTread(f, i);
+        blocks.push({ outline, z0: Math.max(f.z0, zTop - waistMm), z1: zTop });
       }
     }
     for (const land of layout.landings) {

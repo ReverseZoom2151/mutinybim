@@ -8,9 +8,11 @@
  */
 import {
   beamDimensions,
+  rectangularBeamPrism,
   colourNumber,
   columnVerticalSpan,
   flatSlabTopOffsetMm,
+  FITTING_FAMILY_POINT,
   fittingBody,
   fittingMesh,
   openSectionTubes,
@@ -33,6 +35,7 @@ import {
   sizeWidth,
   type BimElement,
   type ElementId,
+  type FittingFamilyRow,
   type FittingMesh,
   type ModelState,
   type PartCategory,
@@ -69,7 +72,7 @@ import {
   type Level,
   type Vec2,
 } from "@permitzip/bim-kernel";
-import { withModelPacks } from "@permitzip/bim-kernel/packs";
+import { activePackSet, withModelPacks } from "@permitzip/bim-kernel/packs";
 import { kernelToScene, MM, planAngleToSceneYaw, type Vec3Tuple } from "./coords";
 import { buildProfileRunSolids } from "./cable-tray-geometry";
 import { clipHalfPlane2d, prismsSolid, type PrismBlock } from "./prism-mesh";
@@ -113,8 +116,16 @@ export interface Solid {
   readonly vertical?: boolean;
   /** Boxes and lying cylinders: rise along local X, radians (a drain's fall is negative). */
   readonly pitch?: number;
+  /** Shape "mesh": the plan rectangle of a thin body (a sloped beam), about `center`, so the plan pick finds it between pick rays. Half sizes in scene metres; `yaw` as on a box. */
+  readonly planFootprint?: { readonly halfLength: number; readonly halfWidth: number; readonly yaw: number };
   /** Shape "mesh": triangles in scene metres, relative to `center` (sheet-metal fittings, terrain TINs). */
-  readonly mesh?: { readonly positions: Float32Array; readonly indices: Uint32Array; readonly uvs?: Float32Array };
+  readonly mesh?: {
+    readonly positions: Float32Array;
+    readonly indices: Uint32Array;
+    readonly uvs?: Float32Array;
+    /** Exclusive index limits of closed prisms. Arbitrary meshes (terrain, sheet metal) may be open. */
+    readonly prismEnds?: readonly number[];
+  };
   /** 0xRRGGBB: the run's system colour, over the group's (pipe and duct runs on a system). */
   readonly tint?: number;
   /** Registered `kernel.material` id for PBR color, roughness, metalness and procedural texture. */
@@ -401,8 +412,8 @@ function scaleBy(v: RunPoint, k: number): RunPoint {
 export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number, model?: ModelState): Solid[] {
   const base = { elementId: el.id, version: el.version };
   const group: RenderGroup = el.domain === "duct" ? (el.kind === "run_segment" ? "duct" : "duct_fitting") : el.domain === "conduit" || el.domain === "profile" ? "electrical" : "pipe";
-  // Library fittings (duct sheet metal, pipe fittings with their hubs) draw their own body.
-  if (el.kind === "run_fitting" && model && el.domain !== "conduit" && el.family !== undefined) {
+  // Library fittings, including swept bends, draw their own body.
+  if (el.kind === "run_fitting" && model && el.family !== undefined) {
     const solid = fittingMeshSolid(el, model.elements, levelElevationMm, group);
     if (solid) return [solid];
   }
@@ -411,7 +422,7 @@ export function runSolids(el: RunSegment | RunFitting, levelElevationMm: number,
     return solid ? [solid] : [];
   }
   if (el.kind === "run_segment") {
-    const libraryEnds = model !== undefined && el.domain !== "conduit" && [el.links.start, el.links.end].some((l) => {
+    const libraryEnds = model !== undefined && [el.links.start, el.links.end].some((l) => {
       const f = l ? model.elements[l.elementId] : undefined;
       return f?.kind === "run_fitting" && f.family !== undefined;
     });
@@ -509,7 +520,8 @@ function defaultRunMaterialId(el: RunSegment | RunFitting): string | undefined {
       ? "electrical.cable_tray_aluminum"
       : "electrical.switchgear_ansi61";
   } else if (el.domain === "conduit") {
-    const spec = String(vals?.["conduitType"] ?? vals?.["racewayType"] ?? "").toLowerCase();
+    const size = el.kind === "run_segment" ? el.size : el.ports[0]?.size;
+    const spec = String(vals?.["conduitType"] ?? vals?.["racewayType"] ?? (size?.shape === "conduit" ? size.conduitType : "")).toLowerCase();
     candidate = spec.includes("pvc")
       ? "electrical.pvc_conduit"
       : spec.includes("rmc") || spec.includes("imc") || spec.includes("rigid")
@@ -955,9 +967,14 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       if (planLen === 0) return [];
       const { widthMm: width, depthMm: depth } = beamDimensions(model?.elements ?? {}, el);
       const p = el.placement?.kind === "line" ? el.placement : null;
-      const dz = p ? p.endOffsetMm - p.startOffsetMm : 0;
-      const len3D = Math.hypot(planLen, dz);
-      const pitch = Math.abs(dz) > 1e-6 ? Math.atan2(dz, planLen) : 0;
+      const yaw = planAngleToSceneYaw(dx, dy);
+      if (p && Math.abs(p.endOffsetMm - p.startOffsetMm) > 1e-6) {
+        // Pitching a box would rotate the end faces and change the vertical depth.
+        const block = rectangularBeamPrism(el, { elements: model?.elements ?? {}, floorMm: floor });
+        const solid = block && prismsSolid(el.id, el.version, "structure", [block]);
+        // A mesh has no footprint in the plan pick. State the beam's, so it is found like a level beam's box.
+        return solid ? [{ ...solid, planFootprint: { halfLength: (planLen / 2) * MM, halfWidth: (width / 2) * MM, yaw } }] : [];
+      }
       const hasExplicitSize = el.widthMm !== undefined || el.depthMm !== undefined;
       const h = p || hasExplicitSize ? depth : 600;
       const w = p || hasExplicitSize ? width : 300;
@@ -970,9 +987,8 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           group: "structure",
           shape: "box",
           center: kernelToScene((el.start.x + el.end.x) / 2, (el.start.y + el.end.y) / 2, centerZ),
-          size: [len3D * MM, h * MM, w * MM],
-          yaw: planAngleToSceneYaw(dx, dy),
-          ...(pitch !== 0 ? { pitch } : {}),
+          size: [planLen * MM, h * MM, w * MM],
+          yaw,
         },
       ];
     }
@@ -1061,12 +1077,13 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       // An add-on kind with a body (a stair, a roof, another firm's kind) draws the body its row gives.
       const face = model ? kindRowOf(el.kind)?.solid : undefined;
       const shape = face && model ? face(el, { elements: model.elements, floorMm: floor }) : null;
-      const solids = shape ? kindShapeSolids(el, shape) : [];
-      // Add architectural 3D handrails & posts for stairs purely in the viewer (keeps kernel 1:1 step count for IFC round-trips).
-      if (String(el.kind) === "architecture.stair" && model && solids.length > 0) {
-        const rails = stairHandrailSolid(el, floor, model);
-        if (rails) solids.push(rails);
-      }
+      if (!shape) return [];
+      if (String(el.kind) !== "architecture.stair" || !model || shape.form !== "prisms") return kindShapeSolids(el, shape);
+
+      const details = stairDetails(el, floor, model);
+      if (!details) return kindShapeSolids(el, shape);
+      const solids = kindShapeSolids(el, { ...shape, blocks: [...shape.blocks, ...details.topRisers] });
+      if (solids.length && details.rails) solids.push(details.rails);
       return solids;
     }
   }
@@ -1292,8 +1309,8 @@ function polyArea2(poly: readonly Vec2[]): number {
   return Math.abs(s) / 2;
 }
 
-/** Architectural 3D guardrails & newel posts along all flights and open landing edges of straight, L-shape, and U-shape stairs. */
-function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): Solid | null {
+/** Viewer-only details. Each flight's top riser shares the stair finish, while the rails and posts share a separate mesh. */
+function stairDetails(el: BimElement, floor: number, model: ModelState): { topRisers: PrismBlock[]; rails: Solid | null } | null {
   const r = el as unknown as {
     readonly start?: Vec2;
     readonly end?: Vec2;
@@ -1398,6 +1415,7 @@ function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): S
 
   const railH = 915; // 36" code handrail height
   const barHalf = 18;
+  const topRisers: PrismBlock[] = [];
   const blocks: PrismBlock[] = [];
 
   for (const f of flights) {
@@ -1413,7 +1431,7 @@ function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): S
     // without adding an extra block to the kernel/IFC body so IFC round-trip preserves exact step counts.
     const capMm = Math.min(60, f.run * 0.05);
     if (capMm > 1) {
-      blocks.push({
+      topRisers.push({
         outline: [at(f.run - capMm, 1), at(f.run, 1), at(f.run, -1), at(f.run - capMm, -1)],
         z0: Math.max(f.z0, f.z1 - 215),
         z1: f.z1,
@@ -1463,7 +1481,7 @@ function stairHandrailSolid(el: BimElement, floor: number, model: ModelState): S
   }
 
   const solid = prismsSolid(el.id, el.version, "filler", blocks);
-  return solid ? { ...solid, materialId: "architecture.bronze_mullion" } : null;
+  return { topRisers, rails: solid ? { ...solid, materialId: "architecture.bronze_mullion" } : null };
 }
 
 /** A ceiling's board, drawn up from its height. */
@@ -1706,6 +1724,7 @@ function cachedElementSolids(
   levelElevByKey: Map<string, number> | undefined,
   hasLevels: boolean,
   classRegistry: unknown,
+  fittingFamilies: readonly FittingFamilyRow[],
 ): readonly Solid[] {
   const kind = el.kind;
 
@@ -1713,16 +1732,17 @@ function cachedElementSolids(
   if ((kind === "run_segment" || kind === "run_fitting") && !el.insulation) {
     const floor = fastFloorOf(el, rules, model, levelElevByKey, hasLevels);
     const matId = fastMaterialId(model, el);
-    const systemEl = el.domain !== "conduit" ? model.elements[el.systemId] : undefined;
+    // Even a straight conduit with no linked fittings reads its diameter from the default family.
+    const dep1 = el.domain === "conduit" ? fittingFamilies : model.elements[el.systemId];
     let dep2: unknown;
     let dep3: unknown;
     if (kind === "run_fitting") {
-      dep2 = el.domain !== "conduit" && el.family !== undefined ? fittingBody(model.elements, el) : undefined;
+      dep2 = el.family !== undefined ? fittingBody(model.elements, el) : undefined;
     } else {
       const startF = el.links.start ? model.elements[el.links.start.elementId] : undefined;
       const endF = el.links.end ? model.elements[el.links.end.elementId] : undefined;
-      dep2 = el.domain !== "conduit" && startF?.kind === "run_fitting" && startF.family !== undefined ? fittingBody(model.elements, startF) : startF;
-      dep3 = el.domain !== "conduit" && endF?.kind === "run_fitting" && endF.family !== undefined ? fittingBody(model.elements, endF) : endF;
+      dep2 = startF?.kind === "run_fitting" && startF.family !== undefined ? fittingBody(model.elements, startF) : startF;
+      dep3 = endF?.kind === "run_fitting" && endF.family !== undefined ? fittingBody(model.elements, endF) : endF;
     }
     const hit = elementSolidsMemo.get(el);
     if (
@@ -1730,7 +1750,7 @@ function cachedElementSolids(
       hit.rules === rules &&
       hit.floor === floor &&
       hit.matId === matId &&
-      hit.dep1 === systemEl &&
+      hit.dep1 === dep1 &&
       hit.dep2 === dep2 &&
       hit.dep3 === dep3
     ) {
@@ -1742,7 +1762,7 @@ function cachedElementSolids(
       floor,
       matId,
       classRegistry: null,
-      dep1: systemEl,
+      dep1,
       dep2,
       dep3,
       solids,
@@ -1865,6 +1885,7 @@ interface ModelSolidsSnapshot {
   readonly rules: ElevationRules;
   readonly levels: ReadonlySet<string> | undefined;
   readonly classRegistry: unknown;
+  readonly fittingFamilies: readonly FittingFamilyRow[];
   readonly hasClass: boolean;
   readonly partReady: boolean;
   readonly byId: Map<string, readonly Solid[]>;
@@ -1939,6 +1960,8 @@ export function modelSolids(model: ModelState, rules: ElevationRules = DEFAULT_E
 function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: ReadonlySet<string> | undefined): Solid[] {
   const hasClass = hasClassSolids();
   const classRegistry = activeClassRegistry();
+  // Fitting-only add-ons can share a class registry. PackSet caches these rows until the base changes.
+  const fittingFamilies = activePackSet().packItems(FITTING_FAMILY_POINT);
   const partReady = partGeometryReady();
   const elements = model.elements;
 
@@ -1947,6 +1970,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
     snap &&
     snap.rules === rules &&
     snap.classRegistry === classRegistry &&
+    snap.fittingFamilies === fittingFamilies &&
     snap.hasClass === hasClass &&
     snap.partReady === partReady &&
     sameLevelSet(snap.levels, levels)
@@ -2038,6 +2062,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
         rules,
         levels,
         classRegistry,
+        fittingFamilies,
         hasClass,
         partReady,
         byId: nextById,
@@ -2068,7 +2093,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
     elementCount++;
     const el = elements[id]!;
     if (levels && !levels.has(levelOf(el.partition))) continue;
-    const solids = cachedElementSolids(el, rules, model, levelElevByKey, hasLevels, fullClassReg);
+    const solids = cachedElementSolids(el, rules, model, levelElevByKey, hasLevels, fullClassReg, fittingFamilies);
     if (solids.length > 0) {
       byId.set(id, solids);
       if (solids.length === 1) out.push(solids[0]!);
@@ -2081,6 +2106,7 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
     rules,
     levels,
     classRegistry,
+    fittingFamilies,
     hasClass,
     partReady,
     byId,

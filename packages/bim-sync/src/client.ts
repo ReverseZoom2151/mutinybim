@@ -21,6 +21,7 @@ import {
   type ModelState,
   pointReadsPending,
 } from "@permitzip/bim-kernel";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { PointReadsBuilder } from "./point-reads-idle";
 import type { ClientMessage, Presence, ServerMessage } from "./protocol";
 import { clientProtocol, peerHas, PROTOCOL_FEATURES, type Protocol } from "./protocol-version";
@@ -131,7 +132,8 @@ export interface SaveState {
 }
 
 export interface SyncClientEvents {
-  onWriteAccess?(canWrite: boolean | undefined): void;
+  /** Whether this person may edit the copy, and (when the host says) whether they hold the manager role. */
+  onWriteAccess?(canWrite: boolean | undefined, canManage?: boolean): void;
   /** Fired whenever the view changes: confirmed head + local predictions. */
   onView?(view: ModelState, info: { confirmedRevision: number; pending: number }): void;
   onOutcome?(request: CommandRequest, outcome: CommitOutcome, recovered?: boolean): void;
@@ -558,7 +560,7 @@ export class SyncClient implements SyncAdapter {
           this.pending = this.pending.map((req) => ({ ...req, actor: msg.actor! }));
           for (const [k, req] of this.submitted) this.submitted.set(k, { ...req, actor: msg.actor });
         }
-        this.events.onWriteAccess?.(msg.canWrite);
+        this.events.onWriteAccess?.(msg.canWrite, msg.canManage);
         const heldRevision = this.confirmed?.revision;
         const welcomeRevision = msg.model.revision;
         if (rebasedBranch || (heldRevision !== undefined && welcomeRevision < heldRevision && welcomeRevision >= this.durableRevision)) {
@@ -601,7 +603,7 @@ export class SyncClient implements SyncAdapter {
         return;
       }
       case "model_access":
-        this.events.onWriteAccess?.(msg.canWrite);
+        this.events.onWriteAccess?.(msg.canWrite, msg.canManage);
         if (this.markReceiptOnly(msg.canWrite)) {
           for (const key of this.receiptOnly) this.readReceipt(this.submitted.get(key)!);
           this.emitView();
@@ -887,7 +889,7 @@ export class SyncClient implements SyncAdapter {
     if (!this.confirmed || !view) {
       return { ok: false, error: { code: "invalid_value", message: "Not connected yet", elementIds: [] } };
     }
-    const refused = unsendable(command);
+    const refused = withModelStatePacks(view, () => unsendable(command));
     if (refused) {
       console.error("[bim-sync] refused an edit the server would not read", { type: command.type, refused });
       return { ok: false, error: { code: "invalid_value", message: refused, elementIds: [] } };

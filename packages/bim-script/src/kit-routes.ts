@@ -1,11 +1,15 @@
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   asElementId,
+  catalogKey,
   collectBranchElements,
+  collectRiserElements,
   collectRunElements,
   fittingFamilies,
   legalRunAngles,
   lengthText,
+  linkAdapterId,
+  linkDesign,
   planOrthogonalLRoute,
   unitSystemOf,
   reviewRouteSelection,
@@ -17,6 +21,7 @@ import {
   type LegalRunAngles,
   type PipeMaterial,
   type RunAngleConstraintsInput,
+  type RiserCollection,
   type RunCollection,
   type RunDomain,
   type RunSize,
@@ -184,14 +189,18 @@ export interface DuctBankHandle {
   readonly depth: Measure;
 }
 
-/** The conduit's outside diameter from the add-on's product table, or its trade size where the table has none. */
+/** Spacing needs the product envelope. Nominal trade size alone cannot establish clearance. */
 function conduitOdMm(ctx: ScriptContext, size: RunSize): number {
   if (size.shape !== "conduit") throw new ScriptRunError("A duct bank is made of conduit: give `size: routes.conduit(units.in(4), \"pvc\")`.");
   const got = ctx.read<{ products?: readonly { type: string; ductBank: boolean; sizes: readonly { tradeSizeMm: number; outsideDiameterMm: number | null }[] }[]; refused?: string }>("electrical.conduit_products", { type: size.conduitType });
-  const product = got.products?.[0];
+  const product = got.products?.find((p) => p.type === size.conduitType);
   if (product && !product.ductBank) throw new ScriptRunError(`${size.conduitType.toUpperCase()} isn't laid in duct banks; use rigid conduit (PVC, RMC or IMC).`);
   const row = product?.sizes.find((r) => Math.abs(r.tradeSizeMm - size.tradeSizeMm) < 0.5);
-  return row?.outsideDiameterMm ?? size.tradeSizeMm;
+  const od = row?.outsideDiameterMm;
+  if (od == null || !Number.isFinite(od) || od <= 0) {
+    throw new ScriptRunError(got.refused ?? `No outside diameter for this ${size.conduitType.toUpperCase()} trade size. Choose a tabulated rigid conduit size before spacing a duct bank`);
+  }
+  return od;
 }
 
 /** `pts` offset `by` mm to the left of travel, square to each leg, mitred at the turns. */
@@ -236,6 +245,90 @@ const ROUTE_OPTIONS = knownOptionKeys<RouteSpec>({
   slope: true, flow: true, pumped: true, turnAtStart: true, id: true,
 });
 
+export interface TrimExtendRunsOptions {
+  readonly mode: "corner" | "single" | "multiple";
+  readonly primaryId: string;
+  readonly targetIds: readonly string[];
+  readonly keepSide?: "auto" | "start" | "end";
+  readonly id?: string;
+}
+
+const TRIM_EXTEND_OPTIONS = knownOptionKeys<TrimExtendRunsOptions>({
+  mode: true, primaryId: true, targetIds: true, keepSide: true, id: true,
+});
+
+export interface ResizeRunsOptions {
+  /** The straight pieces that take the new size (a run's `segment(n)` ids). */
+  readonly segments: readonly string[];
+  readonly size: RunSize;
+  /** With one segment: only the stretch between these distances from its start. */
+  readonly from?: Measure;
+  readonly to?: Measure;
+  /** The transition placed where a neighbour keeps its size; absent: the system's default. */
+  readonly transition?: Extract<Command, { type: "resize_stretch" }>["transition"];
+  /** Pipe: slide hosted fittings (branch tees and wyes, valves, cleanouts) the least they need to clear the fittings beside them at the new size. */
+  readonly slideHosted?: boolean;
+  readonly id?: string;
+}
+
+const RESIZE_OPTIONS = knownOptionKeys<ResizeRunsOptions>({
+  segments: true, size: true, from: true, to: true, transition: true, slideHosted: true, id: true,
+});
+
+export interface AlignElementsOptions {
+  readonly referenceId: string;
+  readonly elementIds: readonly string[];
+  readonly axis?: "center" | "x" | "y" | "elevation";
+}
+
+const ALIGN_OPTIONS = knownOptionKeys<AlignElementsOptions>({
+  referenceId: true, elementIds: true, axis: true,
+});
+
+/** A riser (a stack, a duct riser) named by any one piece of it: a plumb piece, a takeoff on one, a stub off one, or the route that drew it. */
+export type RiserRef = string | RouteHandle;
+
+export interface MoveRiserSpec {
+  readonly riser: RiserRef;
+  /** Where the riser's centreline goes, in plan. Give this or `by`. */
+  readonly to?: { readonly x: Measure; readonly y: Measure };
+  /** How far to move it, in plan. Give this or `to`. */
+  readonly by?: { readonly x: Measure; readonly y: Measure };
+}
+
+export interface MovedRiser extends RiserCollection {
+  /** What the move named (`elementIds`); empty when the riser was already there. */
+  readonly movedIds: readonly ElementId[];
+  /** The move in plan, mm. */
+  readonly delta: { readonly x: number; readonly y: number };
+}
+
+const MOVE_RISER_OPTIONS = knownOptionKeys<MoveRiserSpec>({ riser: true, to: true, by: true });
+
+function riserSeed(ctx: ScriptContext, ref: RiserRef, helper: string): RiserCollection {
+  const collected = onWorking(ctx, helper, (m) => {
+    if (typeof ref === "string") return collectRiserElements(m.elements, asElementId(ref));
+    // A route's pieces are numbered from its start; the plumb one may not be the first.
+    for (let n = 1; m.elements[ref.segment(n)]; n++) {
+      const found = collectRiserElements(m.elements, asElementId(ref.segment(n)));
+      if (found.elementIds.length > 0) return found;
+    }
+    return collectRiserElements(m.elements, asElementId(ref.segment(1)));
+  });
+  if (collected.elementIds.length === 0) {
+    throw new ScriptRunError(
+      `${helper} found no plumb run at ${typeof ref === "string" ? ref : ref.prefix}. Name a piece that runs straight up and down, a takeoff on it or a stub off it, and make sure \`run_segment\` and \`run_fitting\` are in \`reads.kinds\`.`,
+    );
+  }
+  return collected;
+}
+
+function serviceLink(ctx: ScriptContext, linkId: string) {
+  const link = ctx.model.get(linkId);
+  if (link.kind !== "service_link") throw new ScriptRunError(`Expected a service link ID, got ${link.kind} ${linkId}.`);
+  return link;
+}
+
 export const routes = {
   /**
    * Every part, segment and fitting reachable from `seeds`, and the segments
@@ -247,6 +340,21 @@ export const routes = {
    */
   reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability {
     return onWorking(ctx, "routes.reachableFrom", (model) => runReachability(model, options));
+  },
+  /** Replace a service link's physical segment list. An empty list clears the assignment. */
+  assignServiceRuns(ctx: ScriptContext, linkId: string, segmentIds: readonly string[]): void {
+    ctx.edit({ type: "edit_service_link", linkId, realizedBy: [...segmentIds] });
+  },
+  /** Read the current assignment, including this script's edits. A partial route may be assigned. */
+  serviceRuns(ctx: ScriptContext, linkId: string): readonly string[] {
+    return [...(serviceLink(ctx, linkId).realizedBy ?? [])];
+  },
+  /** Compare service catalogue names with the same rules as the model. */
+  catalogKey,
+  /** Read only the active adapter's design, applying the kernel's legacy fallback. */
+  serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown {
+    const link = serviceLink(ctx, linkId);
+    return linkAdapterId(link) === adapter ? linkDesign(link, adapter) : undefined;
   },
   /** Review the selected native graph without modifying it or assuming its open ends are faults. */
   reviewSelection(ctx: ScriptContext, input: RouteReviewInput) {
@@ -286,15 +394,132 @@ export const routes = {
    * The kernel places a tap, tee or wye where the branch leaves the trunk.
    * For a side branch on a level trunk, put the first point on the trunk in plan.
    * The connector tolerance applies at the trunk's edges, or at its centreline
-   * for single-line pipe. `face` top or bottom leaves
-   * a level trunk straight up or down (points may be omitted when dropping or
-   * rising straight to a vertically aligned connector); absent, it leaves from
-   * the side the next point is on.
+   * for single-line pipe. `face` top or bottom leaves a level trunk straight up
+   * or down — pass `height` below/above the face plus horizontal waypoints to
+   * drop/rise and turn with a 90° elbow, or omit `points` when dropping/rising
+   * straight into a vertically aligned connector. Pass `offset` with `face` to
+   * shift the tap across the trunk face from its centreline. On a pipe side
+   * branch, `angleDeg` selects a 45° lateral or a square takeoff. Pass `fittings`
+   * (e.g. `{ branch_rect: { family: "duct.tee.rect_vanes" } }`, `"duct.tee.bullhead"`,
+   * `"duct.wye.pants"`, `"duct.tee.rect"`) to pick a specific SMACNA takeoff family.
+   * A branch is on its trunk's system unless an add-on lets the branch's service
+   * leave the trunk's (`SERVICE_BRANCH_POINT`): a vent run may leave a sanitary, grease waste or
+   * indirect waste pipe (an air admittance valve on its trap arm).
    */
-  branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points" | "turnAtStart"> & { readonly trunk: string; readonly face?: "top" | "bottom"; readonly points?: readonly RoutePoint[] }): RouteHandle {
+  branch(
+    ctx: ScriptContext,
+    spec: Omit<RouteSpec, "points" | "turnAtStart"> & {
+      readonly trunk: string;
+      readonly face?: "top" | "bottom";
+      readonly offset?: Measure;
+      readonly angleDeg?: 45 | 90;
+      readonly points?: readonly RoutePoint[];
+    },
+  ): RouteHandle {
     // A branch starts on its trunk, never on a run end, so turnAtStart never applies (a spread RouteSpec may still carry it).
-    const { turnAtStart: _never, ...rest } = spec as typeof spec & { readonly turnAtStart?: boolean };
-    return send(ctx, command(ctx, { ...rest, points: spec.points ?? [] }, { from: { kind: "run_branch", segmentId: spec.trunk, ...(spec.face ? { face: spec.face } : {}) } }));
+    const { turnAtStart: _never, offset, angleDeg, ...rest } = spec as typeof spec & { readonly turnAtStart?: boolean };
+    const t = offset !== undefined ? mm(offset, "Face offset") : undefined;
+    return send(
+      ctx,
+      command(ctx, { ...rest, points: spec.points ?? [] }, {
+        from: {
+          kind: "run_branch",
+          segmentId: spec.trunk,
+          ...(spec.face ? { face: spec.face } : {}),
+          ...(t !== undefined && Math.abs(t) >= 1 ? { t } : {}),
+          ...(angleDeg !== undefined ? { angleDeg } : {}),
+        },
+      }),
+    );
+  },
+
+  /**
+   * Give straight pieces of a run a new size in one edit (`resize_stretch`): the
+   * elbows between them follow and a transition is placed where a neighbour
+   * keeps its size. When a hosted pipe fitting would end up too close to the
+   * fitting beside it, the edit is refused and says which fitting to slide,
+   * which way and how far; `slideHosted: true` slides it that distance, with
+   * its branch following, and refuses when the branch runs straight to a fixture.
+   */
+  resize(ctx: ScriptContext, opts: ResizeRunsOptions): void {
+    assertKnownOptions(opts, RESIZE_OPTIONS, "routes.resize");
+    ctx.edit({
+      type: "resize_stretch",
+      idPrefix: opts.id ?? ctx.id("resize"),
+      segmentIds: [...opts.segments],
+      size: opts.size,
+      ...(opts.from !== undefined ? { fromMm: mm(opts.from, "Stretch start") } : {}),
+      ...(opts.to !== undefined ? { toMm: mm(opts.to, "Stretch end") } : {}),
+      ...(opts.transition !== undefined ? { transition: opts.transition } : {}),
+      ...(opts.slideHosted !== undefined ? { slideHosted: opts.slideHosted } : {}),
+    });
+  },
+
+  /**
+   * Trim or extend runs cleanly:
+   * - `mode: "corner"` joins two segments at their exact 2D centerline intersection with a single elbow (or tee if one hits the interior of the other).
+   * - `mode: "single" | "multiple"` trims/extends target segment open ends to meet `primaryId` (a run segment, wall, or grid line).
+   */
+  trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void {
+    assertKnownOptions(opts, TRIM_EXTEND_OPTIONS, "routes.trimExtend");
+    ctx.edit({
+      type: "trim_extend_runs",
+      mode: opts.mode,
+      primaryId: opts.primaryId,
+      targetIds: [...opts.targetIds],
+      ...(opts.keepSide !== undefined ? { keepSide: opts.keepSide } : {}),
+      idPrefix: opts.id ?? ctx.id("trim"),
+    });
+  },
+
+  /** Align parallel run segments, parts, or walls to a reference element's centerline, X/Y coordinate, or elevation (`z`). */
+  align(ctx: ScriptContext, opts: AlignElementsOptions): void {
+    assertKnownOptions(opts, ALIGN_OPTIONS, "routes.align");
+    ctx.edit({
+      type: "align_elements",
+      referenceId: opts.referenceId,
+      elementIds: [...opts.elementIds],
+      ...(opts.axis !== undefined ? { axis: opts.axis } : {}),
+    });
+  },
+
+  /** Continue an existing open run end into the side of another run with a takeoff. */
+  continueToSide(ctx: ScriptContext, spec: { readonly segment: string; readonly end: "start" | "end"; readonly trunk: string; readonly id?: string }): void {
+    ctx.edit({ type: "stretch_to_side", from: { elementId: spec.segment, port: spec.end }, onto: spec.trunk, idPrefix: spec.id ?? ctx.id("takeoff") });
+  },
+
+  /**
+   * Everything that belongs to a riser, from any one piece of it: the plumb
+   * pieces on every level, fittings in line between them, the takeoffs hosted
+   * on them and the stubs that hang on it alone. A read; nothing changes.
+   * Reads: `run_segment`, `run_fitting` (and `part`, so a branch that ends on
+   * a fixture is told from a stub).
+   */
+  riser(ctx: ScriptContext, riser: RiserRef): RiserCollection {
+    return riserSeed(ctx, riser, "routes.riser");
+  },
+
+  /**
+   * Moves a whole riser in plan with one `move_elements`: every plumb piece,
+   * its takeoffs and its stubs go together, and the kernel re-fits what it is
+   * joined to. A lateral from its foot to a sloped drain keeps its slope: its
+   * takeoff slides along the drain and follows the drain's fall, and the plumb
+   * piece at the foot takes up the change in height. Branches that go on to
+   * fixtures follow by the move's usual rules, and the kernel refuses with the
+   * reason when one cannot.
+   */
+  moveRiser(ctx: ScriptContext, spec: MoveRiserSpec): MovedRiser {
+    assertKnownOptions(spec, MOVE_RISER_OPTIONS, "routes.moveRiser");
+    if ((spec.to === undefined) === (spec.by === undefined)) throw new ScriptRunError("routes.moveRiser needs `to` (where the riser goes) or `by` (how far), one of the two.");
+    const collected = riserSeed(ctx, spec.riser, "routes.moveRiser");
+    const at = collected.position ?? { x: 0, y: 0 };
+    const round = (v: number) => Math.round(v * 1000) / 1000;
+    const delta = spec.to
+      ? { x: round(mm(spec.to.x, "to.x") - at.x), y: round(mm(spec.to.y, "to.y") - at.y) }
+      : { x: mm(spec.by!.x, "by.x"), y: mm(spec.by!.y, "by.y") };
+    if (Math.hypot(delta.x, delta.y) < 0.001) return { ...collected, movedIds: [], delta: { x: 0, y: 0 } };
+    ctx.edit({ type: "move_elements", ids: [...collected.elementIds], delta });
+    return { ...collected, movedIds: collected.elementIds, delta };
   },
 
   /**

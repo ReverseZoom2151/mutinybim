@@ -51,7 +51,9 @@ import { agentActorId } from "@permitzip/bim-sync";
 import { requestedPlanReview, type RequestedPlanReview } from "./approval-feedback";
 import { buildScriptApprovalPlan } from "./approval-plan";
 import { APPROVAL_WAIT_MS, type ApprovalBook, type LandingOutcome, type PendingApproval } from "./assistant-approvals";
-import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
+import { withoutInternalNotesOnWire } from "./internal-note-wire";
+import { permitsTool } from "./cli-grant";
+import { bearerChallenge, exchangeToken, protectedResourceMetadata, authorizationServerMetadata, registerClient, toolPathOf, verifyAccessToken, type AssistantGrant, type AssistantAuthOptions } from "./assistant-auth";
 import type { AssistantSessionRow, Db, ModelAccess, ModelRow, UserRow } from "./db";
 import { isLinkedAlias, linkedRefusal, type LinkedHosts } from "./linked-hosts";
 import type { SaveModelExportInput, SavedModelExport } from "./model-file-store";
@@ -80,10 +82,12 @@ export interface AssistantToolsOptions {
   readonly approvals: ApprovalBook;
   readonly landNotePublication?: (item: PendingApproval, person: UserRow) => Promise<LandingOutcome | null>;
   readonly attach: AttachModel;
+  /** Retain work that may outlive the HTTP response until app shutdown drains it. */
+  readonly track?: (work: Promise<unknown>) => void;
   /** Does the verified person hold edit rights on this exact copy? Null when they cannot read it. */
-  readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<{ readonly canWrite: boolean; readonly name: string } | null>;
+  readonly canEditCopy?: (personId: string, modelId: string, base: ModelAccess) => Promise<{ readonly canWrite: boolean; readonly role: string; readonly name: string } | null>;
   readonly keepCopyExportBasis?: (modelId: string, revision: number) => Promise<boolean>;
-  readonly reviewRevision?: (modelId: string) => Promise<number | null>;
+  readonly modelHead?: (modelId: string) => Promise<import("@permitzip/bim-kernel").ModelState | null>;
   /** Can this copy use the shared file destination? */
   readonly canPublishFilesFrom?: (modelId: string) => Promise<boolean>;
   /** Where scripts run (the sealed box on the hosted server). */
@@ -345,30 +349,57 @@ export interface AssistantTools {
   close(): Promise<void>;
 }
 
+/** Run work in order for each key. A failed operation still releases the next one. */
+function keyedQueue() {
+  const pending = new Map<string, Promise<void>>();
+  return function enqueue<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const before = pending.get(key) ?? Promise.resolve();
+    const next = before.then(work);
+    const settled = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    pending.set(key, settled);
+    void settled.then(() => {
+      if (pending.get(key) === settled) pending.delete(key);
+    });
+    return next;
+  };
+}
+
 export function createAssistantTools(options: AssistantToolsOptions): AssistantTools {
   const { auth, db, approvals } = options;
   const origin = auth.origin;
   const allowedHost = new URL(origin).host;
   const sessions = new Map<string, Session>();
+  const prepareSession = keyedQueue();
+  /** One forwarded script run (or landing) at a time per person, like their runs here. */
+  const inTurn = keyedQueue();
   const registrations = new Map<string, { count: number; until: number }>();
   let closing = false;
 
-  async function accessToCopy(personId: string, modelId: string): Promise<{ readonly model: ModelRow; readonly access: ModelAccess } | null> {
+  function track<T>(work: Promise<T>): Promise<T> {
+    options.track?.(work);
+    return work;
+  }
+
+  async function accessToCopy(personId: string, modelId: string, proposalOnly = false): Promise<{ readonly model: ModelRow; readonly access: ModelAccess } | null> {
     const found = await db.accessTo(personId, baseModelOf(modelId));
-    if (!found || !parseBranchModelId(modelId) || !options.canEditCopy) return found;
+    if (!found || !parseBranchModelId(modelId) || !options.canEditCopy) return proposalOnly ? null : found;
     const copy = await options.canEditCopy(personId, modelId, found.access);
-    if (copy === null) return null;
+    if (copy === null || (proposalOnly && copy.role !== "proposal" && copy.role !== "private_option")) return null;
     return { model: { ...found.model, name: `${found.model.name} · ${copy.name}` }, access: copy.canWrite ? "edit" : "view" };
   }
 
   const sweep = setInterval(() => {
-    void (async () => {
+    if (closing) return;
+    void track((async () => {
       const cutoff = Date.now() - SESSION_IDLE_MS;
       for (const [id, s] of sessions) {
-        if (s.lastSeen < cutoff || !(await db.assistantGrantExists(s.grantId))) void closeSession(id);
+        if (s.lastSeen < cutoff || !(await db.assistantGrantExists(s.grantId))) await closeSession(id);
       }
       await db.deleteAssistantSessionsBefore(Date.now() - SESSION_KEEP_MS);
-    })().catch((err: unknown) => console.error("[mutinybim-web] assistant session sweep failed", { err }));
+    })().catch((err: unknown) => console.error("[mutinybim-web] assistant session sweep failed", { err })));
   }, 60_000);
   sweep.unref();
 
@@ -389,27 +420,25 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const socketFactory: AgentSocketFactory = (url, handlers) => {
       const modelId = new URL(url).searchParams.get("model");
       let closed = false;
+      let queue: Promise<void> = Promise.resolve();
+      function leave(reason: string): void {
+        if (closed) return;
+        closed = true;
+        queue = track(queue.then(() => attachment.leave()).catch((err: unknown) => console.error("[mutinybim-web] leaving a model failed", { err })));
+        handlers.onClose(reason);
+      }
       const attachment = options.attach(person, actorId, modelId, {
         // Delivered on a later turn, as a socket would: the session never receives inside its own send.
         send: (data) => void setTimeout(() => !closed && handlers.onMessage(data), 0),
-        close: (_code, reason) => {
-          if (closed) return;
-          closed = true;
-          handlers.onClose(reason);
-        },
+        close: (_code, reason) => leave(reason),
       });
-      let queue: Promise<void> = Promise.resolve();
       setTimeout(() => !closed && handlers.onOpen(), 0);
       return {
         send: (data) => {
-          queue = queue.then(() => attachment.receive(data)).catch((err: unknown) => console.error("[mutinybim-web] an assistant's model message failed", { err }));
-        },
-        close: () => {
           if (closed) return;
-          closed = true;
-          queue = queue.then(() => attachment.leave()).catch((err: unknown) => console.error("[mutinybim-web] leaving a model failed", { err }));
-          handlers.onClose("closed");
+          queue = track(queue.then(() => attachment.receive(data)).catch((err: unknown) => console.error("[mutinybim-web] an assistant's model message failed", { err })));
         },
+        close: () => leave("closed"),
       };
     };
     return {
@@ -442,11 +471,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * otherwise the approvals page (shown by the assistant as a link when it
    * can open links), waiting a little under a minute.
    */
-  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly plan?: RequestedPlanReview; readonly includeDetailsInPrompt?: boolean }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
+  async function askPerson(server: McpServer, extraValue: unknown, person: UserRow, clientName: string, spec: { readonly modelId: string; readonly modelName: string; readonly summary: string; readonly details: readonly string[]; readonly elicitationDetails?: readonly string[]; readonly kind: PendingApproval["kind"]; readonly key: string | null; readonly plan?: RequestedPlanReview; readonly includeDetailsInPrompt?: boolean; readonly browserOnly?: boolean }): Promise<{ readonly answer: "approved"; readonly item?: PendingApproval } | { readonly answer: "declined" } | { readonly answer: "waiting"; readonly item: PendingApproval }> {
     const extra = asExtra(extraValue);
     const elicitation = server.server.getClientCapabilities()?.elicitation;
     const canForm = Boolean(elicitation) && (Boolean(elicitation?.form) || !elicitation?.url);
-    if (canForm && !spec.plan) {
+    if (canForm && !spec.plan && !spec.browserOnly) {
       try {
         const askedAt = Date.now();
         const extraLines = spec.includeDetailsInPrompt ? spec.details : (spec.elicitationDetails ?? []);
@@ -517,7 +546,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     return { ...given, script: { source: kept.source, reads: "reads" in script && script.reads !== undefined ? script.reads : kept.reads } };
   }
 
-  function makeHost(person: UserRow, grant: { readonly grantId: string; readonly clientName: string }, runId: string, ownModelIds: readonly string[], server: () => McpServer): BimToolHost & { readonly caller: ResolveBimCaller; readonly runId: string; readonly person: string } {
+  function makeHost(person: UserRow, grant: AssistantGrant, runId: string, ownModelIds: readonly string[], server: () => McpServer): BimToolHost & { readonly caller: ResolveBimCaller; readonly runId: string; readonly person: string } {
     const actorId = agentActorId(person.id, runId);
     const modelServer = personModelServer(person, actorId, ownModelIds);
     const activeBranches = createActiveBranchStore();
@@ -525,8 +554,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const models = localModelAccess(access);
     const baseCaller = localCaller(access);
     const library = new MemoryScriptLibrary(person.id);
-    const accessTo = (modelId: string) => accessToCopy(person.id, modelId);
+    const { cli } = grant;
+    const accessTo = (modelId: string) => accessToCopy(person.id, modelId, cli?.kind === "branch");
     async function includePrivateNotes(_extra: unknown, _projectId: string, modelId: string): Promise<boolean> {
+      if (cli) return false;
       // A model's team/personal view or edit grant is not an internal-note grant.
       // Apply the same owner boundary as the browser's saved model and history,
       // and the live admission for this exact Main or working copy.
@@ -579,6 +610,9 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       pinBaseRevision: true,
       async decide(extra, proposal) {
         const modelId = proposal.modelId ?? "";
+        if (cli && (!await db.assistantGrantExists(grant.grantId) || cli.kind === "read" || modelId !== cli.target || !proposal.outputEvidence || proposal.exportDetails)) {
+          return { approved: false, message: "This grant cannot approve that output." };
+        }
         // A library save (a script's part types) changes no model: only the person's own library.
         const found = modelId ? await accessTo(modelId) : null;
         if (modelId && !found) return { approved: false, message: `Not applied: ${NOT_YOURS}` };
@@ -595,14 +629,14 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           ...displayed,
           ...proposal.outputEvidence,
         } : displayed;
-        const key = createHash("sha256").update(canonicalJson(binding)).digest("hex");
+        const key = createHash("sha256").update(canonicalJson(cli ? { grantId: grant.grantId, binding } : binding)).digest("hex");
         async function reviewReturned(): Promise<ApprovalDecision | undefined> {
           if (!proposal.outputEvidence) return undefined;
           const returned = await approvals.returnedReview(person.id, key);
           if (!returned) return undefined;
           const message = "Not applied: the person returned this checked proposal for changes. Preview a revised script for a new approval.";
           if (returned.recipientGrant !== grant.grantId) return { approved: false, message };
-          if (!await db.assistantGrantExists(grant.grantId) || !options.reviewRevision || await options.reviewRevision(modelId) !== returned.feedback.base_revision) return { approved: false, message };
+          if (!await db.assistantGrantExists(grant.grantId) || (await options.modelHead?.(modelId))?.revision !== returned.feedback.base_revision) return { approved: false, message };
           const still = await accessTo(modelId);
           return still && still.access !== "view" ? { approved: false, message, reviewFeedback: returned.feedback } : { approved: false, message };
         }
@@ -618,8 +652,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           modelId, modelName: where, summary: proposal.summary, details: [...(proposal.reasons ?? []), ...(proposal.exportDetails ?? [])],
           ...(proposal.exportDetails ? { elicitationDetails: proposal.exportDetails } : {}), kind: "retry", key,
           ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview, recipientGrant: grant.grantId } } : {}),
-          includeDetailsInPrompt: Boolean(proposal.previewBinding),
+          includeDetailsInPrompt: Boolean(proposal.previewBinding), browserOnly: !!cli,
         });
+        if (cli && !await db.assistantGrantExists(grant.grantId)) {
+          return { approved: false, message: "This CLI grant ended while awaiting approval." };
+        }
         const returned = await reviewReturned();
         if (returned) return returned;
         if (asked.answer === "approved") return { approved: true, by: "person" };
@@ -631,7 +668,17 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     const keptScripts = keptScriptsOf(person);
 
     const runner: ScriptRunnerHost = {
-      run: (request) => options.scripts.run(person.id, request),
+      async run(request) {
+        const result = await options.scripts.run(person.id, request);
+        if (result.ok && cli) {
+          const output = result.output;
+          if (!output || typeof output !== "object" || !("kind" in output) || output.kind !== "edits" ||
+              ("reviewActions" in output && output.reviewActions) || ("exports" in output && output.exports) || ("analyses" in output && output.analyses)) {
+            return { ok: false, code: "script_error", ms: result.ms, message: "Only ordinary model edits are allowed on this copy." };
+          }
+        }
+        return result;
+      },
       availability: () => options.scripts.availability(),
     };
 
@@ -659,7 +706,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       reviewScriptPlan: buildScriptApprovalPlan,
       includePrivateNotes,
       reads: { includePrivateNotes },
-      previews: () => keptScripts,
+      ...(cli ? {} : { previews: () => keptScripts }),
       branches: sessionBranchActions(activeBranches),
       renderImages: (_extra, _args, model, requests) => renderScriptRequests(model, requests),
       ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
@@ -738,22 +785,6 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     }
   });
 
-  /** One forwarded script run (or landing) at a time per person, like their runs here. */
-  const forwardQueues = new Map<string, Promise<unknown>>();
-  function inTurn<T>(userId: string, work: () => Promise<T>): Promise<T> {
-    const before = forwardQueues.get(userId) ?? Promise.resolve();
-    const next = before.then(work, work);
-    const settled = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    forwardQueues.set(userId, settled);
-    void settled.then(() => {
-      if (forwardQueues.get(userId) === settled) forwardQueues.delete(userId);
-    });
-    return next;
-  }
-
   /** The words an assistant reads for linked models, or why there are none (never fails the session). */
   async function linkedLine(person: UserRow): Promise<string> {
     if (!options.linked) return "";
@@ -798,7 +829,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       }) as never;
   }
 
-  async function newServer(person: UserRow, grant: { readonly grantId: string; readonly clientName: string }, family: string, runId: string, turnedOn: readonly string[], linkedWords = ""): Promise<McpServer> {
+  async function newServer(person: UserRow, grant: AssistantGrant, family: string, runId: string, turnedOn: readonly string[], linkedWords = ""): Promise<McpServer> {
     let made: McpServer | null = null;
     const ownModelIds = (await db.modelsOf(person.id)).map((m) => m.id);
     const host = makeHost(person, grant, runId, ownModelIds, () => {
@@ -809,14 +840,15 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       if (!made) throw new Error("the tool server isn't ready yet");
       return made;
     });
-    const instructions =
+    const { cli } = grant;
+    const instructions = cli ? "Use the authorized model ID. Script edits require approval in the browser." :
       `Hosted MutinyBIM at ${origin}, signed in as ${person.display_name}. ${await modelsLine(person)}${linkedWords ? ` ${linkedWords}` : ""} This app has no projects: leave project_id out where you can, and where a tool needs one pass ${HOSTED_PROJECT_ID}. ` +
       `Scripts run ${options.scripts.where}: preview with bim_run_script, then land the result with bim_apply_output. ` +
       `Every change asks ${person.display_name} first: in your approval box if you have one, otherwise on ${origin}/approvals. Models shared view-only can be read, never changed.`;
     const linkedTool = aroundTool;
     // Not every assistant shows its model the instructions above, so the model list is also one call away.
     const withModelList: ToolCallWrapper = (name, next) => {
-      const routed = linkedTool ? linkedTool(name, next) : next;
+      const routed = !cli && linkedTool ? linkedTool(name, next) : next;
       // A change approved on the approvals page while this call waited is marked applied (or not) when the call ends.
       const inner = async (args: unknown, extra: unknown): Promise<unknown> => {
         const approved = new Set<string>();
@@ -838,13 +870,22 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           throw err;
         }
       };
-      return (async (args: unknown, extra: unknown) => {
+      // The SDK hands back an event stream before the actual tool finishes.
+      const run = async (args: unknown, extra: unknown) => {
+        if (closing) throw new Error("The server is restarting. Please reconnect.");
         const given = typeof args === "object" && args !== null ? (args as Record<string, unknown>) : null;
+        if (cli) {
+          if (!given || !permitsTool(cli, name, given) || !await accessToCopy(person.id, String(given.model_id), cli.kind === "branch")) {
+            return { isError: true, content: [{ type: "text", text: "Outside the access granted to this CLI." }] };
+          }
+          return inner(args, extra);
+        }
         const asked = given && typeof given.model_id === "string" ? given.model_id.trim().toLowerCase() : null;
         if (asked !== LIST_MODELS_WORD) return inner(args, extra);
         const linkedNow = await linkedLine(person);
         return { content: [{ type: "text" as const, text: `${await modelsLine(person)}${linkedNow ? ` ${linkedNow}` : ""} Call again with one of these model ids. New models are made under My models at ${origin}/models.` }] };
-      }) as never;
+      };
+      return (args: unknown, extra: unknown) => track(run(args, extra));
     };
     const filesDir = path.join(options.dataDir, "assistant-files", person.id);
     // Sets go through the app's own store, which lists them on the model's Files page; everything else stays as local files.
@@ -874,13 +915,15 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   function sessionTransport(id: () => string, live: { session: Session | null }): WebStandardStreamableHTTPServerTransport {
     const transport: WebStandardStreamableHTTPServerTransport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: id,
-      onsessioninitialized: (sessionId) => {
+      onsessioninitialized: async (sessionId) => {
+        // A restore or initialize admitted before shutdown can finish after close's session snapshot.
+        if (closing) { await transport.close(); return; }
         if (live.session) sessions.set(sessionId, live.session);
       },
       onsessionclosed: (sessionId) => {
         // The assistant ended the session itself: it won't come back.
         sessions.delete(sessionId);
-        void db.deleteAssistantSession(sessionId).catch((err: unknown) => console.error("[mutinybim-web] deleting an assistant session failed", { sessionId, err }));
+        void track(db.deleteAssistantSession(sessionId).catch((err: unknown) => console.error("[mutinybim-web] deleting an assistant session failed", { sessionId, err })));
       },
       enableDnsRebindingProtection: true,
       allowedHosts: [allowedHost],
@@ -903,7 +946,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
    * families on, the assistant's initialize replayed so its approval box
    * and links work as before.
    */
-  async function restore(id: string, signedIn: { readonly user: UserRow; readonly grantId: string; readonly clientName: string }): Promise<Session | null> {
+  async function restore(id: string, signedIn: AssistantGrant): Promise<Session | null> {
     const row = await db.assistantSession(id);
     if (!row || row.user_id !== signedIn.user.id || row.grant_id !== signedIn.grantId || !isInitializeRequest(row.init)) return null;
     await roomFor(signedIn.user.id);
@@ -957,23 +1000,30 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       }
     }
     const abort = new AbortController();
-    let known = sessionId ? sessions.get(sessionId) : undefined;
-    // Another person's session id is the same as an unknown one.
-    if (known && known.userId !== signedIn.user.id) known = undefined;
-    if (sessionId && !known) known = (await restore(sessionId, signedIn)) ?? undefined;
-    if (sessionId && !known) return rpcError(res, 404, -32001, "That session ended or isn't yours. Start a new one.");
-    if (known) {
-      const nowMs = Date.now();
-      known.lastSeen = nowMs;
-      const turnedOn = familiesTurnedOn(body).filter((f) => known?.row && !known.row.families.includes(f));
-      if (known.row && turnedOn.length > 0) {
-        known.row = { ...known.row, families: [...known.row.families, ...turnedOn], last_seen_at: nowMs };
-        await db.saveAssistantSession(known.row);
-        known.touched = nowMs;
-      } else if (known.row && nowMs - known.touched > SESSION_TOUCH_MS) {
-        await db.touchAssistantSession(known.row.id, nowMs);
-        known.touched = nowMs;
-      }
+    if (sessionId) {
+      // Concurrent first requests must share one restored server. Order whole-row
+      // saves too, so an earlier family list can't overwrite a later one.
+      const known = await prepareSession(sessionId, async () => {
+        const session = sessions.get(sessionId) ?? await restore(sessionId, signedIn);
+        if (!session || session.userId !== signedIn.user.id || session.grantId !== signedIn.grantId) return null;
+        const nowMs = Date.now();
+        session.lastSeen = nowMs;
+        const row = session.row;
+        if (!row) return session;
+        const turnedOn = familiesTurnedOn(body).filter((f) => !row.families.includes(f));
+        if (turnedOn.length > 0) {
+          const updated = { ...row, families: [...row.families, ...turnedOn], last_seen_at: nowMs };
+          await db.saveAssistantSession(updated);
+          session.row = updated;
+          session.touched = nowMs;
+        } else if (nowMs - session.touched > SESSION_TOUCH_MS) {
+          await db.touchAssistantSession(row.id, nowMs);
+          session.touched = nowMs;
+        }
+        return session;
+      });
+      if (!known) return rpcError(res, 404, -32001, "That session ended or isn't yours. Start a new one.");
+      // An approval response must be able to reach a tool call that is still running.
       return sendWeb(res, await known.transport.handleRequest(webRequest(req, raw, abort.signal), { parsedBody: body }), abort);
     }
     if (method !== "POST") return rpcError(res, 400, -32000, "No session: start with an initialize request.");
@@ -1010,11 +1060,11 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
   }
 
   function endGrant(grantId: string): void {
-    for (const [id, s] of sessions) if (s.grantId === grantId) void closeSession(id);
+    for (const [id, s] of sessions) if (s.grantId === grantId) void track(closeSession(id));
   }
 
   function endUser(userId: string): void {
-    for (const [id, s] of sessions) if (s.userId === userId) void closeSession(id);
+    for (const [id, s] of sessions) if (s.userId === userId) void track(closeSession(id));
   }
 
   return {
@@ -1023,6 +1073,31 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     async handle(req, res, url) {
       const { pathname } = url;
       const method = req.method ?? "GET";
+      if ((pathname === "/cli/account" || pathname === "/cli/snapshot") && method === "GET") {
+        const signed = await verifyAccessToken(req.headers.authorization, auth);
+        if (!signed) return (sendJson(res, 401, { error: "Sign in again." }), true);
+        const { user, scope, cli } = signed;
+        if (!cli) return (sendJson(res, 403, { error: "Use a CLI grant." }), true);
+        if (pathname === "/cli/snapshot") {
+          const id = url.searchParams.get("model");
+          const allowed = () => id && (!cli.target || cli.target === id) && accessToCopy(user.id, id, cli.kind === "branch");
+          const head = id && await allowed() ? await options.modelHead?.(id) : null;
+          if (!head || !await allowed() || !await db.assistantGrantExists(signed.grantId)) return (sendJson(res, 403, { error: "Model unavailable." }), true);
+          res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+          res.end(withoutInternalNotesOnWire(JSON.stringify(head)));
+          return true;
+        }
+        const target = cli.target;
+        const one = target ? await accessToCopy(user.id, target, cli.kind === "branch") : null;
+        const models = target
+          ? (one ? [{ id: target, name: one.model.name, access: one.access }] : [])
+          : [
+              ...(await db.modelsOf(user.id)).map(({ id, name }) => ({ id, name, access: "owner" })),
+              ...(await db.sharedWith(user.id)).map(({ id, name, role }) => ({ id, name, access: role })),
+            ];
+        sendJson(res, 200, { name: user.display_name, scope, models, project_id: HOSTED_PROJECT_ID }, { "cache-control": "no-store" });
+        return true;
+      }
       const wellKnown = /^\/\.well-known\/oauth-protected-resource(\/.*)?$/.exec(pathname);
       if (wellKnown) {
         const family = wellKnown[1] ? toolPathOf(wellKnown[1], auth.families) : "";

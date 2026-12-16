@@ -44,6 +44,7 @@ export * from "./reference-display";
 export * from "./drawing/sheet";
 export * from "./drawing/svg";
 export * from "./documents";
+export * from "./documents/component-catalog";
 export * from "./commands/views";
 export * from "./commands/batch";
 export * from "./schedules/schedule";
@@ -55,6 +56,7 @@ export * from "./layout/sheet-layout";
 export * from "./layout/one-line";
 export * from "./drawing/views";
 export * from "./drawing/sheet-proof";
+export { STANDARD_SHEET_CAP_RATIO, usesCourier } from "./drawing/printed-text";
 export * from "./drawing/title-block-definition";
 export * from "./drawing/title-block";
 export * from "./project-parameters";
@@ -76,6 +78,9 @@ export * from "./routing/topology";
 export * from "./routing/commands";
 export * from "./routing/route-height";
 export * from "./routing/connect-commands";
+export * from "./routing/trim-align-commands";
+export * from "./routing/flow-direction";
+export * from "./routing/run-index";
 export * from "./routing/validate";
 export * from "./routing/route-review";
 export * from "./routing/derive";
@@ -119,6 +124,7 @@ export * from "./annotation/detailing";
 export * from "./annotation/detail-modify";
 export * from "./annotation/detail-curves";
 export * from "./annotation/detail-lines";
+export * from "./annotation/detail-assemblies";
 export * from "./annotation/drafting-migrations";
 export * from "./schema-version";
 export * from "./annotation/detail-snaps";
@@ -270,6 +276,7 @@ export { joinedEndFollowers, carryJoinedEndsOfReshape } from "./joins/carry";
 export * from "./materials";
 // Sheet review markups: non-printing felt-tip marker & highlighter ink on sheets (`documents:sheet_markups`).
 export * from "./annotation/markups";
+export * from "./annotation/markup-owners";
 export * from "./annotation/markup-commands";
 // Station-elevation profile views (`views:profile`), graphic scale bars, and survey/plan annotation primitives.
 export * from "./drawing/profile-view";
@@ -321,9 +328,12 @@ export * from "./coordination/federation-scene";
 // Shared revision-carried 3D spatial occlusion, convex visibility culling & surface-material index.
 export * from "./spatial-occlusion";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
-export { readActiveCodeAdoptions, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
+export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
 export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
 export { roundBore } from "./placement/area-holes";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";
 export * from "./camera-path";
+export * from "./drawing/spec-sheet";
+// Configurable spatial containment and routing-zone policy rules.
+export * from "./policy/routing-zones";
