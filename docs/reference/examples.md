@@ -2714,7 +2714,7 @@ export default defineScript({
 });
 ```
 
-## Pitched storm network at Station 0
+## Storm network
 
 Routes a catch basin through a two-invert manhole to an outfall with a straight off-axis pipe at 0.5% fall.
 

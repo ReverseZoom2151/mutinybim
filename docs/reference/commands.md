@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 239 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 240 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -29,6 +29,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`civil.create_terrain_wall_contact`](#civilcreate_terrain_wall_contact) | add-on |
 | [`civil.import_landxml_pipe_networks`](#civilimport_landxml_pipe_networks) | add-on |
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
+| [`civil.layout_storm`](#civillayout_storm) | add-on |
 | [`clear_classification`](#clear_classification) | kernel |
 | [`clear_group_typical`](#clear_group_typical) | kernel |
 | [`clear_sheet_markups`](#clear_sheet_markups) | kernel |
@@ -446,6 +447,14 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - landXml: string
 - roles?: object
 - levelId?: string
+
+## civil.layout_storm
+
+- name: string
+- levelId?: string
+- idPrefix?: string
+- structures: { name: string; kind: "catchBasin"|"manhole"|"tee"|"chamber"|"outfall"; x: number; y: number; rim: number; width: number; length?: number; sump?: number; orificeDiameter?: number }[]
+- pipes: { name: string; from: string; to: string; diameter: number; startInvert: number; endInvert: number }[]
 
 ## clear_classification
 
