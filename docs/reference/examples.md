@@ -739,7 +739,7 @@ export default defineScript({
 });
 ```
 
-## Check two short duct legs
+## Short legs
 
 Report the straight minimum and a trial-fit elbow on a default model, leaving both proposed ducts unplaced.
 
