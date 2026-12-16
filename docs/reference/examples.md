@@ -538,7 +538,7 @@ export default defineScript({
 });
 ```
 
-## Kitchen 202 eccentric duct transitions
+## Offsets
 
 Routes a northbound trunk through two reductions and reads back the west face of each section.
 
