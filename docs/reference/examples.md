@@ -4,6 +4,158 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Duct top/bottom face taps and SMACNA tees
+
+Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.
+
+Run it: `npm run example -- duct-top-bottom-taps-and-tees`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-top-bottom-taps-and-tees.ts`](../../packages/bim-script/examples/duct-top-bottom-taps-and-tees.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Duct top/bottom face taps and SMACNA tee, turning-vane tee, bullhead tee,
+ * and pants (twin-elbow) wye fittings.
+ *
+ * Demonstrates:
+ * - Bottom-face takeoff (`face: "bottom"`) dropping cleanly off an overhead/rooftop
+ *   rectangular main and turning horizontally at a lower elevation without side-jog loops;
+ * - Top-face takeoff (`face: "top"`) with an explicit `offset` across the trunk face;
+ * - SMACNA rectangular tee with turning vanes (`duct.tee.rect_vanes`), bullhead tee
+ *   (`duct.tee.bullhead`), and curved-throat pants wye (`duct.wye.pants`);
+ * - Branching cleanly off a rectangular vertical riser.
+ *
+ * Run it: `npm run example -- duct-top-bottom-taps-and-tees`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const sa = { id: "sa-smacna", kind: "supply_air", name: "Supply Air" } as const;
+
+    // 1. Inspect available SMACNA duct branch fitting families.
+    const ductBranches = routes
+      .fittingTypes(ctx, { domain: "duct" })
+      .filter((f) => f.fittingTypes.includes("tap") || f.fittingTypes.includes("tee") || f.fittingTypes.includes("wye"))
+      .map((f) => f.id);
+    ctx.report("ductBranchFamilies", ductBranches);
+
+    // 2. Overhead 24"x12" supply trunk at 12'-0" with a vertical rectangular riser at the far end.
+    const main = routes.along(ctx, {
+      id: "sa-trunk",
+      level,
+      domain: "duct",
+      size: routes.rect(inch(24), inch(12)),
+      system: sa,
+      height: ft(12),
+      points: [at(0, 0), at(40, 0), { ...at(40, 0), height: ft(4) }],
+    });
+
+    // 3. Bottom-face drop off the 24"x12" main to 9'-0", turning South with a 90° elbow (zero side-jog loop!).
+    const bottomDrop = routes.branch(ctx, {
+      id: "sa-bottom-drop",
+      trunk: main.segment(1),
+      face: "bottom",
+      level,
+      domain: "duct",
+      size: routes.rect(inch(12), inch(8)),
+      system: sa,
+      height: ft(9),
+      fittings: { branch_rect: { family: "duct.tee.rect_vanes", params: { vanes: "double" } } },
+      points: [at(8, 0), at(8, -10)],
+    });
+
+    // 4. SMACNA pants (twin-elbow) wye side branch off the trunk.
+    const pantsBranch = routes.branch(ctx, {
+      id: "sa-pants-branch",
+      trunk: main.segment(1),
+      level,
+      domain: "duct",
+      size: routes.rect(inch(14), inch(10)),
+      system: sa,
+      height: ft(12),
+      fittings: { branch_rect: { family: "duct.wye.pants", params: { r_over_w: 1 } } },
+      points: [at(18, 0), at(18, 12)],
+    });
+
+    // 5. SMACNA bullhead tee branch off the trunk.
+    const bullheadBranch = routes.branch(ctx, {
+      id: "sa-bullhead-branch",
+      trunk: main.segment(1),
+      level,
+      domain: "duct",
+      size: routes.rect(inch(12), inch(10)),
+      system: sa,
+      height: ft(12),
+      fittings: { branch_rect: { family: "duct.tee.bullhead", params: { vanes: "single" } } },
+      points: [at(28, 0), at(28, -10)],
+    });
+
+    // 6. Side branch leaving a rectangular vertical riser square to its flat face.
+    const riserBranch = routes.branch(ctx, {
+      id: "sa-riser-branch",
+      trunk: main.segment(2),
+      level,
+      domain: "duct",
+      size: routes.rect(inch(10), inch(8)),
+      system: sa,
+      height: ft(8),
+      fittings: { branch_rect: { family: "duct.tee.rect_vanes" } },
+      points: [at(40, 0), at(48, 0)],
+    });
+
+    ctx.report("routed", {
+      main: main.prefix,
+      bottomDrop: bottomDrop.prefix,
+      pantsBranch: pantsBranch.prefix,
+      bullheadBranch: bullheadBranch.prefix,
+      riserBranch: riserBranch.prefix,
+    });
+  },
+});
+```
+
+## Linked wall receptacle
+
+Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.
+
+Run it: `npm run example -- linked-wall-receptacle`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-wall-receptacle.ts`](../../packages/bim-script/examples/linked-wall-receptacle.ts).
+
+```ts
+import { defineScript, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, linked: true, kinds: ["part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.ofKind("level")[0];
+    const wall = level && ctx.model.linkedWalls({ levelId: level.id })[0];
+    if (!level || !wall) {
+      ctx.report("Linked wall", "Load a linked IFC with a wall on the first level.");
+      return;
+    }
+    // The Showcase partition already has a receptacle at its midpoint.
+    const at = { x: wall.start.x + (wall.end.x - wall.start.x) / 4, y: wall.start.y + (wall.end.y - wall.start.y) / 4 };
+    const toward = { x: at.x + wall.normalLeft.x * 500, y: at.y + wall.normalLeft.y * 500 };
+    const snap = ctx.model.snapToLinkedWall(at, { levelId: level.id, modelId: wall.linkedModelId, preferRoomSidePoint: toward });
+    if (!snap) throw new Error("No finish face within reach.");
+    ctx.note({ publicNote: "Place a wall-mounted duplex on the first linked partition." });
+    const part = equipment.place(ctx, { level: level.id, type: "builtin:duplex-receptacle@1",
+      at: { x: units.mm(snap.pointOnFace.x), y: units.mm(snap.pointOnFace.y) }, height: units.in(18) });
+    ctx.edit({ type: "set_part_host", ids: [part.id], host: snap.host });
+    ctx.report("Linked wall", { partId: part.id, globalId: snap.host.globalId, stationMm: snap.stationMm });
+  },
+});
+```
+
 ## Short pipe takeoff
 
 Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.
@@ -105,6 +257,63 @@ export default defineScript({
     documents.schedule(ctx, { ...selection, classes: ["arch.door"] });
     ctx.note({ publicNote: "Demonstrate the door schedule class and native fire-rating column." });
     ctx.label("Create a door class schedule");
+  },
+});
+```
+
+## Acoustic treatment and panel cut list
+
+Place three wall panels and a ceiling cloud, change one air gap, swap a reflector for an absorber and compare the native schedule to the cut list.
+
+Run it: `npm run example -- acoustic-treatment`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/acoustic-treatment.ts`](../../packages/bim-script/examples/acoustic-treatment.ts).
+
+```ts
+/** A neutral panel bay. Coefficients are invented to exercise the review, never room measurements. */
+import { acoustics, building, defineScript, documents, equipment, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "part_type", "part", "mounting_plane", "view"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare an acoustic panel remount with a stock change." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const wall = building.walls(ctx, { level, points: [{ x: units.mm(0), y: units.mm(0) }, { x: units.mm(3600), y: units.mm(0) }],
+      thickness: units.mm(120), height: units.mm(2700) }).element(1);
+    const size = { width: units.mm(600), length: units.mm(1200), thickness: units.mm(50) };
+    const fabric = { ...size, product: "Fabric 50", role: "absorber", mount: "wall" } as const;
+    ctx.edit({ type: "save_part_types", types: [
+      { typeId: "ac.fabric", definition: acoustics.panel({ ...fabric, reports: [{
+        product: fabric.product, role: fabric.role, mount: fabric.mount, thicknessMm: 50,
+        source: "Synthetic example", revision: "A", basis: "assumed", backing: "Board", gapMm: 25,
+        bands: [0.15, 0.45, 0.72, 0.81, 0.86, 0.75],
+      }] }) },
+      { typeId: "ac.timber", definition: acoustics.panel({ ...size, product: "Timber", role: "reflector", mount: "wall" }) },
+      { typeId: "ac.cloud", definition: acoustics.panel({ ...size, product: "Cloud", role: "absorber", mount: "cloud" }) },
+    ] });
+    const ids = ["ac.fabric", "ac.timber", "ac.timber"].map((type, i) => equipment.place(ctx, {
+      level, type, mark: "W0" + (i + 1), height: units.mm(800),
+      onWall: { wall, along: units.mm(900 + i * 800), side: 1 }, values: { ac_gap: 25, ac_backing: "Board" },
+    }).id);
+    ctx.edit({ type: "create_mounting_plane", planeId: "ac.plane", levelId: level, name: "Cloud backing",
+      heightMm: 2600, corner1: { x: 0, y: 0 }, corner2: { x: 3600, y: 3000 } });
+    ctx.edit({ type: "place_part", partId: "ac.c01", typeId: "ac.cloud", levelId: level,
+      planeId: "ac.plane", position: { x: 1800, y: 1500 }, mark: "C01", values: { ac_gap: 80, ac_backing: "Board" } });
+    ids.push("ac.c01");
+    const view = acoustics.schedule(ctx, "ac.schedule", "Panel bay treatment");
+    const before = acoustics.takeoff(ctx, ids);
+    ctx.edit({ type: "set_parameters", id: ids[0]!, scope: "instance", values: { ac_gap: 75 } });
+    const moved = acoustics.takeoff(ctx, ids);
+    if (before.rows[0]?.basis !== "Assumed" || moved.rows[0]?.bands !== null || JSON.stringify(before.cuts) !== JSON.stringify(moved.cuts))
+      throw new Error("A remount should invalidate the source and preserve stock.");
+    equipment.changeType(ctx, { parts: ids[1]!, type: "ac.fabric" });
+    const final = acoustics.takeoff(ctx, ids);
+    if (final.cuts.find((c) => c.typeId === "ac.fabric")?.count !== 2 || final.rows[1]?.basis !== "Assumed")
+      throw new Error("The swap should retain the mount and change the stock count.");
+    const rows = documents.scheduleRows(ctx, view).rows;
+    if (!final.rows.every((p) => rows.some((r) => r.element === p.id && r.cells.treatment_basis === p.basis)))
+      throw new Error("The treatment schedule disagrees with the edited panels.");
+    ctx.report("Acoustic treatment", { before: before.cuts, remount: moved.rows[0], afterSwap: final });
   },
 });
 ```
@@ -1702,6 +1911,14 @@ Run it: `npm run example -- plumbing-riser`, or paste it to an assistant connect
  * into a 2 in. vent stack, and tags the building drain with its size,
  * slope and the fixture units it carries towards the outfall.
  *
+ * Reading the numbers: each row in FIXTURES carries two figures that never
+ * cross over. `dfu` is the drainage fixture unit count, and the drain sizing
+ * calc (`plumbing.size_drain`) reads it to pick the floor branch, the stack
+ * and the building drain, in nominal inches. `wsfu` is the water supply
+ * fixture unit count, and it feeds the separate `plumbing.hunter_demand`
+ * calc, whose answer is a water demand in gpm. The two totals are not
+ * interchangeable, and the demand result is in gpm, not fixture units.
+ *
  * The routes in this script are made in the same run. A later script tapping
  * an existing branch should include "run_segment" and "run_fitting" in
  * reads.kinds. Read the branch's level fact, not its area, when interpreting
@@ -1857,6 +2074,10 @@ export default defineScript({
     ctx.editSteps(circuits.command);
 
     // The panel's loads with the code's demand factors, and its schedule on a sheet printed by the same rules.
+    // Two numbers come back for the same loads. `connectedVa` is the panel's total connected load, the plain
+    // sum of what is on it. `demand.demandVa` is what the selected rules (`loads.rules.id`, the NEC 220 demand
+    // factors for the edition asked for) make of those same loads. Both are VA, and the demand figure is not a
+    // second circuit or an extra load to add on top: it is the connected load after the factors.
     const loads = ctx.read<{ connectedVa: number; demand: { demandVa: number }; rules: { id: string } }>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
     const schedule = documents.formSchedule(ctx, { kind: "panel", name: "Panel LP-1 schedule", element: panel.id, rules: loads.rules.id });
     const sheet = documents.sheet(ctx, { number: "E-601", name: "Panel schedules" });
@@ -1907,6 +2128,44 @@ export default defineScript({
     });
     equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@1" });
     ctx.label("P2 is a panelboard");
+  },
+});
+```
+
+## Draco coffee table
+
+Inspect the shared coffee table on Showcase A-101 or attach a replacement GLB while retaining its fallback geometry and plan symbol.
+
+Run it: `npm run example -- draco-coffee-table --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/draco-coffee-table.ts`](../../packages/bim-script/examples/draco-coffee-table.ts).
+
+```ts
+/**
+ * Inspect the coffee table in Design Studio 104 on A-101. Open the saved
+ * "3D — Studio coffee table" view to see its marble top and brass tripod.
+ * Supply a replacement GLB URI only on a disposable Showcase copy. Both
+ * the studio and mezzanine tables share this type and its plan symbol.
+ */
+import { defineScript, rendering } from "@permitzip/bim-script";
+
+const typeId = "showcase:coffee-table-marble@1";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part_type"] },
+  parameters: {
+    uri: { type: "text", label: "Replacement GLB URI (leave blank to inspect)", default: "", maxLength: 400 },
+  },
+  run(ctx, { uri }) {
+    const table = ctx.model.find(typeId);
+    if (table?.kind !== "part_type") {
+      ctx.report("Coffee table", "Open the Showcase model and look for Design Studio 104 on A-101.");
+      return;
+    }
+    ctx.report("Coffee table", { typeId, format: table.definition.visualAsset?.format, solids: table.definition.geometry.length });
+    if (uri.trim()) {
+      ctx.note({ publicNote: "Replace the shared coffee table mesh and keep its plan symbol and fallback solids." });
+      rendering.attachVisualAsset(ctx, typeId, { uri: uri.trim(), format: "glb" });
+    }
   },
 });
 ```
@@ -3903,6 +4162,40 @@ export default defineScript({
     );
 
     ctx.label("M-101 with styled hex-badge keynotes, zebra-striped equipment schedule, and live legend");
+  },
+});
+```
+
+## Opening effective sill
+
+Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.
+
+Run it: `npm run example -- opening-effective-sill`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/opening-effective-sill.ts`](../../packages/bim-script/examples/opening-effective-sill.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const p = (x: number) => ({ x: units.mm(250_000 + x), y: units.mm(260_000) });
+    const wall = building.wall(ctx, { level, from: p(0), to: p(6000), height: units.mm(2700), thickness: units.mm(200) });
+    const typeId = ctx.id("demo-inherited-sill");
+    ctx.edit({
+      type: "create_element_type", typeId, name: "Demo window: 1100 mm sill",
+      forKinds: ["opening"], values: { "opening.sill_mm": 1100 },
+    });
+    const spec = { wall, width: units.mm(900) };
+    building.window(ctx, { ...spec, id: "demo-sill-default", along: units.mm(1500), height: units.mm(1700) });
+    building.window(ctx, { ...spec, id: "demo-sill-inherited", typeId, along: units.mm(3000), height: units.mm(1500) });
+    // To see the refusal, change the inherited window height from 1500 to 1650 mm.
+    // The script stops without offering any edits: 1100 + 1650 > 2700 mm.
+    ctx.note({ publicNote: "Show how a default or inherited window sill changes wall fit." });
+    ctx.label("Fit windows using their default or inherited sill");
   },
 });
 ```
