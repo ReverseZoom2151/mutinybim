@@ -739,7 +739,7 @@ export default defineScript({
 });
 ```
 
-## Choose an elbow for one turn
+## Point elbows
 
 Report both elbows on a 400 mm duct where only the 300 mm drop needs a compact elbow.
 
