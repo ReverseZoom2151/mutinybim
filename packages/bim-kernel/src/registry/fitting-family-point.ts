@@ -35,6 +35,8 @@ export interface FittingFitContext {
   /** Branch takeoffs: the run it is cut into. */
   readonly main?: RunSize;
   readonly systemKind?: SystemKind;
+  /** Resolved parameter values to check against the family's own fit rules (when known). */
+  readonly params?: Readonly<Record<string, number | string | boolean>>;
 }
 
 export interface FittingFamilyRow {
@@ -64,11 +66,19 @@ export interface FittingFamilyRow {
    */
   readonly sizeIssue?: (size: RunSize) => string | null;
   /**
+   * Contract 1.14.0 (additive): outside diameter of the run body made
+   * at a trade size. Indexed by body shape, independent of fitting defaults.
+   * Return null for products outside this family's catalog. Ambiguous or
+   * invalid answers leave a nominal representation.
+   */
+  readonly runEnvelope?: (size: RunSize) => { readonly diameterMm: number; readonly basis: "standard" | "upper_bound" } | null;
+  /**
    * Contract 1.14.0 (additive): the most a run made with this family may turn
    * in all, counting every one of its turns, and why, in words that end in
-   * what to do instead. Absent: no limit.
+   * what to do instead. Absent: no limit. When `appliesTo` is supplied, the
+   * limit applies only to fittings whose run size satisfies the predicate.
    */
-  readonly runTurnLimit?: { readonly maxDeg: number; readonly reason: string };
+  readonly runTurnLimit?: { readonly maxDeg: number; readonly reason: string; readonly appliesTo?: (size: RunSize) => boolean };
 }
 
 export const FITTING_FAMILY_POINT = defineExtensionPoint<FittingFamilyRow>({
@@ -101,7 +111,10 @@ export function fittingFamilyRowProblems(rows: readonly FittingFamilyRow[]): str
   return out;
 }
 
+type EnvelopeResolver = NonNullable<FittingFamilyRow["runEnvelope"]>;
+
 interface FamilyTable {
+  readonly envelopes: ReadonlyMap<RunSize["shape"], readonly EnvelopeResolver[]>;
   readonly byId: ReadonlyMap<string, FittingFamily>;
   readonly rows: ReadonlyMap<string, FittingFamilyRow>;
   readonly defaults: ReadonlyMap<string, FittingChoice>;
@@ -111,12 +124,20 @@ const tableOf = (set: PackSet): FamilyTable => {
   const byId = new Map<string, FittingFamily>();
   const rows = new Map<string, FittingFamilyRow>();
   const defaults = new Map<string, FittingChoice>();
+  const envelopes = new Map<RunSize["shape"], EnvelopeResolver[]>();
   for (const row of set.items(FITTING_FAMILY_POINT)) {
     byId.set(row.family.id, row.family);
     rows.set(row.family.id, row);
+    if (row.runEnvelope) {
+      for (const shape of row.family.shapes) {
+        const providers = envelopes.get(shape) ?? [];
+        if (!providers.includes(row.runEnvelope)) providers.push(row.runEnvelope);
+        envelopes.set(shape, providers);
+      }
+    }
     for (const d of row.defaults ?? []) defaults.set(`${d.scope}\u0000${d.slot}`, d.choice);
   }
-  return { byId, rows, defaults };
+  return { byId, rows, defaults, envelopes };
 };
 
 const TABLE_KEY = "kernel.fitting_family#table";
@@ -131,6 +152,22 @@ function familyTable(): FamilyTable {
   const table = set.memo(TABLE_KEY, tableOf);
   last = { set, revision, table };
   return table;
+}
+
+/** Resolve a straight body without prescribing which fitting the system must use. */
+export function packRunEnvelope(size: RunSize): ReturnType<EnvelopeResolver> {
+  const providers = familyTable().envelopes.get(size.shape);
+  if (!providers) return null;
+  let answer: ReturnType<EnvelopeResolver> = null;
+  for (const resolve of providers) {
+    const candidate = resolve(size);
+    if (candidate == null) continue;
+    const { diameterMm, basis } = candidate;
+    if (!Number.isFinite(diameterMm) || diameterMm <= 0 || (basis !== "standard" && basis !== "upper_bound")) return null;
+    if (answer && (answer.diameterMm !== diameterMm || answer.basis !== basis)) return null;
+    answer = candidate;
+  }
+  return answer;
 }
 
 /** A family the set in force registers, or null. */

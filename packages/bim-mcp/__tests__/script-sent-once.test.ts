@@ -263,6 +263,16 @@ describe("script-sent-once", () => {
       if (row === name) expect(title.toLowerCase()).toBe(name.split("-").join(" "));
       else expect(row).toBe(`${name}: ${title}`);
     }
+    // Both examples arrived independently. Each must remain discoverable after compacting topic hints.
+    for (const name of ["linked-wall-receptacle", "opening-effective-sill"]) {
+      const full = await c.call("bim_script_reference", { example: name });
+      expect(full).toMatchObject({ example: name, source: expect.stringContaining("defineScript") });
+    }
+    // The compact index title and the old sheet title should both find the example.
+    for (const search of ["mechanical details", "mechanical details sheet"]) {
+      const result = await c.call("bim_script_reference", { search });
+      expect(result.hits).toContainEqual(expect.objectContaining({ kind: "example", name: "mechanical-details" }));
+    }
     const featured = KIT_EXAMPLES.find((x) => x.name === "rooftop-unit");
     if (!featured) throw new Error("Missing named sample.");
     const fullExample = await c.call("bim_script_reference", { example: featured.name });
@@ -272,6 +282,14 @@ describe("script-sent-once", () => {
     expect(String(index.send_once)).toContain("script_id");
 
     // Progressive namespace drill-down: large namespaces return compact name+summary; namespace+search narrows to full examples.
+    expect(index.kit).toEqual(expect.arrayContaining([expect.stringMatching(/^acoustics \(\d+\): /)]));
+    const acoustics = await c.call("bim_script_reference", { namespace: "acoustics" });
+    expect((acoustics.functions as { name: string }[]).map((f) => f.name)).toEqual(
+      expect.arrayContaining(["acoustics.panel", "acoustics.schedule", "acoustics.takeoff"]),
+    );
+    const treatment = await c.call("bim_script_reference", { example: "acoustic-treatment" });
+    expect(treatment).toMatchObject({ example: "acoustic-treatment", source: expect.stringContaining("acoustics.panel") });
+
     const routesNs = await c.call("bim_script_reference", { namespace: "routes" });
     expect(routesNs).toMatchObject({ namespace: "routes", compact: true });
     expect(String(routesNs.read_more)).toContain('topic: "<name>"');
