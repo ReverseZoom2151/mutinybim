@@ -10,7 +10,7 @@
  * imported riser count), and the id, zone, group, phases and source stay.
  */
 import { asRailing, asRoof, asStair, railingPath, stairGeometry } from "@permitzip/bim-pack-architecture";
-import { ELEMENT_KIND_POINT, type BimElement } from "../src";
+import { ELEMENT_KIND_POINT, readSetStillValid, type BimElement } from "../src";
 import { contribute, definePack, PackSet, withPackSet } from "../src/packs";
 import { kindRowFaceProblems } from "../src/registry/kind-row-faces";
 import { element, Log, twoLevels } from "./a13a-fixtures";
@@ -24,6 +24,31 @@ function withStair() {
 }
 
 describe("set_element_placement on an add-on kind", () => {
+  it.each(["explicit", "inferred"])("tracks the %s upper level when checking a stair run", (top) => {
+    const m = twoLevels();
+    m.ok({ type: "create_level", levelId: "L3", name: "Level 3", elevationMm: 8000 });
+    const made = m.ok({
+      type: "create_element", elementId: "rise", kind: "architecture.stair", levelId: "L1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+      ...(top === "explicit" ? { values: { "architecture.top_level": "L2" } } : {}),
+    });
+    const base = m.head;
+    const move = { type: "set_element_placement", elementId: "rise", placement: line({ x: 0, y: 0 }, { x: 5400, y: 0 }) };
+    const moved = m.ok(move);
+    expect(asStair(element(m.head, "rise"))?.end.x).toBe(5400);
+    const upper = element(base, "L2");
+    if (upper.kind !== "level") throw new Error("Expected a level");
+    const raised = { ...base, elements: { ...base.elements, L2: { ...upper, version: upper.version + 1, elevationMm: 4400 } } };
+    const again = new Log(raised);
+    again.ok(move);
+    expect(asStair(element(again.head, "rise"))?.end.x).toBe(6720);
+    for (const change of [moved, made]) {
+      expect(change.readSet.L2).toBe(upper.version);
+      expect(readSetStillValid(raised, change.readSet)).toBe(false);
+      if (top === "explicit") expect(change.readSet.L3).toBeUndefined();
+    }
+  });
+
   it("moves a stair through the add-on's own rules, keeping its id, width and values", () => {
     const m = withStair();
     const before = element(m.head, "repro-stair");

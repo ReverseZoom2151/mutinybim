@@ -418,6 +418,7 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
         ...(input.label !== undefined ? { label: input.label } : {}),
       },
       d.working,
+      (id) => d.reader.find(asElementId(id)),
     );
     if ("refused" in made) refuse("invalid_value", made.refused);
     if (made.kind !== input.kind) refuse("invalid_value", `The add-on that defines ${words(input.kind).toLowerCase()}s made a ${made.kind.replace(/_/g, " ")} instead; nothing was drawn`);

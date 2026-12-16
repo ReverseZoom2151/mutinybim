@@ -780,9 +780,11 @@ function arrivalSlabProblem(target: unknown, elements: Elements): string | null 
  * straight single flight with treads under 240 mm is stretched to 280 mm treads (IBC / IRC; L/U stairs size each flight
  * in `stairLayout`).
  */
-function checkedStairRun(s: StairRecord, elements: Elements): StairRecord | { readonly refused: string } {
+function checkedStairRun(s: StairRecord, elements: Elements, trackRead?: (id: string) => void): StairRecord | { readonly refused: string } {
   const geom = stairGeometry(s, elements);
   if (!geom) return { refused: "A stair rises to the level above, and this level has none; add a level above or pick the level it rises to" };
+  // The resolved rise sets the tread count, including when no top was named.
+  trackRead?.(geom.topLevelId);
   if (s.flight1Risers !== undefined && s.flight1Risers > geom.risers - 2) {
     return { refused: `architecture.flight1_risers (${s.flight1Risers}) must leave at least 2 risers for Flight 2 (total risers: ${geom.risers})` };
   }
@@ -864,9 +866,11 @@ export const STAIR_KIND_ROW: ElementKindItem = {
   },
   create: {
     placements: ["line"],
-    make(input, elements) {
+    make(input, elements, trackRead) {
       if (input.placement.kind !== "line") return { refused: "A stair is drawn as a run: click its foot, then its top" };
-      const problem = arrivalSlabProblem(input.values?.["architecture.arrival_slab"], elements);
+      const arrival = input.values?.["architecture.arrival_slab"];
+      if (typeof arrival === "string") trackRead?.(arrival);
+      const problem = arrivalSlabProblem(arrival, elements);
       if (problem) return { refused: problem };
       const top = typeof input.values?.["architecture.top_level"] === "string" ? String(input.values["architecture.top_level"]) : undefined;
       const rawRisersVal = input.values?.["architecture.risers"];
@@ -904,7 +908,7 @@ export const STAIR_KIND_ROW: ElementKindItem = {
         ...(landingDepthMm !== null && landingDepthMm > 0 ? { landingDepthMm } : {}),
         ...(wellGapMm !== null && wellGapMm >= 0 ? { wellGapMm } : {}),
       };
-      const stair = checkedStairRun(rawStair, elements);
+      const stair = checkedStairRun(rawStair, elements, trackRead);
       if ("refused" in stair) return stair;
       const lvl = elements[input.levelId];
       const levelName = lvl?.kind === "level" ? lvl.name : input.levelId;
@@ -912,11 +916,11 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     },
     // A same-level move: the saved stair, whatever it keeps (risers, landing, form, an import's own fields), on a new run,
     // checked by the same rules as a new stair. Only its foot and top change.
-    relocate(saved, placement, elements) {
+    relocate(saved, placement, elements, trackRead) {
       if (placement.kind !== "line") return { refused: "A stair moves as a run: give its foot, then its top" };
       const s = asStair(saved);
       if (!s) return { refused: "This stair's record is missing its run or width, so it can't be moved; draw it again" };
-      const stair = checkedStairRun({ ...s, start: placement.start, end: placement.end }, elements);
+      const stair = checkedStairRun({ ...s, start: placement.start, end: placement.end }, elements, trackRead);
       if ("refused" in stair) return stair;
       return { ...saved, start: stair.start, end: stair.end } as unknown as BimElement;
     },

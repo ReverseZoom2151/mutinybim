@@ -232,18 +232,20 @@ export const KIND_CREATE_PLACEMENTS = ["point", "line", "area"] as const;
 /**
  * Contract 1.11.0: how `create_element` / `create_elements` make one record
  * of an add-on kind. `make` returns the whole record (the command stamps its
- * id and revision fields) or a refusal in words.
+ * id and revision fields) or a refusal in words. For both operations, call
+ * `trackRead` for other records used to validate the result so a candidate
+ * cannot be reused after those records change.
  */
 export interface KindCreateFace {
   readonly placements: readonly (typeof KIND_CREATE_PLACEMENTS)[number][];
-  make(input: KindCreateInput, elements: Elements): BimElement | { readonly refused: string };
+  make(input: KindCreateInput, elements: Elements, trackRead?: (id: string) => void): BimElement | { readonly refused: string };
   /**
    * Optional: how `set_element_placement` moves a saved record on its own level. It gets the record as stored and
    * the new plan placement, and returns the record moved and checked by the kind's own rules against what that record
    * keeps (an imported riser count, a path drawn through several points), or a refusal in words. The command keeps the
    * record's id, level, zone, group, phases and source. Absent: the kind's records are not moved this way.
    */
-  relocate?(saved: BimElement, placement: KindCreateInput["placement"], elements: Elements): BimElement | { readonly refused: string };
+  relocate?(saved: BimElement, placement: KindCreateInput["placement"], elements: Elements, trackRead?: (id: string) => void): BimElement | { readonly refused: string };
 }
 
 /** Problems with the faces on one row (pack conformance), in words. */
