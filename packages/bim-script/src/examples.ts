@@ -243,7 +243,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "finish-schedule-join",
-    title: "Finish schedule joined to rooms",
+    title: "Joins",
     builds: "Three rooms (101, 102, 103), then a four-row synthetic finish schedule joined to them by room number with building.matchSchedule: three rows match, row 105 names no room, and the report reconciles the counts both ways.",
     topics: ["schedule", "finish schedule", "specification", "join", "reconcile", "room number", "matchSchedule", "unmatched"],
   },
