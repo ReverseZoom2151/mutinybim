@@ -20,6 +20,10 @@ const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
 describe("reference-finds-options", () => {
   beforeAll(() => installFirstPartyAddOns());
 
+  it.each(["Check linked files before copying", "Check conflicting aliases"])("finds source intake for %s", (query) => {
+    expect(names(searchReference(query, 3))).toContain("documents.reviewSourceIntake");
+  });
+
   it('"cap" finds the capEnd option on routes.along and route_run, and says which option matched', () => {
     const hits = searchReference("cap");
     // The cap recipe (it points at routes.along's capEnd) may lead; routes.along comes next.

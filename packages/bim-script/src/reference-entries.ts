@@ -1460,7 +1460,7 @@ export default defineScript({
       requests: [{ id: "base-copy", mountId: "survey", fileId: "base", destination: "Review/Base.dxf", transfer: "copy" }],
     });
     ctx.report("Source intake review", report);`),
-    topics: ["source mount", "relink", "intake", "immutable originals", "alias", "copy", "link", "collision", "renamed root", "read-only share"],
+    topics: ["source mount", "relink", "intake", "immutable originals", "alias", "conflicting aliases", "copy", "copying linked files", "link", "collision", "renamed root", "read-only share"],
   },
   {
     name: "equipment.changeType",

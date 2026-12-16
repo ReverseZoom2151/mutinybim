@@ -154,7 +154,7 @@ Review declared source mount candidates and copy/link destination conflicts with
 reviewSourceIntake(input: SourceIntakeInput): SourceIntakeReview
 ```
 
-Topics: source mount, relink, intake, immutable originals, alias, copy, link, collision, renamed root, read-only share
+Topics: source mount, relink, intake, immutable originals, alias, conflicting aliases, copy, copying linked files, link, collision, renamed root, read-only share
 
 <details><summary>Example script</summary>
 
