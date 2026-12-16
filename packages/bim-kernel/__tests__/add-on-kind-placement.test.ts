@@ -219,6 +219,32 @@ describe("set_element_placement on an add-on kind", () => {
     expect(m.head).toBe(before);
     expect(element(m.head, "roof-1")).toMatchObject({ levelId: "L2" });
   });
+  it.each(["creation", "rotation"])("checks the 100 mm minimum on the path stored after %s", (action) => {
+    const m = twoLevels();
+    const start = { x: 0, y: 0 };
+    const end = { x: 7.584, y: 99.712 };
+    // Exactly 100 mm before encoding, about 99.989 mm at the path's stored precision.
+    expect(Math.hypot(end.x, end.y)).toBeCloseTo(100, 10);
+    const create = (tip: typeof end, path: string) => ({
+      type: "create_element", elementId: "rail-1", kind: "architecture.railing", levelId: "L1",
+      placement: { kind: "line", start, end: tip }, values: { "architecture.railing_path": path },
+    });
+    if (action === "creation") {
+      const empty = m.head;
+      expect(m.refused(create(end, "0,0;100,0;7.6,99.7"))).toMatch(/at least 100 mm/);
+      expect(m.head).toBe(empty);
+      return;
+    }
+
+    m.ok(create({ x: 100, y: 0 }, "0,0;0,-1000;100,-1000;100,0"));
+    const move = (tip: typeof end) => ({ type: "set_element_placement", elementId: "rail-1", placement: line(start, tip) });
+    const before = m.head;
+    expect(m.refused(move(end))).toMatch(/at least 100 mm/);
+    expect(m.head).toBe(before);
+    m.ok(move({ x: 0, y: 100 }));
+    expect(asRailing(element(m.head, "rail-1"))?.end).toEqual({ x: 0, y: 100 });
+  });
+
   it("refuses a railing move lost to path rounding but accepts a 0.1 mm shift", () => {
     const m = twoLevels();
     const path = "0,0;0,-1000;3000,-1000;3000,0";
