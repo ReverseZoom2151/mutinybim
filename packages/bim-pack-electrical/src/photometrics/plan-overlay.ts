@@ -228,6 +228,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   const levelFilter = ctx.view.props?.level;
 
   const zones: GridZoneInput[] = [];
+  const previews = new Set<GridZoneInput>();
   let legendTitle = "";
   let legendMetrics = "";
   let overallPass = false;
@@ -264,7 +265,11 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
       workplaneHeightIn: hints.workplaneHeightIn ?? 0,
     });
     // Draw stair zones first so true 3D stair tread readings always take label priority over adjacent room boundaries
-    const sampledPaths = res.paths.filter((path) => egressGridUse(path) !== "none");
+    const sampledPaths = res.paths.filter((path) => {
+      const use = egressGridUse(path);
+      if (use === "preview") previews.add(path);
+      return use !== "none";
+    });
     for (const p of sampledPaths) if (p.kind === "stair") zones.push(p);
     for (const p of sampledPaths) if (p.kind !== "stair") zones.push(p);
     overallPass = res.pass;
@@ -307,6 +312,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
           : { color: NORMAL_CONTOUR_COLORS[li % NORMAL_CONTOUR_COLORS.length] ?? "#0284c7", dash: li % 2 === 1 ? ([1.5, 1.0] as const) : undefined };
 
       for (const zone of zones) {
+        const color = previews.has(zone) ? "#475569" : style.color;
         const segments = extractIsoContours(zone, level);
         let labelPlaced = false;
         for (const seg of segments) {
@@ -319,7 +325,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
             a: clipped[0],
             b: clipped[1],
             pen: mode === "egress" && li === 0 ? "medium" : "thin",
-            color: style.color,
+            color,
             ...(style.dash ? { dash: style.dash } : {}),
           });
           // Place one crisp contour value label per zone per contour level
@@ -333,7 +339,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
                 size: 1.3,
                 anchor: "middle",
                 bold: true,
-                color: style.color,
+                color,
                 mask: true,
               });
               labelPlaced = true;
@@ -364,11 +370,14 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
   };
 
   for (const zone of zones) {
+    // A mixed plan can contain both unrated projections and checked failures.
+    const checked = !previews.has(zone);
     for (const pt of zone.gridPoints) {
       const p = ctx.toPaper({ x: pt.xMm, y: pt.yMm });
       if (!insideWindow(p, ctx.window, 1.5)) continue;
 
-      if (pt.fail && showFailingHighlights) {
+      const failing = checked && pt.fail;
+      if (failing && showFailingHighlights) {
         // Bold crimson highlight box + subtle tinted fill behind sub-threshold point
         const half = Math.max(1.4, Math.min(2.4, paperStepMm * 0.38));
         prims.push({
@@ -393,7 +402,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
 
       if (showGridValues) {
         // Always print failing points; apply clean adaptive stride + collision guard to passing points
-        const shouldDrawText = pt.fail || (pt.col % labelStride === 0 && pt.row % labelStride === 0 && !labelCollides(p));
+        const shouldDrawText = failing || (pt.col % labelStride === 0 && pt.row % labelStride === 0 && !labelCollides(p));
         if (shouldDrawText) {
           placedLabels.push(p);
           prims.push({
@@ -402,9 +411,9 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
             text: formatFcValue(pt.fc, mode),
             size: textCapMm,
             anchor: "middle",
-            bold: pt.fail,
-            color: pt.fail ? "#b91c1c" : mode === "egress" ? "#0369a1" : "#334155",
-            mask: !pt.fail,
+            bold: failing,
+            color: failing ? "#b91c1c" : mode === "egress" ? "#0369a1" : "#334155",
+            mask: !failing,
           });
         }
       }

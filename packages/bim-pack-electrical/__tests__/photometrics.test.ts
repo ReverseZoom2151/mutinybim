@@ -561,6 +561,18 @@ describe("NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress pass/fail, calcs,
     expect(svg).toContain("0.1 fc");
     expect(svg).toContain("#dc2626"); // crimson fail highlight border
     expect(svg).toContain("#fee2e2"); // crimson fail highlight fill
+    // Keep the same low readings but withdraw the fixture's runtime evidence.
+    const preview = runCmds(failingBattery, [{
+      type: "set_element_values", elementIds: ["em-1"], values: { "electrical.emergency_runtime_min": 0 },
+    }]);
+    const projected = evaluateEgressPhotometrics(preview, { gridSpacingFt: 2, workplaneHeightIn: 0 });
+    expect(projected.coverage.status).toBe("not_checked");
+    expect(projected.paths[0]!.gridPoints.some((pt) => pt.fail)).toBe(true);
+    const previewSvg = sceneToSvg(buildSheetSceneFor(renderPlan(preview), "sh-eg", { projectName: "Egress Test" }));
+    expect(previewSvg).toContain("MODELED EGRESS LIGHTING - NOT CHECKED");
+    expect(previewSvg).toContain("0.1 fc");
+    expect(previewSvg).toContain("#0369a1");
+    for (const color of ["#fee2e2", "#dc2626", "#b91c1c"]) expect(previewSvg.includes(color)).toBe(false);
     const withoutEmergency = renderPlan(buildCorridorModel({ emergencyMode: "none", fixtureCount: 1 }));
     const uncheckedSvg = sceneToSvg(buildSheetSceneFor(withoutEmergency, "sh-eg", { projectName: "Egress Test" }));
     expect(uncheckedSvg).toContain("MODELED EGRESS LIGHTING - NOT CHECKED");
