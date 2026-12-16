@@ -14,6 +14,7 @@ export interface LocalModelServer {
   /** Single-file hosts reopen the persisted representation for post-apply checks. */
   readonly readSavedFile?: () => Promise<ModelState>;
   readonly socketFactory: AgentSocketFactory;
+  readonly token?: string;
   /** Model ids this server is known to hold (in memory: the ones created so far). */
   models(): readonly string[];
   /** Refuses a model outside a server limited to the ones it has seeded. */
