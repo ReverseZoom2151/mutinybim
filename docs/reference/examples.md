@@ -5238,8 +5238,11 @@ export default defineScript({
   reads: { levels: true, kinds: ["architecture.stair", "architecture.railing"] },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Move a sample stair and railing to check that the stair keeps its risers and the railing keeps its bends." });
     const base = building.level(ctx, { name: "Level 1", elevation: mm(0) });
-    building.level(ctx, { name: "Level 2", elevation: mm(3000) });
+    if (!ctx.model.levels().some((level) => level.kind === "level" && level.name === "Level 2")) {
+      building.level(ctx, { name: "Level 2", elevation: mm(3000) });
+    }
 
     // Dimensions in millimetres. 18 risers, 17 treads at 280 mm.
     const stairId = building.stair(ctx, { id: "stair-1", level: base, risers: 18, width: mm(1100), from: { x: mm(0), y: mm(0) }, to: { x: mm(4760), y: mm(0) } });

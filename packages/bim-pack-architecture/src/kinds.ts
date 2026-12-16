@@ -441,6 +441,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
     placements: ["area"],
     make(input, elements) {
       if (input.placement.kind !== "area") return { refused: "A roof is drawn as an area: click its corners" };
+      if (input.placement.holes.length > 0) return { refused: "A roof placement cannot cut holes. Give only the outside corners" };
       const thicknessMm = input.size?.thicknessMm ?? DEFAULT_ROOF_THICKNESS_MM;
       const rise = num(input.values?.["architecture.slope_rise"]) ?? num(input.values?.["architecture.roof_slope_rise"]);
       const directionDeg = num(input.values?.["architecture.slope_direction_deg"]) ?? num(input.values?.["architecture.roof_slope_direction_deg"]) ?? 90;

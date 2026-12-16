@@ -257,6 +257,24 @@ describe("set_element_placement on an add-on kind", () => {
     expect(kindRowFaceProblems("zz.x", { create: { placements: ["line"], make: () => null, relocate: 1 } })).toEqual(["element kind zz.x: create.relocate must be a function"]);
   });
 
+  it("refuses unsupported roof holes and span directions without affecting slab placement", () => {
+    const m = twoLevels();
+    const outline = [{ x: 0, y: 0 }, { x: 5000, y: 0 }, { x: 5000, y: 4000 }, { x: 0, y: 4000 }];
+    const holes = [[{ x: 500, y: 500 }, { x: 1500, y: 500 }, { x: 1500, y: 1500 }, { x: 500, y: 1500 }]];
+    const roof = { type: "create_element", elementId: "roof-1", kind: "architecture.roof", levelId: "L2", placement: { kind: "area", outline } };
+    const withHole = { ...roof.placement, holes };
+    const empty = m.head;
+    expect(m.refused({ ...roof, placement: withHole })).toMatch(/cannot cut holes/);
+    expect(m.refused({ ...roof, placement: { ...roof.placement, spanDirectionDeg: 0 } })).toMatch(/omit the span direction/);
+    expect(m.head).toBe(empty);
+    m.ok(roof);
+    const before = m.head;
+    expect(m.refused({ type: "set_element_placement", elementId: "roof-1", placement: { ...withHole, levelId: "L2", offsetMm: 0, vertical: "bottom" } })).toMatch(/cannot cut holes/);
+    expect(m.head).toBe(before);
+    m.ok({ ...roof, kind: "slab", elementId: "slab-1", placement: { ...withHole, spanDirectionDeg: 0 }, size: { thicknessMm: 150 } });
+    expect(element(m.head, "slab-1")).toMatchObject({ placement: { holes, spanDirectionDeg: 0 } });
+  });
+
   it("refuses a collinear roof on create and move but accepts a triangle in either winding", () => {
     const m = twoLevels();
     const flat = [{ x: 0, y: 0 }, { x: 500, y: 0 }, { x: 1000, y: 0 }];
