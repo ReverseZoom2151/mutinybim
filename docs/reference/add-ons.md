@@ -37,12 +37,12 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Fitting families | 5 |
 | Form schedules | 10 |
 | Link-type catalogs | 1 |
-| Lint rules | 13 |
+| Lint rules | 15 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 12 |
+| Pack reads | 13 |
 | Parameter sets | 3 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -66,7 +66,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Agent tools | 3 |
 | Block tables | 1 |
 | Built-in part types | 53 |
-| Calculation sheets | 4 |
+| Calculation sheets | 5 |
 | Calculations | 15 |
 | Catalog record types | 2 |
 | Commands | 4 |
@@ -84,7 +84,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
-| Lint rules | 29 |
+| Lint rules | 39 |
 | Load sections | 3 |
 | Materials | 15 |
 | Measure rules | 1 |
@@ -97,6 +97,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Serves relationships | 1 |
 | Service inline codes | 12 |
 | Services | 15 |
+| Services that branch off other services | 1 |
 | Sheet chart kinds | 2 |
 | Starter connection types | 47 |
 | System words | 1 |
@@ -171,7 +172,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 
 | What it contributes | Items |
 | --- | --- |
-| Add-on library rows | 4 |
+| Add-on library rows | 5 |
 | Assembly rating kinds | 2 |
 | Bodies by class | 3 |
 | Element classes | 10 |
