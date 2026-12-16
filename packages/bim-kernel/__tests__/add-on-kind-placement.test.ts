@@ -228,10 +228,20 @@ describe("set_element_placement on an add-on kind", () => {
     expect(m.refused(shift(0.04))).toMatch(/round back/);
     expect(m.head).toBe(before);
 
-    m.ok(shift(0.1));
+    const moved = m.ok(shift(0.1));
     const rail = asRailing(element(m.head, "rail-1"))!;
     expect(railingPath(rail)).toEqual([{ x: 0.1, y: 0 }, { x: 0.1, y: -1000 }, { x: 3000.1, y: -1000 }, { x: 3000.1, y: 0 }]);
     expect(rail.values?.["architecture.railing_path"]).toBe("0.1,0;0.1,-1000;3000.1,-1000;3000.1,0");
+
+    const undone = m.ok({ type: "undo", revision: moved.revision });
+    const restored = asRailing(element(m.head, "rail-1"))!;
+    expect(railingPath(restored)).toEqual([{ x: 0, y: 0 }, { x: 0, y: -1000 }, { x: 3000, y: -1000 }, { x: 3000, y: 0 }]);
+    expect(restored.values?.["architecture.railing_path"]).toBe(path);
+
+    m.ok({ type: "undo", revision: undone.revision });
+    const redone = asRailing(element(m.head, "rail-1"))!;
+    expect(railingPath(redone)).toEqual(railingPath(rail));
+    expect(redone.values?.["architecture.railing_path"]).toBe(rail.values?.["architecture.railing_path"]);
   });
 
   it("moves a railing drawn through several points as a whole", () => {
