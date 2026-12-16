@@ -140,10 +140,18 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
           ctx.label("Move the flight");
         }
       });`, ["architecture.stair"]);
+    // Control: with no edit between preview and apply, the move saves.
+    expect((await apply(await moveFlight(150))).status).toBe("saved");
     const proposed = await moveFlight();
     expect(proposed).toMatchObject({ status: "previewed" });
     expect((await apply(await preview(levelScript("mid", "Mezzanine", 1500)))).status).toBe("saved");
     expect((await apply(proposed)).status).toBe(explicit ? "saved" : "stale_preview");
+    if (!explicit) {
+      // A fresh preview names the storey the stair now reaches, and saves.
+      const fresh = await moveFlight(450);
+      expect(fresh.resolved_storeys).toEqual([{ inferred: true, baseId: "level-1", topId: "mid", riseMm: 1500 }]);
+      expect((await apply(fresh)).status).toBe("saved");
+    }
     if (explicit) {
       const fresh = await moveFlight(600);
       const raise = levelScript("upper", "Level 2", 4300).replace("create_level", "update_level");
