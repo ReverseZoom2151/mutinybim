@@ -1,0 +1,124 @@
+/**
+ * @jest-environment node
+ *
+ * `mutiny score import` with the real engine: web-ifc reads the original,
+ * the 3D view's own solids give what the app draws. On two hand-written files
+ * (`packages/bim-ifc/__tests__/i9-fixtures.ts`), the counts are held as a
+ * ratchet like the export score's: they may only get better. Lower a ceiling
+ * or raise a floor in the same change that improves one.
+ */
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { IfcImportScore, IfcImportScoreCounts } from "@permitzip/bim-ifc";
+import { runMutiny, type MutinyIo } from "../src/cli";
+import { closedAndOriented } from "../src/import-score";
+import { architectureAndStructure, mechanicalAndSprinkler } from "../../bim-ifc/__tests__/i9-fixtures";
+
+let dir: string;
+const at = (name: string) => path.join(dir, name);
+
+async function mutiny(...argv: string[]): Promise<{ code: number; out: string; err: string }> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const io: MutinyIo = {
+    repoRoot: path.resolve(__dirname, "../../.."),
+    readFile: async (f) => new Uint8Array(await readFile(f)),
+    readFileIfExists: async (f) => (existsSync(f) ? new Uint8Array(await readFile(f)) : null),
+    writeFile: async (f, bytes) => {
+      await mkdir(path.dirname(f), { recursive: true });
+      await writeFile(f, bytes);
+    },
+    stdout: (t) => out.push(t),
+    stderr: (t) => err.push(t),
+  };
+  const code = await runMutiny(argv, io);
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+const scoreOf = async (file: string): Promise<IfcImportScore> => JSON.parse(await readFile(file, "utf8")) as IfcImportScore;
+
+type Bound = Partial<Record<keyof IfcImportScoreCounts, number>>;
+/** Baselines on the hand-written files. Floors may only rise and ceilings only fall. */
+const BASELINE: Readonly<Record<string, { readonly objects: number; readonly floor: Bound; readonly ceiling: Bound }>> = {
+  // A wall at each corner is drawn into its join, 100 mm past the file's end; the stair is drawn to its top level; rooms have no 3D body.
+  "arch.ifc": { objects: 10, floor: { native: 6, within: 4, redrawn: 3, redrawnWithin: 1, drawable: 9 }, ceiling: { linked: 1, notMentioned: 0, off: 2, noBody: 0, notMeasured: 0, redrawnOff: 1, redrawnNoBody: 1, redrawnNotMeasured: 0 } },
+  // The two sprinkler heads have no class without the fire protection add-on; the round duct names no material.
+  "mech.ifc": { objects: 6, floor: { native: 3, within: 3, drawable: 6 }, ceiling: { linked: 3, notMentioned: 0, off: 0, noBody: 0, notMeasured: 0 } },
+};
+
+beforeAll(() => {
+  dir = mkdtempSync(path.join(tmpdir(), "mutiny-import-score-"));
+  writeFileSync(at("arch.ifc"), architectureAndStructure().text);
+  writeFileSync(at("mech.ifc"), mechanicalAndSprinkler().text);
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("mutiny score import", () => {
+  it.each(Object.keys(BASELINE))("holds the score of %s at or above its baseline", async (name) => {
+    const ran = await mutiny("score", "import", at(name), "--out", at(`${name}.json`));
+    expect(ran).toMatchObject({ code: 0, err: "" });
+    const s = await scoreOf(at(`${name}.json`));
+    const want = BASELINE[name]!;
+    expect(s.engine).toMatch(/^web-ifc /);
+    expect(s.file.digest).toMatch(/^sha384:[0-9a-f]{96}$/);
+    expect(s.counts.objects).toBe(want.objects);
+    for (const [k, v] of Object.entries(want.floor)) expect(s.counts[k as keyof IfcImportScoreCounts]).toBeGreaterThanOrEqual(v);
+    for (const [k, v] of Object.entries(want.ceiling)) expect(s.counts[k as keyof IfcImportScoreCounts]).toBeLessThanOrEqual(v);
+    expect(ran.out).toMatch(/objects in the file/);
+  });
+
+  it("measures real bodies: the slab, column and beam match the file; the joined walls are off by their join", async () => {
+    await mutiny("score", "import", at("arch.ifc"), "--out", at("arch.json"));
+    const s = await scoreOf(at("arch.json"));
+    const row = (name: string) => s.objects.find((o) => o.name === name);
+    for (const name of ["Floor", "C1", "B1"]) expect(row(name)).toMatchObject({ outcome: "native", fit: "within", offMm: 0, volumePct: 0 });
+    expect(row("Door")).toMatchObject({ outcome: "redrawn", fit: "within", offMm: 0, widthMm: 0, heightMm: 0 });
+    expect(row("Wall B")).toMatchObject({ fit: "off", offMm: 100, volumePct: 0 });
+    expect(row("101")).toMatchObject({ outcome: "redrawn", fit: "no_body" });
+  });
+
+  it("compares two runs: nothing worse is 0, a worse number is 1", async () => {
+    await mutiny("score", "import", at("mech.ifc"), "--out", at("mech-a.json"));
+    expect(await mutiny("score", "compare", at("mech-a.json"), at("mech-a.json"))).toMatchObject({ code: 0, out: expect.stringMatching(/no number got worse/) });
+    // A "before" in which one more object was within the limits.
+    const before = await scoreOf(at("mech-a.json"));
+    writeFileSync(at("mech-better.json"), JSON.stringify({ ...before, counts: { ...before.counts, within: before.counts.within + 1, linked: before.counts.linked - 1 } }));
+    const worse = await mutiny("score", "compare", at("mech-better.json"), at("mech-a.json"));
+    expect(worse).toMatchObject({ code: 1, out: expect.stringContaining(`worse: within ${before.counts.within + 1} -> ${before.counts.within}`) });
+    expect((await mutiny("score", "import", at("mech.ifc"), "--against", at("mech-better.json"))).code).toBe(1);
+    expect((await mutiny("score", "import", at("mech.ifc"), "--against", at("mech-a.json"))).code).toBe(0);
+    // Without shapes, the run can't be compared with a measured one.
+    const unmeasured = await mutiny("score", "import", at("mech.ifc"), "--no-shapes", "--against", at("mech-a.json"));
+    expect(unmeasured).toMatchObject({ code: 1, out: expect.stringMatching(/can't compare: One run measured shapes/) });
+  });
+
+  it("says what is wrong with a file that is not IFC, an empty one, or a score that is not one", async () => {
+    writeFileSync(at("text.ifc"), "hello");
+    writeFileSync(at("empty.ifc"), "");
+    writeFileSync(at("cut.ifc"), architectureAndStructure().text.slice(0, 600));
+    writeFileSync(at("not-score.json"), JSON.stringify({ hello: 1 }));
+    expect(await mutiny("score", "import", at("text.ifc"))).toMatchObject({ code: 2, err: expect.stringMatching(/is not an IFC \(STEP\) file/) });
+    expect(await mutiny("score", "import", at("empty.ifc"))).toMatchObject({ code: 2, err: expect.stringMatching(/is not an IFC \(STEP\) file/) });
+    expect(await mutiny("score", "import", at("cut.ifc"), "--no-shapes")).toMatchObject({ code: 2, err: expect.stringMatching(/can't be read: STEP/) });
+    expect(await mutiny("score", "import", at("missing.ifc"))).toMatchObject({ code: 2, err: expect.stringMatching(/There is no file/) });
+    expect(await mutiny("score", "compare", at("not-score.json"), at("not-score.json"))).toMatchObject({ code: 2, err: expect.stringMatching(/is not an import score/) });
+    expect(await mutiny("score", "import")).toMatchObject({ code: 2 });
+    // Two objects with one GlobalId: the import itself refuses the file, and the score says so.
+    writeFileSync(at("dup.ifc"), architectureAndStructure().text.replace("'0000000000000000000007'", "'0000000000000000000006'"));
+    expect(await mutiny("score", "import", at("dup.ifc"), "--no-shapes")).toMatchObject({ code: 1, err: expect.stringMatching(/^The import failed on .*dup\.ifc/) });
+  });
+});
+
+describe("closedAndOriented", () => {
+  // A unit cube: 8 corners, 12 triangles turned outwards.
+  const keys = ["000", "100", "110", "010", "001", "101", "111", "011"];
+  const cube = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
+  it("knows a closed mesh from one with a face missing or turned the wrong way", () => {
+    expect(closedAndOriented(keys, cube)).toBe(true);
+    expect(closedAndOriented(keys, cube.slice(0, -6))).toBe(false);
+    expect(closedAndOriented(keys, [2, 0, 1, ...cube.slice(3)])).toBe(false);
+    expect(closedAndOriented(keys, [])).toBe(false);
+  });
+});
