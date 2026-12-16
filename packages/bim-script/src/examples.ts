@@ -49,7 +49,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
     name: "eccentric-transition",
-    title: "Kitchen 202 eccentric duct transitions",
+    title: "Offsets",
     builds: "Routes a northbound trunk through two reductions and reads back the west face of each section.",
     topics: ["eccentric transition", "duct", "flat side", "kitchen", "reducer"],
   },
