@@ -9,6 +9,7 @@ import {
   type ViewGraphicsRow,
 } from "@permitzip/bim-kernel";
 import {
+  egressGridUse,
   evaluateEgressPhotometrics,
   evaluateNormalPhotometrics,
   type PhotometricGridPoint,
@@ -263,13 +264,13 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
       workplaneHeightIn: hints.workplaneHeightIn ?? 0,
     });
     // Draw stair zones first so true 3D stair tread readings always take label priority over adjacent room boundaries
-    const checkedPaths = res.paths.filter((path) => path.evidence.status !== "not_checked");
-    for (const p of checkedPaths) if (p.kind === "stair") zones.push(p);
-    for (const p of checkedPaths) if (p.kind !== "stair") zones.push(p);
+    const sampledPaths = res.paths.filter((path) => egressGridUse(path) !== "none");
+    for (const p of sampledPaths) if (p.kind === "stair") zones.push(p);
+    for (const p of sampledPaths) if (p.kind !== "stair") zones.push(p);
     overallPass = res.pass;
     overallChecked = res.coverage.status !== "not_checked";
     legendTitle = overallChecked ? `EGRESS LIGHTING (NFPA 101) — ${res.pass ? "PASS" : "FAIL"}` : "MODELED EGRESS LIGHTING - NOT CHECKED";
-    legendMetrics = !overallChecked ? "Incomplete route or emergency fixture evidence" : `INIT ${res.overallAvgFc.toFixed(1)} AVG / ${res.overallMinFc.toFixed(2)} MIN FC | 90-MIN ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} FC`;
+    legendMetrics = !overallChecked ? "Preview only. Verify routes and emergency fixture ratings." : `INIT ${res.overallAvgFc.toFixed(1)} AVG / ${res.overallMinFc.toFixed(2)} MIN FC | 90-MIN ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} FC`;
   } else {
     const res = evaluateNormalPhotometrics(ctx.model, {
       ...(levelFilter ? { level: levelFilter } : {}),

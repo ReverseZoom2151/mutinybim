@@ -42,7 +42,7 @@ function withSign(): ModelState {
 
 it("setLuminaireIes writes the stated emergency role", async () => {
   const model = withSign();
-  const spec: LuminaireIesSpec = { profile: "exit_combo_wall_pack", emergencyRole: "exit_sign" };
+  const spec: LuminaireIesSpec = { profile: "exit_combo_wall_pack", emergencyRole: "exit_sign", emergencyRuntimeMin: 120, emergencyEndFactor: 0.8 };
   const script = defineScript({
     kind: "layout",
     reads: { kinds: ["part"] },
@@ -52,5 +52,7 @@ it("setLuminaireIes writes the stated emergency role", async () => {
     },
   });
   const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sample" });
+  expect(JSON.stringify(out)).toContain('"electrical.emergency_runtime_min":120');
+  expect(JSON.stringify(out)).toContain('"electrical.emergency_end_factor":0.8');
   expect(JSON.stringify(out)).toContain('"electrical.emergency_role":"exit_sign"');
 });

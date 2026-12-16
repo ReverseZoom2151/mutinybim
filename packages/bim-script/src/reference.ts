@@ -2296,6 +2296,7 @@ export interface DaylightSpec {
 export interface LuminaireIesSpec {
   profile?: string; iesText?: string; saveAsProfile?: string;
   emergencyMode?: LuminaireEmergencyMode; emergencyLumens?: number; emergencyBallastFactor?: number;
+  emergencyRuntimeMin?: number; emergencyEndFactor?: number;
   egressFixture?: boolean; emergencyRole?: LuminaireEmergencyRole; lld?: number; ldd?: number; llf?: number; tiltDeg?: number;
 }
 export interface PhotometricsRunSpec {

@@ -426,6 +426,12 @@ export function showcaseDataHall(): readonly Command[] {
   // Building B UPS-Backed LED Luminaires (passing IES normal + NFPA 101 egress across all 10 rooms)
   // Every luminaire kept >= 750 mm (2.5') clear of all structural columns!
   // =========================================================================
+  // Fictional ratings preserve the demonstration's initial output and 90-minute preview.
+  const demoBattery = {
+    "electrical.emergency_mode": "battery_pack",
+    "electrical.emergency_runtime_min": 90,
+    "electrical.emergency_end_factor": 0.6,
+  };
   const led = (id: string, xFt: number, yFt: number, mark: string): Command => ({
     type: "place_part",
     partId: id,
@@ -434,7 +440,7 @@ export function showcaseDataHall(): readonly Command[] {
     position: pt(xFt * FT, yFt * FT),
     offsetMm: Math.round(10.5 * FT),
     mark,
-    values: { control_type: "0-10v", emergency: true, emergency_mode: "unswitched", type_mark: "F2E" },
+    values: { ...demoBattery, "electrical.emergency_lumens": 1400, control_type: "0-10v", emergency: true, emergency_mode: "unswitched", type_mark: "F2E" },
   });
 
   const luminaires: Command[] = [
@@ -480,10 +486,10 @@ export function showcaseDataHall(): readonly Command[] {
       [0, 7, 14, 20].map((y, yi) => led(`lt-dc-off-${xi}-${yi}`, x, y, `FOF-${xi * 4 + yi + 1}`)),
     ),
     // Exterior emergency exit-discharge sconces above all 4 exterior doors (NFPA 101 §7.9.2.1; >= 20' inside parcel PL!)
-    { type: "place_part", partId: "lt-dh-ext-1", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(168 * FT, DC_Y0 - 0.6 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 270, mark: "XFD-1", values: { emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
-    { type: "place_part", partId: "lt-dh-ext-2", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(DC_X0 - 0.6 * FT, 10 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 180, mark: "XFD-2", values: { emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
-    { type: "place_part", partId: "lt-dh-ext-3", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(DC_X1 + 0.6 * FT, 64 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 0, mark: "XFD-3", values: { emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
-    { type: "place_part", partId: "lt-dh-ext-4", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(222 * FT, DC_Y0 - 0.6 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 270, mark: "XFD-4", values: { emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
+    { type: "place_part", partId: "lt-dh-ext-1", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(168 * FT, DC_Y0 - 0.6 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 270, mark: "XFD-1", values: { ...demoBattery, "electrical.emergency_lumens": 1200, emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
+    { type: "place_part", partId: "lt-dh-ext-2", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(DC_X0 - 0.6 * FT, 10 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 180, mark: "XFD-2", values: { ...demoBattery, "electrical.emergency_lumens": 1200, emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
+    { type: "place_part", partId: "lt-dh-ext-3", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(DC_X1 + 0.6 * FT, 64 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 0, mark: "XFD-3", values: { ...demoBattery, "electrical.emergency_lumens": 1200, emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
+    { type: "place_part", partId: "lt-dh-ext-4", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(222 * FT, DC_Y0 - 0.6 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 270, mark: "XFD-4", values: { ...demoBattery, "electrical.emergency_lumens": 1200, emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
   ];
 
   // =========================================================================

@@ -10,7 +10,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, builtinPartType, executeCommand, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition, type Revision } from "@permitzip/bim-kernel";
-import { collectPlacedLuminaires, evaluateEgressPhotometrics, evaluateExteriorSitePhotometrics, exportRadianceScene } from "@permitzip/bim-pack-electrical";
+import { egressGridUse, emergencyEvidenceGaps, collectPlacedLuminaires, evaluateEgressPhotometrics, evaluateExteriorSitePhotometrics, exportRadianceScene } from "@permitzip/bim-pack-electrical";
 
 installFirstPartyAddOns();
 
@@ -144,5 +144,75 @@ describe("emergency source and role, read separately", () => {
     expect(exportRadianceScene(build("exit_sign")).summary.luminaireCount).toBe(1);
     expect(exportRadianceScene(build("emergency_heads")).summary.luminaireCount).toBe(1);
     expect(exportRadianceScene(build("luminaire")).summary.luminaireCount).toBe(2);
+  });
+});
+
+describe("emergency illumination credit", () => {
+  const route = { id: "route", levelId: "L1", name: "Below the troffer", outline: [
+    { x: 9 * FT, y: 2 * FT }, { x: 11 * FT, y: 2 * FT },
+    { x: 11 * FT, y: 4 * FT }, { x: 9 * FT, y: 4 * FT },
+  ] };
+  const rated = {
+    "electrical.emergency_mode": "inverter",
+    "electrical.emergency_lumens": 1800,
+    "electrical.emergency_runtime_min": 90,
+    "electrical.emergency_end_factor": 0.8,
+  };
+  function check(values: Record<string, number | string | boolean>) {
+    const model = build("exit_sign");
+    const r = withUpgradePolicy(() => true, () => executeCommand(model, { type: "set_element_values", elementIds: ["em-1"], values }));
+    if (!r.ok) throw new Error(r.error.message);
+    return evaluateEgressPhotometrics(r.model, { explicitOnly: true, egressPaths: [route] });
+  }
+
+  it("previews the inferred inverter without claiming verified output or capacity", () => {
+    const result = check({ "electrical.egress_fixture": true });
+    expect(result.overallAvgFc90Min).toBeGreaterThan(1);
+    expect(result.coverage.status).toBe("not_checked");
+    expect(egressGridUse(result.paths[0]!)).toBe("preview");
+    expect(result.pass).toBe(false);
+    expect(result.pass90Min).toBe(false);
+    expect(result.paths[0]!.evidence).toMatchObject({
+      status: "not_checked", reason: "unverified_emergency_output",
+      unverifiedFixtures: [{ id: "em-1", missing: ["source", "output", "runtime", "end_factor"] }],
+    });
+  });
+
+  it("uses a declared end factor even on an inverter and accepts the duration boundary", () => {
+    const result = check(rated);
+    expect(result.coverage.status).toBe("pass");
+    expect(egressGridUse(result.paths[0]!)).toBe("checked");
+    expect(result.overallAvgFc90Min).toBeCloseTo(0.8 * result.overallAvgFc, 1);
+    expect(check({ ...rated, "electrical.emergency_end_factor": 0 }).coverage.status).toBe("fail");
+  });
+
+  it("keeps fixture ratings independent of the duration specified by a check", () => {
+    const rating = { source: "declared", output: "ballast_factor", runtimeMin: 90, endFactor: 0.8 } as const;
+    expect(emergencyEvidenceGaps(rating, 90)).toEqual([]);
+    expect(emergencyEvidenceGaps(rating, 120)).toEqual(["runtime"]);
+    const ballast = check({
+      "electrical.emergency_mode": "generator_circuit", "electrical.emergency_ballast_factor": 0.75,
+      "electrical.emergency_runtime_min": 120, "electrical.emergency_end_factor": 1,
+    });
+    expect(ballast.pass90Min).toBe(true);
+  });
+
+  it("does not promote a rated initial output to a runtime or a retained fraction", () => {
+    const result = check({ "electrical.emergency_mode": "inverter", "electrical.emergency_lumens": 1800 });
+    expect(result.passInitial).toBe(true);
+    expect(result.pass90Min).toBe(false);
+    expect(result.paths[0]!.evidence).toMatchObject({
+      status: "not_checked", unverifiedFixtures: [{ id: "em-1", missing: ["runtime", "end_factor"] }],
+    });
+  });
+
+  it.each([
+    { key: "electrical.emergency_runtime_min", value: 89.99 },
+    { key: "electrical.emergency_end_factor", value: 1.1 },
+    { key: "electrical.emergency_end_factor", value: -0.1 },
+    { key: "electrical.emergency_lumens", value: -10 },
+  ])("refuses unsupported credit for $key = $value", ({ key, value }) => {
+    const result = check({ ...rated, [key]: value });
+    expect(result).toMatchObject({ pass: false, pass90Min: false, passingPaths: 0, failingPaths: 0, coverage: { status: "not_checked" } });
   });
 });

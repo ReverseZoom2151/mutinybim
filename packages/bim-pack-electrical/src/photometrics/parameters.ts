@@ -41,6 +41,8 @@ export const PHOTOMETRIC_PARAM_KEYS = {
   photometricProfile: "electrical.photometric_profile",
   emergencyMode: "electrical.emergency_mode",
   emergencyLumens: "electrical.emergency_lumens",
+  emergencyRuntimeMin: "electrical.emergency_runtime_min",
+  emergencyEndFactor: "electrical.emergency_end_factor",
   emergencyBallastFactor: "electrical.emergency_ballast_factor",
   egressFixture: "electrical.egress_fixture",
   emergencyRole: "electrical.emergency_role",
@@ -56,7 +58,7 @@ export const DEFAULT_LDD = 0.92;
 export const DEFAULT_LLF = DEFAULT_LLD * DEFAULT_LDD; // 0.828
 /** Typical integral 10 W emergency LED driver output when `emergency_lumens` / `emergency_ballast_factor` are omitted. */
 export const DEFAULT_BATTERY_EMERGENCY_LUMENS = 1400;
-/** NFPA 101 §7.9.2.1 end-of-90-minute battery discharge factor (60% of initial). */
+/** Battery preview assumption only. An illuminance threshold is not a driver rating. */
 export const DEFAULT_BATTERY_90MIN_DERATE = 0.6;
 
 /** Parameter set attached to all `mep.lighting_fixture` parts via `PARAMETER_SET_POINT`. */
@@ -109,6 +111,26 @@ export const ELECTRICAL_PHOTOMETRICS_PARAMETER_SET: PackParameterSet = {
       unit: "1",
       group: "Emergency Egress",
       description: "Fraction of normal luminous output produced in emergency mode (0 to 1).",
+    },
+    {
+      key: PHOTOMETRIC_PARAM_KEYS.emergencyRuntimeMin,
+      label: "Rated emergency runtime",
+      classes: ["mep.lighting_fixture"],
+      valueType: "quantity",
+      kind: "time",
+      unit: "min",
+      group: "Emergency Egress",
+      description: "Supported duration for this fixture on the stated source at connected load.",
+    },
+    {
+      key: PHOTOMETRIC_PARAM_KEYS.emergencyEndFactor,
+      label: "Maintained emergency output factor",
+      classes: ["mep.lighting_fixture"],
+      valueType: "quantity",
+      kind: "ratio",
+      unit: "1",
+      group: "Emergency Egress",
+      description: "Minimum fraction of initial emergency lumens maintained through the rated runtime (0 to 1).",
     },
     {
       key: PHOTOMETRIC_PARAM_KEYS.egressFixture,
@@ -236,6 +258,26 @@ export const PHOTOMETRIC_PROFILE_CATALOG_ROW: CatalogEntryTypeRow = {
   },
 };
 
+/** Fixture data stays independent of the duration required by a particular check. */
+export interface EmergencyRating {
+  readonly source: "declared" | "inferred";
+  readonly output: "lumens" | "ballast_factor" | "assumed";
+  readonly runtimeMin: number | null;
+  readonly endFactor: number | null;
+}
+
+export type EmergencyEvidenceGap = "source" | "output" | "runtime" | "end_factor";
+
+/** Do not use a circuit label, a typical driver or a preview derate as a rating. */
+export function emergencyEvidenceGaps(rating: EmergencyRating, durationMin: number): EmergencyEvidenceGap[] {
+  const missing: EmergencyEvidenceGap[] = [];
+  if (rating.source !== "declared") missing.push("source");
+  if (rating.output === "assumed") missing.push("output");
+  if (rating.runtimeMin === null || !Number.isFinite(rating.runtimeMin) || !(durationMin > 0 && rating.runtimeMin >= durationMin)) missing.push("runtime");
+  if (rating.endFactor === null || !(rating.endFactor >= 0 && rating.endFactor <= 1)) missing.push("end_factor");
+  return missing;
+}
+
 /** Resolved luminaire photometric and emergency parameters ready for point-by-point calculations. */
 export interface ResolvedLuminairePhotometrics {
   readonly partId: string;
@@ -257,7 +299,8 @@ export interface ResolvedLuminairePhotometrics {
   readonly emergencyMode: EmergencyMode;
   /** Emergency output multiplier relative to normal output (in [0, 1]). */
   readonly emergencyScale: number;
-  /** 90-minute end-of-discharge derate factor (0.60 for battery_pack, 1.0 for generator/inverter). */
+  readonly emergencyRating: EmergencyRating;
+  /** Declared maintained fraction, or the preview factor if missing. */
   readonly endOfDischargeFactor: number;
   /** True when the luminaire's illuminating heads operate ONLY during power failure (e.g. exit/emergency combo flood heads, bug-eye battery units). */
   readonly isEmergencyOnly: boolean;
@@ -483,6 +526,20 @@ export function resolveLuminairePhotometrics(
 
   const isEmergency = emergencyMode !== "none";
 
+  // An invalid override cannot silently borrow evidence from a type or a lower-priority field.
+  const declared = (key: string) => part.values[key] ?? def.typeValues[key];
+  const runtime = declared(PHOTOMETRIC_PARAM_KEYS.emergencyRuntimeMin);
+  const factor = declared(PHOTOMETRIC_PARAM_KEYS.emergencyEndFactor);
+  const rawLumens = declared(PHOTOMETRIC_PARAM_KEYS.emergencyLumens);
+  const rawBallast = declared(PHOTOMETRIC_PARAM_KEYS.emergencyBallastFactor);
+  const emergencyRating: EmergencyRating = {
+    source: isEmergency && declared(PHOTOMETRIC_PARAM_KEYS.emergencyMode) === emergencyMode ? "declared" : "inferred",
+    output: typeof rawLumens === "number" && Number.isFinite(rawLumens) && rawLumens >= 0 ? "lumens"
+      : rawLumens == null && typeof rawBallast === "number" && rawBallast >= 0 && rawBallast <= 1 ? "ballast_factor" : "assumed",
+    runtimeMin: typeof runtime === "number" && Number.isFinite(runtime) && runtime > 0 ? runtime : null,
+    endFactor: typeof factor === "number" && factor >= 0 && factor <= 1 ? factor : null,
+  };
+
   // Emergency luminous output scaling
   let emergencyScale = 0;
   if (isEmergency) {
@@ -490,7 +547,7 @@ export function resolveLuminairePhotometrics(
     const emBallast = readNum(part, def, PHOTOMETRIC_PARAM_KEYS.emergencyBallastFactor);
     if (emLumens !== undefined && emLumens >= 0) {
       emergencyScale = normalLumens > 0 ? emLumens / normalLumens : 0;
-    } else if (emBallast !== undefined && emBallast >= 0) {
+    } else if (emBallast !== undefined && emBallast >= 0 && emBallast <= 1) {
       emergencyScale = emBallast;
     } else if (emergencyMode === "generator_circuit" || emergencyMode === "inverter") {
       emergencyScale = 1.0;
@@ -503,7 +560,7 @@ export function resolveLuminairePhotometrics(
     }
   }
 
-  const endOfDischargeFactor = emergencyMode === "battery_pack" ? Math.max(0.1, Math.min(1, battery90MinDerate)) : 1.0;
+  const endOfDischargeFactor = emergencyRating.endFactor ?? (emergencyMode === "battery_pack" ? Math.max(0.1, Math.min(1, battery90MinDerate)) : 1.0);
 
   const fullLabel = `${def.familyName} ${def.typeName}`.toLowerCase();
   const explicitEmLumens = readNum(part, def, PHOTOMETRIC_PARAM_KEYS.emergencyLumens);
@@ -532,6 +589,7 @@ export function resolveLuminairePhotometrics(
     tiltDeg,
     isEmergency,
     emergencyMode,
+    emergencyRating,
     emergencyScale: isExitSignOnly ? 0 : emergencyScale,
     endOfDischargeFactor,
     isEmergencyOnly,
