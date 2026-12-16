@@ -866,7 +866,7 @@ export default defineScript({
 });
 ```
 
-## Drain a capped storm leader into a graded header
+## Leader
 
 An upper pickup falls into a vertical leader and the lower header falls away from it.
 
