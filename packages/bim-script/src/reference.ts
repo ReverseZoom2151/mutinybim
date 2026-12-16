@@ -1587,6 +1587,7 @@ export function searchReference(query: string, limit = 8): readonly ReferenceHit
 
 /** Shared types the kit's signatures use. Generated from the commands where a command defines them. */
 const KIT_PRELUDE = `export type TitleSignatureField = "engineer_name" | "checked_by" | "seal_statement";
+export type DurationReading = { readonly s: "minutes"; readonly minutes: number; readonly source: string; readonly unit: "min" | "h" } | { readonly s: "no_unit"; readonly number: number; readonly source: string } | { readonly s: "blank" } | { readonly s: "unreadable"; readonly source: string };
 export type TitleReviewField = "project_name" | "project_number" | "contract_number" | TitleSignatureField;
 export type TitleSignaturePolicy = { readonly field: TitleSignatureField; readonly expectation: "required" } | { readonly field: TitleSignatureField; readonly expectation: "not_applicable"; readonly reason: string };
 export interface ReviewedTitleProfile {
