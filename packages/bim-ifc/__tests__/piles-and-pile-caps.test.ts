@@ -12,7 +12,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import type { ModelState } from "@permitzip/bim-kernel";
+import { fieldProviderRegistry, type ModelState } from "@permitzip/bim-kernel";
 import { importIfc, danglingReferences, type ReadEntity, type StepFile } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { hostModel } from "./i9-fixtures";
@@ -107,6 +107,28 @@ describe("exportIfc: piles and pile caps", () => {
       const profile = file.entities.get(ref(solid, 0)) as ReadEntity;
       expect(profile.type).toBe("IFCCIRCLEPROFILEDEF");
       expect(num(profile, 3)).toBeCloseTo(Math.round(16 * IN) / 2, 3);
+    }
+  });
+
+  it.each([
+    { provider: true, expected: 7321 },
+    { provider: false, expected: 20 * FT },
+  ])("uses the registered pile length when present, preserving legacy export without it (provider=$provider)", ({ provider, expected }) => {
+    const registry = fieldProviderRegistry();
+    const lookup = registry.field.bind(registry);
+    // Distinguish a pack's effective length from the standalone export fallback.
+    const spy = jest.spyOn(registry, "field").mockImplementation((id, path) => {
+      const field = lookup(id, path);
+      if (id !== "struct.pile" || path !== "pile_length" || !field) return field;
+      if (!provider) return undefined;
+      return { ...field, read: (el, ctx) => el.id === "p-2" ? 7321 : field.read?.(el, ctx) ?? null };
+    });
+    try {
+      const { file } = exported(foundation());
+      expect(num(extrusionOf(file, productNamed(file, "IFCPILE", "P2")), 3)).toBeCloseTo(expected, 3);
+      expect(num(extrusionOf(file, productNamed(file, "IFCPILE", "P1")), 3)).toBeCloseTo(40 * FT, 3);
+    } finally {
+      spy.mockRestore();
     }
   });
 

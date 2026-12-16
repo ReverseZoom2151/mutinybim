@@ -1466,10 +1466,18 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const thickMm = typeof rawThick === "number" && Number.isFinite(rawThick) && rawThick > 0 ? rawThick : 18 * 25.4;
         body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: -thickMm }, { x: el.size.x / 2, y: el.size.y / 2, z: 0 });
       } else if (el.kind === "component" && el.category === "pile" && el.size.x > 0) {
-        // A round shaft, its width as its diameter, from its top down by its length (20 ft when none is given).
-        const rawLength = elementTypeValue(els, el, "struct.pile_length_mm");
-        const lengthMm = typeof rawLength === "number" && Number.isFinite(rawLength) && rawLength > 0 ? rawLength : 20 * 304.8;
-        body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
+        // Keep IFC's exact circle, but read the shaft length used by the structural body and schedule.
+        const length = fields.field("struct.pile", "pile_length") ?? (opts.registry && fieldProviderRegistry().field("struct.pile", "pile_length"));
+        let lengthMm: number;
+        if (length?.read) {
+          lengthMm = length.kind === "length" && length.unit === "mm" ? finite(length.read(el, { elements: els })) : 0;
+        } else {
+          // A standalone exporter without the structural pack still draws legacy pile proxies.
+          const stored = finite(elementTypeValue(els, el, "struct.pile_length_mm"));
+          lengthMm = stored > 0 ? stored : 20 * 304.8;
+        }
+        if (lengthMm > 0) body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
+        else warn(`${el.id}: the pile length must be a positive length in millimetres. Check the pile or its type and export again`);
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.
