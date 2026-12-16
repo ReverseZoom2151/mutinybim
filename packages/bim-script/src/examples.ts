@@ -91,7 +91,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "storm-leader-header",
-    title: "Drain a capped storm leader into a graded header",
+    title: "Leader",
     builds: "An upper pickup falls into a vertical leader and the lower header falls away from it.",
     topics: ["storm leader", "graded header", "capped leader", "storm header", "drainage flow", "combination wye", "storm pickup", "branch flow"],
   },
