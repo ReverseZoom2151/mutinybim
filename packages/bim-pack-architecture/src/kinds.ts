@@ -1,4 +1,4 @@
-import { elementsOfKind, hostVoidsOf, nextStoryLevel, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { elementsOfKind, hostVoidsOf, nextStoryLevel, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
 import { creationOnlyValueRefusal } from "./creation-only";
 import { RAILING_KIND_ROW } from "./railing";
 
@@ -780,11 +780,11 @@ function arrivalSlabProblem(target: unknown, elements: Elements): string | null 
  * straight single flight with treads under 240 mm is stretched to 280 mm treads (IBC / IRC; L/U stairs size each flight
  * in `stairLayout`).
  */
-function checkedStairRun(s: StairRecord, elements: Elements, trackRead?: (id: string) => void): StairRecord | { readonly refused: string } {
+function checkedStairRun(s: StairRecord, elements: Elements, trackRead?: TrackKindRead): StairRecord | { readonly refused: string } {
   const geom = stairGeometry(s, elements);
   if (!geom) return { refused: "A stair rises to the level above, and this level has none; add a level above or pick the level it rises to" };
   // The resolved rise sets the tread count, including when no top was named.
-  trackRead?.(geom.topLevelId);
+  trackRead?.(geom.topLevelId, { inferred: s.topLevelId === undefined, baseId: s.levelId, riseMm: geom.heightMm });
   if (s.flight1Risers !== undefined && s.flight1Risers > geom.risers - 2) {
     return { refused: `architecture.flight1_risers (${s.flight1Risers}) must leave at least 2 risers for Flight 2 (total risers: ${geom.risers})` };
   }
