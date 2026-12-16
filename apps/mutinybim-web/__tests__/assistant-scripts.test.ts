@@ -262,7 +262,8 @@ test("authenticated action review binds allowed levels and native writes to the 
       "ctx.edit(",
     ].join("\n"));
     const script = { source, reads: { levels: true } };
-    expect(JSON.stringify(await call(client, "bim_script_reference", { search: "reviewActions" }))).toContain("reviewActions");
+    const reference = await call(client, "bim_script_reference", { search: "reviewActions" });
+    expect(reference.hits).toContainEqual(expect.objectContaining({ kind: "function", name: "ctx.reviewActions" }));
     const checked = await call(client, "bim_check_output", { script });
     expect(checked).toMatchObject({ status: "ok" });
     const preview = await call(client, "bim_run_script", { ...target, script: { id: checked.script_id } });
@@ -284,9 +285,28 @@ test("authenticated action review binds allowed levels and native writes to the 
     expect((pending.action_receipt as Body).actual).not.toHaveProperty("writes");
     expect(await app?.models.head(modelId)).toEqual(before);
     expect(await hostedFiles(owner, modelId)).toEqual([]);
-    await approveOnPage(owner, await waitingApproval(owner));
+    const ownerApproval = await waitingApproval(owner);
+    await approveOnPage(owner, ownerApproval);
 
+    // The owner's kept script is private. The editor needs a separate approval even with a valid preview.
     expect(await call(other, "bim_apply_output", args)).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(await app?.models.head(modelId)).toEqual(before);
+    expect(await hostedFiles(owner, modelId)).toEqual([]);
+
+    const editorPreview = await call(other, "bim_run_script", { ...target, script });
+    expect(editorPreview).toMatchObject({
+      status: "previewed", action_receipt: { status: "staged", input: { base_revision: before.revision }, proposed: receipt.proposed },
+    });
+    const editorArgs = (editorPreview.apply_with as { args: Body }).args;
+    const editorPending = await call(other, "bim_apply_output", editorArgs);
+    expect(editorPending).toMatchObject({
+      status: "not_approved", nothing_changed: true,
+      action_receipt: { ...unattempted, id: (editorPreview.action_receipt as Body).id },
+    });
+    const editorApproval = await waitingApproval(editor);
+    expect(editorApproval).not.toBe(ownerApproval);
+    expect(editorPending.message).toContain(`/approvals/${editorApproval}`);
+    expect((await post(`/approvals/${editorApproval}`, { decision: "decline" }, editor)).status).toBe(200);
     expect(await app?.models.head(modelId)).toEqual(before);
     expect(await hostedFiles(owner, modelId)).toEqual([]);
 
