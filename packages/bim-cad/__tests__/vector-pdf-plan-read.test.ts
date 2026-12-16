@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { UnderlayVectorData } from "@permitzip/bim-kernel";
-import { extractPdfVectorsFromOps, readPlanFromVectors, type PdfOperatorListLike, type PdfOpsTable, type PdfTextItemLike, type PlanRead } from "../src";
+import { extractPdfVectorsFromOps, readPlanFromVectors, readRegisteredPlan, type PdfOperatorListLike, type PdfOpsTable, type PdfTextItemLike, type PlanRead } from "../src";
 import { DOOR2_HINGE, DOOR2_STRIKE, DOOR2_TIP, PLAN_MM_PER_POINT, PLAN_ORIGIN_MM, buildOneSheetPlanPdf } from "./fixtures/one-sheet-plan";
 
 const ROOT = resolve(__dirname, "../../..");
@@ -112,6 +112,39 @@ describe("reading walls and doors from a one-sheet vector PDF", () => {
     expect(read.notes[0]).toMatch(/^A door swing centred at \([^()]+, [^()]+\) from the sheet origin has no leaf line from its centre to the end of the arc, so it was not read as a door\. Draw the leaf, or place this door by hand\.$/);
     // With no door to bridge it, the bottom wall reads as the two pieces either side of the opening.
     expect(local(read).walls).toHaveLength(5);
+  });
+
+  const controls = [
+    { sheet: { x: 100, y: 100 }, modelMm: { x: 10, y: 20 } },
+    { sheet: { x: 100 + 6000 / PLAN_MM_PER_POINT, y: 100 }, modelMm: { x: 10, y: 6020 } },
+    { sheet: { x: 100, y: 100 + 4000 / PLAN_MM_PER_POINT }, modelMm: { x: -3990, y: 20 } },
+  ];
+  const frame = { controls, toleranceMm: 1, crop: { minX: 80, minY: 80, maxX: 498, maxY: 360 } };
+  it("checks a rotated frame on the PDF, excludes an inset and maps both door ends", () => {
+    const read = readRegisteredPlan({ ...sheet.vectors, segments: [...sheet.vectors.segments,
+      [500, 300, 600, 300, 0], [500, 310, 600, 310, 0], [450, 310, 510, 310, 0]] }, frame);
+    expect(read.excludedSegments).toBe(3);
+    expect(read.mmPerPoint).toBeCloseTo(PLAN_MM_PER_POINT);
+    expect(Math.max(...read.residualsMm)).toBeLessThan(1);
+    expect(read.walls).toHaveLength(4);
+    expect(read.doors).toHaveLength(2);
+    const bottom = read.doors.find(d => d.hinge.y < 2000)!;
+    expectPoint(bottom.hinge, [-90, 1020]);
+    expectPoint(bottom.strike, [-90, 1920]);
+    expectPoint(bottom.leafTip, [-990, 1020]);
+    expect(read.labels.map(l => l.text)).toContain("OFFICE 101");
+  });
+
+  it("refuses a reflected, inconsistent or degenerate reference frame", () => {
+    const check = (x: number) => readRegisteredPlan(sheet.vectors, { ...frame, controls: [
+      controls[0]!, controls[1]!, { ...controls[2]!, modelMm: { x, y: 20 } },
+    ] });
+    expect(() => check(4010)).toThrow("Grid control 3");
+    expect(() => check(-3988)).toThrow("Grid control 3");
+    expect(() => readRegisteredPlan(sheet.vectors, { ...frame, controls: [controls[0]!, ...controls] })).toThrow("distinct");
+    expect(() => readRegisteredPlan(sheet.vectors, { ...frame, controls: [controls[0]!, controls[1]!, controls[0]!] })).toThrow("off the baseline");
+    expect(() => readRegisteredPlan(sheet.vectors, { ...frame, toleranceMm: NaN })).toThrow("tolerance");
+    expect(() => readRegisteredPlan({ ...sheet.vectors, segments: [] }, frame)).toThrow("No complete");
   });
 
   it("asks for the scale rather than guessing it", () => {

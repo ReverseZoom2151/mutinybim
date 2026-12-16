@@ -5126,6 +5126,49 @@ export interface UnderlayAlignmentReport {
   readonly items: readonly UnderlayAlignmentItem[];
   readonly summary: string;
 }
+export interface PlanReadPoint {
+  readonly x: number;
+  readonly y: number;
+}
+export interface PlanReadWall {
+  /** Centreline start in the registered model frame, mm. */
+  readonly start: PlanReadPoint;
+  readonly end: PlanReadPoint;
+  readonly thicknessMm: number;
+}
+export interface PlanReadDoor {
+  /** Arc centre: where the leaf turns. */
+  readonly hinge: PlanReadPoint;
+  /** The far side of the opening: the end of the swing arc the leaf does not reach. */
+  readonly strike: PlanReadPoint;
+  /** The free end of the leaf as drawn. */
+  readonly leafTip: PlanReadPoint;
+  /** Leaf length (the arc's radius). */
+  readonly widthMm: number;
+  /** How far the drawn leaf stands open, in degrees. */
+  readonly swingDeg: number;
+  /** Index into walls of the wall the opening is in, or null when it is on none. */
+  readonly wallIndex: number | null;
+  /** Distance from the wall's start to the middle of the opening, or null when it is on no wall. */
+  readonly centerAlongWallMm: number | null;
+}
+export interface PlanRead {
+  readonly walls: readonly PlanReadWall[];
+  readonly doors: readonly PlanReadDoor[];
+  /** What was seen but not read, in plain words. */
+  readonly notes: readonly string[];
+}
+export interface PlanFrame {
+  readonly crop: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
+  readonly controls: readonly { readonly sheet: PlanReadPoint; readonly modelMm: PlanReadPoint }[];
+  readonly toleranceMm: number;
+}
+export interface RegisteredPlan extends PlanRead {
+  readonly mmPerPoint: number;
+  readonly residualsMm: readonly number[];
+  readonly excludedSegments: number;
+  readonly labels: readonly { readonly text: string; readonly at: PlanReadPoint }[];
+}
 export interface UnderlayLineworkComparison {
   readonly modelId: string;
   readonly modelRevision: number;

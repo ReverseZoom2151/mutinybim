@@ -3636,6 +3636,28 @@ export default defineScript({
     topics: ["underlay", "alignment", "cad", "dwg", "pdf", "qa", "verify", "remodel", "architectural background"],
   },
   {
+    name: "documents.readPlan",
+    summary: "Read walls, doors and labels in a vector PDF or CAD crop. Check three grid controls before placement.",
+    signature: "readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan",
+    example: layout(`    const level = building.level(ctx, { name: "Plan", elevation: units.mm(0) });
+    ctx.note({ publicNote: "Link a synthetic plan for a grid check." });
+    const id = documents.linkCad(ctx, { name: "Window.dxf", format: "dxf", host: { kind: "level", level },
+      vectors: { unit: "mm", layers: [{ name: "Faces" }], segments: [
+        { x1: 0, y1: 95, x2: 300, y2: 95 }, { x1: 0, y1: 105, x2: 300, y2: 105 },
+        { x1: 400, y1: 95, x2: 500, y2: 95 }, { x1: 400, y1: 105, x2: 500, y2: 105 },
+      ] } });
+    const plan = documents.readPlan(ctx, id, {
+      crop: { minX: 0, minY: 0, maxX: 310, maxY: 200 }, toleranceMm: 1,
+      controls: [
+        { sheet: { x: 0, y: 0 }, modelMm: { x: 0, y: 0 } },
+        { sheet: { x: 300, y: 0 }, modelMm: { x: 6000, y: 0 } },
+        { sheet: { x: 0, y: 200 }, modelMm: { x: 0, y: 4000 } },
+      ],
+    });
+    ctx.report("Review plan candidates", { id, plan });`, '{ levels: true, kinds: ["drawing_underlay"] }'),
+    topics: ["vector PDF", "plan window", "grid controls", "swing doors", "wall faces", "linked sheet", "read plan"],
+  },
+  {
     name: "documents.compareUnderlayLinework",
     summary: "Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check.",
     signature: "compareUnderlayLinework(ctx: ScriptContext, beforeId: string, afterId: string, opts: { readonly grid: Measure; readonly limit?: number }): UnderlayLineworkComparison",
