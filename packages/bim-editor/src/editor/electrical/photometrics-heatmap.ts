@@ -418,7 +418,7 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
     }
 
     // 1. Pure exit signs & exit/emergency combo sign housings always display a flush red LED EXIT face (never a floating white tilted plane!)
-    const isExitUnit = lum.photo.isExitSignOnly || lum.photo.isEmergencyOnly
+    const isExitUnit = lum.photo.hasExitLegend || lum.photo.isEmergencyOnly
     if (isExitUnit) {
       const signW = box ? Math.max(160, box.maxX - box.minX - 24) : 280
       const signH = box ? Math.max(70, box.maxZ - box.minZ - 24) : 96
@@ -427,33 +427,35 @@ export function buildSceneLightEmitters(model: ModelState): readonly SceneLightE
         ? toWorldPos((box.minX + box.maxX) * 0.5, (box.minY + box.maxY) * 0.5, (box.minZ + box.maxZ) * 0.5)
         : ([lum.xMm, lum.yMm, lum.zMm + 60] as const)
 
-      out.push({
-        id: `${lum.id}:sign`,
-        positionMm: signCenter,
-        direction: [0, 0, -1],
-        intensityCandela: 0,
-        lumens: 0,
-        colorHex: 0xff2b2b, // crisp LED red EXIT legend face
-        beamAngleDeg: 120,
-        penumbra: 0.8,
-        rangeMm: 500,
-        apertureMm: [signW, signH],
-        apertureShape: 'rect',
-        diffuserPlane: 'vertical_double_face',
-        signDepthMm: signD,
-        rotationDeg: lum.rotationDeg,
-        mountKind: 'wall',
-        emitterRole: 'sign',
-        activeInNormal: true,
-        activeInBlackout: true,
-        blackoutScale: 1,
-        blackout90MinScale: 1,
-      })
+      if (lum.photo.hasExitLegend) {
+        out.push({
+          id: `${lum.id}:sign`,
+          positionMm: signCenter,
+          direction: [0, 0, -1],
+          intensityCandela: 0,
+          lumens: 0,
+          colorHex: 0xff2b2b, // crisp LED red EXIT legend face
+          beamAngleDeg: 120,
+          penumbra: 0.8,
+          rangeMm: 500,
+          apertureMm: [signW, signH],
+          apertureShape: 'rect',
+          diffuserPlane: 'vertical_double_face',
+          signDepthMm: signD,
+          rotationDeg: lum.rotationDeg,
+          mountKind: 'wall',
+          emitterRole: 'sign',
+          activeInNormal: true,
+          activeInBlackout: true,
+          blackoutScale: 1,
+          blackout90MinScale: 1,
+        })
+      }
 
       // Pure exit signs (EX-1) emit signage glow only — no floor floodlight in either normal or blackout mode
       if (lum.photo.isExitSignOnly) continue
 
-      // Exit/Emergency combo unit (EX-2): emergency flood heads stay OFF in normal mode, snap ON at emergency_lumens in Blackout!
+      // Standalone and combo emergency flood heads stay OFF in normal mode, snap ON at emergency_lumens in Blackout!
       const floodPos = box ? toWorldPos(box.lensCenter[0], box.lensCenter[1], box.minZ - 4) : ([lum.xMm, lum.yMm, lum.zMm - 4] as const)
       const emScale = lum.photo.emergencyScale
       out.push({

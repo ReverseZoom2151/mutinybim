@@ -41,7 +41,12 @@ describe('PartInspector pack parameters & unified emergency fixture sync', () =>
     })
     const photo = collectPlacedLuminaires(model).find((l) => l.id === 'lt-214')?.photo
     expect(photo).toMatchObject({ isEmergency: true, isEmergencyOnly: true, emergencyScale: factor })
-    const heads = buildSceneLightEmitters(model).find((e) => e.id === 'lt-214:em-heads')
+    const emitters = buildSceneLightEmitters(model)
+    const ids = emitters.map((emitter) => emitter.id)
+    expect(ids).not.toContain('lt-214:sign')
+    expect(ids).toEqual(expect.arrayContaining(['exit-1:sign', 'exit-2:sign', 'exit-2:em-heads']))
+    expect(ids).not.toContain('exit-1:em-heads')
+    const heads = emitters.find((e) => e.id === 'lt-214:em-heads')
     expect(heads).toMatchObject({
       activeInNormal: false,
       activeInBlackout: factor > 0,

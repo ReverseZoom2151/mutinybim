@@ -263,6 +263,8 @@ export interface ResolvedLuminairePhotometrics {
   readonly isEmergencyOnly: boolean;
   /** True when the fixture is a pure illuminated exit sign without floor-illuminating emergency heads. */
   readonly isExitSignOnly: boolean;
+  /** An exit legend is present on a sign or a combination unit, independent of head output. */
+  readonly hasExitLegend: boolean;
 }
 
 /** Look up all custom `photometric_profile` catalog entries in the model keyed by `catalogKey(name)`. */
@@ -534,5 +536,6 @@ export function resolveLuminairePhotometrics(
     endOfDischargeFactor,
     isEmergencyOnly,
     isExitSignOnly,
+    hasExitLegend: isExitSignOnly || (isEmergencyOnly && (explicitComboProfile || profileId === "exit_combo_wall_pack")),
   };
 }
