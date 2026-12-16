@@ -91,7 +91,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "duct-dogleg",
-    title: "Join a VAV inlet to a duct along a drawn path",
+    title: "VAV drawn path",
     builds: "A VAV box sits 400 mm clear of a supply trunk. Two waypoints steer a 45-degree dogleg into the trunk's side.",
     topics: ["duct dogleg", "waypoints", "drawn path", "connect into", "VAV inlet", "duct connection", "equipment connection", "route points"],
   },
