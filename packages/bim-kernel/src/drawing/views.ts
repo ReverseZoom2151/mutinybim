@@ -41,7 +41,7 @@ import { levelOf } from "../fields/providers/level-room";
 import { anchorOf } from "../model";
 import { noteDrawing, type TextBlock } from "../annotation/text-note";
 import { figureFrame, figurePrimitives, type SheetImage } from "../annotation/figures";
-import { markupBounds, markupToPrimitives } from "../annotation/markups";
+import { layoutMarkupLabels, markupBounds, markupToPrimitives, type MarkupLabel } from "../annotation/markups";
 import { forEachPartitionMember, partitionMembers } from "../partition";
 import { displayContextOf, displayResolver, resolveTextStyle, type DisplayResolver } from "../organization/model";
 import { clipSegment } from "../reference";
@@ -2060,7 +2060,7 @@ function drawSpaceLabels(model: ModelState, view: ViewElement, p: Painter, shown
   const level = viewModelLevel(model, view.props?.level, view.props?.levelElevationMm);
   if (!level || !categoryLook(view, "rooms").visible || !spaceLabelsShown(view)) return;
   for (const space of spacesOnLevel(model.elements, level.id)) {
-    if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space)) continue;
+    if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space) || hidden(model, view, space)) continue;
     // Spaces print under the view's Rooms category (its show / hide and halftone).
     const look = categoryLook(view, "rooms");
     const shown = shownAs(space);
@@ -3366,11 +3366,22 @@ registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
 export function sheetMarkupPrimitives(
   model: ModelState,
   sheetId: string,
-  opts: { readonly includeResolved?: boolean } = {},
+  opts: { readonly includeResolved?: boolean; readonly base?: SheetScene } = {},
 ): Primitive[] {
   const out: Primitive[] = [];
-  for (const item of documentIndex(model).markupsBySheet.get(sheetId) ?? []) {
-    out.push(...markupToPrimitives(item, { includeResolved: opts.includeResolved }));
+  const items = documentIndex(model).markupsBySheet.get(sheetId) ?? [];
+  if (items.length === 0) return out;
+  const sheet = model.elements[sheetId];
+  // One label layout for the whole sheet, so every writer of this scene prints the same note in the same place.
+  const labelByItem = new Map<string, MarkupLabel>();
+  if (sheet?.kind === "sheet") {
+    for (const label of layoutMarkupLabels(items, sheetPaper(sheet), opts)) {
+      const anchor = label.markupIds?.[0];
+      if (anchor) labelByItem.set(anchor, label);
+    }
+  }
+  for (const item of items) {
+    out.push(...markupToPrimitives(item, { includeResolved: opts.includeResolved, label: labelByItem.get(item.id) }));
   }
   return out;
 }
@@ -3600,7 +3611,7 @@ export function buildSheetSceneFor(model: ModelState, sheetId: string, opts: She
   if (!opts.includeMarkups) {
     return base.revision === model.revision ? base : { ...base, revision: model.revision };
   }
-  const markupPrims = sheetMarkupPrimitives(model, sheetId, { includeResolved: opts.includeResolvedMarkups });
+  const markupPrims = sheetMarkupPrimitives(model, sheetId, { includeResolved: opts.includeResolvedMarkups, base });
   if (markupPrims.length === 0) {
     return base.revision === model.revision ? base : { ...base, revision: model.revision };
   }
@@ -4176,7 +4187,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
   // 3. Rooms, spaces, and ceilings.
   if (level && spacesShown) {
     for (const space of spacesOnLevel(model.elements, level.id)) {
-      if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space) || !shownAs(space).visible) continue;
+      if (taggedHere.has(space.id) || leftOutOfDisciplineView(view, space) || hidden(model, view, space) || !shownAs(space).visible) continue;
       const anchor = spaceLabelAnchor(model, space);
       if (!anchor) continue;
       // Project each visible baseline separately, including in a rotated view.
