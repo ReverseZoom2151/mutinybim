@@ -11,7 +11,7 @@
  * Fails before this change: every such wall stayed linked as "it isn't one straight, upright piece".
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { landImport } from "@permitzip/bim-kernel";
+import { landImport, lengthText } from "@permitzip/bim-kernel";
 import { importIfc } from "../src";
 import { hostModel, IfcText } from "./i9-fixtures";
 
@@ -80,14 +80,12 @@ describe("a wall written as one solid per layer", () => {
 
   it("a stub shorter than its layers are thick: stays linked", () => {
     // A piece 68 long whose two layers are 140 and 11 thick: read from its footprint alone it is a wall 151 long and
-    // 68 thick, across its layers.
-    const f3 = IfcText.start();
-    f3.storey("Level 1", 0);
-    layered(f3, "Stub", strips(0, 68, 0, [140, 11]), 179);
-    for (const text of [f3.text()]) {
-      const plan = importIfc(text, opts);
-      expect(plan.records).toEqual([]);
-      expect(linkedReasons(plan)).toEqual(["it isn't one straight, upright piece"]);
-    }
+    // 68 thick, across its layers. Read along them, it is too short for a wall, and says so.
+    const f = IfcText.start();
+    f.storey("Level 1", 0);
+    layered(f, "Stub", strips(0, 68, 0, [140, 11]), 179);
+    const plan = importIfc(f.text(), opts);
+    expect(plan.records).toEqual([]);
+    expect(linkedReasons(plan)).toEqual([`it is ${lengthText(68)} long, shorter than the ${lengthText(100, undefined, { round: "up" })} shortest wall the model takes`]);
   });
 });

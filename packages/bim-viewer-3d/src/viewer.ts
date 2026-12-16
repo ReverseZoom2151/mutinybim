@@ -35,7 +35,7 @@ import { buildPbrMaterial } from "./pbr-textures";
 import { GameWalkController } from "./game-walk";
 import { renderBackendFactory, type RenderBackend, type RenderBackendProgress } from "./render-backend";
 import type { RenderStyleDef } from "./render-style-point";
-import type { VisualAssetManager } from "./visual-assets";
+import type { VisualAssetDecoderConfig, VisualAssetManager } from "./visual-assets";
 import type { PhysicalSkyController, SunCsmController } from "./realistic-pipeline";
 import { updateDeviceGpuProfile, type DeviceResourceBudgets } from "./device-profile";
 import { PlanFootprintGrid } from "./plan-near-miss";
@@ -155,6 +155,8 @@ export interface ViewerStats {
 export interface ViewerOptions {
   /** URL of the Fragments worker (bundled with the app; never fetched from a CDN). */
   readonly workerUrl: string;
+  /** Trusted decoder base URLs for compressed GLB assets, including site scatter. */
+  readonly visualAssetDecoderConfig?: VisualAssetDecoderConfig;
   readonly elevations?: ElevationRules;
   /** Called after every rendered frame where stats changed meaningfully. */
   readonly onStats?: (stats: ViewerStats) => void;
@@ -1164,11 +1166,7 @@ export class ModelViewer3D {
       } else if (siteOf(view).visualContext?.scatterGroups?.length) {
         void this.loadVisualAssetModule().then((mod) => {
           if (this.disposed) return;
-          if (!this.visualAssetManager) {
-            this.visualAssetManager = new mod.VisualAssetManager();
-            this.visualAssetManager.configureDecoders(this.renderer);
-          }
-          this.siteContextRenderer?.setAssetManager(this.visualAssetManager);
+          this.ensureVisualAssetManager(mod);
         }).catch(() => {
           // Fallback instanced scatter remains visible if visual asset module fails to load.
         });
@@ -2194,6 +2192,15 @@ export class ModelViewer3D {
     return this.pathTracerModulePromise;
   }
 
+  private ensureVisualAssetManager(mod: typeof import("./visual-assets")): VisualAssetManager {
+    if (!this.visualAssetManager) {
+      this.visualAssetManager = new mod.VisualAssetManager();
+      this.visualAssetManager.configureDecoders(this.renderer, this.options.visualAssetDecoderConfig);
+      this.siteContextRenderer?.setAssetManager(this.visualAssetManager);
+    }
+    return this.visualAssetManager;
+  }
+
   private loadVisualAssetModule(): Promise<typeof import("./visual-assets")> {
     if (!this.visualAssetModulePromise) {
       this.visualAssetModulePromise = import("./visual-assets");
@@ -2436,14 +2443,10 @@ export class ModelViewer3D {
       const anchor = s.visualAnchor;
       void this.loadVisualAssetModule().then((mod) => {
         if (this.disposed || mesh.parent !== this.nativeRoot) return;
-        if (!this.visualAssetManager) {
-          this.visualAssetManager = new mod.VisualAssetManager();
-          this.visualAssetManager.configureDecoders(this.renderer);
-          this.siteContextRenderer?.setAssetManager(this.visualAssetManager);
-        }
+        const manager = this.ensureVisualAssetManager(mod);
         const directVals = modelEl && "values" in modelEl ? (modelEl.values as Readonly<Record<string, unknown>> | undefined) : undefined;
         const hasInstanceMatOverride = typeof directVals?.[MATERIAL_ID_KEY] === "string" || typeof directVals?.material_id === "string";
-        this.visualAssetManager.mount(
+        manager.mount(
           this.visualAssetRoot,
           s.elementId,
           asset,
