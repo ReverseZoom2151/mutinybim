@@ -1190,7 +1190,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         bag.set("MutinyBIM_Placement", { kind: "text", name: "State", value: "PLACED" });
       }
       if (type) {
-        const t = writeType(`${type.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, type.definition.typeName, type.definition.familyName, (() => {
+        const t = writeType(`${type.id}|${cls.entity}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.typePredefinedType ?? cls.predefinedType, type.definition.typeName, type.definition.familyName, (() => {
           const tb = new PropertyBag();
           partValues(tb, type.definition, type.definition.typeValues, "type");
           return tb;
@@ -1836,7 +1836,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       warn(`${el.id}: the run it branches from is not in the file, so the file does not say where on that run it sits`);
       continue;
     }
-    const where = hostedPoints(trunk, el.host.s, el.host.side, el.host.dir, el.host.face, el.host.t);
+    const where = hostedPoints(trunk, el.host.s, el.host.side, el.host.dir, el.host.face, el.host.t, undefined, el.host);
     push(branchesOn, trunk.id, { fitting: el, at: where.onAxis, outward: where.outward });
     // In the fitting's own coordinates when it is on the trunk's level; otherwise at the fitting's point.
     trunkOf.set(el.id, { trunkId: trunk.id, at: el.levelId === trunk.levelId ? where.onAxis : el.position, outward: where.outward, along: { x: trunk.end.x - trunk.start.x, y: trunk.end.y - trunk.start.y, z: trunk.end.z - trunk.start.z } });
