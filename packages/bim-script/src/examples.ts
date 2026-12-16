@@ -73,7 +73,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "duct-leg-advice",
-    title: "Check two short duct legs",
+    title: "Short legs",
     builds: "Report the straight minimum and a trial-fit elbow on a default model, leaving both proposed ducts unplaced.",
     topics: ["short duct leg", "elbow fit", "fitting takeoff", "min_straight_length"],
   },
