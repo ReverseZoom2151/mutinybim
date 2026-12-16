@@ -9,9 +9,10 @@ function declaredInstanceNames(type: PartTypeDefinition | null): ReadonlySet<str
   return new Set(type.instanceParams.map((p) => p.name))
 }
 
-/** Preserve deliberate source choices. Avoid persisting guessed inverter
- * backing so disconnecting the circuit immediately removes its credit. The
- * rule lives in the electrical pack so the script kit writes the same value. */
+/** Preserve deliberate source choices. Never persist a guessed source
+ * (inverter or battery fallback): a wiring change leaves an unspecified source
+ * unspecified, so it stays inferred and earns no egress credit. The rule lives
+ * in the electrical pack so the script kit writes the same value. */
 export function emergencyPowerOnEnable(part: PartInstance, type: PartTypeDefinition | null, elements?: ModelState['elements']): string | null {
   return emergencyModeOnEnable(elements, part, type)
 }

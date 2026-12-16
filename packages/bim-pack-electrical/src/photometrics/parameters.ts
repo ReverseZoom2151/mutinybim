@@ -352,22 +352,27 @@ export function hasLightingInverterSupply(
 
 /**
  * The `electrical.emergency_mode` to write when a fixture is turned into
- * emergency lighting. A stated source (generator, inverter or battery pack) is
- * kept. On a lighting inverter's branch the mode is cleared (null) so the calc
- * reads the inverter from the circuit, and unplugging it removes the credit.
- * Otherwise the fixture gets its own battery pack. The editor and the script
- * kit both call this, so they write the same value. A caller with a partial
- * model can reject missing evidence before writing a default.
+ * emergency lighting, for example by a wiring-only change to switched. A power
+ * source stated on the instance is kept. Anything else is left unspecified
+ * (null): a type-level source still shows through, and with no stated source
+ * the calc infers one (the lighting inverter on the fixture's branch, an
+ * emergency circuit, or else a battery pack) for display only. An inferred
+ * source never earns egress credit, so a wiring edit cannot turn the battery
+ * guess into a declaration. The editor and the script kit both call this, so
+ * they write the same value. A caller with a partial model still checks the
+ * supply, because the circuit decides what the calc infers and a missing
+ * source must be read rather than guessed.
  */
 export function emergencyModeOnEnable(
   elements: ModelState["elements"] | undefined,
   part: PartInstance,
-  type: PartTypeDefinition | null | undefined,
+  _type: PartTypeDefinition | null | undefined,
   onMissing?: (id: string) => never,
 ): string | null {
-  const v = part.values[PHOTOMETRIC_PARAM_KEYS.emergencyMode] ?? type?.typeValues[PHOTOMETRIC_PARAM_KEYS.emergencyMode];
+  const v = part.values[PHOTOMETRIC_PARAM_KEYS.emergencyMode];
   if (v === "generator_circuit" || v === "inverter" || v === "battery_pack") return v;
-  return elements && hasLightingInverterSupply(elements, part, onMissing) ? null : "battery_pack";
+  if (elements) hasLightingInverterSupply(elements, part, onMissing);
+  return null;
 }
 
 /** Find element IDs of parts connected to an emergency or life-safety electrical circuit/panel. */

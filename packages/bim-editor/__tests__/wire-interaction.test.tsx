@@ -220,7 +220,7 @@ describe('ModelDrawingLayer electrical wire and home-run interactions inside roo
     expect(submitted[1]?.command).toEqual({
       type: 'set_element_values',
       elementIds: ['lt-d1'],
-      values: { 'electrical.emergency_mode': 'battery_pack', 'electrical.egress_fixture': true },
+      values: { 'electrical.emergency_mode': null, 'electrical.egress_fixture': true },
     })
   })
 
