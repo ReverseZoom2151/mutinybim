@@ -255,7 +255,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   },
   {
     name: "storm-layout",
-    title: "Pitched storm network at Station 0",
+    title: "Storm network",
     builds: "Routes a catch basin through a two-invert manhole to an outfall with a straight off-axis pipe at 0.5% fall.",
     topics: ["civil", "storm network", "pitched storm", "invert", "manhole", "catch basin"],
   },
