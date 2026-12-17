@@ -25,6 +25,7 @@ import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
+import { REJOIN_DIFFUSER } from "../src/seed/showcase-typical-floor-rejoin";
 import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
 import { NECK_SWAP_GRILLES } from "../src/seed/showcase-terminal-neck-swap";
 import { highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
@@ -617,7 +618,7 @@ describe("createShowcaseDemoModel", () => {
 
     const l1CeilingLights = parts.filter((p) => partCategory(p) === "lighting_fixture" && p.levelId === "L1" && !p.host);
     // The M-401 grilles, M-402 grilles and M-205 diffusers are standalone examples outside the campus.
-    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS]);
+    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS, REJOIN_DIFFUSER]);
     const l1AirTerminals = parts.filter((p) => partCategory(p) === "air_terminal" && p.levelId === "L1" && !detail.has(p.id));
     expect(l1CeilingLights.length).toBeGreaterThanOrEqual(10);
     expect(l1AirTerminals.length).toBe(7);
@@ -870,6 +871,7 @@ describe("createShowcaseDemoModel", () => {
       "G-058",
       "G-439",
       "G-700",
+      "G-704",
       "G-706",
       "G-707",
       "G-708",
@@ -888,6 +890,7 @@ describe("createShowcaseDemoModel", () => {
       "M-204",
       "M-205",
       "M-206",
+      "M-207",
       "M-301",
       "M-302",
       "M-303",
@@ -948,6 +951,8 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-023" || sh.number === "G-024" || sh.number === "G-025" || sh.number === "G-027" || sh.number === "G-700" || sh.number === "G-903" || sh.number === "G-904" || sh.number === "Q-001" || sh.number === "Q-005") {
         // Drawing-control and review notes sheets: text, title block and selected viewports only.
         expect((scene.textBlocks?.length ?? 0) + scene.primitives.length).toBeGreaterThanOrEqual(1);
+      } else if (sh.number === "G-704") {
+        expect(scene.textBlocks).toHaveLength(1);
       } else if (sh.number === "G-026" || sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
         // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
         expect(scene.primitives.length).toBeGreaterThan(60);
@@ -1035,6 +1040,14 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Section drawing: candidate");
         expect(plainSvg).toContain("Supplier reactions: missing");
         expect(plainSvg).toContain("Unseen instructions were not reviewed.");
+      }
+      if (sh.number === "G-704") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("Client correspondence address: masked");
+        expect(plainSvg).toContain("Contract identifier: unconfirmed");
+        expect(plainSvg).toContain("SAMPLE-A17");
+        expect(plainSvg).toContain("Physical site for this draft: Fictional Parcel West");
+        expect(plainSvg).not.toContain("Internal contact example");
       }
       if (sh.number === "G-700") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -1212,7 +1225,7 @@ describe("createShowcaseDemoModel", () => {
       }
       if (sh.number === "M-501") {
         const plain = svg.replace(/\u00a0/g, " ");
-        expect(plain).toContain("CARRIER 50FC-A06");
+        expect(plain).toContain("CARRIER 48FCDA06");
         expect(plain).toContain("INSULATED ROOF CURB");
         expect(plain).toContain("HOODED WALL CAP");
       }
@@ -1499,7 +1512,7 @@ describe("createShowcaseDemoModel", () => {
       expect(resolveViewProps(model.elements, powerView).props.hideDeviceMarks).toBe(true);
     }
 
-    // Verify per-equipment includeEquipmentIds pins RTU-1 (25A) onto the >=60A Distribution One-Line
+    // Verify per-equipment includeEquipmentIds pins RTU-1 (15A) onto the >=60A Distribution One-Line
     const dist60 = model.elements["view-oneline-dist"];
     expect(dist60?.kind).toBe("view");
     if (dist60?.kind === "view") {
@@ -1535,7 +1548,10 @@ describe("createShowcaseDemoModel", () => {
       expect(s301Svg).toContain("TOTAL DEFL.");
       expect(s301Svg).toContain("TOTAL L/Δ");
       expect(s301Svg).toContain("L/1032");
-      expect(s301Svg).toContain("L/877");
+      // G2-B4 takes the 556 lb gas-heat RTU's share of roof equipment load.
+      // The 6.706 m span and 7.703 mm total deflection round to L/871.
+      expect(Math.round(g2b4!.span / g2b4!.maxDeflection!)).toBe(871);
+      expect(s301Svg).toContain("L/871");
       expect(s301Svg).toContain("L/754");
       expect(s301Svg.replace(/\u00a0/g, " ")).toContain("STRUCTURAL DEFLECTION &amp; LOAD PATH BASIS");
       // Verify the two placed schedule viewports on Arch D Sheet S-301 do not overlap horizontally and fit inside the titleblock margin
