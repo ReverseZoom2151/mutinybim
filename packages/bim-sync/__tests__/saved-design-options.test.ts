@@ -367,6 +367,11 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await reopenedCatalog.open("reader", "other-base", first.receipt.digest)).toEqual({ state: "not_available" });
     const choose = ({ branchId, saved }: typeof first.receipt.options[number]) => ({ branchId, versionId: saved.versionId, revision: saved.revision });
     const selection = { batchId: first.receipt.digest, left: choose(first.receipt.options[0]!), right: choose(first.receipt.options[1]!) };
+    // Changing a picker while the host is reading must not turn the saved pair into a self-comparison.
+    const picker = structuredClone(selection);
+    const pending = reopenedCatalog.comparePair("reader", modelId, picker);
+    Object.assign(picker.right, picker.left);
+    expect(await pending).toMatchObject({ state: "compared", selection });
     const exact = await reopenedCatalog.comparePair("reader", modelId, selection);
     expect(exact).toMatchObject({ state: "compared", selection, frozenBase: pin(frozenBase), briefDigest: first.receipt.briefDigest,
       evidence: { changedNativeIds: ["staging"], rows: [{ id: "shell", change: "unchanged" }, { id: "service", change: "unchanged" },

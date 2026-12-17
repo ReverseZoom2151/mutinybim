@@ -162,7 +162,11 @@ export class SavedDesignOptionCatalog<Principal> {
     { readonly state: "compared"; readonly entry: SavedOptionBatchCatalogEntry; readonly selection: CatalogOptionPairSpec; readonly briefDigest: string;
       readonly frozenBase: SavedDesignOptionBatchReceipt["frozenBase"]; readonly evidence: Compared } |
     { readonly state: "not_comparable"; readonly reason: string } | Unavailable> {
-    if (selected.left.branchId === selected.right.branchId) return no();
+    // A caller can change the picker while the host resolves access and native history.
+    // Keep the exact pair requested at the start of this read.
+    if (!selected?.left || !selected.right) return no();
+    const leftPin = { ...selected.left }, rightPin = { ...selected.right };
+    if (leftPin.branchId === rightPin.branchId) return no();
     const opened = await this.open(principal, baseModelId, selected.batchId);
     if (opened.state !== "opened") return no();
     const { entry, evidence: { receipt, review } } = opened;
@@ -170,7 +174,7 @@ export class SavedDesignOptionCatalog<Principal> {
       option.saved.versionId === pin.versionId && option.saved.revision === pin.revision) ?
       review.options.find((option) => option.branchId === pin.branchId && option.state === "reviewed" &&
         option.saved.versionId === pin.versionId && option.saved.revision === pin.revision) : undefined;
-    const left = find(selected.left), right = find(selected.right);
+    const left = find(leftPin), right = find(rightPin);
     if (left?.state !== "reviewed" || right?.state !== "reviewed") return no();
     const evidence = compareNativeDesignOptionPair(receipt.brief, review.outlineEvidence, left.outlineEvidence, right.outlineEvidence);
     if (evidence.status !== "compared") return { state: "not_comparable", reason: evidence.reason };
