@@ -8,7 +8,7 @@
  * Synthetic two-beam frame (no client data): two W16x26 beams span 20 ft on lines y = 0 and y = 14 ft, on four
  * W10x33 columns on 5 ft pad footings, carrying a 14 × 20 ft office floor deck that spans between them.
  */
-import { DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, executeCommand, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, executeCommand, measureElement, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOAD_PATH_READ_KINDS, STEEL_BEAM_PLAN_GRAPHICS, STRUCTURAL_FIELD_PROVIDER, structuralLoadPath, type LoadPathResult } from "@permitzip/bim-pack-structural";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
@@ -187,6 +187,14 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
     if (!source) throw new Error("missing section source");
     elements[id] = { ...source, values: { ...("values" in source ? source.values : {}), "struct.section": 42 } } as BimElement;
     expect(planTags()).toEqual([]);
+    // A malformed override must not leave the old profile in the quantity takeoff.
+    for (const [classId, sectionName] of [["struct.beam_steel", "W16x26"], ["struct.beam_precast", "IT42/24"]] as const) {
+      const member = { ...elements[beam.id]!, classId, sectionName };
+      const values = measureElement({ ...elements, [beam.id]: member }, member)!.values;
+      expect(values["qto.length"]).toBeGreaterThan(0);
+      expect(values["qto.volume"]).toBeUndefined();
+      expect(values["qto.mass"]).toBeUndefined();
+    }
     const lp = reported(await readLoadPath({ ...typed, elements }, { kinds: KINDS }));
     const result = lp?.beams.find((b) => b.id === beam.id);
     expect(result).toBeDefined();
