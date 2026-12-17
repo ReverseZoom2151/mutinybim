@@ -1,4 +1,4 @@
-import { smoothStrokeSvgPath } from "../annotation/markups";
+import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
 import { textBlockToSvg } from "../annotation/text-note";
 import { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot } from "./plan-graphics";
 import { TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
@@ -48,10 +48,30 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
     parts.push("</defs>");
   }
   // Pictures under the linework, as printed; one the host hasn't loaded yet shows as a labelled frame.
+  let pictureDefs = 0;
   for (const im of scene.images ?? []) {
-    const href = opts.imageHref?.(im.fileId) ?? null;
+    const href = im.uri ?? opts.imageHref?.(im.fileId) ?? null;
     const box = `x="${im.at.x.toFixed(2)}" y="${im.at.y.toFixed(2)}" width="${im.size.x.toFixed(2)}" height="${im.size.y.toFixed(2)}"`;
-    if (href) parts.push(`<image ${box} href="${esc(href)}" preserveAspectRatio="none" data-figure-id="${esc(im.itemId)}"/>`);
+    if (href && (im.corners || im.clip || im.opacity !== undefined || im.grayscale)) {
+      // A site aerial: turned with its plan, cut to the viewport's crop, screened and (halftone or a black-only print) greyed.
+      const n = ++pictureDefs;
+      const defs: string[] = [];
+      if (im.clip && im.clip.length >= 3) defs.push(`<clipPath id="pic-clip-${n}"><polygon points="${im.clip.map((q) => `${q.x.toFixed(2)},${q.y.toFixed(2)}`).join(" ")}"/></clipPath>`);
+      const grey = im.grayscale || opts.monochrome;
+      if (grey) defs.push(`<filter id="pic-grey-${n}" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>`);
+      const c = im.corners;
+      const place = c
+        ? `x="0" y="0" width="1" height="1" transform="matrix(${(c.tr.x - c.tl.x).toFixed(4)} ${(c.tr.y - c.tl.y).toFixed(4)} ${(c.bl.x - c.tl.x).toFixed(4)} ${(c.bl.y - c.tl.y).toFixed(4)} ${c.tl.x.toFixed(4)} ${c.tl.y.toFixed(4)})"`
+        : box;
+      const attrs = [
+        im.clip && im.clip.length >= 3 ? ` clip-path="url(#pic-clip-${n})"` : "",
+        im.opacity !== undefined && im.opacity < 1 ? ` opacity="${im.opacity.toFixed(3)}"` : "",
+      ].join("");
+      if (defs.length > 0) parts.push(`<defs>${defs.join("")}</defs>`);
+      parts.push(
+        `<g${attrs} data-figure-id="${esc(im.itemId)}"><image ${place} href="${esc(href)}" preserveAspectRatio="none"${grey ? ` filter="url(#pic-grey-${n})"` : ""}/></g>`,
+      );
+    } else if (href) parts.push(`<image ${box} href="${esc(href)}" preserveAspectRatio="none" data-figure-id="${esc(im.itemId)}"/>`);
     else
       parts.push(
         `<rect ${box} fill="none" stroke="#9ca3af" stroke-width="0.25" stroke-dasharray="1.5 1" data-figure-id="${esc(im.itemId)}"/>`,
@@ -176,9 +196,14 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
   // Review markup strokes paint last so opaque text-block masks never hide human redlines.
   for (const s of overlayStrokes) emitStroke(s);
   for (const { markupLabel: label } of overlayStrokes) {
+    for (const { from: a, to: b } of label?.leaders ?? []) {
+      parts.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${MARKUP_LABEL_COLOR}" stroke-width="${MARKUP_LABEL_FRAME_MM}" pointer-events="none"/>`);
+    }
+  }
+  for (const { markupLabel: label } of overlayStrokes) {
     if (!label) continue;
     const { at, width, height, lines, pad, step, fontSize } = label;
-    parts.push(`<g pointer-events="none" font-family="Courier,monospace" font-size="${fontSize}" fill="#841818" stroke="none"><rect x="${at.x}" y="${at.y}" width="${width}" height="${height}" fill="white"/>`);
+    parts.push(`<g pointer-events="none" font-family="Courier,monospace" font-size="${fontSize}" fill="${MARKUP_LABEL_COLOR}" stroke="none"><rect x="${at.x}" y="${at.y}" width="${width}" height="${height}" fill="white" stroke="${MARKUP_LABEL_COLOR}" stroke-width="${MARKUP_LABEL_FRAME_MM}"/>`);
     lines.forEach((line, i) => parts.push(`<text x="${at.x + pad}" y="${at.y + pad + fontSize + i * step}">${esc(line)}</text>`));
     parts.push("</g>");
   }
