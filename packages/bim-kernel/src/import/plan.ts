@@ -1,5 +1,6 @@
 import { fromSI } from "@permitzip/bim-units";
-import { lengthText } from "../display-units";
+import { distanceToOutline, dot, sub } from "../geometry";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { activeClassRegistry } from "../registry";
 import type { ObjectClass, Registry } from "../registry/types";
@@ -124,6 +125,16 @@ function carriesOwnValue(values: unknown, classId: string, recognised: string | 
   return fields.fieldsFor(classId).some((f) => f.key !== undefined && !theirs.has(f.key) && f.key in values);
 }
 
+/** Why a product stays linked when another object in the file has its GlobalId. */
+function sameIdReason(globalId: string): string {
+  return `another object in the file has the same GlobalId (${globalId}), so neither can be told apart`;
+}
+
+/** Why a product or group stays linked when a record its rule makes would take an id already used. */
+function clashReason(id: string): string {
+  return `a record made from it would have the id ${id}, which another object already has`;
+}
+
 export function planIfcImport(source: ImportSource, opts: PlanImportOptions): IfcImportPlan {
   return withModelStatePacks(opts.model, () => planInScope(source, opts));
 }
@@ -144,8 +155,30 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const notes = new Set<string>();
   const shared = new Map<string, BimElement | string>();
   const exists = (id: ElementId) => byId.has(id) || opts.model.elements[id] !== undefined;
+  /** The first of a rule's records whose id is already planned or in the model, or repeated among them. */
+  const takenId = (made: readonly BimElement[]): ElementId | null => {
+    const ids = new Set<string>();
+    for (const r of made) {
+      if (exists(r.id) || ids.has(r.id)) return r.id;
+      ids.add(r.id);
+    }
+    return null;
+  };
   /** Source ids a planned record says it came from (a product's, a group's). */
   const sourced = new Set<string>();
+  // A GlobalId the file gives to more than one storey or product: no link, host or record can say which one it means.
+  const seenIds = new Set<string>();
+  const sharedIds = new Set<string>();
+  const sharedStoreys = new Set<string>();
+  for (const storey of source.storeys) {
+    if (seenIds.has(storey.sourceId)) sharedStoreys.add(storey.sourceId);
+    seenIds.add(storey.sourceId);
+  }
+  for (const id of [...sharedStoreys]) sharedIds.add(id);
+  for (const product of source.products) {
+    if (seenIds.has(product.sourceId)) sharedIds.add(product.sourceId);
+    seenIds.add(product.sourceId);
+  }
   const push = (r: BimElement) => {
     if (exists(r.id)) throw new Error(`[bim-kernel/import] the planned id ${r.id} is already used; the import key must be unique per source`);
     records.push(r);
@@ -198,6 +231,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
   }
   for (const storey of [...source.storeys].sort((a, b) => a.elevationMm - b.elevationMm)) {
+    // A second storey with the same GlobalId: what stands on either stays linked (below), so it needs no level.
+    if (sharedStoreys.has(storey.sourceId) && storeyLevel.has(storey.sourceId)) continue;
     const key = levelName(storey.name);
     const datum = sourceDatums.get(key);
     // Name alone cannot identify the floor when a source has repeated names
@@ -388,13 +423,33 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
 
   const chosen: Array<{ product: ImportProduct; choice: Extract<ReturnType<typeof map.choose>, { ok: true }>["choice"] }> = [];
+  // Parts no class takes on their own (a stair's flights): they come in with their whole, or stay with the reason given here.
+  const partIds = new Set(source.products.flatMap((p) => p.parts ?? []));
+  const unhomed: Array<{ product: ImportProduct; leave: () => void }> = [];
   for (const product of source.products) {
     const answer = map.choose(product);
-    if (answer.ok) chosen.push({ product, choice: answer.choice });
-    else {
+    const sameId = sharedIds.has(product.sourceId) ? sameIdReason(product.sourceId)
+      : product.storeyId && sharedStoreys.has(product.storeyId) ? `the storey it is on has the same GlobalId (${product.storeyId}) as another storey, so which one it is on can't be told`
+      : null;
+    // A reader may recover a shape in a substitute frame. Even rules that only need
+    // its bounds must not use those coordinates as the product's world position.
+    const blocked = sameId ?? (product.placement === null ? product.geometry.unread ?? "its placement couldn't be read" : null);
+    if (blocked) {
+      const cls = answer.ok ? answer.choice.cls : answer.cls;
+      stay(cls?.id ?? product.entity, cls?.id ?? null, cls?.label ?? entityWords(product.entity), blocked);
+      linkedEvidence(product, blocked);
+      continue;
+    }
+    if (answer.ok) {
+      chosen.push({ product, choice: answer.choice });
+      continue;
+    }
+    const leave = () => {
       stay(answer.cls?.id ?? product.entity, answer.cls?.id ?? null, answer.cls?.label ?? entityWords(product.entity), answer.reason);
       linkedEvidence(product, answer.reason);
-    }
+    };
+    if (partIds.has(product.sourceId)) unhomed.push({ product, leave });
+    else leave();
   }
   // A product's parts (a roof's slabs) go after it, so they can come in with it.
   const wholeOrder = new Map<string, number>();
@@ -463,6 +518,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       idFor: (sourceId, suffix) => importElementId(opts.sourceKey, sourceId, suffix),
       level: levelFor,
       levelForStorey: (id) => storeyLevel.get(id) ?? null,
+      levelAt: (z, withinMm) => byElevation.reduce<Level | null>((best, l) => {
+        const off = Math.abs(l.elevationMm - z);
+        return off <= withinMm && (!best || off < Math.abs(best.elevationMm - z)) ? l : best;
+      }, null),
       partition: (level) => ({ level: level.name, zone: "Z1", discipline: cls.discipline }),
       converted: convertedRecord,
       product: (sourceId) => (productOf ??= new Map(source.products.map((p) => [p.sourceId, p]))).get(sourceId) ?? null,
@@ -496,8 +555,16 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       linkedEvidence(product, result.reason);
       continue;
     }
-    for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
     const made = namedClass(result.records, cls.id, product, registry, planned);
+    // Never stop the whole import on one product: one whose records would take an id already planned stays linked.
+    const clash = takenId(made.records);
+    if (clash) {
+      const reason = clashReason(clash);
+      stay(cls.id, cls.id, cls.label, reason);
+      linkedEvidence(product, reason);
+      continue;
+    }
+    for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
     for (const r of made.records) push(r);
     const own = made.records[made.records.length - 1];
     if (own) converted.set(product.sourceId, own.id);
@@ -515,6 +582,18 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");
     line(landed.id, landed.id, landed.label).converted += 1;
   }
+  for (const { product, leave } of unhomed) {
+    const whole = cameWith.get(product.sourceId);
+    const id = whole === undefined ? undefined : converted.get(whole);
+    if (!id) {
+      leave();
+      continue;
+    }
+    converted.set(product.sourceId, id);
+    const label = entityWords(product.entity);
+    if (convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: id, classLabel: evidenceText(label, 120) });
+    line(product.entity, null, label).converted += 1;
+  }
   const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
   if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
@@ -528,7 +607,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     for (const [sourceId, wall] of angled) {
       const id = converted.get(sourceId);
       const joins = id ? lineJoinsOf(elements, id) : null;
-      const text = joins ? angledEndNote(wall.label, wall.footprint, joins) : null;
+      const text = joins ? angledEndNote(wall.label, wall.footprint, joins, unitSystemOf(opts.model), wall.stepped === true) : null;
       if (text) note(text);
     }
   }
@@ -560,8 +639,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       console.error("[bim-kernel/import] an import rule threw on a group; the group isn't brought in", { rule: rule.id, entity: group.entity, sourceId: group.sourceId, err });
       result = { ok: false as const, reason: `the ${rule.label.toLowerCase()} rule failed on it` };
     }
+    const clash = result.ok ? takenId(result.records) : null;
     // A record that names others is written on them too, or not planned at all.
-    const unmade = result.ok ? closeLinks({ record: planned, replace }, result.records) : result.reason;
+    const unmade = !result.ok ? result.reason : clash ? clashReason(clash) : closeLinks({ record: planned, replace }, result.records);
     if (!result.ok || unmade !== null) {
       whyLeft.set(group.sourceId, unmade ?? "");
       continue;
@@ -653,22 +733,28 @@ const ANGLED_END_MM = 1;
  * The note for a wall whose ends are cut at an angle in the file when the model draws it more than 1 mm off that
  * footprint (`joins` is how it is drawn once every wall is in), or null when it comes out as the file has it. An end
  * with no wall meeting it on the same level is drawn square; one where other walls meet it too is drawn as they
- * meet.
+ * meet. `stepped`: an end is more than one cut in the file (a step, or two angles), which is never drawn as the file has it.
  */
-function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins): string | null {
-  const nearest = (p: Vec2, of: readonly Vec2[]) => Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
+function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins, units: UnitSystem, stepped: boolean): string | null {
+  // A corner halfway across a stepped end can be far from either drawn
+  // corner even when it lies on the drawn edge. Measure to the outline.
+  const nearest = (p: Vec2, of: readonly Vec2[]) => stepped ? distanceToOutline(p, of) : Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
   const [startLeft, endLeft, endRight, startRight] = joins.outline as [Vec2, Vec2, Vec2, Vec2];
-  const ends = [
-    { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style },
-    { off: Math.max(nearest(endLeft, footprint), nearest(endRight, footprint)), style: joins.cleanups[1].style },
-  ];
-  const back = Math.max(...footprint.map((p) => nearest(p, joins.outline)));
-  const worst = Math.max(back, ...ends.map((e) => e.off));
+  const start = { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style };
+  const end = { off: Math.max(nearest(endLeft, footprint), nearest(endRight, footprint)), style: joins.cleanups[1].style };
+  // A recessed cut can leave both drawn corners on the file's long sides.
+  // Include the reverse distances at the corresponding end of the wall axis.
+  for (const p of footprint) {
+    const side = dot(sub(p, joins.start), joins.u) <= joins.length / 2 ? start : end;
+    side.off = Math.max(side.off, nearest(p, joins.outline));
+  }
+  const worst = Math.max(start.off, end.off);
   if (worst <= ANGLED_END_MM) return null;
-  const off = ends.filter((e) => e.off > ANGLED_END_MM);
+  const off = [start, end].filter((e) => e.off > ANGLED_END_MM);
   const both = off.length === 2;
   const why = [...new Set(off.map((e) => (e.style === "free" ? "no wall meeting it there came in on the same level, so that end is drawn square" : "the walls meeting it there don't make the file's corner")))];
-  return `${label}: the file cuts it at an angle where it meets another wall, but ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst)} off the file's outline (${why.join("; ") || "its outline differs from the file's"}); check ${both ? "those corners" : "that corner"}`;
+  const cut = stepped ? "the file ends it in more than one cut (a step, or two angles) where it meets other walls, and" : "the file cuts it at an angle where it meets another wall, but";
+  return `${label}: ${cut} ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst, units)} off the file's outline (${why.join("; ")}); check ${both ? "those corners" : "that corner"}`;
 }
 
 /**
