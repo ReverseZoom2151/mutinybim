@@ -1,10 +1,9 @@
 import { ipcTables, nominalLabel } from "@permitzip/bim-calc";
 import {
   elementsOfKind,
+  fittingFamily,
   highestRoofTopAt,
-  isVerticalLeg,
   lengthText,
-  levelElevationOf,
   nominalInOf,
   placedConnectors,
   runNeighbours,
@@ -16,9 +15,9 @@ import {
   type PartInstance,
   type PortRef,
   type RunFitting,
-  type RunSegment,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { dist, lerp, ventPipeIndex, type P3, type SegInfo, type Tap } from "./vent-pipe-index";
 import { ventByTable } from "../calc/plumbing/vent-table";
 import { projectPlumbingSettings } from "../routing/pipe/plumbing-catalog";
 import { resolvePlumbingCodeRulesFromEntry, type ResolvedPlumbingCodeRules } from "../routing/pipe/plumbing-settings";
@@ -27,11 +26,14 @@ import {
   fixtureDfu,
   fixtureHasOwnVent,
   isAirAdmittanceValvePart,
+  isDeclaredVentThroughRoof,
   isPlumbingFixturePart,
+  isVentTakeoffBelowCenterline,
   partDefOf,
   partVentMethod,
   readPartParam,
   readPartText,
+  throughInlineDrainPart,
 } from "./venting";
 
 /**
@@ -84,7 +86,8 @@ export type VentLayoutRule =
   | "dry-vent-rise"
   | "vent-drain-back"
   | "air-admittance-valve-check"
-  | "vent-header-sizing";
+  | "vent-header-sizing"
+  | "common-vent";
 
 export const VENT_LAYOUT_RULES: readonly VentLayoutRule[] = [
   "trap-arm-length",
@@ -96,6 +99,7 @@ export const VENT_LAYOUT_RULES: readonly VentLayoutRule[] = [
   "vent-drain-back",
   "air-admittance-valve-check",
   "vent-header-sizing",
+  "common-vent",
 ];
 
 export type VentLayoutCode =
@@ -117,7 +121,8 @@ export type VentLayoutCode =
   | "aav_open_air_unverified"
   | "aav_no_open_air_vent"
   | "vent_header_limit_unknown"
-  | "vent_header_undersized";
+  | "vent_header_undersized"
+  | "double_sanitary_tee_back_to_back_wc";
 
 export interface VentLayoutFinding {
   readonly rule: VentLayoutRule;
@@ -148,6 +153,13 @@ export interface FixtureVenting {
   readonly verticalDropMm: number;
   /** The project limit for this trap size, mm. Null for self-siphoning fixtures or missing rows (reported for vented traps). */
   readonly limitMm: number | null;
+  /**
+   * Two fixture drains joined at one double fitting (back-to-back fixtures on a
+   * double sanitary tee, double fixture fitting or double wye) may share their vent
+   * at that interconnection or downstream of it (IPC 911.1 / 911.2): the
+   * fitting and the other fixtures vented there. Null if no shared vent was found.
+   */
+  readonly commonVent: { readonly fittingId: string; readonly withFixtureIds: readonly string[] } | null;
 }
 
 export interface VentLayoutAnalysis {
@@ -203,43 +215,10 @@ const MM_PER_IN = 25.4;
 const MM_PER_FT = 304.8;
 /** Two points this close are the same point; a pipe this far out of level is level (drawing tolerance, not a code limit). */
 const TOL_MM = 25;
-/** A vent pipe end this close to a drain's centre line (beyond the drain's own radius) is joined to it. */
-const TAP_TOL_MM = 50;
 /** A level piece of vent this short is a fitting's own offset, not a level run (drawing tolerance, not a code limit). */
 const LEVEL_JOG_MM = 150;
 const LIST_CAP = 8;
 const FIXTURE_CAP = 200;
-const GRID_MM = 1000;
-
-interface P3 {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-}
-
-const dist = (a: P3, b: P3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-const lerp = (a: P3, b: P3, t: number): P3 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
-
-interface SegInfo {
-  readonly seg: RunSegment;
-  readonly kind: "drain" | "vent";
-  readonly a: P3;
-  readonly b: P3;
-  readonly len: number;
-  readonly vertical: boolean;
-  readonly nominalIn: number;
-  /** Fittings hosted on the pipe, by distance from its start. */
-  readonly hosted: readonly { readonly id: string; readonly s: number }[];
-}
-
-/** A vent pipe end that lies on a drain without a link (two runs drawn to the same point). */
-interface Tap {
-  readonly ventSegId: string;
-  readonly end: "start" | "end";
-  readonly drainSegId: string;
-  readonly s: number;
-  readonly at: P3;
-}
 
 interface VentPoint {
   readonly kind: "own" | "dry" | "wet" | "stack";
@@ -279,6 +258,10 @@ interface Fixture {
   /** Vented at its own vent connector: where the vent turns up (the dry vent proper), and the level piece before it. */
   ownRise: string[];
   ownLead: string[];
+  /** The double fitting the fixture drain first joins another drain through, and the plan length of drain from the fixture to it. */
+  doubleEntry: { readonly fittingId: string; readonly planMm: number } | null;
+  /** The other fixtures on that double fitting. */
+  commonWith: Fixture[];
 }
 
 interface BranchInfo {
@@ -303,7 +286,8 @@ function refNode(els: Elements, ref: PortRef | undefined): string | null {
   return other.kind === "part" ? `${other.id}#${ref.port}` : other.id;
 }
 
-function fixtureClassOf(els: Elements, part: PartInstance): FixtureClass {
+/** What kind of fixture a part is: by its starter connection type, else by the words in its family and type name. */
+export function fixtureClassOf(els: Elements, part: PartInstance): FixtureClass {
   const def = partDefOf(els, part);
   if (!def) return "other";
   const starter = readPartParam(def, part, "default_connection_type");
@@ -322,18 +306,18 @@ const inchText = (inches: number): string => `${nominalLabel(inches)} in.`;
 const listed = (names: readonly string[]): string => (names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`);
 
 class Dwv {
-  readonly segs = new Map<string, SegInfo>();
+  readonly pipes: ReturnType<typeof ventPipeIndex>;
+  readonly segs: ReadonlyMap<string, SegInfo>;
   readonly parent = new Map<string, string | null>();
   readonly children = new Map<string, string[]>();
   /** Where flow leaves each drain pipe, as a distance from its start. */
   readonly exitS = new Map<string, number>();
-  readonly tapsOnDrain = new Map<string, Tap[]>();
-  readonly tapOfVentEnd = new Map<string, Tap>();
+  readonly tapsOnDrain: ReadonlyMap<string, readonly Tap[]>;
+  readonly tapOfVentEnd: ReadonlyMap<string, Tap>;
   readonly fixtures: Fixture[] = [];
   readonly fixtureByDrainNode = new Map<string, Fixture>();
   readonly fixtureById = new Map<string, Fixture>();
   readonly drainComponentOf = new Map<string, number>();
-  private readonly systemKinds = new Map<string, "drain" | "vent" | "other">();
   private readonly branchMemo = new Map<string, BranchInfo>();
   private readonly upstreamVentMemo = new Map<string, boolean>();
   private readonly takeoffMemo = new Map<string, string | null>();
@@ -344,8 +328,10 @@ class Dwv {
     readonly rules: ResolvedPlumbingCodeRules,
     readonly units: UnitSystem,
   ) {
-    this.indexSegments();
-    this.indexTaps();
+    this.pipes = ventPipeIndex(els);
+    this.segs = this.pipes.segs;
+    this.tapsOnDrain = this.pipes.tapsOnDrain;
+    this.tapOfVentEnd = this.pipes.tapOfVentEnd;
     this.orientDrains();
     this.indexFixtures();
   }
@@ -358,18 +344,8 @@ class Dwv {
     return lengthText(mm, this.units, { round: "up" });
   }
 
-  kindOfSystem(systemId: string): "drain" | "vent" | "other" {
-    let k = this.systemKinds.get(systemId);
-    if (!k) {
-      const sys = this.els[systemId];
-      k = sys?.kind !== "mep_system" ? "other" : sys.systemKind === "sanitary" || sys.systemKind === "grease_waste" ? "drain" : serviceOf(sys.systemKind) === "vent" ? "vent" : "other";
-      this.systemKinds.set(systemId, k);
-    }
-    return k;
-  }
-
   worldZ(levelId: string, z: number): number {
-    return levelElevationOf(this.els, levelId) + z;
+    return this.pipes.worldZ(levelId, z);
   }
 
   fittingAt(fit: RunFitting): P3 {
@@ -410,83 +386,13 @@ class Dwv {
     }
     const el = this.els[node];
     if (el?.kind === "run_segment") return this.segs.get(el.id)?.kind === "drain";
-    return el?.kind === "run_fitting" && el.domain === "pipe" && this.kindOfSystem(el.systemId) === "drain";
+    return el?.kind === "run_fitting" && el.domain === "pipe" && this.pipes.kindOfSystem(el.systemId) === "drain";
   }
 
   isVentPipe(node: string): boolean {
     const el = this.els[node];
     if (el?.kind === "run_segment") return this.segs.get(el.id)?.kind === "vent";
-    return el?.kind === "run_fitting" && el.domain === "pipe" && this.kindOfSystem(el.systemId) === "vent";
-  }
-
-  private indexSegments(): void {
-    for (const seg of elementsOfKind(this.els, "run_segment")) {
-      if (seg.domain !== "pipe") continue;
-      const kind = this.kindOfSystem(seg.systemId);
-      if (kind === "other") continue;
-      const a: P3 = { x: seg.start.x, y: seg.start.y, z: this.worldZ(seg.levelId, seg.start.z) };
-      const b: P3 = { x: seg.end.x, y: seg.end.y, z: this.worldZ(seg.levelId, seg.end.z) };
-      const hosted: { id: string; s: number }[] = [];
-      for (const id of seg.branches) {
-        const fit = this.els[id];
-        if (fit?.kind === "run_fitting" && fit.host) hosted.push({ id, s: fit.host.s });
-      }
-      hosted.sort((x, y) => x.s - y.s || (x.id < y.id ? -1 : 1));
-      this.segs.set(seg.id, { seg, kind, a, b, len: dist(a, b), vertical: isVerticalLeg({ x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }), nominalIn: nominalInOf(seg.size), hosted });
-    }
-  }
-
-  /** Vent pipe ends that sit on a drain with no link between them. */
-  private indexTaps(): void {
-    const grid = new Map<string, string[]>();
-    const cell = (x: number, y: number) => `${Math.floor(x / GRID_MM)}:${Math.floor(y / GRID_MM)}`;
-    const openVentEnds: { info: SegInfo; end: "start" | "end" }[] = [];
-    for (const info of this.segs.values()) {
-      if (info.kind === "vent") {
-        for (const end of ["start", "end"] as const) if (!info.seg.links[end]) openVentEnds.push({ info, end });
-        continue;
-      }
-      const steps = Math.max(1, Math.ceil(info.len / GRID_MM));
-      let last = "";
-      for (let i = 0; i <= steps; i++) {
-        const p = lerp(info.a, info.b, i / steps);
-        const key = cell(p.x, p.y);
-        if (key === last) continue;
-        last = key;
-        const list = grid.get(key);
-        if (list) list.push(info.seg.id);
-        else grid.set(key, [info.seg.id]);
-      }
-    }
-    for (const { info, end } of openVentEnds) {
-      const p = end === "start" ? info.a : info.b;
-      let best: Tap | null = null;
-      let bestD = Infinity;
-      const cx = Math.floor(p.x / GRID_MM);
-      const cy = Math.floor(p.y / GRID_MM);
-      const seen = new Set<string>();
-      for (let dx = -1; dx <= 1; dx++) {
-        for (let dy = -1; dy <= 1; dy++) {
-          for (const id of grid.get(`${cx + dx}:${cy + dy}`) ?? []) {
-            if (seen.has(id)) continue;
-            seen.add(id);
-            const d = this.segs.get(id) as SegInfo;
-            const t = d.len < 1e-6 ? 0 : Math.max(0, Math.min(1, ((p.x - d.a.x) * (d.b.x - d.a.x) + (p.y - d.a.y) * (d.b.y - d.a.y) + (p.z - d.a.z) * (d.b.z - d.a.z)) / (d.len * d.len)));
-            const q = lerp(d.a, d.b, t);
-            const away = dist(p, q);
-            if (away <= TAP_TOL_MM + (d.nominalIn * MM_PER_IN) / 2 && away < bestD) {
-              bestD = away;
-              best = { ventSegId: info.seg.id, end, drainSegId: id, s: t * d.len, at: q };
-            }
-          }
-        }
-      }
-      if (!best) continue;
-      this.tapOfVentEnd.set(`${info.seg.id}:${end}`, best);
-      const list = this.tapsOnDrain.get(best.drainSegId);
-      if (list) list.push(best);
-      else this.tapsOnDrain.set(best.drainSegId, [best]);
-    }
+    return el?.kind === "run_fitting" && el.domain === "pipe" && this.pipes.kindOfSystem(el.systemId) === "vent";
   }
 
   /** Where `other` joins the pipe, as a distance from its start; null when it doesn't. */
@@ -615,6 +521,8 @@ class Dwv {
           armIds: [],
           ownRise: [],
           ownLead: [],
+          doubleEntry: null,
+          commonWith: [],
         };
         this.fixtures.push(f);
         this.fixtureByDrainNode.set(node, f);
@@ -635,6 +543,8 @@ class Dwv {
       const queue = [fittingId];
       while (queue.length > 0 && found === null) {
         const id = queue.shift() as string;
+        // Keep the physical joint for drain-back and AAV checks, but it cannot protect a trap.
+        if (isVentTakeoffBelowCenterline(this.els, this.els[id])) continue;
         for (const nb of this.neighbours(id)) {
           if (seen.has(nb)) continue;
           seen.add(nb);
@@ -810,6 +720,16 @@ class Dwv {
         topZ = Math.max(topZ, info.a.z, info.b.z);
         for (const h of info.hosted) if (!this.parent.has(h.id) && this.ventTakeoffAt(h.id, new Set()) !== null) takeoffZ.push(this.pointOn(info, h.s).z);
         for (const t of this.tapsOnDrain.get(id) ?? []) takeoffZ.push(t.at.z);
+        // A vent joined to the pipe's own end outside the drain tree: a vent pipe, a vent fitting
+        // (a reducer to the vent size) or a valve on the open top. The stack goes on up as that vent (#1229).
+        for (const end of ["start", "end"] as const) {
+          const nb = refNode(this.els, info.seg.links[end]);
+          if (!nb || this.parent.has(nb)) continue;
+          const joined = nb.includes("#")
+            ? isAirAdmittanceValvePart(this.els, this.els[idOfNode(nb)])
+            : this.segs.get(nb)?.kind === "vent" || (this.els[nb]?.kind === "run_fitting" && this.ventTakeoffAt(nb, new Set()) !== null);
+          if (joined) takeoffZ.push(end === "start" ? info.a.z : info.b.z);
+        }
       } else if (this.ventTakeoffAt(id, new Set()) !== null) {
         const fit = this.els[id];
         if (fit?.kind === "run_fitting") {
@@ -817,7 +737,7 @@ class Dwv {
           linkedTopVent = true;
         }
       }
-      for (const nb of this.neighbours(id)) {
+      for (const nb of this.neighbours(id).flatMap((n) => (n.includes("#") ? throughInlineDrainPart(this.els, n) : [n]))) {
         if (seen.has(nb) || nb.includes("#")) continue;
         const ni = this.segs.get(nb);
         const el = this.els[nb];
@@ -1051,11 +971,7 @@ function ventComponents(net: Dwv): { readonly list: VentComponent[]; readonly of
             if (!comp.fixtureVents.includes(part.id)) comp.fixtureVents.push(part.id);
             comp.anchors.push({ drainSegId: null, at, ventNode: id });
           } else if (!partDefOf(net.els, part)?.connectors.some((c) => c.domain === "pipe" && (c.systemKind === "sanitary" || c.systemKind === "grease_waste" || c.systemKind === "storm"))) {
-            // A vent connector alone does not say whether the accessory opens outdoors.
-            const def = partDefOf(net.els, part);
-            const role = def && readPartParam(def, part, "default_connection_type");
-            const declared = part.planned === undefined && typeof role === "string" && role.trim().toUpperCase() === "VTR";
-            comp.terminals.push({ node: nb, at, unverifiedPart: !declared });
+            comp.terminals.push({ node: nb, at, unverifiedPart: !isDeclaredVentThroughRoof(net.els, part) });
           }
           continue;
         }
@@ -1653,7 +1569,7 @@ function checkTrapArms(net: Dwv, limits: ReadonlyMap<number, number>, out: VentL
         elementIds: [f.part.id, ...f.armIds.slice(0, LIST_CAP)],
         message: own
           ? `Estimated trap arm from the vent connector is ${net.len(f.armMm)} at ${f.name}, above ${maxFt} ft. Verify the trap weir location (${source})`
-          : `${what} is ${net.len(f.armMm)} from its vent; a ${inchText(f.trapIn)} trap allows ${maxFt} ft (${source})`,
+          : `${what} is ${net.len(f.armMm)} from its ${f.commonWith.length > 0 ? `common vent with ${f.commonWith.map((o) => o.name).join(", ")}` : "vent"}; a ${inchText(f.trapIn)} trap allows ${maxFt} ft (${source})`,
         cite: `${net.rules.codeBasis} / ${source}`,
         fixHint: own ? "verify the developed length from the trap weir to the vent fitting" : `move the vent within ${maxFt} ft of the trap`,
       });
@@ -1790,6 +1706,81 @@ function keepClause(message: string): string {
   return `${(m[1] as string).slice(0, MESSAGE_MAX - clause.length - 2).trimEnd()}… ${clause}`;
 }
 
+// ------------------------------------------------------------------ common vents (#1176)
+
+/** The hosted double fitting (two branches from opposite sides) a fixture drain first joins another drain through, if any. */
+function doubleEntryOf(net: Dwv, f: Fixture): { readonly fittingId: string; readonly planMm: number } | null {
+  let planMm = 0;
+  let node = net.parent.get(f.drainNode) ?? null;
+  for (let steps = 0; node !== null && steps < 10_000; steps++) {
+    const info = net.segs.get(node);
+    if (info) planMm += Math.hypot(info.b.x - info.a.x, info.b.y - info.a.y);
+    else if (!node.includes("#")) {
+      const el = net.els[node];
+      if (el?.kind === "run_fitting" && el.host) return el.ports.length === 2 && el.ports.some((p) => p.id === "branch_2") ? { fittingId: el.id, planMm } : null;
+    }
+    node = net.parent.get(node) ?? null;
+  }
+  return null;
+}
+
+/**
+ * Back-to-back fixtures on one double fitting (IPC 911.1 / 911.2): both fixture
+ * drains join at the same level, so they may share a vent at that interconnection
+ * or downstream of it, and each trap is measured to it (Table 909.1). A
+ * short-pattern double sanitary tee may not take back-to-back water closets
+ * unless each is at least 18 in. (horizontal developed length) away (IPC 706.3).
+ */
+function checkCommonVents(net: Dwv, out: VentLayoutFinding[]): void {
+  const byFitting = new Map<string, Fixture[]>();
+  for (const f of net.fixtures) {
+    f.doubleEntry = doubleEntryOf(net, f);
+    if (!f.doubleEntry) continue;
+    const list = byFitting.get(f.doubleEntry.fittingId);
+    if (list) list.push(f);
+    else byFitting.set(f.doubleEntry.fittingId, [f]);
+  }
+  for (const [fittingId, group] of byFitting) {
+    if (group.length < 2) continue;
+    // Sharing a drain is not evidence of sharing a vent. Both walks must
+    // reach the same vent point. Fitting restrictions apply independently.
+    for (const f of group) {
+      const v = f.vent;
+      if (!v || v.kind === "own") continue;
+      f.commonWith = group.filter((o) => o !== f && o.vent?.kind === v.kind &&
+        o.vent.elementId === v.elementId && o.vent.ventStart === v.ventStart);
+    }
+    const fit = net.els[fittingId];
+    if (fit?.kind !== "run_fitting") continue;
+    const family = fit.family ? fittingFamily(fit.family) : null;
+    const shortSanitaryTee = family?.pipe?.doubleOf === "dwv.sanitary_tee" && family.pipe.branch?.longTurn !== true;
+    const closets = group.filter((f) => f.cls === "water_closet");
+    // IPC 706.3 exception: closets each this far (horizontal developed length) from the fitting may share it (project setting; 0: no exception).
+    const minMm = net.rules.venting.backToBackWcMinIn * MM_PER_IN;
+    const near = minMm <= 0 ? closets : closets.filter((f) => (f.doubleEntry?.planMm ?? 0) < minMm - 1e-6);
+    if (shortSanitaryTee && closets.length >= 2 && near.length > 0) {
+      const distances = near.map((f) => {
+        const length = net.len(f.doubleEntry?.planMm ?? 0);
+        // A short arm can round up to the minimum in drawing units.
+        const shown = minMm > 0 && length === net.len(minMm) ? `under ${net.rules.venting.backToBackWcMinIn} in.` : length;
+        return `${f.name} ${shown} from it`;
+      });
+      out.push({
+        rule: "common-vent",
+        code: "double_sanitary_tee_back_to_back_wc",
+        severity: "error",
+        elementIds: [fittingId, ...closets.map((f) => f.part.id)],
+        anchorId: fittingId,
+        systemId: fit.systemId,
+        at: net.fittingAt(fit),
+        message: `Water closets ${closets.map((f) => f.name).join(" and ")} join back to back at the ${family?.name.toLowerCase() ?? "double sanitary tee"}, ${distances.join(", ")} (IPC 706.3)`,
+        cite: `${net.rules.codeBasis} / IPC 706.3`,
+        fixHint: minMm > 0 ? `use a double fixture fitting (long-turn), or give each water closet at least ${net.rules.venting.backToBackWcMinIn} in. of horizontal drain to the double sanitary tee` : "use a double fixture fitting (long-turn)",
+      });
+    }
+  }
+}
+
 /** Every venting layout check, from one walk of the model's drainage and vent piping. */
 export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readonly settings?: ModelState["settings"] }, rulesOverride?: ResolvedPlumbingCodeRules): VentLayoutAnalysis {
   const els = model.elements;
@@ -1814,6 +1805,7 @@ export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readon
 
   const { list: comps, of } = ventComponents(net);
   const limits = trapLimits(rules);
+  checkCommonVents(net, findings);
   checkTrapArms(net, limits, findings);
   checkWetVents(net, findings);
   checkDryVentRise(net, of, findings);
@@ -1833,6 +1825,7 @@ export function analyzeVentLayout(model: Pick<ModelState, "elements"> & { readon
       fallMm: Math.round(f.fallMm),
       verticalDropMm: Math.round(f.verticalDropMm),
       limitMm: f.selfSiphoning || maxFt === undefined ? null : Math.round(maxFt * MM_PER_FT),
+      commonVent: f.doubleEntry && f.commonWith.length > 0 ? { fittingId: f.doubleEntry.fittingId, withFixtureIds: f.commonWith.map((o) => o.part.id) } : null,
     };
   });
 
