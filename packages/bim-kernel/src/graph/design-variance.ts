@@ -171,13 +171,15 @@ export function reviewNativeDesignVariance(baseline: ModelState, detailed: Model
   return { ...body, digest: hash(body) };
 }
 
-export function designDeviationApprovalBytes(register: NativeDesignVarianceRegister, rowId: string, rationale: string): Uint8Array {
+/** Sign for the authorized project even when the model and frozen gate are identical in another project. */
+export function designDeviationApprovalBytes(register: NativeDesignVarianceRegister, rowId: string, rationale: string, projectId: string): Uint8Array {
+  if (!named(projectId)) throw new Error("A deviation approval requires an exact project ID.");
   const { digest, ...body } = register;
   const row = register.rows.find((candidate) => candidate.id === rowId);
   if (digest !== hash(body) || !row || row.state === "unchanged" || row.state === "unresolved" || !row.affected.length || !rationale.trim() || rationale.length > 1000) {
     throw new Error("Approve one exact resolved deviation with an affected artifact and a rationale.");
   }
-  return canonicalBytes({ kind: "native-design-deviation-approval/v1", registerDigest: digest, rowId, rationale: rationale.trim() });
+  return canonicalBytes({ kind: "native-design-deviation-approval/v2", projectId, registerDigest: digest, rowId, rationale: rationale.trim() });
 }
 
 /** Host-only signature verification. Does not publish approval, write a gate, or grant access. */
@@ -199,8 +201,8 @@ export async function verifyNativeDesignDeviation(input: {
   if (gateSignature.status !== "valid" || gate.gate.frozenBy.kind !== "person" || !samePerson(gateSignature.signer, gate.gate.frozenBy)) {
     throw new Error("Verify the signature of the frozen feasibility gate first.");
   }
-  const bytes = designDeviationApprovalBytes(register, rowId, rationale);
+  const bytes = designDeviationApprovalBytes(register, rowId, rationale, projectId);
   const reviewer = await host.identities.verifyEnvelope(signature, bytes);
   if (reviewer.status !== "valid" || !host.canApprove(reviewer.signer, discipline)) throw new Error("An authorized reviewer has not approved this exact deviation.");
-  return { registerDigest: register.digest, gateDigest: gate.digest, rowId, discipline, baselineSigner: gateSignature.signer, approvedBy: reviewer.signer, approvalDigest: payloadDigest(bytes) };
+  return { projectId, registerDigest: register.digest, gateDigest: gate.digest, rowId, discipline, baselineSigner: gateSignature.signer, approvedBy: reviewer.signer, approvalDigest: payloadDigest(bytes) };
 }

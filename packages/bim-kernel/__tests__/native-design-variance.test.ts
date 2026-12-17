@@ -7,7 +7,7 @@ import {
 } from "../src";
 import { modelStateDigest } from "../src/lifecycle/freeze";
 import { GATE_FROZEN_SIGNOFF_KIND, gateFreezeSignoffPayload } from "../src/lifecycle/gate-freeze";
-import { isGateRecord } from "../src/lifecycle/records";
+import { isGateRecord, type GateElement } from "../src/lifecycle/records";
 import { floor } from "./g7-fixtures";
 
 const AT = "2026-11-02T15:00:00Z";
@@ -52,10 +52,14 @@ function specimen() {
     { fact: fact("clearance"), affectedIds: ["detailed-specification", "detailed-plan"] }, { fact: fact("width"), affectedIds: [] },
     { fact: fact("remove"), affectedIds: ["detailed-plan"], removalId: "removal-record" }, { fact: fact("missing"), affectedIds: [] }, { fact: fact("added"), affectedIds: [] },
   ];
-  const body = { seq: 1, projectId: PROJECT, baseModelId: MODEL, recordKind: GATE_FROZEN_SIGNOFF_KIND, subjectId: gate.id, actorUserId: FREEZER, payload: gateFreezeSignoffPayload(gate) };
+  return { baseline, detailed, gate, selected, ...freezeChain(gate, PROJECT) };
+}
+
+function freezeChain(gate: GateElement, projectId: string) {
+  const body = { seq: 1, projectId, baseModelId: MODEL, recordKind: GATE_FROZEN_SIGNOFF_KIND, subjectId: gate.id, actorUserId: FREEZER, payload: gateFreezeSignoffPayload(gate) };
   const unsigned: SignoffRecord = { ...body, prevHash: SIGNOFF_GENESIS, recordHash: signoffRecordHash(SIGNOFF_GENESIS, signoffFields(body)) };
   const signoffs = [{ ...unsigned, signatureEnvelope: writeSignatureEnvelope(tester.sign(FREEZER, signoffSignedBytes(unsigned))) }];
-  return { baseline, detailed, gate, selected, signoffs, unsigned };
+  return { signoffs, unsigned };
 }
 
 it("compares actual frozen and detailed revisions without changing either and distinguishes absence from sourced removal", () => {
@@ -80,12 +84,12 @@ it("verifies both native signatures, refuses stale/regrafted selections, and lea
   const report = reviewNativeDesignVariance(baseline, detailed, gate, "mechanical", selected);
   const rowId = report.rows.find((row) => row.fact.key === "clearance")!.id;
   const rationale = "Keep the revised access clearance in the detailed plan and specification.";
-  const signature = tester.sign(REVIEWER, designDeviationApprovalBytes(report, rowId, rationale));
+  const signature = tester.sign(REVIEWER, designDeviationApprovalBytes(report, rowId, rationale, PROJECT));
   const input = { ...state, projectId: PROJECT, discipline: "mechanical", rowId, rationale, signature };
   const host = { identities, canApprove: (signer: { subject: string }, discipline: string) => signer.subject === REVIEWER && discipline === "mechanical" };
   const frozenBytes = JSON.stringify(gate);
   const baselineDigest = modelStateDigest(baseline);
-  await expect(verifyNativeDesignDeviation(input, host)).resolves.toMatchObject({ gateDigest: gate.digest, approvedBy: { subject: REVIEWER }, baselineSigner: { subject: FREEZER } });
+  await expect(verifyNativeDesignDeviation(input, host)).resolves.toMatchObject({ projectId: PROJECT, gateDigest: gate.digest, approvedBy: { subject: REVIEWER }, baselineSigner: { subject: FREEZER } });
   await expect(verifyNativeDesignDeviation({ ...input, signoffs: [unsigned] }, host)).rejects.toThrow(/signature of the frozen/);
   await expect(verifyNativeDesignDeviation({ ...input, projectId: "foreign-project" }, host)).rejects.toThrow(/sign-off chain/);
   await expect(verifyNativeDesignDeviation(input, { ...host, canApprove: () => false })).rejects.toThrow(/authorized reviewer/);
@@ -96,4 +100,23 @@ it("verifies both native signatures, refuses stale/regrafted selections, and lea
   expect(JSON.stringify(gate)).toBe(frozenBytes);
   expect(modelStateDigest(baseline)).toBe(baselineDigest);
   expect(savedDesignFactEvidence(baseline, fact("clearance"))[0]?.value).toBe(900);
+});
+
+it("requires a fresh project-specific review even when a clone has its own valid feasibility signature", async () => {
+  const { baseline, detailed, gate, selected } = specimen();
+  const discipline = "mechanical";
+  const report = reviewNativeDesignVariance(baseline, detailed, gate, discipline, selected);
+  const rowId = report.rows.find((row) => row.fact.key === "clearance")!.id;
+  const rationale = "Retain the increased clearance on the plan.";
+  const approval = (projectId: string) => tester.sign(REVIEWER, designDeviationApprovalBytes(report, rowId, rationale, projectId));
+  const host = { identities, canApprove: (signer: { subject: string }) => signer.subject === REVIEWER };
+  const projectId = "synthetic-clone";
+  const { signoffs } = freezeChain(gate, projectId);
+  const input = { baseline, detailed, gate, selected, discipline, rowId, rationale, projectId, signoffs };
+  expect(() => approval("")).toThrow(/project ID/);
+  expect(() => approval(" synthetic-clone ")).toThrow(/project ID/);
+  await expect(verifyNativeDesignDeviation({ ...input, signature: approval(PROJECT) }, host)).rejects.toThrow(/approved this exact deviation/);
+  await expect(verifyNativeDesignDeviation({ ...input, signature: approval(projectId) }, host)).resolves.toMatchObject({
+    projectId, registerDigest: report.digest, gateDigest: gate.digest,
+  });
 });
