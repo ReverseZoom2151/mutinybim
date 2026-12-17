@@ -1,5 +1,6 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
+import type { PartExportClass } from "../parts";
 import type { VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
 
@@ -36,6 +37,12 @@ export interface ImportExtrusion {
   readonly outerBound?: true;
   /** Planes cutting the top off, set with `TOP_CUTS` (see `ImportTopCut`). Set only when every cut was read. */
   readonly topCuts?: readonly ImportTopCut[];
+  /**
+   * Planes cutting the foot off, set with `FOOT_CUTS` (or with `TOP_CUTS` when its top is cut too): as `topCuts`
+   * upside down, each normal pointing down into the part that is cut off (its z below zero). Set only when every cut
+   * was read.
+   */
+  readonly footCuts?: readonly ImportTopCut[];
 }
 
 /**
@@ -60,11 +67,21 @@ export interface ImportTopCut {
 export const TOP_CUTS = "cut along its top";
 
 /**
+ * `ImportGeometry.unread` for a shape that was read exactly except that planes cut its foot off (a wall standing on
+ * a stair or a ramp, or raised off its floor), and its top isn't cut: as `TOP_CUTS`, the cuts kept on the extrusion
+ * (`footCuts`) for a rule that can keep a base that isn't level (a wall's body profile).
+ */
+export const FOOT_CUTS = "cut along its foot";
+
+/**
  * `ImportGeometry.unread` for a shape that was read exactly except that its outline has holes. A reader gives this
  * reason only when the holes are the one thing unread, and then puts them on the extrusion (`holes`), so a rule
  * for a kind that can have holes may take them; every other rule refuses the shape as before.
  */
 export const OUTLINE_WITH_HOLES = "an outline with holes";
+
+/** The option an import choice carries when its product came to its class because no class is homed on it (`ObjectClassIfc.takesUnclassed`). */
+export const UNCLASSED_OPTION = "unclassed";
 
 /** What the reader understood of a product's shape. */
 export interface ImportGeometry {
@@ -73,6 +90,11 @@ export interface ImportGeometry {
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
   /** Why the shape couldn't be read exactly ("a curved surface", "a boolean cut"), when it couldn't. */
   readonly unread: string | null;
+  /**
+   * The reader traced the whole uncut product to one exact extrusion or a single mesh of simple
+   * faces (world coordinates, ordered outwards). The kernel still has to match it to the saved box.
+   */
+  readonly boxEvidence?: "extrusion" | { readonly faces: readonly (readonly ImportPoint[])[] };
 }
 
 /**
@@ -178,6 +200,14 @@ export interface ImportProduct {
    * of them takes the product when no class names its own entity. Absent: none.
    */
   readonly generalEntities?: readonly string[];
+  /**
+   * The reader says its entity is a physical element (an `IfcElement` of the building, not a space, grid, port,
+   * opening or annotation). With no class homed on its entity, such a product comes in through the class that takes
+   * the unclassed (`ObjectClassIfc.takesUnclassed`), when its solid matches a box. Absent: not known to be one.
+   */
+  readonly physical?: boolean;
+  /** Present only when a generic part can be written back under its original entity and classifications. */
+  readonly partExportClass?: PartExportClass;
   readonly predefinedType: string | null;
   readonly objectType: string | null;
   readonly name: string | null;
@@ -221,6 +251,10 @@ export interface ImportProduct {
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
   /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
   readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
+  /** Measured occurrence attributes, by schema name and in canonical SI. Separate from property sets. */
+  readonly measuredAttributes?: Readonly<Record<string, Measure>>;
+  /** Other complete readings of the same source attributes, also in canonical SI. Compare each as a unit. */
+  readonly measuredAttributeAlternatives?: readonly Readonly<Record<string, Measure>>[];
   /** Length properties whose units the reader settled, by set and property name. */
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
@@ -247,6 +281,11 @@ export interface ImportProduct {
     readonly spec?: string;
   };
   readonly ports: readonly ImportPort[];
+  /**
+   * The products the file makes it of (`IfcRelAggregates`), by `sourceId`, in the file's order: a roof's slabs, a
+   * stair's flights and landings. Set only on a roof or a stair that has no shape of its own. Absent: none.
+   */
+  readonly parts?: readonly string[];
   /**
    * A fitting's make as the file names it (the library family's id) and the values of its settings, each with the
    * setting it is of (`parameter.name` is the family's key, `parameter.unit` the unit it stores a number in). Absent:
@@ -440,7 +479,12 @@ export interface IfcImportPlan {
 
 /** What a rule writes for one product. */
 export type ImportRuleResult =
-  | { readonly ok: true; readonly records: readonly BimElement[] }
+  | {
+      readonly ok: true;
+      readonly records: readonly BimElement[];
+      /** Its parts (`ImportProduct.parts`) these records are made of: they come in with it, not on their own. */
+      readonly madeOf?: readonly string[];
+    }
   | { readonly ok: false; readonly reason: string };
 
 /** A 2D outline helper's answer. */

@@ -32,8 +32,10 @@ export * from "./runner";
 export * from "./conformance";
 export * from "./schemas";
 export * from "./kit-parts";
+export * from "./kit-acoustics";
 export * from "./kit-routes";
 export * from "./kit-building";
+export type { MaterialFlowZone, MaterialFlowRoute, MaterialFlowEquipment, MaterialFlowFootprints, MaterialFlowSpec, MaterialFlowReport } from "./kit-material-flow";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion, ConnectorDisposition, ConnectorDispositionStatus, ConnectorRole, OpenEnd, OpenEndDisposition, OpenEndKind } from "@permitzip/bim-kernel";
 export * from "./kit-documents";
 export * from "./kit-markups";
@@ -57,5 +59,7 @@ export * from "./recipe-catalog";
 export * from "./starters";
 export * from "./examples";
 export * from "./standard-notes";
+export type { HandoffSnapshot, HandoffSourcePin, HandoffSourceReceipt, HandoffValue } from "./handoff-evidence";
 
+export type { NativeSubsystemAssembly, NativeSubsystemAssemblyReceipt } from "@permitzip/bim-kernel";
 export { stairArrivalDependencies } from "./stair-reads";

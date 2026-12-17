@@ -1,7 +1,8 @@
-import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
+import { OUTLINE_WITH_HOLES, polygonAreaAndCentroid, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
-import { cappedPrism, clipTopCut, withTopCut } from "./top-cuts";
+import { trimmedBox } from "./box-trims";
+import { cappedPrism, clipFootCut, clipTopCut, withFootCut, withTopCut } from "./top-cuts";
 
 /**
  * Placements and the solids the importer reads exactly (round 9 I9): local
@@ -16,6 +17,8 @@ import { cappedPrism, clipTopCut, withTopCut } from "./top-cuts";
 
 /** What to read beyond the bounds of a mesh. */
 export interface ReadShapeOptions {
+  /** Product axes for bounding circular extrusions in placement coordinates as well as world coordinates. */
+  readonly boundsFrame?: Frame;
   /**
    * Read a faceted brep that is one footprint pushed straight up as that extrusion (see `meshPrism`). For walls and
    * slabs only: a brep beam or a lying member is upright too, and reading it as a vertical prism would turn it on its end.
@@ -44,7 +47,9 @@ export interface ReadShapeOptions {
   readonly notchedPrisms?: boolean;
   /**
    * Read planes cutting an upright solid's top (a half-space clipping it, or a brep's top faces) as its top cuts
-   * (`ImportTopCut`, see `top-cuts.ts`). For walls: a wall's body profile keeps a top that isn't level.
+   * (`ImportTopCut`, see `top-cuts.ts`), and planes cutting its foot as its foot cuts; and a half-space that takes a
+   * slab right across a box off it as the smaller box left (see `box-trims.ts`). For walls: a wall's body profile
+   * keeps a top and a foot that aren't level.
    */
   readonly topCuts?: boolean;
 }
@@ -106,9 +111,11 @@ export interface ShapeReading {
   holed?: boolean;
   /** Planes cutting a solid's top were read as its top cuts. Only that: `unread` says anything else that wasn't read. */
   topCut?: boolean;
+  /** Planes cutting a solid's foot were read as its foot cuts. Only that: `unread` says anything else that wasn't read. */
+  footCut?: boolean;
 }
 
-function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
+export function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
   return token?.kind === "list" && token.items.length === dimensions && token.items.every((v) => v.kind === "number" && Number.isFinite(v.value));
 }
 
@@ -191,6 +198,18 @@ export class GeometryReader {
     return placed;
   }
 
+  /** Whether a product's shape has a Body with something in it (not only an axis, a footprint or a box). */
+  hasBody(t: StepToken | undefined): boolean {
+    const reps = this.entity(t)?.args[2];
+    return reps?.kind === "list" && reps.items.some((ref) => this.isBody(ref));
+  }
+
+  isBody(ref: StepToken | undefined): boolean {
+    const rep = this.entity(ref);
+    const [label, items] = [rep?.args[1], rep?.args[3]];
+    return label?.kind === "string" && label.value.toLowerCase() === "body" && items?.kind === "list" && items.items.length > 0;
+  }
+
   /** Direct items of a single Body representation, in the order readShape visits them. */
   bodyItems(t: StepToken | undefined): readonly StepToken[] {
     const shape = this.entity(t);
@@ -211,12 +230,61 @@ export class GeometryReader {
     return items.length === 1 && this.readsRectangularSolid(items[0]);
   }
 
-  readsRectangularSolid(t: StepToken | undefined): boolean {
+  private extrusionProfile(t: StepToken | undefined): ReadEntity | null {
     const solid = this.entity(t);
-    if (solid?.type !== "IFCEXTRUDEDAREASOLID" || solid.args.length !== 4) return false;
-    if (solid.args[1]?.kind !== "null" && !this.readsAxisPlacement(solid.args[1], 3)) return false;
-    if (!this.readsDirection(solid.args[2], 3) || !this.positive(solid.args[3])) return false;
-    const profile = this.entity(solid.args[0]);
+    if (solid?.type !== "IFCEXTRUDEDAREASOLID" || solid.args.length !== 4) return null;
+    if (solid.args[1]?.kind !== "null" && !this.readsAxisPlacement(solid.args[1], 3)) return null;
+    if (!this.readsDirection(solid.args[2], 3) || !this.positive(solid.args[3])) return null;
+    return this.entity(solid.args[0]);
+  }
+
+  /** Validate the straight-edged extrusions the writer emits, including triangular facets. */
+  readsPolygonalExtrusion(t: StepToken | undefined): boolean {
+    return this.readsStraightProfile(t, "polygon");
+  }
+
+  /** A plain rectangle or a complete straight loop. Never a profile represented only by its envelope. */
+  readsBoxProfile(t: StepToken | undefined): boolean {
+    return this.readsStraightProfile(t, "box");
+  }
+
+  private readsStraightProfile(t: StepToken | undefined, shape: "polygon" | "box"): boolean {
+    const profile = this.extrusionProfile(t);
+    if (profile?.args[0]?.kind !== "enum" || profile.args[0].value !== "AREA") return false;
+    if (profile.type === "IFCRECTANGLEPROFILEDEF") return this.rectangularProfile(profile);
+    if (profile.type !== "IFCARBITRARYCLOSEDPROFILEDEF" || profile.args.length !== 3) return false;
+    const curve = this.entity(profile.args[2]);
+    if (curve?.type === "IFCPOLYLINE") {
+      const refs = curve.args[0];
+      if (refs?.kind !== "list" || refs.items.length < 4 || (shape === "box" && refs.items.length !== 5)) return false;
+      for (const ref of refs.items) {
+        const point = this.entity(ref);
+        if (point?.type !== "IFCCARTESIANPOINT" || !numberList(point.args[0], 2)) return false;
+      }
+      // Box evidence checks corners in the kernel. A direct export needs its own closed, non-empty outline.
+      if (shape === "box") return true;
+      const points = this.curvePoints(curve);
+      if (!points) return false;
+      const first = points[0]!;
+      const last = points[points.length - 1]!;
+      if (first.x !== last.x || first.y !== last.y) return false;
+      const { areaMm2 } = polygonAreaAndCentroid(points);
+      return Number.isFinite(areaMm2) && areaMm2 > 0;
+    }
+    if (shape !== "box" || curve?.type !== "IFCINDEXEDPOLYCURVE") return false;
+    const points = this.entity(curve.args[0]);
+    const coords = points?.args[0];
+    if (points?.type !== "IFCCARTESIANPOINTLIST2D" || coords?.kind !== "list" || !coords.items.every((c) => numberList(c, 2))) return false;
+    // curvePoints validates every segment and drops only a closing index. Without segments
+    // the kernel must also see the repeated closing point to distinguish an open outline.
+    return curve.args[1]?.kind === "null" ? coords.items.length === 5 : segmentsClose(curve);
+  }
+
+  readsRectangularSolid(t: StepToken | undefined): boolean {
+    return this.rectangularProfile(this.extrusionProfile(t));
+  }
+
+  private rectangularProfile(profile: ReadEntity | null): boolean {
     return profile?.type === "IFCRECTANGLEPROFILEDEF" && profile.args.length === 5
       && (profile.args[2]?.kind === "null" || this.readsAxisPlacement(profile.args[2], 2))
       && this.positive(profile.args[3]) && this.positive(profile.args[4]);
@@ -234,7 +302,7 @@ export class GeometryReader {
       && Number.isFinite(Math.hypot(...ratios.items.map((v) => v.value))) && ratios.items.some((v) => v.value !== 0);
   }
 
-  private readsAxisPlacement(t: StepToken | undefined, dimensions: 2 | 3): boolean {
+  readsAxisPlacement(t: StepToken | undefined, dimensions: 2 | 3): boolean {
     const axis = this.entity(t);
     if (axis?.type !== (dimensions === 3 ? "IFCAXIS2PLACEMENT3D" : "IFCAXIS2PLACEMENT2D") || axis.args.length !== dimensions) return false;
     const point = this.entity(axis.args[0]);
@@ -292,15 +360,22 @@ export class GeometryReader {
       const members = curve.args[0]?.kind === "list" ? curve.args[0].items : [];
       curve = members.length === 1 ? this.entity(members[0]) : null;
     }
+    const pts = this.closedCurvePoints(curve);
+    if (!pts) return null;
+    const inside = (v: number, lo: number, size: number) => v >= lo - FOOTPRINT_IN_BOX_MM && v <= lo + size + FOOTPRINT_IN_BOX_MM;
+    if (!pts.every((p) => inside(p.x, corner.x, dx) && inside(p.y, corner.y, dy))) return null;
+    return { base: pts.map((p) => apply(frame, { x: p.x, y: p.y, z: corner.z })), along: rotate(frame, { x: 0, y: 0, z: dz }) };
+  }
+
+  /** A measurable boundary must actually close, including an indexed curve's last segment. */
+  closedCurvePoints(curve: ReadEntity | null): { x: number; y: number }[] | null {
     const read = this.curvePoints(curve);
     // An indexed curve's explicit segments that end where they start close it; `curvePoints` leaves that last point off.
     const pts = read && read.length > 0 && segmentsClose(curve) ? [...read, read[0] as { x: number; y: number }] : read;
     const first = pts?.[0];
     const last = pts?.[pts.length - 1];
     if (!pts || !first || !last || Math.hypot(first.x - last.x, first.y - last.y) > MESH_PRISM_MM || pts.length < 4) return null;
-    const inside = (v: number, lo: number, size: number) => v >= lo - FOOTPRINT_IN_BOX_MM && v <= lo + size + FOOTPRINT_IN_BOX_MM;
-    if (!pts.every((p) => inside(p.x, corner.x, dx) && inside(p.y, corner.y, dy))) return null;
-    return { base: pts.map((p) => apply(frame, { x: p.x, y: p.y, z: corner.z })), along: rotate(frame, { x: 0, y: 0, z: dz }) };
+    return pts;
   }
 
   /** One IfcShapeRepresentation's items under `frame`, into `out`. */
@@ -350,6 +425,20 @@ export class GeometryReader {
         };
         out.extrusions.push(extrusion);
         for (const p of base) out.points.push(p, add(p, along));
+        // A sampled circle can miss its extrema. Project each bounds axis onto the two
+        // transformed section axes to find the actual support points, including for mapped items.
+        if (extrusion.circle && opts.boundsFrame) {
+          const { centre, radius } = extrusion.circle;
+          const f = opts.boundsFrame;
+          for (const axis of [IDENTITY.x, IDENTITY.y, IDENTITY.z, f.x, f.y, f.z]) {
+            const x = dot(axis, local.x), y = dot(axis, local.y);
+            const projection = Math.hypot(x, y);
+            if (!projection) continue;
+            const offset = mul(add(mul(local.x, x), mul(local.y, y)), radius / projection);
+            const high = add(centre, offset), low = add(centre, mul(offset, -1));
+            out.points.push(high, low, add(high, along), add(low, along));
+          }
+        }
         return;
       }
       case "IFCBOOLEANCLIPPINGRESULT":
@@ -358,14 +447,26 @@ export class GeometryReader {
         this.item(e.args[1] ?? { kind: "null" }, frame, first, depth + 1, opts);
         // Revit often writes a cut whose plane lies on the wall's face: it removes nothing, so the wall reads as uncut.
         const cuts = !this.removesNothing(e, frame, first);
+        const one = cuts && opts.topCuts && !first.unread && !first.holed && first.extrusions.length === 1 && !first.extrusions[0]?.circle ? (first.extrusions[0] as ImportExtrusion) : null;
         // A plane cutting the top off one upright extrusion: kept on it, for a wall to take as its top.
-        const top = cuts && opts.topCuts && !first.unread && !first.holed && first.extrusions.length === 1 && !first.extrusions[0]?.circle ? clipTopCut(this, e, frame) : null;
-        out.extrusions.push(...(top ? [withTopCut(first.extrusions[0] as ImportExtrusion, top)] : first.extrusions));
-        out.points.push(...first.points);
+        const top = one ? clipTopCut(this, e, frame) : null;
+        // A plane cutting the foot off (level or not): kept on it, for a wall to take as its foot, so the rule knows the
+        // foot was cut wherever it now starts.
+        const foot = one && !top ? clipFootCut(this, e, frame) : null;
+        // A plane square to a box that takes a slab off it right across (an end, one face): the box left.
+        const trimmed = one && !top && !foot ? trimmedBox(this, e, frame, one) : null;
+        if (trimmed) {
+          out.extrusions.push(trimmed);
+          for (const p of trimmed.base) out.points.push(p, add(p, trimmed.along));
+        } else {
+          out.extrusions.push(...(top ? [withTopCut(one as ImportExtrusion, top)] : foot ? [withFootCut(one as ImportExtrusion, foot)] : first.extrusions));
+          out.points.push(...first.points);
+        }
         if (first.holed) out.holed = true;
         if (first.topCut || top) out.topCut = true;
+        if (first.footCut || foot || trimmed?.footCuts) out.footCut = true;
         if (first.unread) out.unread ??= first.unread;
-        if (cuts && !top) out.unread ??= "cut by another shape";
+        if (cuts && !top && !trimmed && !foot) out.unread ??= "cut by another shape";
         return;
       }
       case "IFCMAPPEDITEM": {
@@ -400,17 +501,12 @@ export class GeometryReader {
       }
       case "IFCFACETEDBREP": {
         // ArchiCAD writes many walls as a brep (its "elements with junctions" export): one that is a straight upright prism reads as one.
-        let prism = opts.meshPrisms ? this.meshPrism(e.args[0], frame) : opts.meshPrismsAlong ? this.meshPrismAlong(e.args[0], frame) : null;
-        if (typeof prism === "string" && opts.slottedPrisms) prism = this.slottedPrism(e.args[0], frame) ?? prism;
-        if (typeof prism === "string" && opts.notchedPrisms) {
-          const notched = this.notchedPrism(e.args[0], frame);
-          if (typeof notched !== "string") prism = notched;
-        }
-        if (typeof prism === "string" && opts.topCuts) prism = cappedPrism(this, e.args[0], frame, MESH_PRISM_MAX_FACES) ?? prism;
+        const prism = opts.meshPrisms ? this.shellPrism(e.args[0], frame, opts) : opts.meshPrismsAlong ? this.meshPrismAlong(e.args[0], frame) : null;
         if (prism && typeof prism !== "string") {
           out.extrusions.push(prism);
           if (prism.holes) out.holed = true;
           if (prism.topCuts) out.topCut = true;
+          if (prism.footCuts) out.footCut = true;
           for (const p of prism.base) out.points.push(p, add(p, prism.along));
           return;
         }
@@ -422,11 +518,14 @@ export class GeometryReader {
       case "IFCFACEBASEDSURFACEMODEL":
       case "IFCSHELLBASEDSURFACEMODEL": {
         const sets = e.args[0]?.kind === "list" ? e.args[0].items : [];
-        // One closed set of faces is a solid like a brep's shell (Revit writes "Compound Ceiling" coverings so): a prism reads as one.
-        const prism = opts.meshPrisms && sets.length === 1 && this.closedFaces(sets[0]) ? this.meshPrism(sets[0], frame) : null;
+        // One closed set of faces is a solid like a brep's shell (Revit writes "Compound Ceiling" coverings and some
+        // walls so): it reads as a brep's would, a prism, a slotted prism or a prism with its top cut.
+        const prism = opts.meshPrisms && sets.length === 1 && this.closedFaces(sets[0]) ? this.shellPrism(sets[0], frame, opts) : null;
         if (prism && typeof prism !== "string") {
           out.extrusions.push(prism);
           if (prism.holes) out.holed = true;
+          if (prism.topCuts) out.topCut = true;
+          if (prism.footCuts) out.footCut = true;
           for (const p of prism.base) out.points.push(p, add(p, prism.along));
           return;
         }
@@ -437,6 +536,22 @@ export class GeometryReader {
       default:
         out.unread ??= `a ${e.type.replace(/^IFC/, "").toLowerCase()} shape`;
     }
+  }
+
+  /**
+   * A closed shell read as an upright solid, by each reader `opts` asks for in turn: a prism (`meshPrism`), one with
+   * thin slots cut into it (`slottedPrism`), one with shallow notches (`notchedPrism`), one with its top cut
+   * (`cappedPrism`). Else, in words, why it isn't a prism.
+   */
+  private shellPrism(shellRef: StepToken | undefined, frame: Frame, opts: ReadShapeOptions): ImportExtrusion | string {
+    let prism = this.meshPrism(shellRef, frame);
+    if (typeof prism === "string" && opts.slottedPrisms) prism = this.slottedPrism(shellRef, frame) ?? prism;
+    if (typeof prism === "string" && opts.notchedPrisms) {
+      const notched = this.notchedPrism(shellRef, frame);
+      if (typeof notched !== "string") prism = notched;
+    }
+    if (typeof prism === "string" && opts.topCuts) prism = cappedPrism(this, shellRef, frame, MESH_PRISM_MAX_FACES) ?? prism;
+    return prism;
   }
 
   /**
@@ -815,7 +930,7 @@ export class GeometryReader {
   }
 
   /** IfcCartesianTransformationOperator3D (uniform scale) as a frame. */
-  private operator(t: StepToken | undefined): Frame {
+  operator(t: StepToken | undefined): Frame {
     const e = this.entity(t);
     if (!e) return IDENTITY;
     const o = this.point(e.args[2]) ?? { x: 0, y: 0, z: 0 };

@@ -60,6 +60,7 @@ function partGroup(name: string, kind: string | undefined, library: EquipmentPar
 
 function displayOf(kind: Kind | undefined, stored: UnitCode | undefined, preferred: UnitCode | undefined, profile: DisplayProfile | undefined): UnitCode | undefined {
   if (stored === undefined) return undefined
+  if (stored === 'kVA') return stored
   if (kind === 'length' && !profile) return 'ft'
   if (profile && kind) {
     try {
@@ -191,9 +192,10 @@ export function inspectorSections(
   return groupParametersByFacet(items, options.facets ?? BUILTIN_FACET_REGISTRY).map((g) => ({ id: g.id, facet: g.facet, label: g.label, parameters: g.items }))
 }
 
-/** The value a part holds for a parameter: its own, else its type's, else the default. */
+/** The editable value: explicit instance input for opt-in fields, effective value otherwise. */
 export function storedValue(type: PartTypeDefinition, part: PartInstance, p: InspectorParameter): ParamValue | undefined {
   if (p.scope === 'type') return type.typeValues[p.name] ?? p.def?.default
+  if (p.def?.showDefaultAsBlank) return part.values[p.name]
   return part.values[p.name] ?? type.typeValues[p.name] ?? p.def?.default
 }
 

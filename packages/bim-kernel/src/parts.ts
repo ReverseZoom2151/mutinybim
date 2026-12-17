@@ -1,4 +1,4 @@
-import { fromSI, isLegacyParamUnit, isUnitCode, kindsOfUnit, LEGACY_PARAM_UNIT_SUFFIXES, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS, toSI, UNITS, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
+import { parameterUnit, fromSI, isLegacyParamUnit, isUnitCode, kindsOfUnit, LEGACY_PARAM_UNIT_SUFFIXES, LEGACY_PARAM_UNITS, PARAM_UNIT_BINDINGS, toSI, UNITS, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { ClassId, ParameterDef } from "./registry/types";
 import type { Discipline, ParamValue, PartInstance, PartTypeElement, Vec2 } from "./types";
@@ -145,6 +145,8 @@ export const paramDefSchema = z.object({
   choices: z.array(z.string().min(1).max(80)).min(1).max(50).optional(),
   required: z.boolean().optional(),
   default: paramValueSchema.optional(),
+  /** The editor starts this instance input blank; the default still drives geometry when unset. */
+  showDefaultAsBlank: z.boolean().optional(),
   /** Computed from other parameters (part-model/formula.ts); such a parameter can't be set by type or instance values. */
   formula: z.string().trim().min(1).max(400).optional(),
 });
@@ -190,7 +192,7 @@ export function parameterOfParamDef(p: ParamDef, scope: "instance" | "type", cla
     case "angle":
       return { ...base, valueType: "quantity", kind: "angle", unit: "deg", storedUnit: "deg" };
     case "number": {
-      const b = paramUnitBinding(p.unit) ?? PARAM_UNIT_BINDINGS.none;
+      const b = paramUnitBinding(parameterUnit(p)) ?? PARAM_UNIT_BINDINGS.none;
       return { ...base, valueType: "quantity", kind: b.kind, unit: b.unit, storedUnit: b.unit };
     }
     case "boolean":
@@ -415,6 +417,13 @@ export const connectorSchema = z.object({
 });
 export type PartConnector = z.infer<typeof connectorSchema>;
 
+/** A checked class mapping keeps the occurrence and type classifications separate, including an unset occurrence. */
+const partExportClassSchema = z.object({
+  occurrence: z.string().min(1).max(80).nullable(),
+  type: z.string().min(1).max(80),
+});
+export type PartExportClass = z.infer<typeof partExportClassSchema>;
+
 export const partSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("builtin"), libraryVersion: z.string().min(1).max(40) }),
   z.object({
@@ -441,8 +450,19 @@ export const partSourceSchema = z.discriminatedUnion("kind", [
    * Written only to peers advertising `GEOMETRY_SOLID_PROGRAM_2_FEATURE`.
    */
   z.object({ kind: z.literal("script"), key: z.string().min(1).max(120).optional(), version: z.string().min(1).max(40).optional() }),
-  /** Brought in from a linked IFC model (import/): the entity and type name it was, as a box of its extent. */
-  z.object({ kind: z.literal("ifc"), entity: z.string().min(1).max(80), typeName: z.string().min(1).max(200), boundingBoxGeometry: z.literal(true) }),
+  /**
+   * Brought in from a linked IFC model (import/): the entity and type name it was, as a box of its extent, and its
+   * effective predefined type when the file says one. Only a checked exact generic import opts into
+   * retaining the class on export. Other imports and old files carry provenance alone.
+   */
+  z.object({
+    kind: z.literal("ifc"),
+    entity: z.string().min(1).max(80),
+    predefinedType: z.string().min(1).max(80).optional(),
+    exportClass: partExportClassSchema.optional(),
+    typeName: z.string().min(1).max(200),
+    boundingBoxGeometry: z.literal(true),
+  }),
 ]);
 
 /** Default mounting/hosting behavior declared by a part type (discipline-neutral). */
@@ -1499,7 +1519,8 @@ export function formatParam(def: ParamDef | undefined, value: ParamValue): strin
   if (typeof value === "string") return value;
   if (def?.kind === "length") return formatLengthImperial(value);
   if (def?.kind === "angle") return `${Math.round(value * 100) / 100}°`;
-  const unit = def?.unit ?? "none";
+  const unit = def ? parameterUnit(def) ?? "none" : "none";
+  if (isUnitCode(unit) && kindsOfUnit(unit).includes("power_apparent")) return `${value}${unitSuffix(unit)}`;
   const rounded = Math.abs(value) >= 100 ? Math.round(value) : Math.round(value * 100) / 100;
   return `${rounded}${unitSuffix(unit)}`;
 }
