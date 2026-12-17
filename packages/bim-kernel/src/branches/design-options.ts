@@ -47,20 +47,23 @@ export type DesignOptionEvidence = { readonly status: "unreviewed"; readonly rea
 };
 
 const limit = 24;
-const text = (value: string) => typeof value === "string" && value.trim().length > 0 && value.length <= 160;
+const boundedText = (value: string, max: number) => typeof value === "string" && value.length <= max && value.trim().length > 0;
+const text = (value: string) => boundedText(value, 160);
+// Native level, slab and space IDs use the same limit as the state_at history read.
+const recordId = (value: string) => boundedText(value, 200);
 const own = (elements: SnapshotElements, id: string) => Object.hasOwn(elements, id) ? elements[id] : undefined;
 
 export function designOptionBriefProblem(brief: DesignOptionBrief): string | null {
-  if (!text(brief.title) || !text(brief.envelopeId) || brief.sources.length > 12 || !brief.sources.every(text) ||
+  if (!text(brief.title) || !recordId(brief.envelopeId) || brief.sources.length > 12 || !brief.sources.every(text) ||
       brief.program.length < 1 || brief.program.length > limit) return "Name a brief, its native envelope and up to 24 program spaces.";
   const ids = new Set([brief.envelopeId, SITE_ID]);
   if ((brief.levelIds?.length ?? 0) > 8) return "Name up to eight native levels for an elevation check.";
   for (const id of brief.levelIds ?? []) {
-    if (!text(id) || ids.has(id)) return "Name distinct native level IDs that are not program or envelope IDs.";
+    if (!recordId(id) || ids.has(id)) return "Name distinct native level IDs that are not program or envelope IDs.";
     ids.add(id);
   }
   for (const row of brief.program) {
-    if (!text(row.id) || !text(row.label) || ids.has(row.id) || row.minimumArea?.kind !== "area" ||
+    if (!recordId(row.id) || !text(row.label) || ids.has(row.id) || row.minimumArea?.kind !== "area" ||
         !Number.isFinite(row.minimumArea.value) || row.minimumArea.value <= 0 ||
         (row.priority !== "required" && row.priority !== "preferred")) {
       return "Use distinct stable space IDs and positive typed minimum areas with explicit priorities.";
@@ -107,6 +110,8 @@ function shapeOf(el: BimElement, id: string, levels: readonly Level[] | undefine
 }
 
 export function designOptionSelectedIds(brief: DesignOptionBrief): readonly string[] {
+  // BIMScript selects records before measuring. Reject invalid or oversized requests before any reads.
+  if (designOptionBriefProblem(brief)) return [];
   return [SITE_ID, brief.envelopeId, ...(brief.levelIds ?? []), ...brief.program.map((row) => row.id)];
 }
 

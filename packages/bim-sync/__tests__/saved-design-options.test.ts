@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, asRevision, layoutDesignOptionPair, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, designOptionBriefProblem, designOptionSelectedIds, layoutDesignOptionPair, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
 import { InMemoryBranchHost, readSavedDesignOptions, type SavedDesignOptionsSpec, type SyncClient } from "../src";
 import { attach, avery, expectAnswer, jordan, settle, type Attached } from "./support/b8-branch-host";
@@ -16,8 +16,26 @@ const post = async (attached: Attached, command: Command) => {
   if (attached.outcomes.at(-1)?.status !== "committed") throw new Error(JSON.stringify(attached.outcomes.at(-1)));
 };
 
+test("native record IDs follow the history protocol limit and invalid briefs request no records", () => {
+  const brief: SavedDesignOptionsSpec["brief"] = {
+    title: "Native plan", sources: [], envelopeId: "e".repeat(200), levelIds: ["l".repeat(200)],
+    program: [{ id: "s".repeat(200), label: "Space", minimumArea: measure("area", 1, "m2"), priority: "required" }],
+  };
+  expect(designOptionBriefProblem(brief)).toBeNull();
+  expect(designOptionSelectedIds(brief)).toHaveLength(4);
+  for (const invalid of [
+    { ...brief, envelopeId: "e".repeat(201) },
+    { ...brief, title: "t".repeat(161) },
+    { ...brief, program: Array.from({ length: 25 }, (_, i) => ({ ...brief.program[0]!, id: "space-" + i })) },
+  ]) {
+    expect(designOptionBriefProblem(invalid)).not.toBeNull();
+    expect(designOptionSelectedIds(invalid)).toEqual([]);
+  }
+});
+
 test.each([
   { modelId: "office-fitout", upperId: "L2", lockedArea: 4, plannedWidth: 3500, optionalLabel: "Studio" },
+  { modelId: "long-id", upperId: "L".repeat(200), lockedArea: 4, plannedWidth: 3500, optionalLabel: "Studio" },
   { modelId: "service-depot", upperId: "l-02", lockedArea: 6, plannedWidth: 4000, optionalLabel: "Receiving bay" },
 ])("compares genuine saved native options and detects a moved locked outline on $modelId", async ({ modelId, upperId, lockedArea, plannedWidth, optionalLabel }) => {
   const initial: ModelState = { modelId, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -26,7 +44,7 @@ test.each([
   const clients = [author.client];
   try {
     await settle();
-    // The upper ID matches the lower name exactly or after human name normalization.
+    // The upper ID collides with the lower name in two cases. The third uses the full native ID length.
     await post(author, { type: "create_level", levelId: "L1", name: "L2", elevationMm: 0 });
     await post(author, { type: "create_level", levelId: upperId, name: "Upper", elevationMm: 3000 });
     await post(author, { type: "create_element", elementId: "shell", kind: "slab", levelId: "L1",
@@ -85,6 +103,23 @@ test.each([
       expect(pair.frames[1]!.outlines[0]!.points[i]!.x - point.x).toBeCloseTo(275, 9);
       expect(pair.frames[1]!.outlines[0]!.points[i]!.y).toEqual(point.y);
     });
+    // A separate editor commits after version_list and before state_at. The review must
+    // read the requested revision through the read-only connection, never the new head.
+    let advanced = false;
+    const interleaved: Pick<SyncClient, "confirmedModel" | "request"> = {
+      confirmedModel: () => a.reader.client.confirmedModel(),
+      async request(msg, timeoutMs) {
+        if (msg.type === "state_at" && !advanced) {
+          await post(a.editor, { type: "edit_space", spaceId: "held", outline: rect(lockedArea * 500, 2000, 500) });
+          advanced = true;
+        }
+        return a.reader.client.request(msg, timeoutMs);
+      },
+    };
+    const duringEdit = new Map<string, Pick<SyncClient, "confirmedModel" | "request">>(readers);
+    duringEdit.set(a.branch.modelId, interleaved);
+    expect(await readSavedDesignOptions(author.client, duringEdit, spec)).toEqual(report);
+    expect(advanced).toBe(true);
     const moved = { ...spec, options: [spec.options[0]!, { ...spec.options[1]!, saved: pin(upstairs) }] };
     const missingLevel = await readSavedDesignOptions(author.client, readers, moved);
     expect(missingLevel).toMatchObject({ options: [
