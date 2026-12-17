@@ -645,6 +645,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(value(far).messages?.join(" | ")).toMatch(/VC-FD1 .*2 in\. trap allows 8 ft \(IPC Table 909\.1\)/);
   }, 120_000);
 
+  it("door-clearance-mep: a drain stack in front of an exterior door is an error; a pipe above the head and a sink beside it are clear", async () => {
+    type Out = { findings?: { severity: string; elements: string[]; message: string }[]; ibc?: string[]; landing60in?: string[]; linkedDoors?: number; parameters?: { name: string; value: unknown }[] };
+    const r = await run("door-clearance-mep");
+    const out = (r.report?.find((x) => x.label === "Door clearance")?.value ?? {}) as Out;
+    expect(r.label).toMatch(/^Door DC-1: [1-9]\d* clearance finding\(s\) on the drain stack; overhead pipe and sink clear$/);
+    const door = ofKind(r.model, "opening").find((o) => field<string>(o, "mark") === "DC-1");
+    expect(door).toBeDefined();
+    expect(out.findings?.length).toBeGreaterThan(0);
+    for (const f of out.findings ?? []) {
+      expect(f).toMatchObject({ severity: "error" });
+      expect(f.elements).toContain(door?.id);
+      expect(f.message).toMatch(/Door DC-1 \(exterior\).*landing.*IRC R311\.3\/VRC 36 in\./);
+    }
+    expect(out.ibc?.join(" | ")).toMatch(/2021 IBC 1010\.1\.5\/VCC 44 in\./);
+    expect(out.landing60in?.join(" | ")).toMatch(/60 in\. set/);
+    expect(out.linkedDoors).toBe(0);
+    expect(out.parameters?.map((p) => p.name)).toEqual(["code_basis", "landing_depth_in", "width_allowance_in"]);
+  }, 120_000);
+
   it("title-block-fit: long values wrap to fit and pass Print Proof; a value too long for any slot and a plan under the title block are reported", async () => {
     const r = await run("title-block-fit");
     expect(r.label).toBe("Fit long title block values and proof the sheets");
@@ -668,6 +687,25 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(r.label).toBe(`Shaft riser: unit 1 north and unit 2 south at 8'-6"; 1 opposed-takeoff warning(s) on the level main`);
   }, 120_000);
 
+  it("copy-to-typical-floors: unit 1B's runs, tap, diffusers and soffit copied to Levels 2 and 3 with links rewired and the main's end open (#1275)", async () => {
+    const r = await run("copy-to-typical-floors");
+    const levelOf = (id: string) => field<string>(r.model.elements[id], "levelId");
+    // 13 elements per floor: 2 diffusers, the trunk's 2 segments and 2 fittings, the branch's 3 segments and 3 fittings (its tap included), the soffit.
+    for (const [token, level] of [["2b", "Level 2"], ["3b", "Level 3"]] as const) {
+      const ids = Object.keys(r.model.elements).filter((id) => id.includes(`-${token}-`));
+      expect(ids).toHaveLength(13);
+      const levelId = ofKind(r.model, "level").find((l) => field<string>(l, "name") === level)?.id;
+      expect(new Set(ids.map(levelOf))).toEqual(new Set([levelId]));
+      expect(field<{ segmentId: string }>(r.model.elements[`sa-${token}-br-f3`], "host")?.segmentId).toBe(`sa-${token}-trunk-s1`);
+      expect(field<{ neck: { elementId: string } }>(r.model.elements[`sd-${token}-1`], "links")?.neck.elementId).toBe(`sa-${token}-trunk-f2`);
+      expect(field<{ start?: unknown }>(r.model.elements[`sa-${token}-trunk-s1`], "links")?.start).toBeUndefined();
+      expect(field<number>(r.model.elements[`soffit-${token}-1`], "heightMm")).toBeCloseTo(9 * 304.8, 3);
+    }
+    expect(field<string>(r.model.elements["sd-2b-1"], "mark")).toBe("2B-SD-1");
+    expect(field<{ end: { elementId: string } }>(r.model.elements["sa-main-s1"], "links")?.end.elementId).toBe("sa-1b-trunk-s1");
+    expect(r.label).toBe("Copied 13 elements of unit 1B from Level 1 to Level 2 and Level 3; 2 open ends where the unit meets the shared main");
+  }, 120_000);
+
   it("electrical-room: receptacles by code spacing, a circuit per room, and the panel schedule on a sheet", async () => {
     const { model: m, label } = await run("electrical-room");
     const panel = ofKind(m, "part").find((p) => field<string>(p, "mark") === "LP-1");
@@ -681,6 +719,20 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(form?.rules).toBeTruthy();
     expect(ofKind(m, "sheet").map((s) => field<string>(s, "number")).sort()).toEqual(["E-101", "E-601"]);
     expect(label).toMatch(/^\d+ receptacles \(meets NEC 210\.52\), 2 circuits on 1 unit\. LP-1 \d+ VA connected$/);
+  }, 120_000);
+
+  it("dual-rated-voltage: a 208/230 V air handler is circuited from a 120/208 V panel and loads at 208 V", async () => {
+    const { model: m, label, report } = await run("dual-rated-voltage");
+    const panel = ofKind(m, "part").find((p) => field<string>(p, "mark") === "LP-1A");
+    const unit = ofKind(m, "part").find((p) => field<string>(p, "mark") === "1A-AH");
+    const link = m.elements["ckt-1a-ah"];
+    expect([field<{ elementId: string }>(link, "source")?.elementId, field<readonly { elementId: string }[]>(link, "members")?.[0]?.elementId]).toEqual([panel?.id, unit?.id]);
+    const type = m.elements["example.air-handler.208-230"];
+    const power = field<{ connectors: readonly { id: string; voltage?: unknown; values?: Record<string, unknown> }[] }>(type, "definition")?.connectors.find((c) => c.id === "power");
+    expect(power).toMatchObject({ voltage: 230, values: { "electrical.rated_voltages": "208/230" } });
+    expect(fieldText(m.elements, unit?.id ?? "", "voltage_phase")).toBe("208/230 V 1PH");
+    expect(report?.[0]?.value).toEqual({ va: 4160, amps: 20, from: "mca" });
+    expect(label).toBe("1A-AH (208/230 V) on LP-1A (120/208 V): 4160 VA, 20 A");
   }, 120_000);
 
   it("prestressed-double-tee: the calc checks the tee through ctx.calc and puts a live block on S-502 that names it (#1224)", async () => {
