@@ -7382,17 +7382,17 @@ function buildShowcase(modelId: string): ModelState {
   const picked = (state: ModelState) => measureDesignOption(designBrief,
     Object.fromEntries(designOptionSelectedIds(designBrief).map((id) => [id, state.elements[id] ?? null])));
   const optionBase = picked(m);
-  const previewOption = (id: "sp-102" | "sp-104") => {
+  const previewOption = (id: "sp-102" | "sp-104", dxMm: number) => {
     const space = m.elements[id];
     if (space?.kind !== "space" || space.bounds.kind !== "outline") throw new Error("Showcase option sheet needs its native space outline.");
     const preview = runCmds(m, [{ type: "edit_space", spaceId: id,
-      outline: space.bounds.outline.map((point) => ({ ...point, x: point.x + 300 })) }]);
+      outline: space.bounds.outline.map((point) => ({ ...point, x: point.x + dxMm })) }]);
     return picked(preview);
   };
-  const optionPair = layoutDesignOptionPair(designBrief, optionBase, previewOption("sp-104"), previewOption("sp-102"));
+  const optionPair = layoutDesignOptionPair(designBrief, optionBase, previewOption("sp-104", -300), previewOption("sp-102", 300));
   if (optionPair.status !== "laid_out") throw new Error(`Showcase option sheet: ${optionPair.reason}`);
   m = runCmds(m, designOptionPairSheetCommands(optionPair, { sheetId: "sheet-design-option-brief", number: "G-905",
-    titles: ["A — move the studio (synthetic preview)", "B — move the retained room (synthetic preview)"] }));
+    titles: ["A — move the studio 300 mm left (synthetic preview)", "B — move the retained room 300 mm right (synthetic preview)"] }));
 
   // Linked CAD (.dwg) architectural underlays — Level 1 floor plan + vertical East-West building section.
   // Demonstrates 3D-placed CAD backgrounds in 3D, floor plans, and sections plus AI alignment verification.
