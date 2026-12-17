@@ -20,8 +20,10 @@ import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, ELECTRICAL_SCRIPT_READS, e
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
+import { S601_WEIGHT_WARNINGS } from "./showcase-precast-weights";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed";
 import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-variants";
+import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
 import { highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
@@ -839,6 +841,7 @@ describe("createShowcaseDemoModel", () => {
       "E-202",
       "E-203",
       "E-204",
+      "E-205",
       "G-023",
       "G-024",
       "G-025",
@@ -874,6 +877,7 @@ describe("createShowcaseDemoModel", () => {
       "P-105",
       "P-106",
       "P-107",
+      "P-109",
       "P-110",
       "P-501",
       "Q-001",
@@ -890,6 +894,7 @@ describe("createShowcaseDemoModel", () => {
       "S-502",
       "S-503",
       "S-504",
+      "S-601",
     ]);
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
@@ -934,6 +939,12 @@ describe("createShowcaseDemoModel", () => {
         expect(verticalExtents("showcase-sill-inherited")).toEqual([1100, 2600]);
         expect(scene.primitives.length).toBeGreaterThan(10);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("NO INSTANCE SILL OVERRIDE");
+      } else if (sh.number === "P-109") {
+        // One plan of two short walls, two doors and the demo pipes and sinks, with its note: a sparse sheet.
+        expect(scene.primitives.length).toBeGreaterThan(100);
+        const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(text).toContain("PIPES AND FIXTURES IN FRONT OF DOORS");
+        expect(text).toContain("P109-1");
       } else if (sh.number === "A-1080") {
         // One small parking deck in plan beside the printed building-code results.
         expect(scene.primitives.length).toBeGreaterThan(20);
@@ -1213,6 +1224,7 @@ describe("createShowcaseDemoModel", () => {
     expect(headings.slice(0, 2)).toEqual(["MARK", "KIND"]);
     // The schedule covers all 39 campus foundations and the four S-501 pads.
     expect(rows).toHaveLength(43);
+    for (const id of SHOWCASE_PRECAST_BAY_IDS.footings) expect(elementIds.flat()).not.toContain(id);
     expect(rows.filter((row) => row[1] === "Pad")).toHaveLength(42);
     const entry = (id: string) => rows[elementIds.findIndex((ids) => ids.includes(id))]?.slice(0, 2);
     for (const n of [1, 2, 3, 4]) expect(entry(`s501-ftg-c${n}`)).toEqual([`F${n}`, "Pad"]);
@@ -1242,14 +1254,17 @@ describe("createShowcaseDemoModel", () => {
     const lp = structuralLoadPath(model);
     // S-501's tee-on-ledge and face-hung spandrel bearings are not yet
     // represented (#1214). S-202 intentionally has no modeled supports.
+    // S-601's precast bay (#1226) is left out: the load path doesn't yet follow a tee onto a girder's ledge (#1214),
+    // and its concrete members have no catalogue section to weigh. Its seats are checked by struct.bearing_length.
+    const bay = new Set<string>(Object.values(SHOWCASE_PRECAST_BAY_IDS).flat());
     const unsupported = ["s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"];
-    expect(lp.unsupportedBeamEnds.map((u) => u.beamId).sort()).toEqual(unsupported.flatMap((id) => [id, id]).sort());
-    expect(lp.problems).toEqual([]);
+    expect(lp.unsupportedBeamEnds.filter((u) => !bay.has(u.beamId)).map((u) => u.beamId).sort()).toEqual(unsupported.flatMap((id) => [id, id]).sort());
+    expect([...lp.problems].sort()).toEqual(S601_WEIGHT_WARNINGS);
     expect(lp.beams.length).toBeGreaterThanOrEqual(68);
-    expect(lp.columns.length).toBe(52); // 48 campus columns + S-501's four PC24X24s
-    expect(lp.footings.length).toBe(43); // 38 campus pads, one pile cap and four S-501 pads
-    for (const f of lp.footings) {
+    expect(lp.columns.filter((c) => !bay.has(c.id)).length).toBe(52); // 48 campus columns + S-501's four PC24X24s
+    expect(lp.footings.filter((f) => !bay.has(f.id)).length).toBe(43); // 38 campus pads, one pile cap and four S-501 pads
+    for (const f of lp.footings.filter((x) => !bay.has(x.id))) {
       expect(f.load.total).toBeGreaterThan(0);
     }
     // RTU-1 (620 lb operating weight on East Roof) transfers into East Studio footings
