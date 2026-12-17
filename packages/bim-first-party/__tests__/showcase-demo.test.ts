@@ -26,6 +26,7 @@ import { showcaseIssueVariantSelections } from "../src/seed/showcase-issue-varia
 import { SHOWCASE_PRECAST_BAY_IDS } from "../src/seed/showcase-precast-bearing";
 import { TYPICAL_FLOOR_DIFFUSERS } from "../src/seed/showcase-typical-floors";
 import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
+import { NECK_SWAP_GRILLES } from "../src/seed/showcase-terminal-neck-swap";
 import { highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
 import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room";
 
@@ -597,8 +598,8 @@ describe("createShowcaseDemoModel", () => {
     };
 
     const l1CeilingLights = parts.filter((p) => partCategory(p) === "lighting_fixture" && p.levelId === "L1" && !p.host);
-    // The M-401 grilles and M-205 diffusers are standalone examples outside the campus.
-    const detail = new Set<string>([...AIRFLOW_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS]);
+    // The M-401 grilles, M-402 grilles and M-205 diffusers are standalone examples outside the campus.
+    const detail = new Set<string>([...AIRFLOW_GRILLES, ...NECK_SWAP_GRILLES, ...TYPICAL_FLOOR_DIFFUSERS]);
     const l1AirTerminals = parts.filter((p) => partCategory(p) === "air_terminal" && p.levelId === "L1" && !detail.has(p.id));
     expect(l1CeilingLights.length).toBeGreaterThanOrEqual(10);
     expect(l1AirTerminals.length).toBe(7);
@@ -699,7 +700,7 @@ describe("createShowcaseDemoModel", () => {
     for (const vid of ["view-diag-air", "view-oneline", "view-controls", "view-plumb-riser-water", "view-plumb-riser-dwv", "view-plumb-iso"]) {
       const v = views.find((el) => el.id === vid);
       expect(v).toBeDefined();
-      const ev = v ? evaluateDiagram(model.elements, v) : null;
+      const ev = v ? evaluateDiagram(model.elements, v, "imperial") : null;
       expect(ev?.items.length ?? 0).toBeGreaterThan(20);
     }
 
@@ -707,7 +708,7 @@ describe("createShowcaseDemoModel", () => {
     const e201 = model.elements["vp-oneline"];
     const oneLine = model.elements["view-oneline"];
     if (e201?.kind !== "viewport" || oneLine?.kind !== "view") throw new Error("Missing E-201 one-line");
-    const diagram = evaluateDiagram(model.elements, oneLine)!;
+    const diagram = evaluateDiagram(model.elements, oneLine, "imperial")!;
     expect(diagram.equipment).toEqual(expect.arrayContaining(["mdp", "hp-1", "t-1", "lp-1", "rtu-1", "rec-tl", "sd-1e", "sd-2d"]));
     expect(diagram.extent.max.x - diagram.extent.min.x).toBeLessThanOrEqual(e201.size.x);
     expect(diagram.extent.max.y - diagram.extent.min.y).toBeLessThanOrEqual(e201.size.y);
@@ -852,6 +853,7 @@ describe("createShowcaseDemoModel", () => {
       "G-700",
       "G-706",
       "G-707",
+      "G-708",
       "G-721",
       "G-901",
       "G-902",
@@ -865,10 +867,12 @@ describe("createShowcaseDemoModel", () => {
       "M-203",
       "M-204",
       "M-205",
+      "M-206",
       "M-301",
       "M-302",
       "M-303",
       "M-401",
+      "M-402",
       "M-501",
       "P-001",
       "P-101",
@@ -878,6 +882,7 @@ describe("createShowcaseDemoModel", () => {
       "P-105",
       "P-106",
       "P-107",
+      "P-108",
       "P-109",
       "P-110",
       "P-501",
@@ -923,7 +928,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "G-026" || sh.number === "G-721" || sh.number === "G-901" || sh.number === "G-902") {
         // Expanded into bordered CAD table primitives (plus live graphical plan viewports on G-721 and G-901)
         expect(scene.primitives.length).toBeGreaterThan(60);
-      } else if (sh.number === "G-706" || sh.number === "G-707") {
+      } else if (sh.number === "G-706" || sh.number === "G-707" || sh.number === "G-708") {
         expect(scene.textBlocks).toHaveLength(1);
       } else if (sh.number === "G-439") {
         expect(scene.primitives.length).toBeGreaterThanOrEqual(10);
@@ -1057,6 +1062,12 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("CLOSE A FINISHED BRANCH WITHOUT DELETING IT");
         expect(plainSvg).toContain("MEP test branch (carried into unified set)");
         expect(plainSvg).toContain("nothing is deleted");
+      }
+      if (sh.number === "G-708") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("INTEGRATE TRADES ON A SHARED BRANCH BEFORE MAIN");
+        expect(plainSvg).toContain("Plumbing (condensate interface)");
+        expect(plainSvg).toContain("A merge into Main is refused");
       }
       if (sh.number === "G-706") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -1320,7 +1331,7 @@ describe("createShowcaseDemoModel", () => {
     if (distOneLine?.kind === "view") {
       expect(distOneLine.props?.diagram?.hints?.minLoadRatingA).toBe(60);
       expect(distOneLine.props?.diagram?.hints?.phaseScope).toBe("new");
-      const ev = evaluateDiagram(model.elements, distOneLine);
+      const ev = evaluateDiagram(model.elements, distOneLine, "imperial");
       expect(ev?.items.length ?? 0).toBeGreaterThan(10);
     }
 
@@ -1352,7 +1363,7 @@ describe("createShowcaseDemoModel", () => {
     const fullOneLine = model.elements["view-oneline"];
     expect(fullOneLine?.kind).toBe("view");
     if (fullOneLine?.kind === "view") {
-      const ev = evaluateDiagram(model.elements, fullOneLine);
+      const ev = evaluateDiagram(model.elements, fullOneLine, "imperial");
       expect(ev?.items.some((it) => it.lineStyle?.tone === "halftone" && it.lineStyle?.pattern !== "dashed")).toBe(true);
       expect(ev?.items.some((it) => it.lineStyle?.tone === "halftone" && it.lineStyle?.pattern === "dashed")).toBe(true);
 
@@ -1380,7 +1391,7 @@ describe("createShowcaseDemoModel", () => {
           },
         },
       };
-      const evAfter = evaluateDiagram(model.elements, squishedView);
+      const evAfter = evaluateDiagram(model.elements, squishedView, "imperial");
       const totalBusAfter = heavyHorizSpans(evAfter?.items ?? []);
       expect(totalBusAfter).toBeLessThan(totalBusBefore - 10);
     }
@@ -1414,7 +1425,7 @@ describe("createShowcaseDemoModel", () => {
     const dist60 = model.elements["view-oneline-dist"];
     expect(dist60?.kind).toBe("view");
     if (dist60?.kind === "view") {
-      const ev60 = evaluateDiagram(model.elements, dist60);
+      const ev60 = evaluateDiagram(model.elements, dist60, "imperial");
       expect(ev60?.equipment).toContain("rtu-1");
     }
 
