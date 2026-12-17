@@ -22,6 +22,9 @@ import {
   ceilingGrid,
   ceilingGridCellCenter,
   connectionTypeOf,
+  elementTypeSize,
+  elementTypeValue,
+  elementValueSource,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
   extractSpaceAnalyticalBoundaries,
@@ -43,10 +46,15 @@ import {
   previewWallGapRepair,
   querySurfaceElevation,
   resolveLoadTemplate,
+  reviewNativeSubsystem,
+  reviewNativeSubsystemAssembly,
+  type NativeSubsystemAssembly,
+  type NativeSubsystemAssemblyReceipt,
   siteBarometricPressurePa,
   siteElevationMm,
   siteOf,
   starterConnectionType,
+  starterElementType,
   surfacesAt,
   unitSystemOf,
   wallFaceFrame,
@@ -66,6 +74,8 @@ import {
   type LoadTemplateItem,
   type LockableCategory,
   type MaterialLayer,
+  type NativeSubsystemReceipt,
+  type NativeSubsystemRecipe,
   type ParsedThermalValue,
   type PartHost,
   type PinnedSpaceUse,
@@ -85,16 +95,29 @@ import {
   type WallGapRepairPreview,
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
+import {
+  DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
+  encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
+} from "@permitzip/bim-pack-architecture";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { readCampusDisciplineHandoff } from "./kit-campus-disciplines";
+export type { CampusDisciplineHandoff, CampusDisciplineHandoffResult, CampusMemberCheck, CampusZoneCheck } from "./kit-campus-disciplines";
+import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
+export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
 import { existingLevel, levelOf } from "./levels";
+import { materialFlow } from "./kit-material-flow";
+import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
+export type { MaterialFlowAlternativesSpec, MaterialFlowAlternativesReview } from "./kit-material-flow-alternatives";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { compareWallAlternatives, type WallAlternativesResult, type WallAlternativesSpec } from "./wall-alternatives";
 import { hasSliceFeature, onWorking, onWorkingIfAny, sliceOf } from "./working";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
+export type { NativeSubsystemRecipe, NativeSubsystemReceipt } from "@permitzip/bim-kernel";
+export type { GlazingDividers } from "@permitzip/bim-pack-architecture";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -445,6 +468,8 @@ export interface OpeningSpec {
 export interface DoorSpec extends OpeningSpec {
   /** A framed glass pane in a single swing leaf. Omit to use the door type, false for a solid leaf. */
   readonly glazedLeaf?: boolean;
+  /** Opaque bars across a glazed leaf. Positions are fractions of the clear opening from the bottom and wall-start edges. */
+  readonly glazingDividers?: GlazingDividers;
   /** Door operation type (IFC4 enum or alias, e.g. `"SINGLE_SWING_RIGHT"`, `"DOUBLE_DOOR_SINGLE_SWING"`, `"SLIDING_TO_LEFT"`, `"ROLLINGUP"`, `"REVOLVING"`, `"SWING_FIXED_LEFT"`, or `"double"`, `"overhead"`). */
   readonly operation?: DoorOperation;
   /** Convenience hinge side (`"left"` or `"right"`): picks `SINGLE_SWING_LEFT` / `SINGLE_SWING_RIGHT` when `operation` is omitted, or swaps left/right on a handed operation. */
@@ -490,7 +515,33 @@ function opening(ctx: ScriptContext, openingType: string, spec: OpeningSpec, ext
   return command.elementId;
 }
 
-function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; readonly side: 1 | -1 } {
+function isGlazedSwing(glazed: unknown, operation: unknown): boolean {
+  const op = typeof operation === "string" ? operation.trim().toUpperCase() : "";
+  return glazed === true && (!op || op === "SINGLE_SWING_LEFT" || op === "SINGLE_SWING_RIGHT");
+}
+
+function requireGlazedSwing(glazed: unknown, operation: unknown): void {
+  if (!isGlazedSwing(glazed, operation)) {
+    throw new Error("Use glazingDividers on a left or right single swing door with glazedLeaf set to true.");
+  }
+}
+
+function checkInheritedDividers(value: unknown, width: number, height: number): void {
+  if (value !== undefined && !readGlazingDividers(value, width, height)) {
+    throw new Error("The type's dividers do not fit this door. Set new positions or use {} for a single pane.");
+  }
+}
+
+function glazedDoor(ctx: ScriptContext, doorId: string) {
+  const door = ctx.model.get(doorId);
+  if (door.kind !== "opening" || door.openingType !== "door") throw new Error(`${doorId} is not a door.`);
+  return onWorking(ctx, "building.glazingDividers", ({ elements }) => {
+    requireGlazedSwing(elementTypeValue(elements, door, GLAZED_LEAF_KEY), resolveDoorOperation(door, elements));
+    return { width: door.width, height: door.height, source: elementValueSource(elements, door, GLAZING_DIVIDERS_KEY) };
+  });
+}
+
+function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly values: Values; readonly side: 1 | -1 } {
   const extra: Record<string, string | number | boolean> = {};
   let op = spec.operation ? normalizeDoorOperation(spec.operation) : undefined;
   if (spec.hinge) {
@@ -503,11 +554,32 @@ function resolveDoorSpecValues(spec: DoorSpec): { readonly values: Values; reado
     extra["architecture.door_handing"] = handing;
     if (!op) op = handing === "RH" || handing === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
   }
-  if (op) extra["architecture.door_operation"] = op;
+  if (op) extra[DOOR_OPERATION_KEY] = op;
   if (spec.glazedLeaf !== undefined && op && op !== "SINGLE_SWING_LEFT" && op !== "SINGLE_SWING_RIGHT") {
     throw new Error("Use glazedLeaf on a left or right single swing door, or omit it for other operations.");
   }
-  if (spec.glazedLeaf !== undefined) extra["architecture.glazed_leaf"] = spec.glazedLeaf;
+  if (spec.glazedLeaf !== undefined) extra[GLAZED_LEAF_KEY] = spec.glazedLeaf;
+  if (spec.values?.[GLAZING_DIVIDERS_KEY] !== undefined) throw new Error("Set glazingDividers directly on the door so its panes can be checked.");
+  if (spec.glazingDividers !== undefined || spec.typeId !== undefined) {
+    // Match create_hosted's size precedence before staging the single door edit.
+    const type = onWorking(ctx, "building.door", ({ elements }) => {
+      if (!spec.typeId) return null;
+      const saved = elements[spec.typeId];
+      return saved?.kind === "element_type" ? { values: saved.values, size: elementTypeSize(saved) } : starterElementType(spec.typeId);
+    });
+    const effective = (key: string) => extra[key] ?? spec.values?.[key] ?? type?.values?.[key];
+    const glazed = effective(GLAZED_LEAF_KEY);
+    const operation = effective(DOOR_OPERATION_KEY);
+    const inherited = type?.values?.[GLAZING_DIVIDERS_KEY];
+    if (spec.glazingDividers !== undefined || (inherited !== undefined && isGlazedSwing(glazed, operation))) {
+      requireGlazedSwing(glazed, operation);
+      const width = spec.width ? mm(spec.width, "Width") : type?.size?.widthMm;
+      const height = spec.height ? mm(spec.height, "Height") : type?.size?.heightMm ?? 2134;
+      if (width === undefined) throw new Error("Give the door's width or use a sized door type.");
+      if (spec.glazingDividers === undefined) checkInheritedDividers(inherited, width, height);
+      else extra[GLAZING_DIVIDERS_KEY] = encodeGlazingDividers(spec.glazingDividers, width, height, onWorking(ctx, "building.door", unitSystemOf));
+    }
+  }
   const swingUpper = spec.swing ? spec.swing.toUpperCase() : undefined;
   if (swingUpper === "INWARD" || swingUpper === "OUTWARD") extra["architecture.door_swing"] = swingUpper;
   if (spec.fireRating !== undefined) extra["arch.fire_rating"] = spec.fireRating;
@@ -759,7 +831,7 @@ const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,
   typeId: true, mark: true, material: true, frameDepth: true, external: true,
   values: true, id: true, operation: true, hinge: true, swing: true,
-  handing: true, fireRating: true, glazedLeaf: true,
+  handing: true, fireRating: true, glazedLeaf: true, glazingDividers: true,
 });
 const WINDOW_OPTIONS = knownOptionKeys<WindowSpec>({
   wall: true, along: true, width: true, height: true, sill: true, side: true,
@@ -778,7 +850,7 @@ const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
 });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
-  values: true, onSlab: true, onWall: true, zone: true, id: true,
+  values: true, onSlab: true, onWall: true, mount: true, zone: true, id: true,
 });
 
 function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
@@ -790,6 +862,12 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
 }
 
 export const building = {
+  readCampusFootprints,
+  scaffoldCampus,
+  readCampusDisciplineHandoff,
+  /** Review named handling routes and equipment against saved plan footprints. */
+  materialFlow,
+  compareMaterialFlowAlternatives,
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
   setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
     if (unitSystem !== "imperial" && unitSystem !== "metric") {
@@ -1609,8 +1687,20 @@ export const building = {
   /** A door in a wall with full operation, swing direction, hinge side, handing, and fire rating support; returns its id. */
   door(ctx: ScriptContext, spec: DoorSpec): string {
     assertKnownOptions(spec, DOOR_OPTIONS, "door");
-    const { values, side } = resolveDoorSpecValues(spec);
+    const { values, side } = resolveDoorSpecValues(ctx, spec);
     return opening(ctx, "door", spec, values, side);
+  },
+  /** Read the effective layout, including type values. A single pane returns {}. */
+  glazingDividers(ctx: ScriptContext, doorId: string): GlazingDividers {
+    const { width, height, source } = glazedDoor(ctx, doorId);
+    return readGlazingDividers(source.value, width, height) ?? {};
+  },
+  /** Replace the layout, use {} for one pane, or reset to the door type with null. */
+  setGlazingDividers(ctx: ScriptContext, doorId: string, layout: GlazingDividers | null): void {
+    const { width, height, source } = glazedDoor(ctx, doorId);
+    if (layout === null) checkInheritedDividers(source.typeValue, width, height);
+    const value = layout === null ? null : encodeGlazingDividers(layout, width, height, onWorking(ctx, "building.setGlazingDividers", unitSystemOf));
+    ctx.edit({ type: "set_element_values", elementIds: [doorId], values: { [GLAZING_DIVIDERS_KEY]: value } });
   },
   /** Flip an existing door's hinge/hand (`"hinge"`), swing face (`"swing"`), or both (`"both"`). */
   flipDoor(ctx: ScriptContext, doorId: string, which: "hinge" | "swing" | "both" = "swing"): void {
@@ -2434,6 +2524,7 @@ export interface PlaceSpec {
   readonly height?: Measure;
   readonly rotationDeg?: number;
   readonly mark?: string;
+  readonly mount?: PlacePart["mount"];
   readonly values?: NonNullable<PlacePart["values"]>;
   /** Stands on a slab or roof (its id): the part's base follows the slab's top. */
   readonly onSlab?: string;
@@ -2445,6 +2536,20 @@ export interface PlaceSpec {
   readonly onWall?: WallMountSpec | "nearest";
   readonly zone?: string;
   readonly id?: string;
+}
+
+/** A catalog member at an authored fixed pose, inside an explicit service zone. */
+export interface SubsystemMemberPlacement {
+  readonly id: string;
+  readonly type: string;
+  readonly level: string;
+  readonly zone: string;
+  readonly at: PlanPoint;
+  readonly height: Measure;
+  readonly rotationDeg: number;
+  readonly mark?: string;
+  readonly mount?: PlacePart["mount"];
+  readonly values?: PlaceSpec["values"];
 }
 
 function resolveWallMount(
@@ -2500,6 +2605,28 @@ export const equipment = {
   setPosition(ctx: ScriptContext, partIds: string | readonly string[], position: string): void {
     ctx.edit({ type: "set_part_position", ids: typeof partIds === "string" ? [partIds] : [...partIds], position });
   },
+  /** Place a bounded assembly of already-defined native parts; it does not create, guess or route any connection. */
+  placeSubsystem(ctx: ScriptContext, members: readonly SubsystemMemberPlacement[]): readonly PlacedPart[] {
+    if (members.length < 2 || members.length > 100) throw new ScriptRunError("A subsystem layout needs 2 to 100 authored members.");
+    const seen = new Set<string>();
+    for (const member of members) {
+      if (!member.id.trim() || !member.zone.trim() || !Number.isFinite(member.rotationDeg)) {
+        throw new ScriptRunError("Each subsystem member needs an ID, a zone, and finite authored rotation.");
+      }
+      if (seen.has(member.id) || ctx.model.find(member.id)) throw new ScriptRunError(`Subsystem member "${member.id}" must have a fresh, unique model ID.`);
+      seen.add(member.id);
+    }
+    return members.map((member) => equipment.place(ctx, member));
+  },
+
+  /** Review the exact placed parts, connector references and authored route path. Unresolved interfaces are not connected. */
+  reviewSubsystem(ctx: ScriptContext, recipe: NativeSubsystemRecipe): NativeSubsystemReceipt {
+    return onWorking(ctx, "equipment.reviewSubsystem", (model) => reviewNativeSubsystem(model, recipe));
+  },
+  /** Review named boundaries between native equipment groups without authoring connections. */
+  reviewSubsystemAssembly(ctx: ScriptContext, input: NativeSubsystemAssembly): NativeSubsystemAssemblyReceipt {
+    return onWorking(ctx, "equipment.reviewSubsystemAssembly", (model) => reviewNativeSubsystemAssembly(model, input));
+  },
 
   /** Places one part (equipment, a fixture, a device) on a level; connect it with `routes.along({ from: placed.connector("supply") })`. */
   place(ctx: ScriptContext, spec: PlaceSpec): PlacedPart {
@@ -2525,6 +2652,7 @@ export const equipment = {
       ...(spec.height ? { offsetMm: mm(spec.height, "Height") } : {}),
       ...(rotationDeg !== undefined ? { rotationDeg } : {}),
       ...(spec.mark ? { mark: spec.mark } : {}),
+      ...(spec.mount ? { mount: spec.mount } : {}),
       ...(spec.values ? { values: spec.values } : {}),
       ...(host ? { host } : {}),
       ...(spec.zone ? { zone: spec.zone } : {}),

@@ -44,6 +44,7 @@ export * from "./reference-display";
 export * from "./drawing/sheet";
 export * from "./drawing/svg";
 export * from "./documents";
+export * from "./documents/component-catalog";
 export * from "./commands/views";
 export * from "./commands/batch";
 export * from "./schedules/schedule";
@@ -55,6 +56,7 @@ export * from "./layout/sheet-layout";
 export * from "./layout/one-line";
 export * from "./drawing/views";
 export * from "./drawing/sheet-proof";
+export { STANDARD_SHEET_CAP_RATIO, usesCourier } from "./drawing/printed-text";
 export * from "./drawing/title-block-definition";
 export * from "./drawing/title-block";
 export * from "./project-parameters";
@@ -72,6 +74,7 @@ export * from "./commands/levels";
 export * from "./routing/types";
 export * from "./routing/rules";
 export * from "./routing/geometry";
+export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamiliesOf, doubleFamilyFor, isDoubleBranch, singleFamilyOf } from "./routing/hosted-double";
 export * from "./routing/topology";
 export * from "./routing/commands";
 export * from "./routing/route-height";
@@ -192,6 +195,7 @@ export * from "./qto";
 export * from "./drawing/issue-variants";
 export * from "./drawing/deliverable-matrix";
 export * from "./drawing/deliverable-approval";
+export * from "./drawing/phase-readiness";
 // Authoring helpers for add-ons: field-provider writers and readers, form-schedule grids, room-outline geometry.
 export { pushTo } from "./collections";
 export * as fieldProviderSupport from "./fields/providers/support";
@@ -274,6 +278,7 @@ export { joinedEndFollowers, carryJoinedEndsOfReshape } from "./joins/carry";
 export * from "./materials";
 // Sheet review markups: non-printing felt-tip marker & highlighter ink on sheets (`documents:sheet_markups`).
 export * from "./annotation/markups";
+export * from "./annotation/markup-owners";
 export * from "./annotation/markup-commands";
 // Station-elevation profile views (`views:profile`), graphic scale bars, and survey/plan annotation primitives.
 export * from "./drawing/profile-view";
@@ -322,10 +327,11 @@ export * from "./branches/history-graph";
 // Dated coordination over explicitly supplied, content-pinned native models.
 export * from "./coordination/federation";
 export * from "./coordination/federation-scene";
+export * from "./coordination/native-subsystems";
 // Shared revision-carried 3D spatial occlusion, convex visibility culling & surface-material index.
 export * from "./spatial-occlusion";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
-export { readActiveCodeAdoptions, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
+export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
 export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
 export { roundBore } from "./placement/area-holes";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
