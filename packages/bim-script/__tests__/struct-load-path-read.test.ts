@@ -199,6 +199,7 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
     const result = lp?.beams.find((b) => b.id === beam.id);
     expect(result).toBeDefined();
     expect(result?.maxDeflection).toBeUndefined();
+    expect(lp?.basis).toContain("self-weight only for beams and columns with catalogue sections");
     expect(lp?.problems).toEqual(expect.arrayContaining([expect.stringContaining("own weight isn't counted")]));
     if (where === "member") expect(lp?.beams.find((b) => b.id === "b-2")?.maxDeflection).toBeGreaterThan(0);
     // Blank values still allow the legacy name. An explicit unknown name remains visible.
