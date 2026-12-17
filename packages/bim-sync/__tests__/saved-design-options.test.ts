@@ -260,6 +260,20 @@ test("durably retains two native option rounds and reopens exact history without
       return reader ? { actorId: (principal === "owner" ? avery : jordan).id, canPublish: principal === "owner", reader } : null;
     }, () => "2026-01-01T00:00:00.000Z");
     expect(await catalog.publish("guest", modelId, first.serialized)).toEqual({ state: "not_available" });
+    // Every grant must refer to the same native actor, even if all models are readable.
+    for (const scenario of ["mixed", "oversized", "revoked"] as const) {
+      let baseReads = 0;
+      const denied = new SavedDesignOptionCatalog(store, async (_principal: string, exact) => {
+        const reader = exact === modelId ? author.client : readers.get(exact);
+        if (!reader) return null;
+        if (exact === modelId) baseReads++;
+        const actorId = scenario === "oversized" ? "x".repeat(201)
+          : scenario === "mixed" && exact === models[1] ? jordan.id : avery.id;
+        return { actorId, reader, canPublish: scenario !== "revoked" || baseReads === 1 };
+      });
+      expect(await denied.publish("owner", modelId, first.serialized)).toEqual({ state: "not_available" });
+      expect(store.snapshot()).toEqual([]);
+    }
     const firstEntry = await catalog.publish("owner", modelId, first.serialized);
     expect(firstEntry).toMatchObject({ state: "published", entry: { id: first.receipt.digest, round: "First round", publishedBy: avery.id } });
     expect(await catalog.publish("owner", modelId, first.serialized)).toEqual(firstEntry);
