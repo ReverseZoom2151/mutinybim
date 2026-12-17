@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { canonicalJson } from "./canonical";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
@@ -213,6 +214,13 @@ export const partCommandSchemas = [
     /** The revision to undo: one of your own changes. Undoing an undo is redo. */
     revision: z.number().int().min(1),
   }),
+  z.object({
+    type: z.literal("discard_branch_changes"),
+    /** Elements to take back to Main's version at the branch's start (created → removed, deleted → back with their ids, edited → Main's record). */
+    ids: z.array(idSchema).min(1).max(500),
+    /** Why, in words, for the approval card and history. */
+    reason: z.string().trim().min(1).max(200).optional(),
+  }),
 ] as const;
 
 export const partCommandSchema = z.discriminatedUnion("type", [...partCommandSchemas]);
@@ -221,6 +229,11 @@ export type PartCommand = z.infer<typeof partCommandSchema>;
 export interface CommandContext {
   /** Committed changesets from the undo target revision onward (undo only). */
   readonly history?: readonly Changeset[];
+  /**
+   * `discard_branch_changes` only: Main's records and connections at the
+   * branch's base for the ids it names, read by the model server. A client can't send it.
+   */
+  readonly branchBase?: BranchBase;
   /** Who is asking (undo only: you may undo only your own changes). */
   readonly actorId?: string;
   /** The checked actor deciding the command (questions record who asked, answered and replied). */
@@ -1209,7 +1222,7 @@ function touchedBy(cs: Changeset): ElementId[] {
  * (undo, undo walks back in order); a redo (an undo of an undo) stands again.
  * An undo of `revision` itself or of anything before it is never cancelled.
  */
-function standingSince(history: readonly Changeset[], revision: number): Changeset[] {
+function standingSince(history: readonly Changeset[], revision: number): { standing: Changeset[]; cancelled: Set<number> } {
   const later = history.filter((cs) => cs.revision > revision).sort((a, b) => b.revision - a.revision);
   const cancelled = new Set<number>();
   const standing: Changeset[] = [];
@@ -1221,7 +1234,12 @@ function standingSince(history: readonly Changeset[], revision: number): Changes
     }
     standing.push(cs);
   }
-  return standing;
+  return { standing, cancelled };
+}
+
+/** Revisions canceled by a standing undo. Undoing an undo reinstates the original revision. */
+export function undoneRevisions(history: readonly Changeset[]): ReadonlySet<number> {
+  return standingSince(history, 0).cancelled;
 }
 
 function changedSettingsKeys(change: Changeset): string[] {
@@ -1253,7 +1271,7 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
   if (!before) refuse("undo_refused", `Revision ${target.revision} was saved before undo was available, so it can't be undone`);
   const affected = new Set(Object.keys(before));
   const settingsKeys = new Set(changedSettingsKeys(target));
-  for (const cs of standingSince(history, target.revision)) {
+  for (const cs of standingSince(history, target.revision).standing) {
     if (settingsKeys.size > 0 && changedSettingsKeys(cs).some((key) => settingsKeys.has(key))) {
       refuse("undo_refused", `Model settings changed again in revision ${cs.revision}; undo that change first`);
     }
@@ -1376,5 +1394,7 @@ export function executePartCommand(model: ModelState, command: PartCommand, cont
       return createLevel(model, command);
     case "undo":
       return undo(model, command, context);
+    case "discard_branch_changes":
+      return discardBranchChanges(model, command, context);
   }
 }
