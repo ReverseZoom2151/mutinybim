@@ -45,7 +45,7 @@ export type ClassDiscipline = (typeof CLASS_DISCIPLINES)[number] | (string & {})
 /** Where a registration came from: the kernel or a provider (`builtin`), or a library item at a revision. */
 export type RegistrySource = "builtin" | `provider:${string}` | `library:${string}@${number}`;
 
-/** One test a recognized element must pass. Data, so a library file can carry it. */
+/** Scalar tests are library data. A part_test requires a code registration at runtime. */
 export interface RecognitionCondition {
   /**
    * What to read: `type.param.<name>` (a part's type value), `param.<name>`
@@ -54,7 +54,7 @@ export interface RecognitionCondition {
    * `openingType`, `service`).
    */
   readonly path: string;
-  readonly op: "present" | "absent" | "equals" | "not_equals" | "contains" | "in";
+  readonly op: "present" | "absent" | "equals" | "not_equals" | "contains" | "in" | "part_test";
   readonly value?: string | number | boolean | readonly (string | number | boolean)[];
 }
 
@@ -90,6 +90,20 @@ export interface ObjectClassIfc {
    * ceiling, flooring, cladding or insulation), not which kind of one thing it is (a flat or a gable roof).
    */
   readonly requiresPredefinedType?: boolean;
+  /**
+   * Import: this class is also the home of last resort. A physical product (`ImportProduct.physical`) of an entity
+   * no class names (or whose classes let the rest go, `othersUnclassed`) comes in through it, when the whole shape
+   * matches the generic box. A product some class is homed on never does: it comes in through that class or stays linked with its
+   * reason. The kernel's generic model sets it; nothing here names an entity.
+   */
+  readonly takesUnclassed?: boolean;
+  /**
+   * Import: a product of this entity the class doesn't take (another predefined type, or none where the class needs
+   * one) is unclassed, and may come in through the class that takes the unclassed. For an entity whose predefined
+   * type says what it is (a covering that isn't a ceiling is flooring or insulation, not a ceiling of another
+   * kind). Absent: such a product stays linked, as a gable roof does where only flat roofs are drawn.
+   */
+  readonly othersUnclassed?: boolean;
   /** How instances come in from IFC: a rule on `kernel.ifc_import_rule` and its options. Absent: the rule for the kind the class recognises (`import/`). */
   readonly import?: { readonly rule: string; readonly options?: Readonly<Record<string, string | number | boolean>> };
 }

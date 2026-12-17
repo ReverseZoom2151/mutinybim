@@ -30,6 +30,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { undrawnLoadHint } from './schedules/loads-list'
 import { BUILTIN_LIST_DESCRIPTIONS, BUILTIN_LIST_LABELS, LOAD_SCHEDULE_IDS, builtinListBlocked, builtinListCommand, findBuiltinListView, type BuiltinListId } from './schedules/builtin-lists'
 import type { EquipmentListDialog as EquipmentListDialogComponent, EquipmentListTrade } from './equipment-list/EquipmentListDialog'
+import type { FormScheduleEditors } from './schedules/FormScheduleViewer'
 import type { NewScheduleFormSlot } from './schedules/new-schedule-plan'
 import { useEquipmentLibraryFrom } from '@permitzip/bim-editor/editor/equipment-list/library-fields'
 import { disciplinesForTab } from './planned/place-surface'
@@ -224,6 +225,7 @@ import { LivePlanConnectGrip } from './connect-grip/LivePlanConnectGrip'
 import { LivePlanRouteTicks, type LivePlanRouteTicksProps } from './LivePlanRouteTicks'
 import { RunGrabHandle } from './RunGrabHandle'
 import type { ModelEditBridge } from './view-input/bridge'
+import { useHintRef } from './view-input/use-deduped-hint'
 import { planPointsOffOnSheet, type PlanPointer } from './view-input/plan-pointer'
 import { inPlaceWords, modelInPlaceCommand, type InPlaceSpot } from './part-editor/model-in-place'
 import { emptyDragFor, GestureArbiter } from './input/gesture-arbiter'
@@ -648,6 +650,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [newSystemId, setNewSystemId] = useState(() => newElementId('sys'))
   const [routePoints, setRoutePoints] = useState(0)
   const [toolHint, setToolHint] = useState<string | null>(null)
+  const hintRef = useHintRef(toolHint)
   /** The last refusal, so the hint line shows it in the warning tone while it is still the hint. */
   const [refusal, setRefusal] = useState<string | null>(null)
   const [provenanceBlocked, setProvenanceBlocked] = useState<ProvenanceBlockedEdit | null>(null)
@@ -3345,12 +3348,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               routeTicks: () => sessionRef.current?.routeTicks() ?? [],
             },
             hint: setToolHint,
+            hintRef,
             stopTool: () => chooseTool('select'),
             plus: pickPlus,
             serverFeatures: sessionRef.current?.serverFeatures() ?? [],
           }
         : null,
-    [live, canEdit, blockedReason, tool, selectedIds, boxFilter, submitWithUndo, chooseTool, pickPlus],
+    [live, canEdit, blockedReason, tool, selectedIds, boxFilter, submitWithUndo, chooseTool, pickPlus, hintRef],
   )
 
   const groupSelection = selection?.kind === 'group' ? selection : null
@@ -4834,6 +4838,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 key={open.kind === 'sheet' ? open.id : openView?.id}
                 target={open.kind === 'sheet' ? { kind: 'sheet', sheetId: open.id } : { kind: 'detail', viewId: openView?.id ?? '' }}
                 model={shownModel}
+                modelCoverage={syncChannel && syncChannel.currentInterest() === undefined ? 'whole-model' : 'visible-slice'}
                 privatePartPositionPreview={drawingPositionPreview ?? undefined}
                 historyChannel={syncChannel}
                 onCompareRedline3D={(request) => {
@@ -4847,9 +4852,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 submit={submitWithUndo}
                 onOpenView={(id) => {
                   const clickedView = index?.views.find((v) => v.id === id)
-                  const openForm = sharedValue<(kind: string, elementId: string) => boolean>(workflows.shared, 'openFormView')
-                  const form = clickedView?.props?.formSchedule
-                  if (form?.kind && form.elementId && openForm?.(form.kind, form.elementId)) return
                   const from = openSheet?.id ?? null
                   // Double-clicking any schedule viewport or live schedule table on a sheet always opens its interactive spreadsheet grid (not Print Preview).
                   openItem({ kind: 'view', id }, clickedView?.viewType === 'schedule' ? 'model' : undefined)
@@ -5092,6 +5094,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 submit={submitWithUndo}
                 editBlocked={canEdit ? null : blockedReason}
                 onOpenSheet={(sheetId) => openItem({ kind: 'sheet', id: sheetId })}
+                formEditors={sharedValue<FormScheduleEditors>(workflows.shared, 'formScheduleEditors') ?? undefined}
                 onOpenFormEditor={sharedValue<(kind: string, elementId: string) => boolean>(workflows.shared, 'openFormView') ?? undefined}
                 onTogglePrintPreview={() => chooseDisplay('drawing')}
                 backSheet={backSheet ? { number: backSheet.number, onBack: () => openItem({ kind: 'sheet', id: backSheet.id }) } : null}
@@ -5515,6 +5518,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     model={shown}
                     canEdit={canEdit}
                     blockedReason={blockedReason ?? "Changing the checklist needs edit access to this project's model; ask a project lead."}
+                    manageBlocked={sessionChrome.manageBlocked}
                     actorName={userName}
                     submit={(command, label) => submitWithUndo(command, label)}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
