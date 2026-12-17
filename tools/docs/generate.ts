@@ -16,6 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { FIRST_PARTY_ADDONS, installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { activePackSet, PACK_READ_POINT, type Pack } from "@permitzip/bim-kernel/packs";
 import { builtinCalcRegistry } from "@permitzip/bim-calc";
+import { ALL_RULES, RULESETS, RULESET_PACKS, activeLintRules, inspectLintRules, lintRuleRank, type RuleConfigEntry, type RuleParamValue } from "@permitzip/bim-lint";
 import { KIT_ENTRIES, KIT_EXAMPLES, KIT_EXAMPLES_PATH, allKitRecipes, commandFields, connectorEndTypesByDomain, kitDeclarations, scriptCommands, type KitEntry } from "@permitzip/bim-script";
 import { BIM_TOOL_PACKS } from "@permitzip/bim-plugin";
 import { CORE_TOOL_BUDGET, LOCAL_SCHEMAS, createBimToolServer, toolFamily } from "@permitzip/bim-mcp";
@@ -52,7 +53,7 @@ const KIT_PAGES: readonly { readonly ns: string; readonly file: string; readonly
   { ns: "thermal", file: "thermal", title: "thermal", about: "Script-first EnergyPlus 26.1 epJSON compilation, `.epjson` file export, and host-executed native thermal simulation with approval-gated per-space load writeback." },
   { ns: "civil", file: "civil", title: "civil", about: "Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constrained Delaunay TIN building, topsoil/shrink-swell earthwork, Kirpich/TR-55 hydrology, FHWA HEC-22 HGL/EGL backwater, inlet capacity & curves, and Modified Puls detention routing." },
   { ns: "rendering", file: "rendering", title: "rendering", about: "Photorealistic PBR material inspection and multi-face finish assignment, glTF/GLB visual asset attachment on part types, realistic 3D presentation views, room-centered eye-level walkthrough presets, and GLB export summaries." },
-  { ns: "branches", file: "branches", title: "branches", about: "Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, and propose merges back to Main." },
+  { ns: "branches", file: "branches", title: "branches", about: "Hosted model branches: inspect the active branch and branch list, create an isolated branch, switch target branches, propose merges back to Main, and close finished branches (read-only, history kept)." },
   { ns: "", file: "define-script", title: "defineScript", about: "The one top-level function: a script's kind, what it reads, its parameters and its `run`." },
 ];
 
@@ -95,6 +96,7 @@ function kitPages(files: Files): void {
       "```",
       "",
       ...(e.topics.length ? [`Topics: ${e.topics.join(", ")}`, ""] : []),
+      ...(e.searchPhrases?.length ? [`Search phrases: ${e.searchPhrases.join(", ")}`, ""] : []),
       "<details><summary>Example script</summary>",
       "",
       "```ts",
@@ -173,7 +175,7 @@ function commandsPage(): string {
   });
   return page(
     "Edit commands (ctx.edit)",
-    `Every single edit a script may send with \`ctx.edit\`, read from the kernel's own schemas and those of the add-ons in force: ${commands.length} commands. The kit functions build these for you; reach for a command directly only when no kit function fits.`,
+    `Every single edit a script may send with \`ctx.edit\`, read from the kernel's own schemas and those of the add-ons in force. The kit functions build these for you; reach for a command directly only when no kit function fits.`,
     [...toc, "", ...body],
   );
 }
@@ -183,7 +185,7 @@ function calcsPage(): string {
   const rows = calcs.map((c) => `| \`${c.id}\` | ${cell(c.title)} | ${c.domain} | ${cell(c.summary)} |`);
   return page(
     "Calcs (ctx.calc)",
-    `The calculations a script runs with \`ctx.calc({ calc: "<id>", inputs })\`: ${calcs.length} calcs. Each returns its values with their units. \`ctx.calcs()\` lists them from inside a script.`,
+    `The calculations a script runs with \`ctx.calc({ calc: "<id>", inputs })\`. Each returns its values with their units. \`ctx.calcs()\` lists them from inside a script.`,
     ["| Calc | Title | Domain | What it does |", "| --- | --- | --- | --- |", ...rows],
   );
 }
@@ -191,7 +193,100 @@ function calcsPage(): string {
 function readsPage(): string {
   const reads = [...activePackSet().items(PACK_READ_POINT)].sort((a, b) => a.id.localeCompare(b.id));
   const rows = reads.map((r) => `| \`${r.id}\` | ${cell(r.label)} |`);
-  return page("Pack reads (ctx.read)", `What the add-ons let a script read with \`ctx.read("<id>", input)\`: ${reads.length} reads. A read never edits.`, ["| Read | What it returns |", "| --- | --- |", ...rows]);
+  return page("Pack reads (ctx.read)", `What the add-ons let a script read with \`ctx.read("<id>", input)\`. A read never edits.`, ["| Read | What it returns |", "| --- | --- |", ...rows]);
+}
+
+/** Every check rule the first-party bundle runs, as shipped: one settings read per ruleset, no model. */
+function shippedRules(): { readonly rules: readonly RuleConfigEntry[]; readonly runsIn: ReadonlyMap<string, readonly string[]> } {
+  const all = activeLintRules();
+  const builtin = new Set(ALL_RULES.map((r) => r.id));
+  const rank = new Map(all.map((r, at) => [r.id, [lintRuleRank(r), at] as const]));
+  const place = (id: string) => rank.get(id) ?? ([Number.POSITIVE_INFINITY, 0] as const);
+  const rules = inspectLintRules(all, { ruleset: "default", disabled_rules: [] }, builtin)
+    .sort((a, b) => a.pack.localeCompare(b.pack) || place(a.id)[0] - place(b.id)[0] || place(a.id)[1] - place(b.id)[1] || a.id.localeCompare(b.id));
+  const runsIn = new Map<string, string[]>();
+  for (const ruleset of RULESETS) {
+    for (const entry of inspectLintRules(all, { ruleset, disabled_rules: [] }, builtin)) {
+      if (!entry.inRuleset) continue;
+      const list = runsIn.get(entry.id);
+      if (list) list.push(ruleset);
+      else runsIn.set(entry.id, [ruleset]);
+    }
+  }
+  return { rules, runsIn };
+}
+
+function paramValue(value: RuleParamValue): string {
+  if (Array.isArray(value)) return value.length === 0 ? "none" : value.map((v) => `\`${v}\``).join(", ");
+  return value === "" ? "none" : `\`${String(value)}\``;
+}
+
+/** A rule's `limits` words, with the kit function it names linked to its reference page. */
+function limitsLink(limits: string): string {
+  const fn = /^([A-Za-z]+)\.([A-Za-z]+)\(/.exec(limits);
+  const entry = fn ? KIT_ENTRIES.find((e) => e.name === `${fn[1]}.${fn[2]}`) : undefined;
+  const page = entry ? KIT_PAGES.find((p) => p.ns === nsOf(entry)) : undefined;
+  if (!entry || !page || !fn) return cell(limits);
+  return `[\`${entry.name}\`](script-kit/${page.file}.md#${slug(entry.name)})${cell(limits.slice(fn[0].length - 1).replace(/^\(ctx\)/, ""))}`;
+}
+
+function checkRulesPage(): string {
+  const { rules, runsIn } = shippedRules();
+  const packs = [...new Set(rules.map((r) => r.pack))];
+  const withParams = rules.filter((r) => r.parameters.length > 0);
+  const body: string[] = [
+    "## Rulesets",
+    "",
+    "A check runs one ruleset. An add-on's rules run in `default` and `issue`; an add-on rule that joins a coordination group also runs in `coordination`.",
+    "",
+    "| Ruleset | Built-in packs it runs |",
+    "| --- | --- |",
+    ...RULESETS.map((ruleset) => `| \`${ruleset}\` | ${RULESET_PACKS[ruleset].map((p) => `\`${p}\``).join(", ")} |`),
+    "",
+    "## Changing a rule",
+    "",
+    "Each rule can be turned off or on, given another severity, and given other values for the parameters it declares. Settings are kept in three layers, and a later layer wins rule by rule and part by part:",
+    "",
+    "1. **Firm**: the model's `lint_settings` record named `Firm`.",
+    "2. **Project**: the model's `lint_settings` record named `Project`.",
+    "3. **Session**: `rule_overrides` in the settings a host keeps for a thread or a person.",
+    "",
+    "The first two are part of the model: a branch has its own, a change is one undo, and every check of the model starts from them. Set them in the editor (Manage › Coordination › Rules, open a rule) or from a script with [`checks.configureRules`](script-kit/checks.md#" + slug("checks.configureRules") + "); list what is in force with [`checks.rules`](script-kit/checks.md#" + slug("checks.rules") + "). A script's change is a staged edit like any other: nothing is saved until a person approves the preview. Only a model manager may change them; the model server refuses an editor, a viewer and an agent acting for an editor, and the editor shows the settings read-only to them.",
+    "",
+    "A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds a rule to a ruleset that leaves it out. To stop one finding rather than a whole rule, accept that finding with a reason.",
+    "",
+  ];
+  for (const pack of packs) {
+    const inPack = rules.filter((r) => r.pack === pack);
+    body.push(
+      `## ${pack}`,
+      "",
+      inPack[0]?.source === "addon" ? "From an add-on." : "Built in.",
+      "",
+      "| Rule | Severity | Version | Runs in | Parameters | What it flags |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...inPack.map((r) => `| \`${r.id}\` | ${r.defaultSeverity} | ${r.version} | ${(runsIn.get(r.id) ?? []).map((x) => `\`${x}\``).join(", ") || "only when a session turns it on"} | ${[r.parameters.length > 0 ? r.parameters.map((p) => `[\`${p.name}\`](#${slug(r.id)})`).join(", ") : r.limits ? "" : "none", r.limits ? `limits: ${limitsLink(r.limits)}` : ""].filter(Boolean).join("; ")} | ${cell(r.title)} |`),
+      "",
+    );
+  }
+  body.push("## Parameters", "", withParams.length === 0 ? "No rule declares a parameter." : "The parameters each rule declares, with the value it uses when nobody has set one.", "");
+  for (const r of withParams) {
+    body.push(
+      `### ${r.id}`,
+      "",
+      `${cell(r.title)}. Pack \`${r.pack}\`, ${r.defaultSeverity}.`,
+      "",
+      "| Parameter | Type | Default | Unit | Range | What it changes |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...r.parameters.map((p) => `| \`${p.name}\` | ${p.type.replace("_", " ")} | ${paramValue(p.default)} | ${p.unit ?? ""} | ${p.min !== undefined || p.max !== undefined ? `${p.min ?? "…"} to ${p.max ?? "…"}` : p.options ? p.options.map((o) => `\`${o}\``).join(", ") : ""} | ${cell(p.description)} |`),
+      "",
+    );
+  }
+  return page(
+    "Check rules",
+    `The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped, by pack, and the parameters each rule declares. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.`,
+    body,
+  );
 }
 
 function addOnSection(p: Pack): string[] {
@@ -287,44 +382,51 @@ function toolsPage(tools: readonly ListedTool[]): string {
   }
   return page(
     "Tool server (MCP) tools",
-    `What an assistant connected to the tool server can call: ${tools.length} tools. The default list is the core MCP server (\`/mcp\`), at most ${CORE_TOOL_BUDGET} tools; **all other single-purpose MCP servers and legacy tool families (\`/packs/<family>/mcp\`, \`--packs\`, \`packages/bim-mcp-packs\`) are deprecated in favor of the scripting kit ([the kit](script-kit/ctx.md))**. The script API is the product: an assistant works by writing a script, not by calling many tools. \`?\` marks an optional input.`,
+    `What an assistant connected to the tool server can call, by family. The default list is the core MCP server (\`/mcp\`), at most ${CORE_TOOL_BUDGET} tools; **all other single-purpose MCP servers and legacy tool families (\`/packs/<family>/mcp\`, \`--packs\`, \`packages/bim-mcp-packs\`) are deprecated in favor of the scripting kit ([the kit](script-kit/ctx.md))**. The script API is the product: an assistant works by writing a script, not by calling many tools. \`?\` marks an optional input.`,
     body,
   );
 }
 
-function indexPage(tools: readonly ListedTool[]): string {
-  const kitLinks = KIT_PAGES.filter((p) => KIT_ENTRIES.some((e) => nsOf(e) === p.ns)).map((p) => `  - [${p.title}](script-kit/${p.file}.md): ${KIT_ENTRIES.filter((e) => nsOf(e) === p.ns).length} functions`);
+/**
+ * The reference index. It lists sections and links, never counts: every pull
+ * request that adds a kit function or an example would otherwise rewrite the
+ * same count lines here, and any two open ones would conflict on this file.
+ * Each page lists its own items, one per line.
+ */
+function indexPage(): string {
+  const kitLinks = KIT_PAGES.filter((p) => KIT_ENTRIES.some((e) => nsOf(e) === p.ns)).map((p) => `  - [${p.title}](script-kit/${p.file}.md): ${p.about}`);
   return page(
     "MutinyBIM reference",
     "Generated from the code on every change, for people and for agents. For guides and the why behind the design, start at the [docs index](../README.md).",
     [
       "## Writing scripts",
       "",
-      `- [Example scripts](examples.md): ${KIT_EXAMPLES.length} whole scripts to copy`,
-      `- [Recipes](recipes.md): ${allKitRecipes().length} worked tasks`,
-      `- Script kit: ${KIT_ENTRIES.length} functions`,
+      "- [Example scripts](examples.md): whole scripts to copy",
+      "- [Recipes](recipes.md): worked tasks",
+      "- Script kit: every function, by namespace",
       ...kitLinks,
-      `- [Edit commands](commands.md): ${scriptCommands().length} commands \`ctx.edit\` takes`,
-      `- [Calcs](calcs.md): ${builtinCalcRegistry().list().length} calculations \`ctx.calc\` runs`,
-      `- [Pack reads](reads.md): ${activePackSet().items(PACK_READ_POINT).length} reads \`ctx.read\` runs`,
+      "- [Edit commands](commands.md): every command `ctx.edit` takes",
+      "- [Calcs](calcs.md): every calculation `ctx.calc` runs",
+      "- [Pack reads](reads.md): every read `ctx.read` runs",
       "- TypeScript declarations: the whole kit as one `script-kit.d.ts`, for an agent or editor that type-checks scripts. The docs site builds it; `kitDeclarations()` in `@permitzip/bim-script` returns it.",
       "",
       "## The platform",
       "",
-      `- [Add-ons](add-ons.md): ${FIRST_PARTY_ADDONS.length + 3} add-ons and what each contributes`,
-      `- [Tool server tools](mcp-tools.md): core MCP server (at most ${CORE_TOOL_BUDGET} tools) + ${tools.length} total tools across ${BIM_TOOL_PACKS.length} families (non-core MCP servers/families deprecated in favor of scripting)`,
+      "- [Add-ons](add-ons.md): the add-ons and what each contributes",
+      "- [Check rules](check-rules.md): every check rule with its default severity and parameters",
+      `- [Tool server tools](mcp-tools.md): the core MCP server (at most ${CORE_TOOL_BUDGET} tools) and the deprecated legacy tool families, opt-in only (scripting replaces them)`,
     ],
   );
 }
 
 /** llms.txt (llmstxt.org): a short map of the docs for an agent, links relative to the repository root. */
-function llmsTxt(tools: readonly ListedTool[]): string {
+function llmsTxt(): string {
   return [
     "# MutinyBIM",
     "",
     "> Open-source, browser-based building information modeling (BIM) engine for every trade, built for many people and AI agents editing one model at once. Agents work by writing scripts with the kit (@permitzip/bim-script), checking and previewing them, and applying them after a person approves.",
     "",
-    `The core MCP server (\`/mcp\`) lists at most ${CORE_TOOL_BUDGET} tools by default; all other single-purpose MCP servers and legacy tool families (${tools.length} tools total, opt-in via \`--packs\` / \`/packs/<family>/mcp\`) are deprecated in favor of \`@permitzip/bim-script\`. Write a script rather than looking for a tool. Start from an example script, check it, preview it, apply it.`,
+    `The core MCP server (\`/mcp\`) lists at most ${CORE_TOOL_BUDGET} tools by default; all other single-purpose MCP servers and legacy tool families (opt-in via \`--packs\` / \`/packs/<family>/mcp\`) are deprecated in favor of \`@permitzip/bim-script\`. Write a script rather than looking for a tool. Start from an example script, check it, preview it, apply it.`,
     "",
     "## Start here",
     "",
@@ -340,6 +442,7 @@ function llmsTxt(tools: readonly ListedTool[]): string {
     "- [Edit commands](docs/reference/commands.md): every command ctx.edit takes, with its fields",
     "- [Calcs](docs/reference/calcs.md): every calculation ctx.calc runs",
     "- [Pack reads](docs/reference/reads.md): every read ctx.read runs",
+    "- [Check rules](docs/reference/check-rules.md): every check (lint) rule with its pack, default severity and parameters",
     "- [Tool server tools](docs/reference/mcp-tools.md): every MCP tool, by family",
     "- [Add-ons](docs/reference/add-ons.md): the trade add-ons and what each contributes",
     "",
@@ -359,7 +462,7 @@ export async function docFiles(): Promise<Files> {
   installFirstPartyAddOns();
   const tools = await listAllTools();
   const files: Files = new Map();
-  files.set(`${REFERENCE_DIR}/README.md`, indexPage(tools));
+  files.set(`${REFERENCE_DIR}/README.md`, indexPage());
   kitPages(files);
   files.set(`${REFERENCE_DIR}/recipes.md`, recipesPage());
   files.set(`${REFERENCE_DIR}/examples.md`, examplesPage());
@@ -367,8 +470,9 @@ export async function docFiles(): Promise<Files> {
   files.set(`${REFERENCE_DIR}/calcs.md`, calcsPage());
   files.set(`${REFERENCE_DIR}/reads.md`, readsPage());
   files.set(`${REFERENCE_DIR}/add-ons.md`, addOnsPage());
+  files.set(`${REFERENCE_DIR}/check-rules.md`, checkRulesPage());
   files.set(`${REFERENCE_DIR}/mcp-tools.md`, toolsPage(tools));
-  files.set("llms.txt", llmsTxt(tools));
+  files.set("llms.txt", llmsTxt());
   return files;
 }
 
