@@ -236,16 +236,6 @@ describe("examples: every showcase script runs through the core tools", () => {
     }) }]);
   }, 120_000);
 
-  it("guarded-space-redraw reviews Showcase scope without editing", async () => {
-    const example = KIT_EXAMPLE_SOURCES["guarded-space-redraw"]!;
-    const result = await runExample(example, { repoRoot: REPO_ROOT, modelId: "guarded-redraw", start: "showcase" });
-    expect(result.steps).toBe(0);
-    expect(result.report).toMatchObject([
-      { label: "Out-of-region proposal", value: { state: "refused" } },
-      { label: "Selected native redraw", value: { state: "reviewed", changedIds: ["sp-105"], keptIds: ["sp-102"] } },
-    ]);
-  }, 120_000);
-
   it("change-order-pricing prices each party's own book and names the unpriced line, without applying anything", async () => {
     const result = await run("change-order-pricing");
     expect(result.steps).toBe(0);
@@ -524,6 +514,16 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
       totalVolume: expect.closeTo((192 + 1 / 3 + 80) * 0.3048 ** 3, 9),
     } }]);
     expect(label).toBe("Create a precast piece-mark schedule");
+  }, 120_000);
+
+  it("guarded-space-redraw reviews Showcase scope without editing", async () => {
+    const example = KIT_EXAMPLE_SOURCES["guarded-space-redraw"]!;
+    const result = await runExample(example, { repoRoot: REPO_ROOT, modelId: "guarded-redraw", start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([
+      { label: "Out-of-region proposal", value: { state: "refused" } },
+      { label: "Selected native redraw", value: { state: "reviewed", changedIds: ["sp-105"], keptIds: ["sp-102"] } },
+    ]);
   }, 120_000);
 
   it("small-office: two floors of walls, doors, windows, rooms from the walls, and a plan sheet each", async () => {
