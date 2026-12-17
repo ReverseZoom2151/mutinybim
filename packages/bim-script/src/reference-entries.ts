@@ -1536,7 +1536,7 @@ export default defineScript({
   },
   {
     name: "ctx.calcs",
-    summary: "The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams and prestressed precast members. Each has an id, a title and whether it reads the model.",
+    summary: "The engineering calculations a script can run: code calcs (NEC, plumbing, fuel gas), duct friction and system pressure, pipe system reports, service size, steel beams, prestressed precast members, concrete spread and wall footings and tied columns (ACI 318-19). Each has an id, a title and whether it reads the model.",
     signature: "calcs(): readonly { id: string; title: string; domain: string; summary: string; readsModel: boolean }[]",
     example: layout(`    const duct = ctx.calcs().find((c) => c.id === "mech.duct_friction");\n    if (!duct) throw new Error("No duct friction calc here.");\n    ctx.label(duct.title);\n    building.level(ctx, { name: "Roof", elevation: units.ft(30) });`),
     topics: ["calculation", "calcs", "list calculations", "engineering calc", "code calc"],
@@ -3197,10 +3197,10 @@ export default defineScript({
   },
   {
     name: "documents.packSheet",
-    summary: "Arranges a sheet's viewports in its drawing area (the editor's Arrange): packed or a grid, optionally shrinking views to a standard scale that fits, as one edit. Returns how many moved.",
+    summary: "Arranges a sheet's viewports in its drawing area (the editor's Arrange): packed or a grid, optionally shrinking views to a standard architect's scale that fits (1/8\", then 3/32\", then 1/16\" = 1'-0\"; minScale 384 also allows 1/32\"), as one edit. Returns how many moved.",
     signature: "packSheet(ctx: ScriptContext, sheet: string, spec?: { mode?: \"pack\" | \"grid\"; columns?: number; fitScales?: boolean; minScale?: number; order?: readonly string[]; gap?: Measure }): { moved: number }",
     example: layout(`    const sheet = documents.sheet(ctx, { number: "M-101", name: "Plans" });\n    for (const level of ctx.model.levels()) {\n      const view = documents.planView(ctx, { level: level.id, name: \`\${String(level.name)} - Mechanical\`, scale: 48 });\n      documents.place(ctx, sheet, view, { x: units.mm(100), y: units.mm(100) });\n    }\n    documents.packSheet(ctx, sheet, { fitScales: true });`),
-    topics: ["sheet layout", "arrange sheet", "pack views", "sheet packing", "fit views"],
+    topics: ["sheet layout", "arrange sheet", "pack views", "sheet packing", "fit views", "standard scales", "3/32 scale"],
   },
   {
     name: "documents.diagramKinds",
@@ -3892,6 +3892,13 @@ export default defineScript({
     topics: ["branch", "branches", "rebase", "pull from main", "update from main", "sync main", "hosted branch", "resolutions", "conflicts"],
   },
   {
+    name: "branches.close",
+    summary: "Requests closing a finished or abandoned hosted branch by id, composite `<model>~<id>` or exact name, with an optional `reason`. The closed branch keeps its history and becomes read-only; closing is never a delete. Refused for Main, a merged or already-closed branch, or a branch the person may not edit. A person approves every close. Run in its own script without model edits.",
+    signature: "close(ctx: ScriptContext, spec: BranchCloseSpec): void",
+    example: layout(`    const done = branches.list(ctx).find((b) => b.name === "Test branch" && b.state === "open");\n    if (!done) {\n      ctx.report("Nothing to close", branches.list(ctx));\n      return;\n    }\n    branches.close(ctx, { target: done.id, reason: "Carried into the unified branch" });\n    ctx.label(\`Close branch "\${done.name}"\`);`, "{}"),
+    topics: ["close", "finished", "abandon", "abandoned", "archive", "retire", "read-only", "keep history"],
+  },
+  {
     name: "rendering.materials",
     summary: "Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs) with optional pattern or search filter.",
     signature: "materials(ctx: ScriptContext, filter?: RenderingMaterialFilter): readonly RenderingMaterialInfo[]",
@@ -4440,6 +4447,21 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: route(DRAIN),
   },
   {
+    name: "Concrete footings and columns (ACI 318-19)",
+    task: "structural design",
+    summary: "Check a spread footing, a wall footing or a tied concrete column to ACI 318-19 with ctx.calc, and read pass or fail, the governing check and each value with its clause. Report only: nothing is edited.",
+    steps: [
+      "struct.spread_footing: plan size (width_x_ft, width_y_ft), thickness_in, column size and column_type (concrete, masonry, steel_base_plate), service dead_kip and live_kip (or pu_kip), allowable_bearing_psf from the geotechnical report, bottom bars_x (and bars_y). Checks soil bearing, punching and one-way shear, flexure and minimum steel, spacing, development and column bearing.",
+      "struct.wall_footing: width_ft, thickness_in, wall_thickness_in, dead_klf and live_klf per foot of wall, allowable_bearing_psf, transverse_bars { size, spacing_in }, optional longitudinal_bars.",
+      "struct.rc_column: b_in, h_in, f'c, bar_size, bars_per_b_face, bars_per_h_face, pu_kip and mu_kip_ft (or dead_kip and live_kip), optional mu_minor_kip_ft (Bresler) and unsupported_length_ft (slenderness flag).",
+      "Read run.values by key (passes, governing, max_utilisation, utilisation_<check>) and run.issues (every failure is an error; an info says a licensed engineer must review). Loads combine only D and L (the larger of 1.4D and 1.2D + 1.6L).",
+      "Footing loads from the model: the Pad Footing Schedule's gravity_dead, gravity_live and gravity_equipment columns (documents.scheduleRows). A live sheet: add_field_block with calc { template: \"struct.spread_footing\" } on a pad footing.",
+    ],
+    uses: ["ctx.calc", "ctx.calcs", "documents.scheduleRows", "ctx.report"],
+    topics: ["spread footing", "isolated footing", "pad footing", "footing design", "wall footing", "strip footing", "punching shear", "two-way shear", "soil bearing", "concrete column", "tied column", "interaction diagram", "ACI 318", "rebar", "foundation design", "structural calc"],
+    example: KIT_EXAMPLE_SOURCES["concrete-foundation-design"]!,
+  },
+  {
     name: "Prestressed precast member check",
     task: "prestressed member",
     summary:
@@ -4848,9 +4870,10 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "Create a branch in its own script with `branches.create(ctx, { name })` (optionally `fromRevision`), preview with `bim_run_script`, and land with `bim_apply_output`. Never mix branch actions with model edits in the same script.",
       "Run subsequent read and edit scripts on the new branch (automatically active for the thread, or target any branch explicitly with the optional `branch` parameter on core MCP tools).",
       "Switch branches with `branches.checkout(ctx, { target })` (branch id, exact name, or `\"main\"`), pull newer Main updates into the current branch with `branches.rebaseFromMain(ctx)`, and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.",
+      "When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).",
     ],
-    uses: ["branches.current", "branches.list", "branches.create", "branches.checkout", "branches.rebaseFromMain", "branches.proposeMerge"],
-    topics: ["branch", "branches", "hosted branch", "create branch", "checkout", "switch branch", "rebase", "update from main", "propose merge", "merge", "main", "isolation"],
+    uses: ["branches.current", "branches.list", "branches.create", "branches.checkout", "branches.rebaseFromMain", "branches.proposeMerge", "branches.close"],
+    topics: ["branch", "branches", "hosted branch", "create branch", "checkout", "switch branch", "rebase", "update from main", "propose merge", "merge", "close branch", "main", "isolation"],
     example: layout(`    const current = branches.current(ctx);\n    const all = branches.list(ctx);\n    ctx.report("Branch state", { current, knownCount: all.length });\n    branches.create(ctx, { name: "Design Option B" });\n    ctx.label("Create Design Option B branch");`, "{}"),
   },
   {

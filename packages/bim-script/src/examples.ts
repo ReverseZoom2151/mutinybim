@@ -281,6 +281,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["action receipt", "approval", "preview", "review inputs", "excluded file"],
   },
   {
+    name: "branch-close",
+    title: "Close a finished hosted branch",
+    builds: "Lists the model's hosted branches and which can be closed, then (step \"close\") closes the named branch with an optional reason. A person approves the close; the branch keeps its history and becomes read-only, never deleted. Main, merged and closed branches are refused.",
+    topics: ["branch", "branches", "close branch", "finish branch", "abandon branch", "read-only branch", "hosted branch", "history"],
+  },
+  {
     name: "grouped-lengths",
     title: "Grouped lengths",
     builds: "Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.",
@@ -385,6 +391,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check terrain against an exterior wall",
     builds: "Checks a 50 mm setback in the terrain along one stretch of wall and a 150 mm dip below a sloping design line along another.",
     topics: ["civil", "terrain", "grading", "tin", "exterior wall", "junctions"],
+  },
+  {
+    name: "concrete-foundation-design",
+    title: "Concrete footings and columns (ACI 318-19)",
+    builds: "Checks a precast parking garage's spread footings F9 and F16, wall footing WF4 and 34 x 34 in. precast column with struct.spread_footing, struct.wall_footing and struct.rc_column: soil bearing, punching and one-way shear, flexure and minimum steel, bar spacing and development, and the column's P-M strength by strain compatibility, each with its ACI 318-19 clause. Report only. Set showcase to check Showcase footing F2B from its gravity load path.",
+    topics: ["structural", "concrete", "ACI 318", "spread footing", "isolated footing", "pad footing", "footing design", "wall footing", "strip footing", "continuous footing", "punching shear", "two-way shear", "one-way shear", "soil bearing", "allowable bearing pressure", "rebar", "minimum steel", "development length", "concrete column", "tied column", "interaction diagram", "P-M", "strain compatibility", "slenderness", "precast", "parking garage", "foundation"],
   },
   {
     name: "civil-site",

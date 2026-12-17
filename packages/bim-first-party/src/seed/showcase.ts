@@ -132,13 +132,14 @@ import {
   WATER_HEATER_SCHEDULE,
   WATER_PRESSURE_LOSS_TEMPLATE_ID,
 } from "@permitzip/bim-pack-plumbing";
-import { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PRESTRESSED_MEMBER_EXAMPLE, PRESTRESSED_MEMBER_SHEET_ID, ROOF_ORDINARY_USE } from "@permitzip/bim-pack-structural";
+import { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PRESTRESSED_MEMBER_EXAMPLE, PRESTRESSED_MEMBER_SHEET_ID, ROOF_ORDINARY_USE, SPREAD_FOOTING_SHEET_ID } from "@permitzip/bim-pack-structural";
 import { installFirstPartyAddOns } from "../index";
 import { SHOWCASE_ISSUE_VARIANT_COMMANDS } from "./showcase-issue-variants";
 import { audienceDatesShowcaseCommands } from "./audience-dates-showcase";
 import { showcaseProjectTemplatePlate } from "./showcase-project-templates";
 import { showcaseIntakeBriefs } from "./showcase-project-intake";
 import { actionReviewShowcaseCommands } from "./action-review-showcase";
+import { branchCloseShowcaseCommands } from "./branch-close-showcase";
 import {
   SHOWCASE_CAFE_ISLAND,
   SHOWCASE_COFFEE_TABLE,
@@ -3215,7 +3216,8 @@ function buildShowcase(modelId: string): ModelState {
       viewType: "section",
       crop: { min: pt(-2 * FT, -3 * FT), max: pt(D_ALL + 14 * FT, 31 * FT) },
       props: {
-        scale: 64,
+        // 3/32" = 1'-0" (1:128): a standard architect's scale, so A-201 titles it as one rather than 1:128.
+        scale: 128,
         discipline: "architecture",
         categoryOverrides: { pipe: { detailLevel: "fine" } },
         section: { start: pt(24 * FT, -4 * FT), end: pt(24 * FT, D_ALL + 4 * FT), depthMm: Math.round(22 * FT), direction: -1, referencingViewId: "view-plan-l1", showInDisciplines: ["architecture"] },
@@ -3516,6 +3518,23 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-s101", number: "S-101", name: "FOUNDATION & LEVEL 1 COLUMN PLAN", discipline: "structure", group: "Structural", sortOrder: 351 },
     { type: "place_viewport", viewportId: "vp-struct-fnd", sheetId: "sheet-s101", viewId: "view-struct-fnd", center: { x: 275, y: 300 } },
     { type: "place_viewport", viewportId: "vp-sched-footings", sheetId: "sheet-s101", viewId: "view-sched-footings", center: { x: 670, y: 295 } },
+    // Live ACI 318-19 spread footing check (struct.spread_footing, #1225) on the most heavily loaded pad, F2B: its plan size,
+    // thickness and load-path dead and live load come from the model; the allowable bearing pressure and the bars are the
+    // block's options (assumed for the demo; on a project they come from the geotechnical report and the footing schedule).
+    {
+      type: "add_field_block",
+      itemId: "calc-footing-f2b",
+      sheetId: "sheet-s101",
+      // Above the footing schedule, clear of the plan's grid bubbles and the title block.
+      at: { x: 597, y: 24 },
+      textSize: 1.6,
+      block: {
+        template: "Spread Footing Check (ACI 318-19)",
+        subjectId: "ftg-2b",
+        title: "SPREAD FOOTING F2B — ACI 318-19 CHECK",
+        calc: { template: SPREAD_FOOTING_SHEET_ID, options: { allowable_bearing_psf: 2500, bars_x_size: "#6", bars_x_count: 7, base_plate_x_in: 14, base_plate_y_in: 14 } },
+      },
+    },
 
     { type: "create_sheet", sheetId: "sheet-s102", number: "S-102", name: "LEVEL 2 & ROOF FRAMING PLANS", discipline: "structure", group: "Structural", sortOrder: 352 },
     { type: "place_viewport", viewportId: "vp-struct-l2", sheetId: "sheet-s102", viewId: "view-struct-l2", center: { x: 245, y: 300 } },
@@ -7214,6 +7233,7 @@ function buildShowcase(modelId: string): ModelState {
     }))),
     ...showcaseDeliverableMatrix(m),
     ...actionReviewShowcaseCommands(),
+    ...branchCloseShowcaseCommands(),
     // Enable strict provenance by default on Showcase so governance & Storybook transparency are live out of the box
     ...showcaseTechnicalRoomPlate(),
     { type: "set_strict_provenance", enabled: true },
