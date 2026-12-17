@@ -65,6 +65,7 @@ const GRAPH_COUPLING_MERGE_KEYS = new Set([
   "feeds",
   "served",
   "servedBy",
+  "realizedBy",
   "source",
   "members",
   "host",
@@ -220,6 +221,11 @@ function content(el: BimElement | null): string {
   if (norm === null) return "null";
   const { version: _v, authoredRev: _a, ...rest } = norm;
   return canonicalJson(rest);
+}
+
+/** Whether two records hold the same content for merging (bookkeeping such as version counters ignored). */
+export function sameMergeContent(a: BimElement | null, b: BimElement | null): boolean {
+  return content(a) === content(b);
 }
 
 function textField(el: BimElement | null, key: "mark" | "name" | "label"): string | null {
