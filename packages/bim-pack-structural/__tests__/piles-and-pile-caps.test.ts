@@ -118,7 +118,7 @@ describe("piles and pile caps", () => {
     const pile = el("p-2");
     const length = STRUCTURAL_FIELD_PROVIDER.fields?.find((f) => f.path === "pile_length");
     expect(length?.read?.(pile, { elements: model.elements })).toBeNull();
-    expect(classSolidsOf(pile, { elements: model.elements, floorMm: 10 * FT }, activeClassRegistry())).toEqual([]);
+    expect(classSolidsOf(pile, { elements: model.elements, floorMm: 10 * FT }, activeClassRegistry(), "check")).toEqual([]);
     const ids = extractExportScene(model, { kind: "model" }).nodes.map((n) => n.id);
     expect(ids).toContain("p-1");
     expect(ids).not.toContain("p-2");
@@ -158,7 +158,7 @@ describe("piles and pile caps", () => {
     for (const value of [0, -1, Number.NaN, Infinity, "9000"]) {
       const elements = { ...typed.elements, p: { ...pile, values: { "struct.pile_length_mm": value } } };
       expect(length(elements)).toBeUndefined();
-      expect(classSolidsOf(elements.p, { elements, floorMm: 0 }, activeClassRegistry())).toEqual([]);
+      expect(classSolidsOf(elements.p, { elements, floorMm: 0 }, activeClassRegistry(), "check")).toEqual([]);
     }
   });
 });
