@@ -108,7 +108,7 @@ export interface LoadPathResult {
   readonly basis: string;
 }
 
-export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Load combinations are not applied.";
+export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes beam and column self-weight. Deck and footing self-weight are excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Load combinations are not applied.";
 
 /** A beam end this far beyond a column's half-size, in plan, still bears on it. */
 const BEARING_SLACK_MM = 50;

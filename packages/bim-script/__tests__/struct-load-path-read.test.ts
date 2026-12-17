@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOAD_PATH_READ_KINDS, STEEL_BEAM_PLAN_GRAPHICS, STRUCTURAL_FIELD_PROVIDER, structuralLoadPath, type LoadPathResult } from "@permitzip/bim-pack-structural";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import { to } from "@permitzip/bim-units";
 import { building, defineScript, runScript, searchReference, sliceModel, units, type ScriptOutput } from "../src";
 
 const FEATURES = [ELEMENTS_CREATE_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE];
@@ -131,13 +132,24 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
     const lp = reported(out);
     expect(lp).toBeDefined();
     expect(lp!.beams.map((b) => b.id).sort()).toEqual(["b-1", "b-2"]);
+    // Each beam carries 7 ft of the 50 psf deck and its own 26 plf. Check wL/2
+    // and 5wL⁴/(384EI) independently of the solver, using the fixture's 301 in⁴.
+    const plf = 7 * 50 + 26;
+    const reactionLb = plf * 20 / 2;
+    const deflectionIn = 5 * (plf / 12) * 240 ** 4 / (384 * 29_000_000 * 301);
     for (const b of lp!.beams) {
-      expect(b.startReaction.total).toBeGreaterThan(0);
+      expect(to(b.startReaction.total, "lbf")).toBeCloseTo(reactionLb, 2);
+      expect(to(b.endReaction.total, "lbf")).toBeCloseTo(reactionLb, 2);
       expect(b.endReaction.total).toBeCloseTo(b.startReaction.total, 6);
-      expect(b.maxDeflection).toBeGreaterThan(0);
+      expect(to(b.maxDeflection!, "in")).toBeCloseTo(deflectionIn, 5);
     }
     expect(lp!.columns).toHaveLength(4);
     expect(lp!.footings).toHaveLength(4);
+    // A 12 ft W10x33 adds 396 lb to each support. The solver omits the six-inch slab’s weight.
+    for (const support of [...lp!.columns, ...lp!.footings]) {
+      expect(to(support.load.total, "lbf")).toBeCloseTo(reactionLb + 12 * 33, 2);
+    }
+    expect(lp!.basis).toContain("Deck and footing self-weight are excluded");
     expect(lp!.unsupportedBeamEnds).toEqual([]);
     // The same numbers the host computes on the whole model (detached: the report is plain data).
     expect(JSON.parse(JSON.stringify(lp))).toEqual(JSON.parse(JSON.stringify(structuralLoadPath(model))));
