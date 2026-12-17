@@ -43,6 +43,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { FIRST_PARTY_PACK_IDS, PACK_READ_POINT, activePackSet, firstPartyPackName, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { scriptSourceIssues, type ScriptKind, type ScriptValue } from "@permitzip/bim-library";
+import { activeLintRules, ruleSettingsEntryProblem } from "@permitzip/bim-lint";
 import { CalcModelKey } from "./calc-model-key";
 import type { ScriptDefinition } from "./define";
 import { deterministicId, seededRandom, type RunSeed } from "./determinism";
@@ -83,7 +84,28 @@ export interface ScriptCalcInfo {
 }
 
 /** One calculation run from a script: the calc and its inputs, and an edition when the job names one. The model is the script's working copy. */
-export type ScriptCalcRequest = Omit<RunRequest, "model" | "modelKey" | "projectAdoption" | "projectAdoptions">;
+export type ScriptCalcRequest = Omit<RunRequest, "model" | "modelKey" | "projectAdoption" | "projectAdoptions"> & CodeEditionFieldNames;
+
+/**
+ * The code-edition fields under the names a calc's own refusal gives
+ * ("give plumbing_edition: \"2021\""): accepted beside `necEdition`,
+ * `plumbingEdition` and `fuelGasEdition`, so the parameter a message asks for
+ * is one that works. The camel-case name wins when both are given.
+ */
+export interface CodeEditionFieldNames {
+  readonly nec_edition?: RunRequest["necEdition"];
+  readonly plumbing_edition?: string;
+  readonly fuel_gas_edition?: string;
+}
+
+/** A calc request with the edition fields under their one registry spelling (`CodeEditionFieldNames` read, then dropped). */
+export function withCodeEditionNames<T extends CodeEditionFieldNames & Pick<RunRequest, "necEdition" | "plumbingEdition" | "fuelGasEdition">>(request: T): Omit<T, keyof CodeEditionFieldNames> {
+  const { nec_edition, plumbing_edition, fuel_gas_edition, ...rest } = request;
+  const nec = rest.necEdition ?? nec_edition;
+  const plumbing = rest.plumbingEdition ?? plumbing_edition;
+  const fuelGas = rest.fuelGasEdition ?? fuel_gas_edition;
+  return { ...rest, ...(nec ? { necEdition: nec } : {}), ...(plumbing ? { plumbingEdition: plumbing } : {}), ...(fuelGas ? { fuelGasEdition: fuelGas } : {}) } as Omit<T, keyof CodeEditionFieldNames>;
+}
 
 /** An add-on's read a script can run (`ctx.reads()`): a panel's loads, a rebalance plan, a duct size, a catalogue. */
 export interface ScriptReadInfo {
@@ -477,12 +499,13 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const types: { typeId: string; definition: PartTypeDefinition }[] = [];
   const typeIds = new Set<string>();
   let branchAction: ScriptBranchAction | null = null;
-  const BRANCH_MIXED_ERROR = "Create, switch, or merge a branch in its own script first, then run your edit script on that branch.";
+  const BRANCH_MIXED_ERROR = "Create, switch, merge or close a branch in its own script first, then run your edit script on that branch.";
   let label = "";
   let publicNote = definition.notes?.publicNote?.trim() ?? "";
   let privateNote = definition.notes?.privateNote?.trim() ?? "";
   const reports: ScriptReport[] = [];
   const renders: ScriptRenderRequest[] = [];
+  const refreshCrops: (() => void)[] = [];
   const exportsList: ScriptExportRequest[] = [];
   const analysesList: ScriptAnalysisRequest[] = [];
   let reviewActions = false;
@@ -773,7 +796,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     calcs() {
       return withPackSet(input.packs, () => scriptCalcs.list()).map((c) => ({ id: c.id, title: c.title, domain: c.domain, summary: c.summary, readsModel: c.needsModel }));
     },
-    calc(request) {
+    calc(asked) {
+      const request = withCodeEditionNames(asked);
       // A calc that reads the model answers from all of it or not at all: the slice was made for it
       // (reads.calc), or the script reads every kind it declares. Else the run stops, naming what to add.
       const info = withPackSet(input.packs, () => scriptCalcs.get(request.calc))?.info;
@@ -865,6 +889,15 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (!parsed.success) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a valid edit: ${commandIssueMessage(parsed.error, one)}${unitWords(command)}${missingTradesWords(input.slice)}`);
       const step = isEditBatchCommand(parsed.data) ? parsed.data.commands[0] : undefined;
       if (!step) throw new ScriptRunError(`Step ${n} (${command.type}) isn't a single edit.`);
+      // An undo is one result on its own (the kernel never batches it): it lands as the bare `undo` command.
+      if (steps[0]?.type === "undo") throw new ScriptRunError(`Step ${n} (${command.type}): ${UNDO_ALONE}`);
+      if (step.type === "undo" && steps.length > 0) throw new ScriptRunError(`Step ${n} (undo): ${UNDO_ALONE}`);
+      // Direct catalog edits and checks.configureRules share this step, including edits in ctx.editSteps.
+      if (step.type === "save_catalog_entry" && step.entry.type === "lint_settings") {
+        const entry = step.entry;
+        const problem = withPackSet(input.packs, () => ruleSettingsEntryProblem(working, activeLintRules(), entry));
+        if (problem) throw new ScriptRunError(`Step ${n} (save_catalog_entry): ${problem}`);
+      }
       const authorizedDeterminations = [
         ...supersededInRun.keys(),
         ...supersededInRun.values(),
@@ -874,6 +907,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         actorId: "script-runner",
         actor: { id: "script-runner", name: "Script", kind: "human" as const },
         ...(authorizedDeterminations.length > 0 ? { overrideDeterminationIds: authorizedDeterminations } : {}),
+        ...(step.type === "undo" ? undoContext(input.slice, step.revision, n) : {}),
       };
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
@@ -884,6 +918,15 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         const switchWords = addOnSwitchWords(input.slice, input.carriedAddOns, step, result.error);
         if (switchWords) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${switchWords}`), result.error);
         throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${result.error.message}${missingTradesWords(input.slice)}`), result.error);
+      }
+      if (step.type === "undo") {
+        // What the undo puts back, by id (#1335): restored elements keep their original ids.
+        const ids = [...new Set([...result.changedIds, ...result.removedIds])].sort();
+        ctx.report(`Undo Rev ${step.revision}`, {
+          restored: ids.filter((id) => !working.elements[id] && result.model.elements[id]),
+          edited: ids.filter((id) => working.elements[id] && result.model.elements[id]),
+          removed: ids.filter((id) => working.elements[id] && !result.model.elements[id]),
+        });
       }
       for (const key of calcKeys.values()) key.advance(working, result);
       working = result.model;
@@ -917,6 +960,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (step.type === "connect_into" && result.summary && result.summary.length > 1) {
         ctx.report(`Step ${n} (connect_into): not all connected`, result.summary.join(". "));
       }
+      // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
+      const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
+      if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));
     },
     parts: {
       define(typeId, def) {
@@ -932,6 +978,17 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     model: () => working, uneditedInput: () => steps.length || types.length ? undefined : initialModel,
     // Removing a named target can leave a finding on the record that referred to it.
     packs: input.packs, touchedIds: () => [...touched, ...deletedModelIds], features, slice: input.slice,
+    queueAutoCrop(request, crop) {
+      const index = renders.length;
+      ctx.render(request);
+      const queuedAt = steps.length;
+      refreshCrops.push(() => {
+        if (steps.length === queuedAt) return;
+        const regionMm = crop();
+        // If the target disappeared, keep the requested extent instead of exposing the full sheet.
+        if (regionMm) renders[index] = { ...renders[index]!, regionMm };
+      });
+    },
     recordBranchAction(action) {
       if (steps.length > 0 || types.length > 0) throw new ScriptBuildError(BRANCH_MIXED_ERROR);
       if (branchAction !== null) {
@@ -942,13 +999,18 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   });
   try {
     await definition.runWith(ctx, input.values);
+    // The host renders the final preview, including any edits made after a crop was queued.
+    for (const refresh of refreshCrops) refresh();
   } catch (err) {
     throw withReports(err, reports);
   }
   const hasSubstantiveModelEdit = steps.some((s) => !GRAPH_ONLY_COMMAND_TYPES.has(s.type));
-  const keepsChangeNote = kind !== "part" && branchAction === null && steps.length > 0 && serverReads(GRAPH_DETERMINATIONS_FEATURE);
+  // An undo lands alone as the kernel's bare `undo` (#1335): it restores the revision exactly and keeps no change note.
+  const isUndo = steps[0]?.type === "undo";
+  const keepsChangeNote = kind !== "part" && branchAction === null && steps.length > 0 && !isUndo && serverReads(GRAPH_DETERMINATIONS_FEATURE);
   if (privateNote && !keepsChangeNote) {
-    const because = !serverReads(GRAPH_DETERMINATIONS_FEATURE) && steps.length > 0 ? "this model's server doesn't keep decisions yet" : "this run saves no edits to the model";
+    const because = isUndo ? "an undo restores the saved revision exactly and keeps no change note"
+      : !serverReads(GRAPH_DETERMINATIONS_FEATURE) && steps.length > 0 ? "this model's server doesn't keep decisions yet" : "this run saves no edits to the model";
     throw withReports(
       new ScriptRunError(
         `ctx.note's privateNote is saved on the run's change note in the model, and ${because}, so it can't be kept. Leave privateNote out of this run, or put it on ctx.decisions.record({ privateNote }) in a run that edits the model.`,
@@ -967,12 +1029,18 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
     if (steps.length > 0 || types.length > 0) throw withReports(new ScriptBuildError(BRANCH_MIXED_ERROR), reports);
     const chosen: ScriptBranchAction = pendingBranch;
     const defaultBranchLabel =
-      chosen.action === "create"
-        ? `Create branch "${chosen.name}"${chosen.fromRevision !== undefined ? ` from Rev ${chosen.fromRevision}` : ""}`
+      chosen.action === "merge_into"
+        ? `Merge ${chosen.source ? `branch "${chosen.source}"` : "the current branch"} into branch "${chosen.target}"${chosen.summary ? `: ${chosen.summary}` : ""}`
+        : chosen.action === "rebase"
+          ? `Rebase current branch onto ${chosen.onto === "main" ? "Main" : "its parent"}${chosen.summary ? `: ${chosen.summary}` : ""}`
+        : chosen.action === "create"
+        ? `Create branch "${chosen.name}"${chosen.from !== undefined ? ` from "${chosen.from}"${chosen.fromRevision !== undefined ? ` at Rev ${chosen.fromRevision}` : ""}` : chosen.fromRevision !== undefined ? ` from Rev ${chosen.fromRevision}` : ""}`
         : chosen.action === "checkout"
           ? chosen.target.toLowerCase() === "main"
             ? "Switch to Main"
             : `Switch to branch "${chosen.target}"`
+          : chosen.action === "close"
+            ? `Close branch "${chosen.target}"${chosen.reason ? `: ${chosen.reason}` : ""}`
           : chosen.action === "rebase_from_main"
             ? chosen.summary
               ? `Rebase from Main: ${chosen.summary}`
@@ -1235,3 +1303,27 @@ function inferStorybookSubject(
 export function checkScriptSource(source: string): string[] {
   return scriptSourceIssues(source);
 }
+
+/** Said when a script mixes an undo with other edits. */
+export const UNDO_ALONE = "an undo is a result on its own; run it in its own script, then run other edits in another";
+
+/**
+ * The history and actor an undo step is decided on, from the slice's
+ * `reads.undo` (#1335): the kernel's own rules then apply unchanged (your
+ * own revisions only, refused when anyone changed the same elements since).
+ */
+function undoContext(slice: ModelSlice | null | undefined, revision: number, n: number): { readonly history: ModelSliceUndoHistory; readonly actorId: string } {
+  const declared = slice?.reads.undo;
+  const ask = `declare reads: { undo: ${revision} } so the host reads this branch's history from Rev ${revision}`;
+  if (declared === undefined || (declared !== true && declared > revision)) throw new ScriptRunError(`Step ${n} (undo): ${ask}.`);
+  const read = slice?.undo;
+  if (!read) throw new ScriptRunError(`Step ${n} (undo): this host didn't read the branch's history, so Rev ${revision} can't be undone from a script here.`);
+  if ("refused" in read) throw new ScriptRunError(`Step ${n} (undo) was refused: ${read.refused}`);
+  const oldest = read.history[0]?.revision;
+  if (declared === true && revision <= (slice?.revision ?? 0) && (oldest === undefined || revision < oldest)) {
+    throw new ScriptRunError(`Step ${n} (undo): Rev ${revision} is older than the recent history this run read${oldest === undefined ? "" : ` (from Rev ${oldest})`}; ${ask}.`);
+  }
+  return { history: read.history, actorId: read.actorId };
+}
+
+type ModelSliceUndoHistory = Extract<NonNullable<ModelSlice["undo"]>, { readonly history: unknown }>["history"];

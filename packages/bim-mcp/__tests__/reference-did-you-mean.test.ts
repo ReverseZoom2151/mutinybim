@@ -88,6 +88,21 @@ describe("reference-did-you-mean", () => {
     })]);
   });
 
+  it("lists the vent trim under modeling and identifies the plumbing add-on it needs", async () => {
+    const args = { stage: "model", search: "vent dead leg" };
+    const missing = await reference({ ...args, target_add_ons: ["mechanical"] });
+    expect(missing.recipes).toEqual([expect.objectContaining({
+      name: "Trim a vent dead leg back to its tee",
+      required_add_ons: ["plumbing_gas"],
+      capability: expect.objectContaining({ status: "missing_from_target", missing: ["plumbing_gas"] }),
+    })]);
+    const present = await reference({ ...args, target_add_ons: ["plumbing_gas"] });
+    expect(present.recipes).toEqual([expect.objectContaining({
+      name: "Trim a vent dead leg back to its tee",
+      capability: expect.objectContaining({ status: "runner_ready" }),
+    })]);
+  });
+
   it("distinguishes manual app steps from a missing script runner without affecting saved state", async () => {
     const before = await models.head("demo");
     const answer = await reference({ stage: "exchange" }, false);
@@ -184,12 +199,16 @@ describe("reference-did-you-mean", () => {
     expect(answer.did_you_mean).toBeUndefined();
   });
 
-  it('search "cap" names the capEnd option on routes.along and route_run', async () => {
+  it('search "cap" names routes.capEnd and the capEnd option on routes.along and route_run', async () => {
     const answer = await reference({ search: "cap" });
     const hits = answer.hits as { name: string; options?: string[] }[];
-    // The cap recipe (it points at capEnd) may lead; routes.along comes next.
-    expect(hits.filter((h) => h.name !== "Cap an open duct or pipe end")[0]).toMatchObject({ name: "routes.along", options: expect.arrayContaining(["capEnd"]) });
-    expect(hits.find((h) => h.name === "route_run")).toMatchObject({ options: ["capEnd"] });
+    // The cap recipe leads; routes.capEnd (cap an end already in the model, #1345) is in the next three.
+    expect(hits[0]?.name).toBe("Cap an open duct or pipe end");
+    expect(hits.slice(1, 4).map((h) => h.name)).toContain("routes.capEnd");
+    expect(hits.find((h) => h.name === "routes.along")).toMatchObject({ options: expect.arrayContaining(["capEnd"]) });
+    // The raw command is under "capEnd" (the kit functions fill "cap"'s first results).
+    const exact = (await reference({ search: "capEnd" })).hits as { name: string; options?: string[] }[];
+    expect(exact.find((h) => h.name === "route_run")).toMatchObject({ options: ["capEnd"] });
   });
 
   it('search "IFC export" says a script writes it, as IFC 4.3 only', async () => {

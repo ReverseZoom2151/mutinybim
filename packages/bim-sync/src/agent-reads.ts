@@ -1,5 +1,8 @@
+import { elementDiscipline } from "./element-discipline";
 import {
   headlineKindValue,
+  noteText,
+  blockTableScopeId,
   builtinPartTypes,
   PART_CATEGORY_LABELS,
   ductAirway,
@@ -16,9 +19,11 @@ import {
   resolveFitting,
   runLabel,
   scaleLabel,
+  unitSystemOf,
   sizeLabel,
   systemRules,
   validateModel,
+  orphanedMarkups,
   type BimElement,
   type Discipline,
   type ElementKind,
@@ -89,7 +94,7 @@ export interface ModelSummary {
   readonly pinned_add_ons: readonly PinnedAddOnSummary[];
 }
 
-export function summarizeModel(model: ModelState): ModelSummary {
+export function summarizeModel(model: ModelState, coverage: "whole-model" | "visible-slice" = "whole-model"): ModelSummary {
   const countsByKind: Record<string, number> = {};
   const areas = new Map<string, { partition: Partition; elements: number }>();
   const systems: { equipmentId: string; mark: string; totalCfm: number }[] = [];
@@ -125,7 +130,7 @@ export function summarizeModel(model: ModelState): ModelSummary {
       .sort((a, b) => `${a.level}|${a.zone}|${a.discipline}`.localeCompare(`${b.level}|${b.zone}|${b.discipline}`)),
     systems,
     routedSystems,
-    openIssues: validateModel(model).length,
+    openIssues: validateModel(model).length + orphanedMarkups(model, coverage).length,
     pinned_add_ons,
   };
 }
@@ -289,7 +294,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
       return {
         sheet: sheet?.kind === "sheet" ? `${sheet.number} (${sheet.id})` : el.sheetId,
         view: view?.kind === "view" ? `${view.name} (${view.id})` : el.viewId,
-        scale: scaleLabel(el.scale),
+        scale: scaleLabel(el.scale, unitSystemOf(model)),
         title: el.title ?? "with_line",
         ...(el.northArrow !== undefined ? { north_arrow: el.northArrow } : {}),
       };
@@ -371,6 +376,26 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         };
       }
       return { entry_type: el.entry.type };
+    }
+    case "drawing_item": {
+      // Owner coordinates are paper mm on sheets and model mm in views.
+      // Keep the query compact; scripts can read full paragraphs by item id.
+      const anchor = el.points[0];
+      const table = el.block?.table;
+      const scopeId = table && "scope" in table ? blockTableScopeId(table) : null;
+      const text = el.note ? noteText(el.note.paragraphs) : el.text ?? el.block?.template;
+      const preview = text?.slice(0, 160).replace(/[\uD800-\uDBFF]$/, "");
+      return {
+        shape: el.shape,
+        owner_id: el.ownerId,
+        ...(anchor && { anchor_x_mm: anchor.x, anchor_y_mm: anchor.y }),
+        ...(preview !== undefined && { text: preview, text_truncated: preview !== text }),
+        ...(table && { table_kind: table.kind }),
+        ...(table && "scope" in table && { table_scope: table.scope.kind }),
+        ...(scopeId !== null && { table_scope_id: scopeId }),
+        ...(el.fill && { fill_pattern: el.fill.pattern, masking: el.fill.masking === true }),
+        ...(el.tag && { tagged_element_id: el.tag.elementId }),
+      };
     }
     case "sheet":
       return {
@@ -575,7 +600,8 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
     const p = partitionOf(el);
     if (query.level && p.level !== query.level) continue;
     if (query.zone && p.zone !== query.zone) continue;
-    if (query.discipline && p.discipline !== query.discipline) continue;
+    // Computed on read: a service link reads as its trade and a sheet as its number's discipline, whatever partition stores them.
+    if (query.discipline && elementDiscipline(el) !== query.discipline) continue;
     total += 1;
     if (matches.length < limit) matches.push({ id: el.id, kind: el.kind, area: partitionKey(p), facts: factsOf(el, model) });
   }
@@ -683,14 +709,14 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
   };
 }
 
-export function validationIssues(model: ModelState, limit = 50): {
+export function validationIssues(model: ModelState, limit = 50, coverage: "whole-model" | "visible-slice" = "whole-model"): {
   readonly revision: number;
   readonly scope: "model_invariants";
   readonly note: string;
   readonly total: number;
   readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
 } {
-  const invariantIssues = validateModel(model);
+  const invariantIssues = [...validateModel(model), ...orphanedMarkups(model, coverage)];
   const routingZoneReport = evaluateRoutingZones(model);
   const issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[] =
     routingZoneReport.violations.length === 0
@@ -706,7 +732,7 @@ export function validationIssues(model: ModelState, limit = 50): {
   return {
     revision: model.revision,
     scope: "model_invariants",
-    note: 'Covers broken links, invalid geometry/values, and active routing-zone policy rules; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
+    note: (coverage === "visible-slice" ? "Markup owners not checked on a partial model. " : "") + 'Covers broken links, invalid geometry/values, and active routing-zone policy rules; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
     total: issues.length,
     issues: issues.slice(0, Math.max(1, Math.min(limit, 500))),
   };
