@@ -1,9 +1,11 @@
+import { asRoof, INSULATION_THICKNESS, RAFTER_INSULATION_KIND } from "@permitzip/bim-pack-architecture";
 import { isBuildingStoryLevel, roundBore } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
   ELEMENT_BOUNDARY_CONDITION_KEY,
   ELEMENT_TYPES_FEATURE,
+  HOST_VOID_POINT,
   LOCKABLE_CATEGORIES,
   MATERIAL_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
@@ -24,6 +26,8 @@ import {
   supersededBuiltinPartTypes,
   ceilingGrid,
   ceilingGridCellCenter,
+  compareAssetBases,
+  generateAssetBasis,
   connectionTypeOf,
   elementTypeSize,
   elementTypeValue,
@@ -52,6 +56,7 @@ import {
   previewGroupAssignment,
   previewWallGapRepair,
   querySurfaceElevation,
+  round,
   resolveLoadTemplate,
   reviewNativeSubsystem,
   reviewNativeSubsystemAssembly,
@@ -71,6 +76,7 @@ import {
   ZERO_TOTALS,
   type AnalyticalSurface,
   type AssemblyThermalSummary,
+  type AssetDesignBasis,
   type Ceiling,
   type CeilingGrid,
   type Command,
@@ -111,6 +117,7 @@ import { isPrecastSection, memberSectionById, sectionProblem, STRUCTURAL_MATERIA
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { measure, measureIn, to as qtyIn, type Measure } from "@permitzip/bim-units";
+import { placeAssetMembers } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { reviewSpaceRegionEditCarry, spaceRegionEditBasis, type SpaceRegionEditBasis, type SpaceRegionEditCarry } from "./kit-space-edit-carry";
 export type { SpaceRegionEditBasis, SpaceRegionEditCarry } from "./kit-space-edit-carry";
@@ -952,6 +959,21 @@ function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T
   return { "architecture.arrival_slab": slabId };
 }
 
+const INSULATION_OPTIONS = knownOptionKeys<Parameters<typeof building.rafterInsulation>[1]>({
+  id: true, roof: true, facetIndex: true, rafters: true, startEdge: true, endEdge: true, material: true, thickness: true,
+});
+
+function insulationThickness(ctx: ScriptContext, thickness: Measure) {
+  const slice = sliceOf(ctx);
+  if (slice && !slice.complete) {
+    const cutters = activePackSet().items(HOST_VOID_POINT).filter(row => row.hostKinds.includes("architecture.roof"));
+    const missing = ["beam", "element_type", "level", ...cutters.map(row => row.kind)].filter(kind => !sliceHoldsAll(slice, kind));
+    if (missing.length) throw new ScriptReadError(`Include ${missing.join(", ")} in reads.kinds to check the roof and framing.`);
+  }
+  if (!thickness) throw new Error("Give the insulation thickness perpendicular to the roof.");
+  return { [INSULATION_THICKNESS]: mm(thickness, "Insulation thickness") };
+}
+
 export const building = {
   /** Measure only explicitly selected saved native levels; no current script edits. */
   levelAreaCoverage(ctx: ScriptContext, input: SavedLevelCoverageSpec): SavedLevelCoverage {
@@ -980,6 +1002,32 @@ export const building = {
   /** Review named handling routes and equipment against saved plan footprints. */
   materialFlow,
   compareMaterialFlowAlternatives,
+  /** Checked dimensions, axis slopes, rectangular 3D members and section intersections. No model edit. */
+  previewAssetBasis(basis: AssetDesignBasis) {
+    return generateAssetBasis(basis);
+  },
+  /** Compare revisions of one design basis by stable ID. A registered frame change is reported separately. */
+  compareAssetBases(previous: AssetDesignBasis, revised: AssetDesignBasis) {
+    return compareAssetBases(previous, revised);
+  },
+  /** Author fresh native datum lines and specified 3D member candidates; no overwrite or approval of engineering. */
+  placeAssetBasis(ctx: ScriptContext, basis: AssetDesignBasis, spec: { readonly level: string; readonly reviewedSha256: string }) {
+    const proof = generateAssetBasis(basis);
+    if (proof.sha256 !== spec.reviewedSha256) throw new ScriptRunError("The design basis changed since review. Preview the new revision before placing datum lines.");
+    // The local geometry is deliberately independent of a verified shared-survey transform.
+    // Native datum coordinates are quantized by create_element; never round an authored grid silently.
+    for (const row of proof.grids) {
+      for (const point of [row.a, row.b]) if ([point.x, point.y].some((n) => Math.abs(n - round(n)) > 1e-8)) {
+        throw new ScriptRunError("This native grid requires positions on the model's 0.001 mm placement grid. The exact design basis remains available for review.");
+      }
+    }
+    const levelId = levelOf(ctx, spec.level);
+    const grids = proof.grids.map((row): CreateElement => ({
+      type: "create_element", elementId: row.id, levelId, kind: "grid",
+      placement: { kind: "line", start: { x: row.a.x, y: row.a.y }, end: { x: row.b.x, y: row.b.y } }, label: row.label,
+    }));
+    return { gridIds: grids.map((grid) => grid.elementId), ...placeAssetMembers(ctx, proof, levelId, grids), proof };
+  },
   /** Sets the model's display unit system (`"imperial"` or `"metric"`). No-op when the model already uses `unitSystem`; otherwise emits `set_model_unit_system`. */
   setUnitSystem(ctx: ScriptContext, unitSystem: "imperial" | "metric"): void {
     if (unitSystem !== "imperial" && unitSystem !== "metric") {
@@ -1265,6 +1313,47 @@ export const building = {
     };
     ctx.edit(command);
     return command.elementId;
+  },
+  /** One clear rafter bay with plumb ends. Edges are pairs of plan points on the inner rafter faces. */
+  rafterInsulation(ctx: ScriptContext, spec: {
+    readonly id?: string;
+    readonly roof: string;
+    readonly facetIndex?: number;
+    readonly rafters: readonly [string, string];
+    readonly startEdge: readonly [PlanPoint, PlanPoint];
+    readonly endEdge: readonly [PlanPoint, PlanPoint];
+    readonly material: string;
+    readonly thickness: Measure;
+  }): string {
+    assertKnownOptions(spec, INSULATION_OPTIONS, "rafterInsulation");
+    const roof = spec.roof && asRoof(ctx.model.get(spec.roof));
+    if (!roof) throw new Error("Give a roof id for the insulation.");
+    if (!Array.isArray(spec.rafters) || spec.rafters.length !== 2 || spec.rafters.some(id => typeof id !== "string" || !id))
+      throw new Error("Give two rafter ids.");
+    const edge = (pair: readonly [PlanPoint, PlanPoint], label: string) => {
+      if (!Array.isArray(pair) || pair.length !== 2 || !pair[0]?.x || !pair[0]?.y || !pair[1]?.x || !pair[1]?.y)
+        throw new Error(`Give two plan points for the ${label} edge.`);
+      return pair.map(p => planMm(p, label + " edge"));
+    };
+    const outline = [...edge(spec.startEdge, "start"), ...edge(spec.endEdge, "end").reverse()];
+    if (!spec.material) throw new Error("Give an insulation material id.");
+    const elementId = spec.id ?? ctx.id("insulation");
+    ctx.edit({
+      type: "create_element", kind: RAFTER_INSULATION_KIND, elementId, levelId: roof.levelId,
+      placement: { kind: "area", outline },
+      values: {
+        "architecture.roof_id": spec.roof, "architecture.rafter_a": spec.rafters[0], "architecture.rafter_b": spec.rafters[1],
+        ...(spec.facetIndex !== undefined ? { "architecture.facet_index": spec.facetIndex } : {}),
+        [MATERIAL_ID_KEY]: spec.material, ...insulationThickness(ctx, spec.thickness),
+      },
+    });
+    return elementId;
+  },
+  /** Resize the field along the roof normal, keeping its underside in place. */
+  setRafterInsulationThickness(ctx: ScriptContext, elementId: string, thickness: Measure): void {
+    const kind: string = ctx.model.get(elementId).kind;
+    if (kind !== RAFTER_INSULATION_KIND) throw new Error(`${elementId} is not a rafter insulation field.`);
+    ctx.edit({ type: "set_element_values", elementIds: [elementId], values: insulationThickness(ctx, thickness) });
   },
   /** A stair (`architecture.stair`) rising to `topLevel` or the next level. For L/U stairs `to` sets the first flight's direction. Use `arrivalSlabId` to check the actual exit against a floor. Returns the stair id. */
   stair(

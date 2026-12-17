@@ -154,6 +154,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["lint", "checks", "rules", "rule settings", "severity", "parameters", "project standard", "firm standard", "configure rules"],
   },
   {
+    name: "asset-generation",
+    title: "One design basis for two different assets",
+    builds: "A synthetic growing hall and transfer depot from one generator. Verify grids, elevations, grades, cross sections and reference-only omissions before authoring model geometry.",
+    topics: ["parametric generation", "asset basis", "grid", "envelope", "section", "slope"],
+  },
+  {
     name: "grid-dimension-chains",
     title: "Grid dimension strings on a framing plan",
     builds: "A 330 ft precast parking deck grid (twelve numbered lines 30 ft apart, four lettered lines 60 ft apart) on a 1/16 in = 1 ft framing plan. Bay strings run along the top and down the left just inside the grid bubbles, each with its overall dimension further out, and a twelve-point drafting.dimension string runs along the bottom. Every dimension follows its grid lines.",
@@ -170,6 +176,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Fit long title block values and proof the sheet",
     builds: "Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.",
     topics: ["sheets", "title block", "long project name", "text fit", "wrap", "shrink", "overflow", "print proof", "drawing area", "viewport overhang", "issuable"],
+  },
+  {
+    name: "publication-metadata-review",
+    title: "Source-reviewed publication metadata",
+    builds: "Keeps five synthetic project facts separate, excludes masked and registry-only values from paper, and optionally stages one fresh unissued draft with native title block fields.",
+    topics: ["publication", "project metadata", "address", "contact", "contract", "project code", "title block", "draft", "mask"],
   },
   {
     name: "reviewed-title-block",
@@ -588,6 +600,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],
   },
   {
+    name: "equipment-assembly",
+    title: "Editable supply cabinet",
+    builds: "Build a cabinet with two sizes, a filter, fan curve, supply and inlet ports and an internal flow path. Open the result in the part editor.",
+    topics: ["part editor", "internal flow", "equipment assembly", "fan curve", "sizes", "section links"],
+  },
+  {
+    name: "angled-connectors",
+    title: "Angled air and power connectors",
+    builds: "Place a synthetic cylinder with an angled duct opening that follows its diameter. Set the opening’s width axis and link motor voltage and horsepower to parameters.",
+    topics: ["radial connector", "angled connector", "widthAxis", "power connector", "motor horsepower", "connectorAt", "parametric part"],
+  },
+  {
     name: "native-equipment-interface",
     title: "Native equipment interface",
     builds: "Places mounted equipment on two synthetic levels. Compares the same facing ports before and after a native join, reports a different opening as incompatible, and leaves a missing route unresolved.",
@@ -636,10 +660,30 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "insulation-fit",
+    title: "Roof insulation fit and penetration",
+    builds: "Check two explicit Showcase A-201 proxies for solid overlap, an intended air gap and a contact mismatch without changing the model.",
+    fixture: "showcase",
+    topics: ["insulation fit example", "roof insulation example", "insulation", "lining", "air gap", "penetration"],
+  },
+  {
     name: "wall-top-slab-clearance",
     title: "Wall head below a named slab",
     builds: "Lowers a slab until the wall top cannot follow, checks the 120 mm difference from its intended height, then restores the slab with the designed 20 mm clearance.",
     topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
+  },
+  {
+    name: "floor-finish-coverage",
+    title: "Check floor finish coverage",
+    builds: "Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.",
+    fixture: "showcase",
+    topics: ["floor finish", "coverage", "finish zone", "uncovered area", "flooring gaps", "exclusions"],
+  },
+  {
+    name: "rafter-insulation",
+    title: "Insulate one rafter bay",
+    builds: "Places a 600 × 2000 mm field between two parallel rafters. Its 160 mm thickness perpendicular to the roof gives 0.192 m³. Set resize to change it to 120 mm.",
+    topics: ["rafter insulation", "roof insulation", "batt insulation", "rafter bay", "parallel rafters"],
   },
   {
     name: "precast-bearing-check",
@@ -670,6 +714,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check a stair at its upper slab",
     builds: "Binds a stair to its upper slab, extends the opening by 500 mm and restores it. Reports both the arrival status and the junction findings at each step.",
     topics: ["stair", "arrival", "slab", "opening", "junctions", "coordination"],
+  },
+  {
+    name: "stair-move",
+    title: "Stair move",
+    builds: "Moves a stair and a polyline railing with set_element_placement, then reads back the same ids, width, risers, group, phase and railing shape.",
+    topics: ["stair", "railing", "move", "move a railing", "move a stair", "stair run", "railing path", "add-on placement", "set_element_placement", "placement", "group", "phase"],
   },
   {
     name: "building-code-review",
