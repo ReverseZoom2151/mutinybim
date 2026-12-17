@@ -109,7 +109,7 @@ Task: pipe routing
 A horizontal dry vent has to fall back to the drainage pipe by gravity (IPC 905.2). Route a new header with a slope, or re-grade one already drawn level in place.
 
 1. New header: routes.branch / routes.along on the vent system with slope { rise: units.in(0.125), per: units.ft(1) }: a branch falls into the stack it leaves; a run on its own falls the way flow says (with_points by default). With no slope a vent stays level.
-2. Header already drawn level: routes.slope({ segments: [<piece at the stack>, …], slope }) grades each piece in drain order; the end at the stack holds, the far end rises and the vent riser there stretches (keep: "upstream" drops the stack end instead).
+2. Header already drawn level: routes.slope({ segments: [<piece at the stack>, …], slope }) grades each piece in drain order; the end at the stack holds, the far end rises and the vent riser there stretches (keep: "upstream" drops the stack end instead). A branch tee or double vent tee on a piece rides the graded centreline; its level branch vents move with it, their drops stretch, and a branch ending on a fixture connector refuses with the reason.
 3. Check the raised end still clears the framing it runs in before applying.
 
 Uses: `routes.slope`, `routes.branch`, `routes.along`
@@ -511,6 +511,16 @@ An electrical one-line drawn from a distribution you describe, or a live one-lin
 
 Uses: `documents.oneLine`, `documents.place`
 
+## Swap a terminal for a different neck size
+
+Task: duct routing
+
+Change a grille, register or diffuser to a type with a different neck size and resize the straight run that ends on it, in one edit with no transition. `equipment.changeType` alone is refused when the new neck doesn't fit the run (`profile_incompatible`, "it needs a transition"), and `routes.resize` alone leaves the old terminal behind a transition; `routes.resize` with `retypeEnd: { part, type }` does both at once. The part keeps its place, mark and connection; one undo step reverts both.
+
+1. routes.resize(ctx, { segments: <the branch's straight pieces>, size: <the new neck size>, retypeEnd: { part: <terminal id>, type: <type id whose neck takes that size> } }).
+
+Uses: `routes.resize`, `equipment.changeType`
+
 ## Size ducts from airflow
 
 Task: duct sizing
@@ -733,8 +743,10 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 4. Switch branches with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
 5. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. A person approves every merge; mergeInto never targets Main, which only changes through `branches.proposeMerge`.
 6. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+7. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
+8. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`
+Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`
 
 ## Photorealistic rendering, PBR materials & walkthroughs
 

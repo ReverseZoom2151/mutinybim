@@ -1571,6 +1571,15 @@ export interface ProofSheetReport {
   readonly counts: Readonly<Record<SheetProofKind, number>>; readonly crowdedLabels: number;
   readonly views: readonly { readonly viewId: string; readonly labels: number; readonly crowded: number; readonly dense: boolean }[];
 }
+export type SourceCandidateStatus = "available" | "read-only" | "missing" | "disconnected" | "wrong" | "not-checked";
+export type SourceMountStatus = SourceCandidateStatus | "ambiguous";
+export interface SourceCandidateWitness { readonly id: string; readonly status: SourceCandidateStatus }
+export interface SourceMountWitness { readonly id: string; readonly candidates: readonly SourceCandidateWitness[]; readonly pinnedFileIds: readonly string[] }
+export interface SourceAliasRequest { readonly id: string; readonly mountId: string; readonly fileId: string; readonly destination: string; readonly transfer: "copy" | "link" }
+export interface SourceIntakeInput { readonly mounts: readonly SourceMountWitness[]; readonly requests: readonly SourceAliasRequest[]; readonly occupiedAliases: readonly string[] }
+export interface SourceMountReview { readonly id: string; readonly status: SourceMountStatus; readonly candidateId?: string; readonly candidates: readonly SourceCandidateWitness[] }
+export interface SourceAliasReview extends SourceAliasRequest { readonly status: "ready" | "collision" | "invalid-destination" | "source-unavailable" | "file-not-pinned" }
+export interface SourceIntakeReview { readonly status: "ready" | "partial" | "blocked" | "no-actions"; readonly mounts: readonly SourceMountReview[]; readonly rows: readonly SourceAliasReview[] }
 export type IssueAudience = "owner" | "submission";
 export type AudienceCategory = "internal_note" | "placeholder" | "private_price" | "client_detail" | "old_supplier_code";
 export type AudienceFindingCode = AudienceCategory | "hidden_sheet" | "unreviewed_metadata" | "embedded_file" | "unreadable" | "unsupported_surface" | "source_changed" | "source_missing";
@@ -1779,6 +1788,27 @@ export interface PhaseReadinessReport {
 export interface DeliverableRequirement {
   readonly id: string; readonly label: string; readonly kind: DeliverableKind; readonly requiredStanding: DeliverableTarget; readonly sheetId?: string;
 }
+export interface DesignOptionBrief {
+  readonly title: string;
+  readonly sources: readonly string[];
+  readonly envelopeId: string;
+  readonly levelIds?: readonly string[];
+  readonly program: readonly { readonly id: string; readonly label: string; readonly minimumArea: Measure; readonly priority: "required" | "preferred"; readonly retainOutline?: boolean }[];
+}
+export type DesignOptionShape = { readonly level: string; readonly levelElevation?: Measure; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly area: Measure };
+export type DesignOptionEvidence = { readonly status: "unreviewed"; readonly reason: string } | {
+  readonly status: "measured";
+  readonly title: string;
+  readonly briefDigest: string;
+  readonly sources: readonly string[];
+  readonly scope: "selected_native_plan_outlines";
+  readonly basis: { readonly envelope: DesignOptionShape | null; readonly frame: string | null };
+  readonly program: readonly {
+    readonly id: string; readonly label: string; readonly minimumArea: Measure; readonly priority: "required" | "preferred";
+    readonly shape: DesignOptionShape | null;
+    readonly status: "met" | "below_target" | "unread" | "absent" | "unsupported";
+  }[];
+};
 export interface DeliverableTemplate {
   readonly id: string; readonly version: string;
   readonly rules: readonly { readonly phases: readonly string[]; readonly disciplines: readonly string[]; readonly requirements: readonly DeliverableRequirement[] }[];
@@ -1798,6 +1828,12 @@ export interface DeliverableRow extends DeliverableScope {
   readonly sheet: { readonly id: string; readonly number: string } | null; readonly receipt?: DeliverableReceipt; readonly reviewRef?: string;
   readonly staleReviewRefs: readonly string[]; readonly waiver?: { readonly decisionRef: string; readonly reason: string };
   readonly approval?: { readonly approvalRef: string; readonly signer: { readonly subject: string; readonly provider: string; readonly displayName?: string; readonly kind: string; readonly keyId?: string } };
+}
+export interface DesignFactKey { readonly subjectKind: string; readonly subjectId: string | null; readonly key: string; }
+export interface DesignFactPin {
+  readonly id: string; readonly version: number; readonly fact: DesignFactKey; readonly status: string;
+  readonly value: string | number | boolean; readonly unit?: string;
+  readonly evidence: readonly Pick<DocumentEvidenceAnchor, "digest" | "locator" | "reading">[];
 }
 export interface DeliverableMatrix {
   readonly modelId: string; readonly modelRevision: number; readonly template: { readonly id: string; readonly version: string; readonly digest: string };
@@ -1942,6 +1978,21 @@ export interface ComponentRatingReview {
   }[];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface NativeLevelCoverageSelection {
+  readonly levelId: string; readonly role: "ordinary" | "setback" | "mezzanine" | "basement";
+  readonly slabIds: readonly string[]; readonly roomIds: readonly string[];
+}
+export interface NativeLevelCoverageRequest { readonly datumLevelId?: string; readonly levels: readonly NativeLevelCoverageSelection[] }
+interface NativeLevelAreaFields {
+  readonly grossFloorFootprint: Measure; readonly netSlabArea: Measure; readonly sharedSlabArea: Measure;
+  readonly coveredRoomArea: Measure; readonly overlappingRoomArea: Measure; readonly unclaimedSlabArea: Measure;
+}
+export interface NativeLevelCoverageRow extends NativeLevelCoverageSelection, NativeLevelAreaFields { readonly elevation: Measure }
+export type NativeLevelCoverage = { readonly state: "not_checked"; readonly reason: string; readonly ids: readonly string[] } |
+  { readonly state: "checked"; readonly scope: "selected_native_level_plans"; readonly levels: readonly NativeLevelCoverageRow[];
+    readonly totalsAcrossLevels: NativeLevelAreaFields; readonly netPlanProjection: Measure };
+export interface SavedLevelCoverageSpec extends NativeLevelCoverageRequest { readonly expected?: { readonly modelId: string; readonly revision: number } }
+export type SavedLevelCoverage = NativeLevelCoverage & { readonly snapshot: { readonly modelId: string; readonly revision: number } };
 export interface CampusFootprintReview {
   readonly datumLevelId: string;
   readonly sources: readonly { readonly buildingId: string; readonly buildingType: string; readonly slabId: string }[];
@@ -2169,6 +2220,54 @@ export type TagTemplate = NonNullable<Extract<EditCommand, { type: "add_drawing_
 export type PinnedSpaceUse = NonNullable<Extract<EditCommand, { type: "create_space" }>["spaces"][number]["use"]>;
 export type SpaceUseInput = string | PinnedSpaceUse;
 export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number; readonly lpdWPerFt2?: number; readonly plugLoadWPerFt2?: number }
+export interface SpaceRegionRedraw {
+  readonly levelId: string;
+  readonly region: { readonly min: PlanPoint; readonly max: PlanPoint };
+  readonly keepSpaceIds: readonly string[];
+  readonly spaces: readonly { readonly spaceId: string; readonly outline: readonly PlanPoint[] }[];
+  readonly stage?: boolean;
+}
+export type SpaceRegionReview =
+  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
+  | { readonly state: "reviewed" | "staged"; readonly baseRevision: number; readonly changedIds: readonly string[]; readonly keptIds: readonly string[] };
+/** Generate placements for one drawn space without redesigning its shape. */
+export interface SpaceRegionEditBasis {
+  readonly version: 1;
+  readonly modelId: string;
+  readonly revision: number;
+  readonly scopeDigest: string;
+  readonly moveOutlineDigest: string;
+  readonly held: readonly { readonly id: string; readonly outlineDigest: string }[];
+  readonly digest: string;
+}
+export interface SpaceRegionEditCarry {
+  readonly prior: SpaceRegionEditBasis;
+  readonly reviewedRevision: number;
+  readonly adoptHeldSpaceIds: readonly string[];
+}
+export interface SpaceRegionLayout {
+  readonly levelId: string;
+  readonly region: SpaceRegionRedraw["region"];
+  readonly moveSpaceId: string;
+  readonly keepSpaceIds: readonly string[];
+  /** Copy the selection from a prior report to stage one option for approval. */
+  readonly carry?: SpaceRegionEditCarry;
+  readonly stage?: { readonly id: string; readonly inputDigest: string };
+}
+
+export interface SpaceRegionLayoutOption {
+  readonly id: string;
+  readonly min: PlanPoint;
+  readonly max: PlanPoint;
+}
+
+export type SpaceRegionLayoutReport =
+  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
+  | { readonly state: "reviewed" | "staged"; readonly policy: "rectangular-anchors-v1"; readonly modelId: string; readonly baseRevision: number;
+    readonly inputDigest: string; readonly moveSpaceId: string; readonly keptIds: readonly string[]; readonly options: readonly SpaceRegionLayoutOption[];
+    readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
+    readonly editBasis?: SpaceRegionEditBasis;
+    readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
 export interface SpaceEditSpec { readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
 export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
 export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
@@ -2341,7 +2440,7 @@ export interface LinkedRef { readonly modelId: string; readonly globalId: string
 export interface Finding { readonly id: string; readonly rule: string; readonly severity: string; readonly elementIds: readonly string[]; readonly linked?: readonly LinkedRef[]; readonly severityFrom?: "error" | "warning" | "info"; readonly setBy?: readonly ("firm" | "project" | "session")[]; readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number }; readonly message: string }
 export interface BimElement { readonly id: string; readonly kind: string; readonly [field: string]: unknown }
 export interface Level extends BimElement { readonly kind: "level"; readonly name: string; readonly elevationMm: number; readonly buildingStory?: boolean }
-export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean }
+export interface ScriptReads { all?: boolean; levels?: boolean; kinds?: string[]; ids?: string[] | "selection"; partTypes?: string[]; fields?: string[]; rows?: string[]; calc?: string[]; footprint?: boolean; linked?: boolean; undo?: number | true }
 /** The library owns stored parameter shapes. Only quantity bounds also accept authoring measures. */
 type StoredScriptParameter = ${jsonSchemaToTs(jsonSchemaOf(scriptParameterSchema))};
 export type ParameterDecl =
@@ -2490,6 +2589,8 @@ export interface ResizeRunsOptions {
   readonly to?: Measure;
   readonly transition?: Extract<EditCommand, { type: "resize_stretch" }>["transition"];
   readonly slideHosted?: boolean;
+  /** Swap the part at the end of the run for a type whose neck takes the new size, in the same edit (no transition). */
+  readonly retypeEnd?: { readonly part: string; readonly type: string };
   readonly id?: string;
 }
 export interface SlopeRunOptions {
@@ -3730,7 +3831,11 @@ export interface PlumbingSizeSystemSpec {
 export interface PlumbingPipeSizeChange {
   readonly segmentId: string; readonly label: string; readonly currentIn: number | null; readonly currentLabel: string | null;
   readonly proposedIn: number; readonly proposedLabel: string; readonly change: "up" | "down" | "same"; readonly applied: boolean;
-  readonly zoneId?: string; readonly governs?: string;
+  readonly zoneId?: string; readonly governs?: string; readonly role?: string; readonly carries?: string;
+  /** Vent: 906.1 "stack_vent" | "vent_stack" | "vent_header" (904.5), or 906.2 "individual_vent" | "branch_vent" | "relief_vent". */
+  readonly ventKind?: "stack_vent" | "vent_stack" | "vent_header" | "individual_vent" | "branch_vent" | "relief_vent";
+  /** Vent: DFU sized on (stack vents and headers: the stacks' DFU at their base), developed length (ft) and the stacks served. */
+  readonly dfu?: number; readonly developedLengthFt?: number; readonly stacks?: readonly string[];
 }
 export interface PlumbingSizeSystemResult {
   readonly ok: boolean; readonly systemId: string; readonly systemName: string; readonly systemKind: string;
@@ -3749,6 +3854,12 @@ export interface PlumbingCodeRulesSpec {
     readonly maxSpacingFt?: number; readonly maxSpacingSmallDrainFt?: number;
     readonly spacingBySize?: readonly { readonly maxNominalIn: number; readonly spacingFt: number }[];
     readonly maxDirectionChangeDeg?: number; readonly requireAtStackBase?: boolean; readonly requireAtBuildingExit?: boolean;
+    /** IPC 708.1.4: the cleanout at one change of direction serves the changes in this run after it (ft, default 40). */
+    readonly directionChangeRunFt?: number;
+    /** Upper terminal of each horizontal drain (UPC 707.4); default by codeBasis. requireAtStackBase defaults on only for IPC 2015 and earlier (708.3.4). */
+    readonly requireAtUpperEnd?: boolean;
+    /** Count cleanout equivalents (IPC 708.1.6): a water closet, a removable P-trap for drains up to one size larger (708.1.5 Ex. 1). Default true. */
+    readonly creditEquivalents?: boolean;
     readonly existingClearanceFt?: number;
   };
   readonly venting?: {
@@ -3777,6 +3888,7 @@ export interface PlumbingCodeRulesResolved {
     readonly maxSpacingFt: number; readonly maxSpacingSmallDrainFt: number;
     readonly spacingBySize: readonly { readonly maxNominalIn: number; readonly spacingFt: number }[];
     readonly maxDirectionChangeDeg: number; readonly requireAtStackBase: boolean; readonly requireAtBuildingExit: boolean;
+    readonly directionChangeRunFt: number; readonly requireAtUpperEnd: boolean; readonly creditEquivalents: boolean;
     readonly existingClearanceFt: number;
   };
   readonly venting: {
