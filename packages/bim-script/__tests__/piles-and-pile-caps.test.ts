@@ -67,13 +67,16 @@ describe("building.pile and pile caps", () => {
     }
   });
 
-  it("leaves the length to the pile's type, or the 20 ft default, when none is given", async () => {
+  it("accepts an explicit pile parameter and refuses a missing length", async () => {
     let id = "";
     const m = await apply(empty(), (ctx) => {
       const level = building.level(ctx, { id: "L1", name: "Level 1", elevation: units.ft(0) });
-      id = building.pile(ctx, { level, at: { x: units.ft(0), y: units.ft(0) }, diameter: units.in(12) });
+      const spec = { level, at: { x: units.ft(0), y: units.ft(0) }, diameter: units.in(12) };
+      expect(() => building.pile(ctx, spec)).toThrow(/length must be more than zero/);
+      expect(() => building.pile(ctx, { ...spec, values: { "struct.pile_length_mm": -4 } })).toThrow(/length must be more than zero/);
+      id = building.pile(ctx, { ...spec, values: { "struct.pile_length_mm": 7100 } });
     });
-    expect(of(m, id).values?.["struct.pile_length_mm"]).toBeUndefined();
+    expect(of(m, id).values?.["struct.pile_length_mm"]).toBe(7100);
   });
 
   it("says what to give when a pile has no diameter or length", async () => {

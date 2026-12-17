@@ -4,7 +4,7 @@
  * Piles and pile caps (idea bank #78). A pile cap is written as an IfcFooting
  * of type PILE_CAP with the block a pad footing gets, and a pile as an IfcPile
  * whose body is a round shaft of its width, running down from its top by its
- * length (20 ft when it has none), with the length in MutinyBIM_Structural.
+ * specified length, with the length in MutinyBIM_Structural.
  * Showcase column D3-DC (Building B) stands on one, over four piles.
  *
  * Fails on main: neither class existed, so a pile cap or a pile could not be
@@ -22,13 +22,13 @@ import { PROJECT, exported, num, ofType, ref, refs, text } from "./a13a-ifc-supp
 const FT = 304.8;
 const IN = 25.4;
 
-/** A 7 ft pile cap 3 ft deep, its top 8 in. under Level 1, on a 40 ft pile and a pile with no length given. */
-function foundation(): ModelState {
+/** A 7 ft pile cap 3 ft deep, its top 8 in. under Level 1, on a 40 ft pile and a second adjustable pile. */
+function foundation(length: number | null = 30 * FT): ModelState {
   const m = twoLevels("piles-and-pile-caps");
   m.ok({ type: "create_element", elementId: "pc-1", levelId: "L1", kind: "component", category: "footing", classId: "struct.pile_cap", placement: { kind: "point", position: { x: 0, y: 0 } }, baseOffsetMm: -Math.round(8 * IN), size: { widthMm: Math.round(7 * FT), depthMm: Math.round(7 * FT) }, values: { mark: "PC1", "struct.footing_thickness_mm": Math.round(36 * IN) } });
   m.ok({ type: "create_element", elementId: "p-1", levelId: "L1", kind: "component", category: "pile", classId: "struct.pile", placement: { kind: "point", position: { x: -600, y: -600 } }, baseOffsetMm: -Math.round(38 * IN), size: { widthMm: Math.round(16 * IN), depthMm: Math.round(16 * IN) }, values: { mark: "P1", "struct.pile_length_mm": Math.round(40 * FT) } });
   // No class given: the "pile" category is enough for it to be a pile.
-  m.ok({ type: "create_element", elementId: "p-2", levelId: "L1", kind: "component", category: "pile", placement: { kind: "point", position: { x: 600, y: 600 } }, baseOffsetMm: -Math.round(38 * IN), size: { widthMm: Math.round(16 * IN), depthMm: Math.round(16 * IN) }, values: { mark: "P2" } });
+  m.ok({ type: "create_element", elementId: "p-2", levelId: "L1", kind: "component", category: "pile", placement: { kind: "point", position: { x: 600, y: 600 } }, baseOffsetMm: -Math.round(38 * IN), size: { widthMm: Math.round(16 * IN), depthMm: Math.round(16 * IN) }, values: { mark: "P2", ...(length === null ? {} : { "struct.pile_length_mm": length }) } });
   return m.head;
 }
 
@@ -97,10 +97,24 @@ describe("exportIfc: piles and pile caps", () => {
     expect(num(solid, 3)).toBeCloseTo(Math.round(36 * IN), 3);
   });
 
+  it.each([null, 0, -100])("blocks the whole export for a missing or invalid length (%s)", (length) => {
+    expect(() => exported(foundation(length))).toThrow(/IFC export blocked for p-2.*positive pile length/);
+  });
+
+  it("exports a length inherited from the pile type", () => {
+    const m = twoLevels("typed-pile");
+    m.ok({ type: "create_element_type", typeId: "pile-type", name: "Deep", forKinds: ["component"], values: { "struct.pile_length_mm": 8123 } });
+    m.ok({ type: "create_element", elementId: "deep", typeId: "pile-type", levelId: "L1", kind: "component", category: "pile", classId: "struct.pile", placement: { kind: "point", position: { x: 100, y: 100 } }, size: { widthMm: 400, depthMm: 400 }, values: { mark: "D1" } });
+    const { file } = exported(m.head);
+    const product = productNamed(file, "IFCPILE", "D1");
+    expect(num(extrusionOf(file, product), 3)).toBeCloseTo(8123, 3);
+    expect(propertyOf(file, product, "MutinyBIM_Structural", "PileLength")).toBeCloseTo(8123, 3);
+  });
+
   it("writes each pile as an IfcPile: a round shaft of its width, down from its top by its length", () => {
     const { file } = exported(foundation());
     expect(ofType(file, "IFCPILE")).toHaveLength(2);
-    for (const [mark, lengthMm] of [["P1", Math.round(40 * FT)], ["P2", 20 * FT]] as const) {
+    for (const [mark, lengthMm] of [["P1", Math.round(40 * FT)], ["P2", 30 * FT]] as const) {
       const pile = productNamed(file, "IFCPILE", mark);
       expect(placementZ(file, pile)).toBeCloseTo(-Math.round(38 * IN), 3);
       const solid = extrusionOf(file, pile);
@@ -113,7 +127,7 @@ describe("exportIfc: piles and pile caps", () => {
 
   it.each([
     { provider: true, expected: 7321 },
-    { provider: false, expected: 20 * FT },
+    { provider: false, expected: 30 * FT },
   ])("uses the registered pile length when present, preserving legacy export without it (provider=$provider)", ({ provider, expected }) => {
     const registry = fieldProviderRegistry();
     const lookup = registry.field.bind(registry);
@@ -127,6 +141,8 @@ describe("exportIfc: piles and pile caps", () => {
     try {
       const { file } = exported(foundation());
       expect(num(extrusionOf(file, productNamed(file, "IFCPILE", "P2")), 3)).toBeCloseTo(expected, 3);
+      expect(propertyOf(file, productNamed(file, "IFCPILE", "P2"), "MutinyBIM_Structural", "PileLength")).toBeCloseTo(expected, 3);
+      if (!provider) expect(() => exported(foundation(null))).toThrow(/positive pile length/);
       expect(num(extrusionOf(file, productNamed(file, "IFCPILE", "P1")), 3)).toBeCloseTo(40 * FT, 3);
     } finally {
       spy.mockRestore();
@@ -205,5 +221,5 @@ it("reimports the pile cap, shaft dimensions, placement and identity", () => {
     });
   }
   expect(byMark("P1")?.values?.["struct.pile_length_mm"]).toBe(40 * FT);
-  expect(byMark("P2")?.values?.["struct.pile_length_mm"]).toBeUndefined();
+  expect(byMark("P2")?.values?.["struct.pile_length_mm"]).toBe(30 * FT);
 });

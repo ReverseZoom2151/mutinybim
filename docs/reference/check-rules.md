@@ -181,6 +181,7 @@ From an add-on.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `struct.footing_unsupported` | error | 1 | `default`, `issue` | none | Column with no footing below it |
+| `struct.pile_length_required` | error | 1 | `default`, `issue` | none | Pile with no valid length |
 
 ## systems
 

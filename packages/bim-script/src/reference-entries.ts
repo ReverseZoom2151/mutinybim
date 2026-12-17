@@ -1354,7 +1354,7 @@ export default defineScript({
   },
   {
     name: "building.pile",
-    summary: "A round pile (`struct.pile`, IfcPile) of `diameter` at `at`, its top at `level` plus `baseOffset`, running down by `length` (20 ft when not given), with `mark`. Make its cap with `building.footing` and `classId: \"struct.pile_cap\"`. Returns its id.",
+    summary: "A round pile (`struct.pile`, IfcPile) of `diameter` at `at`, its top at `level` plus `baseOffset`, running down by `length` (a positive length is required on the pile or its type for takeoff and IFC export), with `mark`. Make its cap with `building.footing` and `classId: \"struct.pile_cap\"`. Returns its id.",
     signature: "pile(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly diameter: Measure; readonly length?: Measure; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",
     example: layout(`    building.pile(ctx, { level: "L1", at: { x: units.ft(15), y: units.ft(11) }, diameter: units.in(16), length: units.ft(40), baseOffset: units.in(-41), mark: "P1" });`),
     topics: ["pile", "piles", "pile cap", "deep foundation", "foundation", "drilled shaft", "concrete", "structure"],

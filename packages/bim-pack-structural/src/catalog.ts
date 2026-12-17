@@ -44,7 +44,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
     { key: "struct.elastic_modulus", label: "Elastic modulus (E)", classes: MEMBERS, valueType: "quantity", kind: "stress", unit: "ksi", group: "Structural", description: "Modulus of elasticity E for elastic bending deflection (e.g. 29,000 ksi for ASTM A992 steel per AISC 360).", ifc: { pset: "MutinyBIM_Structural", property: "ElasticModulus" } },
     { key: "struct.occupancy", label: "Live load use", classes: DECKS, valueType: "text", group: "Structural", description: "The use the deck's live load comes from (struct.roof_ordinary, office_space).", ifc: { pset: "MutinyBIM_Structural", property: "LiveLoadUse" } },
     { key: "struct.footing_thickness_mm", label: "Footing thickness", classes: ["struct.footing_pad", "struct.pile_cap"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "Thickness of a concrete pad footing or pile cap below its top elevation.", ifc: { pset: "MutinyBIM_Structural", property: "FootingThickness" } },
-    { key: "struct.pile_length_mm", label: "Pile length", classes: ["struct.pile"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "Length of a pile from its top down to its tip.", ifc: { pset: "MutinyBIM_Structural", property: "PileLength" } },
+    { key: "struct.pile_length_mm", label: "Pile length", classes: ["struct.pile"], valueType: "quantity", kind: "length", unit: "mm", group: "Structural", description: "Length from the pile top to its tip. Specify a positive length on the pile or its type for takeoff and IFC export.", ifc: { pset: "MutinyBIM_Structural", property: "PileLength" } },
   ],
 };
 

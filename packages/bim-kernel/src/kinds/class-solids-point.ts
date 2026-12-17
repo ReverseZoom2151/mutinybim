@@ -30,7 +30,7 @@ export interface ClassSolidPart {
   readonly look?: SolidLook;
 }
 
-/** A record's body by its class, or null when this one has none (not hosted yet, zero size). */
+/** Return null to delegate to the kind, or an empty array to suppress a fallback body when geometry is unknown. */
 export type ClassSolidsFace = (el: BimElement, ctx: KindSolidContext) => readonly ClassSolidPart[] | null;
 
 export interface ClassSolidsRow {
@@ -124,8 +124,7 @@ export function classSolidsFace(el: BimElement, elements: Readonly<Record<string
 /** `el`'s body parts from its class's row, or null when its class has no row (or the row answers none). */
 export function classSolidsOf(el: BimElement, ctx: KindSolidContext, registry: Registry): readonly ClassSolidPart[] | null {
   const face = classSolidsFace(el, ctx.elements, registry);
-  const parts = face ? face(el, ctx) : null;
-  return parts && parts.length > 0 ? parts : null;
+  return face ? face(el, ctx) : null;
 }
 
 /** True when any class row is in force (a quick skip for drawings with no add-on bodies). */

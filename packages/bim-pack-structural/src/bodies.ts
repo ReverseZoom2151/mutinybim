@@ -22,7 +22,7 @@ import { precastSectionById, type PrecastSection, type ProfilePoint } from "./se
  *   (default 18" = 457.2 mm).
  * - Pile caps (`struct.pile_cap`): drawn as a pad footing is.
  * - Piles (`struct.pile`): a 16-sided round shaft from its top down by
- *   `struct.pile_length_mm` (default 20 ft = 6096 mm).
+ *   `struct.pile_length_mm` when specified on the pile or its type.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -173,14 +173,12 @@ export const PAD_FOOTING_BODY: ClassSolidsRow = {
 /** A pile cap is drawn as a pad footing is: a concrete block below its top by `struct.footing_thickness_mm`. */
 export const PILE_CAP_BODY: ClassSolidsRow = { ...PAD_FOOTING_BODY, classId: "struct.pile_cap", label: "Concrete pile cap" };
 
-/** Length of a pile with no `struct.pile_length_mm`, mm (20 ft). */
-export const DEFAULT_PILE_LENGTH_MM = 20 * 304.8;
 const PILE_SIDES = 16;
 
 /** The shaft body and its reported length must use the same type fallback. */
-export function pileLengthMm(elements: Elements, el: BimElement): number {
+export function pileLengthMm(elements: Elements, el: BimElement): number | null {
   const raw = elementTypeValue(elements, el, "struct.pile_length_mm");
-  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_PILE_LENGTH_MM;
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
 /**
@@ -193,10 +191,11 @@ export const PILE_BODY: ClassSolidsRow = {
   solids(el, ctx) {
     if (el.kind !== "component") return null;
     const r = el.size.x / 2;
-    if (!(r > 0)) return null;
+    if (!Number.isFinite(r) || r <= 0) return [];
     const offMm = el.placement?.kind === "point" ? el.placement.offsetMm : 0;
     const topZ = ctx.floorMm + offMm;
     const lengthMm = pileLengthMm(ctx.elements, el);
+    if (lengthMm === null) return [];
     const c = el.position;
     const outline: Vec2[] = [];
     for (let i = 0; i < PILE_SIDES; i++) {

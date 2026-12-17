@@ -619,7 +619,7 @@ interface Product {
 /** #61: the display-only height of a room or space with no stated ceiling height and no level above (9 ft). */
 const SPACE_DISPLAY_HEIGHT_MM = 2743.2;
 
-/** Export a model to IFC 4.3 ADD2 STEP text. Throws only on a writer defect; anything odd in the model is a warning in the report. */
+/** Export a model to IFC 4.3 ADD2 STEP text. Incomplete pile geometry blocks export before writing. Other recoverable defects are reported as warnings. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const { model } = opts;
   const registry = opts.registry ?? activeClassRegistry();
@@ -667,7 +667,19 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const g = new StepGraph();
   const units = new UnitSet();
   const index = buildClassIndex(registry, model);
+  // Resolve required dimensions before the per-product writer can downgrade an error to a warning.
+  const pileLengths = new Map<string, number>();
   for (const el of Object.values(model.elements).sort(byId)) {
+    if (el.kind === "component" && (el.category === "pile" || el.classId === "struct.pile")) {
+      const field = fields.field("struct.pile", "pile_length") ?? (opts.registry && fieldProviderRegistry().field("struct.pile", "pile_length"));
+      // Standalone IFC can still export a stored instance or type value without the Structural pack.
+      const length = field?.read
+        ? field.kind === "length" && field.unit === "mm" ? field.read(el, { elements: model.elements }) : null
+        : elementTypeValue(model.elements, el, "struct.pile_length_mm");
+      if (finite(length) <= 0) throw new Error(`IFC export blocked for ${el.id}. Set a positive pile length in millimetres on the pile or its type.`);
+      if (finite(el.size.x) <= 0) throw new Error(`IFC export blocked for ${el.id}. Set a positive pile diameter.`);
+      pileLengths.set(el.id, finite(length));
+    }
     const definition: unknown = el.kind === "part_type" ? el.definition : undefined;
     if (el.kind === "part_type" && (typeof definition !== "object" || definition === null)) {
       warn(`${el.id}: this part type has no definition stored, so parts of this type can't be written. Load the part type again, then export again.`);
@@ -882,7 +894,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const attachSets = (objectRef: StepRef, objectGuid: string, key: string, bag: PropertyBag, entity?: string) => {
     const element = els[key];
     // Parts and load points have their own value schemas and exporters.
-    if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
+    if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element) {
+      const length = pileLengths.get(element.id);
+      if (length !== undefined) parameterValues(bag, { ...element.values, "struct.pile_length_mm": length }, undefined, entity);
+      else if (element.values) parameterValues(bag, element.values, undefined, entity);
+    }
     // An explicit host side overrides handing and swing. It has no registered IFC
     // home of its own, so preserve the divided leaf's face via the native swing field.
     if (element?.kind === "opening" && element.openingType === "door"
@@ -1532,19 +1548,9 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const rawThick = elementTypeValue(els, el, "struct.footing_thickness_mm");
         const thickMm = typeof rawThick === "number" && Number.isFinite(rawThick) && rawThick > 0 ? rawThick : 18 * 25.4;
         body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: -thickMm }, { x: el.size.x / 2, y: el.size.y / 2, z: 0 });
-      } else if (el.kind === "component" && el.category === "pile" && el.size.x > 0) {
-        // Keep IFC's exact circle, but read the shaft length used by the structural body and schedule.
-        const length = fields.field("struct.pile", "pile_length") ?? (opts.registry && fieldProviderRegistry().field("struct.pile", "pile_length"));
-        let lengthMm: number;
-        if (length?.read) {
-          lengthMm = length.kind === "length" && length.unit === "mm" ? finite(length.read(el, { elements: els })) : 0;
-        } else {
-          // A standalone exporter without the structural pack still draws legacy pile proxies.
-          const stored = finite(elementTypeValue(els, el, "struct.pile_length_mm"));
-          lengthMm = stored > 0 ? stored : 20 * 304.8;
-        }
-        if (lengthMm > 0) body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
-        else warn(`${el.id}: the pile length must be a positive length in millimetres. Check the pile or its type and export again`);
+      } else if (el.kind === "component" && pileLengths.has(el.id)) {
+        const lengthMm = pileLengths.get(el.id)!;
+        body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.

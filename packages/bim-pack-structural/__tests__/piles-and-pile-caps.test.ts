@@ -5,14 +5,15 @@
  * footing of its own class, IfcFooting PILE_CAP, with the pad footing's
  * thickness and block body. A pile (`struct.pile`, any component in the
  * "pile" category) is IfcPile, with a length (`struct.pile_length_mm`) and a
- * round body that runs down from its top by that length, 20 ft when none is
- * given. 3D views and sections draw both from the class bodies here.
+ * round body that runs down from its top by that length when specified. 3D views and sections draw both from the class bodies here.
  *
  * Fails on main: neither class, the length parameter nor either body existed.
  */
-import { DEFAULT_SETTINGS, classSolidsOf, executeCommand, planGraphicsContext, planGraphicsOf, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, measureElement, takeoffTotals, classSolidsOf, executeCommand, planGraphicsContext, planGraphicsOf, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { activeClassRegistry, buildClassIndex } from "@permitzip/bim-kernel/registry";
-import { DEFAULT_PILE_LENGTH_MM, STRUCT_CLASSES, STRUCT_PARAMETER_SET, STRUCTURAL_BODIES, STRUCTURAL_CLASSES, STRUCTURAL_FIELD_PROVIDER } from "../src";
+import { extractExportScene } from "@permitzip/bim-kernel/formats";
+import { activePackSet, runPackLint } from "@permitzip/bim-pack";
+import { STRUCT_CLASSES, STRUCT_PARAMETER_SET, STRUCTURAL_BODIES, STRUCTURAL_CLASSES, STRUCTURAL_FIELD_PROVIDER } from "../src";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -113,20 +114,51 @@ describe("piles and pile caps", () => {
     expect(pile.outline.length).toBeGreaterThanOrEqual(16);
   });
 
-  it("gives a pile with no length 20 ft", () => {
-    expect(DEFAULT_PILE_LENGTH_MM).toBeCloseTo(20 * FT, 6);
-    const pile = prismOf("p-2");
-    expect(pile.z1 - pile.z0).toBeCloseTo(20 * FT, 6);
+  it("keeps the plan symbol but withholds unknown shaft geometry, quantities and the schedule length", () => {
+    const pile = el("p-2");
+    const length = STRUCTURAL_FIELD_PROVIDER.fields?.find((f) => f.path === "pile_length");
+    expect(length?.read?.(pile, { elements: model.elements })).toBeNull();
+    expect(classSolidsOf(pile, { elements: model.elements, floorMm: 10 * FT }, activeClassRegistry())).toEqual([]);
+    const ids = extractExportScene(model, { kind: "model" }).nodes.map((n) => n.id);
+    expect(ids).toContain("p-1");
+    expect(ids).not.toContain("p-2");
+    expect(measureElement(model.elements, pile)?.values).toEqual({});
+    expect(runPackLint(model, activePackSet()).filter((f) => f.rule === "struct.pile_length_required")).toMatchObject([{ elementIds: ["p-2"], severity: "error" }]);
   });
-});
 
-it("reports the rendered diameter and length in pile properties, including the default", () => {
-  for (const id of ["p-1", "p-2"]) {
-    const body = prismOf(id);
+  it("takes only measured piles off by circular section, maintaining schedule and body agreement", () => {
+    const body = prismOf("p-1");
     for (const [path, mm] of [["diameter", body.width], ["pile_length", body.z1 - body.z0]] as const) {
       const field = STRUCTURAL_FIELD_PROVIDER.fields?.find((f) => f.path === path && f.classes.includes("struct.pile"));
       expect(field).toMatchObject({ group: "Dimensions", kind: "length", unit: "mm" });
-      expect(field?.read?.(el(id), { elements: model.elements })).toBeCloseTo(mm, 5);
+      expect(field?.read?.(el("p-1"), { elements: model.elements })).toBeCloseTo(mm, 5);
     }
-  }
+    const totals = takeoffTotals(model.elements).filter((t) => t.classId === "struct.pile");
+    const sum = (key: string) => totals.filter((t) => t.measure.key === key).reduce((s, t) => s + t.value, 0);
+    expect(sum("qto.count")).toBe(1);
+    expect(sum("qto.length")).toBeCloseTo(12.192, 6);
+    expect(sum("qto.area")).toBeCloseTo(Math.PI * 0.2032 ** 2, 6);
+    expect(sum("qto.volume")).toBeCloseTo(Math.PI * 0.2032 ** 2 * 12.192, 6);
+  });
+
+  it("re-reads the type and rejects invalid overrides instead of reverting to the type", () => {
+    const typed = run([
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "create_element_type", typeId: "deep", name: "Deep", forKinds: ["component"], values: { "struct.pile_length_mm": 9200 } },
+      { type: "create_element", elementId: "p", typeId: "deep", levelId: "L1", kind: "component", category: "pile", classId: "struct.pile", placement: { kind: "point", position: { x: 0, y: 0 } }, size: { widthMm: 400, depthMm: 400 } },
+    ]);
+    const pile = typed.elements.p!;
+    const type = typed.elements.deep!;
+    if (pile.kind !== "component" || type.kind !== "element_type") throw new Error("Expected a typed pile");
+    const length = (els: ModelState["elements"]) => measureElement(els, els.p!)?.values["qto.length"];
+    expect(length(typed.elements)).toBeCloseTo(9.2);
+    const cleared = { ...typed, elements: { ...typed.elements, deep: { ...type, values: {} } } };
+    expect(length(cleared.elements)).toBeUndefined();
+    expect(runPackLint(cleared, activePackSet(), { ids: ["deep"] }).some((f) => f.rule === "struct.pile_length_required")).toBe(true);
+    for (const value of [0, -1, Number.NaN, Infinity, "9000"]) {
+      const elements = { ...typed.elements, p: { ...pile, values: { "struct.pile_length_mm": value } } };
+      expect(length(elements)).toBeUndefined();
+      expect(classSolidsOf(elements.p, { elements, floorMm: 0 }, activeClassRegistry())).toEqual([]);
+    }
+  });
 });
