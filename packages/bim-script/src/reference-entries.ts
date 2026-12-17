@@ -140,6 +140,41 @@ const SAMPLE_COST_BOOK = `const ownerParty = { kind: "owner", id: "owner-1", lab
 
 const KIT_ENTRIES_ALL: readonly KitEntry[] = [
   {
+    name: "cost.procurementPlanDigest",
+    summary: "Pin a separately retained procurement plan before reviewing it. The digest does not approve spend or confirm a date.",
+    signature: "procurementPlanDigest(plan: ProcurementPlan): string",
+    topics: ["procurement", "plan", "source pin", "budget", "schedule"],
+    example: KIT_EXAMPLE_SOURCES["procurement-only-ledger"] ?? "",
+  },
+  {
+    name: "cost.reviewProcurement",
+    summary: "Review procurement-only rows against exact named budget and estimate inputs and retained schedule citations, purchased quantities and phase windows. Keeps stable budget and event identities across revisions, excludes geometry, design and sheets, and never derives payment status.",
+    signature: "reviewProcurement(budget: PinnedCostReport, estimate: PinnedCostReport, map: PinnedProcurementPlan, previous?: ProcurementLedger): ProcurementLedger",
+    topics: ["procurement", "exclusions", "budget", "schedule", "review", "revisions", "planned event"],
+    example: KIT_EXAMPLE_SOURCES["procurement-only-ledger"] ?? "",
+  },
+  {
+    name: "cost.reviewProcurementScopeSet",
+    summary: "Review retained procurement ledgers side by side. Keep matching local item keys separate by project and scope. No cross-scope or BIM quantity totals.",
+    signature: "reviewProcurementScopeSet(ledgers: readonly ProcurementLedger[]): ProcurementScopeSet",
+    topics: ["procurement", "scope", "quantities", "phase"],
+    example: KIT_EXAMPLE_SOURCES["procurement-only-ledger"] ?? "",
+  },
+  {
+    name: "documents.componentCatalogDigest",
+    summary: "Pin one retained component catalog. Unit kinds, each reported bound and its exact conditions are checked; a digest does not verify certification.",
+    signature: "componentCatalogDigest(catalog: ComponentCatalog): string",
+    topics: ["catalog", "component", "performance", "rating", "source pin"],
+    example: KIT_EXAMPLE_SOURCES["component-ratings"] ?? "",
+  },
+  {
+    name: "documents.reviewComponentRatings",
+    summary: "Compare exactly matching variant and measured conditions. Preserve the measured bounds with uncertainty, exact installation and tested extent. A missing sample stays unresolved, even inside that extent. No model edits or suitability conclusion.",
+    signature: "reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery): ComponentRatingReview",
+    topics: ["catalog evidence", "component ratings", "performance", "range", "operating conditions", "design comparison", "nameplate lookup", "manufacturer ratings", "sample pressure"],
+    example: KIT_EXAMPLE_SOURCES["component-ratings"] ?? "",
+  },
+  {
     name: "cost.auditIntegrity",
     summary: "Pricing Integrity Lint: compare the working model against a previously captured PricingBaseline (stored outside the model). Flags added, modified, deleted, reclassified, or restaged elements with exact quantity deltas, optional live cost delta, and visualDiff ID sets for 3D/2D highlighting.",
     signature: "auditIntegrity(ctx: ScriptContext, baseline: PricingBaseline, options?: AuditPricingIntegrityOptions): PricingIntegrityAudit",
@@ -455,6 +490,27 @@ export default defineScript({
 `,
   },
   {
+    name: "cost.fundingBasis",
+    summary: "Read the saved model ID and revision to retain alongside exact quantity evidence. Do not mix with unsaved edits.",
+    signature: "fundingBasis(ctx: ScriptContext): { readonly id: string; readonly revision: number }",
+    topics: ["funding", "cost", "saved revision", "evidence"],
+    example: KIT_EXAMPLE_SOURCES["funding-scope"] ?? "",
+  },
+  {
+    name: "cost.fundingMapDigest",
+    summary: "Pin a retained funding classification map. A digest neither verifies a quoted source document nor grants eligibility.",
+    signature: "fundingMapDigest(map: FundingMap): string",
+    topics: ["funding", "classification", "source pin", "eligibility"],
+    example: KIT_EXAMPLE_SOURCES["funding-scope"] ?? "",
+  },
+  {
+    name: "cost.reviewFunding",
+    summary: "Report declared classifications, exact estimate lines, bounded saved quantity contributors and spatial split candidates. Procurement rows remain non-geometric. Use a complete model read for native evidence. Optionally compare exact approved budget lines without allocating them. Does not approve spending.",
+    signature: "reviewFunding(ctx: ScriptContext, estimate: PinnedCostReport, map: PinnedFundingMap, approvedBudget?: PinnedCostReport): FundingReview",
+    topics: ["funding", "eligibility", "estimate", "work breakdown", "procurement", "boundary", "quantity", "funding scope"],
+    example: KIT_EXAMPLE_SOURCES["funding-scope"] ?? "",
+  },
+  {
     name: "cost.reconcile",
     summary: "Compare exact approved budget and detailed estimate snapshots with the same scope and currency. Report missing lines, explicit rounding tolerance, material differences and exact source rows (plus optional verified document evidence anchors). No edits or rates.",
     signature: "reconcile(budget: PinnedCostReport, estimate: PinnedCostReport, options: { readonly roundingTolerance: MoneyAmount }): CostReconciliation",
@@ -563,7 +619,7 @@ export default defineScript({
     summary: "Read a displayed quantity as a measure. Choose the system that printed the text. Bare lengths use feet for imperial and millimetres for metric.",
     signature: 'parse(text: string, kind: string, unitSystem: "imperial" | "metric"): Measure',
     example: layout(`    const width = units.parse("1 524 mm", "length", "metric");\n    ctx.report("Width in feet", units.in_(width, "ft"));`),
-    topics: ["units", "parse", "schedule", "thousands", "metric", "imperial"],
+    topics: ["units", "parse", "schedule", "thousands", "metric", "imperial", "feet and inches"],
   },
   {
     name: "units.in_",
@@ -574,7 +630,7 @@ export default defineScript({
   },
   {
     name: "ctx.model",
-    summary: "The model as far as the script's reads go. Elements: `ctx.model.ofKind(\"part\")` lists every element of a kind the script read (reads.kinds); pick from it with the list's find or filter: `ctx.model.ofKind(\"part\").find((p) => p.mark === \"LP-1\")`. Note: view tags created by `documents.tag` / `documents.autoTag` are stored under `kind: \"drawing_item\"` (`shape: \"tag\"`, with `tag.elementId`), not `kind: \"tag\"`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()`, `partTypes(pattern)`, and linked architectural/IFC readers `linkedWalls()`, `linkedOpenings()`, `linkedSpaces()`, `linkedElements()`, and `snapToLinkedWall()`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.",
+    summary: "The model as far as the script's reads go. Elements: `ctx.model.ofKind(\"part\")` lists the parts declared in reads.kinds. TypeScript preserves a literal kind on each result. Check unknown add-on fields before use. Pick a part with find or filter, for example `ctx.model.ofKind(\"part\").find((p) => p.mark === \"LP-1\")`. Note: view tags created by `documents.tag` / `documents.autoTag` are stored under `kind: \"drawing_item\"` (`shape: \"tag\"`, with `tag.elementId`), not `kind: \"tag\"`. One element by id: `get(id)` (stops the run when it isn't there) or `find(id)` (undefined). Also `levels()`, `selection()`, `partTypes(pattern)`, and linked architectural/IFC readers `linkedWalls()`, `linkedOpenings()`, `linkedSpaces()`, `linkedElements()`, and `snapToLinkedWall()`. There is no `ctx.model.elements`. Edits the script made are visible to later reads.",
     signature: "readonly model: SliceReader",
     example: layout(`    const parts = ctx.model.ofKind("part");\n    const panel = parts.find((p) => p.mark === "LP-1");\n    ctx.report("Parts the script read", { count: parts.length, panel: panel?.id ?? null, levels: ctx.model.levels().map((l) => l.id) });`, '{ levels: true, kinds: ["part"] }'),
     topics: ["read", "model", "model elements", "levels", "selection", "find", "ofKind", "of kind", "elements", "all elements", "elements of a kind", "query", "filter", "get", "by id", "linked", "linked walls", "snapToLinkedWall"],
@@ -736,6 +792,34 @@ export default defineScript({
     topics: ["routing", "cable tray", "open section", "dimensions"],
   },
   {
+    name: "routes.assignServiceRuns",
+    summary: "Assign or replace the physical run segments of a service link, such as a feeder's conduit. Read the link, its endpoint parts and the run segments. Pass distinct run_segment IDs or [] to clear before deleting a segment. Services can share a segment. This does not connect ports or check continuity, capacity or fill.",
+    signature: "assignServiceRuns(ctx: ScriptContext, linkId: string, segmentIds: readonly string[]): void",
+    example: KIT_EXAMPLE_SOURCES["service-runs"]!,
+    topics: ["service link", "feeder", "circuit", "conduit", "raceway", "assign", "replace", "clear", "realizedBy"],
+  },
+  {
+    name: "routes.catalogKey",
+    summary: "Compare service catalog names and marks the way the model does. The key ignores letter case, surrounding spaces and repeated spaces. Keep the original mark for display.",
+    signature: "catalogKey(name: string): string",
+    example: KIT_EXAMPLE_SOURCES["feeder-schedule"]!,
+    topics: ["service catalog", "mark", "name", "match", "feeder"],
+  },
+  {
+    name: "routes.serviceDesign",
+    summary: "Read a service link's current design for its active adapter. A different adapter or absent design returns undefined. A replacement, even an empty one, wins over legacy electrical fields. Read the service_link first and check the returned fields before use.",
+    signature: "serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown",
+    example: KIT_EXAMPLE_SOURCES["feeder-schedule"]!,
+    topics: ["service link", "active design", "adapter", "feeder type", "service design"],
+  },
+  {
+    name: "routes.serviceRuns",
+    summary: "Read the run segment IDs assigned to a service link, including edits in this script. An unassigned feeder returns []. Read the service_link first. A listed conduit can represent a partial route.",
+    signature: "serviceRuns(ctx: ScriptContext, linkId: string): readonly string[]",
+    example: KIT_EXAMPLE_SOURCES["service-runs"]!,
+    topics: ["service link", "feeder", "circuit", "conduit", "raceway", "read", "assigned", "realizedBy"],
+  },
+  {
     name: "routes.reviewSelection",
     summary: "Review explicit native route pieces on a system using the kernel's existing connection checks. Report tracked sizes, fitting families, disjoint components, intentionally open ports and missing inputs. This does not claim clearance, ratings, fabrication or valid export.",
     signature: "reviewSelection(ctx: ScriptContext, input: { system: string; members: readonly string[]; expectedOpen?: readonly { elementId: string; port: string }[] }): RouteSelectionReview",
@@ -744,10 +828,10 @@ export default defineScript({
   },
   {
     name: "routes.along",
-    summary: "A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Conduit bodies use the product outside diameter where known. IMC uses an upper bound. Where no diameter is listed, the body shows the trade size only. Check actual clearances separately. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: \"passthrough\"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2\" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs. `capEnd: true` closes the run's free end with a cap (an end cap). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).",
+    summary: "A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Conduit bodies use the product outside diameter where known. IMC uses an upper bound. Where no diameter is listed, the body shows the trade size only. Check actual clearances separately. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: \"passthrough\"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2\" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs. `capEnd: true` closes the run's free end with a cap (an end cap). From one vertical end to another directly above or below it that faces back at it (a riser's open top, a part connector such as an air admittance valve's `vent_in`, or a top/bottom takeoff), pass `points: []` and no `height`: the run goes straight between them, with a reducer where the sizes differ (example `aav-trap-arm`, valve AAV-2). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). A height change between two points rises straight up (`riseStyle: \"vertical\"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: \"60\" | \"45\" | \"22.5\"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch).",
     signature: "along(ctx: ScriptContext, spec: RouteSpec): RouteHandle",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(-1), slope: { rise: units.in(0.25), per: units.ft(1) }, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
-    topics: ["draw a pipe", "route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "pumped", "force main", "sump pump", "lifted discharge", "passthrough", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end", "shortest straight piece", "minimum straight length", "short stub", "trap arm", "close nipple"],
+    topics: ["draw a pipe", "route", "duct", "pipe", "run", "slope", "drain", "sanitary", "gravity", "pumped", "force main", "sump pump", "lifted discharge", "passthrough", "conduit", "rise", "60 degree", "22.5 degree", "offset", "cap", "end cap", "close the end", "shortest straight piece", "minimum straight length", "short stub", "trap arm", "close nipple", "riser top", "vertical connector", "run height", "straight up into connector", "air admittance valve"],
   },
   {
     name: "routes.conduit",
@@ -765,10 +849,17 @@ export default defineScript({
   },
   {
     name: "routes.branch",
-    summary: "The kernel places a tap, tee or wye where the branch leaves the trunk (level run, sloped drain, or round/rectangular vertical riser). For a side branch on a level trunk, put the first point within its drawn width in plan (on single-line pipe, on the centreline). With `face: \"top\" | \"bottom\"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. A 45° wye enters the trunk pointing downstream, so draw its first leg heading back upstream at 45° to the trunk (a leg drawn that way is taken as a wye without `angleDeg`); a leg aimed any other way is refused with the point to aim at. A branch is on its trunk's system, except where the branch's service names the trunk's: a `vent` run may leave (or end on) a sanitary, grease waste or indirect waste pipe, which is how an air admittance valve (AAV) joins the trap arm it vents: `routes.branch({ trunk: <trap arm>, face: \"top\", system: { id, kind: \"vent\" }, to: routes.atConnector(<valve>, \"vent_in\"), … })`, as the `aav-trap-arm` example does. The same allowance lets a vent run continue from the open top of a drainage stack (the stack vent): `routes.along({ system: { id, kind: \"vent\" }, from: routes.atRunEnd(<stack segment>, \"end\"), … })`, through a reducer when the vent is smaller. `routes.connectInto` joins a vent run's open end to a drain when the drain is named (`into: <segment id>`); `into: \"nearest\"` keeps to the end's own system. Two plumbing checks report on the result: a vent taken off the side or bottom of a horizontal drain is flagged (take it off the top), and every connected air admittance valve is listed as not verified. A sanitary run onto the valve's vent connector stays refused. Afterwards `checks.openEnds` lists no open vent inlet, `plumbing.sizeSystem` on the vent system reads the fixture units vented, and the vent riser starts at the valve instead of printing NO SOURCE CONNECTED. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: \"duct.tee.rect_vanes\" | \"duct.tee.bullhead\" | \"duct.wye.pants\" | \"duct.tee.rect\" } }`. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.",
+    summary: "The kernel places a tap, tee or wye where the branch leaves the trunk (level run, sloped drain, or round/rectangular vertical riser). For a side branch on a level trunk, put the first point within its drawn width in plan (on single-line pipe, on the centreline). With `face: \"top\" | \"bottom\"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. Back-to-back fixtures: a pipe branch leaving the opposite side of the trunk at the same point as an existing single tee or wye merges into it, and the one fitting becomes its double (sanitary tee → double sanitary tee, wye → double wye, combination wye → double combination wye, water tee → cross), or the double named in `fittings` (`{ drain_branch_hv: { family: \"dwv.double_fixture_fitting\" } }`, the long-turn pattern); two water closets back to back get the double fixture fitting by default (IPC 706.3 keeps them off a short-pattern double sanitary tee); its openings are `branch` and `branch_2` (`routes.hostedOn`). A second branch on the same side, a third, or one a little along the trunk is still refused as an overlap, and the refusal says how far apart the two are; taking one branch off leaves the single fitting the other needs. A 45° wye enters the trunk pointing downstream, so draw its first leg heading back upstream at 45° to the trunk (a leg drawn that way is taken as a wye without `angleDeg`); a leg aimed any other way is refused with the point to aim at. A branch is on its trunk's system, except where the branch's service names the trunk's: a `vent` run may leave (or end on) a sanitary, grease waste or indirect waste pipe, which is how an air admittance valve (AAV) joins the trap arm it vents: `routes.branch({ trunk: <trap arm>, face: \"top\", system: { id, kind: \"vent\" }, to: routes.atConnector(<valve>, \"vent_in\"), … })`, as the `aav-trap-arm` example does. On a vertical riser, `face: \"top\"` with `to` (no points) goes on up out of its top straight into the connector directly above: an open top rises straight up; a top that is a two-way elbow (the riser turning into its trap arm) first becomes the system's tee (`elbow_to_tee` with `runOn: \"shortest\"`, the riser running on 100 mm past the branch or farther to clear a larger tee), then the vent rises through a reducer where the sizes differ (valve AAV-3 in `aav-trap-arm`; the script reads `run_segment` and `run_fitting`). A top joined to anything else is refused in words. The same allowance lets a vent run continue from the open top of a drainage stack (the stack vent): `routes.along({ system: { id, kind: \"vent\" }, from: routes.atRunEnd(<stack segment>, \"end\"), … })`, through a reducer when the vent is smaller. `routes.connectInto` joins a vent run's open end to a drain when the drain is named (`into: <segment id>`); `into: \"nearest\"` keeps to the end's own system. Take a dry vent off the top of a horizontal drain. A side or bottom takeoff is flagged under IPC 905.3 and cannot protect the trap. The `air-admittance-valve-check` rule checks the valve’s branch, floor, height, vent length and access to open air through the drainage system (IPC 918.3.1, 918.4, 918.7). Verify listing, access, ventilation and location separately (IPC 918.1, 918.5, 918.8). The `aav-trap-arm` example demonstrates the valve connection only. A sanitary run onto the valve's vent connector stays refused. Afterwards `checks.openEnds` lists no open vent inlet, `plumbing.sizeSystem` on the vent system reads the fixture units vented, and the vent riser starts at the valve instead of printing NO SOURCE CONNECTED. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: \"duct.tee.rect_vanes\" | \"duct.tee.bullhead\" | \"duct.wye.pants\" | \"duct.tee.rect\" } }`. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.",
     signature: "branch(ctx: ScriptContext, spec: Omit<RouteSpec, \"points\" | \"turnAtStart\"> & { trunk: string; face?: \"top\" | \"bottom\"; offset?: Measure; angleDeg?: 45 | 90; points?: RouteSpec[\"points\"] }): RouteHandle",
     example: route(`    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(24), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(12), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });\n    routes.branch(ctx, { trunk: main.segment(1), face: "bottom", level: "L1", domain: "duct", size: routes.rect(units.in(12), units.in(8)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), fittings: { branch_rect: { family: "duct.tee.rect_vanes", params: { vanes: "double" } } }, points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(10) }] });`),
-    topics: ["branch", "tee", "tap", "wye", "combo wye", "45 degree", "angleDeg", "takeoff", "vertical drop", "top face", "bottom face", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "pumped", "force main", "vent off sanitary", "vent off sanitary pipe", "vent takeoff", "air admittance valve", "AAV", "trap arm", "island sink vent", "branch it on that system", "continue it on that system", "stack vent", "vent_in", "NO SOURCE CONNECTED"],
+    topics: ["branch", "tee", "tap", "wye", "combo wye", "45 degree", "angleDeg", "takeoff", "double sanitary tee", "double fixture fitting", "double wye", "cross", "back to back", "back-to-back fixtures", "opposite branch", "vertical drop", "top face", "bottom face", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "pumped", "force main", "vent off sanitary", "vent off sanitary pipe", "vent takeoff", "air admittance valve", "AAV", "trap arm", "island sink vent", "riser top elbow", "elbow to tee", "sanitary tee on riser", "vent up out of riser", "branch it on that system", "continue it on that system", "stack vent", "vent_in", "NO SOURCE CONNECTED"],
+  },
+  {
+    name: "routes.hostedOn",
+    summary: "Which fittings are on a pipe or duct: the fittings hosted on a straight piece of a run (branch tees and wyes, valves, cleanouts), in order from its start: id, family, label, `stationMm` along the piece, and each opening (`port`) with what it is joined to. A double fitting (`double: true`: double sanitary tee, double fixture fitting, double wye, double combination wye, cross) has two openings, `branch` and `branch_2`, on opposite sides at one station; `routes.branch` makes one when a second branch arrives opposite the first at the same point. Reads `run_segment` and `run_fitting`, and sees the script's own edits.",
+    signature: "hostedOn(ctx: ScriptContext, segmentId: string): readonly HostedFittingInfo[]",
+    example: KIT_EXAMPLE_SOURCES["dwv-fitting-rules"]!,
+    topics: ["hosted fittings", "which fittings are on a pipe", "fittings on a pipe", "list fittings on a run", "what is on this pipe", "branches on a trunk", "double sanitary tee", "double fixture fitting", "double wye", "cross", "back to back", "back-to-back fixtures", "openings", "branch_2", "station", "riser", "stack"],
   },
   {
     name: "routes.resize",
@@ -779,10 +870,10 @@ export default defineScript({
   },
   {
     name: "routes.trimExtend",
-    summary: "Trim or extend co-planar pipe, duct, or conduit runs cleanly. `mode: \"corner\"` joins two runs at their exact 2D centerline intersection with a single elbow (or a branch takeoff when one aims into the interior of the other); `mode: \"single\" | \"multiple\"` trims or extends target open ends to meet `primaryId` (a run segment, wall, grid line, or reference plane).",
+    summary: "Trim or extend pipe, duct, or conduit runs cleanly. `mode: \"corner\"` joins two co-planar runs at their exact 2D centerline intersection with a single elbow (or a branch takeoff when one aims into the interior of the other); `mode: \"single\" | \"multiple\"` trims or extends target open ends to meet `primaryId` (a run segment, wall, grid line, or reference plane). `mode: \"axis\"` trims or extends `primaryId` along its own axis, the trim a vertical run (riser, stack, VTR) takes: give `toHeight` (height above its level), `by` (positive extends, negative trims) or `toFitting` (a takeoff hosted on it), and `end` (`top` / `bottom`, `start` / `end`; absent: the capped end, else the open one). The moved end must be open or capped; a cap moves with it. `toFitting` trims a dead leg back to its tee: the leg and its cap go and the tee becomes an elbow, or (`closeWith: \"cap\"`, or `auto` when no elbow fits, e.g. a smaller branch) the tee stays and the run is capped just past it; `closeWith: \"elbow\"` refuses with the reason instead. A trim that would cut through another takeoff, pass the other end or leave less than the shortest straight piece is refused and says which.",
     signature: "trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void",
-    example: route(`    const a = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(10), y: units.ft(0) }] });\n    const b = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water" }, height: units.ft(9), points: [{ x: units.ft(12), y: units.ft(2) }, { x: units.ft(12), y: units.ft(12) }] });\n    routes.trimExtend(ctx, { mode: "corner", primaryId: a.segment(1), targetIds: [b.segment(1)] });`),
-    topics: ["trim", "extend", "corner", "elbow", "join", "tr", "boundary", "pipe", "duct", "routing"],
+    example: KIT_EXAMPLE_SOURCES["vent-dead-leg-trim"]!,
+    topics: ["trim", "extend", "corner", "elbow", "join", "tr", "boundary", "pipe", "duct", "routing", "axis", "vertical run", "trim riser", "extend riser", "trim vertical run", "Cannot trim or extend vertical run", "dead leg", "capped dead leg", "trim back to tee", "tee to elbow", "VTR", "vent through roof", "vent terminal", "IPC 905.2", "plug tee", "cap", "closeWith", "toFitting", "toHeight", "stack"],
   },
   {
     name: "routes.align",
@@ -1169,6 +1260,27 @@ export default defineScript({
     topics: ["floor", "slab", "roof deck", "floor deck", "span direction", "holes", "stairwell", "material", "structure"],
   },
   {
+    name: "building.readCampusFootprints",
+    summary: "Read two to six explicitly selected, flat rectangular native slabs at a common datum. Returns a scoped synthetic handoff and never infers building ownership from a level name.",
+    signature: "readCampusFootprints(ctx: ScriptContext, input: CampusFootprintReview): CampusFootprintReviewResult",
+    example: KIT_EXAMPLE_SOURCES["campus-footprint-handoff"] ?? "",
+    topics: ["campus", "building identity", "footprint", "synthetic handoff"],
+  },
+  {
+    name: "building.scaffoldCampus",
+    summary: "Review rectangular footprint slabs on separately named native levels in a synthetic target. Use target model ID and revision to stage. Include all slabs and levels and the generated campus-<buildingId>-l1 and campus-<buildingId>-slab IDs in reads. Repeating exact input keeps the live records unchanged.",
+    signature: "scaffoldCampus(ctx: ScriptContext, input: CampusScaffold): CampusScaffoldResult",
+    example: KIT_EXAMPLE_SOURCES["campus-footprint-handoff"] ?? "",
+    topics: ["campus", "building identity", "footprint", "stable generation"],
+  },
+  {
+    name: "building.readCampusDisciplineHandoff",
+    summary: "Read named architecture, structure, equipment, zone and route plan anchors by native building footprint and level. Keeps outside or incomplete scope explicit. A matched thermal zone is not a simulation input.",
+    signature: "readCampusDisciplineHandoff(ctx: ScriptContext, input: CampusDisciplineHandoff): CampusDisciplineHandoffResult",
+    example: KIT_EXAMPLE_SOURCES["campus-discipline-handoff"] ?? "",
+    topics: ["campus", "building identity", "zone handoff", "systems", "thermal basis"],
+  },
+  {
     name: "building.floorRoomCoverage",
     summary: "Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces. Set reads.levels to true and add the slab and room IDs to reads.ids, or create the slab and rooms in the script. Only the supplied rooms count. Reports unclaimed and overlapping area inside the slab and up to 64 rectangles per result, without judging whether overlaps are intentional. Any unread, unsupported or open room leaves coverage not checked. For large reads, report the area totals separately from the sample rectangles.",
     signature: "floorRoomCoverage(ctx: ScriptContext, slabId: string, roomIds: readonly string[]): FloorRoomCoverage",
@@ -1237,6 +1349,20 @@ export default defineScript({
     signature: "pile(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly diameter: Measure; readonly length?: Measure; readonly baseOffset?: Measure; readonly mark?: string; readonly label?: string; readonly typeId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string",
     example: layout(`    building.pile(ctx, { level: "L1", at: { x: units.ft(15), y: units.ft(11) }, diameter: units.in(16), length: units.ft(40), baseOffset: units.in(-41), mark: "P1" });`),
     topics: ["pile", "piles", "pile cap", "deep foundation", "foundation", "drilled shaft", "concrete", "structure"],
+  },
+  {
+    name: "building.compareMaterialFlowAlternatives",
+    summary: "Compare two ordered native plan paths from the same declared origin to the same destination. Supply a single saved same-level corridor outline, a positive typed centerline-to-edge margin, and an explicit assumption. Measures each full segment against outer and hole boundaries. No editing, throughput or admissibility judgments.",
+    signature: "compareMaterialFlowAlternatives(ctx: ScriptContext, input: MaterialFlowAlternativesSpec): MaterialFlowAlternativesReview",
+    example: KIT_EXAMPLE_SOURCES["material-flow-variants"] ?? "",
+    topics: ["material flow", "path clearance", "variants", "directed handling", "plan boundary"],
+  },
+  {
+    name: "building.materialFlow",
+    summary: "Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.",
+    signature: "materialFlow(ctx: ScriptContext, spec: MaterialFlowSpec): MaterialFlowReport",
+    example: layout(`    const report = building.materialFlow(ctx, { zones: [{ id: "receiving", role: "receiving", spaceId: "receiving-room", label: "Receiving" }], routes: [], equipment: [] });\n    ctx.report("Handling layout", report);`, '{ ids: ["receiving-room"], levels: true }'),
+    topics: ["material flow", "production", "storage", "room", "receiving", "dispatch", "layout"],
   },
   {
     name: "building.curtainWall",
@@ -1500,9 +1626,30 @@ export default defineScript({
     topics: ["named position", "parked pose", "folding door", "set_part_position"],
   },
   {
+    name: "equipment.placeSubsystem",
+    summary: "Places 2–100 authored native parts by exact type, level, service zone, measured coordinates, yaw and optional native mount. It doesn't select, size, connect or route equipment.",
+    signature: "placeSubsystem(ctx: ScriptContext, members: readonly SubsystemMemberPlacement[]): readonly PlacedPart[]",
+    example: KIT_EXAMPLE_SOURCES["native-subsystem-layout"] ?? "",
+    topics: ["subsystem", "native equipment", "service zone", "assembly"],
+  },
+  {
+    name: "equipment.reviewSubsystemAssembly",
+    summary: "Review named service boundaries between separately defined native subsystem groups. A member belongs to one group and a connector can be assigned to only one boundary. Every declared boundary must have verified geometry and a reciprocal native connection for the assembly to pass. Reports its observed model revision; does not place, route or join anything.",
+    signature: "reviewSubsystemAssembly(ctx: ScriptContext, input: NativeSubsystemAssembly): NativeSubsystemAssemblyReceipt",
+    example: KIT_EXAMPLE_SOURCES["native-subsystem-layout"] ?? "",
+    topics: ["subsystem assembly", "boundary", "native connectors", "reciprocal route", "service"],
+  },
+  {
+    name: "equipment.reviewSubsystem",
+    summary: "Reviews exact type, zone, mount, world connector pose and opening profile. Reports geometry separately from native continuity: alignment alone is unjoined, incompatible geometry never passes review, and an absent path is not a connection. Read levels and the part, part_type, run_segment, run_fitting and mep_system kinds or exact IDs.",
+    signature: "reviewSubsystem(ctx: ScriptContext, recipe: NativeSubsystemRecipe): NativeSubsystemReceipt",
+    example: KIT_EXAMPLE_SOURCES["native-equipment-interface"] ?? "",
+    topics: ["subsystem", "connector", "route evidence", "service zone"],
+  },
+  {
     name: "equipment.place",
     summary: "Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.",
-    signature: "place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
+    signature: "place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mount?: Exclude<SubsystemMount, \"as_drawn\">; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
     example: route(`    const rtu = equipment.place(ctx, { level: "L1", type: "acme.rtu.10t", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });\n    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, from: rtu.connector("supply"), points: [{ x: units.ft(20), y: units.ft(0) }] });`),
     topics: ["place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall host", "onWall", "receptacle", "switch", "connect equipment", "library part", "built-in part"],
   },
@@ -1550,6 +1697,13 @@ export default defineScript({
     signature: "deliverableMatrix(ctx: ScriptContext, template: DeliverableTemplate, evidence?: DeliverableEvidence): DeliverableMatrix",
     example: KIT_EXAMPLE_SOURCES["deliverable-matrix"] ?? "",
     topics: ["deliverable matrix", "phase", "discipline", "expected sheets", "waiver", "review"],
+  },
+  {
+    name: "documents.phaseReadiness",
+    summary: "Review declared phase dependencies and exact deliverable inputs. Show which independent phases can proceed and which still need a joint freeze or a recipient's matching handoff receipt. This report does not authorize an issue or send files.",
+    signature: "phaseReadiness(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly plan: PhaseReadinessPlan; readonly deliveries?: DeliverableEvidence; readonly readiness?: PhaseReadinessEvidence }): PhaseReadinessReport",
+    example: KIT_EXAMPLE_SOURCES["phase-readiness"] ?? "",
+    topics: ["phase readiness", "freeze", "prerequisite", "blocked", "handoff", "path to readiness"],
   },
   {
     name: "documents.issuedDeliverableReceipt",
@@ -1942,6 +2096,27 @@ export default defineScript({
     topics: ["switching", "switch leg", "0-10v", "dimmer", "occupancy sensor", "controls", "lighting control", "controlled receptacle", "emergency lighting", "ul 924"],
   },
   {
+    name: "electrical.comparePowerVariants",
+    summary: "Compare two declared port graphs on one saved revision. Identify a named load's permitted, prohibited or unresolved source path, using only connections in that variant's mode and explicitly declared evidence-pinned internal transfers. The intent report is not an operating, sizing or electrical safety check.",
+    signature: "comparePowerVariants(ctx: ScriptContext, input: PowerVariantComparisonSpec): PowerVariantComparison",
+    example: KIT_EXAMPLE_SOURCES["power-variant-paths"] ?? "",
+    topics: ["power variants", "island", "grid", "source path", "declared transfers", "saved evidence"],
+  },
+  {
+    name: "electrical.powerScenario",
+    summary: "Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins. Keep AC/DC and declared operating modes explicit. A named monthly energy series contains supplied scenario assumptions, not predictions.",
+    signature: "powerScenario(ctx: ScriptContext, input: PowerScenarioSpec): PowerScenarioReport",
+    example: layout(`    const source = { underlayId: "scenario-page", digest: "sha256:" + "1".repeat(64), locator: "Draft single line" };\n    const report = electrical.powerScenario(ctx, { devices: [{ id: "PV", role: "pv_string", ports: [{ id: "dc", side: "dc", direction: "output" }], source }], connections: [] });\n    ctx.report("On-site power assumptions", report);`, '{ ids: ["scenario-page"] }'),
+    topics: ["PV", "battery", "generator", "inverter", "DC", "backup", "energy", "scenario"],
+  },
+  {
+    name: "electrical.luminaireSourceEvidence",
+    summary: "Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.",
+    signature: "luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { refused: string }",
+    example: layout(`    const evidence = electrical.luminaireSourceEvidence(ctx, { fixtureIds: ["placed-fixture-id"] });\n    ctx.report("Luminaire evidence", evidence);`, '{ ids: ["placed-fixture-id"], kinds: ["part_type", "service_catalog"] }'),
+    topics: ["lighting", "IES", "LM-63", "fixture", "source", "aiming", "evidence"],
+  },
+  {
     name: "electrical.setLuminaireIes",
     summary: "Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.",
     signature: "setLuminaireIes(ctx: ScriptContext, target: string | PlacedPart | readonly (string | PlacedPart)[], spec: LuminaireIesSpec): void",
@@ -2194,6 +2369,13 @@ export default defineScript({
     topics: ["survey", "underlay", "control points", "benchmark", "datum", "alignment"],
   },
   {
+    name: "markups.orphaned",
+    summary: "Preflight orphaned review markups before printing a check set or after branch rebase. Find callouts omitted because the owner sheet is missing, deleted or no longer a sheet. Requires a complete model (reads.all). Never changes notes.",
+    signature: 'orphaned(ctx: ScriptContext): readonly { readonly code: "orphaned_markup"; readonly markupId: string; readonly ownerId: string; readonly status: MarkupStatus; readonly reason: "missing" | "deleted" | "not_sheet"; readonly elementIds: readonly string[]; readonly message: string }[]',
+    example: layout(`    const missing = markups.orphaned(ctx);\n    ctx.report("Review markup owners", { count: missing.length, first: missing.slice(0, 10) });`, "{ all: true }"),
+    topics: ["orphaned markups", "missing sheet", "retired sheet", "orphan callouts", "unprinted notes", "review preflight", "markup owners", "deleted sheet", "omitted markups"],
+  },
+  {
     name: "markups.sheetsWithMarkups",
     summary: "Lists every sheet in the drawing set that carries review markups matching status (default \"open\"), with counts, paper bounds, and overlapped viewports.",
     signature: "sheetsWithMarkups(ctx: ScriptContext, opts?: { status?: MarkupStatus | \"all\" }): readonly MarkedSheetSummary[]",
@@ -2328,10 +2510,10 @@ export default defineScript({
   },
   {
     name: "ctx.read",
-    summary: "Runs one add-on read on the model as the script has it so far and returns its answer (plain data; type it with read<T>). For `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal`, omit `nec_edition` to follow the model's active `code_of_record.electrical` (or `jurisdiction` adoption, else connected-load-only fallback); passing an explicit `nec_edition` that differs from the model's recorded code appends a concise override note. A plan's command is sent with ctx.editSteps when the script keeps it. A refusal fails the run with the add-on's words.",
+    summary: "Runs one add-on read on the model as the script has it so far and returns its answer (plain data; type it with read<T>). For `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal`, omit `nec_edition` to follow the model's active `code_of_record.electrical` (or `jurisdiction` adoption, else connected-load-only fallback); passing an explicit `nec_edition` that differs from the model's recorded code appends a concise override note. Check modeled EMT conduit fill with `ctx.read(\"electrical.conduit_fill\", { segmentId })`. Read complete run_segment, service_link, service_catalog and determination kinds. The check needs recorded NEC, assigned individual conductors and licensed review. An unverified result gives the missing evidence. A plan's command is sent with ctx.editSteps when the script keeps it. A refusal fails the run with the add-on's words.",
     signature: "read<T = unknown>(id: string, input?: unknown): T",
     example: route(`    const advice = ctx.read<{ suggested: { size: { width: number; height: number } } }>("mechanical.duct_size", { cfm: 1200, shape: "rect", height_mm: 305 });\n    const { width, height } = advice.suggested.size;\n    ctx.label(\`Supply main \${Math.round(width / 25.4)}x\${Math.round(height / 25.4)} for 1200 CFM\`);\n    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.mm(width), units.mm(height)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(10) }, { x: units.ft(30), y: units.ft(10) }] });`),
-    topics: ["duct size", "suggest duct size", "panel loads", "phase totals", "read", "computed", "catalogue", "feeder size", "electrical.loads", "electrical.check", "electrical.feeder_proposal", "code_of_record", "nec_edition"],
+    topics: ["duct size", "suggest duct size", "panel loads", "phase totals", "read", "computed", "catalogue", "feeder size", "electrical.loads", "electrical.check", "electrical.feeder_proposal", "code_of_record", "nec_edition", "conduit fill", "raceway fill", "installed conduit", "electrical.conduit_fill", "conductor area", "shared raceway", "NEC Chapter 9", "EMT fill"],
   },
   {
     name: "ctx.proposers",
@@ -2391,10 +2573,10 @@ export default defineScript({
   },
   {
     name: "documents.proofSheet",
-    summary: "Print Proof: check one sheet against the model that printed it. Reports labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. Read-only; needs reads: { all: true }.",
+    summary: "Print Proof: check one sheet against the model that printed it. Reports review notes that cover printed text when no clear spot was found, labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, and lengths a metric model prints in feet and inches. Read-only; needs reads: { all: true }.",
     signature: "proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; maxFindings?: number }): ProofSheetReport",
     example: KIT_EXAMPLE_SOURCES["print-proof"]!,
-    topics: ["sheets", "print proof", "labels", "collisions", "units", "checks"],
+    topics: ["sheets", "print proof", "labels", "collisions", "review label overlap", "markup covers text", "hidden schedule values", "units", "checks"],
   },
   {
     name: "documents.sealProjectTemplate",
@@ -2625,7 +2807,7 @@ export default defineScript({
     summary: "Stage a change to the check (lint) rule settings kept in the model: turn a rule off or on (enabled), set its severity (error, warning, info) and set its declared parameters, for the project (default) or the firm ({ layer: \"firm\" }). Layers merge firm, then project, then the session's own settings; the later one wins rule by rule and part by part. Pass null for a rule to remove that layer's setting, null for a parameter to fall back to the layer below, and replace: true to make these the layer's only settings. It is one save_catalog_entry edit: nothing is saved until the person approves the bim_run_script preview with bim_apply_output, it is one undo, and a branch keeps its own until it merges. Only a model manager may change them: the model server refuses anyone else, an agent acting for an editor included, even after approval. Refuses a rule this model doesn't run and a parameter the rule doesn't declare. A stored 'on' undoes a lower layer's 'off'; it never adds a rule to a ruleset that leaves it out.",
     signature: "configureRules(ctx: ScriptContext, spec: ConfigureRulesSpec): ConfigureRulesResult",
     example: KIT_EXAMPLE_SOURCES["check-rule-settings"]!,
-    topics: ["configure rules", "lint settings", "rule settings", "rule severity", "disable rule", "turn off rule", "enable rule", "rule parameters", "rule overrides", "rule_overrides", "lint_settings", "project standard", "firm standard", "project lint", "stored lint settings", "change severity"],
+    topics: ["configure rules", "lint settings", "rule settings", "rule severity", "disable rule", "disable clash checks", "turn off rule", "enable rule", "rule parameters", "rule overrides", "rule_overrides", "lint_settings", "project standard", "firm standard", "project lint", "stored lint settings", "change severity"],
   },
   {
     name: "checks.clashReport",
@@ -2710,7 +2892,7 @@ export default defineScript({
     summary: "A schedule's rows as numbers and formatted display strings, on the model as the script has it so far: `rows[i].cells` (quantities in canonical SI by default, or converted into each column's resolved display unit when `{ units: \"display\" }` is passed), `rows[i].display` (formatted display-unit strings), `columns[i].unit` (resolved display unit), grand `totals` and formatted `displayTotals`, and `totalRows`. Form schedules (panels, feeders) are add-on reads (`electrical.loads`).",
     signature: "scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows",
     example: layout(`${UNIT}\n    const rooms = documents.schedule(ctx, { name: "Room schedule", classes: ["arch.room"], columns: ["number", "name", "area"], sort: ["number"], totals: true });\n    const read = documents.scheduleRows(ctx, rooms, { units: "display" });\n    const areaUnit = read.columns.find((c) => c.id === "area")?.unit ?? "";\n    ctx.label(\`\${read.totalRows} rooms, total \${read.displayTotals.area ?? ""} (\${areaUnit})\`);`),
-    topics: ["schedule rows", "read a schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values"],
+    topics: ["schedule rows", "read a schedule", "window schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values"],
   },
   {
     name: "documents.editScheduleCells",
@@ -2735,10 +2917,24 @@ export default defineScript({
   },
   {
     name: "documents.previewScheduleRebase",
-    summary: "Review a new implementation anchor without changing the model or the approved schedule. Weekly lanes shift by whole calendar weeks and monthly lanes keep their day if it exists. Offsets are relative to the parent lane's date or the common anchor. Preparatory intervals keep their prior dates. Missing dates and overlaps with preparation call for review, not automatic changes.",
-    signature: "previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown }): ScheduleRebasePreview",
+    summary: "Review a new implementation anchor without changing the model or the approved schedule. Weekly lanes shift by whole calendar weeks and monthly lanes keep their day if it exists. Offsets are relative to the parent lane's date or the common anchor. Preparatory intervals keep their prior dates. An exact-proposal dependency list can delay successors on their own lanes. Missing dates, cycles and fixed preparation conflicts call for review.",
+    signature: "previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown; readonly logic?: unknown }): ScheduleRebasePreview",
     example: KIT_EXAMPLE_SOURCES["schedule-baseline-rebase"] ?? "",
     topics: ["schedule", "rebase", "weekly", "monthly", "nested schedule", "planned periods", "baseline", "implementation anchor"],
+  },
+  {
+    name: "documents.reviewNativeStageDateRebase",
+    summary: "Review planned-date candidates for explicitly mapped implementation activities. Read all construction stages for connected native dependency checks. The review pins the source snapshots, mapping and saved stage records without making edits.",
+    signature: "reviewNativeStageDateRebase(ctx: ScriptContext, input: unknown): NativeStageDateRebaseReview",
+    example: layout(`    ctx.report("Native dates", "Supply the approved and proposed snapshots, target anchor, mapping source and exact lane/band/stage IDs to documents.reviewNativeStageDateRebase. No date changes are made by review.");`, '{ kinds: ["construction_stage"] }'),
+    topics: ["stage dates", "baseline", "schedule", "approval", "dependencies", "schedule dependency"],
+  },
+  {
+    name: "documents.applyNativeStageDateRebase",
+    summary: "Queue an exact previously reviewed native date mapping for normal human approval. All stage and schedule pins and graph blockers are rechecked on apply, with no change to baseline, progress, membership or other stages.",
+    signature: "applyNativeStageDateRebase(ctx: ScriptContext, input: unknown, reviewedDigest: string): NativeStageDateRebaseReview",
+    example: layout(`    ctx.report("Apply dates", "Pass the same mapping and the separately retained review digest to documents.applyNativeStageDateRebase, then approve the resulting native planned-date preview.");`, '{ kinds: ["construction_stage"] }'),
+    topics: ["stage dates", "baseline", "schedule", "approval", "dependencies"],
   },
   {
     name: "documents.reviewStyledGantt",
@@ -2823,6 +3019,27 @@ export default defineScript({
     signature: "attachEvidence(ctx: ScriptContext, recordId: string, evidence: DocumentEvidenceAnchor, options?: { readonly remove?: boolean }): string",
     example: layout(`    ctx.note({ publicNote: "Attach PDF evidence to submittal" });\n    const subId = documents.addSubmittal(ctx, { title: "SUB-EV1 Cut Sheet", requirementRefs: ["CSI 23 64 26"], items: [{ id: "i1", label: "CRAH Unit" }] });\n    documents.attachEvidence(ctx, subId, { assetRef: "crah-cutsheet.pdf", digest: "sha256:" + "a".repeat(64), reading: "direct", locator: { kind: "pdf_page", page: 4 } });\n    ctx.report("Attached evidence", subId);`, "{}"),
     topics: ["evidence", "pdf", "excel", "document", "digest", "submittal", "rfi", "storybook"],
+  },
+  {
+    name: "documents.prepareQuestionExchange",
+    summary: "Prepare portable public JSON from an exact saved question, one subject and one pinned PDF page. Only the supplied wording and selected evidence pins leave the helper.",
+    signature: "prepareQuestionExchange(ctx: ScriptContext, choice: QuestionExchangeSelection): QuestionExchangePacket",
+    example: layout(`    const q = ctx.model.ofKind("question").find((el) => el.id === "q-duct");\n    const beam = ctx.model.ofKind("beam").find((el) => el.id === "beam-1");\n    if (q && beam) ctx.report("Issue packet", documents.prepareQuestionExchange(ctx, { questionId: q.id, subjectId: beam.id, pdfIndex: 0, publicTitle: "Beam opening", publicQuestion: "Confirm the opening on the selected drawing.", owner: "Structure", discipline: "structure" }));\n    else ctx.report("Issue packet", "Select an existing question tied to a subject and reviewed PDF page.");`, '{ kinds: ["question", "beam"] }'),
+    topics: ["question", "coordination", "portable packet", "evidence"],
+  },
+  {
+    name: "documents.prepareQuestionExchangeResponse",
+    summary: "Prepare a portable response to an exact packet. The responder name is supplied, not authenticated. No model is read or changed.",
+    signature: "prepareQuestionExchangeResponse(packet: unknown, claimedResponder: string, message: string): QuestionExchangeResponse",
+    example: layout(`    ctx.report("Portable reply", "Pass the received packet JSON, your display name and public reply to documents.prepareQuestionExchangeResponse.");`),
+    topics: ["question", "coordination", "portable reply"],
+  },
+  {
+    name: "documents.attachQuestionExchangeResponse",
+    summary: "Preview a native thread reply from the packet, response and separately retained packet digest. Read all question_answer and question_reply records to number the reply and detect duplicates. Attaching a response leaves the question status unchanged.",
+    signature: "attachQuestionExchangeResponse(ctx: ScriptContext, exchange: QuestionExchangeReplyInput): \"queued\" | \"duplicate\"",
+    example: layout(`    ctx.report("Attach reply", "Read the original question, its subject and all answers and replies. Supply the original reviewed packet hash with both received JSON envelopes, then review the native reply preview before applying.");`, '{ kinds: ["question", "beam", "question_answer", "question_reply"] }'),
+    topics: ["question", "coordination", "thread reply", "exact evidence"],
   },
   {
     name: "documents.recordIssuedArtifact",
@@ -3337,6 +3554,14 @@ export default defineScript({
     topics: ["mechanical", "hvac", "thermal", "loads", "cooling", "heating", "design day", "energyplus", "tonnage", "load_point"],
   },
   {
+    name: "mechanical.thermalDesignDayBasis",
+    summary: "Review the prepared EnergyPlus design-day inputs for the script's model slice, with exact epJSON checksum, units, and missing authored facts. Does not launch a solve.",
+    signature: "thermalDesignDayBasis(ctx: ScriptContext): MechanicalDesignDayBasis",
+    example: layout(`    ctx.report("EnergyPlus design-day basis", mechanical.thermalDesignDayBasis(ctx));`, '{ levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "ceiling", "architecture.roof", "load_point"] }'),
+    topics: ["energyplus", "thermal", "solver", "design day", "compiled inputs", "units", "evidence"],
+  },
+
+  {
     name: "mechanical.envelopeSchedule",
     summary: "Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (walls, roofs, slabs, windows, doors, U-factors, effective R-values, SHGC, EnergyPlus construction names, cardinal WWR, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, plug load density, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).",
     signature: "envelopeSchedule(ctx: ScriptContext, spec?: BuildingEnvelopeScheduleSpec): BuildingEnvelopeScheduleResult",
@@ -3546,6 +3771,20 @@ export default defineScript({
     signature: "setZoningRequirements(ctx: ScriptContext, parcelId: string, spec: CivilZoningRequirementsSpec): void",
     example: layout(`    const parcelId = civil.siteZone(ctx, { name: "Commercial Parcel", purpose: "civil.parcel", level: "L1", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(200), y: units.ft(0) }, { x: units.ft(200), y: units.ft(150) }, { x: units.ft(0), y: units.ft(150) }] });\n    civil.setZoningRequirements(ctx, parcelId, { zoningDistrict: "C-2", maxFar: 0.5, maxImperviousPct: 75, minOpenSpacePct: 20, parkingRatioPer1000Sf: 3.0, frontSetback: units.ft(15) });`, '{ levels: true, kinds: ["zone"] }'),
     topics: ["civil", "zoning", "code study", "setback", "far", "impervious", "open space", "parking ratio", "ite"],
+  },
+  {
+    name: "civil.siteEvidencePins",
+    summary: "Capture SHA-256 pins of the precise native records in the script's model slice. A pin proves identity only.",
+    signature: "siteEvidencePins(ctx: ScriptContext, ids: readonly string[]): readonly (CivilSiteEvidencePin | null)[]",
+    example: layout(`    ctx.report("Site evidence pins", civil.siteEvidencePins(ctx, ["site", "gs-proposed-pad"]));`, '{ ids: ["site", "gs-proposed-pad"] }'),
+    topics: ["civil", "site evidence", "sha256", "pin"],
+  },
+  {
+    name: "civil.siteConstraints",
+    summary: "Compare exact site evidence to authored criteria. Report met, unmet and unresolved rows; never issue a design approval.",
+    signature: "siteConstraints(ctx: ScriptContext, spec: CivilSiteConstraintsSpec): CivilSiteConstraintsReport",
+    example: layout(`    const [site, surface] = civil.siteEvidencePins(ctx, ["site", "gs-proposed-pad"]);\n    if (!site || !surface) {\n      ctx.report("Pinned elevation", { state: "unresolved", reason: "Read the site and proposed surface first." });\n      return;\n    }\n    ctx.report("Pinned elevation", civil.siteConstraints(ctx, { site, datum: "NAVD88", rules: [{ id: "pad", basis: "Reviewed site criteria rev 1", kind: "elevation", surface, at: { x: units.ft(40), y: units.ft(50) }, minimum: units.ft(99), maximum: units.ft(102) }] }));`, '{ ids: ["site", "gs-proposed-pad"] }'),
+    topics: ["civil", "site constraints", "elevation", "parcel footprint", "check access grade", "cross slope", "drainage grade", "utility cover"],
   },
   {
     name: "civil.siteCompliance",
@@ -3893,6 +4132,19 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     topics: ["drain", "slope", "sanitary", "storm", "pumped", "force main", "sump pump", "connect fixtures to drain"],
   },
   {
+    name: "Trim a vent dead leg back to its tee",
+    task: "pipe routing",
+    example: KIT_EXAMPLE_SOURCES["vent-dead-leg-trim"]!,
+    summary: "A riser (a VTR, a stack) with a capped dead leg below a header tee: trim the leg back to the tee so the vent drains back (IPC 905.2), and raise or lower the riser's open top, each along its own axis in one undo step.",
+    steps: [
+      "Read the riser piece and its takeoffs: reads.kinds with run_segment and run_fitting; the tee's id is in the piece's `branches`.",
+      "routes.trimExtend({ mode: \"axis\", primaryId: <riser piece>, toFitting: <tee id> }): the leg and its cap go and the tee becomes an elbow; closeWith: \"cap\" keeps the tee and plugs the riser just past it.",
+      "routes.trimExtend({ mode: \"axis\", primaryId, end: \"top\", toHeight }) or by: units.ft(n) to move the open terminal; routes.deleteRun removes a whole run, never part of one.",
+    ],
+    uses: ["routes.trimExtend", "routes.branch", "routes.along"],
+    topics: ["dead leg", "vent dead leg", "VTR", "trim riser", "trim back to tee", "tee to elbow", "IPC 905.2", "vent drain back", "riser", "vertical run"],
+  },
+  {
     name: "Walls, doors and windows",
     task: "walls",
     example: layout(`${WALLS}\n    building.door(ctx, { wall: walls.element(1), along: units.ft(5), width: units.in(36), height: units.in(84), mark: "101" });\n    const win = building.window(ctx, { wall: walls.element(2), along: units.ft(10), width: units.in(48), height: units.in(48) });\n    ctx.edit({ type: "set_element_values", elementIds: [win], values: {\n      "architecture.glazing_visible_transmittance": 0.62,\n      "architecture.glazing_layer_count": 2,\n      "architecture.glazing_thickness_1": 6,\n      "architecture.glazing_tempered": false,\n      "architecture.glazing_visible_reflectance": 0.14,\n      "architecture.glazing_summer_u_value": 1.33,\n      "architecture.glazing_winter_u_value": 1.18,\n    } });\n    ctx.note({ publicNote: "Use synthetic authored glazing ratings to demonstrate IFC exchange." });`),
@@ -4165,6 +4417,25 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     example: layout(`    const sheet = documents.sheet(ctx, { number: "M-101", name: "Plans" });\n    for (const level of ctx.model.levels()) documents.place(ctx, sheet, documents.planView(ctx, { level: level.id, name: \`\${String(level.name)} - Mechanical\`, scale: 48 }), { x: units.mm(100), y: units.mm(100) });\n    documents.packSheet(ctx, sheet, { mode: "grid", columns: 2 });`),
   },
   {
+    name: "Transformer secondary grounding on a live one-line",
+    task: "transformer bond",
+    summary: "Set the secondary bond location and optional grounding electrode conductor (GEC) callout on a transformer. The live diagram reads the same equipment values as Properties.",
+    steps: [
+      "On Showcase, select T-1 or replace t-1 with a transformer ID. Confirm the secondary system and intended bonding point.",
+      "Automatic asks you to verify the bond location for a named four-wire wye or an entered GEC. At transformer draws the branch. At first disconnect prints the location. Hide omits generated annotations. Check custom labels for conflicting grounding notes.",
+      "Enter a verified size and material separately in electrical.grounding_electrode_conductor. The symbol does not size a conductor or establish a physical connection.",
+    ],
+    uses: ["ctx.edit", "documents.renderView"],
+    topics: ["transformer", "transformer grounding", "secondary bond", "bond at first disconnect", "system bonding jumper", "GEC", "X0", "grounding electrode conductor", "one-line"],
+    needsModelContent: true,
+    example: layout(`    ctx.note({ publicNote: "Check the secondary bond location at T-1 on the live one-line." });
+    const current = ctx.model.get("t-1").values;
+    if (current && typeof current === "object" && !("electrical.secondary_bond" in current)) {
+      ctx.edit({ type: "set_element_values", elementIds: ["t-1"], values: { "electrical.secondary_bond": "Automatic" } });
+    }
+    documents.renderView(ctx, "view-oneline", { maxPx: 1200 });`, "{ all: true }"),
+  },
+  {
     name: "One-line diagram",
     task: "one-line",
     summary: "An electrical one-line drawn from a distribution you describe, or a live one-line or riser from the model, on a sheet.",
@@ -4266,6 +4537,7 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     summary: "Find every sheet with human felt-tip marker redlines, render the sheet PNG images (full sheet + zoomed crop) directly in bim_run_script, read exact model coordinates for every overlapped viewport, and yellow-line markups as addressed once modeled.",
     steps: [
       "Read sheets, viewports, views, and drawing_items (reads: { levels: true, kinds: [\"sheet\", \"viewport\", \"view\", \"drawing_item\"] }).",
+      "Before printing or after rebasing, run markups.orphaned(ctx) with reads: { all: true } to identify review notes that have lost their sheet.",
       "Call markups.renderAllMarkedSheets(ctx) to queue full-sheet and zoomed-crop PNG renders with vivid markups over crisp monochrome linework, and call markups.list(ctx, sheetId) for exact viewport model coordinates (ft).",
       "Inspect the returned PNG images directly, model the requested revisions (routes, equipment, tags), and yellow-line the handled strokes with markups.markAddressed(ctx, ids, { note }).",
       "Each markup's note prints beside it in black wherever markups are drawn (editor, sheet image, check-set PDF). A stroke with no note prints as bare ink: find those with markups.list(ctx, sheetId).filter((m) => !m.note) and write plain words with markups.setNote(ctx, ids, note), giving every stroke of one hand-drawn mark the same note.",

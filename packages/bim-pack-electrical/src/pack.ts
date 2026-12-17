@@ -39,6 +39,7 @@ import { RECEPTACLE_PROPOSER } from "./propose/proposer";
 import { ELECTRICAL_MEASURE_RULE } from "./measure";
 import { CALC_POINT, PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, type SourceSupplyRow } from "@permitzip/bim-calc";
 import { ELECTRICAL_AGENT_TOOLS, ELECTRICAL_PACK_READS } from "./agent-tools";
+import { MODELED_CONDUIT_FILL_READ } from "./calc/modeled-fill";
 import { ELECTRICAL_SCRIPT_READS } from "./script-reads";
 import { CONDUIT_FITTINGS } from "./conduit/fittings";
 import { declaredPoint, type KnownPoint } from "@permitzip/bim-pack/runtime";
@@ -50,6 +51,7 @@ import { LINT_RULE_POINT } from "@permitzip/bim-lint";
 import { electricalConnect } from "./circuiting/connect";
 import { ELECTRICAL_SCHEDULE_TEMPLATES } from "./schedules/list-templates";
 import { ELECTRICAL_CLASSES } from "./classes";
+import { TRANSFORMER_PARAMETERS } from "./diagrams/transformer";
 import { CLASS_POINT } from "@permitzip/bim-pack/runtime";
 import { ELECTRICAL_KEYNOTE_TABLES } from "./keynotes";
 import { LIBRARY_ROWS_POINT, PARAMETER_SET_POINT, type PackParameterSet } from "@permitzip/bim-kernel";
@@ -247,7 +249,7 @@ const PART_TYPES: readonly BuiltinPartTypeRow[] = [
 export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(DISCIPLINE_POINT, ELECTRICAL_DISCIPLINES),
   contribute(CLASS_POINT, ELECTRICAL_CLASSES),
-  contribute(PARAMETER_SET_POINT, [ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET]),
+  contribute(PARAMETER_SET_POINT, [TRANSFORMER_PARAMETERS, ELECTRICAL_PHOTOMETRICS_PARAMETER_SET, ELECTRICAL_DISCONNECT_PARAMETER_SET, ELECTRICAL_CONTROL_ZONE_PARAMETER_SET]),
   contribute(COMMAND_POINT, [SERVICE_LAYOUT_COMMAND]),
   contribute(NETWORK_ADAPTER_POINT, [ADAPTER]),
   contribute(DERIVED_ZONE_RULE_POINT, [DEDICATED_SPACE]),
@@ -279,7 +281,7 @@ export const ELECTRICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(PART_TYPE_POINT, PART_TYPES),
   contribute(LINT_RULE_POINT, ELECTRICAL_LINT_RULES),
   contribute(AGENT_TOOL_POINT, ELECTRICAL_AGENT_TOOLS),
-  contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS]),
+  contribute(PACK_READ_POINT, [...ELECTRICAL_PACK_READS, ELECTRICAL_PLANNED_ROW_FACTS, ELECTRICAL_ELEMENT_ROW_FACTS, ...ELECTRICAL_SCRIPT_READS, MODELED_CONDUIT_FILL_READ]),
   contribute(MEASURE_RULE_POINT, [ELECTRICAL_MEASURE_RULE]),
   contribute(PROPOSER_POINT, [RECEPTACLE_PROPOSER]),
   contribute(LIBRARY_ROWS_POINT, [...ELECTRICAL_SCHEDULE_TEMPLATES, ...ELECTRICAL_KEYNOTE_TABLES]),

@@ -21,6 +21,7 @@ import {
   ceilingSlope,
   columnVerticalSpan,
   wallBaseAtMm,
+  wallBodyProfile,
   flatSlabTopOffsetMm,
   fittingBody,
   fittingMesh,
@@ -601,6 +602,7 @@ export function placeAmongStretches(elementIds: readonly string[], edges: readon
 }
 
 interface Product {
+  readonly body?: StepRef | null;
   readonly ref: StepRef;
   readonly guid: string;
   /** Its own placement, for ports and children. Null when planned. */
@@ -1081,7 +1083,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     }
     if (cls.note && cls.entity === PROXY) warn(`${el.id}: written as ${PROXY} (${cls.note})`);
     else if (cls.note) warn(`${el.id}: ${cls.note}`);
-    const p = { ref, guid, placement, missingClass };
+    const p = { ref, guid, placement, body, missingClass };
     products.set(el.id, p);
     return p;
   };
@@ -1237,8 +1239,17 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
     } else if (el.kind === "wall") {
       const dx = el.end.x - el.start.x;
       const dy = el.end.y - el.start.y;
-      const placement = geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: wallBaseAtMm(el, 0) }, (Math.atan2(dy, dx) * 180) / Math.PI));
-      product = writeElement(el, cls, el.wallType || null, null, placement, geo.strip(Math.hypot(dx, dy), el.thickness, el.height));
+      const base = wallBaseAtMm(el, 0);
+      const placement = geo.placement(frame, geo.turned({ x: el.start.x, y: el.start.y, z: base }, (Math.atan2(dy, dx) * 180) / Math.PI));
+      // Stations are above the level. The product placement already includes the first base offset.
+      const profile = wallBodyProfile(el);
+      const body = profile && profile.some(p => p.baseMm !== base || p.topMm !== base + el.height)
+        ? geo.elevationPrism([
+          ...profile.map(p => ({ x: p.atMm, y: p.baseMm - base })),
+          ...profile.map(p => ({ x: p.atMm, y: p.topMm - base })).reverse(),
+        ], el.thickness)
+        : geo.strip(Math.hypot(dx, dy), el.thickness, el.height);
+      product = writeElement(el, cls, el.wallType || null, null, placement, body);
       if (cls.typeEntity && el.wallType && !elementTypeOf(els, el)) writeType(`wall:${el.wallType}|${cls.entity}`, cls.typeEntity, cls.predefinedType, el.wallType, null, null, {}, cls.objectType).members.push(product.ref);
     } else if (el.kind === "slab") {
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: flatSlabTopOffsetMm(el) }));
@@ -1613,6 +1624,7 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   const relationRef = (entity: string, a: { readonly guid: string }, b: { readonly guid: string }): StepValue => str(guids.rel(entity, [a.guid, b.guid]));
   const writeRelations = (el: BimElement): void => {
     const owner = products.get(el.id);
+    let bodyPart: StepRef | undefined;
     for (const row of ifcRelationRowsFor(el.kind)) {
       let out: ReturnType<typeof row.relations>;
       try {
@@ -1639,6 +1651,12 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         const body = voidBox ? geo.box(voidBox.min, voidBox.max) : null;
         if (isVoid && !body) warn(`${el.id}: the model has no size for the hole it cuts, so its host is not cut there in the file. Check its width, its height and the thickness of what it is in, then export again`);
         const ref = g.add(o.entity.toUpperCase(), [str(guid), $, opt(o.name), $, $, placement ?? $, body ?? $, $, ...tail]);
+        if (o.useOwnerBody && owner?.body) {
+          const aggregates = out.relations.some((r) => r.entity === "IfcRelAggregates" && r.relating === el.id &&
+            r.related.some((end) => typeof end === "string" ? end === o.key && !products.has(end) : end.synthetic === o.key));
+          if (!aggregates || !placement || o.placement || isVoid || bodyPart) throw new Error("A single aggregated part at its owner's origin can carry its body");
+          bodyPart = ref;
+        }
         synthetic.set(o.key, { ref, guid });
         tally(o.entity);
       }
@@ -1659,6 +1677,8 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
         tally(r.entity);
       }
     }
+    // Move only after the entire relationship pass succeeded. A rejected row leaves the original body intact.
+    if (bodyPart && owner) g.moveReference(owner.ref, bodyPart, 6);
   };
   for (const el of elements) {
     if (leftOut.has(el.id) || ifcRelationRowsFor(el.kind).length === 0) continue;
