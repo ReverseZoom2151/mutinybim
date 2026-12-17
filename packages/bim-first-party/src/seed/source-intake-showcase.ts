@@ -15,11 +15,11 @@ export function sourceIntakeShowcaseCommands(): readonly Command[] {
       { id: "grid-link", mountId: "structure", fileId: "grid", transfer: "link", destination: "Review/Grid.dxf" },
     ],
   });
-  const sheetId = "sheet-g708-source-intake";
+  const sheetId = "sheet-g710-source-intake";
   const paragraph = (text: string, bold = false) => ({ runs: [{ text, bold }] });
   return [
-    { type: "create_sheet", sheetId, number: "G-708", name: "SOURCE INTAKE REVIEW", discipline: "general", group: "Coordination", sortOrder: 708 },
-    { type: "create_text_note", itemId: "note-g708-source-intake", ownerId: sheetId, at: { x: 90, y: 112 }, width: 445, textSize: 4, paragraphs: [
+    { type: "create_sheet", sheetId, number: "G-710", name: "SOURCE INTAKE REVIEW", discipline: "general", group: "Coordination", sortOrder: 710 },
+    { type: "create_text_note", itemId: "note-g710-source-intake", ownerId: sheetId, at: { x: 90, y: 112 }, width: 445, textSize: 4, paragraphs: [
       paragraph("SYNTHETIC SOURCE INTAKE / REVIEW ONLY", true),
       paragraph("Use the local source command for exact root and file probes. These are synthetic witnesses."),
       ...intake.mounts.map(({ id, status }) => paragraph(`${id}: ${status}`)),

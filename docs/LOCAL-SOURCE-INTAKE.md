@@ -1,6 +1,6 @@
 # Local source mounts and reversible aliases
 
-Use the local `mutiny source` command to review a renamed or offline source before a copy or logical link. It reads only the manually declared roots and files. It does not fetch, scan other folders, change permissions, or rename or write to an original. `documents.reviewSourceIntake` shapes already observed host evidence without filesystem access. See the `source-intake-review` worked example or the unissued Showcase G-708 sheet.
+Use the local `mutiny source` command to review a renamed or offline source before a copy or logical link. It reads only the manually declared roots and files. It does not fetch, scan other folders, change permissions, or rename or write to an original. `documents.reviewSourceIntake` shapes already observed host evidence without filesystem access. See the `source-intake-review` worked example or the unissued Showcase G-710 sheet.
 
 ## Set up the private manifest
 
