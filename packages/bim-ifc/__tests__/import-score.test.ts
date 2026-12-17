@@ -110,9 +110,37 @@ describe("scoreIfcImport: what became of every object", () => {
     expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1050, -50, 0], [1950, 150, 2100]) }), "Door")).toMatchObject({ fit: "within", offMm: 0, depthMm: 50 });
     // Moved 50 mm along the wall, it is off.
     expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1100, -100, 0], [2000, 100, 2100]) }), "Door")).toMatchObject({ fit: "off", offMm: 50 });
+    // The file's door 500 mm across the wall: its centre is 400 mm outside our body's depth, so it is off.
+    expect(rowOf(score({ [id("Door")]: box([1050, 475, 0], [1950, 525, 2100]) }, { [id("Door")]: box([1050, -100, 0], [1950, 100, 2100]) }), "Door")).toMatchObject({ fit: "off", offMm: 400, depthMm: 500 });
+    // 10 mm past our body's face is still within.
+    expect(rowOf(score({ [id("Door")]: box([1050, 85, 0], [1950, 135, 2100]) }, { [id("Door")]: box([1050, -100, 0], [1950, 100, 2100]) }), "Door")).toMatchObject({ fit: "within", offMm: 10, depthMm: 110 });
     // Judged as printed: 10.04 mm reads 10 mm and is within; 10.06 mm reads 10.1 mm and is off.
     expect(rowOf(score({ [id("Wall A")]: wallBox }, { [id("Wall A")]: shift(wallBox, 10.04) }), "Wall A")).toMatchObject({ fit: "within", offMm: 10 });
     expect(rowOf(score({ [id("Wall A")]: wallBox }, { [id("Wall A")]: shift(wallBox, 10.06) }), "Wall A")).toMatchObject({ fit: "off", offMm: 10.1 });
+  });
+
+  it("judges a door in an angled wall along the wall, and leaves it not checked when its pieces face different ways", () => {
+    const { text } = mixedFile();
+    const door = scoreIfcImport(text, { fileName: "mixed.ifc", host: hostModel() }).objects.find((o) => o.name === "Door")!.globalId;
+    // Our door body: 900 mm along a wall at 30°, 200 mm deep, centred on (1500, 0).
+    const u = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)] as const;
+    const at = (along: number, across = 0): [number, number] => [1500 + along * u[0] - across * u[1], along * u[1] + across * u[0]];
+    const onU = 1500 * u[0], onV = -1500 * u[1];
+    const plan = { along: u, alongMm: [onU - 450, onU + 450] as const, acrossMm: [onV - 100, onV + 100] as const };
+    const ours: IfcShapeMeasure = { ...box([1050, -300, 0], [1950, 300, 2100]), angled: true, plan };
+    // The file's door as a small box about a point: only its centre, bottom and height are used at an angle.
+    const theirs = ([x, y]: [number, number]) => box([x - 20, y - 20, 0], [x + 20, y + 20, 2100]);
+    const fit = (original: IfcShapeMeasure, native: IfcShapeMeasure) => rowOf(scoreIfcImport(text, { fileName: "mixed.ifc", host: hostModel(), shapes: port({ [door]: original }, { [door]: native }) }), "Door");
+    expect(fit(theirs(at(0, 25)), ours)).toMatchObject({ fit: "within", offMm: 0, depthMm: 25, widthMm: null });
+    expect(fit(theirs(at(300)), ours)).toMatchObject({ fit: "off", offMm: 300, depthMm: 0 });
+    expect(fit(theirs(at(0, 500)), ours)).toMatchObject({ fit: "off", offMm: 400 });
+    // No one direction to measure along: not checked, never within; still off on its bottom.
+    const facingAway: IfcShapeMeasure = { ...box([1050, -300, 0], [1950, 300, 2100]), angled: true };
+    const s = scoreIfcImport(text, { fileName: "mixed.ifc", host: hostModel(), shapes: port({ [door]: theirs(at(300)) }, { [door]: facingAway }) });
+    expect(rowOf(s, "Door")).toMatchObject({ fit: "not_checked", depthMm: null });
+    expect(s.counts).toMatchObject({ redrawnWithin: 0, redrawnNotChecked: 1 });
+    const lifted = { ...facingAway, minMm: [1050, -300, 50] as const, maxMm: [1950, 300, 2150] as const };
+    expect(fit(theirs(at(0)), lifted).fit).toBe("off");
   });
 
   it("never counts an open mesh as right: its volume can't be measured, so it is not checked", () => {

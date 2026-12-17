@@ -56,6 +56,12 @@ export interface IfcShapeMeasure {
   readonly triangles: number;
   /** A native body set at an angle that is not a multiple of 90° in plan: its box width mixes width and depth. */
   readonly angled?: boolean;
+  /**
+   * A native body whose pieces all face one way in plan: `along` is that unit direction (the pieces' own
+   * length), and the body's extent along it and across it, mm. Lets a door or window in an angled wall be
+   * judged along the wall. Absent when the pieces disagree.
+   */
+  readonly plan?: { readonly along: readonly [number, number]; readonly alongMm: readonly [number, number]; readonly acrossMm: readonly [number, number] };
 }
 
 /** The geometry port: what an engine reads from the original, and what the app draws for a record. */
@@ -100,14 +106,15 @@ export interface IfcImportScoreObject {
   readonly fit?: IfcImportFit;
   /**
    * Native: largest gap between the two boxes' faces, mm (size and position).
-   * Redrawn: how far it is moved, mm: the plan centre and the bottom; for doors and windows,
-   * along the wall and the bottom only (see `depthMm`).
+   * Redrawn: how far it is moved, mm: the plan centre and the bottom. Doors and windows: along the wall
+   * (our body's own direction, also in an angled wall), the bottom, and how far the original's centre lies
+   * outside our body's depth in the wall.
    */
   readonly offMm?: number;
   /**
    * Doors and windows: how far the body's centre is from the original's across the wall, mm.
-   * Reported, not judged: our body fills the wall's thickness, the file's often only its frame.
-   * Null, with the position along the wall left out, when the body is at an angle.
+   * Reported, not judged by itself: our body fills the wall's thickness, the file's often only its frame.
+   * Null when the body's pieces face different ways at an angle; the row is then not checked along the wall.
    */
   readonly depthMm?: number | null;
   /** Redrawn: difference in plan width and in height, mm. Width is null when the body is at an angle. */
@@ -136,6 +143,8 @@ export interface IfcImportScoreCounts {
   /** Redrawn objects, by fit (position, width and height only). */
   readonly redrawnWithin: number;
   readonly redrawnOff: number;
+  /** Doors and windows at an angle whose position along the wall can't be measured. */
+  readonly redrawnNotChecked: number;
   readonly redrawnNoBody: number;
   readonly redrawnNotMeasured: number;
 }
@@ -269,6 +278,14 @@ function boxGapMm(a: IfcShapeMeasure, b: IfcShapeMeasure): number {
   let gap = 0;
   for (let i = 0; i < 3; i++) gap = Math.max(gap, Math.abs(a.minMm[i]! - b.minMm[i]!), Math.abs(a.maxMm[i]! - b.maxMm[i]!));
   return gap;
+}
+
+/** The plan frame of an axis-aligned box: along its longer side. */
+function axisFrame(m: IfcShapeMeasure): NonNullable<IfcShapeMeasure["plan"]> {
+  const x = m.maxMm[0] - m.minMm[0] >= m.maxMm[1] - m.minMm[1];
+  return x
+    ? { along: [1, 0], alongMm: [m.minMm[0], m.maxMm[0]], acrossMm: [m.minMm[1], m.maxMm[1]] }
+    : { along: [0, 1], alongMm: [m.minMm[1], m.maxMm[1]], acrossMm: [-m.maxMm[0], -m.minMm[0]] };
 }
 
 /** Rounded as printed. A value is judged after rounding, so what reads as 10 mm is never off. */
@@ -426,20 +443,36 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
     }
     if (redrawn) {
       // Position: the plan centre and the bottom. Width: the larger plan side. Height: the vertical size.
-      // A door or window is placed along its wall: its depth across the wall is reported apart, not judged.
       const centre = (m: IfcShapeMeasure, i: number) => (m.minMm[i]! + m.maxMm[i]!) / 2;
-      const shift = (i: number) => Math.abs(centre(a, i) - centre(n, i));
       const span = (m: IfcShapeMeasure, i: number) => m.maxMm[i]! - m.minMm[i]!;
       const bottom = Math.abs(a.minMm[2] - n.minMm[2]);
-      const inWall = inWallRecords.has(recordId);
-      const along = span(n, 0) >= span(n, 1) ? 0 : 1;
-      const offMm = round(!inWall ? Math.max(shift(0), shift(1), bottom) : n.angled ? bottom : Math.max(shift(along), bottom));
-      const depthMm = !inWall ? undefined : n.angled ? null : round(shift(1 - along));
       const side = (m: IfcShapeMeasure) => Math.max(span(m, 0), span(m, 1));
       const widthMm = n.angled ? null : round(Math.abs(side(a) - side(n)));
       const heightMm = round(Math.abs(span(a, 2) - span(n, 2)));
-      const off = Math.max(offMm, widthMm ?? 0, heightMm) > IFC_IMPORT_SCORE_LIMITS.offMm;
-      rows.push({ ...common, fit: off ? "off" : "within", offMm, ...(depthMm !== undefined ? { depthMm } : {}), widthMm, heightMm });
+      const judge = (offMm: number, extra: { depthMm?: number | null } = {}) => {
+        const off = Math.max(offMm, widthMm ?? 0, heightMm) > IFC_IMPORT_SCORE_LIMITS.offMm;
+        rows.push({ ...common, fit: off ? "off" : "within", offMm, ...extra, widthMm, heightMm });
+      };
+      if (!inWallRecords.has(recordId)) {
+        judge(round(Math.max(Math.abs(centre(a, 0) - centre(n, 0)), Math.abs(centre(a, 1) - centre(n, 1)), bottom)));
+        continue;
+      }
+      // A door or window is placed along its wall, in our body's own direction. Our body fills the wall's
+      // thickness and a file's is often only the frame, so across the wall it is off only when the original's
+      // centre lies outside our body's depth; how far the two centres are apart there is reported as depth.
+      const frame = n.plan ?? (n.angled ? null : axisFrame(n));
+      if (!frame) {
+        // Pieces facing different ways at an angle: no one wall direction to measure along.
+        const offMm = round(bottom);
+        rows.push({ ...common, fit: Math.max(offMm, heightMm) > IFC_IMPORT_SCORE_LIMITS.offMm ? "off" : "not_checked", offMm, depthMm: null, widthMm, heightMm });
+        continue;
+      }
+      const [ux, uy] = frame.along;
+      const cx = centre(a, 0), cy = centre(a, 1);
+      const onAlong = cx * ux + cy * uy, onAcross = -cx * uy + cy * ux;
+      const alongMm = Math.abs(onAlong - (frame.alongMm[0] + frame.alongMm[1]) / 2);
+      const outsideMm = Math.max(0, frame.acrossMm[0] - onAcross, onAcross - frame.acrossMm[1]);
+      judge(round(Math.max(alongMm, outsideMm, bottom)), { depthMm: round(Math.abs(onAcross - (frame.acrossMm[0] + frame.acrossMm[1]) / 2)) });
       continue;
     }
     const offMm = round(boxGapMm(a, n));
@@ -469,6 +502,7 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
     notMeasured: count(is("native", "not_measured")),
     redrawnWithin: count(is("redrawn", "within")),
     redrawnOff: count(is("redrawn", "off")),
+    redrawnNotChecked: count(is("redrawn", "not_checked")),
     redrawnNoBody: count(is("redrawn", "no_body")),
     redrawnNotMeasured: count(is("redrawn", "not_measured")),
   };

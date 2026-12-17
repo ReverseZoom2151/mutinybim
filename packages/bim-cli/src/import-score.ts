@@ -17,6 +17,7 @@ import type { MutinyIo, Parsed } from "./cli";
  */
 
 type Mutable3 = [number, number, number];
+type Mutable2 = [number, number];
 
 /** Whether a triangle list is closed, with every face turned the same way: each edge used once in each direction. */
 export function closedAndOriented(keys: readonly string[], indices: ArrayLike<number>): boolean {
@@ -48,12 +49,40 @@ class Grower {
   triangles = 0;
   closed = true;
   angled = false;
+  /** The pieces' shared plan direction, radians in [0, π); null once two pieces disagree. */
+  private yaw: number | null | undefined;
+  private readonly along: Mutable2 = [Infinity, -Infinity];
+  private readonly across: Mutable2 = [Infinity, -Infinity];
+
+  /** The plan direction of the piece about to be added (its local length). */
+  facing(yaw: number): void {
+    const y = ((yaw % Math.PI) + Math.PI) % Math.PI;
+    if (this.yaw === undefined) this.yaw = y;
+    else if (this.yaw !== null) {
+      const d = Math.abs(this.yaw - y);
+      if (Math.min(d, Math.PI - d) > SAME_WAY) this.yaw = null;
+    }
+  }
 
   point(p: readonly number[]): void {
     for (let d = 0; d < 3; d++) {
       if (p[d]! < this.min[d]!) this.min[d] = p[d]!;
       if (p[d]! > this.max[d]!) this.max[d] = p[d]!;
     }
+    if (typeof this.yaw === "number") {
+      const ux = Math.cos(this.yaw), uy = Math.sin(this.yaw);
+      const on = p[0]! * ux + p[1]! * uy, off = -p[0]! * uy + p[1]! * ux;
+      if (on < this.along[0]) this.along[0] = on;
+      if (on > this.along[1]) this.along[1] = on;
+      if (off < this.across[0]) this.across[0] = off;
+      if (off > this.across[1]) this.across[1] = off;
+    }
+  }
+
+  private plan(): IfcShapeMeasure["plan"] | undefined {
+    // Every point is projected on the first piece's direction, so pieces within SAME_WAY of it share one frame.
+    if (typeof this.yaw !== "number" || !(this.along[1] >= this.along[0])) return undefined;
+    return { along: [Math.cos(this.yaw), Math.sin(this.yaw)], alongMm: [...this.along], acrossMm: [...this.across] };
   }
 
   /** One piece: points in mm (model frame), its triangles, whether it is closed. Adds |signed volume| when closed. */
@@ -83,9 +112,12 @@ class Grower {
 
   measure(): IfcShapeMeasure | null {
     if (this.triangles === 0) return null;
-    return { minMm: [...this.min], maxMm: [...this.max], volumeM3: this.volumeM3, closed: this.closed, triangles: this.triangles, ...(this.angled ? { angled: true } : {}) };
+    const plan = this.plan();
+    return { minMm: [...this.min], maxMm: [...this.max], volumeM3: this.volumeM3, closed: this.closed, triangles: this.triangles, ...(this.angled ? { angled: true } : {}), ...(plan ? { plan } : {}) };
   }
 }
+
+const SAME_WAY = (0.5 * Math.PI) / 180;
 
 const weldKey = (x: number, y: number, z: number) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`;
 
@@ -173,6 +205,8 @@ export function measureNativeSolids(model: ModelState, solids: readonly Solid[] 
       return [X * 1000, -Z * 1000, Y * 1000];
     };
     if (!quarterTurn(s.yaw ?? 0)) grower.angled = true;
+    // Model plan direction of the piece's local X: scene (cos, 0, -sin) -> model (cos, sin).
+    grower.facing(s.yaw ?? 0);
     const [a, b, c] = s.size;
     if (s.shape === "box") {
       const corners: number[][] = [];
@@ -223,7 +257,7 @@ export function scoreText(s: IfcImportScore, max = 15): string {
     `${s.file.name}${s.file.digest ? `  ${s.file.digest.slice(0, 19)}…` : ""}  (${s.file.schema || "no schema"})`,
     `  objects in the file           ${c.objects}: ${c.withShape} with a shape${c.drawable === null ? ", shapes not measured" : `, ${c.drawable} drawn by ${s.engine}`}`,
     `  native after landing          ${c.native}: ${c.within} within ${offMm} mm and ${volumePct}%, ${c.notChecked} not checked (open mesh, box within ${offMm} mm), ${c.off} off, ${c.noBody} with no 3D body, ${c.notMeasured} not measured`,
-    `  redrawn as our own type       ${c.redrawn}: ${c.redrawnWithin} within ${offMm} mm (position, width, height; doors and windows along their wall), ${c.redrawnOff} off, ${c.redrawnNoBody} with no 3D body, ${c.redrawnNotMeasured} not measured`,
+    `  redrawn as our own type       ${c.redrawn}: ${c.redrawnWithin} within ${offMm} mm (position, width, height; doors and windows along their wall), ${c.redrawnOff} off, ${c.redrawnNotChecked ?? 0} not checked (at an angle, pieces facing different ways), ${c.redrawnNoBody} with no 3D body, ${c.redrawnNotMeasured} not measured`,
     `  linked                        ${c.linked}`,
     `  never mentioned by the import ${c.notMentioned}`,
   ];
@@ -236,7 +270,7 @@ export function scoreText(s: IfcImportScore, max = 15): string {
   if (off.length > 0) {
     lines.push("  off by more than the limits, worst first:");
     for (const r of off.slice(0, max)) {
-      const depth = r.depthMm === undefined ? "" : `, depth in the wall ${r.depthMm ?? "not compared"}${r.depthMm === null ? "" : " mm"} (not judged)`;
+      const depth = r.depthMm === undefined ? "" : `, depth in the wall ${r.depthMm ?? "not compared"}${r.depthMm === null ? "" : " mm"}`;
       const how = r.outcome === "redrawn" ? `position ${r.offMm} mm${depth}, width ${r.widthMm ?? "not compared"}${r.widthMm === null ? "" : " mm"}, height ${r.heightMm} mm` : `${r.offMm} mm${r.volumePct === null || r.volumePct === undefined ? "" : `, volume ${r.volumePct}%`}`;
       lines.push(`    ${label(r)} -> ${r.elementId}: ${how}`);
     }

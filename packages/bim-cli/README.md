@@ -142,9 +142,10 @@ openings, ports, grids and analysis members.
   compared as their union.
 - **Redrawn.** Doors, windows, stairs and rooms become our own types, so only
   their position, width and height are compared. A door or window is judged
-  along its wall; its depth across the wall is shown but not judged, because
-  our body fills the wall and a file's is often only the frame. Rooms have
-  no 3D body.
+  along its wall, also an angled one. Across the wall it is off only when
+  the original's centre lies more than 10 mm outside our body, because our
+  body fills the wall and a file's is often only the frame. Rooms have no
+  3D body.
 - **Linked.** The object stays on the linked model; the score gives the
   importer's reason. A record the model refused on landing says so.
 - **Never mentioned.** The import report says nothing about the object.

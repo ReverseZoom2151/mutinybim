@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { IfcImportScore, IfcImportScoreCounts } from "@permitzip/bim-ifc";
 import { runMutiny, type MutinyIo } from "../src/cli";
-import { closedAndOriented } from "../src/import-score";
+import type { ModelState } from "@permitzip/bim-kernel";
+import type { Solid } from "@permitzip/bim-viewer-3d/native-geometry";
+import { closedAndOriented, measureNativeSolids } from "../src/import-score";
 import { architectureAndStructure, mechanicalAndSprinkler } from "../../bim-ifc/__tests__/i9-fixtures";
 
 let dir: string;
@@ -143,5 +145,19 @@ describe("closedAndOriented", () => {
     expect(closedAndOriented(keys, cube.slice(0, -6))).toBe(false);
     expect(closedAndOriented(keys, [2, 0, 1, ...cube.slice(3)])).toBe(false);
     expect(closedAndOriented(keys, [])).toBe(false);
+  });
+});
+
+describe("measureNativeSolids", () => {
+  const piece = (yaw: number, center: [number, number, number]): Solid => ({ elementId: "door", version: 1, group: "door", shape: "box", center, size: [0.9, 2.1, 0.2], yaw }) as unknown as Solid;
+  it("gives a body's plan direction and its extent along and across it, when its pieces face one way", () => {
+    const yaw = Math.PI / 6;
+    const one = measureNativeSolids({} as ModelState, [piece(yaw, [0, 1.05, 0]), piece(yaw + Math.PI, [0, 1.05, 0])]).get("door")!;
+    expect(one.angled).toBe(true);
+    expect(one.plan!.along[0]).toBeCloseTo(Math.cos(yaw), 9);
+    expect(one.plan!.along[1]).toBeCloseTo(Math.sin(yaw), 9);
+    expect(one.plan!.alongMm[1] - one.plan!.alongMm[0]).toBeCloseTo(900, 6);
+    expect(one.plan!.acrossMm[1] - one.plan!.acrossMm[0]).toBeCloseTo(200, 6);
+    expect(measureNativeSolids({} as ModelState, [piece(yaw, [0, 1.05, 0]), piece(yaw * 2, [0, 1.05, 0])]).get("door")!.plan).toBeUndefined();
   });
 });
