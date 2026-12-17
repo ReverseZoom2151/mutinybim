@@ -9,15 +9,20 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
+- [`building.readCampusFootprints`](#buildingreadcampusfootprints): Read two to six explicitly selected, flat rectangular native slabs at a common datum.
+- [`building.scaffoldCampus`](#buildingscaffoldcampus): Review rectangular footprint slabs on separately named native levels in a synthetic target.
+- [`building.readCampusDisciplineHandoff`](#buildingreadcampusdisciplinehandoff): Read named architecture, structure, equipment, zone and route plan anchors by native building footprint and level.
 - [`building.floorRoomCoverage`](#buildingfloorroomcoverage): Read-only plan evidence for one flat, axis-aligned rectangular slab without holes and 1 to 64 explicitly named rooms or spaces.
 - [`building.roof`](#buildingroof): A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) with optional `form`, `slopeRise`, `slopeDirectionDeg`, `baseOffset`, and `material`; returns its id.
 - [`building.stair`](#buildingstair): A stair (`architecture.stair`) supporting straight runs, 90° L-shape, and 180° U-shape switchbacks with landings.
 - [`building.setStairArrival`](#buildingsetstairarrival): Set or replace the native slab whose top should meet the upper stair exit.
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
 - [`building.grid`](#buildinggrid): A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.
-- [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC `section`, `grade`, and `mark`; returns its id.
-- [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id.
+- [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC wide-flange or precast concrete `section` (`PC18X18`, `PC24X24`, `PC24X36`: sized and classed `struct.column_precast`), `grade`, and `mark`; returns its id.
+- [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34`, inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`.
 - [`building.footing`](#buildingfooting): A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; returns its id.
+- [`building.compareMaterialFlowAlternatives`](#buildingcomparematerialflowalternatives): Compare two ordered native plan paths from the same declared origin to the same destination.
+- [`building.materialFlow`](#buildingmaterialflow): Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
 - [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
 - [`building.compareWallAlternatives`](#buildingcomparewallalternatives): Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements).
@@ -43,11 +48,14 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.space`](#buildingspace): A space (room) with its number, name, optional `use` (catalog id like `"office_space"` / `"conference_meeting"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level; returns its id.
 - [`building.editSpace`](#buildingeditspace): Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
 - [`building.level`](#buildinglevel): Returns a level ID for the requested name and elevation.
+- [`building.setBuildingStory`](#buildingsetbuildingstory): Marks a level a building story (true) or a reference datum (false: a ceiling, beam underside, top of steel, roof bearing), over what its name says; null goes back to reading it from the name.
+- [`building.isBuildingStory`](#buildingisbuildingstory): Whether a level is a building story: its own buildingStory when set, else what its name says ("U.S. 4TH FLOOR BEAM", "B.O.JOIST", "T.O.
 - [`building.groupAssignmentReview`](#buildinggroupassignmentreview): Preview assigning eligible selected elements to an existing group.
 - [`building.spaceInWalls`](#buildingspaceinwalls): A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id.
 - [`building.wallGapRepairPreview`](#buildingwallgaprepairpreview): Finds one short straight wall-end extension that closes the room around the picked point, or explains why it cannot suggest one.
 - [`building.ceiling`](#buildingceiling): A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id.
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
+- [`building.copyToLevels`](#buildingcopytolevels): Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels).
 - [`building.siteLocation`](#buildingsitelocation): Reads the model's site geographic location, climate/weather reference, design-day conditions, Plan North vs True North (`trueNorthDeg`, `planNorthLabel`, `isRotatedFromTrueNorth`), and derived ISA barometric pressure.
 - [`building.setSiteLocation`](#buildingsetsitelocation): Sets or updates geographic location (WGS84 lat/lon/elevation/timeZone), pinned climate/weather ref, and summer/winter design-day conditions on the model's site (`set_site_location`).
 - [`building.spaceBoundaries`](#buildingspaceboundaries): Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, virtual air-walls / adiabatic overrides via `boundaryOverride` & `adjacency.kind === "air_boundary"`, Open-to-Below voids via `spaceRole === "void_open_to_below"` + `verticalVoidLinks` + `excludedVoidAreaM2` / `occupiedFloorAreaM2`, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model.
@@ -128,13 +136,13 @@ export default defineScript({
 
 ## building.floor
 
-A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
+A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id. A sloped floor (a parking ramp, a topping over sloped double tees) takes `slope: { directionDeg, pitch }`: it rises `pitch` (0.05 is 5%) toward `directionDeg` from its low edge, where `baseOffset` is measured; its thickness stays plumb.
 
 ```ts
-floor(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly spanDirectionDeg?: number; readonly baseOffset?: Measure; readonly classId?: string; readonly occupancy?: string; readonly mark?: string }): string
+floor(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly spanDirectionDeg?: number; readonly baseOffset?: Measure; readonly slope?: { readonly directionDeg: number; readonly pitch: number }; readonly classId?: string; readonly occupancy?: string; readonly mark?: string }): string
 ```
 
-Topics: floor, slab, roof deck, floor deck, span direction, holes, stairwell, material, structure
+Topics: floor, slab, roof deck, floor deck, span direction, holes, stairwell, material, structure, sloped floor, ramp, parking ramp, slope, topping
 
 <details><summary>Example script</summary>
 
@@ -146,6 +154,147 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(6), classId: "struct.floor_deck", spanDirectionDeg: 90, occupancy: "office_space", material: "architecture.concrete_slab" });
+    // A 5% parking ramp rising toward east from Level 1, 20 ft long: its top is 1 ft higher at the far end.
+    building.floor(ctx, { level: "L1", points: [{ x: units.ft(40), y: units.ft(0) }, { x: units.ft(60), y: units.ft(0) }, { x: units.ft(60), y: units.ft(20) }, { x: units.ft(40), y: units.ft(20) }], thickness: units.in(8), slope: { directionDeg: 0, pitch: 0.05 } });
+  },
+});
+```
+
+</details>
+
+## building.readCampusFootprints
+
+Read two to six explicitly selected, flat rectangular native slabs at a common datum. Returns a scoped synthetic handoff and never infers building ownership from a level name.
+
+```ts
+readCampusFootprints(ctx: ScriptContext, input: CampusFootprintReview): CampusFootprintReviewResult
+```
+
+Topics: campus, building identity, footprint, synthetic handoff
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, type CampusFootprint } from "@permitzip/bim-script";
+
+// Read this sample on Showcase. Copy the reported footprints into this constant
+// only in a separate synthetic target. Do not copy the full Showcase or its systems.
+const footprints: readonly CampusFootprint[] = [];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab"], ids: ["slab-l1-main", "slab-dh-l1", "campus-studio-l1", "campus-studio-slab",
+    "campus-data-hall-l1", "campus-data-hall-slab"] },
+  parameters: {
+    target_model: { type: "text", label: "Reviewed synthetic target model ID", default: "", maxLength: 160 },
+    target_revision: { type: "text", label: "Reviewed target revision", default: "", maxLength: 16 },
+  },
+  run(ctx, { target_model, target_revision }) {
+    ctx.label("Review a synthetic campus footprint handoff");
+    if (footprints.length === 0) {
+      ctx.report("Campus source", building.readCampusFootprints(ctx, { datumLevelId: "L1", sources: [
+        { buildingId: "studio", buildingType: "Design studio", slabId: "slab-l1-main" },
+        { buildingId: "data-hall", buildingType: "Data hall", slabId: "slab-dh-l1" },
+      ] }));
+      return;
+    }
+    const stage = target_model && /^\d+$/.test(target_revision) ? { modelId: target_model, revision: Number(target_revision) } : undefined;
+    const result = building.scaffoldCampus(ctx, { datumLevelId: "level-1", footprints, ...(stage ? { stage } : {}) });
+    if (result.state === "staged") {
+      ctx.note({ publicNote: "Create levels and slabs in the synthetic target to review the selected campus footprints." });
+    }
+    ctx.report("Campus target", result);
+  },
+});
+```
+
+</details>
+
+## building.scaffoldCampus
+
+Review rectangular footprint slabs on separately named native levels in a synthetic target. Use target model ID and revision to stage. Include all slabs and levels and the generated campus-<buildingId>-l1 and campus-<buildingId>-slab IDs in reads. Repeating exact input keeps the live records unchanged.
+
+```ts
+scaffoldCampus(ctx: ScriptContext, input: CampusScaffold): CampusScaffoldResult
+```
+
+Topics: campus, building identity, footprint, stable generation
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, type CampusFootprint } from "@permitzip/bim-script";
+
+// Read this sample on Showcase. Copy the reported footprints into this constant
+// only in a separate synthetic target. Do not copy the full Showcase or its systems.
+const footprints: readonly CampusFootprint[] = [];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab"], ids: ["slab-l1-main", "slab-dh-l1", "campus-studio-l1", "campus-studio-slab",
+    "campus-data-hall-l1", "campus-data-hall-slab"] },
+  parameters: {
+    target_model: { type: "text", label: "Reviewed synthetic target model ID", default: "", maxLength: 160 },
+    target_revision: { type: "text", label: "Reviewed target revision", default: "", maxLength: 16 },
+  },
+  run(ctx, { target_model, target_revision }) {
+    ctx.label("Review a synthetic campus footprint handoff");
+    if (footprints.length === 0) {
+      ctx.report("Campus source", building.readCampusFootprints(ctx, { datumLevelId: "L1", sources: [
+        { buildingId: "studio", buildingType: "Design studio", slabId: "slab-l1-main" },
+        { buildingId: "data-hall", buildingType: "Data hall", slabId: "slab-dh-l1" },
+      ] }));
+      return;
+    }
+    const stage = target_model && /^\d+$/.test(target_revision) ? { modelId: target_model, revision: Number(target_revision) } : undefined;
+    const result = building.scaffoldCampus(ctx, { datumLevelId: "level-1", footprints, ...(stage ? { stage } : {}) });
+    if (result.state === "staged") {
+      ctx.note({ publicNote: "Create levels and slabs in the synthetic target to review the selected campus footprints." });
+    }
+    ctx.report("Campus target", result);
+  },
+});
+```
+
+</details>
+
+## building.readCampusDisciplineHandoff
+
+Read named architecture, structure, equipment, zone and route plan anchors by native building footprint and level. Keeps outside or incomplete scope explicit. A matched thermal zone is not a simulation input.
+
+```ts
+readCampusDisciplineHandoff(ctx: ScriptContext, input: CampusDisciplineHandoff): CampusDisciplineHandoffResult
+```
+
+Topics: campus, building identity, zone handoff, systems, thermal basis
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, type CampusDisciplineHandoff } from "@permitzip/bim-script";
+
+const input: CampusDisciplineHandoff = { datumLevelId: "L1", buildings: [
+  { buildingId: "studio", buildingType: "Design studio", slabId: "slab-l1-main", levelIds: ["L1", "L2"],
+    spaceIds: ["sp-102", "sp-103", "sp-104", "sp-105"], structureIds: ["col-l1-1"], equipmentIds: ["rtu-1"], zoneIds: ["zone-thermal-rtu1"],
+    systems: [{ systemId: "sys-sa", memberIds: ["sa-main-s3"] }] },
+  { buildingId: "data-hall", buildingType: "Data hall", slabId: "slab-dh-l1", levelIds: ["L1"],
+    spaceIds: ["sp-214", "sp-217"], structureIds: ["col-dh-D2-DB"], equipmentIds: ["dc-cdu-1", "dc-ups-a1"], zoneIds: [],
+    systems: [{ systemId: "show-hall-supply", memberIds: ["show-hall-supply-s1", "show-hall-supply-s2"] },
+      { systemId: "show-hall-tray", memberIds: ["show-hall-tray-s1"] }] },
+] };
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["slab-l1-main", "sp-102", "sp-103", "sp-104", "sp-105", "col-l1-1", "rtu-1", "zone-thermal-rtu1", "sys-sa", "sa-main-s3",
+    "slab-dh-l1", "sp-214", "sp-217", "col-dh-D2-DB", "dc-cdu-1", "dc-ups-a1", "show-hall-supply", "show-hall-supply-s1", "show-hall-supply-s2",
+    "show-hall-tray", "show-hall-tray-s1"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review each synthetic building's selected discipline records");
+    ctx.report("Campus discipline handoff", building.readCampusDisciplineHandoff(ctx, input));
   },
 });
 ```
@@ -357,13 +506,13 @@ export default defineScript({
 
 ## building.column
 
-A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC `section`, `grade`, and `mark`; returns its id.
+A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC wide-flange or precast concrete `section` (`PC18X18`, `PC24X24`, `PC24X36`: sized and classed `struct.column_precast`), `grade`, and `mark`; returns its id. An unknown section is refused with the families available.
 
 ```ts
 column(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly height?: Measure; readonly topLevel?: string; readonly topOffset?: Measure; readonly baseOffset?: Measure; readonly rotationDeg?: number; readonly typeId?: string; readonly classId?: string; readonly section?: string; readonly grade?: string; readonly mark?: string; readonly columnMaterial?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
 ```
 
-Topics: column, structure, architecture, height, top level, top offset, steel
+Topics: column, structure, architecture, height, top level, top offset, steel, precast column, PC24X24, concrete column
 
 <details><summary>Example script</summary>
 
@@ -383,13 +532,13 @@ export default defineScript({
 
 ## building.beam
 
-A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth` or AISC `section`, `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id.
+A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34`, inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`. A precast beam (`struct.beam_precast`) draws its real cross-section in 3D, sections and plan (tee stems dashed), and `cost.takeoff` reports `qto.volume` from the true section area × plan length. An unknown section is refused with the families available. Also `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam takes `startOffset` and `endOffset` for its top elevations above the level. Its ends stay plumb and depth vertical up to 45°. Reported length follows the slope.
 
 ```ts
-beam(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly section?: string; readonly grade?: string; readonly elasticModulus?: Measure; readonly camber?: Measure; readonly mark?: string; readonly baseOffset?: Measure; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
+beam(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly section?: string; readonly grade?: string; readonly elasticModulus?: Measure; readonly camber?: Measure; readonly mark?: string; readonly baseOffset?: Measure; readonly startOffset?: Measure; readonly endOffset?: Measure; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
 ```
 
-Topics: beam, framing, steel, concrete, wide flange, structure, width, depth, deflection, elastic modulus
+Topics: beam, framing, steel, concrete, wide flange, structure, width, depth, deflection, elastic modulus, precast, prestressed, double tee, 12DT30, inverted tee, IT girder, ledger beam, L-beam, spandrel, parking garage, section profile, sloped beam, ramp, parking ramp, start offset, end offset
 
 <details><summary>Example script</summary>
 
@@ -401,6 +550,8 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.beam(ctx, { level: "L2", from: { x: units.ft(0), y: units.ft(14) }, to: { x: units.ft(18), y: units.ft(14) }, section: "W16X26", grade: "A992", elasticModulus: units.of("stress", 29000, "ksi"), mark: "B1" });
+    // A sloped precast double tee on a 5% ramp: 59.5 ft long, its top rising 2.975 ft from start to end.
+    building.beam(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(30) }, to: { x: units.ft(59.5), y: units.ft(30) }, section: "12DT30", startOffset: units.ft(0), endOffset: units.ft(2.975), mark: "DT-R1" });
   },
 });
 ```
@@ -427,6 +578,78 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     building.footing(ctx, { level: "L1", at: { x: units.ft(16), y: units.ft(12) }, width: units.ft(5), depth: units.ft(5), thickness: units.in(18), mark: "F1A" });
+  },
+});
+```
+
+</details>
+
+## building.compareMaterialFlowAlternatives
+
+Compare two ordered native plan paths from the same declared origin to the same destination. Supply a single saved same-level corridor outline, a positive typed centerline-to-edge margin, and an explicit assumption. Measures each full segment against outer and hole boundaries. No editing, throughput or admissibility judgments.
+
+```ts
+compareMaterialFlowAlternatives(ctx: ScriptContext, input: MaterialFlowAlternativesSpec): MaterialFlowAlternativesReview
+```
+
+Topics: material flow, path clearance, variants, directed handling, plan boundary
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["flow-receive", "flow-stage", "flow-corridor"], levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Compare declared paths in a separately saved synthetic production layout");
+    ctx.report("Directed layout alternatives", building.compareMaterialFlowAlternatives(ctx, {
+      zones: [
+        { id: "receiving", role: "receiving", spaceId: "flow-receive", label: "Receiving" },
+        { id: "staging", role: "storage", spaceId: "flow-stage", label: "Staging" },
+        { id: "circulation", role: "processing", spaceId: "flow-corridor", label: "Reviewed corridor outline" },
+      ],
+      direction: { from: "receiving", to: "staging" },
+      corridorZoneId: "circulation",
+      assumption: "This synthetic corridor outline bounds the selected centerline in plan. No equipment sweep or operational claims.",
+      minimumEdgeMargin: units.mm(500),
+      alternatives: [
+        { id: "shortcut", path: [at(2, 5), at(10, 5)] },
+        { id: "around-notch", path: [at(2, 5), at(2, 2), at(10, 2), at(10, 5)] },
+      ],
+    }));
+  },
+});
+```
+
+</details>
+
+## building.materialFlow
+
+Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
+
+```ts
+materialFlow(ctx: ScriptContext, spec: MaterialFlowSpec): MaterialFlowReport
+```
+
+Topics: material flow, production, storage, room, receiving, dispatch, layout
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["receiving-room"], levels: true },
+  parameters: {},
+  run(ctx) {
+    const report = building.materialFlow(ctx, { zones: [{ id: "receiving", role: "receiving", spaceId: "receiving-room", label: "Receiving" }], routes: [], equipment: [] });
+    ctx.report("Handling layout", report);
   },
 });
 ```
@@ -1122,6 +1345,204 @@ export default defineScript({
 
 </details>
 
+## building.setBuildingStory
+
+Marks a level a building story (true) or a reference datum (false: a ceiling, beam underside, top of steel, roof bearing), over what its name says; null goes back to reading it from the name. Names already read as datums: ceiling, soffit, plenum, parapet, roof, datum, beam, joist, truss, bearing, metal/steel deck, and U.S., U/S, B.O., T.O., TOS, BOS, "underside of", "top of". Risers routed after this are cut, and their pieces filed, at building stories only, so a branch can be tapped right next to a datum line. One update_level edit.
+
+```ts
+setBuildingStory(ctx: ScriptContext, level: string, buildingStory: boolean | null): void
+```
+
+Topics: level, datum, datum level, building story, buildingStory, story, storey, reference level, beam datum, ceiling level, riser cut, update_level
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Tap a branch right above a beam datum on a riser (#1251).
+ *
+ * A supply riser rises from Level 1 through the "U.S. 2ND FLOOR BEAM" datum
+ * (2 ft below the next story up) and on through that story. A riser is cut only where it passes a building
+ * story, so it runs through the beam datum as one piece and a branch can be
+ * tapped 6 in. above the datum line. (Before, every datum cut the riser, and
+ * the takeoff end clearance kept branches about a foot clear of it.)
+ *
+ * The datum reads from its name: underside, bottom and top-of names ("U.S.",
+ * "B.O.", "T.O.", "TOS", "BOS"), beams, joists, trusses, bearings, ceilings
+ * and roofs. A level whose name reads as a story can be marked a datum with
+ * `building.setBuildingStory` (here, a pipe rack); `true` marks a datum-named
+ * level a story, and `null` goes back to its name.
+ *
+ * Synthetic, on its own system, far outside the building, so it runs on any
+ * model. Run it: `npm run example -- riser-datum-taps`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus.
+const at = (x: number, y: number) => ({ x: units.mm(300_000 + x * 304.8), y: units.mm(300_000 + y * 304.8) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    tap_above_datum: { type: "quantity", kind: "length", unit: "in", label: "Branch height above the beam datum", default: inch(6) },
+  },
+  run(ctx, v) {
+    const level1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // The next building story up: the model's own (Showcase's Level 2 at 12 ft), else a Level 2 at 13 ft.
+    const above = ctx.model.levels()
+      .filter((l) => l.elevationMm > 0 && building.isBuildingStory(ctx, l.id))
+      .sort((a, b) => a.elevationMm - b.elevationMm)[0];
+    const storyMm = above?.elevationMm ?? 13 * 304.8;
+    if (!above) building.level(ctx, { name: "Level 2", elevation: ft(13) });
+    // The beam underside, 2 ft below that story: its name reads as a datum.
+    const datumMm = storyMm - 2 * 304.8;
+    const beam = building.level(ctx, { name: "U.S. 2ND FLOOR BEAM", elevation: units.mm(datumMm) });
+    const rack = building.level(ctx, { name: "Pipe Rack", elevation: ft(8) });
+    // "Pipe Rack" reads as a story from its name; it is a datum.
+    building.setBuildingStory(ctx, rack, false);
+
+    const system = { id: ctx.id("riser-datum-sa"), kind: "supply_air" as const, name: "Riser datum demo" };
+    const base = { level: level1, domain: "duct" as const, system };
+    // 12" round supply at 7 ft, rising at x = 10 ft through the rack, the beam datum and the story above to 4 ft over it, then on east.
+    const riser = routes.along(ctx, {
+      ...base, id: "demo-riser-datum", size: routes.round(inch(12)), height: ft(7),
+      points: [at(0, 0), at(10, 0), { ...at(10, 0), height: units.mm(storyMm + 4 * 304.8) }, at(20, 0)],
+    });
+    // Heights of a piece's ends above Level 1, and the floor it is filed under.
+    const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
+    const floorOf = (id: string) => String(Reflect.get(Reflect.get(ctx.model.get(id), "partition") as object, "level"));
+    const pieces: string[] = [];
+    for (let n = 1; ctx.model.find(riser.segment(n)); n++) pieces.push(riser.segment(n));
+    const plumb = pieces.filter((id) => Math.abs(heightOf(id, "start") - heightOf(id, "end")) > 1);
+    const tapHeightMm = datumMm + units.in_(v.tap_above_datum, "mm");
+    const host = plumb.find((id) => Math.min(heightOf(id, "start"), heightOf(id, "end")) < tapHeightMm && Math.max(heightOf(id, "start"), heightOf(id, "end")) > tapHeightMm);
+    if (!host) throw new Error("No riser piece at the tap height");
+
+    // The branch: off the riser's side just above the beam datum, 8 ft north.
+    routes.branch(ctx, {
+      ...base, id: "demo-riser-datum-branch", trunk: host, size: routes.round(inch(8)), height: units.mm(tapHeightMm),
+      points: [at(10, 0), at(10, 8)],
+    });
+
+    ctx.report("Riser through the beam datum", {
+      beamDatumIsStory: building.isBuildingStory(ctx, beam),
+      pipeRackIsStory: building.isBuildingStory(ctx, rack),
+      riserPieces: plumb.length,
+      // One piece per building story the riser runs through: Level 1, then the story above.
+      riserFloors: plumb.map(floorOf),
+      branchHostedOn: host,
+    });
+    ctx.note({ publicNote: "Route a riser through a beam datum and tap a branch just above it; the riser is cut only at building stories." });
+    ctx.label("Tap a branch just above a beam datum on a riser");
+  },
+});
+```
+
+</details>
+
+## building.isBuildingStory
+
+Whether a level is a building story: its own buildingStory when set, else what its name says ("U.S. 4TH FLOOR BEAM", "B.O.JOIST", "T.O. STEEL", "TOS", "Ceiling", "Roof" are datums; "Level 4", "Basement", "Pool Deck" are stories). Risers are cut and filed at building stories only. Read the levels (reads.levels).
+
+```ts
+isBuildingStory(ctx: ScriptContext, level: string): boolean
+```
+
+Topics: level, datum, building story, buildingStory, story, storey, is datum, riser
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Tap a branch right above a beam datum on a riser (#1251).
+ *
+ * A supply riser rises from Level 1 through the "U.S. 2ND FLOOR BEAM" datum
+ * (2 ft below the next story up) and on through that story. A riser is cut only where it passes a building
+ * story, so it runs through the beam datum as one piece and a branch can be
+ * tapped 6 in. above the datum line. (Before, every datum cut the riser, and
+ * the takeoff end clearance kept branches about a foot clear of it.)
+ *
+ * The datum reads from its name: underside, bottom and top-of names ("U.S.",
+ * "B.O.", "T.O.", "TOS", "BOS"), beams, joists, trusses, bearings, ceilings
+ * and roofs. A level whose name reads as a story can be marked a datum with
+ * `building.setBuildingStory` (here, a pipe rack); `true` marks a datum-named
+ * level a story, and `null` goes back to its name.
+ *
+ * Synthetic, on its own system, far outside the building, so it runs on any
+ * model. Run it: `npm run example -- riser-datum-taps`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus.
+const at = (x: number, y: number) => ({ x: units.mm(300_000 + x * 304.8), y: units.mm(300_000 + y * 304.8) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    tap_above_datum: { type: "quantity", kind: "length", unit: "in", label: "Branch height above the beam datum", default: inch(6) },
+  },
+  run(ctx, v) {
+    const level1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // The next building story up: the model's own (Showcase's Level 2 at 12 ft), else a Level 2 at 13 ft.
+    const above = ctx.model.levels()
+      .filter((l) => l.elevationMm > 0 && building.isBuildingStory(ctx, l.id))
+      .sort((a, b) => a.elevationMm - b.elevationMm)[0];
+    const storyMm = above?.elevationMm ?? 13 * 304.8;
+    if (!above) building.level(ctx, { name: "Level 2", elevation: ft(13) });
+    // The beam underside, 2 ft below that story: its name reads as a datum.
+    const datumMm = storyMm - 2 * 304.8;
+    const beam = building.level(ctx, { name: "U.S. 2ND FLOOR BEAM", elevation: units.mm(datumMm) });
+    const rack = building.level(ctx, { name: "Pipe Rack", elevation: ft(8) });
+    // "Pipe Rack" reads as a story from its name; it is a datum.
+    building.setBuildingStory(ctx, rack, false);
+
+    const system = { id: ctx.id("riser-datum-sa"), kind: "supply_air" as const, name: "Riser datum demo" };
+    const base = { level: level1, domain: "duct" as const, system };
+    // 12" round supply at 7 ft, rising at x = 10 ft through the rack, the beam datum and the story above to 4 ft over it, then on east.
+    const riser = routes.along(ctx, {
+      ...base, id: "demo-riser-datum", size: routes.round(inch(12)), height: ft(7),
+      points: [at(0, 0), at(10, 0), { ...at(10, 0), height: units.mm(storyMm + 4 * 304.8) }, at(20, 0)],
+    });
+    // Heights of a piece's ends above Level 1, and the floor it is filed under.
+    const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
+    const floorOf = (id: string) => String(Reflect.get(Reflect.get(ctx.model.get(id), "partition") as object, "level"));
+    const pieces: string[] = [];
+    for (let n = 1; ctx.model.find(riser.segment(n)); n++) pieces.push(riser.segment(n));
+    const plumb = pieces.filter((id) => Math.abs(heightOf(id, "start") - heightOf(id, "end")) > 1);
+    const tapHeightMm = datumMm + units.in_(v.tap_above_datum, "mm");
+    const host = plumb.find((id) => Math.min(heightOf(id, "start"), heightOf(id, "end")) < tapHeightMm && Math.max(heightOf(id, "start"), heightOf(id, "end")) > tapHeightMm);
+    if (!host) throw new Error("No riser piece at the tap height");
+
+    // The branch: off the riser's side just above the beam datum, 8 ft north.
+    routes.branch(ctx, {
+      ...base, id: "demo-riser-datum-branch", trunk: host, size: routes.round(inch(8)), height: units.mm(tapHeightMm),
+      points: [at(10, 0), at(10, 8)],
+    });
+
+    ctx.report("Riser through the beam datum", {
+      beamDatumIsStory: building.isBuildingStory(ctx, beam),
+      pipeRackIsStory: building.isBuildingStory(ctx, rack),
+      riserPieces: plumb.length,
+      // One piece per building story the riser runs through: Level 1, then the story above.
+      riserFloors: plumb.map(floorOf),
+      branchHostedOn: host,
+    });
+    ctx.note({ publicNote: "Route a riser through a beam datum and tap a branch just above it; the riser is cut only at building stories." });
+    ctx.label("Tap a branch just above a beam datum on a riser");
+  },
+});
+```
+
+</details>
+
 ## building.groupAssignmentReview
 
 Preview assigning eligible selected elements to an existing group. Reports how many selected elements are incompatible, locked, or already there. Returns an assign_elements_to_group command for the eligible subset, with no phase changes. Requires a complete model read and never writes.
@@ -1257,6 +1678,36 @@ export default defineScript({
     const trofferAt = building.ceilingTileCenter(ctx, grid, { x: units.ft(8), y: units.ft(6) });
     const diffuserAt = building.ceilingTileCenter(ctx, grid, { x: units.ft(14), y: units.ft(6) }, { deviceWidth: units.in(24), deviceDepth: units.in(24) });
     ctx.report("Tile centers", `troffer=${trofferAt.x.value}mm diffuser=${diffuserAt.x.value}mm`);
+  },
+});
+```
+
+</details>
+
+## building.copyToLevels
+
+Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels). Name them by `ids`, or by id `prefixes` (`["sa-1b-", "sd-1b-"]`: every part, run, fitting and ceiling read or made this run whose id starts so). Heights stay level-relative (a part's offset, a run's z and a ceiling's height are measured from the new level). Links among the copied elements are rewired to the copies; a link to anything left out becomes an open end in `openEnds`. New ids replace the level token (`fromToken: "1b"` turns `sa-1b-main` into `sa-2b-main` on Level 2; a level's token defaults to `fromToken` with the source level's number swapped for the target's) or come from a target's `idMap`. Marks are cleared, or renumbered by the token with `marks: "renumber"` (`1B-SD-1` → `2B-SD-1`). Refused in words: an id that already exists, the source level as a target, a tap without its host, and a run piece that leaves its storey (a riser) on the source or a target level. See the copy-to-typical-floors example.
+
+```ts
+copyToLevels(ctx: ScriptContext, spec: CopyToLevelsSpec): CopyToLevelsResult
+```
+
+Topics: copy to levels, typical floor, typical floors, paste aligned, paste aligned to selected levels, copy to level, repeat floor, copy ductwork, copy runs, copy parts, copy soffits, copy ceilings, duplicate level, multi-story, open ends, level token
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const l1 = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const typical = building.level(ctx, { name: "Typical floor", elevation: units.ft(12) });
+    const soffit = building.ceiling(ctx, { id: "soffit-1b-1", level: l1, form: "soffit", height: units.ft(9), outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }, { x: units.ft(20), y: units.ft(3) }, { x: units.ft(0), y: units.ft(3) }] });
+    const copy = building.copyToLevels(ctx, { ids: [soffit], levels: [{ level: typical, token: "2b" }], fromToken: "1b" });
+    ctx.report("Copied", { ids: copy.copies[0]?.ids, openEnds: copy.openEnds });
   },
 });
 ```
@@ -1594,13 +2045,13 @@ export default defineScript({
 
 ## building.loadTemplate
 
-Defines or updates a reusable unit/assembly `load_template` (`items` of connection types/quantities and/or a detailed `sourceGroupId`); every linked `load_point` resolves its quantities live.
+Defines or updates a reusable unit/assembly `load_template` (`items` of connection types/quantities and/or a detailed `sourceGroupId`); every linked `load_point` resolves its quantities live. Quantities add; connection sizes don't: the template keeps the largest written size of each kind among its items (`perInstance.sizes`). For a unit with a water closet, either name it (`{ connectionType: "WC-FT" }`, or a label that says water closet) or write its waste connection (`values: { dfu: 5, sizes: { w: '3"' } }`): `plumbing.sizeSystem` then holds every drain below its load points at 3 in.
 
 ```ts
 loadTemplate(ctx: ScriptContext, spec: LoadTemplateSpec): LoadTemplateSummary
 ```
 
-Topics: typical unit, load template, multifamily, wsfu, dfu, load point
+Topics: typical unit, load template, multifamily, wsfu, dfu, load point, bath group, bathroom group, minimum drain size, waste connection size, includes a water closet
 
 <details><summary>Example script</summary>
 

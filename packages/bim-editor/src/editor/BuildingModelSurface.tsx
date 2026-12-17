@@ -30,6 +30,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { undrawnLoadHint } from './schedules/loads-list'
 import { BUILTIN_LIST_DESCRIPTIONS, BUILTIN_LIST_LABELS, LOAD_SCHEDULE_IDS, builtinListBlocked, builtinListCommand, findBuiltinListView, type BuiltinListId } from './schedules/builtin-lists'
 import type { EquipmentListDialog as EquipmentListDialogComponent, EquipmentListTrade } from './equipment-list/EquipmentListDialog'
+import type { FormScheduleEditors } from './schedules/FormScheduleViewer'
 import type { NewScheduleFormSlot } from './schedules/new-schedule-plan'
 import { useEquipmentLibraryFrom } from '@permitzip/bim-editor/editor/equipment-list/library-fields'
 import { disciplinesForTab } from './planned/place-surface'
@@ -2915,7 +2916,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       }
       if (e.key === 'Tab' && tool === 'select' && session?.hovering()) {
         e.preventDefault()
-        setToolHint(session.tabCycle(e.shiftKey ? -1 : 1))
+        const hint = session.tabCycle(e.shiftKey ? -1 : 1)
+        hoverHintRef.current = hint
+        setToolHint(hint)
+        setGrabHandle(session.grabHandle())
         return
       }
       // Holding Alt (Option) temporarily overrides snap increment to Free (1 mm) while dragging, placing, moving, or routing.
@@ -4837,6 +4841,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 key={open.kind === 'sheet' ? open.id : openView?.id}
                 target={open.kind === 'sheet' ? { kind: 'sheet', sheetId: open.id } : { kind: 'detail', viewId: openView?.id ?? '' }}
                 model={shownModel}
+                modelCoverage={syncChannel && syncChannel.currentInterest() === undefined ? 'whole-model' : 'visible-slice'}
                 privatePartPositionPreview={drawingPositionPreview ?? undefined}
                 historyChannel={syncChannel}
                 onCompareRedline3D={(request) => {
@@ -4850,9 +4855,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 submit={submitWithUndo}
                 onOpenView={(id) => {
                   const clickedView = index?.views.find((v) => v.id === id)
-                  const openForm = sharedValue<(kind: string, elementId: string) => boolean>(workflows.shared, 'openFormView')
-                  const form = clickedView?.props?.formSchedule
-                  if (form?.kind && form.elementId && openForm?.(form.kind, form.elementId)) return
                   const from = openSheet?.id ?? null
                   // Double-clicking any schedule viewport or live schedule table on a sheet always opens its interactive spreadsheet grid (not Print Preview).
                   openItem({ kind: 'view', id }, clickedView?.viewType === 'schedule' ? 'model' : undefined)
@@ -4912,6 +4914,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   return (
                     <>
                       <ViewProperties
+                        units={unitSystem}
                         view={view}
                         canEdit={canEdit}
                         blockedReason={blockedReason}
@@ -4952,6 +4955,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   const inspectedLevelId = viewModelLevel(shownModel, inspectedView.props?.level, inspectedView.props?.levelElevationMm)?.id ?? viewLevelId
                   return (
                     <ViewProperties
+                      units={unitSystem}
                       view={inspectedView}
                       canEdit={canEdit}
                       blockedReason={blockedReason}
@@ -5095,6 +5099,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 submit={submitWithUndo}
                 editBlocked={canEdit ? null : blockedReason}
                 onOpenSheet={(sheetId) => openItem({ kind: 'sheet', id: sheetId })}
+                formEditors={sharedValue<FormScheduleEditors>(workflows.shared, 'formScheduleEditors') ?? undefined}
                 onOpenFormEditor={sharedValue<(kind: string, elementId: string) => boolean>(workflows.shared, 'openFormView') ?? undefined}
                 onTogglePrintPreview={() => chooseDisplay('drawing')}
                 backSheet={backSheet ? { number: backSheet.number, onBack: () => openItem({ kind: 'sheet', id: backSheet.id }) } : null}
@@ -5486,6 +5491,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 if (!inspectedView) return null
                 return (
                   <ViewProperties
+                    units={unitSystem}
                     view={inspectedView}
                     canEdit={canEdit}
                     blockedReason={blockedReason}
@@ -5518,6 +5524,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     model={shown}
                     canEdit={canEdit}
                     blockedReason={blockedReason ?? "Changing the checklist needs edit access to this project's model; ask a project lead."}
+                    manageBlocked={sessionChrome.manageBlocked}
                     actorName={userName}
                     submit={(command, label) => submitWithUndo(command, label)}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
@@ -5990,6 +5997,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
       {request?.kind === 'new_view' && request.viewType !== 'section' && request.viewType !== 'elevation' && (
         <NewViewDialog
+          units={unitSystem}
           viewType={request.viewType}
           levels={planLevels}
           onCancel={() => setRequest(null)}

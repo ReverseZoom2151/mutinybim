@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 239 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -18,6 +18,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`add_submittal`](#add_submittal) | kernel |
 | [`align_elements`](#align_elements) | kernel |
 | [`answer_question`](#answer_question) | kernel |
+| [`apply_construction_stage_date_rebase`](#apply_construction_stage_date_rebase) | kernel |
 | [`assign_elements_to_group`](#assign_elements_to_group) | kernel |
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`attach_record_evidence`](#attach_record_evidence) | kernel |
@@ -36,6 +37,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`connect_runs`](#connect_runs) | kernel |
 | [`copy_drawing_items`](#copy_drawing_items) | kernel |
 | [`copy_elements`](#copy_elements) | kernel |
+| [`copy_to_levels`](#copy_to_levels) | kernel |
 | [`create_3d_view`](#create_3d_view) | kernel |
 | [`create_ceiling`](#create_ceiling) | kernel |
 | [`create_element`](#create_element) | kernel |
@@ -294,7 +296,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - closed?: boolean
 - ccw?: boolean
 - fill?: { pattern: "solid"|"diagonal"|"diagonal_reverse"|"crosshatch"|"horizontal"|"vertical"|"dots"|"concrete"|"earth"|"insulation_rigid"|"masonry"|"steel_section"|"gravel"|"sand"|"gypsum"|"wood_grain"|"metal_deck"|"roofing_membrane"|"acoustic"; spacingMm?: number; grey?: number; tone?: "ink"|"halftone"|"screened"; masking?: boolean; boundary?: boolean }
-- component?: { symbolId: string; widthMm?: number; heightMm?: number; rotationDeg?: number; mirror?: boolean; spacingMm?: number }
+- component?: { symbolId: string; widthMm?: number; heightMm?: number; rotationDeg?: number; mirror?: boolean; spacingMm?: number; options?: object }
 - batt?: { thicknessMm: number }
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string
@@ -355,6 +357,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - links?: { kind: string; ref: string }[]
 - reliesOn?: { elementIds?: string[]; requirementRefs?: string[] }
 - at?: string
+
+## apply_construction_stage_date_rebase
+
+- input: { modelId: string; mappingSource: { id: string; revision: string; digest: string }; approved: unknown; proposed: unknown; targetAnchor: unknown; logic?: unknown; stages: { stageId: string; laneId: string; bandId: string }[] }
+- reviewedDigest: string
 
 ## assign_elements_to_group
 
@@ -486,11 +493,20 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - newIds: string[]
 - delta: { x: number; y: number }
 
+## copy_to_levels
+
+- ids: string[]
+- targets: { levelId: string; token?: string; idMap?: object }[]
+- fromToken?: string
+- marks?: "clear"|"renumber"
+
 ## create_3d_view
 
 - viewId: string
 - name: string
 - camera?: { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; up: { x: number; y: number; z: number }; fovDeg: number; orthoHeightMm: number }
+- lookFrom?: "south_west"|"south_east"|"north_west"|"north_east"|"south"|"north"|"east"|"west"|"top"
+- fovDeg?: number
 - projection?: "perspective"|"orthographic"
 - cropBox?: { center: { x: number; y: number; z: number }; halfSize: { x: number; y: number; z: number }; rotationDeg: number }
 - fit?: { elementIds?: string[]; region?: { min: {…}; max: {…} } }
@@ -508,7 +524,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - elementId: string
 - levelId: string
-- placement: { kind: "point"; position: { x: number; y: number }; rotationDeg?: number } | { kind: "line"; start: { x: number; y: number }; end: { x: number; y: number } } | { kind: "area"; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; spanDirectionDeg?: number }
+- placement: { kind: "point"; position: { x: number; y: number }; rotationDeg?: number } | { kind: "line"; start: { x: number; y: number }; end: { x: number; y: number } } | { kind: "area"; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; spanDirectionDeg?: number; slope?: { directionDeg: number; rise: number } }
 - kind: string
 - classId?: string
 - typeId?: string
@@ -522,6 +538,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - topSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
+- endOffsetMm?: number
 
 ## create_element_type
 
@@ -551,6 +568,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - topSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
+- endOffsetMm?: number
 
 ## create_group
 
@@ -941,6 +959,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - positions?: number[]
 - description?: string
 - electrical?: { ratingA?: number | null; frameA?: number | null; loadClass?: string | null; conductors?: { sets: number; phaseSize: string; neutralSize?: string; groundSize?: string; material: "cu"|"al" } | null; lengthFt?: number | null; feederType?: string | null }
+- realizedBy?: string[]
 - sourcePort?: string
 - design?: object
 
@@ -1013,6 +1032,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - through: string
 - idPrefix: string
 - face?: "top"|"bottom"
+- runOn?: "shortest"
 
 ## ensure_starter_level
 
@@ -1349,6 +1369,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - questionId: string
 - text: string
+- exchange?: { expectedPacketDigest: string; packet: { schema: "mutiny-question-exchange/v1"; question: {…}; subject: {…}; pdf: {…}; publicTitle: string; publicQuestion: string; owner: string; discipline: string; digest: string }; response: { schema: "mutiny-question-exchange-response/v1"; packetDigest: string; question: {…}; claimedResponder: string; message: string; digest: string } }
 - at?: string
 
 ## reposition_service_links
@@ -1375,6 +1396,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }
 - transition?: { family: string; params?: object }
 - slideHosted?: boolean
+- retypeEnd?: { partId: string; typeId: string; partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }
 
 ## resize_text_note
 
@@ -1927,11 +1949,17 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## trim_extend_runs
 
-- mode: "corner"|"single"|"multiple"
+- mode: "corner"|"single"|"multiple"|"axis"
 - primaryId: string
-- targetIds: string[]
+- targetIds?: string[]
 - keepSide?: "auto"|"start"|"end"
 - idPrefix?: string
+- end?: "start"|"end"|"top"|"bottom"
+- toHeightMm?: number
+- byMm?: number
+- toFittingId?: string
+- closeWith?: "auto"|"elbow"|"cap"
+- cap?: boolean
 
 ## undemolish_elements
 
@@ -1967,7 +1995,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - closed?: boolean
 - ccw?: boolean
 - fill?: { pattern: "solid"|"diagonal"|"diagonal_reverse"|"crosshatch"|"horizontal"|"vertical"|"dots"|"concrete"|"earth"|"insulation_rigid"|"masonry"|"steel_section"|"gravel"|"sand"|"gypsum"|"wood_grain"|"metal_deck"|"roofing_membrane"|"acoustic"; spacingMm?: number; grey?: number; tone?: "ink"|"halftone"|"screened"; masking?: boolean; boundary?: boolean }
-- component?: { symbolId: string; widthMm?: number; heightMm?: number; rotationDeg?: number; mirror?: boolean; spacingMm?: number }
+- component?: { symbolId: string; widthMm?: number; heightMm?: number; rotationDeg?: number; mirror?: boolean; spacingMm?: number; options?: object }
 - batt?: { thicknessMm: number }
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string | null
@@ -1987,6 +2015,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - levelId: string
 - name?: string
 - elevationMm?: number
+- buildingStory?: boolean|null
 
 ## update_phase
 

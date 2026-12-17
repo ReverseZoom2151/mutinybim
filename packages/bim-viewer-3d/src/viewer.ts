@@ -69,13 +69,14 @@ import { makeCameraControls, pinOrbitPoint, zoomFloorFor, type PointZoomControls
 import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
 import { walkKeyOf } from "./walk-keys";
-import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, toneMaterial, type ReferenceTone } from "./reference-tone";
+import { NORMAL_REFERENCE_TONE, PICK_HIGHLIGHT_ID, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "./reference-tone";
 import { NO_INSETS, planFit, type FrameInsets } from "./plan-fit";
 import { CropBoxOutline, cropBoxScenePlanes, faceDragOffsetMm, gripsOnScreen, keptByPlanes, type GripOnScreen } from "./crop-box";
 import { CropCaps } from "./crop-caps";
 import { facingRay, SurfacePicker, toSurfaceHit, type SceneSurfaceHit, type SurfaceHit, type SurfaceQuery } from "./surface-pick";
 import { solidRotation } from "./solid-pose";
 import { nativeHiddenByLinked } from "./hover-occlusion";
+import { uniquePlanPicks } from "./overlap-picks";
 
 export type ViewMode = "3d" | "plan";
 
@@ -131,6 +132,7 @@ export type Pick =
   | { readonly source: "native"; readonly elementId: ElementId; readonly point: THREE.Vector3 }
   | { readonly source: "reference"; readonly referenceId: string; readonly localId: number; readonly point: THREE.Vector3 }
   | { readonly source: "marker"; readonly referenceId: string; readonly markerId: string; readonly point: THREE.Vector3 };
+type NativeHit = Extract<Pick, { source: "native" }> & { readonly distance: number };
 
 /**
  * A symbol for an element a reference's IFC left out (a receptacle has no 3D
@@ -691,6 +693,7 @@ export class ModelViewer3D {
     this.fragments.settings.autoCoordinate = false;
     this.fragments.models.materials.list.onItemSet.add(({ value: material }) => {
       this.referenceMaterialFrames = REFERENCE_MATERIAL_WATCH_FRAMES;
+      if (this.mode === "plan") setReferencePlanFaces(material, true);
       if (!("isLodMaterial" in material && material.isLodMaterial)) {
         material.polygonOffset = true;
         material.polygonOffsetUnits = 1;
@@ -2573,6 +2576,8 @@ export class ModelViewer3D {
     const enabled = this.controls.enabled;
     this.controls.dispose();
     this.mode = mode;
+    // Include cached materials on tiles currently outside the camera frustum.
+    for (const material of this.fragments.models.materials.list.values()) setReferencePlanFaces(material, mode === "plan");
     // Switching between whole-model views can reuse every authored draw.
     this.sync3dLayerVisibility();
     if (mode === "plan") {
@@ -4224,11 +4229,24 @@ export class ModelViewer3D {
     return nativeHiddenByLinked(front, native.distance, (id) => this.referenceToneOf(id)) ? null : native;
   }
 
-  /** `accept` skips hits it rejects (a live preview's own pieces, for example) and looks behind them. */
-  private pickNativeExact(clientX: number, clientY: number, accept?: (elementId: string) => boolean): { readonly solid: (Pick & { source: "native"; distance: number }) | null; readonly seeThrough: (Pick & { source: "native"; distance: number }) | null } | null {
+  /**
+   * Other exact, visible native hits under this plan point. Asked by Tab or by
+   * a click confirming a cycle, never on an ordinary pointer move. Reuses
+   * the native scene's ray intersection and linked-surface occlusion.
+   */
+  pickPlanOverlaps(clientX: number, clientY: number, accept: (id: string) => boolean): readonly NativeHit[] {
+    if (this.mode !== "plan") return [];
+    const front = this.references.size === 0 ? null : this.surfacePicker.pick(this.surfaceQuery(clientX, clientY));
+    const picks = [];
+    for (const hit of this.nativeHits(clientX, clientY, accept)) {
+      if (!hit.seeThrough && !nativeHiddenByLinked(front, hit.pick.distance, (id) => this.referenceToneOf(id))) picks.push(hit.pick);
+    }
+    return uniquePlanPicks(picks);
+  }
+
+  private *nativeHits(clientX: number, clientY: number, accept?: (elementId: string) => boolean): Iterable<{ readonly pick: NativeHit; readonly seeThrough: boolean }> {
     this.raycaster.setFromCamera(this.ndc(clientX, clientY), this.camera());
     const planes = this.renderer.clippingPlanes;
-    const hits: { readonly pick: Pick & { source: "native"; distance: number }; readonly seeThrough: boolean }[] = [];
     const previewPartId = this.positionPreview?.part.id ?? null;
     for (const h of this.raycaster.intersectObjects(this.nativePickRoots, true)) {
       if (!keptByPlanes(planes, h.point)) continue;
@@ -4239,10 +4257,18 @@ export class ModelViewer3D {
       // replacement's own ray hits are valid for that id until the preview clears.
       if (id === previewPartId && h.object.userData.positionPreview !== true) continue;
       const seeThrough = this.isSeeThroughPick(id);
-      hits.push({ pick: { source: "native", elementId: asElementId(id), point: h.point, distance: h.distance }, seeThrough });
-      if (!seeThrough) break;
+      yield { pick: { source: "native", elementId: asElementId(id), point: h.point, distance: h.distance }, seeThrough };
     }
-    return hits.length === 0 ? null : choosePickHits(hits);
+  }
+
+  /** `accept` skips hits it rejects (a live preview's own pieces, for example) and looks behind them. */
+  private pickNativeExact(clientX: number, clientY: number, accept?: (elementId: string) => boolean): { readonly solid: NativeHit | null; readonly seeThrough: NativeHit | null } | null {
+    let seeThrough: NativeHit | null = null;
+    for (const hit of this.nativeHits(clientX, clientY, accept)) {
+      if (!hit.seeThrough) return { solid: hit.pick, seeThrough };
+      seeThrough ??= hit.pick;
+    }
+    return seeThrough !== null ? { solid: null, seeThrough } : null;
   }
 
   async pick(clientX: number, clientY: number): Promise<Pick | null> {

@@ -45,7 +45,7 @@ export type ClassDiscipline = (typeof CLASS_DISCIPLINES)[number] | (string & {})
 /** Where a registration came from: the kernel or a provider (`builtin`), or a library item at a revision. */
 export type RegistrySource = "builtin" | `provider:${string}` | `library:${string}@${number}`;
 
-/** One test a recognized element must pass. Data, so a library file can carry it. */
+/** Scalar tests are library data. A part_test requires a code registration at runtime. */
 export interface RecognitionCondition {
   /**
    * What to read: `type.param.<name>` (a part's type value), `param.<name>`
@@ -54,7 +54,7 @@ export interface RecognitionCondition {
    * `openingType`, `service`).
    */
   readonly path: string;
-  readonly op: "present" | "absent" | "equals" | "not_equals" | "contains" | "in";
+  readonly op: "present" | "absent" | "equals" | "not_equals" | "contains" | "in" | "part_test";
   readonly value?: string | number | boolean | readonly (string | number | boolean)[];
 }
 
@@ -177,8 +177,15 @@ export interface FieldDef {
   readonly maxLength?: number;
   readonly writer: FieldWriter;
   readonly deps?: DependencySignature;
-  /** Absent: the kind's rule. */
+  /** How the field's values add across rows; `"none"`: they don't, so a schedule refuses a total on it. Absent: the kind's rule. */
   readonly aggregation?: AggregationRule;
+  /**
+   * The record a value belongs to when many elements carry the same one (every
+   * piece of a vertical run carries the run's own total): its key, or null for
+   * an element that carries its own. A combined row and a total fold such a
+   * value once per key, never once per element (#1291).
+   */
+  readonly sharedBy?: (element: BimElement, ctx: FieldReadContext) => string | null;
   /** Builder grouping, e.g. "Identity", "Electrical". */
   readonly group?: string;
   readonly description?: string;
