@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { compareIfcImportScores, scoreIfcImport, type IfcImportScore, type IfcImportScoreComparison, type IfcImportShapes, type IfcShapeMeasure } from "@permitzip/bim-ifc";
+import { compareIfcImportScores, isIfcImportScore, scoreIfcImport, type IfcImportScore, type IfcImportScoreComparison, type IfcImportShapes, type IfcShapeMeasure } from "@permitzip/bim-ifc";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { modelSolids, type Solid } from "@permitzip/bim-viewer-3d/native-geometry";
 import { UsageError } from "./options";
@@ -314,11 +314,10 @@ async function readScore(io: MutinyIo, path: string): Promise<IfcImportScore> {
   } catch {
     throw new BadInput(`${path} is not JSON. Give a score written by \`mutiny score import --out\`.`);
   }
-  const s = parsed as Partial<IfcImportScore>;
-  if (!s || typeof s !== "object" || typeof s.format !== "string" || !s.format.startsWith("mutinybim-ifc-import-score/") || !s.counts || !Array.isArray(s.objects)) {
+  if (!isIfcImportScore(parsed)) {
     throw new BadInput(`${path} is not an import score. Give a score written by \`mutiny score import --out\`.`);
   }
-  return s as IfcImportScore;
+  return parsed;
 }
 
 export const SCORE_USAGE = "mutiny score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes] [--json]\n       mutiny score compare <before.json> <after.json> [--json]";
@@ -336,6 +335,12 @@ export async function runScoreCommand(io: MutinyIo, p: Parsed, out: (body: unkno
 
 async function runScore(io: MutinyIo, p: Parsed, out: (body: unknown, text?: string) => void): Promise<number> {
   const [what, ...files] = p.positional;
+  for (const [flag, value] of p.named) {
+    if (what !== "import" || !value || (flag !== "out" && flag !== "against")) throw new UsageError(`Use ${SCORE_USAGE}`);
+  }
+  for (const flag of p.on) {
+    if (flag !== "json" && !(what === "import" && flag === "no-shapes")) throw new UsageError(`Use ${SCORE_USAGE}`);
+  }
   const compareAgainst = async (before: IfcImportScore, after: IfcImportScore, text: string, body: unknown): Promise<number> => {
     const comparison = compareIfcImportScores(before, after);
     out({ ...(body as object), comparison }, `${text}\n${comparisonText(comparison)}`);
@@ -368,7 +373,11 @@ async function runScore(io: MutinyIo, p: Parsed, out: (body: unknown, text?: str
     return 1;
   }
   const target = p.named.get("out");
-  if (target) await io.writeFile(target, new TextEncoder().encode(`${JSON.stringify(score, null, 2)}\n`));
+  if (target) {
+    if (!io.writeNewFile) throw new BadInput("This host cannot write a score without replacing an existing file.");
+    const written = await io.writeNewFile(target, new TextEncoder().encode(`${JSON.stringify(score, null, 2)}\n`));
+    if (!written) throw new BadInput(`${target} is already there. Choose a new score filename.`);
+  }
   const shown = scoreText(score) + (target ? `\n  wrote ${target}` : "");
   if (before) return compareAgainst(before, score, shown, score);
   out(score, shown);

@@ -121,7 +121,7 @@ fixture's known dimensions and the recorded hashes.
 ```sh
 node packages/bim-cli/bin/mutiny.mjs score import building.ifc --out before.json
 # change the importer, then:
-node packages/bim-cli/bin/mutiny.mjs score import building.ifc --against before.json
+node packages/bim-cli/bin/mutiny.mjs score import building.ifc --against before.json --out after.json
 node packages/bim-cli/bin/mutiny.mjs score compare before.json after.json
 ```
 
@@ -150,11 +150,14 @@ openings, ports, grids and analysis members.
   importer's reason. A record the model refused on landing says so.
 - **Never mentioned.** The import report says nothing about the object.
 
+Choose a new filename for each `--out`. The command refuses to replace any
+existing file, including the original IFC or a prior score.
+
 `--against` and `score compare` exit with 1 when a count gets worse, or when
 any one object gets worse even if another gets better. They also exit with 1
-when the two runs can't be compared: different files, only one run measured
-shapes, or another web-ifc version drew them. A file the command can't use
-gets one line and exit 2. `--no-shapes`
-skips web-ifc. Run one file per process, because web-ifc keeps memory
+when the two runs can't be compared: different files, missing digests,
+different sets of objects or limits, only one run measured shapes, or
+another web-ifc version drew them. An invalid file or a score whose totals disagree with its rows
+gets one line and exit 2. `--no-shapes` skips web-ifc. Run one file per process, because web-ifc keeps memory
 between files. The score is `scoreIfcImport` in `@permitzip/bim-ifc` (pure
 TypeScript); shapes reach it through the `IfcImportShapes` port.

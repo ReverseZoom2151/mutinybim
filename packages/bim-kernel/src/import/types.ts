@@ -493,7 +493,7 @@ export interface IfcImportPlan {
   readonly records: readonly BimElement[];
   /** Source ids that converted, by the element id they became. */
   readonly converted: ReadonlyMap<string, ElementId>;
-  /** Source ids that stayed linked, by the first reason the planner gave. Absent from plans made elsewhere. */
+  /** Source ids that stayed linked, by the first reason the planner gave. Only when collectLinkedReasons is requested. */
   readonly linked?: ReadonlyMap<string, string>;
   readonly report: IfcImportReport;
   /** Candidate receipt for the lander. A converted candidate is not yet a landed object. */

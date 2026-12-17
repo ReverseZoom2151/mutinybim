@@ -32,6 +32,15 @@ async function mutiny(...argv: string[]): Promise<{ code: number; out: string; e
       await mkdir(path.dirname(f), { recursive: true });
       await writeFile(f, bytes);
     },
+    writeNewFile: async (f, bytes) => {
+      try {
+        await writeFile(f, bytes, { flag: "wx" });
+        return true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw err;
+      }
+    },
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
   };
@@ -71,6 +80,35 @@ describe("mutiny score import", () => {
     expect(ran.out).toMatch(/objects in the file/);
   });
 
+  it("never replaces the source IFC or baseline, and rejects a mistyped comparison flag", async () => {
+    const file = at("protected.ifc");
+    const target = at("protected.json");
+    writeFileSync(file, mechanicalAndSprinkler().text);
+    const args = ["score", "import", file, "--no-shapes"];
+    expect((await mutiny(...args, "--out", target)).code).toBe(0);
+    const baseline = await readFile(target, "utf8");
+    expect((await mutiny(...args, "--out", file)).code).toBe(2);
+    expect(await readFile(file, "utf8")).toBe(mechanicalAndSprinkler().text);
+    expect((await mutiny(...args, "--against", target, "--out", target)).code).toBe(2);
+    expect(await readFile(target, "utf8")).toBe(baseline);
+    expect((await mutiny(...args, "--aginst", target)).code).toBe(2);
+    expect((await mutiny("score", "compare", target, target, "--out", file)).code).toBe(2);
+  });
+
+  it("refuses unrelated files, missing digests and incomplete score documents", async () => {
+    const a = at("arch-score.json"), b = at("mech-score.json");
+    expect((await mutiny("score", "import", at("arch.ifc"), "--no-shapes", "--out", a)).code).toBe(0);
+    expect((await mutiny("score", "import", at("mech.ifc"), "--no-shapes", "--out", b)).code).toBe(0);
+    expect(await mutiny("score", "compare", a, b)).toMatchObject({ code: 1, out: expect.stringMatching(/different files/) });
+    const score = await scoreOf(a);
+    writeFileSync(b, JSON.stringify({ ...score, file: { ...score.file, digest: undefined } }));
+    expect(await mutiny("score", "compare", a, b)).toMatchObject({ code: 1, out: expect.stringMatching(/digest/) });
+    for (const bad of [{ file: null }, { counts: {} }, { counts: { ...score.counts, linked: score.counts.linked + 1 } }, { objects: [] }, { objects: score.objects.map(() => null) }]) {
+      writeFileSync(b, JSON.stringify({ ...score, ...bad }));
+      expect(await mutiny("score", "compare", a, b)).toMatchObject({ code: 2, err: expect.stringMatching(/not an import score/) });
+    }
+  });
+
   it("measures real bodies: the slab, column and beam match the file; the joined walls are off by their join", async () => {
     await mutiny("score", "import", at("arch.ifc"), "--out", at("arch.json"));
     const s = await scoreOf(at("arch.json"));
@@ -86,7 +124,12 @@ describe("mutiny score import", () => {
     expect(await mutiny("score", "compare", at("mech-a.json"), at("mech-a.json"))).toMatchObject({ code: 0, out: expect.stringMatching(/nothing got worse/) });
     // A "before" in which one more object was within the limits.
     const before = await scoreOf(at("mech-a.json"));
-    writeFileSync(at("mech-better.json"), JSON.stringify({ ...before, counts: { ...before.counts, within: before.counts.within + 1, linked: before.counts.linked - 1 } }));
+    const one = before.objects.find((o) => o.outcome === "linked")!;
+    writeFileSync(at("mech-better.json"), JSON.stringify({
+      ...before,
+      counts: { ...before.counts, native: before.counts.native + 1, within: before.counts.within + 1, linked: before.counts.linked - 1 },
+      objects: before.objects.map((o) => o === one ? { ...o, outcome: "native", fit: "within" } : o),
+    }));
     const worse = await mutiny("score", "compare", at("mech-better.json"), at("mech-a.json"));
     expect(worse).toMatchObject({ code: 1, out: expect.stringContaining(`worse: within ${before.counts.within + 1} -> ${before.counts.within}`) });
     expect((await mutiny("score", "import", at("mech.ifc"), "--against", at("mech-better.json"))).code).toBe(1);

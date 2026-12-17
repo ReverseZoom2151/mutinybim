@@ -8,7 +8,6 @@ import {
   listDisciplines,
   planIfcImport,
   withUpgradePolicy,
-  type ImportProduct,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { activePackSet, withModelStatePacks } from "@permitzip/bim-kernel/packs";
@@ -312,55 +311,42 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
   const host: ModelState = opts.host ?? newModel();
   const notes: string[] = [];
 
+  // The STEP row identifies one occurrence even if its name contains another product's GlobalId.
+  const unreadable = new Map<number, { entity: string; reason: string }>();
   // Read, plan with the active packs, and land. The plan names each linked product's reason.
   const { source, plan, landed } = withUpgradePolicy(() => true, () => {
-    const source = readIfcSource(text, { sourceId: "import-score", label: opts.fileName, disciplines: opts.disciplines ?? defaultDisciplines() });
+    const source = readIfcSource(text, {
+      sourceId: "import-score", label: opts.fileName, disciplines: opts.disciplines ?? defaultDisciplines(),
+      onUnreadable: (id, entity, reason) => unreadable.set(id, { entity, reason }),
+    });
     const { registry, rules } = withModelStatePacks(host, () => ({ registry: activeClassRegistry(), rules: activePackSet().items(IFC_IMPORT_RULE_POINT) }));
-    const plan = planIfcImport(source, { model: host, referenceId: "import-score", sourceKey: "score", registry, rules });
+    const plan = planIfcImport(source, { model: host, referenceId: "import-score", sourceKey: "score", registry, rules, collectLinkedReasons: true });
     const landed = landImport(host, plan.records);
     return { source, plan, landed };
   });
   const setAside = new Map<string, string>();
   for (const x of [...landed.dropped, ...landed.dependents]) setAside.set(x.id, x.reason);
 
-  const products = new Map<string, ImportProduct>();
-  for (const p of source.products) products.set(p.sourceId, p);
+  const products = new Set(source.products.map((p) => p.sourceId));
   const sharing = new Map<string, number>();
   for (const id of plan.converted.values()) sharing.set(id, (sharing.get(id) ?? 0) + 1);
 
-  // The reader's unreadable lines, to place against objects it did not read as products.
-  const byGuidReason = new Map<string, string>();
-  const byEntityReason = new Map<string, { reason: string; left: number }[]>();
   const objectIds = new Set(objects.map((o) => o.globalId));
-  for (const u of source.unreadable) {
-    // A product the reader could not place is named in its reason, by GlobalId.
-    const guid = u.count === 1 ? [...u.reason.matchAll(/(?<![0-9A-Za-z_$])[0-3][0-9A-Za-z_$]{21}(?![0-9A-Za-z_$])/g)].map((m) => m[0]).find((g) => objectIds.has(g) && !byGuidReason.has(g)) : undefined;
-    if (guid) byGuidReason.set(guid, u.reason);
-    else byEntityReason.set(u.entity, [...(byEntityReason.get(u.entity) ?? []), { reason: u.reason, left: u.count }]);
-  }
-
   const extra = new Map<string, number>();
   for (const p of source.products) if (!objectIds.has(p.sourceId)) extra.set(p.entity, (extra.get(p.entity) ?? 0) + 1);
   if (extra.size > 0) notes.push(`The importer read ${[...extra].map(([e, n]) => `${n} ${e}`).join(", ")} that this score does not count as objects.`);
   const seenIds = new Map<string, number>();
   for (const o of objects) seenIds.set(o.globalId, (seenIds.get(o.globalId) ?? 0) + 1);
   const twice = [...seenIds].filter(([, n]) => n > 1);
-  if (twice.length > 0) notes.push(`${twice.length} GlobalId${twice.length === 1 ? " is" : "s are"} used by more than one object (${twice.slice(0, 3).map(([g]) => g).join(", ")}${twice.length > 3 ? ", …" : ""}); their rows share one import outcome.`);
+  if (twice.length > 0) notes.push(`${twice.length} GlobalId${twice.length === 1 ? " is" : "s are"} used by more than one object (${twice.slice(0, 3).map(([g]) => g).join(", ")}${twice.length > 3 ? ", …" : ""}); the planner tracks converted records by GlobalId.`);
 
   const reasonFor = (o: FileObject): { outcome: "linked" | "not_mentioned"; reason?: string } => {
-    const p = products.get(o.globalId);
-    if (!p) {
-      const own = byGuidReason.get(o.globalId);
-      if (own) return { outcome: "linked", reason: `not read: ${own}` };
-      for (const key of [o.readAs, o.entity]) {
-        const line = byEntityReason.get(key)?.find((l) => l.left > 0);
-        if (line && o.e.args[6]?.kind !== "ref") {
-          line.left--;
-          return { outcome: "linked", reason: `not read: ${line.reason}` };
-        }
-      }
-      return { outcome: "not_mentioned" };
+    const failure = unreadable.get(o.e.id);
+    if (failure) {
+      unreadable.delete(o.e.id);
+      return { outcome: "linked", reason: `not read: ${failure.reason}` };
     }
+    if (!products.has(o.globalId)) return { outcome: "not_mentioned" };
     return { outcome: "linked", reason: plan.linked?.get(o.globalId) ?? "the import gave no reason for it" };
   };
 
@@ -414,7 +400,7 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
       hasShape: o.hasShape,
       drawable: original ? original.has(o.globalId) : null,
     };
-    const recordId = plan.converted.get(o.globalId);
+    const recordId = unreadable.has(o.e.id) ? undefined : plan.converted.get(o.globalId);
     if (recordId === undefined || !landed.model.elements[recordId]) {
       const r = recordId !== undefined
         ? { outcome: "linked" as const, reason: `the model refused it on landing: ${setAside.get(recordId) ?? "something it needs was refused"}` }
@@ -480,17 +466,30 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
     const off = offMm > IFC_IMPORT_SCORE_LIMITS.offMm || (volumePct !== null && volumePct > IFC_IMPORT_SCORE_LIMITS.volumePct);
     rows.push({ ...common, fit: off ? "off" : volumePct === null ? "not_checked" : "within", offMm, volumePct });
   }
-  for (const [entity, lines] of byEntityReason) {
-    const left = lines.reduce((s, l) => s + l.left, 0);
-    if (left > 0) notes.push(`The reader left ${left} ${entity} unread that this score could not match to an object.`);
-  }
+  const unmatched = new Map<string, number>();
+  for (const { entity } of unreadable.values()) unmatched.set(entity, (unmatched.get(entity) ?? 0) + 1);
+  for (const [entity, left] of unmatched) notes.push(`The reader left ${left} ${entity} unread that this score could not match to an object.`);
 
-  const count = (pred: (r: IfcImportScoreObject) => boolean) => rows.filter(pred).length;
+  return {
+    format: IFC_IMPORT_SCORE_FORMAT,
+    file: { name: opts.fileName, ...(opts.digest ? { digest: opts.digest } : {}), schema: step.schemas.join(", ") },
+    limits: IFC_IMPORT_SCORE_LIMITS,
+    engine: opts.shapes?.engine ?? null,
+    counts: scoreCounts(rows, original !== undefined),
+    linkedReasons: [...reasons].map(([reason, n]) => ({ reason, count: n })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+    objects: rows,
+    notes,
+    importSummary: plan.report.summary,
+  };
+}
+
+function scoreCounts(rows: readonly IfcImportScoreObject[], measured: boolean): IfcImportScoreCounts {
+  const count = (pred: (r: IfcImportScoreObject) => boolean) => rows.reduce((total, row) => total + Number(pred(row)), 0);
   const is = (outcome: IfcImportOutcome, fit?: IfcImportFit) => (r: IfcImportScoreObject) => r.outcome === outcome && (fit === undefined || r.fit === fit);
-  const counts: IfcImportScoreCounts = {
+  return {
     objects: rows.length,
     withShape: count((r) => r.hasShape),
-    drawable: original ? count((r) => r.drawable === true) : null,
+    drawable: measured ? count((r) => r.drawable === true) : null,
     native: count(is("native")),
     redrawn: count(is("redrawn")),
     linked: count(is("linked")),
@@ -505,17 +504,6 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
     redrawnNotChecked: count(is("redrawn", "not_checked")),
     redrawnNoBody: count(is("redrawn", "no_body")),
     redrawnNotMeasured: count(is("redrawn", "not_measured")),
-  };
-  return {
-    format: IFC_IMPORT_SCORE_FORMAT,
-    file: { name: opts.fileName, ...(opts.digest ? { digest: opts.digest } : {}), schema: step.schemas.join(", ") },
-    limits: IFC_IMPORT_SCORE_LIMITS,
-    engine: opts.shapes?.engine ?? null,
-    counts,
-    linkedReasons: [...reasons].map(([reason, n]) => ({ reason, count: n })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
-    objects: rows,
-    notes,
-    importSummary: plan.report.summary,
   };
 }
 
@@ -548,14 +536,47 @@ const standing = (r: IfcImportScoreObject): string => (r.outcome === "native" ||
  */
 const rankOf = (r: IfcImportScoreObject): number => (r.outcome === "native" || r.outcome === "redrawn" ? 10 + (RANK[r.fit ?? "not_measured"] ?? 0) : r.outcome === "linked" ? 5 : 0);
 
+/** Verify the comparison inputs of a saved score before treating it as a baseline.
+ * Recompute counts with the scorer itself. Missing rows or counts must never turn a failure into a pass. */
+export function isIfcImportScore(value: unknown): value is IfcImportScore {
+  const s = value as Partial<IfcImportScore> | null;
+  if (!s || s.format !== IFC_IMPORT_SCORE_FORMAT || typeof s.file?.name !== "string" || typeof s.file.schema !== "string"
+    || (s.file.digest !== undefined && (typeof s.file.digest !== "string" || !/^sha384:[0-9a-f]{96}$/.test(s.file.digest)))
+    || (s.engine !== null && typeof s.engine !== "string")
+    || !Number.isFinite(s.limits?.offMm) || !Number.isFinite(s.limits?.volumePct)
+    || !Array.isArray(s.objects) || !s.counts || s.objects.length !== s.counts.objects
+    || !Array.isArray(s.notes) || !Array.isArray(s.linkedReasons) || typeof s.importSummary !== "string") return false;
+  const ids = new Set<number>();
+  for (const row of s.objects as readonly IfcImportScoreObject[]) {
+    if (!row || !Number.isSafeInteger(row.stepId) || ids.has(row.stepId) || !isIfcGuid(row.globalId)
+      || typeof row.entity !== "string" || typeof row.hasShape !== "boolean"
+      || (s.engine === null ? row.drawable !== null : typeof row.drawable !== "boolean")) return false;
+    ids.add(row.stepId);
+    if (row.outcome === "native" || row.outcome === "redrawn") {
+      if (typeof row.fit !== "string" || !Object.hasOwn(RANK, row.fit)) return false;
+    } else if (row.outcome !== "linked" && row.outcome !== "not_mentioned") return false;
+  }
+  const expected = scoreCounts(s.objects, s.engine !== null);
+  return (Object.keys(expected) as (keyof IfcImportScoreCounts)[]).every((key) => s.counts?.[key] === expected[key]);
+}
+
 /** Compare two scores of the same file: what got worse, what got better. */
 export function compareIfcImportScores(before: IfcImportScore, after: IfcImportScore): IfcImportScoreComparison {
   const mismatch: string[] = [];
   if (before.format !== IFC_IMPORT_SCORE_FORMAT || after.format !== IFC_IMPORT_SCORE_FORMAT) mismatch.push(`Both runs must be ${IFC_IMPORT_SCORE_FORMAT} scores.`);
-  if (before.file.digest && after.file.digest && before.file.digest !== after.file.digest) mismatch.push(`The runs read different files (${before.file.name}, ${after.file.name}).`);
+  if (!before.file.digest || !after.file.digest) mismatch.push("A file digest is missing. Score both files with their byte digests before comparing.");
+  else if (before.file.digest !== after.file.digest) mismatch.push(`The runs read different files (${before.file.name}, ${after.file.name}).`);
   if ((before.engine === null) !== (after.engine === null)) mismatch.push("One run measured shapes and the other didn't; score both with or both without shapes.");
   else if (before.engine !== after.engine) mismatch.push(`The runs drew the original with different engines (${before.engine}, ${after.engine}); score both with the same one.`);
   if (before.limits?.offMm !== after.limits?.offMm || before.limits?.volumePct !== after.limits?.volumePct) mismatch.push("The runs used different limits.");
+  // A different source or measuring setup cannot establish a regression or improvement.
+  if (mismatch.length > 0) return { mismatch, worse: [], better: [], objectsWorse: [] };
+  const earlier = new Map<string, IfcImportScoreObject>();
+  for (const r of before.objects) earlier.set(`${r.globalId}#${r.stepId}`, r);
+  if (before.objects.length !== after.objects.length || after.objects.some((r) => !earlier.has(`${r.globalId}#${r.stepId}`))) {
+    mismatch.push("The runs scored different object sets. Check the STEP IDs and GlobalIds before comparing.");
+    return { mismatch, worse: [], better: [], objectsWorse: [] };
+  }
   const worse: IfcImportScoreChange[] = [];
   const better: IfcImportScoreChange[] = [];
   for (const key of Object.keys(after.counts) as (keyof IfcImportScoreCounts)[]) {
@@ -566,8 +587,6 @@ export function compareIfcImportScores(before: IfcImportScore, after: IfcImportS
     const up = MORE_IS_BETTER.has(key) ? b > a : b < a;
     (up ? better : worse).push({ count: key, before: a, after: b });
   }
-  const earlier = new Map<string, IfcImportScoreObject>();
-  for (const r of before.objects ?? []) earlier.set(`${r.globalId}#${r.stepId}`, r);
   const objectsWorse: IfcImportScoreComparison["objectsWorse"][number][] = [];
   for (const r of after.objects) {
     const was = earlier.get(`${r.globalId}#${r.stepId}`);

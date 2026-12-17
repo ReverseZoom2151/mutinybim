@@ -67,6 +67,19 @@ const rowOf = (s: IfcImportScore, name: string) => {
 };
 
 describe("scoreIfcImport: what became of every object", () => {
+  it("uses the STEP row for every unreadable object, even when a name looks like another object's GlobalId", () => {
+    const t = IfcText.start("mm");
+    t.storey("Level 1", 0);
+    const name = "0123456789ABCDEFabcdef";
+    t.product("Level 1", "IFCANNOTATION", "Note", [100, 100, 0], null);
+    const shape = t.body([t.extrude(t.rect(400, 400), 3000)]);
+    for (let i = 0; i < 65; i++) t.add("IFCCOLUMN", `${t.guid()},$,'${name}',$,$,$,#${shape},$,.COLUMN.`);
+    const text = t.text().replace(/IFCANNOTATION\('[^']+'/, `IFCANNOTATION('${name}'`);
+    const s = scoreIfcImport(text, { fileName: "named.ifc", host: hostModel() });
+    expect(rowOf(s, "Note")).toMatchObject({ globalId: name, outcome: "not_mentioned" });
+    expect(s.objects.filter((o) => o.entity === "IfcColumn" && o.reason?.includes("no placement reference"))).toHaveLength(65);
+  });
+
   it("counts things, not materials or zones, and says why each one stayed linked", () => {
     const s = scoreIfcImport(mixedFile().text, { fileName: "mixed.ifc", host: hostModel() });
     expect(s.objects.map((o) => o.entity).sort()).toEqual(["IfcAnnotation", "IfcColumn", "IfcCurtainWall", "IfcDoor", "IfcSlab", "IfcSurfaceFeature", "IfcWall"]);
@@ -224,6 +237,13 @@ describe("compareIfcImportScores", () => {
 
   it("refuses to compare different files, or a measured run with an unmeasured one", () => {
     const before = base();
+    const differentRows = before.objects.map((r, i) => i === 0 ? { ...r, stepId: 9999 } : r);
+    expect(compareIfcImportScores(before, { ...before, objects: differentRows })).toMatchObject({
+      mismatch: [expect.stringMatching(/different object sets/)], worse: [], better: [], objectsWorse: [],
+    });
+    const noDigest = { ...before, file: { name: before.file.name, schema: before.file.schema } };
+    expect(compareIfcImportScores(before, noDigest).mismatch).toEqual([expect.stringMatching(/digest/)]);
+    expect(compareIfcImportScores(noDigest, noDigest).mismatch).toEqual([expect.stringMatching(/digest/)]);
     expect(compareIfcImportScores(before, { ...before, file: { ...before.file, digest: "sha384:bb" } }).mismatch).toEqual([expect.stringMatching(/different files/)]);
     expect(compareIfcImportScores(before, { ...before, engine: "web-ifc" }).mismatch).toEqual([expect.stringMatching(/measured shapes/)]);
     // A new engine draws some objects differently: that is not the import getting worse.
