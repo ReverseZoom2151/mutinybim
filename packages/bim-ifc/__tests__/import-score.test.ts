@@ -11,7 +11,7 @@
  */
 import type { ModelState } from "@permitzip/bim-kernel";
 import { compareIfcImportScores, scoreIfcImport, type IfcImportScore, type IfcImportShapes, type IfcShapeMeasure } from "../src";
-import { IfcText, hostModel } from "./i9-fixtures";
+import { IfcText, architectureAndStructure, hostModel } from "./i9-fixtures";
 import { F1, F2, LANDING, LEVELS, stairFile } from "./stair-flight-fixtures";
 
 const box = (min: readonly [number, number, number], max: readonly [number, number, number], opts: { closed?: boolean; volumeM3?: number } = {}): IfcShapeMeasure => ({
@@ -105,6 +105,14 @@ describe("scoreIfcImport: what became of every object", () => {
     expect(rowOf(score({ [id("Wall A")]: wallBox }, { [id("Wall A")]: { ...wallBox, volumeM3: wallBox.volumeM3 * 1.03 } }), "Wall A")).toMatchObject({ fit: "off", volumePct: 3 });
     // A door 30 mm taller than the original is off on height alone.
     expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1050, -25, 0], [1950, 25, 2130]) }), "Door")).toMatchObject({ fit: "off", heightMm: 30, offMm: 0 });
+    // Our door fills the wall's thickness, the file's is a 50 mm frame off its middle: depth is reported, not judged.
+    expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1050, -100, 0], [1950, 100, 2100]) }), "Door")).toMatchObject({ fit: "within", offMm: 0, depthMm: 0 });
+    expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1050, -50, 0], [1950, 150, 2100]) }), "Door")).toMatchObject({ fit: "within", offMm: 0, depthMm: 50 });
+    // Moved 50 mm along the wall, it is off.
+    expect(rowOf(score({ [id("Door")]: doorBox }, { [id("Door")]: box([1100, -100, 0], [2000, 100, 2100]) }), "Door")).toMatchObject({ fit: "off", offMm: 50 });
+    // Judged as printed: 10.04 mm reads 10 mm and is within; 10.06 mm reads 10.1 mm and is off.
+    expect(rowOf(score({ [id("Wall A")]: wallBox }, { [id("Wall A")]: shift(wallBox, 10.04) }), "Wall A")).toMatchObject({ fit: "within", offMm: 10 });
+    expect(rowOf(score({ [id("Wall A")]: wallBox }, { [id("Wall A")]: shift(wallBox, 10.06) }), "Wall A")).toMatchObject({ fit: "off", offMm: 10.1 });
   });
 
   it("never counts an open mesh as right: its volume can't be measured, so it is not checked", () => {
@@ -130,6 +138,16 @@ describe("scoreIfcImport: what became of every object", () => {
     const t = scoreIfcImport(text, { fileName: "mixed.ifc", host: hostModel(), shapes: port({}, { [wall]: box([0, 0, 0], [1, 1, 1]) }) });
     expect(rowOf(t, "Wall A")).toMatchObject({ fit: "not_measured" });
     expect(t.counts).toMatchObject({ noBody: 1, notMeasured: 1, redrawnNoBody: 1 });
+  });
+
+  it("gives the planner's own reason for an object it refuses before any rule runs", () => {
+    // Two walls with one GlobalId: the planner keeps both linked and says why.
+    const text = architectureAndStructure().text.replace("'0000000000000000000007'", "'0000000000000000000006'");
+    const s = scoreIfcImport(text, { fileName: "dup.ifc", host: hostModel() });
+    const twins = s.objects.filter((o) => o.globalId === "0000000000000000000006");
+    expect(twins).toHaveLength(2);
+    for (const o of twins) expect(o).toMatchObject({ outcome: "linked", reason: expect.stringMatching(/same GlobalId/) });
+    expect(s.notes.join(" ")).toMatch(/used by more than one object/);
   });
 
   it("compares a stair and its flights, which make one record, as their union", () => {
@@ -180,5 +198,9 @@ describe("compareIfcImportScores", () => {
     const before = base();
     expect(compareIfcImportScores(before, { ...before, file: { ...before.file, digest: "sha384:bb" } }).mismatch).toEqual([expect.stringMatching(/different files/)]);
     expect(compareIfcImportScores(before, { ...before, engine: "web-ifc" }).mismatch).toEqual([expect.stringMatching(/measured shapes/)]);
+    // A new engine draws some objects differently: that is not the import getting worse.
+    const drawn = { ...before, engine: "web-ifc 0.0.81" };
+    expect(compareIfcImportScores(drawn, { ...drawn, engine: "web-ifc 0.0.82" }).mismatch).toEqual([expect.stringMatching(/different engines/)]);
+    expect(compareIfcImportScores(drawn, drawn).mismatch).toEqual([]);
   });
 });

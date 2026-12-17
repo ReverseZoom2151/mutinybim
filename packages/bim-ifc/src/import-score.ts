@@ -7,10 +7,8 @@ import {
   landImport,
   listDisciplines,
   planIfcImport,
-  reverseClassMap,
   withUpgradePolicy,
   type ImportProduct,
-  type ImportRuleDef,
   type ModelState,
 } from "@permitzip/bim-kernel";
 import { activePackSet, withModelStatePacks } from "@permitzip/bim-kernel/packs";
@@ -100,8 +98,18 @@ export interface IfcImportScoreObject {
   /** Linked: why, in the importer's words. */
   readonly reason?: string;
   readonly fit?: IfcImportFit;
-  /** Largest gap between the two boxes' faces, mm (native: size and position; redrawn: position). */
+  /**
+   * Native: largest gap between the two boxes' faces, mm (size and position).
+   * Redrawn: how far it is moved, mm: the plan centre and the bottom; for doors and windows,
+   * along the wall and the bottom only (see `depthMm`).
+   */
   readonly offMm?: number;
+  /**
+   * Doors and windows: how far the body's centre is from the original's across the wall, mm.
+   * Reported, not judged: our body fills the wall's thickness, the file's often only its frame.
+   * Null, with the position along the wall left out, when the body is at an angle.
+   */
+  readonly depthMm?: number | null;
   /** Redrawn: difference in plan width and in height, mm. Width is null when the body is at an angle. */
   readonly widthMm?: number | null;
   readonly heightMm?: number;
@@ -164,6 +172,8 @@ const NOT_OBJECTS = /^IFC(PROJECT|SITE|BUILDING|BUILDINGSTOREY|SPATIALZONE|EXTER
 const PLACEMENTS = new Set(["IFCLOCALPLACEMENT", "IFCGRIDPLACEMENT", "IFCLINEARPLACEMENT"]);
 /** Objects we redraw as our own type rather than keep their shape: compared on position, width and height. */
 const REDRAWN = new Set(["IfcDoor", "IfcWindow", "IfcStair", "IfcStairFlight", "IfcSpace"]);
+/** Redrawn objects placed along a wall: their position is judged along it, not across it. */
+const IN_WALL = new Set(["IfcDoor", "IfcWindow"]);
 
 function str(t: StepToken | undefined): string | null {
   if (!t) return null;
@@ -261,6 +271,7 @@ function boxGapMm(a: IfcShapeMeasure, b: IfcShapeMeasure): number {
   return gap;
 }
 
+/** Rounded as printed. A value is judged after rounding, so what reads as 10 mm is never off. */
 const round = (n: number, places = 1): number => {
   const k = 10 ** places;
   return Math.round(n * k) / k;
@@ -284,33 +295,19 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
   const host: ModelState = opts.host ?? newModel();
   const notes: string[] = [];
 
-  // Read, plan with the active rules wrapped to keep each product's reason, and land.
-  const ruleReason = new Map<string, string>();
-  const { source, plan, landed, chooser } = withUpgradePolicy(() => true, () => {
+  // Read, plan with the active packs, and land. The plan names each linked product's reason.
+  const { source, plan, landed } = withUpgradePolicy(() => true, () => {
     const source = readIfcSource(text, { sourceId: "import-score", label: opts.fileName, disciplines: opts.disciplines ?? defaultDisciplines() });
     const { registry, rules } = withModelStatePacks(host, () => ({ registry: activeClassRegistry(), rules: activePackSet().items(IFC_IMPORT_RULE_POINT) }));
-    const wrapped: ImportRuleDef[] = rules.map((r) => ({
-      ...r,
-      convert(product, ctx) {
-        const result = r.convert(product, ctx);
-        if (!result.ok) ruleReason.set(product.sourceId, result.reason);
-        else ruleReason.delete(product.sourceId);
-        return result;
-      },
-    }));
-    const plan = planIfcImport(source, { model: host, referenceId: "import-score", sourceKey: "score", registry, rules: wrapped });
+    const plan = planIfcImport(source, { model: host, referenceId: "import-score", sourceKey: "score", registry, rules });
     const landed = landImport(host, plan.records);
-    const map = withModelStatePacks(host, () => reverseClassMap(registry, wrapped));
-    const chooser = (p: ImportProduct) => withModelStatePacks(host, () => map.choose(p));
-    return { source, plan, landed, chooser };
+    return { source, plan, landed };
   });
   const setAside = new Map<string, string>();
   for (const x of [...landed.dropped, ...landed.dependents]) setAside.set(x.id, x.reason);
 
   const products = new Map<string, ImportProduct>();
   for (const p of source.products) products.set(p.sourceId, p);
-  const partOf = new Map<string, string>();
-  for (const p of source.products) for (const part of p.parts ?? []) partOf.set(part, p.sourceId);
   const sharing = new Map<string, number>();
   for (const id of plan.converted.values()) sharing.set(id, (sharing.get(id) ?? 0) + 1);
 
@@ -347,13 +344,7 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
       }
       return { outcome: "not_mentioned" };
     }
-    const fromRule = ruleReason.get(o.globalId);
-    if (fromRule) return { outcome: "linked", reason: fromRule };
-    const chose = chooser(p);
-    if (!chose.ok) return { outcome: "linked", reason: chose.reason };
-    const whole = partOf.get(o.globalId);
-    if (whole) return { outcome: "linked", reason: "it comes in only with the whole it is part of, which stayed linked" };
-    return { outcome: "linked", reason: "its conversion did not create an editable element" };
+    return { outcome: "linked", reason: plan.linked?.get(o.globalId) ?? "the import gave no reason for it" };
   };
 
   const original = opts.shapes?.original;
@@ -388,9 +379,12 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
   };
 
   const redrawnRecords = new Set<string>();
+  const inWallRecords = new Set<string>();
   for (const o of objects) {
     const id = plan.converted.get(o.globalId);
-    if (id !== undefined && (REDRAWN.has(o.entity) || REDRAWN.has(o.readAs))) redrawnRecords.add(id);
+    if (id === undefined) continue;
+    if (REDRAWN.has(o.entity) || REDRAWN.has(o.readAs)) redrawnRecords.add(id);
+    if (IN_WALL.has(o.entity) || IN_WALL.has(o.readAs)) inWallRecords.add(id);
   }
   const rows: IfcImportScoreObject[] = [];
   const reasons = new Map<string, number>();
@@ -432,19 +426,26 @@ export function scoreIfcImport(text: string, opts: ScoreIfcImportOptions): IfcIm
     }
     if (redrawn) {
       // Position: the plan centre and the bottom. Width: the larger plan side. Height: the vertical size.
+      // A door or window is placed along its wall: its depth across the wall is reported apart, not judged.
       const centre = (m: IfcShapeMeasure, i: number) => (m.minMm[i]! + m.maxMm[i]!) / 2;
-      const offMm = Math.max(Math.abs(centre(a, 0) - centre(n, 0)), Math.abs(centre(a, 1) - centre(n, 1)), Math.abs(a.minMm[2] - n.minMm[2]));
-      const side = (m: IfcShapeMeasure) => Math.max(m.maxMm[0] - m.minMm[0], m.maxMm[1] - m.minMm[1]);
-      const widthMm = n.angled ? null : Math.abs(side(a) - side(n));
-      const heightMm = Math.abs((a.maxMm[2] - a.minMm[2]) - (n.maxMm[2] - n.minMm[2]));
+      const shift = (i: number) => Math.abs(centre(a, i) - centre(n, i));
+      const span = (m: IfcShapeMeasure, i: number) => m.maxMm[i]! - m.minMm[i]!;
+      const bottom = Math.abs(a.minMm[2] - n.minMm[2]);
+      const inWall = inWallRecords.has(recordId);
+      const along = span(n, 0) >= span(n, 1) ? 0 : 1;
+      const offMm = round(!inWall ? Math.max(shift(0), shift(1), bottom) : n.angled ? bottom : Math.max(shift(along), bottom));
+      const depthMm = !inWall ? undefined : n.angled ? null : round(shift(1 - along));
+      const side = (m: IfcShapeMeasure) => Math.max(span(m, 0), span(m, 1));
+      const widthMm = n.angled ? null : round(Math.abs(side(a) - side(n)));
+      const heightMm = round(Math.abs(span(a, 2) - span(n, 2)));
       const off = Math.max(offMm, widthMm ?? 0, heightMm) > IFC_IMPORT_SCORE_LIMITS.offMm;
-      rows.push({ ...common, fit: off ? "off" : "within", offMm: round(offMm), widthMm: widthMm === null ? null : round(widthMm), heightMm: round(heightMm) });
+      rows.push({ ...common, fit: off ? "off" : "within", offMm, ...(depthMm !== undefined ? { depthMm } : {}), widthMm, heightMm });
       continue;
     }
-    const offMm = boxGapMm(a, n);
-    const volumePct = a.closed && n.closed && a.volumeM3 > 1e-12 ? (Math.abs(n.volumeM3 - a.volumeM3) / a.volumeM3) * 100 : null;
+    const offMm = round(boxGapMm(a, n));
+    const volumePct = a.closed && n.closed && a.volumeM3 > 1e-12 ? round((Math.abs(n.volumeM3 - a.volumeM3) / a.volumeM3) * 100, 2) : null;
     const off = offMm > IFC_IMPORT_SCORE_LIMITS.offMm || (volumePct !== null && volumePct > IFC_IMPORT_SCORE_LIMITS.volumePct);
-    rows.push({ ...common, fit: off ? "off" : volumePct === null ? "not_checked" : "within", offMm: round(offMm), volumePct: volumePct === null ? null : round(volumePct, 2) });
+    rows.push({ ...common, fit: off ? "off" : volumePct === null ? "not_checked" : "within", offMm, volumePct });
   }
   for (const [entity, lines] of byEntityReason) {
     const left = lines.reduce((s, l) => s + l.left, 0);
@@ -495,7 +496,7 @@ export interface IfcImportScoreChange {
 }
 
 export interface IfcImportScoreComparison {
-  /** Counts that got worse. Any entry means the newer run is worse. */
+  /** Counts that got worse. Any entry here or in `objectsWorse` means the newer run is worse. */
   readonly worse: readonly IfcImportScoreChange[];
   readonly better: readonly IfcImportScoreChange[];
   /** Objects whose outcome or fit got worse, by GlobalId. */
@@ -506,7 +507,11 @@ export interface IfcImportScoreComparison {
 
 const RANK: Readonly<Record<string, number>> = { within: 5, not_checked: 4, not_measured: 3, off: 2, no_body: 1 };
 const standing = (r: IfcImportScoreObject): string => (r.outcome === "native" || r.outcome === "redrawn" ? `${r.outcome} ${r.fit ?? "not_measured"}` : r.outcome);
-/** Higher is better: converted within the limits, then converted with less certainty, then linked, then never mentioned. */
+/**
+ * Higher is better: converted within the limits, then converted but less sure (not checked, not measured),
+ * then converted but off, then converted with no body, then linked, then never mentioned. So one object
+ * going from linked to native-but-off is not a worse object; the `off` count catches it.
+ */
 const rankOf = (r: IfcImportScoreObject): number => (r.outcome === "native" || r.outcome === "redrawn" ? 10 + (RANK[r.fit ?? "not_measured"] ?? 0) : r.outcome === "linked" ? 5 : 0);
 
 /** Compare two scores of the same file: what got worse, what got better. */
@@ -515,6 +520,7 @@ export function compareIfcImportScores(before: IfcImportScore, after: IfcImportS
   if (before.format !== IFC_IMPORT_SCORE_FORMAT || after.format !== IFC_IMPORT_SCORE_FORMAT) mismatch.push(`Both runs must be ${IFC_IMPORT_SCORE_FORMAT} scores.`);
   if (before.file.digest && after.file.digest && before.file.digest !== after.file.digest) mismatch.push(`The runs read different files (${before.file.name}, ${after.file.name}).`);
   if ((before.engine === null) !== (after.engine === null)) mismatch.push("One run measured shapes and the other didn't; score both with or both without shapes.");
+  else if (before.engine !== after.engine) mismatch.push(`The runs drew the original with different engines (${before.engine}, ${after.engine}); score both with the same one.`);
   if (before.limits?.offMm !== after.limits?.offMm || before.limits?.volumePct !== after.limits?.volumePct) mismatch.push("The runs used different limits.");
   const worse: IfcImportScoreChange[] = [];
   const better: IfcImportScoreChange[] = [];

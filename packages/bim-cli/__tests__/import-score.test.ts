@@ -74,14 +74,14 @@ describe("mutiny score import", () => {
     const s = await scoreOf(at("arch.json"));
     const row = (name: string) => s.objects.find((o) => o.name === name);
     for (const name of ["Floor", "C1", "B1"]) expect(row(name)).toMatchObject({ outcome: "native", fit: "within", offMm: 0, volumePct: 0 });
-    expect(row("Door")).toMatchObject({ outcome: "redrawn", fit: "within", offMm: 0, widthMm: 0, heightMm: 0 });
+    expect(row("Door")).toMatchObject({ outcome: "redrawn", fit: "within", offMm: 0, widthMm: 0, heightMm: 0, depthMm: expect.any(Number) });
     expect(row("Wall B")).toMatchObject({ fit: "off", offMm: 100, volumePct: 0 });
     expect(row("101")).toMatchObject({ outcome: "redrawn", fit: "no_body" });
   });
 
   it("compares two runs: nothing worse is 0, a worse number is 1", async () => {
     await mutiny("score", "import", at("mech.ifc"), "--out", at("mech-a.json"));
-    expect(await mutiny("score", "compare", at("mech-a.json"), at("mech-a.json"))).toMatchObject({ code: 0, out: expect.stringMatching(/no number got worse/) });
+    expect(await mutiny("score", "compare", at("mech-a.json"), at("mech-a.json"))).toMatchObject({ code: 0, out: expect.stringMatching(/nothing got worse/) });
     // A "before" in which one more object was within the limits.
     const before = await scoreOf(at("mech-a.json"));
     writeFileSync(at("mech-better.json"), JSON.stringify({ ...before, counts: { ...before.counts, within: before.counts.within + 1, linked: before.counts.linked - 1 } }));
@@ -92,6 +92,24 @@ describe("mutiny score import", () => {
     // Without shapes, the run can't be compared with a measured one.
     const unmeasured = await mutiny("score", "import", at("mech.ifc"), "--no-shapes", "--against", at("mech-a.json"));
     expect(unmeasured).toMatchObject({ code: 1, out: expect.stringMatching(/can't compare: One run measured shapes/) });
+    // Another web-ifc version draws differently: the runs can't be compared.
+    writeFileSync(at("mech-engine.json"), JSON.stringify({ ...before, engine: "web-ifc 9.9.9" }));
+    expect(await mutiny("score", "compare", at("mech-engine.json"), at("mech-a.json"))).toMatchObject({ code: 1, out: expect.stringMatching(/different engines/) });
+  });
+
+  it("fails when one object gets worse, even if another gets better and every count stays the same", async () => {
+    await mutiny("score", "import", at("arch.ifc"), "--out", at("arch-a.json"));
+    const now = await scoreOf(at("arch-a.json"));
+    const within = now.objects.find((o) => o.outcome === "native" && o.fit === "within")!;
+    const off = now.objects.find((o) => o.outcome === "native" && o.fit === "off")!;
+    // A "before" in which those two had swapped: the counts match, but one object is worse now.
+    const swap = (o: (typeof now.objects)[number]) => (o === within ? { ...o, fit: "off" as const } : o === off ? { ...o, fit: "within" as const } : o);
+    writeFileSync(at("arch-swapped.json"), JSON.stringify({ ...now, objects: now.objects.map(swap) }));
+    const ran = await mutiny("score", "compare", at("arch-swapped.json"), at("arch-a.json"));
+    expect(ran.code).toBe(1);
+    expect(ran.out).toContain("worse: 1 object");
+    expect(ran.out).toContain(`${off.globalId}: native within -> native off`);
+    expect(ran.out).not.toMatch(/nothing got worse/);
   });
 
   it("says what is wrong with a file that is not IFC, an empty one, or a score that is not one", async () => {
@@ -99,15 +117,20 @@ describe("mutiny score import", () => {
     writeFileSync(at("empty.ifc"), "");
     writeFileSync(at("cut.ifc"), architectureAndStructure().text.slice(0, 600));
     writeFileSync(at("not-score.json"), JSON.stringify({ hello: 1 }));
-    expect(await mutiny("score", "import", at("text.ifc"))).toMatchObject({ code: 2, err: expect.stringMatching(/is not an IFC \(STEP\) file/) });
+    const text = await mutiny("score", "import", at("text.ifc"));
+    expect(text).toMatchObject({ code: 2, err: expect.stringMatching(/is not an IFC \(STEP\) file/) });
+    // One line, not the whole usage text.
+    expect(text.err).not.toMatch(/usage:/);
     expect(await mutiny("score", "import", at("empty.ifc"))).toMatchObject({ code: 2, err: expect.stringMatching(/is not an IFC \(STEP\) file/) });
     expect(await mutiny("score", "import", at("cut.ifc"), "--no-shapes")).toMatchObject({ code: 2, err: expect.stringMatching(/can't be read: STEP/) });
     expect(await mutiny("score", "import", at("missing.ifc"))).toMatchObject({ code: 2, err: expect.stringMatching(/There is no file/) });
     expect(await mutiny("score", "compare", at("not-score.json"), at("not-score.json"))).toMatchObject({ code: 2, err: expect.stringMatching(/is not an import score/) });
-    expect(await mutiny("score", "import")).toMatchObject({ code: 2 });
-    // Two objects with one GlobalId: the import itself refuses the file, and the score says so.
+    expect(await mutiny("score", "compare", at("missing.json"), at("not-score.json"))).toMatchObject({ code: 2, err: expect.stringMatching(/There is no file/) });
+    // Wrong arguments still print the usage.
+    expect(await mutiny("score", "import")).toMatchObject({ code: 2, err: expect.stringMatching(/usage:/) });
+    // Two objects with one GlobalId: the import keeps both linked, and the score gives the importer's reason.
     writeFileSync(at("dup.ifc"), architectureAndStructure().text.replace("'0000000000000000000007'", "'0000000000000000000006'"));
-    expect(await mutiny("score", "import", at("dup.ifc"), "--no-shapes")).toMatchObject({ code: 1, err: expect.stringMatching(/^The import failed on .*dup\.ifc/) });
+    expect(await mutiny("score", "import", at("dup.ifc"), "--no-shapes")).toMatchObject({ code: 0, err: "", out: expect.stringMatching(/same GlobalId/) });
   });
 });
 

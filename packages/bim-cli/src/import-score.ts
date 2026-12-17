@@ -223,7 +223,7 @@ export function scoreText(s: IfcImportScore, max = 15): string {
     `${s.file.name}${s.file.digest ? `  ${s.file.digest.slice(0, 19)}…` : ""}  (${s.file.schema || "no schema"})`,
     `  objects in the file           ${c.objects}: ${c.withShape} with a shape${c.drawable === null ? ", shapes not measured" : `, ${c.drawable} drawn by ${s.engine}`}`,
     `  native after landing          ${c.native}: ${c.within} within ${offMm} mm and ${volumePct}%, ${c.notChecked} not checked (open mesh, box within ${offMm} mm), ${c.off} off, ${c.noBody} with no 3D body, ${c.notMeasured} not measured`,
-    `  redrawn as our own type       ${c.redrawn}: ${c.redrawnWithin} within ${offMm} mm (position, width, height), ${c.redrawnOff} off, ${c.redrawnNoBody} with no 3D body, ${c.redrawnNotMeasured} not measured`,
+    `  redrawn as our own type       ${c.redrawn}: ${c.redrawnWithin} within ${offMm} mm (position, width, height; doors and windows along their wall), ${c.redrawnOff} off, ${c.redrawnNoBody} with no 3D body, ${c.redrawnNotMeasured} not measured`,
     `  linked                        ${c.linked}`,
     `  never mentioned by the import ${c.notMentioned}`,
   ];
@@ -236,7 +236,8 @@ export function scoreText(s: IfcImportScore, max = 15): string {
   if (off.length > 0) {
     lines.push("  off by more than the limits, worst first:");
     for (const r of off.slice(0, max)) {
-      const how = r.outcome === "redrawn" ? `position ${r.offMm} mm, width ${r.widthMm ?? "not compared"}${r.widthMm === null ? "" : " mm"}, height ${r.heightMm} mm` : `${r.offMm} mm${r.volumePct === null || r.volumePct === undefined ? "" : `, volume ${r.volumePct}%`}`;
+      const depth = r.depthMm === undefined ? "" : `, depth in the wall ${r.depthMm ?? "not compared"}${r.depthMm === null ? "" : " mm"} (not judged)`;
+      const how = r.outcome === "redrawn" ? `position ${r.offMm} mm${depth}, width ${r.widthMm ?? "not compared"}${r.widthMm === null ? "" : " mm"}, height ${r.heightMm} mm` : `${r.offMm} mm${r.volumePct === null || r.volumePct === undefined ? "" : `, volume ${r.volumePct}%`}`;
       lines.push(`    ${label(r)} -> ${r.elementId}: ${how}`);
     }
     if (off.length > max) lines.push(`    … ${off.length - max} more (see --json)`);
@@ -251,64 +252,83 @@ export function scoreText(s: IfcImportScore, max = 15): string {
   return lines.join("\n");
 }
 
+/** The newer run is worse: a count, or any one object, even if others got better. */
+const isWorse = (c: IfcImportScoreComparison): boolean => c.worse.length > 0 || c.objectsWorse.length > 0;
+
+/** A file the command can't use: said in one line, exit 2, without the whole usage text. */
+class BadInput extends Error {}
+
 /** A comparison as a person reads it. */
 export function comparisonText(c: IfcImportScoreComparison, max = 15): string {
   const lines: string[] = [];
   for (const m of c.mismatch) lines.push(`can't compare: ${m}`);
-  if (c.worse.length === 0 && c.mismatch.length === 0) lines.push("no number got worse.");
+  if (!isWorse(c) && c.mismatch.length === 0) lines.push("nothing got worse: no number and no object.");
   for (const w of c.worse) lines.push(`worse: ${w.count} ${w.before} -> ${w.after}`);
   for (const b of c.better) lines.push(`better: ${b.count} ${b.before} -> ${b.after}`);
+  if (c.objectsWorse.length > 0) lines.push(`worse: ${plural(c.objectsWorse.length, "object")}`);
   for (const o of c.objectsWorse.slice(0, max)) lines.push(`  ${o.entity} ${o.globalId}: ${o.before} -> ${o.after}`);
   if (c.objectsWorse.length > max) lines.push(`  … ${c.objectsWorse.length - max} more objects (see --json)`);
   return lines.join("\n");
 }
 
-function readScore(bytes: Uint8Array, path: string): IfcImportScore {
+async function readScore(io: MutinyIo, path: string): Promise<IfcImportScore> {
+  const bytes = await io.readFileIfExists(path);
+  if (!bytes) throw new BadInput(`There is no file ${path}.`);
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
-    throw new UsageError(`${path} is not JSON. Give a score written by \`mutiny score import --out\`.`);
+    throw new BadInput(`${path} is not JSON. Give a score written by \`mutiny score import --out\`.`);
   }
   const s = parsed as Partial<IfcImportScore>;
   if (!s || typeof s !== "object" || typeof s.format !== "string" || !s.format.startsWith("mutinybim-ifc-import-score/") || !s.counts || !Array.isArray(s.objects)) {
-    throw new UsageError(`${path} is not an import score. Give a score written by \`mutiny score import --out\`.`);
+    throw new BadInput(`${path} is not an import score. Give a score written by \`mutiny score import --out\`.`);
   }
   return s as IfcImportScore;
 }
 
 export const SCORE_USAGE = "mutiny score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes] [--json]\n       mutiny score compare <before.json> <after.json> [--json]";
 
-/** `mutiny score …`; 0 done, 1 a number got worse (or the runs can't be compared). */
+/** `mutiny score …`; 0 done, 1 a number or an object got worse (or the runs can't be compared), 2 bad arguments or files. */
 export async function runScoreCommand(io: MutinyIo, p: Parsed, out: (body: unknown, text?: string) => void): Promise<number> {
+  try {
+    return await runScore(io, p, out);
+  } catch (err) {
+    if (!(err instanceof BadInput)) throw err;
+    io.stderr(err.message);
+    return 2;
+  }
+}
+
+async function runScore(io: MutinyIo, p: Parsed, out: (body: unknown, text?: string) => void): Promise<number> {
   const [what, ...files] = p.positional;
   const compareAgainst = async (before: IfcImportScore, after: IfcImportScore, text: string, body: unknown): Promise<number> => {
     const comparison = compareIfcImportScores(before, after);
     out({ ...(body as object), comparison }, `${text}\n${comparisonText(comparison)}`);
-    return comparison.worse.length > 0 || comparison.mismatch.length > 0 ? 1 : 0;
+    return isWorse(comparison) || comparison.mismatch.length > 0 ? 1 : 0;
   };
   if (what === "compare") {
     const [a, b] = files;
     if (!a || !b || files.length !== 2) throw new UsageError(`Use ${SCORE_USAGE}`);
-    const before = readScore(await io.readFile(a), a);
-    const after = readScore(await io.readFile(b), b);
+    const before = await readScore(io, a);
+    const after = await readScore(io, b);
     return compareAgainst(before, after, `${a} -> ${b}`, {});
   }
   if (what !== "import" || files.length !== 1) throw new UsageError(`Use ${SCORE_USAGE}`);
   const file = files[0]!;
   const bytes = await io.readFileIfExists(file);
-  if (!bytes) throw new UsageError(`There is no file ${file}.`);
+  if (!bytes) throw new BadInput(`There is no file ${file}.`);
   const against = p.named.get("against");
-  const before = against ? readScore(await io.readFile(against), against) : null;
+  const before = against ? await readScore(io, against) : null;
   const text = new TextDecoder().decode(bytes);
-  if (!/^\s*ISO-10303-21\s*;/.test(text)) throw new UsageError(`${file} is not an IFC (STEP) file: it doesn't start with ISO-10303-21;`);
+  if (!/^\s*ISO-10303-21\s*;/.test(text)) throw new BadInput(`${file} is not an IFC (STEP) file: it doesn't start with ISO-10303-21;`);
   const digest = `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
   const shapes = p.on.has("no-shapes") ? undefined : await webIfcShapes(bytes);
   let score: IfcImportScore;
   try {
     score = scoreIfcImport(text, { fileName: file.split(/[\\/]/).pop() ?? file, digest, ...(shapes ? { shapes } : {}) });
   } catch (err) {
-    if (err instanceof Error && err.message.startsWith("STEP:")) throw new UsageError(`${file} can't be read: ${err.message}`);
+    if (err instanceof Error && err.message.startsWith("STEP:")) throw new BadInput(`${file} can't be read: ${err.message}`);
     // The import itself failed on this file: that is the score's answer, not a crash of the command.
     io.stderr(`The import failed on ${file}, so nothing of it would come in: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
