@@ -233,6 +233,17 @@ describe("mutiny check: an exit code for CI", () => {
 });
 
 describe("mutiny export ifc and render sheet", () => {
+  // Run the full example once. Mutations get their own snapshots so even
+  // individually selected tests never depend on a previous test's output.
+  beforeAll(async () => {
+    expect((await mutiny("new", at("interchange.model.json"), "--example", "ifc-interchange-architecture")).code).toBe(0);
+  }, 120_000);
+
+  function copyExchangeModel(file: string): void {
+    const model = modelAt(at("interchange.model.json"));
+    writeFileSync(file, JSON.stringify({ ...model, modelId: modelIdForPath(file) }));
+  }
+
   it("writes IFC 4.3 that reads back whole", async () => {
     const r = await mutiny("export", "ifc", at("office.model.json"), "--out", at("office.ifc"), "--name", "Small office");
     expect(r.code).toBe(0);
@@ -247,12 +258,11 @@ describe("mutiny export ifc and render sheet", () => {
   it("writes an explicit bounded IFC4 graph from the native architecture example", async () => {
     const file = at("interchange.model.json");
     const output = at("interchange.ifc");
-    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
     const result = await mutiny("export", "ifc", file, "--schema", "IFC4", "--out", output, "--json");
     expect(result.err).toBe("");
     expect(result.code).toBe(0);
     expect(json(result)).toMatchObject({ status: "written", report: { schema: "IFC4", counts: { elements: 3 }, warnings: [] } });
-    const parsed = readStep(readFileSync(output, "utf8"));
+    const parsed = readStep(readFileSync(output, "utf8"), true);
     expect(parsed.schemas).toEqual(["IFC4"]);
     expect(danglingReferences(parsed)).toEqual([]);
     expect(entityCounts(parsed)).toMatchObject({ IFCWALL: 1, IFCDOOR: 1, IFCWINDOW: 1, IFCOPENINGELEMENT: 2, IFCRELVOIDSELEMENT: 2, IFCRELFILLSELEMENT: 2 });
@@ -261,7 +271,7 @@ describe("mutiny export ifc and render sheet", () => {
   it.each(["wall", "door", "window"])("keeps the output intact when %s names two storeys", async (kind) => {
     const file = at(kind + ".model.json");
     const dest = at(kind + ".ifc");
-    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    copyExchangeModel(file);
     const model = modelAt(file);
     const door = model.elements["exchange-door"];
     const id = kind === "wall" && door?.kind === "opening" ? door.hostId : "exchange-" + kind;
@@ -295,7 +305,7 @@ describe("mutiny export ifc and render sheet", () => {
   it("applies the same IFC schema selection and no-overwrite rule to downloaded snapshots", async () => {
     const file = at("remote-witness.model.json");
     const output = at("remote.ifc");
-    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    copyExchangeModel(file);
     const origin = "https://example.test";
     jest.replaceProperty(process, "env", { MUTINYBIM_SERVER: origin, MUTINYBIM_TOKEN: "fixture" });
     jest.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
@@ -340,7 +350,7 @@ describe("mutiny export ifc and render sheet", () => {
   it("keeps IFC4 project and building names exact or preserves the previous file", async () => {
     const file = at("named.model.json");
     const dest = at("named.ifc");
-    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    copyExchangeModel(file);
     const name = "N".repeat(255);
     const sentinel = Buffer.from([0, 255, 42]);
     writeFileSync(dest, sentinel);
@@ -374,7 +384,7 @@ describe("mutiny export ifc and render sheet", () => {
 
   it("refuses unpaired surrogates in IFC4 file headers and preserves valid pairs", async () => {
     const file = at("header.model.json");
-    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    copyExchangeModel(file);
     const model = modelAt(file);
     const opts = { model, timeStamp: "2026-12-04T00:00:00Z", project: { id: model.modelId, name: "House" } };
     for (const key of ["author", "organization", "fileName", "timeStamp"]) {
@@ -386,7 +396,7 @@ describe("mutiny export ifc and render sheet", () => {
 
   it("validates the composed IFC4 building label, including the space after the number", async () => {
     const file = at("numbered.model.json");
-    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    copyExchangeModel(file);
     const model = modelAt(file);
     const write = (name: string, number = "P") => exportIfc4Architecture({ model, timeStamp: "2026-12-04T00:00:00Z",
       project: { id: model.modelId, number, name } });
@@ -399,7 +409,7 @@ describe("mutiny export ifc and render sheet", () => {
   it("refuses an unpaired surrogate in an IFC4 opening mark and round-trips a valid pair", async () => {
     const file = at("unicode-mark.model.json");
     const dest = at("unicode-mark.ifc");
-    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    copyExchangeModel(file);
     const model = modelAt(file);
     const door = model.elements["exchange-door"];
     if (door?.kind !== "opening") throw new Error("Missing exchange door.");
@@ -419,14 +429,14 @@ describe("mutiny export ifc and render sheet", () => {
     expect((await run(mark)).code).toBe(0);
     const text = readFileSync(dest, "utf8");
     expect(text).toContain("\\X4\\0001F6AA\\X0\\");
-    const step = readStep(text);
+    const step = readStep(text, true);
     const exported = [...step.entities.values()].find((el) => el.type === "IFCDOOR");
     for (const slot of [2, 7]) expect(exported?.args[slot]).toEqual({ kind: "string", value: mark });
   }, 120_000);
 
   it("refuses IFC4 label loss and openings detached from the authored wall before writing", async () => {
     const file = at("labels.model.json");
-    expect((await mutiny("new", file, "--example", "ifc-interchange-architecture")).code).toBe(0);
+    copyExchangeModel(file);
     const model = modelAt(file);
     const door = model.elements["exchange-door"];
     const wall = door?.kind === "opening" ? model.elements[door.hostId] : undefined;
@@ -449,7 +459,6 @@ describe("mutiny export ifc and render sheet", () => {
 
   it("keeps supported imported storey names exact and refuses truncation before replacing the output", async () => {
     const source = at("interchange.model.json");
-    if (!existsSync(source)) expect((await mutiny("new", source, "--example", "ifc-interchange-architecture")).code).toBe(0);
     const template = modelAt(source);
     const prefix = "S".repeat(254);
     const dest = at("imported-storeys.ifc");
@@ -507,7 +516,6 @@ END-ISO-10303-21;`;
 
   it("refuses to silently drop surrounding site massing in the bounded IFC4 profile", async () => {
     const source = at("interchange.model.json");
-    if (!existsSync(source)) expect((await mutiny("new", source, "--example", "ifc-interchange-architecture")).code).toBe(0);
     const model = modelAt(source);
     const site = model.elements.site;
     if (site?.kind !== "site") throw new Error("Missing synthetic site.");
@@ -524,7 +532,6 @@ END-ISO-10303-21;`;
   });
 
   it("refuses an IFC 4.3-only door operation even though the default writer supports it", async () => {
-    if (!existsSync(at("interchange.model.json"))) expect((await mutiny("new", at("interchange.model.json"), "--example", "ifc-interchange-architecture")).code).toBe(0);
     const model = modelAt(at("interchange.model.json"));
     const door = model.elements["exchange-door"];
     if (door?.kind !== "opening") throw new Error("Missing synthetic door.");
@@ -543,7 +550,6 @@ END-ISO-10303-21;`;
   });
 
   it("does not silently re-home an otherwise valid wall whose storey is missing", async () => {
-    if (!existsSync(at("interchange.model.json"))) expect((await mutiny("new", at("interchange.model.json"), "--example", "ifc-interchange-architecture")).code).toBe(0);
     const model = modelAt(at("interchange.model.json"));
     const elements = Object.fromEntries(Object.entries(model.elements).filter(([id]) => id !== "exchange-level"));
     const file = at("interchange-missing-storey.model.json");
