@@ -182,9 +182,9 @@ test.each([
   }
 });
 
-
 test("durably retains two native option rounds and reopens exact history without granting access", async () => {
-  const modelId = "option-receipt-service-building";
+  const modelId = "option-receipt-service-building".padEnd(165, "a");
+  const optionAuthor = { ...jordan, id: jordan.id.padEnd(200, "b") };
   const initial: ModelState = { modelId, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const host = await InMemoryBranchHost.start(initial);
   const author = attach(host.main.hub, avery, "main-author", { modelId });
@@ -210,10 +210,13 @@ test("durably retains two native option rounds and reopens exact history without
       const served = await host.open(branch.modelId);
       if (!served) throw new Error("Missing option branch");
       const editor = attach(served.hub, avery, title + "-author", { modelId: branch.modelId });
-      clients.push(editor.client);
+      // The saver of a named version need not be the editor who drew it.
+      const saver = attach(served.hub, i % 2 === 0 ? avery : optionAuthor, title + "-saver", { modelId: branch.modelId });
+      clients.push(editor.client, saver.client);
       await settle();
       await post(editor, { type: "edit_space", spaceId: "staging", outline: rect(width, 3000, 4500) });
-      const version = await save(editor.client, title);
+      const version = await save(saver.client, title);
+      saver.client.dispose();
       // A subsequent edit is deliberately not included in the named option.
       await post(editor, { type: "edit_space", spaceId: "staging", outline: rect(6200, 3000, 4200) });
       models.push(branch.modelId);
@@ -250,10 +253,13 @@ test("durably retains two native option rounds and reopens exact history without
     const firstPath = join(dir, "first.json"), secondPath = join(dir, "second.json");
     await writeFile(firstPath, first.serialized, { flag: "wx" });
     await writeFile(secondPath, second.serialized, { flag: "wx" });
+    const baseReader = attach(host.main.hub, jordan, "read-only-base", { modelId, canWrite: false });
+    clients.push(baseReader.client);
     const fresh = new Map<string, SyncClient>();
     for (const branchModel of models) {
       readers.get(branchModel)!.dispose();
-      const served = await host.open(branchModel);
+      // Discard the served copy and replay its own log, not just a new client on a warm hub.
+      const served = await host.reopen(branchModel);
       if (!served) throw new Error("Missing option branch to reopen");
       const reader = attach(served.hub, jordan, "read-only-rounds", { modelId: branchModel, canWrite: false });
       clients.push(reader.client);
@@ -263,20 +269,26 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await readFile(firstPath, "utf8")).toEqual(first.serialized);
     expect(first.serialized).not.toContain("Retained service room");
     expect(first.serialized).not.toContain("outlineEvidence");
-    const earlier = await reopenSavedDesignOptionBatch(author.client, fresh, await readFile(firstPath, "utf8"));
-    const later = await reopenSavedDesignOptionBatch(author.client, fresh, await readFile(secondPath, "utf8"));
-    const expected = (areas: number[]) => areas.map((area) => ({ state: "reviewed", saved: { savedBy: avery.id },
+    const earlier = await reopenSavedDesignOptionBatch(baseReader.client, fresh, await readFile(firstPath, "utf8"));
+    const later = await reopenSavedDesignOptionBatch(baseReader.client, fresh, await readFile(secondPath, "utf8"));
+    const expected = (areas: number[]) => areas.map((area, i) => ({ state: "reviewed", saved: { savedBy: i === 0 ? avery.id : optionAuthor.id },
       outlineEvidence: { program: [{ id: "service" }, { id: "staging", shape: { area: { kind: "area", value: area } } }] } }));
     expect(earlier).toMatchObject({ state: "reopened", receipt: first.receipt, review: { options: expected([9, 12]) } });
     expect(later).toMatchObject({ state: "reopened", receipt: second.receipt, review: { options: expected([15, 18]) } });
-    expect(await reopenSavedDesignOptionBatch(author.client, new Map(), second.serialized)).toMatchObject({ state: "not_reviewed" });
-    expect(await reopenSavedDesignOptionBatch(author.client, fresh, second.serialized.replace("Second round", "Changed round")))
+    expect(await reopenSavedDesignOptionBatch(baseReader.client, new Map(), second.serialized)).toMatchObject({ state: "not_reviewed" });
+    expect(await reopenSavedDesignOptionBatch(baseReader.client, fresh, second.serialized.replace("Second round", "Changed round")))
       .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/intact/) });
-    const { digest: _digest, ...body } = second.receipt;
-    body.options[0]!.saved.savedBy = "unverified-actor";
-    const forged = canonicalJson({ ...body, digest: "sha256:" + sha256HexOf(canonicalJson(body)) });
-    expect(await reopenSavedDesignOptionBatch(author.client, fresh, forged))
-      .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/revalidated/) });
+    for (const target of ["base", "option"] as const) {
+      const { digest: _digest, ...body } = structuredClone(second.receipt);
+      const saved = target === "base" ? body.frozenBase : body.options[1]!.saved;
+      saved.savedBy = "unverified-actor";
+      const forged = canonicalJson({ ...body, digest: "sha256:" + sha256HexOf(canonicalJson(body)) });
+      expect(compareSavedDesignOptionBatches(second.serialized, forged)).toMatchObject({ state: "not_compared" });
+      expect(await reopenSavedDesignOptionBatch(baseReader.client, fresh, forged))
+        .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/revalidated/) });
+    }
+    expectAnswer(await author.client.request({ type: "version_delete", versionId: frozenBase.versionId }), "version_deleted");
+    expect(await reopenSavedDesignOptionBatch(baseReader.client, fresh, first.serialized)).toMatchObject({ state: "not_reviewed" });
     expect(await host.main.store.head()).toEqual(baseline);
   } finally {
     clients.forEach((client) => client.dispose());

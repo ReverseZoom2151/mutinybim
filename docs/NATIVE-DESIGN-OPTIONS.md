@@ -101,6 +101,7 @@ server-side batch registry. Reopening does not use a newer branch head.
 Use `compareSavedDesignOptionBatches(leftJson, rightJson)` to distinguish
 same inputs with entirely new option pins, partially reused pins, the same
 option pins, and changed base, brief, recipe or declared constraint policy.
-That comparison reads the receipts but not their geometry or permissions.
-It establishes input and saved-version identity, not how the edits were made
-or who prepared the local file.
+A shared saved version with conflicting saver IDs stops the comparison.
+The digest detects changes to the contents. Anyone who rewrites a local file
+can also recalculate its digest. Reopen both receipts against authorized
+history to verify the saving actors and selected geometry.
