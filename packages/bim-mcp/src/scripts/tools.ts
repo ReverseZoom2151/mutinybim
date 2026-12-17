@@ -3,7 +3,7 @@ import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, recordsOfKinds, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, MAX_EDIT_BATCH_STEPS, assistantSelectionContextSchema, branchAcceptsEdits, commandSchema, parseBranchModelId, modelSetupHostPacks, canonicalJson, checkAssistantSelection, draftElements, elementCount, elementLevel, elementValues, executeCommand, gatedRecordFeatures, hostedIds, isDeterminationRecord, orphanedMarkups, markupOwnerWarning, elementsOfKind, recordsOfKinds, slabCutKinds, surfaceBoundPlacement, withUpgradePolicy, type AssistantSelectionContext, type BimElement, type BranchRef, type Command, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { contentHashOf, makeItem, scriptItemSchema, scriptReadsSchema, type ScriptItem, type ScriptReads } from "@permitzip/bim-library";
 import { PackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import {
@@ -26,6 +26,7 @@ import {
   evaluateClashReport,
   evaluateSelfClashes,
   formatKitNamespaceLine,
+  jsonBytes,
   junctionInputRules,
   kitNamespaceCatalog,
   kitUseWarnings,
@@ -66,10 +67,12 @@ import { CHANGING_TOOL, READ_ONLY_TOOL } from "../annotations";
 import { elicitationApproval, type ApprovalIo, type ApprovalProposal } from "../approvals";
 import {
   NO_BRANCHES_MESSAGE,
+  closeBranchSession,
   listSessionBranches,
   validateBranchModelArgs,
   rebaseBranchSession,
   resolveBranchTarget,
+  resolveCloseTarget,
   sessionBranchActions,
   toSliceBranchInfo,
   withBranchRouting,
@@ -79,7 +82,7 @@ import type { LibrarySaveResult, ModelAccess, ModelArgs, ScriptAnalysisResult, S
 import { confirmedExportModel, describeScriptExports, exportedFileFields, exportsAfterSave, partLibraryExportModel, scriptExportManifest, writeScriptExports } from "./deferred-export";
 import { actionReceipt, reviewInput, withActionResult } from "./action-receipt";
 import { BRANCH_ARG, PROJECT_SCHEMAS, type CoreSchemas } from "../schemas";
-import { branchActionChange, editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
+import { BRANCH_CLOSE_APPROVAL_REASON, branchActionChange, editsChange, outputHash, partTypesChange, type ScriptChangeRefusal, type ScriptChangeReport, type ScriptEditChangeReport } from "./change-summary";
 import { KEPT_SCRIPT_KEEP_MS, SCRIPT_EXPIRED_WORDS, applyReplacements, keepScript, keptScriptId, notePreview, previewOf, readKeptScript, type KeptPreview, type KeptScript, type ScriptPreviewStore } from "./previews";
 import { compactGovernance } from "./governance-summary";
 import { buildLineExcerpt, buildReplaceFailedExcerpt, extractErrorLineNumber, grepScriptSource, sliceScriptSource, type ScriptSourceRange } from "./source-inspect";
@@ -155,16 +158,15 @@ const MODEL_ID = z.string().min(1).max(200);
 const area = { level: z.string().min(1).max(40).optional(), zone: z.string().min(1).max(40).optional() };
 const readsArg = z.record(z.string(), z.unknown());
 const replaceArg = z.array(z.object({ old: z.string().min(1).max(20_000), new: z.string().max(50_000), all: z.boolean().optional() })).min(1).max(40);
-const scriptArg = z
-  .union([
-    z.object({ source: z.string().min(1).max(200_000), reads: readsArg.optional() }),
-    z.object({ key: z.string().min(1).max(120), version: z.string().min(1).max(40) }),
-    z.object({ id: z.string().min(1).max(80), replace: replaceArg.optional(), reads: readsArg.optional() }),
-  ])
-  .describe("{source, reads?} once, saved {key, version}, or {id, replace?: [{old, new}]}");
+// The union describes each input. Usage and examples live once in the Sending scripts topic.
+const scriptArg = z.union([
+  z.object({ source: z.string().min(1).max(200_000), reads: readsArg.optional() }),
+  z.object({ key: z.string().min(1).max(120), version: z.string().min(1).max(40) }),
+  z.object({ id: z.string().min(1).max(80), replace: replaceArg.optional(), reads: readsArg.optional() }),
+]);
 const valuesArg = z.record(z.string(), z.union([z.string().max(400), z.number(), z.boolean()])).optional().describe("SI values (m).");
 const selectionArg = z.array(z.string().min(1).max(200)).max(5000).optional();
-const selectionContextArg = z.record(z.string(), z.unknown()).optional().describe("Editor's attached selection JSON, copied verbatim.");
+const selectionContextArg = z.record(z.string(), z.unknown()).optional().describe("Copy the editor selection JSON verbatim.");
 const hashArg = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 
 function parseSelectionContext(raw: Record<string, unknown> | undefined): { readonly ok: true; readonly context: AssistantSelectionContext | undefined } | { readonly ok: false; readonly message: string } {
@@ -964,6 +966,7 @@ class ScriptToolRefusal extends Error {
 }
 
 interface Checked {
+  readonly closeTarget?: ReturnType<typeof resolveCloseTarget>;
   readonly output: ScriptOutput;
   readonly check: OutputCheck;
   readonly change: ScriptChangeReport | ScriptEditChangeReport;
@@ -974,7 +977,7 @@ interface Checked {
   readonly governance?: ScriptImpactReport;
 }
 
-const DEFAULT_RUN_CLASH_TYPES = ["hard", "self", "clearance", "dedicated_space", "ceiling", "junctions"] as const;
+const DEFAULT_RUN_CLASH_TYPES = ["hard", "self", "clearance", "dedicated_space", "ceiling", "junctions", "door_clearance"] as const;
 
 type RunClashesInput =
   | boolean
@@ -1088,7 +1091,18 @@ async function checked(
       : {}),
   });
   if (output.kind === "part_types") return { output, check, change: partTypesChange(output), hash: outputHash(output) };
-  if (output.kind === "branch_action") return { output, check, change: branchActionChange(output), hash: outputHash(output) };
+  if (output.kind === "branch_action") {
+    const change = branchActionChange(output);
+    if (output.branchAction.action !== "close") return { output, check, change, hash: outputHash(output) };
+    // A closed branch's name can be reused while the preview is open. Bind the exact
+    // model and branch to the preview and keep that identity through the approval prompt.
+    const model = run.slice.modelId;
+    const closeTarget = run.branchesAvailable
+      ? resolveCloseTarget(run.branches ?? [], output.branchAction.target, parseBranchModelId(model)?.baseModelId ?? model)
+      : { ok: false as const, message: NO_BRANCHES_MESSAGE };
+    const hash = closeTarget.ok ? hashApprovalPreview({ output, closeTarget: closeTarget.branch.modelId }) : outputHash(output);
+    return { output, check, change, hash, closeTarget };
+  }
   const refused = refusedBatch(check);
   if (refused) return { refused: refused.message, kernel_code: refused.kernel_code, element_ids: refused.element_ids };
   let clashes = await reportClashes?.();
@@ -1249,7 +1263,8 @@ async function rebaseMarkupWarning(helpers: ScriptToolHelpers, extra: unknown, p
   }
 }
 
-function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel): string | null {
+function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel, closeTarget: Checked["closeTarget"], writeRefusal?: string): string | null {
+  if (writeRefusal && action.action !== "checkout") return writeRefusal;
   if (!run.branchesAvailable) return NO_BRANCHES_MESSAGE;
   const known = run.branches ?? [];
   if (action.action === "create") {
@@ -1270,6 +1285,7 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel): 
     }
     return null;
   }
+  if (action.action === "close") return closeTarget?.ok ? null : closeTarget?.message ?? NO_BRANCHES_MESSAGE;
   if (action.action === "rebase_from_main") {
     const current = run.branchRef ?? null;
     if (!current) {
@@ -1290,7 +1306,7 @@ function validateBranchActionLive(action: ScriptBranchAction, run: RunOnModel): 
   return null;
 }
 
-function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction, current: BranchRef | null): string {
+function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction, current: BranchRef | null, closing?: BranchRef): string {
   if (action.action === "create") {
     return `create hosted branch "${action.name}" on model ${modelId}${action.fromRevision !== undefined ? ` from Rev ${action.fromRevision}` : ""}`;
   }
@@ -1298,6 +1314,9 @@ function branchActionApprovalSummary(modelId: string, action: ScriptBranchAction
     return action.target.toLowerCase() === "main"
       ? `switch active branch to Main on model ${modelId}`
       : `switch active branch to "${action.target}" on model ${modelId}`;
+  }
+  if (action.action === "close") {
+    return `close hosted branch "${closing?.name ?? action.target}" (${action.target}) on model ${modelId} (it keeps its history and becomes read-only; nothing is deleted)${action.reason ? `: ${action.reason}` : ""}`;
   }
   const name = current ? `"${current.name}" (${current.branchId})` : "current branch";
   if (action.action === "rebase_from_main") {
@@ -1543,9 +1562,11 @@ function searchHits(query: string) {
   return [...sending, ...found];
 }
 
+type ReferenceLookup = Partial<Record<"example" | "command" | "topic" | "search" | "namespace", string | undefined>> & { offset?: number | undefined };
+
 /** Detailed answers run synchronously inside the model's pack scope. */
-function referenceDetail(args: { example?: string | undefined; command?: string | undefined; topic?: string | undefined; search?: string | undefined; namespace?: string | undefined }, note?: string): ToolResult | null {
-  const found = referenceDetailBody(args);
+function referenceDetail(args: ReferenceLookup, note?: string): ToolResult | null {
+  const found = referenceDetailBody(args, note ? jsonBytes({ note }) : 0);
   return found === null ? null : json(note ? { ...found, note } : found);
 }
 
@@ -1564,7 +1585,7 @@ function inspectIgnoredNote(args: { grep?: string | undefined; namespace?: strin
   return `${INSPECT_READS} (script_id, or library: "read" with key); they were not used for this lookup.${narrow}`;
 }
 
-function referenceDetailBody(args: { example?: string | undefined; command?: string | undefined; topic?: string | undefined; search?: string | undefined; namespace?: string | undefined }): object | null {
+function referenceDetailBody(args: ReferenceLookup, reservedBytes: number): object | null {
   if (args.example) {
     const x = kitExample(args.example);
     if (!x) {
@@ -1627,7 +1648,7 @@ function referenceDetailBody(args: { example?: string | undefined; command?: str
     return found;
   }
   if (args.namespace) {
-    const result = queryKitNamespace(args.namespace, args.search);
+    const result = queryKitNamespace(args.namespace, args.search, { offset: args.offset ?? 0, reservedBytes });
     if (!result) {
       const namespaces = kitNamespaceCatalog().filter((n) => n.namespace).map((n) => n.namespace);
       const didYouMean = nearNamespaceNames(args.namespace, 5);
@@ -2214,6 +2235,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
       inputSchema: {
         example: z.string().min(1).max(80).optional(),
         namespace: z.string().min(1).max(60).optional(),
+        offset: z.number().int().min(0).optional().describe("Use next_offset."),
         search: z.string().min(1).max(200).optional(),
           stage: z.enum(RECIPE_STAGES).optional(),
           target_add_ons: z.array(z.string()).optional(),
@@ -2230,6 +2252,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     },
     async (args, extra) => {
       try {
+        if (args.offset !== undefined && (!args.namespace || args.stage || args.example || args.command || args.topic || args.script_id || args.library)) {
+          return failure("Use offset only with a namespace and the same search and target_add_ons.");
+        }
           if (args.stage) {
             if (args.example || args.namespace || args.command || args.topic || args.library || args.key || args.version || args.script_id || args.lines || args.grep || args.context !== undefined) {
               return failure("Use a stage with optional search and target_add_ons, without other reference selectors.");
@@ -2281,7 +2306,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
     {
       title: "Check a script",
       annotations: READ_ONLY_TOOL,
-      description: "Lint and syntax of a script with line numbers, kit calls and commands that don't exist, and what its reads send (with model_id); or the kernel's checks on an output. Runs and saves nothing. The answer's script_id names the script in later calls.",
+      description: "Check syntax, kit calls, commands and reads (with model_id) or validate output against the kernel. No run or save. Reuse script_id as script.id.",
       inputSchema: { project_id: target.project_id.optional(), model_id: target.model_id.optional(), ...BRANCH_ARG, ...area, script: scriptArg.optional(), selection: selectionArg, output: z.record(z.string(), z.unknown()).optional() },
     },
     async (args, extra) => {
@@ -2790,7 +2815,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (got.output.kind === "branch_action") {
           const liveProblem = !effectiveModelId
             ? "Branch actions require model_id."
-            : validateBranchActionLive(got.output.branchAction, run);
+            : validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers.branchWriteRefusal);
           const ok = got.check.ok && liveProblem === null;
           const ownerWarning = ok && !args.level && !args.zone && got.output.branchAction.action === "rebase_from_main"
             ? await rebaseMarkupWarning(helpers, extra, args.project_id, run)
@@ -2800,6 +2825,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             kind: "branch_action" as const,
             label: got.output.label,
             branch_action: got.output.branchAction,
+            ...(got.closeTarget?.ok ? { close_target: { id: got.closeTarget.branch.branchId, name: got.closeTarget.branch.name, model_id: got.closeTarget.branch.modelId } } : {}),
             ...(ownerWarning ? { markup_warning: ownerWarning } : {}),
             ...branchMeta,
             checks: checkLines(got.check),
@@ -3021,12 +3047,19 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const allowPriv = run.slice.includePrivateNotes === true;
         if ("stopped" in got) return json({ ...stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source), ...unattempted });
         if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, element_ids: got.element_ids, ...blockingDecisionFields(got.refused, run.head, allowPriv), nothing_changed: true, ...unattempted });
+        if (got.closeTarget && !got.closeTarget.ok) {
+          return json({ status: "refused", kind: "branch_action", action: "close", message: got.closeTarget.message, nothing_changed: true });
+        }
         const differs = mismatch(pinnedArgs, got, run, strictRevision, resolved.script.reads);
         if (differs) return json({ ...differs, nothing_changed: true, ...unattempted });
         const rebasedFrom = !strictRevision && run.slice.revision > args.base_revision ? args.base_revision : undefined;
         if (got.output.kind === "branch_action") {
-          const branchAction = got.output.branchAction;
-          const liveProblem = validateBranchActionLive(branchAction, run);
+          const liveProblem = validateBranchActionLive(got.output.branchAction, run, got.closeTarget, helpers.branchWriteRefusal);
+          // Dispatch by composite id even if the caller supplied a name. A host can
+          // await a human decision here, during which that name can change hands.
+          const branchAction = got.output.branchAction.action === "close" && got.closeTarget?.ok
+            ? { ...got.output.branchAction, target: got.closeTarget.branch.modelId }
+            : got.output.branchAction;
           if (liveProblem) {
             return json({ status: "refused", kind: "branch_action", action: branchAction.action, message: liveProblem, nothing_changed: true });
           }
@@ -3041,10 +3074,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             tool: SCRIPT_APPLY_TOOL,
             projectId: normArgs.project_id,
             modelId: normArgs.model_id,
-            summary: branchActionApprovalSummary(normArgs.model_id, branchAction, run.branchRef ?? null),
-            tier: branchAction.action === "propose_merge" ? "ask_every_time" : "session_allowed",
+            summary: branchActionApprovalSummary(normArgs.model_id, branchAction, run.branchRef ?? null, got.closeTarget?.branch),
+            tier: branchAction.action === "propose_merge" || branchAction.action === "close" ? "ask_every_time" : "session_allowed",
             outputEvidence: { baseRevision: run.slice.revision, previewHash, outputHash: args.output_hash },
             ...(branchAction.action === "propose_merge" ? { reasons: ["Proposing a merge to Main requires approval each time."] } : {}),
+            ...(branchAction.action === "close" ? { reasons: [BRANCH_CLOSE_APPROVAL_REASON] } : {}),
           });
           if (declined) return declined;
           const branchActions = await (helpers.branches ?? fallbackBranchActions)(extra as never, normArgs.project_id);
@@ -3061,6 +3095,14 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               }
               if (branchAction.action === "checkout") {
                 return branchActions.checkout({ session, target: branchAction.target });
+              }
+              if (branchAction.action === "close") {
+                const closeFn = branchActions.close ?? closeBranchSession;
+                return closeFn({
+                  session,
+                  target: branchAction.target,
+                  ...(branchAction.reason ? { reason: branchAction.reason } : {}),
+                });
               }
               if (branchAction.action === "rebase_from_main") {
                 const rebaseFn = branchActions.rebaseFromMain ?? rebaseBranchSession;
@@ -3121,6 +3163,24 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               auto_merged_ids: branchResult.autoMergedIds,
               message: branchResult.message,
               ...(rebasedFrom !== undefined ? { rebased_from_revision: rebasedFrom } : {}),
+            });
+          }
+          if (branchResult.status === "closed") {
+            return json({
+              status: "saved",
+              kind: "branch_action",
+              action: branchAction.action,
+              branch_result: "closed",
+              branch: {
+                id: branchResult.branch.branchId,
+                name: branchResult.branch.name,
+                state: branchResult.branch.state,
+                base_revision: branchResult.branch.baseRevision,
+              },
+              ...(branchResult.thread ? { thread: branchResult.thread } : {}),
+              ...(branchAction.action === "close" && branchAction.reason ? { reason: branchAction.reason } : {}),
+              history_kept: true,
+              message: branchResult.message,
             });
           }
           if (branchResult.status === "proposed") {

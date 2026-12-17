@@ -42,6 +42,7 @@ export type { DesignOptionBrief, DesignOptionEvidence } from "@permitzip/bim-ker
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";
+export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export * from "./kit-cost";
 export * from "./kit-schedule";
@@ -51,7 +52,7 @@ export * from "./kit-mechanical";
 export * from "./kit-thermal";
 export * from "./kit-civil";
 export * from "./kit-rendering";
-export { branches, type BranchCheckoutSpec, type BranchCreateSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution } from "./kit-branches";
+export { branches, type BranchCheckoutSpec, type BranchCloseSpec, type BranchCreateSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution } from "./kit-branches";
 export * from "./self-clash";
 export * from "./native-first-check";
 export * from "./lint";
