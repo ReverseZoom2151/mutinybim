@@ -134,7 +134,7 @@ describe("examples: every showcase script runs through the core tools", () => {
   }, 120_000);
 
   it("concrete-foundation-design refuses a pile cap at F2B even with the same mark and dimensions", async () => {
-    const model = createShowcaseDemoModel("cap-at-f2b");
+    const model = freshShowcase("cap-at-f2b");
     const pad = model.elements["ftg-2b"];
     if (pad?.kind !== "component") throw new Error("Missing F2B");
     const cap = { ...model, elements: { ...model.elements, [pad.id]: { ...pad, classId: "struct.pile_cap" } } };
