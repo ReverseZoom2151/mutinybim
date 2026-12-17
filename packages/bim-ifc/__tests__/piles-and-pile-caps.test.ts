@@ -16,7 +16,8 @@ import { fieldProviderRegistry, type ModelState } from "@permitzip/bim-kernel";
 import { importIfc, danglingReferences, type ReadEntity, type StepFile } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { hostModel } from "./i9-fixtures";
-import { exported, num, ofType, ref, refs, text } from "./a13a-ifc-support";
+import { derivedIfcGuid } from "../src/guid";
+import { PROJECT, exported, num, ofType, ref, refs, text } from "./a13a-ifc-support";
 
 const FT = 304.8;
 const IN = 25.4;
@@ -157,6 +158,10 @@ describe("exportIfc: piles and pile caps", () => {
       const type = footingType(file, footing);
       expect(text(footing, 8)).toBe(subtype);
       expect(text(type, 9)).toBe(subtype);
+      // A partial export, or adding a cap before a pad, must not transfer the
+      // existing pad type's GlobalId to another subtype.
+      const legacy = "type:etype:shared|IfcFooting";
+      expect(text(type, 0)).toBe(derivedIfcGuid(PROJECT.id, mark === "pad" ? legacy : `${legacy}|PILE_CAP`));
       expect(footingType(file, productNamed(file, "IFCFOOTING", `${mark}2`)).id).toBe(type.id);
       expect(num(extrusionOf(file, footing), 3)).toBeCloseTo(508, 3);
     }

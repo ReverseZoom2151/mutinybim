@@ -1033,12 +1033,16 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   // `userDefined` says what a USERDEFINED type is when it has no `elementType` of its own: what its occurrences say in ObjectType.
   const writeType = (baseKey: string, entity: string, predefined: string | null, name: string, elementType: string | null, bag: PropertyBag | null, extra: Readonly<Record<string, StepValue>> = {}, userDefined: string | null = null): { ref: StepRef; guid: string; members: StepRef[] } => {
     // One model type can serve several subtypes of the same entity (e.g. pad footings and pile caps).
-    // Keep the original GlobalId for a single subtype. Only split off incompatible IFC types.
     const members = predefinedTypes(entity);
     const predefinedType = predefined && members.has(predefined) ? predefined : "NOTDEFINED";
+    // Reserve the pre-existing footing type identity for pads, even when
+    // the first (or only) occurrence in a partial export is a pile cap.
+    // Type property sets and relationships derive their IDs from this key too.
+    const footing = entity === "IfcFootingType";
     const first = typeObjects.get(baseKey);
-    const key = first && first.predefinedType !== predefinedType ? `${baseKey}|${predefinedType}` : baseKey;
-    const existing = key === baseKey ? first : typeObjects.get(key);
+    const qualify = footing ? predefinedType !== "PAD_FOOTING" : first && first.predefinedType !== predefinedType;
+    const key = qualify ? `${baseKey}|${predefinedType}` : baseKey;
+    const existing = qualify ? typeObjects.get(key) : first;
     if (existing) return existing;
     const guid = guids.derived(`type:${key}`);
     const sets = bag && !bag.empty ? writeSets(g, units, bag, (n) => guids.derived(`set:type:${key}:${n}`)) : [];
