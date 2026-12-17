@@ -87,6 +87,9 @@ describe("building.pile and pile caps", () => {
   it("is in the reference, with a worked example script", () => {
     const names = KIT_ENTRIES.map((e) => e.name);
     expect(names).toContain("building.pile");
+    const caps = searchReference("pile cap", 3).map((hit) => hit.name);
+    expect(caps).toContain("building.footing");
+    expect(caps).toContain("building.pile");
     expect(searchReference("pile cap over four piles", 3)).toContainEqual(expect.objectContaining({ kind: "example", name: "piles-and-pile-caps" }));
     expect(KIT_EXAMPLES.find((x) => x.name === "piles-and-pile-caps")?.source).toMatch(/building\.pile\(/);
   });
