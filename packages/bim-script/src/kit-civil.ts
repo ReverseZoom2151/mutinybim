@@ -1,10 +1,11 @@
-import { type Command } from "@permitzip/bim-kernel";
+import { type Command, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { type RunResult } from "@permitzip/bim-calc";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlanPoint } from "./kit-building";
 import { documents } from "./kit-documents";
 import { levelOf } from "./levels";
+import { onWorking } from "./working";
 
 /**
  * `civil`: site engineering, grading authoring, earthwork, hydrology,
@@ -416,6 +417,98 @@ export interface CivilExportLandXmlSpec {
   readonly projectName?: string;
 }
 
+/** The civil plan graphics a floor/site plan draws (`view.props.civilSite`), as `civil.setSitePlanGraphics` sets them. */
+export const CIVIL_SITE_PLAN_MODES = ["off", "site_plan", "grading", "esc", "landscaping", "utilities", "photometrics"] as const;
+export type CivilSitePlanMode = (typeof CIVIL_SITE_PLAN_MODES)[number];
+
+export interface CivilSitePlanGraphicsSpec {
+  /**
+   * What the plan draws: `"site_plan"` (C-100 parcel bearings, setbacks, easements, parking striping, swept path),
+   * `"grading"` (contours, FFE and elevation datum note), `"esc"`, `"landscaping"`, `"utilities"`,
+   * `"photometrics"` (halftoned civil context), or `"off"`. Absent: keeps the view's current mode.
+   */
+  readonly mode?: CivilSitePlanMode;
+  /** Mask the building interior with a white fill and bold footprint, titled with the selected finished floor when given. Default true. */
+  readonly maskBuildingInterior?: boolean;
+  /** Draw parcel boundary bearing/distance labels (`L1..Ln`) on the plan (site_plan). Default true. */
+  readonly showMetesAndBounds?: boolean;
+  /** Draw 9'×18' parking stall striping and ADA aisles in parking bays (site_plan). Default true. */
+  readonly showParkingStriping?: boolean;
+  /** Draw the fire-apparatus swept-path envelope (site_plan). Default true. */
+  readonly showSweptPath?: boolean;
+  /** E&SC: show only this construction stage's BMPs (`construction_stage` id). */
+  readonly escStageId?: string;
+  /** Draw the compact legend (and, on grading, the elevation datum note). Default true. */
+  readonly showLegend?: boolean;
+  /**
+   * `"datum"`: contours, spot grades and FFE print in the site's vertical datum (`building.setSiteCrs`
+   * `verticalDatum` + `projectBaseElevation`), e.g. `FFE 115.00' NAVD88`. `"project"` (default): project elevations.
+   */
+  readonly elevations?: "datum" | "project";
+  /** Flat slab whose top is the finished floor. Omit to keep the current selection or pass null to clear it. */
+  readonly finishedFloorSlabId?: string | null;
+}
+
+const CIVIL_SITE_PLAN_KEYS = ["mode", "maskBuildingInterior", "showMetesAndBounds", "showParkingStriping", "showSweptPath", "escStageId", "showLegend", "elevations", "finishedFloorSlabId"] as const;
+
+/** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
+export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
+
+type SiteRuleBasis = { readonly id: string; readonly basis: string };
+export type CivilSiteConstraint = SiteRuleBasis & (
+  | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
+  | { readonly kind: "parcel_footprint"; readonly parcel: CivilSiteEvidencePin; readonly footprint: CivilSiteEvidencePin }
+  | { readonly kind: "phase_footprint"; readonly parcel: CivilSiteEvidencePin; readonly footprint: CivilSiteEvidencePin; readonly limit: CivilSiteEvidencePin; readonly stage: CivilSiteEvidencePin }
+  | { readonly kind: "access_grade"; readonly line: CivilSiteEvidencePin; readonly maxGradePct: number; readonly maxCrossSlopePct: number }
+  | { readonly kind: "drainage_grade"; readonly line: CivilSiteEvidencePin; readonly minFallPct: number }
+  | { readonly kind: "sampled_utility_cover"; readonly surface: CivilSiteEvidencePin; readonly segment: CivilSiteEvidencePin; readonly level: CivilSiteEvidencePin; readonly system: CivilSiteEvidencePin; readonly minimum: Measure; readonly step: Measure }
+  | { readonly kind: "external_evidence"; readonly role: "foundation_ground_and_reactions" | "roof_loads_and_clearance" | "utility_owner_approval"; readonly reference: string }
+);
+
+export interface CivilSiteConstraintsSpec {
+  readonly site: CivilSiteEvidencePin;
+  readonly datum: string;
+  readonly rules: readonly CivilSiteConstraint[];
+}
+
+export interface CivilSiteConstraintsReport {
+  readonly schema: "civil-site-constraints/1";
+  readonly modelId: string;
+  readonly revision: number;
+  readonly site: CivilSiteEvidencePin;
+  readonly datum: string;
+  readonly rows: readonly {
+    readonly criterion: SiteRuleBasis & { readonly kind: CivilSiteConstraint["kind"] };
+    readonly status: "meets" | "does_not_meet" | "unresolved";
+    readonly message: string;
+    readonly measurements?: Readonly<Record<string, number>>;
+  }[];
+  readonly counts: { readonly meets: number; readonly doesNotMeet: number; readonly unresolved: number };
+  /** Canonical checksum of the report without this field, not a signature or approval. */
+  readonly sha256: string;
+}
+
+function evidenceLength(value: Measure, what: string): number {
+  if (value?.kind !== "length") throw new ScriptRunError(what + " must be a length measure.");
+  return measureIn(value, "mm");
+}
+
+function siteConstraintIn(rule: CivilSiteConstraint) {
+  switch (rule.kind) {
+    case "elevation": {
+      const { at, minimum, maximum, ...basis } = rule;
+      return { ...basis, xMm: evidenceLength(at.x, "Model X"), yMm: evidenceLength(at.y, "Model Y"),
+        minMm: evidenceLength(minimum, "Minimum shared elevation"), maxMm: evidenceLength(maximum, "Maximum shared elevation") };
+    }
+    case "sampled_utility_cover": {
+      const { minimum, step, ...basis } = rule;
+      return { ...basis, minimumMm: evidenceLength(minimum, "Minimum pipe cover"), stepMm: evidenceLength(step, "Cover sample step") };
+    }
+    default:
+      return rule;
+  }
+}
+
 export const civil = {
   /** Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements. */
   importLandXml(ctx: ScriptContext, spec: CivilImportLandXmlSpec): void {
@@ -477,7 +570,7 @@ export const civil = {
     return ctx.read("civil.terrain_wall_findings", { id, toleranceMm: lengthMm(tolerance, "Wall contact tolerance") });
   },
 
-  /** Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with optional pad exclusions and surface compositing; returns its element id. */
+  /** Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with optional pad exclusions and surface compositing; returns its element id. An existing-ground surface (`role: "existing"`) is created in the first phase. */
   buildGradingSurface(ctx: ScriptContext, spec: CivilBuildGradingSurfaceSpec): string {
     const id = spec.id ?? slugId("gs", spec.name);
     const levelId = spec.level !== undefined ? levelOf(ctx, spec.level) : undefined;
@@ -542,8 +635,13 @@ export const civil = {
     return ctx.calc({ calc: "civil.earthwork_balance", inputs });
   },
 
-  /** Reads feature lines, live grading spot/slope annotation counts, and grading/ADA compliance findings (`civil.grading_diagnostics`). */
-  gradingDiagnostics(ctx: ScriptContext, options: { readonly surfaceId?: string } = {}): unknown {
+  /**
+   * Reads feature lines, live grading spot/slope annotations (count, `spot_labels`, `elevation_datum`), and
+   * grading/ADA compliance findings (`civil.grading_diagnostics`). Request `elevations: "datum"` to read
+   * spots in a tied vertical datum. Existing reads use project elevations.
+   */
+  gradingDiagnostics(ctx: ScriptContext, options: { readonly surfaceId?: string; readonly elevations?: "datum" | "project" } = {}): unknown {
+    if (options.elevations !== undefined && options.elevations !== "datum" && options.elevations !== "project") throw new ScriptRunError('civil.gradingDiagnostics: elevations must be "datum" or "project".');
     return ctx.read("civil.grading_diagnostics", options);
   },
 
@@ -643,6 +741,16 @@ export const civil = {
   /** Reads pipe cover depths and 3D utility crossing clearances (`civil.site_diagnostics`). */
   siteDiagnostics(ctx: ScriptContext, options: { readonly surfaceId?: string } = {}): unknown {
     return ctx.read("civil.site_diagnostics", options);
+  },
+
+  /** Capture exact native-record ids and SHA-256 pins in input order. Missing or omitted slice records return null. */
+  siteEvidencePins(ctx: ScriptContext, ids: readonly string[]): readonly (CivilSiteEvidencePin | null)[] {
+    return ctx.read("civil.site_evidence_pins", ids);
+  },
+
+  /** Compare native evidence to exact supplied site criteria. A match is not engineering sign-off. */
+  siteConstraints(ctx: ScriptContext, spec: CivilSiteConstraintsSpec): CivilSiteConstraintsReport {
+    return ctx.read("civil.site_constraints", { ...spec, rules: spec.rules.map(siteConstraintIn) });
   },
 
   /** Places the live HEC-22 Inlet Capacity Curve sheet chart (`civil.inlet_capacity_curve`) onto `sheet`. */
@@ -775,7 +883,7 @@ export const civil = {
     return ctx.read("civil.export_landxml", options);
   },
 
-  /** Creates a civil site-plan, zoning, easement, parking, E&SC, or landscape zone on a level with optional parameters and construction stage. */
+  /** Creates a civil site-plan, zoning, easement, parking, E&SC, or landscape zone on a level with optional parameters and construction stage. Parcel, setback and easement zones are site context, created in the first phase. */
   siteZone(ctx: ScriptContext, spec: CivilSiteZoneSpec): string {
     const levelId = levelOf(ctx, spec.level ?? "Level 1");
     const zoneId = spec.id ?? slugId("zone", spec.name);
@@ -880,6 +988,41 @@ export const civil = {
       elementIds: [parcelId],
       values,
     } as unknown as Command);
+  },
+
+  /**
+   * Sets a floor/site plan view's civil plan graphics (`view.props.civilSite`): the overlay mode (site plan,
+   * grading, E&SC, landscaping, utilities, photometrics), its switches, and whether elevations print in the
+   * site's vertical datum. Merges with what the view already has; returns the view's id. `view` is a plan
+   * view's id or name (create one with `documents.planView`).
+   */
+  setSitePlanGraphics(ctx: ScriptContext, view: string, spec: CivilSitePlanGraphicsSpec): string {
+    const unknown = Object.keys(spec).filter((k) => !(CIVIL_SITE_PLAN_KEYS as readonly string[]).includes(k));
+    if (unknown.length > 0) throw new ScriptRunError(`civil.setSitePlanGraphics: unknown option ${unknown.map((k) => `"${k}"`).join(", ")}. Known: ${CIVIL_SITE_PLAN_KEYS.join(", ")}.`);
+    if (spec.mode !== undefined && !(CIVIL_SITE_PLAN_MODES as readonly string[]).includes(spec.mode)) {
+      throw new ScriptRunError(`civil.setSitePlanGraphics: mode "${String(spec.mode)}" isn't one of ${CIVIL_SITE_PLAN_MODES.join(", ")}.`);
+    }
+    if (spec.elevations !== undefined && spec.elevations !== "datum" && spec.elevations !== "project") {
+      throw new ScriptRunError(`civil.setSitePlanGraphics: elevations must be "datum" or "project", got "${String(spec.elevations)}".`);
+    }
+    const target = onWorking(ctx, "civil.setSitePlanGraphics", (model) => {
+      const direct = model.elements[view];
+      const key = view.trim().toLowerCase();
+      const matches = direct?.kind === "view"
+        ? (direct.deleted ? [] : [direct])
+        : Object.values(model.elements).filter((e): e is ViewElement => e.kind === "view" && !e.deleted && e.name.trim().toLowerCase() === key);
+      if (matches.length > 1) throw new ScriptRunError(`civil.setSitePlanGraphics: more than one view named "${view}". Give its id.`);
+      const found = matches[0];
+      if (!found) throw new ScriptRunError(`civil.setSitePlanGraphics: no view "${view}" in what the script reads (give its id, or add "view" to reads.kinds).`);
+      if (found.viewType !== "floor_plan") throw new ScriptRunError(`civil.setSitePlanGraphics: "${found.name}" is a ${found.viewType.replace(/_/g, " ")}; civil site graphics draw on floor/site plans.`);
+      return found;
+    });
+    const current = ((target.props as { readonly civilSite?: Record<string, unknown> } | undefined)?.civilSite ?? {}) as Record<string, unknown>;
+    const next: Record<string, unknown> = { ...current };
+    for (const k of CIVIL_SITE_PLAN_KEYS) if (spec[k] !== undefined) next[k] = spec[k];
+    if (next.mode === undefined) throw new ScriptRunError(`civil.setSitePlanGraphics: "${target.name}" has no civil graphics yet; give a mode ("site_plan", "grading", "esc", …).`);
+    ctx.edit({ type: "set_view_properties", viewId: target.id, props: { civilSite: next } as ViewProps });
+    return target.id;
   },
 
   /** Reads combined live commercial site compliance (zoning/FAR/open-space/parking/ADA/ITE trips, phased E&SC, landscaping) via `civil.site_compliance`. */

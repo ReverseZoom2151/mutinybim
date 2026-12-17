@@ -117,3 +117,22 @@ it("cannot clear a required signature with a review and requires a new signature
   const replacement = buildDeliverableMatrix(model, required, receipts([arch, structure, field], true), lookup);
   expect(buildPhaseReadiness(replacement, plan).rows[0]!.blockers).toEqual([{ kind: "sign-deliverable", scope }]);
 });
+
+it.each(["sha384:" + "a".repeat(96), "sha512:" + "a".repeat(128)])("accepts complete waiver artifact pins and checks their bytes for %s", (digest) => {
+  const source = { ...template, waivers: [{ ...structure, decisionRef: "temporary", reason: "Pending review." }] };
+  const intake = receipts();
+  const artifact = { ...intake.receipts!.find((row) => row.discipline === "support")!.artifact, digest };
+  const current = matrix({
+    receipts: intake.receipts!.map((r) => r.discipline === "support" ? { ...r, artifact } : r),
+    reviews: intake.reviews!.map((r) => r.discipline === "support" ? { ...r, artifact } : r),
+  }, source);
+  const check = (pin: string) => {
+    const waiverWindow = { decisionRef: "temporary", expiresAt: "2026-12-15T00:00:00.000Z", artifact: { ...artifact, digest: pin } };
+    const temporary = { ...plan, phases: plan.phases.map((p) => p.id === "basis" ? { ...p,
+      deliverables: [arch, { ...structure, owner: checker, allowWaiver: true, waiverWindow }] } : p) };
+    return buildPhaseReadiness(current, temporary, { asOf: "2026-12-14T23:59:59.999Z" }).rows[0]!;
+  };
+  expect(check(digest).basisDigest).toMatch(/^sha256:[0-9a-f]{64}$/);
+  expect(check(digest.slice(0, -1) + "b").blockers).toEqual([{ kind: "waiver-stale", scope: structure, owner: checker }]);
+  expect(() => check(digest.slice(0, -1))).toThrow(/complete digest/);
+});

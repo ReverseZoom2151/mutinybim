@@ -1,8 +1,9 @@
 import { asElementId, type BimElement } from "../../types";
 import { add3, dir3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
-import type { RunFitting, RunPoint, RunSegment, RunSize } from "../types";
-import { pipeFittingBody } from "../pipe/geometry";
-import { pipeDims } from "../pipe/specs";
+import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
+import { activePackSet } from "../../packs/scope";
+import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "../../packs/set";
+import { drawnWidth, pipeFittingBody } from "../pipe/geometry";
 import { resolveFitting, type FittingFamily, type ResolvedFitting } from "./library";
 
 /**
@@ -191,12 +192,11 @@ function dims(size: RunSize): { w: number; h: number; shape: RingShape | null } 
       return { w: size.width, h: size.height, shape: size.shape };
     case "round":
       return { w: size.diameter, h: size.diameter, shape: "round" };
+    case "conduit":
     case "pipe": {
-      const od = pipeDims(size).odMm;
+      const od = drawnWidth(size);
       return { w: od, h: od, shape: null };
     }
-    case "conduit":
-      return { w: size.tradeSizeMm, h: size.tradeSizeMm, shape: null };
   }
 }
 
@@ -252,7 +252,8 @@ export function elbowFrame(f: Pick<RunFitting, "id" | "ports">, elements: Elemen
   const normal = unit3(n);
   const riser = isPlumb(tin) ? linkedWidthAxisOf(elements, f, pa) : null;
   const widthAxisIn = riser ?? widthAxisFor(tin, widthAxisFor(tout, p3(0, 1, 0)));
-  const d = dims(pa.size);
+  // Stored r_over_w is a ratio to the trade size. Only the ring grows with the outside diameter.
+  const d = "tradeSizeMm" in pa.size ? { w: pa.size.tradeSizeMm, h: pa.size.tradeSizeMm } : dims(pa.size);
   // Width square to the plane of the turn: the height is what bends.
   const widthOutOfPlane = Math.abs(dot3(widthAxisIn, normal)) > 0.5;
   return { turnDeg, tin, tout, normal, widthAxisIn, planeDim: widthOutOfPlane ? d.h : d.w, depthDim: widthOutOfPlane ? d.w : d.h };
@@ -402,6 +403,29 @@ function transitionSides(elements: Elements, f: RunFitting): { near: RunFitting[
   return { near: pb, far: pa };
 }
 
+/** Reach at the anchor of a transition. Adjacent transitions can share their
+ * zero-reach faces. Walk through any preceding far faces without recursively
+ * building their bodies, even on incomplete or cyclic imported runs. */
+function transitionReach(elements: Elements, link: PortRef | undefined): number {
+  let reach = 0;
+  let seen: Set<string> | undefined;
+  while (link) {
+    const other = elements[link.elementId];
+    if (other?.kind !== "run_fitting") break;
+    if (other.fittingType !== "transition") return reach + (fittingBody(elements, other).takeoffs[link.port] ?? 0);
+    const sides = transitionSides(elements, other);
+    if (!sides || sides.far.id !== link.port) break;
+    if (seen?.has(other.id)) return 0;
+    (seen ??= new Set()).add(other.id);
+    const rf = resolveFitting(systemOf(elements, other), other);
+    if (!rf) break;
+    if (rf.family.geometry === "pipe_fitting") return reach + (fittingBody(elements, other).takeoffs[link.port] ?? 0);
+    reach += transitionShape(sides.near.size, sides.far.size, rf).lengthMm;
+    link = sides.near.link;
+  }
+  return reach;
+}
+
 function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): FittingBody {
   const sides = transitionSides(elements, f);
   if (!sides) return emptyBody(f, rf.family);
@@ -410,7 +434,11 @@ function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting):
   const t = unit3(far.direction);
   const w = widthAxisFor(t, linkedWidthAxisOf(elements, f, far) ?? linkedWidthAxisOf(elements, f, near) ?? RISER_DEFAULT_WIDTH_AXIS);
   const h = unit3(cross3(t, w));
-  const start = near.position;
+  // What it joins may reach past the shared node: an elbow's take-off does. The body starts at
+  // that face, so neither body is drawn inside the other, and the far side carries the reach so
+  // the piece behind the transition is cut back by both.
+  const reach = transitionReach(elements, near.link);
+  const start = reach > 0 ? add3(near.position, scale3(t, reach)) : near.position;
   const end = add3(add3(add3(start, scale3(t, shape.lengthMm)), scale3(w, shape.shiftW)), scale3(h, shape.shiftH));
   const rings = [ring(start, t, w, near.size), ring(end, t, w, far.size)];
   return {
@@ -418,7 +446,7 @@ function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting):
     tubes: [{ rings, faceted: true }],
     plates: [],
     faces: { [near.id]: { center: start, normal: near.direction, size: near.size }, [far.id]: { center: end, normal: far.direction, size: far.size } },
-    takeoffs: { [near.id]: 0, [far.id]: shape.lengthMm },
+    takeoffs: { [near.id]: 0, [far.id]: shape.lengthMm + reach },
     lengthMm: shape.lengthMm,
   };
 }
@@ -670,6 +698,8 @@ function systemOf(elements: Elements, f: RunFitting) {
 }
 
 interface BodyMemo {
+  readonly set: PackSet;
+  readonly revision: number;
   /** Every element the body was built from, as it was then (undefined: it was absent). */
   readonly reads: ReadonlyArray<readonly [string, BimElement | undefined]>;
   readonly body: FittingBody;
@@ -684,7 +714,9 @@ const bodyMemo = new WeakMap<RunFitting, BodyMemo>();
  */
 export function fittingBody(elements: Elements, f: RunFitting): FittingBody {
   const memo = bodyMemo.get(f);
-  if (memo && memo.reads.every(([id, el]) => elements[id] === el)) return memo.body;
+  const set = activePackSet();
+  const revision = firstPartyBaseRevision();
+  if (memo && memo.set === set && memo.revision === revision && !packSetReadsRecorded() && memo.reads.every(([id, el]) => elements[id] === el)) return memo.body;
   const reads = new Map<string, BimElement | undefined>();
   const tracked = new Proxy(elements, {
     get(target, key, receiver) {
@@ -698,7 +730,7 @@ export function fittingBody(elements: Elements, f: RunFitting): FittingBody {
     },
   });
   const body = buildFittingBody(tracked, f);
-  bodyMemo.set(f, { reads: [...reads], body });
+  bodyMemo.set(f, { set, revision, reads: [...reads], body });
   return body;
 }
 
