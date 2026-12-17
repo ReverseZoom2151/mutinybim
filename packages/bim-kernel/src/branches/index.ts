@@ -6,3 +6,4 @@ export * from "./design-options";
 export * from "./merge-types";
 export * from "./merge";
 export * from "./merge-deps";
+export * from "./merge-into";

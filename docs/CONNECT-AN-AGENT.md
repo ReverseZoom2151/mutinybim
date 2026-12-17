@@ -40,7 +40,7 @@ assistant learns the kit instead of a hundred tools.
 
 | Tool | What it does |
 | --- | --- |
-| `bim_script_reference` | Start here, once per conversation. A short index: the workflow, the kit's functions by name, whether scripts can run here. Then `search` a topic, `topic` for one function or recipe whole, `command` for one command's fields, `example` for a whole script. |
+| `bim_script_reference` | Start here, once per conversation. A short index: the workflow, the kit's functions by name, whether scripts can run here. Use `namespace` to browse one part of the kit. If you get `next_offset`, repeat the same lookup with that value as `offset`. Use `search` to narrow the list, `topic` for one function or recipe whole, `command` for one command's fields, `example` for a whole script. |
 | `bim_check_output` | Lint and syntax of a script with line numbers, kit functions and commands that don't exist, what its reads would send, or the kernel's checks on an output. Runs nothing. |
 | `bim_run_script` | Runs a script and checks its output: a preview. Saves nothing; returns what would change, `apply_with` and the script's `script_id`. |
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |
@@ -49,6 +49,21 @@ assistant learns the kit instead of a hundred tools.
 | `bim_query_elements` | Elements by kind, class, area and discipline, with the facts an edit needs. |
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
+
+For sheet review, query `kinds: ["drawing_item"]`. Each row identifies its
+shape and `owner_id`. The first point is in paper mm on a sheet or model mm
+in a view, including plans, sections, elevations and details. For a computed
+table, `table_kind` identifies its source. Scoped tables also report
+`table_scope` and, for a level or zone, `table_scope_id`.
+
+The `text` preview contains up to 160 UTF-16 code units of authored text.
+For field blocks this is the template or table caption, before rendering.
+If `text_truncated` is true, use a script with
+`reads: { kinds: ["drawing_item"] }` on the same branch and revision.
+Find the item with `ctx.model.ofKind("drawing_item").find(item => item.id === id)`.
+Read `item.note.paragraphs` for rich text, `item.text` for plain text or
+`item.block.template` for field blocks. Report long text in slices to fit
+report limits.
 
 Add-on packs register more tools on the same server through the extension
 point (`BimToolPack` in `packages/bim-mcp/src/server.ts`), without touching

@@ -19,7 +19,7 @@ import { MM_PER_FT } from '../placement'
 import { parseLengthMm } from '../parse-feet'
 import type { LinkedSupply } from '../electrical/linked-supply'
 import { builtinEquipmentParameters, declareOnType, type EquipmentParameter } from '../equipment-list/parameters'
-import { displayText, inspectorSections, planParameterEdit, storedValue, type InspectorParameter, type InspectorSection } from './parameter-model'
+import { displayText, inspectorSections, keysEditedElsewhere, planParameterEdit, storedValue, type InspectorParameter, type InspectorSection } from './parameter-model'
 import { partTypeEditBlockedReason } from '../parts-list/part-edit'
 import { PartPositionControls, type PartPositionPreview } from './PartPositionControls'
 
@@ -77,6 +77,7 @@ const MARK = '__mark'
 /** The unit after a label: the v1 wording for a part's own number ("CFM", "V"), else the display unit. */
 function unitLabel(p: InspectorParameter): string | null {
   if (p.def?.kind === 'length') return p.displayUnit ?? 'ft'
+  if (p.displayUnit === 'kVA') return p.displayUnit
   if (p.def?.kind === 'number' && p.displayUnit === p.storedUnit) return p.def.unit && p.def.unit !== 'none' ? p.def.unit.toUpperCase() : null
   return p.displayUnit && p.displayUnit !== '1' ? p.displayUnit : null
 }
@@ -209,11 +210,11 @@ function PartInspectorFields(props: PartInspectorProps) {
     type !== null &&
     (type.category === 'mechanical_equipment' || type.category === 'plumbing_fixture' || type.category === 'electrical_equipment') &&
     type.connectors.some((c) => c.domain === 'electrical')
-  const UNIFIED_ELECTRICAL_KEYS = new Set(['electrical.disconnect_required', 'electrical.local_disconnect', 'electrical.disconnect_note'])
+  const editedElsewhere = keysEditedElsewhere(part, props.elements, { unifiedDisconnectCard: hasUnifiedDisconnectCard })
   const instanceSections = sections
     .map((s) => ({
       ...s,
-      parameters: s.parameters.filter((p) => p.scope === 'instance' && !(hasUnifiedDisconnectCard && UNIFIED_ELECTRICAL_KEYS.has(p.name))),
+      parameters: s.parameters.filter((p) => p.scope === 'instance' && !editedElsewhere.has(p.name)),
     }))
     .filter((s) => s.parameters.length > 0)
   const typeSections = sections.map((s) => ({ ...s, parameters: s.parameters.filter((p) => p.scope === 'type') })).filter((s) => s.parameters.length > 0)

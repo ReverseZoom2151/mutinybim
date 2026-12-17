@@ -1,4 +1,4 @@
-import { branchModelId, canonicalJson, compareNativeDesignOptionPair, type DesignOptionPairDelta } from "@permitzip/bim-kernel";
+import { actorSchema, branchModelId, canonicalJson, compareNativeDesignOptionPair, type DesignOptionPairDelta } from "@permitzip/bim-kernel";
 import type { SyncClient } from "../client";
 import { decodeSavedDesignOptionBatch, reopenSavedDesignOptionBatch, type SavedDesignOptionBatchReceipt } from "./saved-design-option-batch";
 
@@ -109,7 +109,8 @@ export class SavedDesignOptionCatalog<Principal> {
 
   private async grant(principal: Principal, exactId: string): Promise<OptionBatchCatalogGrant | null> {
     const grant = await this.access(principal, exactId);
-    return grant?.actorId.trim() && grant.reader.confirmedModel()?.modelId === exactId ? grant : null;
+    if (!grant || !actorSchema.shape.id.safeParse(grant.actorId).success || !grant.actorId.trim()) return null;
+    return grant.reader.confirmedModel()?.modelId === exactId ? grant : null;
   }
 
   private async verify(principal: Principal, base: OptionBatchCatalogGrant, baseModelId: string, serialized: string,

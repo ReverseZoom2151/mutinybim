@@ -14,7 +14,7 @@ import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
 import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
-import { makeQuantityPackage, QuantityPackageError } from "./quantity-package";
+import { makeQuantityPackage, makeQuantityPackageSet, QuantityPackageError, readQuantityPackageSelection } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
 import { runIssueVariantsCommand } from "./issue-variants";
 import { runProjectIntake } from "./project-intake";
@@ -77,8 +77,14 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
     --first-ids <id,id,...> --second-ids <id,id,...> --search-mm <n> [--section-z-mm <n>]
                                                 inspect selected cross-source clashes in the common saved datum, without model edits
   export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
+  score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes]
+                                                how an IFC file comes in, per object: native, redrawn or linked and why, and how
+                                                far each native body is from the original (10 mm, 2%); exit 1 when worse than --against
+  score compare <before.json> <after.json>      exit 1 when a number got worse
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
+  export quantities <file> --selection <pairs.json> --revision <n> --out <file.zip>
+                                                exact sheet/schedule pairs from one saved revision
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
@@ -99,7 +105,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "member", "main", "native"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "member", "main", "native", "no-shapes"]);
 
 export interface Parsed {
   readonly positional: readonly string[];
@@ -413,19 +419,26 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   if (format === "quantities") {
     const sheet = p.named.get("sheet");
     const viewId = p.named.get("schedule");
+    const selection = p.named.get("selection");
     const target = p.named.get("out");
     const revision = p.named.get("revision") ?? "";
     const snapshotSha256 = p.named.get("snapshot-sha256");
-    if (!file || !sheet || !viewId || !target || !/\.zip$/i.test(target) || !/^\d+$/.test(revision) ||
+    if (!file || (selection !== undefined ? !selection.trim() || sheet !== undefined || viewId !== undefined : !sheet || !viewId) ||
+        !target || !/\.zip$/i.test(target) || !/^\d+$/.test(revision) ||
         !Number.isSafeInteger(Number(revision)) || (snapshotSha256 !== undefined && !/^[0-9a-f]{64}$/.test(snapshotSha256))) {
-      throw new UsageError("mutiny export quantities <file> --sheet <number | id> --schedule <view id> --revision <n> --out <file.zip> [--snapshot-sha256 <hash>]");
+      throw new UsageError("mutiny export quantities <file> (--sheet <number | id> --schedule <view id> | --selection <pairs.json>) --revision <n> --out <file.zip> [--snapshot-sha256 <hash>]");
     }
     if (!io.writeNewFile) throw new Refusal("This host cannot write a new package without replacing an existing file.");
     if (await io.readFileIfExists(target)) throw new Refusal(`${target} is already there. Choose another filename.`);
     const model = await readModel(io, file);
-    const packed = await makeQuantityPackage(model, { sheet, viewId, revision: Number(revision), ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }) });
+    const snapshot = { revision: Number(revision), ...(snapshotSha256 === undefined ? {} : { snapshotSha256 }) };
+    const picked = selection ? readQuantityPackageSelection(await io.readFile(selection)) : undefined;
+    const packed = picked ? await makeQuantityPackageSet(model, { ...snapshot, selections: picked }) :
+      await makeQuantityPackage(model, { ...snapshot, sheet: sheet!, viewId: viewId! });
     if (!await io.writeNewFile(target, packed.bytes)) throw new Refusal(`${target} is already there. Choose another filename.`);
-    out({ status: "written", file: target, receipt: packed.receipt }, `Wrote ${target}: quantity workbook, drawing and report for ${sheet}, revision ${model.revision}.`);
+    out({ status: "written", file: target, receipt: packed.receipt }, picked
+      ? `Wrote ${target}: ${plural(picked.length, "sheet/schedule pair")} from revision ${model.revision}.`
+      : `Wrote ${target}: quantity workbook, drawing and report for ${sheet}, revision ${model.revision}.`);
     return 0;
   }
   if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
@@ -618,6 +631,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         out(result, JSON.stringify(result, null, 2));
         return result.status === "matches_reviewed_fields" ? 0 : 1;
       }
+      case "score":
+        return await (await import("./import-score")).runScoreCommand(io, parsed, out);
       case "examples":
         return cmdExamples(out);
       default:

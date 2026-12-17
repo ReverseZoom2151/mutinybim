@@ -1,10 +1,11 @@
 # Reviewing native design options
 
 Use the model's existing branch and saved-version workflow. Save a version of
-the base model. Start at least two native branches from that exact revision,
+Main. Start at least two native branches directly from that exact revision,
 edit them normally, and save a named version on each. Reopening an option
-means opening its branch and saved version. An edit on a branch after named
-save does not change the option previously reviewed.
+means opening its branch and saved version. Later edits leave the saved
+option unchanged. An option forked from another branch stays unreviewed
+even if its revision number matches Main.
 
 The script kit's `documents.measureDesignOption(ctx, brief)` reads one
 authorized slice. The worked `design-option-brief` example uses Showcase
@@ -100,9 +101,10 @@ server-side batch registry. Reopening does not use a newer branch head.
 Use `compareSavedDesignOptionBatches(leftJson, rightJson)` to distinguish
 same inputs with entirely new option pins, partially reused pins, the same
 option pins, and changed base, brief, recipe or declared constraint policy.
-That comparison reads the receipts but not their geometry or permissions.
-It establishes input and saved-version identity, not how the edits were made
-or who prepared the local file.
+A shared saved version with conflicting saver IDs stops the comparison.
+The digest detects changes to the contents. Anyone who rewrites a local file
+can also recalculate its digest. Reopen both receipts against authorized
+history to verify the saving actors and selected geometry.
 
 ## Host-owned shared option catalog
 
@@ -114,7 +116,8 @@ reuse the original entry and do not change the actor or time.
 
 Catalog listing and opening revalidate the caller's current base and branch
 readers and the exact named versions, rather than trusting who published a
-receipt. The listing returns at most 20 visible entries and does not reveal
+receipt. The listing checks only the 20 newest entries, even if some are inaccessible.
+It does not reveal
 inaccessible entries or their metadata. A missing, inaccessible or expired
 entry returns the same unavailable result. The catalog does not preserve
 history if someone deletes a named version.
