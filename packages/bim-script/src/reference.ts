@@ -1569,6 +1569,15 @@ export interface ProofSheetReport {
   readonly counts: Readonly<Record<SheetProofKind, number>>; readonly crowdedLabels: number;
   readonly views: readonly { readonly viewId: string; readonly labels: number; readonly crowded: number; readonly dense: boolean }[];
 }
+export type SourceCandidateStatus = "available" | "read-only" | "missing" | "disconnected" | "wrong" | "not-checked";
+export type SourceMountStatus = SourceCandidateStatus | "ambiguous";
+export interface SourceCandidateWitness { readonly id: string; readonly status: SourceCandidateStatus }
+export interface SourceMountWitness { readonly id: string; readonly candidates: readonly SourceCandidateWitness[]; readonly pinnedFileIds: readonly string[] }
+export interface SourceAliasRequest { readonly id: string; readonly mountId: string; readonly fileId: string; readonly destination: string; readonly transfer: "copy" | "link" }
+export interface SourceIntakeInput { readonly mounts: readonly SourceMountWitness[]; readonly requests: readonly SourceAliasRequest[]; readonly occupiedAliases: readonly string[] }
+export interface SourceMountReview { readonly id: string; readonly status: SourceMountStatus; readonly candidateId?: string; readonly candidates: readonly SourceCandidateWitness[] }
+export interface SourceAliasReview extends SourceAliasRequest { readonly status: "ready" | "collision" | "invalid-destination" | "source-unavailable" | "file-not-pinned" }
+export interface SourceIntakeReview { readonly status: "ready" | "partial" | "blocked" | "no-actions"; readonly mounts: readonly SourceMountReview[]; readonly rows: readonly SourceAliasReview[] }
 export type IssueAudience = "owner" | "submission";
 export type AudienceCategory = "internal_note" | "placeholder" | "private_price" | "client_detail" | "old_supplier_code";
 export type AudienceFindingCode = AudienceCategory | "hidden_sheet" | "unreviewed_metadata" | "embedded_file" | "unreadable" | "unsupported_surface" | "source_changed" | "source_missing";
@@ -2227,15 +2236,6 @@ export type CalendarTermOutcome =
   | { readonly status: "estimated"; readonly earliest: string; readonly latest: string };
 export type ReviewedCalendarTerm = Pick<AudienceCalendarTerm, "id" | "label" | "terms" | "source" | "rule"> & { readonly outcome: CalendarTermOutcome; readonly eventSource?: CalendarSource };
 export interface AudienceCalendarReview { readonly audience: string; readonly dates: readonly ReviewedCalendarTerm[] }
-export type SourceCandidateStatus = "available" | "read-only" | "missing" | "disconnected" | "wrong" | "not-checked";
-export type SourceMountStatus = SourceCandidateStatus | "ambiguous";
-export interface SourceCandidateWitness { readonly id: string; readonly status: SourceCandidateStatus }
-export interface SourceMountWitness { readonly id: string; readonly candidates: readonly SourceCandidateWitness[]; readonly pinnedFileIds: readonly string[] }
-export interface SourceAliasRequest { readonly id: string; readonly mountId: string; readonly fileId: string; readonly destination: string; readonly transfer: "copy" | "link" }
-export interface SourceIntakeInput { readonly mounts: readonly SourceMountWitness[]; readonly requests: readonly SourceAliasRequest[]; readonly occupiedAliases: readonly string[] }
-export interface SourceMountReview { readonly id: string; readonly status: SourceMountStatus; readonly candidateId?: string; readonly candidates: readonly SourceCandidateWitness[] }
-export interface SourceAliasReview extends SourceAliasRequest { readonly status: "ready" | "collision" | "invalid-destination" | "source-unavailable" | "file-not-pinned" }
-export interface SourceIntakeReview { readonly status: "ready" | "partial" | "blocked" | "no-actions"; readonly mounts: readonly SourceMountReview[]; readonly rows: readonly SourceAliasReview[] }
 export interface ScheduleBaselinePin { readonly id: string; readonly revision: string; readonly digest: string }
 export type ScheduleCalendarWindow = { readonly kind: "dated"; readonly start: string; readonly endExclusive: string } | { readonly kind: "unresolved"; readonly reason: "lane_anchor_outside_calendar" | "start_outside_calendar" | "end_outside_calendar" };
 export interface ScheduleRelativeBand { readonly id: string; readonly label: string; readonly phase: "pre_implementation" | "implementation"; readonly start: number; readonly endExclusive: number }
