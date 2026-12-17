@@ -125,8 +125,8 @@ node packages/bim-cli/bin/mutiny.mjs score import building.ifc --against before.
 node packages/bim-cli/bin/mutiny.mjs score compare before.json after.json
 ```
 
-The import score is the export score's sibling. It imports the file into an
-empty model with the installed add-ons and lands it the way the app does
+The import score is the export score's sibling. It imports the file into a
+new model (one level, Level 1 at 0) with the installed add-ons and lands it the way the app does
 (`landImport`). It then reports on every object in the file. An object is
 anything with a GlobalId and a placement, except spatial structure, zones,
 openings, ports, grids and analysis members.
@@ -141,14 +141,19 @@ openings, ports, grids and analysis members.
   right. Objects that make one record together (a stair and its flights) are
   compared as their union.
 - **Redrawn.** Doors, windows, stairs and rooms become our own types, so only
-  their position, width and height are compared. Rooms have no 3D body.
+  their position, width and height are compared. A door or window is judged
+  along its wall; its depth across the wall is shown but not judged, because
+  our body fills the wall and a file's is often only the frame. Rooms have
+  no 3D body.
 - **Linked.** The object stays on the linked model; the score gives the
   importer's reason. A record the model refused on landing says so.
 - **Never mentioned.** The import report says nothing about the object.
 
-`--against` and `score compare` exit with 1 when a count gets worse or an
-object's outcome gets worse. They also exit with 1 when the two runs can't be
-compared: different files, or only one run measured shapes. `--no-shapes`
+`--against` and `score compare` exit with 1 when a count gets worse, or when
+any one object gets worse even if another gets better. They also exit with 1
+when the two runs can't be compared: different files, only one run measured
+shapes, or another web-ifc version drew them. A file the command can't use
+gets one line and exit 2. `--no-shapes`
 skips web-ifc. Run one file per process, because web-ifc keeps memory
 between files. The score is `scoreIfcImport` in `@permitzip/bim-ifc` (pure
 TypeScript); shapes reach it through the `IfcImportShapes` port.
