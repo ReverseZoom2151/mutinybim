@@ -8,6 +8,7 @@ import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
 import type { CropBox3d, View3dCamera } from "./view3d";
 import type { ViewAtmosphere } from "./view-atmosphere";
+import type { Flythrough } from "./flythrough";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
@@ -86,6 +87,7 @@ export interface ProfileViewSpec {
   readonly maxElevationMm: number;
   readonly stationMajorStepMm?: number;
   readonly elevationMajorStepMm?: number;
+  /** Stationing and elevation units. On a model the model's units decide: a style from the other system reads as its pair (`profileStationStyle`). */
   readonly stationStyle?: "us_feet" | "metric";
   readonly alignmentId?: string;
   readonly series?: readonly ProfileSeries[];
@@ -257,6 +259,19 @@ export const VIEW_RANGE_AND_BROWSER_FEATURE = "views:range_and_browser";
 /** Peers that store and render reflected ceiling plan floor underlays (`ViewProps.showFloorUnderlay`). */
 export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 
+/** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
+export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
+
+/** How a floor plan shows the site's aerial imagery (`ViewProps.siteImagery`). */
+export interface ViewSiteImagery {
+  /** Draw it in this view and on the sheets it is placed on. */
+  readonly show: boolean;
+  /** 10–100. Absent: 60 (a screened background the linework reads over). */
+  readonly opacityPct?: number;
+  /** Grey the picture (a halftone background, the way site plans print it). Absent: off (colour). */
+  readonly halftone?: boolean;
+}
+
 /** Peers that store and resolve reusable first-class view templates (`view_template` elements & `ViewProps.viewTemplateId`). */
 export const VIEW_TEMPLATES_FEATURE = "views:templates";
 
@@ -265,7 +280,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`
- * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`
+ * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
@@ -286,7 +301,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
-  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere"],
+  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
   annotations: ["hideDeviceMarks", "showClearanceLabels"],
   pack_props: [],
@@ -295,7 +310,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "workingFor" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
+  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -333,6 +348,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "viewTopMm",
   "viewTopRef",
   "showFloorUnderlay",
+  "siteImagery",
   "browserGroup",
   "sortOrder",
   "discipline",
@@ -382,6 +398,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "camera3d",
   "cropBox3d",
   "atmosphere",
+  "flythrough",
   "workingFor",
 ]);
 
@@ -520,6 +537,9 @@ export function bakeResolvedTemplateProps(
   if (view.viewType !== "three_d") {
     delete out.atmosphere;
   }
+  if (view.viewType !== "floor_plan") {
+    delete out.siteImagery;
+  }
   if ((view.viewType === "schedule" || Boolean(base.diagram)) && out.scale !== undefined && out.scale !== 1) {
     if (base.scale !== undefined) out.scale = base.scale;
     else delete out.scale;
@@ -560,6 +580,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly viewTopRef?: ViewTopRef;
   /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. Absent: off. */
   readonly showFloorUnderlay?: boolean;
+  /** Floor plans: draw the site's aerial/ortho imagery (`site.visualContext.imageryDrape`) under the linework, and print it. Absent: off. */
+  readonly siteImagery?: ViewSiteImagery;
   /** Optional Project Browser folder/group label for organizing views alongside sheets. */
   readonly browserGroup?: string;
   /** Optional numeric sort key for ordering views in the Project Browser. */
@@ -663,6 +685,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly cropBox3d?: CropBox3d;
   /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */
   readonly atmosphere?: ViewAtmosphere;
+  /** 3D views only: a saved presentation flythrough (shots, captions, title cards, soundtrack; `flythrough.ts`). Stored only when peers advertise `views:flythrough`. */
+  readonly flythrough?: Flythrough;
   /** 3D views only: the user id whose working 3D view this is. */
   readonly workingFor?: string;
 }
@@ -886,9 +910,19 @@ export const DEFAULT_PLAN_SCALE = 48;
 export const DEFAULT_DETAIL_SCALE = 8;
 export const DEFAULT_CUT_HEIGHT_MM = 1219.2;
 
-/** Common architectural scales offered in pickers, as model units per paper unit. */
+/**
+ * Common architectural scales offered in pickers, as model units per paper unit,
+ * smallest drawing (largest number) first. `scaleLabel` prints these on imperial
+ * sheets and `fitScale` (`layout/sheet-layout.ts`) walks them when shrinking a view.
+ *
+ * Full size (scale 1) is deliberately absent: on a detail view, scale 1 means
+ * "not to scale" and prints SCALE: NONE (`drawing/views.ts`, `sheetScaleText`),
+ * and schedules and diagrams store scale 1 as "no drawing scale".
+ */
 export const STANDARD_SCALES: ReadonlyArray<{ readonly scale: number; readonly label: string }> = [
+  { scale: 384, label: '1/32" = 1\'-0"' },
   { scale: 192, label: '1/16" = 1\'-0"' },
+  { scale: 128, label: '3/32" = 1\'-0"' },
   { scale: 96, label: '1/8" = 1\'-0"' },
   { scale: 64, label: '3/16" = 1\'-0"' },
   { scale: 48, label: '1/4" = 1\'-0"' },
@@ -898,6 +932,7 @@ export const STANDARD_SCALES: ReadonlyArray<{ readonly scale: number; readonly l
   { scale: 12, label: '1" = 1\'-0"' },
   { scale: 8, label: '1 1/2" = 1\'-0"' },
   { scale: 4, label: '3" = 1\'-0"' },
+  { scale: 2, label: '6" = 1\'-0"' },
 ];
 
 /** Common engineering scales offered in pickers, as model units per paper unit. */
@@ -926,12 +961,28 @@ export function engineeringScaleLabel(scale: number, unitSystem?: "imperial" | "
   return `1:${Number(scale.toFixed(2))}`;
 }
 
+/**
+ * The stationing a profile prints on a model in `units`: US feet on an
+ * imperial model, metric on a metric one. A saved `stationStyle` is the
+ * other system's pair when it disagrees, as a schedule column's pinned unit
+ * is, so switching a model to metric switches its profiles too.
+ */
+export function profileStationStyle(units: "imperial" | "metric"): "us_feet" | "metric" {
+  return units === "metric" ? "metric" : "us_feet";
+}
+
 /** Format differential horizontal and vertical scales (e.g. `1" = 50' H, 1" = 5' V`). */
 export function dualScaleLabel(hScale: number, vScale: number, unitSystem?: "imperial" | "metric"): string {
   return `${engineeringScaleLabel(hScale, unitSystem)} H, ${engineeringScaleLabel(vScale, unitSystem)} V`;
 }
 
-export function scaleLabel(scale: number): string {
+/**
+ * A drawing scale as a sheet prints it: an architect's scale (`1/4" = 1'-0"`) or
+ * engineer's scale (`1" = 20'`) on an imperial set, else a ratio (`1:100`). A metric
+ * set always prints the ratio, so 1:48 never reads as `1/4" = 1'-0"`.
+ */
+export function scaleLabel(scale: number, unitSystem?: "imperial" | "metric"): string {
+  if (unitSystem === "metric") return `1:${Number(scale.toFixed(2))}`;
   return (
     STANDARD_SCALES.find((s) => Math.abs(s.scale - scale) < 1e-9)?.label ??
     ENGINEERING_SCALES.find((s) => Math.abs(s.scale - scale) < 1e-9)?.label ??

@@ -392,7 +392,7 @@ describe("SiteContextRenderer", () => {
       mode: "plan", scene, siteContextRenderer: site, controls, makeControls: () => controls,
       perspective: new THREE.PerspectiveCamera(), ortho: new THREE.OrthographicCamera(),
       last3dTarget: new THREE.Vector3(), planUpDeg: 0, pointerClaims: new Set(), carryControlState: noop,
-      palette: {}, references: new Map(), fragments: { update: noop }, walk: { stop: noop },
+      palette: {}, references: new Map(), fragments: { update: noop, models: { materials: { list: new Map() } } }, walk: { stop: noop },
       releaseCameraMode: noop, setPlanCategoriesVisible: noop, applyClipping: noop, placeMarkers: noop,
       nativeRoot: new THREE.Group(), travelGhostRoot: new THREE.Group(), nativeEntries: [], nativeEntriesByElement: new Map(),
       instanceLookup: new Map(), instanceSlotsByElement: new Map(), authoredLevels: null,
@@ -584,6 +584,30 @@ describe("SiteContextRenderer", () => {
 
       renderer.dispose();
     });
+  });
+
+  it("turns a drape by its rotationDeg about its centre, keeping its true size", () => {
+    const vc: SiteVisualContext = {
+      imageryDrape: {
+        uri: "data:image/png;base64,iVBORw0KGgo=",
+        // 20 m east-west × 10 m north-south, turned a quarter: 10 m × 20 m on plan.
+        boundsMm: { minX: 0, minY: 5_000, maxX: 20_000, maxY: 15_000 },
+        rotationDeg: 90,
+        attribution: "USDA NAIP, public domain",
+      },
+    };
+    const renderer = new SiteContextRenderer({
+      textureLoader: (_uri, onLoad) => onLoad(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)),
+    });
+    withPackSet(makeTestPackSet(), () => renderer.sync(makeModelWithSiteContext(vc)));
+    const mesh = renderer.imageryGroup.children[0] as THREE.Mesh;
+    expect(mesh.userData.attribution).toBe("USDA NAIP, public domain");
+    mesh.geometry.computeBoundingBox();
+    const box = mesh.geometry.boundingBox!.clone().applyMatrix4(mesh.matrixWorld);
+    const size = box.getSize(new THREE.Vector3());
+    expect(size.x).toBeCloseTo(10, 3);
+    expect(size.z).toBeCloseTo(20, 3);
+    renderer.dispose();
   });
 
   it("rejects unsafe imagery URIs and upgrades scatter asynchronously via prototype loader", async () => {
