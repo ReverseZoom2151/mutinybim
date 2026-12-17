@@ -2576,6 +2576,52 @@ export default defineScript({
 });
 ```
 
+## Source-reviewed publication metadata
+
+Keeps five synthetic project facts separate, excludes masked and registry-only values from paper, and optionally stages one fresh unissued draft with native title block fields.
+
+Run it: `npm run example -- publication-metadata-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/publication-metadata-review.ts`](../../packages/bim-script/examples/publication-metadata-review.ts).
+
+```ts
+/**
+ * Preview five independent synthetic project and publication fields.
+ * Report-only mode changes nothing. The normal preview stages a source-
+ * witnessed registry and a fresh unissued title-block draft for approval.
+ */
+import { defineScript, documents, drafting, units, type PublicationMetadataInput } from "@permitzip/bim-script";
+
+// Synthetic fixture bytes: "Synthetic practice project brief revision 02".
+const source = { documentId: "practice-project-brief", revision: "02",
+  digest: "sha512:670b23faa5341b297ba7566311b14666a0c2033de7cd398f525475eb4fc67953da141bb09b4362ea58231140bc4e5d0751b2d4c9e6dc680cdd6a424921f46b5a", locator: { kind: "page" as const, page: 2 } };
+const input: PublicationMetadataInput = {
+  claims: [
+    { field: "client_address", state: "masked", source },
+    { field: "site_location", state: "confirmed", value: "Fictional Parcel West", source, reviewRef: "sample-site-review", use: "draft-paper" },
+    { field: "official_contact", state: "confirmed", value: "Synthetic internal contact", source, reviewRef: "sample-role-review", use: "registry-only" },
+    { field: "contract_id", state: "unconfirmed", aliasOf: "drawing_project_code", source },
+    { field: "drawing_project_code", state: "confirmed", value: "SAMPLE-A17", source, reviewRef: "sample-drawing-review", use: "draft-paper" },
+  ],
+  draft: { number: "G-705", name: "Synthetic draft publication metadata" },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["organization", "sheet", "drawing_item"] },
+  parameters: { preview_sample_sheet: { type: "boolean", label: "Preview a fresh synthetic draft", default: true } },
+  run(ctx, values) {
+    const report = documents.previewPublicationMetadata(ctx, input);
+    ctx.report("Sourced publication fields", report);
+    if (!values.preview_sample_sheet) return;
+    ctx.label("Review synthetic publication metadata and stage one draft sheet");
+    ctx.note({ publicNote: "Record the synthetic publication evidence and prepare a fresh unissued draft." });
+    const { draftId } = documents.stagePublicationMetadata(ctx, input, report.digest);
+    if (draftId) drafting.note(ctx, { view: draftId, at: { x: units.mm(90), y: units.mm(100) }, width: units.mm(435), textHeight: units.mm(4),
+      text: ["SYNTHETIC PUBLICATION DRAFT  /  NOT ISSUED",
+        ...report.fields.map((field) => `${field.label}: ${field.state}`)].join("\n") });
+  },
+});
+```
+
 ## Bind reviewed project and contract identifiers
 
 A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.
@@ -2741,52 +2787,6 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied measurements only", { correct, shrink });
-  },
-});
-```
-
-## Source-reviewed publication metadata
-
-Keeps five synthetic project facts separate, excludes masked and registry-only values from paper, and optionally stages one fresh unissued draft with native title block fields.
-
-Run it: `npm run example -- publication-metadata-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/publication-metadata-review.ts`](../../packages/bim-script/examples/publication-metadata-review.ts).
-
-```ts
-/**
- * Preview five independent synthetic project and publication fields.
- * Report-only mode changes nothing. The normal preview stages a source-
- * witnessed registry and a fresh unissued title-block draft for approval.
- */
-import { defineScript, documents, drafting, units, type PublicationMetadataInput } from "@permitzip/bim-script";
-
-// Synthetic fixture bytes: "Synthetic practice project brief revision 02".
-const source = { documentId: "practice-project-brief", revision: "02",
-  digest: "sha512:670b23faa5341b297ba7566311b14666a0c2033de7cd398f525475eb4fc67953da141bb09b4362ea58231140bc4e5d0751b2d4c9e6dc680cdd6a424921f46b5a", locator: { kind: "page" as const, page: 2 } };
-const input: PublicationMetadataInput = {
-  claims: [
-    { field: "client_address", state: "masked", source },
-    { field: "site_location", state: "confirmed", value: "Fictional Parcel West", source, reviewRef: "sample-site-review", use: "draft-paper" },
-    { field: "official_contact", state: "confirmed", value: "Synthetic internal contact", source, reviewRef: "sample-role-review", use: "registry-only" },
-    { field: "contract_id", state: "unconfirmed", aliasOf: "drawing_project_code", source },
-    { field: "drawing_project_code", state: "confirmed", value: "SAMPLE-A17", source, reviewRef: "sample-drawing-review", use: "draft-paper" },
-  ],
-  draft: { number: "G-705", name: "Synthetic draft publication metadata" },
-};
-
-export default defineScript({
-  kind: "layout",
-  reads: { kinds: ["organization", "sheet", "drawing_item"] },
-  parameters: { preview_sample_sheet: { type: "boolean", label: "Preview a fresh synthetic draft", default: true } },
-  run(ctx, values) {
-    const report = documents.previewPublicationMetadata(ctx, input);
-    ctx.report("Sourced publication fields", report);
-    if (!values.preview_sample_sheet) return;
-    ctx.label("Review synthetic publication metadata and stage one draft sheet");
-    ctx.note({ publicNote: "Record the synthetic publication evidence and prepare a fresh unissued draft." });
-    const { draftId } = documents.stagePublicationMetadata(ctx, input, report.digest);
-    if (draftId) drafting.note(ctx, { view: draftId, at: { x: units.mm(90), y: units.mm(100) }, width: units.mm(435), textHeight: units.mm(4),
-      text: ["SYNTHETIC PUBLICATION DRAFT  /  NOT ISSUED",
-        ...report.fields.map((field) => `${field.label}: ${field.state}`)].join("\n") });
   },
 });
 ```
@@ -5262,6 +5262,83 @@ export default defineScript({
       effectivePhase: el ? el.phaseCreated ?? "phase-new" : null,
       activeGroup: active?.activeGroupId ?? "grp-general",
       activePhase: active?.activePhaseId ?? "phase-new",
+    });
+  },
+});
+```
+
+## Discard a branch's changes to some elements
+
+On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.
+
+Run it: `npm run example -- discard-branch-changes --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/discard-branch-changes.ts`](../../packages/bim-script/examples/discard-branch-changes.ts).
+
+```ts
+/**
+ * Discard a branch's changes to some elements: they go back to the parent’s version
+ * at the branch base (#1335).
+ *
+ * Use a disposable Showcase. "inspect" (the default) saves nothing. Run
+ * "branch" to start a branch, then "change" on it: it deletes the review wall
+ * on sheet E-001, renames its view and adds a level. Then "discard": the
+ * preview lists the wall restored with its original id, the view's name
+ * edited back and the new level removed; approving lands one step.
+ * Discarding is refused on Main, for an id on neither side, and for a locked
+ * element. It is the only edit in its script.
+ *
+ * Read-only start: npm run example -- discard-branch-changes --showcase
+ */
+import { branches, defineScript } from "@permitzip/bim-script";
+
+const wall = "group-review-already";
+const view = "view-undo-phase-review";
+const added = "level-discard-demo";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["group-review-already", "view-undo-phase-review", "level-discard-demo", "sheet-e001"] },
+  notes: { publicNote: "Change synthetic Showcase elements on a branch, then discard those changes back to the branch base." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Read the branch and the three elements" },
+        { value: "branch", label: "Start a branch for the exercise" },
+        { value: "change", label: "On the branch: delete the wall, rename its view, add a level" },
+        { value: "discard", label: "Discard the branch's changes to those three elements" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    if (ctx.model.find("sheet-e001")?.kind !== "sheet") {
+      if (step !== "inspect") throw new Error("Use a disposable copy of the Showcase model.");
+      ctx.report("Exercise needs Showcase", "Open a disposable Showcase copy and start with sheet E-001.");
+      return;
+    }
+    if (step === "branch") {
+      branches.create(ctx, { name: "Discard exercise" });
+      ctx.label("Start the discard exercise branch");
+      return;
+    }
+    if (step === "change") {
+      if (!branches.current(ctx)) throw new Error("Run the branch step first: these changes belong on a branch, not Main.");
+      if (ctx.model.find(wall)) ctx.edit({ type: "delete_elements", ids: [wall], policy: "refuse" });
+      ctx.edit({ type: "rename_view", viewId: view, name: "Undo exercise wall (branch option)" });
+      if (!ctx.model.find(added)) ctx.edit({ type: "create_level", levelId: added, name: "Discard exercise level", elevationMm: 30_000 });
+      ctx.label("Branch changes to discard");
+      return;
+    }
+    if (step === "discard") {
+      branches.discardChanges(ctx, { ids: [wall, view, added], reason: "Design reversed: back to the branch base" });
+      ctx.label("Discard the branch's changes to the wall, its view and the level");
+      return;
+    }
+    const viewEl = ctx.model.find(view);
+    ctx.report("Discard exercise", {
+      branch: branches.current(ctx)?.name ?? "Main",
+      wallPresent: ctx.model.find(wall)?.kind === "wall",
+      viewName: viewEl && "name" in viewEl ? viewEl.name : null,
+      addedLevelPresent: ctx.model.find(added) !== undefined,
     });
   },
 });
