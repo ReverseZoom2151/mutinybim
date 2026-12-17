@@ -11,12 +11,15 @@ import {
   closePath,
   degrees,
   endPath,
+  fill,
   lineTo,
   moveTo,
   popGraphicsState,
   pushGraphicsState,
   rgb,
   setDashPattern,
+  setFillingGrayscaleColor,
+  setGraphicsState,
   setLineCap,
   setLineJoin,
   setLineWidth,
@@ -25,6 +28,9 @@ import {
   type PDFFont,
 } from "pdf-lib";
 import {
+  MARKUP_LABEL_COLOR,
+  MARKUP_LABEL_FRAME_MM,
+  STANDARD_SHEET_CAP_RATIO,
   TONE_GREY,
   collectConnectedSolidLineChain,
   detectCircularFill,
@@ -34,6 +40,7 @@ import {
   organizationOf,
   resolveScheduleHref,
   smoothStrokeSvgPath,
+  usesCourier,
   type DocumentUrlResolver,
   type ModelState,
   type SheetScene,
@@ -54,8 +61,6 @@ export type { DocumentUrlResolver };
  */
 
 const MM_TO_PT = 72 / 25.4;
-/** Helvetica cap height is ~0.718 of the font size. */
-const CAP_HEIGHT_RATIO = 0.718;
 
 export interface PdfMetadata {
   readonly title: string;
@@ -111,6 +116,8 @@ export function fetchSceneFonts(fetchImpl: typeof fetch = fetch): SceneFontSourc
 export interface PdfPrintOptions {
   /** Where a firm title block's fonts come from. Absent: fetched from the paths the title block names. */
   readonly sceneFonts?: SceneFontSource;
+  /** Reads a picture the model points at by URI (a plan's site aerial at an https URL). Absent: `fetch`. `data:` URIs never fetch. */
+  readonly fetchImage?: (uri: string) => Promise<Uint8Array>;
   /** Every colour printed black, as a black-only plotter prints it. */
   readonly monochrome?: boolean;
   /**
@@ -163,7 +170,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   const extraFonts = new Map<StandardFonts, PDFFont>();
   const standardFontFor = async (fontFamily?: string, isBold?: boolean, isItalic?: boolean): Promise<PDFFont> => {
     const fam = fontFamily?.toLowerCase() ?? "";
-    const isMono = fam.includes("courier") || fam.includes("mono");
+    const isMono = usesCourier(fam);
     const isSerif = !isMono && (fam.includes("times") || fam.includes("serif") || fam.includes("georgia"));
     if (!isMono && !isSerif && !isItalic) return isBold ? bold : regular;
     const key: StandardFonts = isMono
@@ -233,6 +240,10 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
 
   // Pictures sit under the linework, stretched to their frames as placed.
   for (const im of scene.images ?? []) {
+    if (im.uri !== undefined) {
+      await drawUriPicture(doc, page, im, { x, y, height, regular, monochrome: print.monochrome === true, fetchImage: print.fetchImage });
+      continue;
+    }
     if (!images) throw new Error(`This sheet has a picture (${im.name}), and pictures can't be loaded here, so it can't be printed`);
     let bytes: Uint8Array;
     try {
@@ -415,7 +426,7 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
       if (!Number.isFinite(p.at.x) || !Number.isFinite(p.at.y) || !Number.isFinite(p.size) || p.size <= 0) continue;
       const face = p.font ? sceneFonts.get(p.font) : undefined;
       const font: PDFFont = face?.font ?? (await standardFontFor(p.fontFamily, p.bold, p.italic));
-      const size = (p.size / (face?.capHeight ?? CAP_HEIGHT_RATIO)) * MM_TO_PT;
+      const size = (p.size / (face?.capHeight ?? STANDARD_SHEET_CAP_RATIO)) * MM_TO_PT;
       if (!Number.isFinite(size) || size <= 0) continue;
       const text = face ? p.text : winAnsi.text(font, p.text);
       const textWidth = font.widthOfTextAtSize(text, size);
@@ -498,16 +509,114 @@ export async function renderSheetPdfWith(scene: SheetScene, meta: PdfMetadata, d
   // Review markup strokes paint after text blocks so masked rich-text notes never obscure review ink.
   for (const s of overlayStrokes) drawStroke(s);
   for (const { markupLabel: label } of overlayStrokes) {
+    for (const { from: a, to: b } of label?.leaders ?? []) {
+      page.drawLine({ start: { x: x(a.x), y: y(a.y) }, end: { x: x(b.x), y: y(b.y) }, thickness: MARKUP_LABEL_FRAME_MM * MM_TO_PT, color: hexColor(MARKUP_LABEL_COLOR) });
+    }
+  }
+  for (const { markupLabel: label } of overlayStrokes) {
     if (!label) continue;
     const { at, width, height, lines, pad, step, fontSize } = label;
     const font = await standardFontFor("Courier");
-    page.drawRectangle({ x: x(at.x), y: y(at.y + height), width: width * MM_TO_PT, height: height * MM_TO_PT, color: rgb(1, 1, 1) });
+    page.drawRectangle({ x: x(at.x), y: y(at.y + height), width: width * MM_TO_PT, height: height * MM_TO_PT, color: rgb(1, 1, 1), borderColor: hexColor(MARKUP_LABEL_COLOR), borderWidth: MARKUP_LABEL_FRAME_MM * MM_TO_PT });
     lines.forEach((line, i) => {
       const text = winAnsi.text(font, line);
       const size = Math.min(fontSize, (width - 2 * pad) / font.widthOfTextAtSize(text, 1)) * MM_TO_PT;
-      page.drawText(text, { x: x(at.x + pad), y: y(at.y + pad + fontSize + i * step), font, size, color: hexColor("#841818") });
+      page.drawText(text, { x: x(at.x + pad), y: y(at.y + pad + fontSize + i * step), font, size, color: hexColor(MARKUP_LABEL_COLOR) });
     });
   }
 
   return { bytes: await doc.save({ useObjectStreams: false }), embeddedDetails, substitutedText: winAnsi.substituted };
+}
+
+
+/** A `data:image/...;base64,...` URI's bytes, or null for any other URI. */
+export function dataUriBytes(uri: string): Uint8Array | null {
+  const m = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=]+)$/i.exec(uri);
+  if (!m) return null;
+  const bin = atob(m[1]!);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+/** PNG or JPEG by its first bytes (what a PDF can embed as is), else null. */
+export function sniffPictureType(bytes: Uint8Array): "png" | "jpeg" | null {
+  if (bytes.length > 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "png";
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+  return null;
+}
+
+async function uriPictureBytes(uri: string, fetchImage: ((uri: string) => Promise<Uint8Array>) | undefined): Promise<Uint8Array> {
+  const inline = dataUriBytes(uri);
+  if (inline) return inline;
+  if (!/^(?:https:\/\/|\/(?!\/))/.test(uri)) throw new Error("only https://, /-relative and data: pictures print");
+  if (fetchImage) return fetchImage(uri);
+  const res = await fetch(uri);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/**
+ * A picture the model points at by URI (a plan's site aerial): placed by its
+ * paper corners (turned with the plan), cut to its viewport's crop, screened
+ * by its opacity, and greyed for a halftone or a black-only print (a
+ * Saturation-blend grey wash keeps the picture's lightness). One that can't be
+ * read prints as its crop outline with the reason, never silently missing.
+ */
+async function drawUriPicture(
+  doc: PDFDocument,
+  page: ReturnType<PDFDocument["addPage"]>,
+  im: NonNullable<SheetScene["images"]>[number],
+  ctx: {
+    readonly x: (mm: number) => number;
+    readonly y: (mm: number) => number;
+    readonly height: number;
+    readonly regular: PDFFont;
+    readonly monochrome: boolean;
+    readonly fetchImage?: (uri: string) => Promise<Uint8Array>;
+  },
+): Promise<void> {
+  const { x, y } = ctx;
+  const clipPts = im.clip && im.clip.length >= 3 ? im.clip : [im.at, { x: im.at.x + im.size.x, y: im.at.y }, { x: im.at.x + im.size.x, y: im.at.y + im.size.y }, { x: im.at.x, y: im.at.y + im.size.y }];
+  const tracePath = () => [moveTo(x(clipPts[0]!.x), y(clipPts[0]!.y)), ...clipPts.slice(1).map((q) => lineTo(x(q.x), y(q.y))), closePath()];
+  let embedded: Awaited<ReturnType<PDFDocument["embedPng"]>>;
+  try {
+    const bytes = await uriPictureBytes(im.uri!, ctx.fetchImage);
+    const kind = sniffPictureType(bytes);
+    if (!kind) throw new Error("it is not a PNG or JPEG");
+    embedded = kind === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    page.pushOperators(pushGraphicsState(), setLineWidth(0.5), setDashPattern([3, 2], 0), ...tracePath(), stroke(), popGraphicsState());
+    page.drawText(`${im.name}: not printed (${reason})`.slice(0, 160), { x: x(clipPts[0]!.x) + 4, y: y(clipPts[0]!.y) - 10, size: 7, font: ctx.regular, color: rgb(0.4, 0.4, 0.4) });
+    return;
+  }
+  const c = im.corners ?? { tl: im.at, tr: { x: im.at.x + im.size.x, y: im.at.y }, bl: { x: im.at.x, y: im.at.y + im.size.y } };
+  const tl = { x: x(c.tl.x), y: y(c.tl.y) };
+  const tr = { x: x(c.tr.x), y: y(c.tr.y) };
+  const bl = { x: x(c.bl.x), y: y(c.bl.y) };
+  const width = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+  const tall = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+  const angle = (Math.atan2(tr.y - tl.y, tr.x - tl.x) * 180) / Math.PI;
+  const washed = im.grayscale === true || ctx.monochrome;
+  page.pushOperators(pushGraphicsState(), ...tracePath(), clip(), endPath());
+  // A Saturation wash blends with what is under it. Over the page's empty
+  // backdrop it would fill the screened picture's see-through half with the
+  // wash's grey and print it darker than the photo itself, so a greyed
+  // picture is screened over paper white first, as the plan shows it.
+  if (washed) page.pushOperators(setFillingGrayscaleColor(1), ...tracePath(), fill());
+  page.drawImage(embedded, {
+    x: bl.x,
+    y: bl.y,
+    width,
+    height: tall,
+    ...(Math.abs(angle) > 1e-9 ? { rotate: degrees(angle) } : {}),
+    ...(im.opacity !== undefined && im.opacity < 1 ? { opacity: im.opacity } : {}),
+  });
+  if (washed) {
+    const wash = doc.context.obj({ Type: "ExtGState", BM: "Saturation" });
+    const gs = page.node.newExtGState("GSSat", doc.context.register(wash));
+    page.pushOperators(pushGraphicsState(), setGraphicsState(gs), setFillingGrayscaleColor(0.5), ...tracePath(), fill(), popGraphicsState());
+  }
+  page.pushOperators(popGraphicsState());
 }
