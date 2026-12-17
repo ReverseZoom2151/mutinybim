@@ -868,6 +868,7 @@ describe("createShowcaseDemoModel", () => {
       "P-104",
       "P-105",
       "P-106",
+      "P-107",
       "P-501",
       "Q-001",
       "Q-005",
@@ -879,6 +880,7 @@ describe("createShowcaseDemoModel", () => {
       "S-201",
       "S-202",
       "S-301",
+      "S-501",
       "S-502",
       "S-504",
     ]);
@@ -1198,8 +1200,11 @@ describe("createShowcaseDemoModel", () => {
     if (paper.kind !== "list") throw new Error("Expected a list of footings");
     const { headings, rows, elementIds } = paper.table.evaluated;
     expect(headings.slice(0, 2)).toEqual(["MARK", "KIND"]);
-    expect(rows).toHaveLength(39);
+    // The schedule covers all 39 campus foundations and the four S-501 pads.
+    expect(rows).toHaveLength(43);
+    expect(rows.filter((row) => row[1] === "Pad")).toHaveLength(42);
     const entry = (id: string) => rows[elementIds.findIndex((ids) => ids.includes(id))]?.slice(0, 2);
+    for (const n of [1, 2, 3, 4]) expect(entry(`s501-ftg-c${n}`)).toEqual([`F${n}`, "Pad"]);
     expect(entry("ftg-dh-D3-DC")).toEqual(["FD-D3DC", "Pile cap"]);
     expect(entry("ftg-dh-D2-DC")).toEqual(["FD-D2DC", "Pad"]);
     expect(elementIds.flat().filter((id) => id.startsWith("pile-dh-"))).toEqual([]);
@@ -1224,15 +1229,15 @@ describe("createShowcaseDemoModel", () => {
 
     // 2. Full gravity load path: Roof & Floor decks + RTU-1 equipment weight → Beams → Columns → Footings
     const lp = structuralLoadPath(model);
-    // The campus frame bears on columns everywhere. The S-202 ramp (#1208) shows sloped framing only: its supports aren't modeled, and the walk says so.
-    expect(lp.unsupportedBeamEnds.filter((u) => !u.beamId.startsWith("ramp-"))).toEqual([]);
-    expect(new Set(lp.unsupportedBeamEnds.map((u) => u.beamId))).toEqual(new Set(["ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"]));
-    // Precast members have no steel catalogue section, so the walk names the ramp's four and counts no self-weight for them.
-    expect(lp.problems.filter((p) => !/^(DT-R\d|SP-[SN])'s section/.test(p))).toEqual([]);
-    expect(lp.problems).toHaveLength(4);
+    // S-501's tee-on-ledge and face-hung spandrel bearings are not yet
+    // represented (#1214). S-202 intentionally has no modeled supports.
+    const unsupported = ["s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
+      "ramp-dt-1", "ramp-dt-2", "ramp-sp-s", "ramp-sp-n"];
+    expect(lp.unsupportedBeamEnds.map((u) => u.beamId).sort()).toEqual(unsupported.flatMap((id) => [id, id]).sort());
+    expect(lp.problems).toEqual([]);
     expect(lp.beams.length).toBeGreaterThanOrEqual(68);
-    expect(lp.columns.length).toBe(48);
-    expect(lp.footings.length).toBe(39);
+    expect(lp.columns.length).toBe(52); // 48 campus columns + S-501's four PC24X24s
+    expect(lp.footings.length).toBe(43); // 38 campus pads, one pile cap and four S-501 pads
     for (const f of lp.footings) {
       expect(f.load.total).toBeGreaterThan(0);
     }
