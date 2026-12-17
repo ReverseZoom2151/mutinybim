@@ -31,8 +31,8 @@ export * from "./partition";
 export * from "./disciplines";
 export * from "./responsibility";
 export * from "./authorship";
-export * from "./coordination/source-intake";
 export * from "./coordination/project-intake";
+export * from "./coordination/source-intake";
 export * from "./coordination/project-template";
 export * from "./assistant-selection";
 export * from "./branches";
@@ -347,3 +347,4 @@ export * from "./camera-path";
 export * from "./drawing/spec-sheet";
 // Configurable spatial containment and routing-zone policy rules.
 export * from "./policy/routing-zones";
+export * from "./discard-branch-changes";
