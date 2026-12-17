@@ -17,8 +17,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`plumbing.waterReport`](#plumbingwaterreport): Runs `plumbing.size_system`, `plumbing.pipe_system`, and `plumbing.pressure_report` on a domestic water system, returning WSFU, design GPM, available/allowable friction, critical fixture pressure, proposals, and findings.
 - [`plumbing.outfallReport`](#plumbingoutfallreport): Audits every gravity drainage branch reaching one or all sewer outfalls (`plumbing.outfall_audit`): slope, invert clearance (IPC 712.1), per-branch fixture flood-level rim vs. manhole rim, and IPC 715.1 backwater valve protection (excluding vents and cleanout/VTR terminals).
 - [`plumbing.connectCombustionVent`](#plumbingconnectcombustionvent): Routes combustion exhaust (flue) and optional combustion-air intake from a gas-fired water heater, boiler, or furnace to a roof or sidewall termination point.
-- [`plumbing.getCodeRules`](#plumbinggetcoderules): Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, water velocities & PRV, drainage slopes).
-- [`plumbing.configureCodeRules`](#plumbingconfigurecoderules): Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards).
+- [`plumbing.getCodeRules`](#plumbinggetcoderules): Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, trap to vent distance by trap size (IPC Table 909.1), dry vent rise above the flood level rim, air admittance valve limits, water velocities & PRV, drainage slopes).
+- [`plumbing.configureCodeRules`](#plumbingconfigurecoderules): Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards). venting takes the limits the venting lint rules read: trapToVentMaxFtByTrapIn (IPC Table 909.1; replaces the table whole), trapArmMaxFallDiameters (909.2), backToBackWcMinIn (706.3 exception: back-to-back water closets on a double sanitary tee; 0 for none), fixtureOutletToTrapMaxIn (1002.1), wetVentMaxUpstreamFixtures (912.2.1), dryVentMinRiseAboveFloodRimIn (905.4 / 905.5), aavMinAboveDrainIn, aavStackMinAboveFloodRimIn, aavRequireSameFloor and aavRequireOpenAirVent (918), ventUpsizeOverFt (906.2).
 
 ## plumbing.setSystemDesign
 
@@ -49,13 +49,13 @@ export default defineScript({
 
 ## plumbing.sizeSystem
 
-Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings.
+Runs `plumbing.gas_system` (for fuel gas) or `plumbing.size_system` (for water, sanitary, vent, storm, DHWR), optionally applies `set_pipe_sizes` (`apply: true`, `allowSmaller`), and returns structured before/after pipe size changes and findings. Name the code with `plumbingEdition` / `fuelGasEdition` (`plumbing_edition` / `fuel_gas_edition`, the names a refusal gives, work too) or `state`. Sanitary: a drain laid at a nominal slope (1/8, 1/4 in per ft) is read at that slope's column of Table 710.1(1); no drain is proposed smaller than 3 in. below a water closet, whether a drawn fixture or a typical load point whose `building.loadTemplate` has one, nor smaller than the waste connection a typical load point writes (`sizes.w`); a pipe nothing drains through is left as drawn. Vent: each proposal says what it is sized as (`ventKind`): a stack vent or vent stack (906.1, Table 906.1 on the DFU at the stack's base, the same number `plumbing.manageStack` lists, and the developed length from the vent connection to the open air), a vent header where stack vents join to one terminal (904.5: the sum of the stacks' DFU, the length from the base of the most distant stack), or an individual, branch or relief vent (906.2); `dfu`, `developedLengthFt` and `stacks` say what it was sized on, and no size below 906.1 / 906.2 is offered (a stack is read at the larger of its drawn and required size). See the `typical-bath-group-stack` and `vent-header-stacks` examples.
 
 ```ts
 sizeSystem(ctx: ScriptContext, spec: PlumbingSizeSystemSpec): PlumbingSizeSystemResult
 ```
 
-Topics: plumbing, size pipes, pipe sizing, gas sizing, water sizing, drain sizing, set_pipe_sizes, ifgc, ipc
+Topics: fixture units, plumbing, size pipes, pipe sizing, gas sizing, water sizing, drain sizing, sanitary sizing, soil stack, water closet minimum, typical load point, plumbing_edition, set_pipe_sizes, ifgc, ipc, vent sizing, stack vent, vent stack, vent header, 904.5, 906.1, 906.2, relief vent
 
 <details><summary>Example script</summary>
 
@@ -137,13 +137,13 @@ export default defineScript({
 
 ## plumbing.moveStack
 
-Moves a whole sanitary, vent, storm or condensate stack in plan in one undo step, without a delete and re-lay. `stack` is any one of its pipes, a takeoff or stub on it, the route that drew it, or a named stack's id, number or name. The vertical pipe on every level, the vent above it, every takeoff and open stub move together. The lateral from its foot keeps its slope, its wye slides along the sloped building drain and follows the drain's fall, and the vertical piece at the foot takes up the change in height.
+Moves a whole sanitary, vent, storm or condensate stack in plan in one undo step, without a delete and re-lay. `stack` is any one of its pipes, a takeoff or stub on it, the route that drew it, or a named stack's id, number or name. The vertical pipe on every level, the vent above it, every takeoff and open stub move together. The lateral from its foot keeps its slope, its wye slides along the sloped building drain and follows the drain's fall, and the vertical piece at the foot takes up the change in height. A lateral of more than one leg (north off its wye, then east, then up into the stack) takes up the move in its legs instead: the leg that runs the way the stack moves stretches or shrinks on its own slope (for a diagonal move, the first two legs that run different ways), the other legs move square to themselves, and the wye stays; only when every leg runs one way does the wye slide for the rest. A move that would shrink a leg shorter than its fittings need, or that no leg or wye can take, is refused naming the leg (`1" PVC condensate pipe (cd-1a-lat-s2) would shrink to …`): move the stack less that way, or re-route the lateral. Example `move-stack-legs`.
 
 ```ts
 moveStack(ctx: ScriptContext, spec: MoveStackSpec): MovedRiser
 ```
 
-Topics: plumbing, move stack, relocate stack, shift stack, stack, soil stack, vent stack, lateral, building drain, sloped drain, combination wye, slide wye, redline, move riser, align stack with water closet
+Topics: plumbing, move stack, relocate stack, shift stack, stack, soil stack, vent stack, condensate stack, lateral, multi-leg lateral, two-leg lateral, stretch leg, shrink leg, building drain, sloped drain, combination wye, slide wye, redline, move riser, align stack with water closet
 
 <details><summary>Example script</summary>
 
@@ -188,7 +188,7 @@ export default defineScript({
     const pipe = (inches: number) => routes.pipe(units.in(inches), "pvc");
     const base = { level, domain: "pipe" as const, system };
     const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
-    // The kernel cuts a vertical run at every level it passes and numbers the pieces from its start.
+    // The kernel cuts a vertical run at every building story it passes (never at a datum) and numbers the pieces from its start.
     const pieces = (route: { segment(n: number): string }) => {
       const ids: string[] = [];
       for (let n = 1; ctx.model.find(route.segment(n)); n++) ids.push(route.segment(n));
@@ -404,13 +404,13 @@ export default defineScript({
 
 ## plumbing.getCodeRules
 
-Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, water velocities & PRV, drainage slopes).
+Return the active project/jurisdiction plumbing code rule thresholds (cleanouts, wet/circuit/island/stack venting, trap to vent distance by trap size (IPC Table 909.1), dry vent rise above the flood level rim, air admittance valve limits, water velocities & PRV, drainage slopes). The plumbing lint rules read these.
 
 ```ts
 getCodeRules(ctx: ScriptContext): PlumbingCodeRulesResolved
 ```
 
-Topics: plumbing, code, rules, ipc, upc, cleanout, vent, velocity, slope, settings, jurisdiction
+Topics: plumbing, code, rules, ipc, upc, cleanout, vent, velocity, slope, settings, jurisdiction, trap arm, trap to vent, table 909.1, wet vent, dry vent, air admittance valve, aav
 
 <details><summary>Example script</summary>
 
@@ -431,13 +431,13 @@ export default defineScript({
 
 ## plumbing.configureCodeRules
 
-Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards).
+Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards). venting takes the limits the venting lint rules read: trapToVentMaxFtByTrapIn (IPC Table 909.1; replaces the table whole), trapArmMaxFallDiameters (909.2), backToBackWcMinIn (706.3 exception: back-to-back water closets on a double sanitary tee; 0 for none), fixtureOutletToTrapMaxIn (1002.1), wetVentMaxUpstreamFixtures (912.2.1), dryVentMinRiseAboveFloodRimIn (905.4 / 905.5), aavMinAboveDrainIn, aavStackMinAboveFloodRimIn, aavRequireSameFloor and aavRequireOpenAirVent (918), ventUpsizeOverFt (906.2).
 
 ```ts
 configureCodeRules(ctx: ScriptContext, spec: PlumbingCodeRulesSpec): PlumbingCodeRulesResolved
 ```
 
-Topics: plumbing, code, rules, ipc, upc, cleanout, vent, wet, circuit, island, stack, velocity, slope, settings, jurisdiction, configure
+Topics: plumbing, code, rules, ipc, upc, cleanout, vent, wet, circuit, island, stack, velocity, slope, settings, jurisdiction, configure, trap arm, trap to vent, table 909.1, dry vent, air admittance valve, aav
 
 <details><summary>Example script</summary>
 

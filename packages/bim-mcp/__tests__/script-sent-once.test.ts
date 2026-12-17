@@ -14,6 +14,7 @@
  * The runner here answers every run with one fixed output (the real runner is
  * proved by oss-local-end-to-end), so the cases read what the tools sent it.
  */
+import { withExampleTitles } from "../src/scripts/example-index";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -79,6 +80,63 @@ describe("script-sent-once", () => {
 
   const levelNine = async (modelId = "demo") => (await models.head(modelId))?.elements["level-9"];
   const argsOf = (preview: Body) => (preview.apply_with as { args: Body }).args;
+
+  it("keeps linked-model render opt-outs out of the script slice and reports missing 3D context", async () => {
+    const provider = jest.fn(async () => ({ sources: [], note: "Link index unavailable." }));
+    const render = async (host: BimToolHost, linkedModels?: boolean) => {
+      const c = await connect(host);
+      try {
+        const source = SOURCE.replace("run(ctx) {}", `run(ctx) {
+          const id = documents.view3d(ctx, { name: "Iso" });
+          documents.renderView(ctx, id, ${linkedModels === false ? "{ linkedModels: false }" : "{}"});
+        }`).replace("{ defineScript }", "{ defineScript, documents }");
+        const output = {
+          ...OUTPUT, batches: [{ type: "batch_edits", label: "Iso", commands: [{ type: "create_3d_view", viewId: "v-iso", name: "Iso" }] }],
+          renders: [{ kind: "view", targetId: "v-iso", label: "Iso", maxPx: 300, ...(linkedModels === false ? { linkedModels } : {}) }],
+        };
+        fixedRunner.answer = { ok: true, output, bytes: 100, ms: 1 };
+        const result = await c.call("bim_run_script", { model_id: "demo", script: { source, reads: READS } });
+        expect(result.status).toBe("previewed");
+        return result.render_note;
+      } finally {
+        await c.close();
+      }
+    };
+    const host = localHost({ linkedSurfaces: provider });
+    const off = await render(host, false);
+    const skipped = provider.mock.calls.length;
+    const unavailable = await render(host);
+    const unsupported = await render(localHost());
+    expect({ skipped, off, unavailable, unsupported }).toEqual({
+      skipped: 0, off: undefined, unavailable: "Link index unavailable.", unsupported: expect.stringContaining("model only"),
+    });
+    expect(provider).toHaveBeenCalledTimes(1);
+  });
+
+  it("continues a namespace search across functions and recipes through MCP", async () => {
+    const c = await connect(localHost());
+    try {
+      const args = { namespace: "routes", search: "route a drain" };
+      const names: string[] = [];
+      let offset = 0;
+      for (;;) {
+        const raw = await c.callRaw("bim_script_reference", { ...args, offset });
+        expect(Buffer.byteLength(raw)).toBeLessThan(45_000);
+        const page = JSON.parse(raw);
+        expect(page).toMatchObject(args);
+        for (const item of [...page.functions, ...(page.recipes ?? [])]) names.push(item.name);
+        if (page.next_offset === undefined) break;
+        expect(page.next_offset).toBeGreaterThan(offset);
+        offset = page.next_offset;
+      }
+      expect(names).toContain("routes.along");
+      expect(names).toContain("Grade a vent header back to its stack");
+      expect(new Set(names).size).toBe(names.length);
+      expect(await c.callRaw("bim_script_reference", { offset: 1 })).toContain("only with a namespace");
+    } finally {
+      await c.close();
+    }
+  });
 
   it("a preview doesn't send the script back; apply_with.args names it by id and lands with what the preview ran with", async () => {
     const c = await connect(localHost());
@@ -246,6 +304,17 @@ describe("script-sent-once", () => {
     await c.close();
   });
 
+  it("reserves every example name before adding complete titles that fit the serialized response", () => {
+    const input = { examples: ["one", "two", "last-key"], tasks: { sample: "read" } };
+    const titles = ['Long "quoted" title', "OK", "Last key"];
+    const size = JSON.stringify(input).length;
+    expect(withExampleTitles(input, titles, size + 5).examples).toEqual(["one", "two: OK", "last-key"]);
+    expect(withExampleTitles(input, titles, size + 4).examples).toEqual(input.examples);
+    const full = withExampleTitles(input, titles);
+    expect(full.examples).toEqual(['one: Long "quoted" title', "two: OK", "last-key"]);
+    expect(withExampleTitles(input, titles, JSON.stringify(full).length).examples[1]).toBe("two");
+  });
+
   it("the reference index is short and read once; the rest is fetched one piece at a time", async () => {
     const c = await connect(localHost());
     const index = await c.call("bim_script_reference", {});
@@ -255,18 +324,31 @@ describe("script-sent-once", () => {
     expect(index).not.toHaveProperty("part_definition");
     expect(index).not.toHaveProperty("recipes");
     expect(JSON.stringify(index)).not.toContain("export default defineScript({\\n");
+    // A new recipe must not shadow the existing task in direct topic lookup.
+    for (const [task, name] of [["one-line", "One-line diagram"], ["transformer bond", "Transformer secondary grounding on a live one-line"]] as const) {
+      expect(index.tasks).toHaveProperty(task, name);
+      expect(await c.call("bim_script_reference", { topic: task })).toMatchObject({ name });
+    }
     const examples = index.examples as string[];
     expect(examples.map((row) => row.split(": ", 1)[0])).toEqual(KIT_EXAMPLES.map(({ name }) => name));
     expect(examples).toContain("rooftop-unit");
     for (const [i, { name, title }] of KIT_EXAMPLES.entries()) {
       const row = examples[i];
-      if (row === name) expect(title.toLowerCase()).toBe(name.split("-").join(" "));
-      else expect(row).toBe(`${name}: ${title}`);
+      if (row !== name) expect(row).toBe(`${name}: ${title}`);
+      else if (title.toLowerCase() !== name.split("-").join(" ")) {
+        expect(JSON.stringify(index).length + JSON.stringify(title).length).toBeGreaterThanOrEqual(7_000);
+        expect(await c.call("bim_script_reference", { example: name })).toMatchObject({ example: name, title });
+      }
     }
     // Both examples arrived independently. Each must remain discoverable after compacting topic hints.
     for (const name of ["linked-wall-receptacle", "opening-effective-sill"]) {
       const full = await c.call("bim_script_reference", { example: name });
       expect(full).toMatchObject({ example: name, source: expect.stringContaining("defineScript") });
+    }
+    // The compact index title and the old sheet title should both find the example.
+    for (const search of ["mechanical details", "mechanical details sheet"]) {
+      const result = await c.call("bim_script_reference", { search });
+      expect(result.hits).toContainEqual(expect.objectContaining({ kind: "example", name: "mechanical-details" }));
     }
     const featured = KIT_EXAMPLES.find((x) => x.name === "rooftop-unit");
     if (!featured) throw new Error("Missing named sample.");

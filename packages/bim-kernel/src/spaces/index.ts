@@ -13,6 +13,7 @@ export * from "./floor-coverage";
 export * from "./level-coverage";
 export * from "./zone-servers";
 export * from "./zone-bounds";
+export * from "./zone-space-areas";
 export * from "./derived-zones";
 export * from "./outdoor-air-reader";
 export * from "./detect";

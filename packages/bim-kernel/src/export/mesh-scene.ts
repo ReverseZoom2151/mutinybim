@@ -11,7 +11,7 @@ import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } from "../parts";
-import { flatSlabTopOffsetMm } from "../placement/slab-top";
+import { slabTop } from "../placement/slab-top";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
@@ -985,8 +985,9 @@ function appendElementGeometry(
     case "slab": {
       if (el.outline.length < 3 || !(el.thickness > 0)) return "handled";
       const holes = el.placement?.kind === "area" && el.placement.holes ? el.placement.holes : [];
-      const top = floorMm + flatSlabTopOffsetMm(el);
-      appendPrism(builder, el.outline, holes, top - el.thickness, top);
+      const t = slabTop(el);
+      const top = floorMm + t.topMm;
+      appendPrism(builder, el.outline, holes, top - el.thickness, top, t.tilt, t.tilt);
       return "handled";
     }
     case "ceiling": {
@@ -1042,8 +1043,7 @@ function appendElementGeometry(
         const f = l ? model.elements[l.elementId] : undefined;
         return f?.kind === "run_fitting" && f.family !== undefined;
       });
-      const isHollowShape = el.size.shape === "rect" || el.size.shape === "oval" || el.size.shape === "round" || el.size.shape === "pipe";
-      const piece = isHollowShape && fromLibrary ? straightPiece(model.elements, el) : null;
+      const piece = fromLibrary ? straightPiece(model.elements, el) : null;
       if (piece && piece.lengthMm <= 0) return "handled";
       const s = piece ? lift(piece.start, z) : a;
       const e = piece ? lift(piece.end, z) : b;
