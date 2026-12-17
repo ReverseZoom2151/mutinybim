@@ -18,6 +18,8 @@ import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
 import { partGeometryReady, partMesh } from "../part-model/engine";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
+import { isConvexRing, signedPolygonArea } from "../placement/area-pieces";
+import { triangulateSimplePolygon } from "./polygon-clip";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
 import { wallBodyProfile } from "../placement/surface-bind";
@@ -59,7 +61,8 @@ export interface ElementSolid {
 
 const ROUND_SAMPLES = 16;
 const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
-const BUILDING_ROLE: SolidRole = "architecture";
+/** The role building elements (walls, slabs, linked-model context) draw with: halftone, receding. */
+export const BUILDING_ROLE: SolidRole = "architecture";
 
 const cross3 = (a: RunPoint, b: RunPoint): RunPoint => p3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
 const lift = (p: RunPoint, dz: number): RunPoint => p3(p.x, p.y, p.z + dz);
@@ -115,6 +118,43 @@ export function hull2(points: readonly Vec2[]): Vec2[] {
     upper.push(p);
   }
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
+}
+
+/**
+ * A simple outline pushed up from z0 to z1 as a closed mesh, faces turned out: its top and bottom triangulated, one
+ * quad per side. Null when the triangles don't cover it exactly from its own corners (then the caller draws its hull).
+ */
+function prismMesh(outline: readonly Vec2[], z0: number, z1: number): { positions: Float64Array; indices: Uint32Array } | null {
+  const ring = signedPolygonArea(outline) < 0 ? [...outline].reverse() : [...outline];
+  const n = ring.length;
+  const at = new Map(ring.map((p, i) => [`${p.x},${p.y}`, i]));
+  const tris = triangulateSimplePolygon(ring, true);
+  if (tris.length !== n - 2) return null;
+  const caps: number[] = [];
+  let covered = 0;
+  for (const tri of tris) {
+    const ids = tri.map((p) => at.get(`${p.x},${p.y}`));
+    if (ids.some((i) => i === undefined)) return null;
+    caps.push(...(ids as number[]));
+    covered += signedPolygonArea(tri);
+  }
+  const area = signedPolygonArea(ring);
+  if (!(z1 > z0 && area > 0) || Math.abs(covered - area) > 1e-6 * Math.max(1, area)) return null;
+  const positions = new Float64Array(n * 6);
+  ring.forEach((p, i) => {
+    positions.set([p.x, p.y, z0], i * 3);
+    positions.set([p.x, p.y, z1], (n + i) * 3);
+  });
+  const indices: number[] = [];
+  for (let t = 0; t < caps.length; t += 3) {
+    const [a, b, c] = [caps[t]!, caps[t + 1]!, caps[t + 2]!];
+    indices.push(a, c, b, n + a, n + b, n + c);
+  }
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    indices.push(i, j, n + j, i, n + j, n + i);
+  }
+  return { positions, indices: Uint32Array.from(indices) };
 }
 
 /**
@@ -216,6 +256,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
       const modeled = type.definition.model !== undefined && partGeometryReady();
       const pieces: Piece[] = [...curb];
       const world = (x: number, y: number) => partToWorld(el, { x, y });
+      let mesh: { readonly positions: Float64Array; readonly indices: Uint32Array } | null = null;
       // A modeled part is its mesh; its hoods, louvers and screens are drawn beside it as primitives.
       for (const prim of modeled ? placedIntakePrimitives(type, el) : placedGeometry(type, el)) {
         if (prim.kind === "box") {
@@ -240,9 +281,14 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
           };
           pieces.push(loft(ring(c0), ring(c1), true, true));
         } else {
-          pieces.push(prism(hull2(prim.profile.map((q) => world(q.x, q.y))), z + prim.z, z + prim.z + prim.height));
+          const outline = prim.profile.map((q) => world(q.x, q.y));
+          // An outline with a notch (an L, a T) is a mesh of itself; a piece is convex, so it would fill the notch.
+          const shape: ReturnType<typeof prismMesh> = modeled || mesh || isConvexRing(outline) ? null : prismMesh(outline, z + prim.z, z + prim.z + prim.height);
+          if (shape) mesh = shape;
+          else pieces.push(prism(hull2(outline), z + prim.z, z + prim.z + prim.height));
         }
       }
+      if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
       if (modeled) {
         const local = partMesh(type.definition, el.values, "fine");
         const mounted = mountedPositions(local.positions, el.mount);
@@ -311,7 +357,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number)
 }
 
 /** A row's solid shape as pieces: a run lofted end to end, a prism as one box piece, or an indexed world triangle mesh. */
-function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid | null {
+export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid | null {
   if (shape.form === "prism") return { owner, category: shape.category, role: shape.role, pieces: [prism(shape.outline, shape.z0, shape.z1)] };
   if (shape.form === "prisms") return { owner, category: shape.category, role: shape.role, pieces: shape.blocks.map((b) => prism(b.outline, b.z0, b.z1, b.tilt0, b.tilt1)) };
   if (shape.form === "mesh") {
@@ -366,3 +412,27 @@ export function planPointsOf(el: BimElement): Vec2[] {
   return [];
 }
 
+/** Eight corners of a mesh's axis-aligned world box for 2D and 3D views. */
+export function meshAabbCorners(positions: ArrayLike<number>): RunPoint[] {
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i + 2 < positions.length; i += 3) {
+    const x = positions[i]!;
+    const y = positions[i + 1]!;
+    const z = positions[i + 2]!;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX)) return [];
+  const out: RunPoint[] = [];
+  for (const x of [minX, maxX]) for (const y of [minY, maxY]) for (const z of [minZ, maxZ]) out.push({ x, y, z });
+  return out;
+}
