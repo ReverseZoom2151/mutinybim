@@ -172,7 +172,7 @@ import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseAcoustics } from "./showcase-acoustics";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
-import { SHOWCASE_PRECAST_FOOTING_MARKS, showcasePrecastBearing } from "./showcase-precast-bearing";
+import { SHOWCASE_PRECAST_GROUP, showcasePrecastBearing } from "./showcase-precast-bearing";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
 import { AIRFLOW_GRILLE_MARKS, AIRFLOW_SYSTEM, showcaseAirTerminalAirflowRuns, showcaseAirTerminalAirflowSheet } from "./showcase-air-terminal-airflow";
 import { SHORT_TAKEOFF_SYSTEM, showcaseShortTakeoffRuns, showcaseShortTakeoffSheet } from "./showcase-short-takeoff";
@@ -3565,7 +3565,7 @@ function buildShowcase(modelId: string): ModelState {
           ...FOOTING_SCHEDULE,
           filters: [
             ...FOOTING_SCHEDULE.filters,
-            ...SHOWCASE_PRECAST_FOOTING_MARKS.map((value) => ({ path: "mark", op: "not_equals" as const, value })),
+            { path: "group_id", op: "not_equals", value: SHOWCASE_PRECAST_GROUP },
           ],
         },
       },

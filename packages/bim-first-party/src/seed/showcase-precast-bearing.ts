@@ -25,13 +25,13 @@ export const SHOWCASE_PRECAST_BAY_IDS = {
   topping: "pc-topping",
 } as const;
 
-export const SHOWCASE_PRECAST_FOOTING_MARKS = SHOWCASE_PRECAST_BAY_IDS.footings.map((_, i) => `PF-${i + 1}`);
+export const SHOWCASE_PRECAST_GROUP = "group-s601-precast-bay";
 
 /** How far each tee sits on its girder's ledge. */
 export const SHOWCASE_PRECAST_SEAT_IN = 4;
 
 export function showcasePrecastBearing(): readonly Command[] {
-  const groupId = "group-s601-precast-bay";
+  const groupId = SHOWCASE_PRECAST_GROUP;
   const sheetId = "sheet-s601-precast-bearing";
   const planId = "view-s601-precast-plan";
   const sectionId = "view-s601-precast-section";
@@ -46,7 +46,7 @@ export function showcasePrecastBearing(): readonly Command[] {
     {
       type: "create_element", elementId: ids.footings[i]!, levelId: "L1", kind: "component", category: "footing", classId: "struct.footing_pad",
       placement: { kind: "point", position: at(x, y) }, baseOffsetMm: -Math.round(8 * IN),
-      size: { widthMm: Math.round(7 * FT), depthMm: Math.round(7 * FT) }, values: { mark: SHOWCASE_PRECAST_FOOTING_MARKS[i]! },
+      size: { widthMm: Math.round(7 * FT), depthMm: Math.round(7 * FT) }, values: { mark: `PF-${i + 1}` },
     },
     {
       type: "create_element", elementId: ids.columns[i]!, levelId: "L1", kind: "column", material: "concrete",

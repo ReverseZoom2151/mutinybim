@@ -1233,6 +1233,26 @@ describe("createShowcaseDemoModel", () => {
     expect(elementIds.flat().filter((id) => id.startsWith("pile-dh-"))).toEqual([]);
   });
 
+  it("keeps S-101 foundation membership when the pile cap and an S-601 pad swap marks", () => {
+    const view = model.elements["view-sched-footings"];
+    const cap = model.elements["ftg-dh-D3-DC"];
+    const pad = model.elements[SHOWCASE_PRECAST_BAY_IDS.footings[0]];
+    if (view?.kind !== "view" || !view.props?.scheduleV2 || cap?.kind !== "component" || pad?.kind !== "component") {
+      throw new Error("Missing foundation schedule, cap or study pad");
+    }
+    const swapped = { ...model, elements: {
+      ...model.elements,
+      [cap.id]: { ...cap, values: { ...cap.values, mark: "PF-1" } },
+      [pad.id]: { ...pad, values: { ...pad.values, mark: "FD-D3DC" } },
+    } };
+    const paper = scheduleV2Paper(swapped, view.props.scheduleV2);
+    if (paper.kind !== "list") throw new Error("Expected a list of footings");
+    const { elementIds, rows } = paper.table.evaluated;
+    expect(rows).toHaveLength(43);
+    expect(elementIds.flat()).not.toContain(pad.id);
+    expect(rows[elementIds.findIndex(ids => ids.includes(cap.id))]?.slice(0, 2)).toEqual(["PF-1", "Pile cap"]);
+  });
+
   it("exercises the full @permitzip/bim-pack-structural gravity load path, column constraints, tributary zones, and footing lint", () => {
     // 1. Level-tied, continuous multi-story, and fixed-height columns preserve exact vertical spans
     const continuous = model.elements["col-l1-1"];
