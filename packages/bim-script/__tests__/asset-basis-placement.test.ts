@@ -206,5 +206,5 @@ it("places the asset example alongside the Showcase native subsystem sheet witho
   if (out.kind !== "edits") throw new Error("expected asset edit preview");
   const final = out.batches.reduce((model, cmd) => apply(model, cmd), initial);
   expect(final.elements["sheet-g058"]).toEqual(initial.elements["sheet-g058"]);
-  expect(Object.values(final.elements).filter((el) => el.kind === "sheet" && el.name === "Asset generation proof")).toHaveLength(1);
+  expect(Object.values(final.elements).filter((el) => el.kind === "sheet" && el.title === "Asset generation proof")).toHaveLength(1);
 });
