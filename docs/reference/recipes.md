@@ -88,6 +88,18 @@ Sanitary or storm piping that falls along its run, pumped discharge lifted to an
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
 
+## Trim a vent dead leg back to its tee
+
+Task: pipe routing
+
+A riser (a VTR, a stack) with a capped dead leg below a header tee: trim the leg back to the tee so the vent drains back (IPC 905.2), and raise or lower the riser's open top, each along its own axis in one undo step.
+
+1. Read the riser piece and its takeoffs: reads.kinds with run_segment and run_fitting; the tee's id is in the piece's `branches`.
+2. routes.trimExtend({ mode: "axis", primaryId: <riser piece>, toFitting: <tee id> }): the leg and its cap go and the tee becomes an elbow; closeWith: "cap" keeps the tee and plugs the riser just past it.
+3. routes.trimExtend({ mode: "axis", primaryId, end: "top", toHeight }) or by: units.ft(n) to move the open terminal; routes.deleteRun removes a whole run, never part of one.
+
+Uses: `routes.trimExtend`, `routes.branch`, `routes.along`
+
 ## Walls, doors and windows
 
 Task: walls
@@ -371,6 +383,18 @@ Views placed on a sheet and arranged to fit its drawing area.
 1. documents.place each view (anywhere), then documents.packSheet(ctx, sheet, { mode, fitScales }).
 
 Uses: `documents.place`, `documents.packSheet`
+
+## Transformer secondary grounding on a live one-line
+
+Task: transformer bond
+
+Set the secondary bond location and optional grounding electrode conductor (GEC) callout on a transformer. The live diagram reads the same equipment values as Properties.
+
+1. On Showcase, select T-1 or replace t-1 with a transformer ID. Confirm the secondary system and intended bonding point.
+2. Automatic asks you to verify the bond location for a named four-wire wye or an entered GEC. At transformer draws the branch. At first disconnect prints the location. Hide omits generated annotations. Check custom labels for conflicting grounding notes.
+3. Enter a verified size and material separately in electrical.grounding_electrode_conductor. The symbol does not size a conductor or establish a physical connection.
+
+Uses: `ctx.edit`, `documents.renderView`
 
 ## One-line diagram
 

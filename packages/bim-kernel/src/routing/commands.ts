@@ -10,7 +10,7 @@ import { peerReads } from "../elements/feature";
 import { ROUTING_TAP_FACES_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "../connections/connector-faces";
 import { PUMPED_SEGMENT_KEY } from "../connections/regimes/from-model";
 import { activeServiceRegistry, serviceById } from "../services/registry";
-import { serviceBranchesFrom } from "./service-branch";
+import { isUprightTop, serviceBranchesFrom, serviceContinuesFrom } from "./service-branch";
 import { draftElements, elementsOfKind } from "../store";
 import { asElementId, type BimElement, type ElementId, type Level, type ModelState, type Partition, type Vec2 } from "../types";
 import {
@@ -21,6 +21,7 @@ import {
   dot3,
   hostHalfWidth,
   hostedPoints,
+  isPlumbLeg,
   isVertical,
   len3,
   linksOf,
@@ -46,10 +47,13 @@ import { resolveSegmentFlowSign } from "./flow-direction";
 import { shortestStraightMm } from "./pipe/geometry";
 import { FITTING_SLOTS, ROUTING_PROFILE_FEATURE, RUN_DOMAINS, runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
 import { runInsulationSchema, insulationIssue, type RunInsulation } from "./run-insulation";
+import { branchStation, straightVerticalJoin } from "./route-alignment";
 import { withRouteHeight } from "./route-height";
 import { systemKindLabel } from "./system-label";
 import { refitTouched } from "./fitting-follow";
 import { joinParts, joinPartsCommandSchema } from "./join-parts";
+import { OPPOSITE_BRANCH_PORT, oppositeBranchAt, partAtBranchEnd } from "./hosted-double";
+import { withOppositeBranch } from "./hosted-double-commands";
 import { chooseFitting } from "./follow-core";
 import { activePackSet } from "../packs/scope";
 import { branchLabelOnFace, FITTING_FAMILY_POINT, packFittingFamilyRow, type FittingFamilyRow } from "../registry/fitting-family-point";
@@ -237,6 +241,18 @@ class RouteBuilder {
     }
   }
 
+  /** Continuing from another system's open end: only where its allowance says so (`continuesFrom`), and for `"upright_top"` only from the top of an upright run. */
+  private checkContinuation(run: RunSegment | RunFitting, port: string, system: MepSystem, name: string): void {
+    if (run.systemId === system.id) return;
+    const other = this.reader.find(run.systemId);
+    const mode = other?.kind === "mep_system" ? serviceContinuesFrom(system.systemKind, other.systemKind) : null;
+    const otherName = other?.kind === "mep_system" ? other.name : "another system";
+    if (mode === null) refuse("profile_incompatible", `${name} is on ${otherName}; join it with a branch off its side or top, or continue it on that system`, [run.id]);
+    if (mode === "upright_top" && (run.kind !== "run_segment" || !isUprightTop(run, port))) {
+      refuse("profile_incompatible", `${name} is on ${otherName}; ${system.name} continues from it only at the top of an upright pipe. Take a branch off the top of ${name} instead`, [run.id]);
+    }
+  }
+
   /** `towards`: where the route goes from (or comes into) this end when no plan point says so (the other end's connector). */
   anchor(ep: RouteEndpoint, level: Level, system: MepSystem, which: "start" | "end", towards: Vec2 | null = null): Anchor {
     const size = this.cmd.size;
@@ -264,6 +280,7 @@ class RouteBuilder {
         if (el.kind !== "run_segment" && el.kind !== "run_fitting") refuse("wrong_kind", `${ep.elementId} isn't a duct or pipe run`, [el.id]);
         const name = runLabel(this.working, el);
         this.checkRunSystem(el, system, name, "continue");
+        this.checkContinuation(el, ep.port, system, name);
         const info = this.inFrame(portInfo(this.working, { elementId: el.id, port: ep.port }), el.levelId, level);
         if (!info) refuse("element_not_found", `${name} has no end called ${ep.port}`, [el.id]);
         if (info.link) refuse("already_exists", `That end of ${name} is already connected`, [el.id]);
@@ -304,7 +321,7 @@ class RouteBuilder {
         }
         const pitched = host.domain === "pipe" && isPitchedOrLevel(host);
         if (Math.abs(host.start.z - host.end.z) > this.tol && !pitched) refuse("unsupported_geometry", `Branches leave level runs only; ${name} is vertical`, [host.id]);
-        const s = Math.round((((onTrunk.x - host.start.x) * axis.x + (onTrunk.y - host.start.y) * axis.y) / (planAxis * planAxis)) * 1000) / 1000;
+        const s = branchStation(host.start, axis, onTrunk);
         if (ep.face) {
           const word = ep.face === "top" ? "top" : "bottom";
           if (!peerReads(ROUTING_TAP_FACES_FEATURE)) refuse("unsupported_geometry", `A branch can't leave the ${word} of ${name} yet: the model server this model is open on is an older version that only takes branches from a run's sides. Tap its side, or try again once the server is updated`, [host.id]);
@@ -421,23 +438,19 @@ function routeNodes(b: RouteBuilder, start: Anchor | null, end: Anchor | null, t
   const nodes: RunPoint[] = [];
   const samePlan = (a: Vec2, q: RunPoint) => Math.hypot(a.x - q.x, a.y - q.y) <= tol;
 
-  // Straight vertical drop or rise directly between a top/bottom trunk takeoff and a vertically aligned facing end.
-  if (
-    start &&
-    end &&
-    (start.kind === "run_branch" || end.kind === "run_branch") &&
-    isVertical(start.outward) &&
-    isVertical(end.outward) &&
-    dot3(start.outward, end.outward) < -0.999 &&
-    samePlan(start.position, end.position) &&
-    plan.every((p) => samePlan(p, start.position) && p.elevationMm === undefined)
-  ) {
+  // Straight vertical drop or rise between two vertically aligned ends that face each other: a top/bottom trunk
+  // takeoff, an open run end (the top of a vertical run) or a part connector facing down onto that end.
+  if (start && end && straightVerticalJoin(start, end, cmd.points, tol)) {
     const dz = end.position.z - start.position.z;
     if (Math.abs(dz) <= tol || Math.sign(dz) !== Math.sign(start.outward.z)) {
       const down = start.outward.z < 0;
-      refuse("unsupported_geometry", `${start.label} faces ${down ? "down" : "up"}, so ${end.label} has to sit ${down ? "below" : "above"} it`);
+      const where = Math.abs(dz) <= tol ? `both are at ${len(start.position.z)}` : `${end.label} is at ${len(end.position.z)}, ${len(Math.abs(dz))} ${dz < 0 ? "below" : "above"} ${start.label} at ${len(start.position.z)}`;
+      refuse("unsupported_geometry", `${start.label} faces ${down ? "down" : "up"}, so ${end.label} has to sit ${down ? "below" : "above"} it by at least the shortest straight piece; ${where}`);
     }
-    return [start.position, end.position];
+    // Keep both existing ports fixed. Within connector tolerance the new piece
+    // follows one plumb axis, anchored to the takeoff when it ends on a trunk.
+    const axis = end.kind === "run_branch" ? end.position : start.position;
+    return [p3(axis.x, axis.y, start.position.z), p3(axis.x, axis.y, end.position.z)];
   }
 
   const enter = (a: Anchor, elev: number): RunPoint[] => {
@@ -574,7 +587,7 @@ function legIssue(i: number, v: RunPoint, minStraight: number, pipe = false, pip
   const geometry = (message: string): LegIssue => ({ code: "unsupported_geometry", message });
   // Pipe may be pitched off level up to MAX_PITCH_IN_PER_FT (a sloped drain).
   const flat = Math.abs(v.z) < 0.01 || (pipe && Math.abs(v.z) <= (Math.hypot(v.x, v.y) * MAX_PITCH_IN_PER_FT) / 12 + 0.01);
-  const plumb = Math.hypot(v.x, v.y) < 0.01;
+  const plumb = isPlumbLeg(v);
   const slopes = riseSlopes ?? (pipe && pipeAngles ? pipeAngles.filter((a) => a < 90) : [45]);
   if (!flat && !plumb && !isSlope45(v) && !isSlopeAt(v, slopes)) {
     const at = `at a ${turnAnglesWords(slopes.length > 0 ? slopes : [45])} slope`;
@@ -705,6 +718,10 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
     if (issue) {
       // A leg turning out of an up- or down-facing connector: say how deep the turn needs, not just this leg.
       const at = i === 0 ? start : i + 2 === pts.length ? end : null;
+      // Straight between two vertical ends facing each other: there is no turn to make room for.
+      if (pts.length === 2 && start && end && isVertical(start.outward) && isVertical(end.outward) && isVertical(v)) {
+        refuse(issue.code, `${issue.message}. ${end.label} is ${lengthText(Math.abs(v.z), unitSystemOf(model))} ${v.z > 0 ? "above" : "below"} ${start.label}, so the straight piece joining them is too short: move one of them until the gap is at least the shortest straight piece`);
+      }
       const turn = at && at.kind !== "run_branch" && isVertical(at.outward) ? ` ${at.label} faces ${at.outward.z < 0 ? "down" : "up"}: leave about ${lengthText(turnDepth(at), unitSystemOf(model), { round: "up" })} between it and the level run (a 90° elbow plus the shortest straight piece)` : "";
       refuse(issue.code, turn ? `${issue.message}.${turn}` : issue.message);
     }
@@ -971,6 +988,36 @@ function routeRun(model: ModelState, given: Extract<RoutingCommand, { type: "rou
       const wAxis = a.branch.dir && hasSides(a.branch.host.size) ? segmentWidthAxis(b.working, a.branch.host) : undefined;
       const angled = a.branch.angleDeg !== undefined && Math.abs(a.branch.angleDeg - 90) > 1;
       const atPts = hostedPoints(a.branch.host, a.branch.s, a.branch.side, a.branch.dir, a.branch.face, a.branch.t, wAxis, a.branch);
+      // A branch at the same point as one leaving the other side (back to back on one riser): one double fitting takes both (#1176).
+      const hostNow = (edits.get(a.branch.host.id) ?? b.working[a.branch.host.id]) as RunSegment;
+      const opposite = pipe
+        ? oppositeBranchAt(b.working, hostNow, {
+            segmentId: hostNow.id,
+            s: a.branch.s,
+            side: a.branch.side,
+            ...(a.branch.dir ? { dir: a.branch.dir } : angled ? { dir: { x: atPts.outward.x, y: atPts.outward.y } } : {}),
+            ...(a.branch.face ? { face: a.branch.face } : {}),
+            ...(angled ? { angleDeg: a.branch.angleDeg, downstreamSign: a.branch.downstreamSign } : {}),
+          })
+        : null;
+      if (opposite) {
+        const slot = slotFor(type, [seg.size], {
+          gravity: isGravity(system.systemKind),
+          orientation: !isPumpedSegment(hostNow) ? branchOrientation(segmentAxis(hostNow), a.outward) : undefined,
+          angleDeg: a.branch.angleDeg,
+        });
+        // Either arm may continue through a pre-existing run. Track the links and
+        // part types the family choice depends on, including the older arm.
+        b.reader.get(opposite.id);
+        const find = (id: string) => b.reader.find(asElementId(id));
+        const far = which === "start" ? end : start;
+        const ends = [partAtBranchEnd(find, opposite.ports[0]?.link), partAtBranchEnd(find, far?.ref ?? undefined)];
+        for (const part of ends) if (part) b.reader.find(part.typeId);
+        const doubled = withOppositeBranch(fitSystem, hostNow, opposite, port(OPPOSITE_BRANCH_PORT, a.position, a.outward, seg.size, { elementId: seg.id, port: which }), cmd.fittings?.[slot], ends, b.working);
+        edits.set(doubled.id, doubled);
+        linkSeg(i, which, { elementId: doubled.id, port: OPPOSITE_BRANCH_PORT });
+        return;
+      }
       const f = fitting({
         fittingType: type,
         label: fittingLabel(type, rules, cmd.size),
