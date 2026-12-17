@@ -2362,6 +2362,20 @@ function publicationReview(ctx: ScriptContext, input: PublicationMetadataInput) 
 export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
 
 export const documents = {
+  /**
+   * Preview exact-audience dates without changing the model or sending anything.
+   * Business-day rules need explicit weekends, holidays and coverage. Missing
+   * events remain pending, and an estimated window never becomes a deadline.
+   */
+  reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview {
+    return reviewAudienceDates(input);
+  },
+  ...projectIntake,
+  /** Preview a positive list against the working copy. Does not pin, print, approve or issue the model. */
+  issueVariantPlan(ctx: ScriptContext, selection: IssueVariantSelection): IssueVariantPlan {
+    return onWorking(ctx, "documents.issueVariantPlan", (model) => projectIssueVariant(model, selection).plan);
+  },
+
   /** Preview a sourced registry and the values permitted on a fresh draft, without saving anything. */
   previewPublicationMetadata(ctx: ScriptContext, input: PublicationMetadataInput): PublicationMetadataReview {
     return publicationReview(ctx, input).report;
@@ -2382,20 +2396,6 @@ export const documents = {
     });
     return { draftId };
   },
-  /**
-   * Preview exact-audience dates without changing the model or sending anything.
-   * Business-day rules need explicit weekends, holidays and coverage. Missing
-   * events remain pending, and an estimated window never becomes a deadline.
-   */
-  reviewAudienceDates(input: AudienceCalendarInput): AudienceCalendarReview {
-    return reviewAudienceDates(input);
-  },
-  ...projectIntake,
-  /** Preview a positive list against the working copy. Does not pin, print, approve or issue the model. */
-  issueVariantPlan(ctx: ScriptContext, selection: IssueVariantSelection): IssueVariantPlan {
-    return onWorking(ctx, "documents.issueVariantPlan", (model) => projectIssueVariant(model, selection).plan);
-  },
-
   /** Uses the existing draft sheet fields; never sets names, approvals or seal statements. */
   bindReviewedTitleBlock(ctx: ScriptContext, sheetId: string, profile: ReviewedTitleProfile): void {
     ctx.model.get(sheetId);
