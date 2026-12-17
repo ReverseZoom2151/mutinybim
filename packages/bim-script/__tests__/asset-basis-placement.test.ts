@@ -9,6 +9,7 @@ import {
 import { extractExportScene } from "@permitzip/bim-kernel/formats";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import { building, defineScript, parts, runScript, searchReference, sliceModel, units } from "../src";
+import assetGeneration from "../examples/asset-generation";
 import { placeAssetMembers } from "../src/asset-basis-placement";
 
 const LEVEL = "candidate-level";
@@ -195,4 +196,15 @@ describe("native asset candidate placement", () => {
 
 it("finds the read-only preview when looking for candidate dimensions", () => {
   expect(searchReference("candidate dimensions", 3).map((hit) => hit.name)).toContain("building.previewAssetBasis");
+});
+
+it("places the asset example alongside the Showcase native subsystem sheet without replacing it", async () => {
+  const initial = apply(base(), { type: "create_sheet", sheetId: "sheet-g058", number: "G-058", name: "NATIVE SUBSYSTEM INTERFACES", discipline: "general" });
+  const out = await runScript(assetGeneration, {
+    slice: sliceModel(initial, assetGeneration.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: PIN,
+  });
+  if (out.kind !== "edits") throw new Error("expected asset edit preview");
+  const final = out.batches.reduce((model, cmd) => apply(model, cmd), initial);
+  expect(final.elements["sheet-g058"]).toEqual(initial.elements["sheet-g058"]);
+  expect(Object.values(final.elements).filter((el) => el.kind === "sheet" && el.name === "Asset generation proof")).toHaveLength(1);
 });
