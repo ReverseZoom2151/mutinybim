@@ -171,13 +171,6 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
   },
   {
-    name: "design-option-brief",
-    title: "Review a typed native plan brief",
-    builds: "Measures the selected native spaces and retained slab outline on Showcase G-905. Reports required and preferred area outcomes without editing the model.",
-    fixture: "showcase",
-    topics: ["design options", "native branch", "space program", "area brief", "held footprint"],
-  },
-  {
     name: "procurement-only-ledger",
     title: "Procurement-only work and exclusions",
     builds: "Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.",
@@ -363,6 +356,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["office", "walls", "rooms", "doors", "windows", "levels", "sheets", "floor plan", "architecture"],
   },
   {
+    name: "design-option-brief",
+    title: "Review a typed native plan brief",
+    builds: "Measures the selected native spaces and retained slab outline on Showcase G-905. Reports required and preferred area outcomes without editing the model.",
+    fixture: "showcase",
+    topics: ["design options", "native branch", "space program", "area brief", "held footprint"],
+  },
+  {
     name: "door-trim",
     title: "Door trim",
     builds: "A door schedule rounds the length of two jambs and a head to whole feet. Read the same estimate for D104 on Showcase sheet A-103.",
@@ -449,6 +449,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "On Showcase E-001, prepare and inspect an isolated review wall, delete it in another active group and phase, then undo your own delete. Check the implicit defaults and explicitly authored membership.",
     fixture: "showcase",
     topics: ["undo", "delete", "restore", "active group", "active phase", "wall", "showcase"],
+  },
+  {
+    name: "discard-branch-changes",
+    title: "Discard a branch's changes to some elements",
+    builds: "On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.",
+    fixture: "showcase",
+    topics: ["discard changes", "discard branch changes", "revert to main", "reset to main", "restore from main", "throw away changes", "branch", "original ids", "showcase"],
   },
   {
     name: "undo-own-revision",

@@ -2745,45 +2745,6 @@ export default defineScript({
 });
 ```
 
-## Review a typed native plan brief
-
-Measures the selected native spaces and retained slab outline on Showcase G-905. Reports required and preferred area outcomes without editing the model.
-
-Run it: `npm run example -- design-option-brief --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/design-option-brief.ts`](../../packages/bim-script/examples/design-option-brief.ts).
-
-```ts
-// SPDX-License-Identifier: Apache-2.0
-import { defineScript, documents, units } from "@permitzip/bim-script";
-import type { DesignOptionBrief } from "@permitzip/bim-script";
-
-/** Reassess the same typed brief in each authorized native option. No edits. */
-export default defineScript({
-  kind: "layout",
-  reads: { ids: ["site", "L1", "slab-l1-main", "sp-102", "sp-104"] },
-  parameters: { preview_comparison: { type: "boolean", label: "Preview a same-evidence calibration sheet", default: false } },
-  run(ctx, values) {
-    ctx.label("Review the synthetic office option brief");
-    const brief: DesignOptionBrief = {
-      title: "Synthetic office fit-out",
-      sources: ["Showcase G-905"],
-      envelopeId: "slab-l1-main",
-      levelIds: ["L1"],
-      program: [
-        { id: "sp-102", label: "Retained services room", minimumArea: units.of("area", 4, "m2"), priority: "required", retainOutline: true },
-        { id: "sp-104", label: "Studio", minimumArea: units.of("area", 35, "m2"), priority: "preferred" },
-      ],
-    };
-    const review = documents.measureDesignOption(ctx, brief);
-    ctx.report("Native plan-outline evidence", review);
-    if (values.preview_comparison) {
-      ctx.note({ publicNote: "Draw identical native evidence twice to verify same-scale option layout. This is a calibration, not an accepted design." });
-      documents.drawDesignOptionPair(ctx, { brief, base: review, left: review, right: review,
-        titles: ["Calibration A — same evidence", "Calibration B — same evidence"], number: "G-906" });
-    }
-  },
-});
-```
-
 ## Procurement-only work and exclusions
 
 Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.
@@ -4272,6 +4233,45 @@ export default defineScript({
 });
 ```
 
+## Review a typed native plan brief
+
+Measures the selected native spaces and retained slab outline on Showcase G-905. Reports required and preferred area outcomes without editing the model.
+
+Run it: `npm run example -- design-option-brief --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/design-option-brief.ts`](../../packages/bim-script/examples/design-option-brief.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents, units } from "@permitzip/bim-script";
+import type { DesignOptionBrief } from "@permitzip/bim-script";
+
+/** Reassess the same typed brief in each authorized native option. No edits. */
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["site", "L1", "slab-l1-main", "sp-102", "sp-104"] },
+  parameters: { preview_comparison: { type: "boolean", label: "Preview a same-evidence calibration sheet", default: false } },
+  run(ctx, values) {
+    ctx.label("Review the synthetic office option brief");
+    const brief: DesignOptionBrief = {
+      title: "Synthetic office fit-out",
+      sources: ["Showcase G-905"],
+      envelopeId: "slab-l1-main",
+      levelIds: ["L1"],
+      program: [
+        { id: "sp-102", label: "Retained services room", minimumArea: units.of("area", 4, "m2"), priority: "required", retainOutline: true },
+        { id: "sp-104", label: "Studio", minimumArea: units.of("area", 35, "m2"), priority: "preferred" },
+      ],
+    };
+    const review = documents.measureDesignOption(ctx, brief);
+    ctx.report("Native plan-outline evidence", review);
+    if (values.preview_comparison) {
+      ctx.note({ publicNote: "Draw identical native evidence twice to verify same-scale option layout. This is a calibration, not an accepted design." });
+      documents.drawDesignOptionPair(ctx, { brief, base: review, left: review, right: review,
+        titles: ["Calibration A — same evidence", "Calibration B — same evidence"], number: "G-906" });
+    }
+  },
+});
+```
+
 ## Door trim
 
 A door schedule rounds the length of two jambs and a head to whole feet. Read the same estimate for D104 on Showcase sheet A-103.
@@ -5255,6 +5255,83 @@ export default defineScript({
       effectivePhase: el ? el.phaseCreated ?? "phase-new" : null,
       activeGroup: active?.activeGroupId ?? "grp-general",
       activePhase: active?.activePhaseId ?? "phase-new",
+    });
+  },
+});
+```
+
+## Discard a branch's changes to some elements
+
+On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.
+
+Run it: `npm run example -- discard-branch-changes --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/discard-branch-changes.ts`](../../packages/bim-script/examples/discard-branch-changes.ts).
+
+```ts
+/**
+ * Discard a branch's changes to some elements: they go back to the parent’s version
+ * at the branch base (#1335).
+ *
+ * Use a disposable Showcase. "inspect" (the default) saves nothing. Run
+ * "branch" to start a branch, then "change" on it: it deletes the review wall
+ * on sheet E-001, renames its view and adds a level. Then "discard": the
+ * preview lists the wall restored with its original id, the view's name
+ * edited back and the new level removed; approving lands one step.
+ * Discarding is refused on Main, for an id on neither side, and for a locked
+ * element. It is the only edit in its script.
+ *
+ * Read-only start: npm run example -- discard-branch-changes --showcase
+ */
+import { branches, defineScript } from "@permitzip/bim-script";
+
+const wall = "group-review-already";
+const view = "view-undo-phase-review";
+const added = "level-discard-demo";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["group-review-already", "view-undo-phase-review", "level-discard-demo", "sheet-e001"] },
+  notes: { publicNote: "Change synthetic Showcase elements on a branch, then discard those changes back to the branch base." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Read the branch and the three elements" },
+        { value: "branch", label: "Start a branch for the exercise" },
+        { value: "change", label: "On the branch: delete the wall, rename its view, add a level" },
+        { value: "discard", label: "Discard the branch's changes to those three elements" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    if (ctx.model.find("sheet-e001")?.kind !== "sheet") {
+      if (step !== "inspect") throw new Error("Use a disposable copy of the Showcase model.");
+      ctx.report("Exercise needs Showcase", "Open a disposable Showcase copy and start with sheet E-001.");
+      return;
+    }
+    if (step === "branch") {
+      branches.create(ctx, { name: "Discard exercise" });
+      ctx.label("Start the discard exercise branch");
+      return;
+    }
+    if (step === "change") {
+      if (!branches.current(ctx)) throw new Error("Run the branch step first: these changes belong on a branch, not Main.");
+      if (ctx.model.find(wall)) ctx.edit({ type: "delete_elements", ids: [wall], policy: "refuse" });
+      ctx.edit({ type: "rename_view", viewId: view, name: "Undo exercise wall (branch option)" });
+      if (!ctx.model.find(added)) ctx.edit({ type: "create_level", levelId: added, name: "Discard exercise level", elevationMm: 30_000 });
+      ctx.label("Branch changes to discard");
+      return;
+    }
+    if (step === "discard") {
+      branches.discardChanges(ctx, { ids: [wall, view, added], reason: "Design reversed: back to the branch base" });
+      ctx.label("Discard the branch's changes to the wall, its view and the level");
+      return;
+    }
+    const viewEl = ctx.model.find(view);
+    ctx.report("Discard exercise", {
+      branch: branches.current(ctx)?.name ?? "Main",
+      wallPresent: ctx.model.find(wall)?.kind === "wall",
+      viewName: viewEl && "name" in viewEl ? viewEl.name : null,
+      addedLevelPresent: ctx.model.find(added) !== undefined,
     });
   },
 });
