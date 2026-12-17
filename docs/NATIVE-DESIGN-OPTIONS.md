@@ -1,10 +1,11 @@
 # Reviewing native design options
 
 Use the model's existing branch and saved-version workflow. Save a version of
-the base model. Start at least two native branches from that exact revision,
+Main. Start at least two native branches directly from that exact revision,
 edit them normally, and save a named version on each. Reopening an option
-means opening its branch and saved version. An edit on a branch after named
-save does not change the option previously reviewed.
+means opening its branch and saved version. Later edits leave the saved
+option unchanged. An option forked from another branch stays unreviewed
+even if its revision number matches Main.
 
 The script kit's `documents.measureDesignOption(ctx, brief)` reads one
 authorized slice. The worked `design-option-brief` example uses Showcase

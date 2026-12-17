@@ -3,9 +3,12 @@ import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
 import { IndexState, pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
+import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
 import { elementName, elementShape } from "./shapes";
 import type { Finding, LintConfig, LinkedModelIndex, LinkedRef } from "./types";
+
+const NO_PARAMS: RuleContext["params"] = Object.freeze({});
 
 /**
  * The lint engine: a derived read over one model revision. It never edits
@@ -43,11 +46,22 @@ export interface LintRunOptions {
   /** Finding ids a person accepted; left out unless `includeAccepted`. */
   readonly accepted?: ReadonlySet<string>;
   readonly includeAccepted?: boolean;
+  /**
+   * Run these rules and no others (their ids). The named rules still have to be in the
+   * configuration's ruleset and not turned off; a name that matches no rule the engine
+   * holds is refused, so a misspelt id is never read as "no findings".
+   */
+  readonly onlyRules?: readonly string[];
 }
 
 export interface LintScope {
   /** Bodies whose boxes meet this box are in scope. Null: no spatial scope (documents only). */
   readonly box: Aabb | null;
+  /**
+   * When set, only bodies meeting one of these boxes are in scope, and `box` is just their
+   * bounds. A check on scattered elements looks around each one, not across the span between them.
+   */
+  readonly regions?: readonly Aabb[];
   /** Views, sheets, viewports and drawing items to run document rules on (expanded to related ones). */
   readonly documents: readonly string[];
   /** Elements the edit changed (edit-scope rules), and our elements with no body to test anyway (a view's crop). */
@@ -255,12 +269,21 @@ export class LintEngine {
   }
 
   /** Findings for one scope, at the revision the engine holds. Sorted: errors first, then by id. */
-  run(scope: LintScope, opts: LintRunOptions): Finding[] {
+  run(scope: LintScope, given: LintRunOptions): Finding[] {
     const state = this.state;
     const model = this.current;
     if (!state || !model) throw new Error("The lint engine has not read a model yet");
+    // The firm's and the project's rule settings travel with the model: merged here, under the caller's own, so every caller checks alike.
+    const config = effectiveLintConfig(model, given.config);
+    const opts = config === given.config ? given : { ...given, config };
     const avail = { model, linked: this.linkedModels, hasNativeCeilings: state.hasNativeCeilings() };
-    const rules = rulesFor(this.rules, opts.config).filter((r) => !r.available || r.available(avail) === null);
+    const only = opts.onlyRules ? new Set(opts.onlyRules) : null;
+    if (only) {
+      const known = new Set(this.rules.map((r) => r.id));
+      const unknown = [...only].filter((id) => !known.has(id)).sort();
+      if (unknown.length > 0) throw new Error(`No lint rule is named ${unknown.map((id) => `"${id}"`).join(", ")}. Check the rule id.`);
+    }
+    const rules = rulesFor(this.rules, opts.config).filter((r) => (!only || only.has(r.id)) && (!r.available || r.available(avail) === null));
     const found = new Map<string, Finding>();
     const ctx = this.context(model, state, opts, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
     const tick = () => {
@@ -293,11 +316,12 @@ export class LintEngine {
     if (scope.all) {
       for (const el of elementValues(model.elements)) inScope.set(el.id, el);
     } else {
-      if (scope.box) {
-        for (const slot of state.grid.query(scope.box)) {
+      for (const region of scope.regions ?? (scope.box ? [scope.box] : [])) {
+        tick();
+        for (const slot of state.grid.query(region)) {
           const id = state.elementIdAt(slot);
           const kind = state.elementKindAt(slot);
-          if (!id || kind === null || (rulesHere(id, kind).length === 0 && !opensSystem(kind))) continue;
+          if (!id || kind === null || inScope.has(id) || (rulesHere(id, kind).length === 0 && !opensSystem(kind))) continue;
           inScope.set(id, model.elements[id] as BimElement);
         }
       }
@@ -389,18 +413,31 @@ export class LintEngine {
       }
     }
 
-    const out = [...found.values()].filter((f) => opts.includeAccepted || !opts.accepted?.has(f.id));
+    let out = [...found.values()].filter((f) => opts.includeAccepted || !opts.accepted?.has(f.id));
+    // A finding whose severity a setting changed says so, and by whom: a departure from the shipped rule is never silent.
+    if (out.some((f) => f.severityFrom !== undefined)) {
+      const sources = ruleSettingSources(model, given.config);
+      out = out.map((f) => (f.severityFrom === undefined ? f : { ...f, setBy: (sources[f.rule] ?? []).filter((s) => severitySetBy(s, f.rule, model, given.config)) }));
+    }
     out.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return out;
   }
 
-  /** Every finding on the model (or one level), for bim_lint_check and the Coordination panel. */
+  /**
+   * Every finding on the model (or one level), for bim_lint_check and the Coordination panel.
+   * With `ids`: the findings within the scope radius of each of those elements (and the
+   * readers that depend on them), never the span between scattered ids.
+   */
   check(opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Finding[] {
     const model = this.current;
     if (!model) throw new Error("The lint engine has not read a model yet");
     if (opts.ids && opts.ids.length > 0) {
-      const boxes = this.boxesIn(model, opts.ids);
-      return this.run({ ...this.scopeFor(opts.ids, boxes, [], opts.config.scope_radius_ft * MM_PER_FT), changed: opts.ids }, opts);
+      // Each element's own neighbourhood: one box around scattered ids would scope the span between them.
+      const radiusMm = opts.config.scope_radius_ft * MM_PER_FT;
+      const ids = [...new Set(opts.ids)];
+      const boxes = this.boxesIn(model, ids);
+      const regions = boxes.map((b) => growAabb(b, radiusMm));
+      return this.run({ ...this.scopeFor(ids, boxes, [], radiusMm), regions }, opts);
     }
     const all = this.run({ box: null, documents: [], changed: [], all: true }, opts);
     if (!opts.level) return all;
@@ -409,8 +446,9 @@ export class LintEngine {
   }
 
   /** Which rules this configuration runs, and which can't run on this model yet (and why). */
-  availability(config: LintConfig): RuleAvailability[] {
+  availability(given: LintConfig): RuleAvailability[] {
     const model = this.current;
+    const config = model ? effectiveLintConfig(model, given) : given;
     return rulesFor(this.rules, config).map((r) => {
       const reason = model && r.available ? r.available({ model, linked: this.linkedModels, hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
       return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason };
@@ -550,7 +588,7 @@ export class LintEngine {
       for (const el of elementValues(model.elements)) {
         if (el.kind !== "view" || el.deleted || !el.props?.diagram) continue;
         try {
-          const ev = evaluateDiagram(model.elements, el);
+          const ev = evaluateDiagram(model.elements, el, unitSystemOf(model));
           if (ev?.reads.some((r) => changed.has(r))) targets.add(el.id);
         } catch (err) {
           console.error("[bim-lint] a diagram could not be evaluated for scope", { viewId: el.id, err });
@@ -588,6 +626,8 @@ export class LintEngine {
       return out;
     };
     const bodiesNear = (box: Aabb): BodyRecord[] => recordsAt(state.grid.query(box));
+    // Whole-model reads a rule asks for by name: made once per run, shared by every rule call in it.
+    const onceValues = new Map<string, unknown>();
     return {
       model,
       config: opts.config,
@@ -599,6 +639,7 @@ export class LintEngine {
       pairsFrom,
       editedByAgent: opts.editedByAgent ?? false,
       projectName: opts.projectName ?? null,
+      params: NO_PARAMS,
       body: (id) => {
         const slot = state.slotOfKey(id);
         return slot === undefined ? undefined : recordAt(slot);
@@ -643,6 +684,12 @@ export class LintEngine {
         const el = elements[id];
         return el ? elementName(elements, el) : id;
       },
+      once: <T>(key: string, compute: () => T): T => {
+        if (onceValues.has(key)) return onceValues.get(key) as T;
+        const value = compute();
+        onceValues.set(key, value);
+        return value;
+      },
       emit: (f) => {
         const elementIds = [...new Set(f.elementIds)].sort();
         const linked: LinkedRef[] | undefined = f.linked ? [...f.linked] : undefined;
@@ -657,6 +704,7 @@ export class LintEngine {
 
   /** True when the scope box meets any of these boxes (callers decide whether an edit can matter). */
   static touches(scope: LintScope, box: Aabb): boolean {
+    if (scope.regions) return scope.regions.some((region) => aabbOverlap(region, box));
     return scope.box !== null && aabbOverlap(scope.box, box);
   }
 }
