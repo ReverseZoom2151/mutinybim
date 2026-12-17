@@ -54,8 +54,8 @@ test.each([
       { spaceId: "flex", levelId: "L1", number: "02", name: optionalLabel, origin: { kind: "drawn" }, outline: rect(2500, 4000, 4000) },
     ] });
     const frozenBase = await save(author.client, "Frozen base");
-    const seed = async (name: string) => {
-      const { branch } = expectAnswer(await author.client.request({ type: "branch_create", name, fromRevision: frozenBase.revision }), "branch_saved");
+    const seed = async (name: string, from?: string) => {
+      const { branch } = expectAnswer(await author.client.request({ type: "branch_create", name, ...(from ? { from } : {}), fromRevision: frozenBase.revision }), "branch_saved");
       const served = await host.open(branch.modelId);
       if (!served) throw new Error("Missing option branch");
       const editor = attach(served.hub, avery, name + "-author", { modelId: branch.modelId });
@@ -65,6 +65,10 @@ test.each([
       return { branch, editor, reader };
     };
     const a = await seed("Flexible change"), b = await seed("Locked change");
+    // Revision numbers can coincide on Main and another branch (#1339).
+    const nested = await seed("Child option", a.branch.branchId);
+    const nestedVersion = await save(nested.editor.client, "Saved child option");
+    expect(nested.branch).toMatchObject({ baseRevision: frozenBase.revision, parentBranchId: a.branch.branchId });
     await post(a.editor, { type: "edit_space", spaceId: "flex", outline: rect(plannedWidth, 4000, 4000) });
     const aVersion = await save(a.editor.client, "First proposal");
     await post(a.editor, { type: "update_level", levelId: "L1", elevationMm: 150 });
@@ -84,6 +88,13 @@ test.each([
         { branchId: a.branch.branchId, title: "Flexible change", saved: pin(aVersion) },
         { branchId: b.branch.branchId, title: "Locked change", saved: pin(bVersion) },
       ] };
+    const withNested = new Map(readers).set(nested.branch.modelId, nested.reader.client);
+    const childReport = await readSavedDesignOptions(author.client, withNested, { ...spec, options: [
+      spec.options[0]!, { branchId: nested.branch.branchId, title: "Nested", saved: pin(nestedVersion) },
+    ] });
+    expect(childReport).toMatchObject({ options: [
+      { state: "reviewed" }, { state: "not_reviewed", reason: "This option does not branch from the frozen baseline." },
+    ] });
     const mainBefore = await host.main.store.head();
     const report = await readSavedDesignOptions(author.client, readers, spec);
     expect(report).toMatchObject({ state: "review", base: pin(frozenBase), briefDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/), options: [
