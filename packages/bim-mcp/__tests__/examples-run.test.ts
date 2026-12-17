@@ -116,6 +116,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     });
   }, 120_000);
 
+  it("concrete-foundation-design refuses a pile cap at F2B even with the same mark and dimensions", async () => {
+    const model = createShowcaseDemoModel("cap-at-f2b");
+    const pad = model.elements["ftg-2b"];
+    if (pad?.kind !== "component") throw new Error("Missing F2B");
+    const cap = { ...model, elements: { ...model.elements, [pad.id]: { ...pad, classId: "struct.pile_cap" } } };
+    const result = await runScriptThroughCoreTools(cap, KIT_EXAMPLE_SOURCES["concrete-foundation-design"] ?? "", {
+      repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { showcase: true },
+    });
+    expect(result.preview).toMatchObject({ status: "stopped", nothing_changed: true, message: expect.stringContaining("F2B pad footing") });
+  }, 120_000);
+
   it("feeder-schedule checks the active design before editing the shared type", async () => {
     const model = createShowcaseDemoModel("feeder-schedule-design");
     const link = model.elements["fdr-hp1"];

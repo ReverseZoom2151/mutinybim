@@ -16,8 +16,8 @@
  * result before it is used.
  *
  * Set showcase to true on the Showcase model to check pad footing F2B with
- * the dead and live load its gravity load path carries, read from the Pad
- * Footing Schedule (the same check S-101 prints live).
+ * the dead and live load its gravity load path carries, read from the
+ * Footing and Pile Cap Schedule (the same check S-101 prints live).
  *
  * Run it: `npm run example -- concrete-foundation-design`.
  */
@@ -50,13 +50,16 @@ export default defineScript({
     };
 
     if (showcase) {
-      // Schedule values use canonical SI. Changing the display units must not change the check.
-      const rows = documents.scheduleRows(ctx, "Pad Footing Schedule");
-      const f2b = rows.rows.find((row) => row.cells.mark === "F2B");
-      if (!f2b) throw new Error("Open the Showcase model: its Pad Footing Schedule has F2B.");
+      // Use the same view and subject as S-101. Titles can change and a pile cap can share a mark.
+      const pad = ctx.model.find("ftg-2b");
+      if (pad?.kind !== "component" || pad.classId !== "struct.footing_pad") throw new Error("This check requires the Showcase F2B pad footing.");
+      // Numeric schedule cells use canonical SI regardless of display units.
+      const rows = documents.scheduleRows(ctx, "view-sched-footings");
+      const f2b = rows.rows.find((row) => row.element === pad.id && !row.elements && row.cells.mark === "F2B");
+      if (!f2b) throw new Error(`Show F2B as an individual pad footing in ${rows.name}.`);
       const n = (id: string) => {
         const value = f2b.cells[id];
-        if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`F2B needs a numeric ${id} in the Pad Footing Schedule.`);
+        if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`F2B needs a numeric ${id} in ${rows.name}.`);
         return value;
       };
       const kip = (id: string) => units.in_(units.of("force", n(id), "N"), "kip");
