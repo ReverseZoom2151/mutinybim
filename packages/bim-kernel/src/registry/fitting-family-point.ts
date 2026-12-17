@@ -1,8 +1,9 @@
 import type { SystemKind } from "../parts";
+import type { BimElement, PartInstance } from "../types";
 import { defineExtensionPoint } from "../packs/contract";
 import { firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { activePackSet } from "../packs/scope";
-import { firstPartyBaseRevision, packNotLoadedMessage, packSetReadsRecorded, type PackSet } from "../packs/set";
+import { packNotLoadedMessage, packScopeEpoch, packSetReadsRecorded, type PackSet } from "../packs/set";
 import type { FittingFamily } from "../routing/fittings/library";
 import type { FittingChoice, FittingSlot, FittingType, RunDomain, RunSize } from "../routing/types";
 
@@ -49,6 +50,15 @@ export interface FittingFamilyRow {
    * be this fitting, in words, or null. Absent: the kernel's checks only.
    */
   readonly mismatch?: (family: FittingFamily, fitting: FittingFitContext) => string | null;
+  /**
+   * Additive, no version bump (#1176): which of this single-branch family's
+   * doubles (`pipe.doubleOf`) a second branch arriving opposite it makes, given
+   * the parts at the far end of each branch (null where a branch doesn't end on
+   * one): an add-on's own choice, such as a long-turn pattern where its code
+   * keeps two of a kind off the short one. Null or absent: the first double in
+   * library order. A double the route names in `fittings` wins over it.
+   */
+  readonly doubleFor?: (single: FittingFamily, ends: readonly (PartInstance | null)[], elements: Readonly<Record<string, BimElement>>) => string | null;
   /** What a placed fitting of this family is called, given its sizes (a reducing tee). Absent: the family's name. */
   readonly label?: (family: FittingFamily, sizes: readonly RunSize[], main: RunSize | undefined) => string;
   /** Contract 1.12.0 (additive): words printed after a hosted branch's name when it leaves its run through `face` ("rise from the top"); null for none. Absent: the name alone. */
@@ -65,6 +75,13 @@ export interface FittingFamilyRow {
    * Checked when a route starts, so a straight run is held to it too.
    */
   readonly sizeIssue?: (size: RunSize) => string | null;
+  /**
+   * Contract 1.14.0 (additive): outside diameter of the run body made
+   * at a trade size. Indexed by body shape, independent of fitting defaults.
+   * Return null for products outside this family's catalog. Ambiguous or
+   * invalid answers leave a nominal representation.
+   */
+  readonly runEnvelope?: (size: RunSize) => { readonly diameterMm: number; readonly basis: "standard" | "upper_bound" } | null;
   /**
    * Contract 1.14.0 (additive): the most a run made with this family may turn
    * in all, counting every one of its turns, and why, in words that end in
@@ -104,7 +121,10 @@ export function fittingFamilyRowProblems(rows: readonly FittingFamilyRow[]): str
   return out;
 }
 
+type EnvelopeResolver = NonNullable<FittingFamilyRow["runEnvelope"]>;
+
 interface FamilyTable {
+  readonly envelopes: ReadonlyMap<RunSize["shape"], readonly EnvelopeResolver[]>;
   readonly byId: ReadonlyMap<string, FittingFamily>;
   readonly rows: ReadonlyMap<string, FittingFamilyRow>;
   readonly defaults: ReadonlyMap<string, FittingChoice>;
@@ -114,26 +134,48 @@ const tableOf = (set: PackSet): FamilyTable => {
   const byId = new Map<string, FittingFamily>();
   const rows = new Map<string, FittingFamilyRow>();
   const defaults = new Map<string, FittingChoice>();
+  const envelopes = new Map<RunSize["shape"], EnvelopeResolver[]>();
   for (const row of set.items(FITTING_FAMILY_POINT)) {
     byId.set(row.family.id, row.family);
     rows.set(row.family.id, row);
+    if (row.runEnvelope) {
+      for (const shape of row.family.shapes) {
+        const providers = envelopes.get(shape) ?? [];
+        if (!providers.includes(row.runEnvelope)) providers.push(row.runEnvelope);
+        envelopes.set(shape, providers);
+      }
+    }
     for (const d of row.defaults ?? []) defaults.set(`${d.scope}\u0000${d.slot}`, d.choice);
   }
-  return { byId, rows, defaults };
+  return { byId, rows, defaults, envelopes };
 };
 
 const TABLE_KEY = "kernel.fitting_family#table";
 
-/** The last set's table (a family is resolved per fitting on hot paths); a recorded pass goes through `memo` so its reads are noted. */
-let last: { readonly set: PackSet; readonly revision: number; readonly table: FamilyTable } | null = null;
+/** The last set's table (a family is resolved per fitting on hot paths), good while the pack scope's epoch holds; never kept while reads are recorded, so a recorded pass goes through `memo` and its reads are noted. */
+let last: { readonly epoch: number; readonly table: FamilyTable } | null = null;
 
 function familyTable(): FamilyTable {
-  const set = activePackSet();
-  const revision = firstPartyBaseRevision();
-  if (last !== null && last.set === set && last.revision === revision && !packSetReadsRecorded()) return last.table;
-  const table = set.memo(TABLE_KEY, tableOf);
-  last = { set, revision, table };
+  if (last !== null && last.epoch === packScopeEpoch.value) return last.table;
+  const table = activePackSet().memo(TABLE_KEY, tableOf);
+  last = packSetReadsRecorded() ? null : { epoch: packScopeEpoch.value, table };
   return table;
+}
+
+/** Resolve a straight body without prescribing which fitting the system must use. */
+export function packRunEnvelope(size: RunSize): ReturnType<EnvelopeResolver> {
+  const providers = familyTable().envelopes.get(size.shape);
+  if (!providers) return null;
+  let answer: ReturnType<EnvelopeResolver> = null;
+  for (const resolve of providers) {
+    const candidate = resolve(size);
+    if (candidate == null) continue;
+    const { diameterMm, basis } = candidate;
+    if (!Number.isFinite(diameterMm) || diameterMm <= 0 || (basis !== "standard" && basis !== "upper_bound")) return null;
+    if (answer && (answer.diameterMm !== diameterMm || answer.basis !== basis)) return null;
+    answer = candidate;
+  }
+  return answer;
 }
 
 /** A family the set in force registers, or null. */

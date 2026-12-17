@@ -8,7 +8,7 @@ import { sheetMarkupSpecSchema } from "../annotation/markups";
 import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "../annotation/text-patch";
 import { recomputeDerivedAfter } from "../derived";
 import { recordDirectTouched, type ExecuteOk } from "../command-core";
-import { peerReads } from "../elements/feature";
+import { decidingUndo, peerReads } from "../elements/feature";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-anchors";
 import { TAGS_MASK_LEADER_FEATURE } from "../organization/model";
@@ -37,6 +37,7 @@ import {
   TITLE_BLOCK_TYPES,
   VIEW_CATEGORIES,
   VIEW_FLOOR_UNDERLAY_FEATURE,
+  VIEW_SITE_IMAGERY_FEATURE,
   VIEW_HIDDEN_ELEMENTS_FEATURE,
   VIEW_PROFILE_FEATURE,
   VIEW_RANGE_AND_BROWSER_FEATURE,
@@ -56,12 +57,14 @@ import {
 } from "../documents";
 import { titleBlockRowSchema } from "../drawing/title-block-definition";
 import { viewAtmosphereSchema } from "../view-atmosphere";
+import { VIEW_FLYTHROUGH_FEATURE, flythroughSchema } from "../flythrough";
 import { cropForWindow, effectiveCrop, fitCrop, rectCenter, sectionDefaultCrop, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
 import { distance, round, roundVec } from "../geometry";
 import { KernelError, TrackedReader, isKind } from "../model";
 import { markKnownIssues } from "../network";
 import { disciplineSchema, isStoredDiscipline, partitionMembers, sharePartitionIndex } from "../partition";
 import { checkStoredDisciplines } from "../elements/discipline-gate";
+import { disciplineWriteProblem } from "../disciplines/registry";
 import { draftElements } from "../store";
 import { canonicalViewLevel } from "../levels";
 import { fieldBlockSpecSchema } from "../blocks/schema";
@@ -72,6 +75,7 @@ import {
   type BimElement,
   type Discipline,
   type ElementId,
+  type ModelSettings,
   type ModelState,
   type Partition,
   type Sheet,
@@ -86,6 +90,7 @@ import { noteLabel, richTextNoteSchema } from "../annotation/rich-text";
 import { executeTextNoteCommand, isTextNoteCommand, textNoteCommandSchemas } from "../annotation/text-note-commands";
 import { DOCUMENT_FIELDS, documentFieldValue, propValue } from "../document-fields";
 import { dimensionPointRange, dimSpecSchema, tagSpecNeedsMaskLeaderPeers, tagSpecSchema, tagStyleCategoryOf, type DimSpec, type TagSpec } from "../annotation/annotations";
+import { DRAFTING_COMPONENT_OPTIONS_FEATURE, componentFormOf, componentOptionProblems } from "../annotation/component-forms";
 import { DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, DRAFTING_CATEGORIES, battSpecSchema, componentPlacementSchema, detailComponent, detailPointRange, lineStyleSchema, regionFillNeedsCadStandards, regionFillSchema } from "../annotation/detailing";
 import { carryOrganization, organizationOf, viewOrganizationProblem } from "../organization/model";
 import { carryClassIndexes } from "../registry/recognition";
@@ -364,6 +369,9 @@ const categoryOverrideSchema = z
 /** At most this many categories carry overrides in one view (the registry lists a few hundred). */
 const MAX_CATEGORY_OVERRIDES = 500;
 
+/** A floor plan's site aerial setting as stored (`ViewSiteImagery`). */
+const siteImagerySchema = z.object({ show: z.boolean(), opacityPct: z.number().finite().min(10).max(100).optional(), halftone: z.boolean().optional() }).strict();
+
 const viewPropsPatchObject = z
   .object({
     level: z.string().min(1).max(40),
@@ -379,6 +387,8 @@ const viewPropsPatchObject = z
     viewTopRef: z.enum(VIEW_TOP_REFS).nullable(),
     /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. */
     showFloorUnderlay: z.boolean(),
+    /** Floor plans: the site's aerial/ortho imagery under the linework; null switches it off again. */
+    siteImagery: siteImagerySchema.nullable(),
     /** null: detach any bound view template. */
     viewTemplateId: id.nullable(),
     /** null: clear explicit browser group. */
@@ -445,6 +455,8 @@ const viewPropsPatchObject = z
     lastReviewedRevision: z.number().int().min(0).nullable(),
     /** 3D views: saved lighting preset, solar date/time, HDRI environment, exposure, emitter override, and site-context visibility; null clears it. */
     atmosphere: viewAtmosphereSchema.nullable(),
+    /** 3D views: a saved presentation flythrough (shots, captions, title cards, soundtrack); null clears it. */
+    flythrough: flythroughSchema.nullable(),
   })
   .partial()
   // An add-on's record under its view graphics row's `hintsKey` passes through to the row's own schema; any other key is refused by name.
@@ -496,7 +508,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     viewType: z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "schedule", "detail", "profile"]),
     cropMin: vec2,
     cropMax: vec2,
-    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, ...view3dPropsShape }).partial().optional(),
+    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), viewTemplateId: id.transform(asElementId), cropPolygon: z.array(vec2).min(3).max(200).readonly(), linkedElementIds: z.array(id.transform(asElementId)).max(500).readonly(), linkedSystemIds: z.array(id.transform(asElementId)).max(200).readonly(), lastReviewedRevision: z.number().int().min(0), atmosphere: viewAtmosphereSchema, flythrough: flythroughSchema, siteImagery: siteImagerySchema, ...view3dPropsShape }).partial().optional(),
   }),
   z.object({
     ...base,
@@ -505,7 +517,7 @@ const documentRecord = z.discriminatedUnion("kind", [
     description: z.string().max(400).optional(),
     viewTypes: z.array(z.enum(["floor_plan", "ceiling_plan", "section", "elevation", "three_d", "detail", "schedule", "profile"])).max(8).optional(),
     locks: z.array(z.enum(VIEW_TEMPLATE_LOCK_KEYS)).max(VIEW_TEMPLATE_LOCK_KEYS.length),
-    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), atmosphere: viewAtmosphereSchema }).partial(),
+    props: viewPropsPatchObject.extend({ discipline: disciplineSchema, workingAngleDeg: z.number().finite().min(-45).max(45), viewBottomMm: z.number().finite().min(-30000).max(30000), viewTopMm: z.number().finite().min(-30000).max(60000), viewTopRef: z.enum(VIEW_TOP_REFS), browserGroup: z.string().trim().min(1).max(80), sortOrder: z.number().finite(), atmosphere: viewAtmosphereSchema, siteImagery: siteImagerySchema }).partial(),
     sourceLibraryId: z.string().min(1).max(200).optional(),
   }),
   z.object({
@@ -990,6 +1002,20 @@ const F = DOCUMENT_FIELDS;
 
 export { documentFieldValue };
 
+/**
+ * A sheet's discipline (its browser heading and the discipline its reviewed
+ * title block binds to) follows the same writer rule as a view's: a new value
+ * must be a discipline this model may store, and a refusal names the closest
+ * ids (`structural` → `structure`). A value the sheet already carries passes,
+ * so a sheet saved with an older free-text discipline still edits; undo
+ * stands aside, as it does for the partition gate.
+ */
+function checkSheetDiscipline(next: string | null | undefined, stored: string | undefined, sheetId: string): void {
+  if (next === undefined || next === null || next === stored || decidingUndo()) return;
+  const problem = disciplineWriteProblem(next);
+  if (problem) fail(problem, [sheetId]);
+}
+
 function fail(message: string, ids: readonly string[] = [], code: "invalid_value" | "already_exists" | "in_use" | "element_not_found" | "wrong_kind" = "invalid_value"): never {
   throw new KernelError(code, message, ids.map(asElementId));
 }
@@ -1025,11 +1051,28 @@ function replacedScheduleKinds(current: ViewProps | undefined, patch: z.infer<ty
 
 /** Patch fields replace; `discipline: null` clears the discipline (everything prints in ink). `diagramHints` merges into `diagram.hints`. */
 function mergeProps(current: ViewProps | undefined, patch: z.infer<typeof viewPropsPatch>): ViewProps {
-  const { discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, categoryOverrides, cropPolygon, hiddenElementIds, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, diagramHints, hiddenDrafting, hideDrafting, ...rest } = patch;
+  const { discipline, workingAngleDeg, viewBottomMm, viewTopMm, viewTopRef, viewTemplateId, browserGroup, sortOrder, categoryOverrides, cropPolygon, hiddenElementIds, linkedElementIds, linkedSystemIds, lastReviewedRevision, atmosphere, flythrough, diagramHints, hiddenDrafting, hideDrafting, siteImagery, ...rest } = patch;
   let merged: ViewProps = { ...current, ...rest };
+  if (siteImagery !== undefined) {
+    const { siteImagery: _oldImagery, ...withoutImagery } = merged;
+    merged = siteImagery === null || !siteImagery.show
+      ? withoutImagery
+      : {
+          ...withoutImagery,
+          siteImagery: {
+            show: true,
+            ...(siteImagery.opacityPct !== undefined ? { opacityPct: Math.round(siteImagery.opacityPct) } : {}),
+            ...(siteImagery.halftone ? { halftone: true } : {}),
+          },
+        };
+  }
   if (atmosphere !== undefined) {
     const { atmosphere: _oldAtm, ...withoutAtm } = merged;
     merged = atmosphere === null ? withoutAtm : { ...withoutAtm, atmosphere };
+  }
+  if (flythrough !== undefined) {
+    const { flythrough: _oldFly, ...withoutFly } = merged;
+    merged = flythrough === null ? withoutFly : { ...withoutFly, flythrough };
   }
   if (diagramHints !== undefined && merged.diagram) {
     merged = {
@@ -1211,6 +1254,18 @@ function checkDiagramKindPatch(patch: z.infer<typeof viewPropsPatch> | undefined
   if (refusal) fail(refusal, [viewId]);
 }
 
+/**
+ * A flythrough is written only on a 3D view and only when the peers read it
+ * (`views:flythrough`); clearing one (null) is always allowed, and an edit
+ * that leaves a stored flythrough alone is not refused.
+ */
+function checkFlythroughPatch(viewType: ViewElement["viewType"] | "template", flythrough: unknown, viewId: string): void {
+  if (flythrough === undefined || flythrough === null) return;
+  if (viewType === "template") fail("A view template can't carry a flythrough. Save the flythrough on a 3D view.", [viewId]);
+  if (viewType !== "three_d") fail("Only 3D views can carry a flythrough.", [viewId]);
+  if (!peerReads(VIEW_FLYTHROUGH_FEATURE)) fail("Flythroughs can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+}
+
 function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId: string, units: UnitSystem): void {
   if ((viewType === "floor_plan" || viewType === "ceiling_plan") && !props.level) fail("A plan needs a level. Pick the level it shows.", [viewId]);
   if (viewType === "section" || viewType === "elevation") {
@@ -1251,6 +1306,12 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   }
   if (props.showFloorUnderlay !== undefined && viewType !== "ceiling_plan") {
     fail("Floor underlay is only available on reflected ceiling plans.", [viewId]);
+  }
+  if (props.siteImagery != null && !peerReads(VIEW_SITE_IMAGERY_FEATURE)) {
+    fail("Site imagery on plans can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
+  }
+  if (props.siteImagery != null && viewType !== "floor_plan") {
+    fail("Site imagery shows on floor plans only (a site plan). Sections, ceiling plans and 3D views keep their own background; 3D drapes it on the terrain.", [viewId]);
   }
   if (props.viewTemplateId !== undefined && !peerReads(VIEW_TEMPLATES_FEATURE)) {
     fail("View templates can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
@@ -1357,15 +1418,15 @@ export function viewportFrameSize(model: Pick<ModelState, "elements" | "connecti
 }
 
 /** The view's window in its drawing frame: its crop box, or all of its content with crop off. */
-export function viewWindowIn(model: Pick<ModelState, "elements" | "connections">, view: ViewElement): Rect {
+export function viewWindowIn(model: Pick<ModelState, "elements" | "connections"> & { readonly settings?: Partial<ModelSettings> }, view: ViewElement): Rect {
   return viewWindow(view, effectiveCrop(model, view, viewContentItems(model, view)));
 }
 
 /** What a view draws as drawing items: its own, then (a live diagram) what the diagram draws from the model now. */
-export function viewContentItems(model: Pick<ModelState, "elements" | "connections">, view: ViewElement): readonly DrawingItem[] {
+export function viewContentItems(model: Pick<ModelState, "elements" | "connections"> & { readonly settings?: Partial<ModelSettings> }, view: ViewElement): readonly DrawingItem[] {
   const own = documentIndex(model).itemsByOwner.get(view.id) ?? [];
   if (!view.props?.diagram) return own;
-  return [...diagramItemsOf(model.elements, view), ...own];
+  return [...diagramItemsOf(model.elements, view, unitSystemOf(model)), ...own];
 }
 
 /**
@@ -1420,10 +1481,15 @@ function checkViewport(sheet: Sheet, vp: Pick<Viewport, "center" | "size" | "id"
 }
 
 /** What a detailing shape needs besides its points: a known component for components and repeats, a thickness for batts. */
-function checkDetail(shape: DrawingItem["shape"], fields: Pick<DrawingItem, "component" | "batt" | "fill">, itemId: string): void {
+function checkDetail(shape: DrawingItem["shape"], fields: Pick<DrawingItem, "component" | "batt" | "fill">, itemId: string, units: UnitSystem): void {
   if (shape === "component" || shape === "repeat") {
     if (!fields.component) fail(`A ${shape === "repeat" ? "repeating detail" : "detail component"} needs a component.`, [itemId]);
     if (!detailComponent(fields.component.symbolId)) fail(`There is no detail component "${fields.component.symbolId}". List detail components first.`, [itemId], "element_not_found");
+    const optionProblems = componentOptionProblems(fields.component.symbolId, componentFormOf(fields.component.symbolId), fields.component.options, units);
+    if (optionProblems.length > 0) fail(optionProblems.join(" "), [itemId]);
+    if (fields.component.options && Object.keys(fields.component.options).length > 0 && !peerReads(DRAFTING_COMPONENT_OPTIONS_FEATURE)) {
+      fail("Detail component options can't be saved yet: the model server this model is open on is an older version. Place the component without options, or try again once it is updated.", [itemId]);
+    }
   }
   if (shape === "batt" && !fields.batt) fail("Insulation needs its thickness.", [itemId]);
   if (fields.fill && shape !== "region") fail("Only a region takes a fill.", [itemId]);
@@ -1653,6 +1719,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           fail("View templates can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [command.viewTemplateId]);
         }
         mustBeNew(model, command.viewTemplateId);
+        checkFlythroughPatch("template", command.props.flythrough, command.viewTemplateId);
         checkCategoryOverridesPatch(command.props, command.viewTemplateId);
         refuseUngatedCallouts(command.viewTemplateId, command.props.hiddenDraftingCategories);
         refuseUngatedCallouts(command.viewTemplateId, command.props.hideDrafting);
@@ -1682,6 +1749,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         }
         const tpl = live(reader, command.viewTemplateId, "view_template", "The view template");
         if (command.props) {
+          checkFlythroughPatch("template", command.props.flythrough, tpl.id);
           checkCategoryOverridesPatch(command.props, tpl.id);
           refuseUngatedCallouts(tpl.id, command.props.hiddenDraftingCategories);
           refuseUngatedCallouts(tpl.id, command.props.hideDrafting);
@@ -1747,6 +1815,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       }
       case "create_view": {
         mustBeNew(model, command.viewId);
+        checkFlythroughPatch(command.viewType, command.props?.flythrough, command.viewId);
         checkCategoryOverridesPatch(command.props, command.viewId);
         checkViewGraphicsPatch(command.viewType, command.props, command.viewId);
         checkDiagramKindPatch(command.props, command.viewId);
@@ -1790,6 +1859,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const newName = command.name ?? nextCopyName(docs(), view.name);
         uniqueViewName(docs(), newName, null);
         refuseUngatedCallouts(command.newViewId, view.props?.hiddenDraftingCategories);
+        checkFlythroughPatch(view.viewType, view.props?.flythrough, command.newViewId);
         const copy: ViewElement = { ...view, ...NEW_META, id: asElementId(command.newViewId), name: newName, props: withoutWorking(view.props) };
         write(copy);
         for (const item of docs().itemsByOwner.get(view.id) ?? []) {
@@ -1818,6 +1888,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       }
       case "set_view_properties": {
         const view = live(reader, command.viewId, "view", "The view");
+        checkFlythroughPatch(view.viewType, command.props.flythrough, view.id);
         checkCategoryOverridesPatch(command.props, view.id);
         checkViewGraphicsPatch(view.viewType, command.props, view.id);
         checkDiagramKindPatch(command.props, view.id, view.props);
@@ -1969,6 +2040,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       case "create_sheet": {
         mustBeNew(model, command.sheetId);
         uniqueSheetNumber(docs(), command.number, null);
+        checkSheetDiscipline(command.discipline, undefined, command.sheetId);
         const props: SheetProps = {
           titleBlock: command.titleBlock ?? "arch_d_mutinybim",
           ...(command.titleBlockRow ? { titleBlockRow: command.titleBlockRow } : {}),
@@ -1983,6 +2055,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
       }
       case "set_sheet_properties": {
         const sheet = live(reader, command.sheetId, "sheet", "The sheet");
+        checkSheetDiscipline(command.discipline, sheet.props?.discipline, sheet.id);
         if (command.number !== undefined) {
           uniqueSheetNumber(docs(), command.number, sheet.id);
           authored.push({ elementId: sheet.id, field: F.number, value: command.number });
@@ -2256,7 +2329,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         const points = command.points.map(roundVec);
         checkPoints(command.shape, points, command.text, command.itemId, command.dim, command.tag);
         checkCallout(reader, command.shape, command.callout, owner.id, command.itemId, points);
-        checkDetail(command.shape, command, command.itemId);
+        checkDetail(command.shape, command, command.itemId, unitSystemOf(reader.model));
         checkReferences(reader, owner.id, command.itemId, command.dim, command.tag);
         checkTagStored(command.itemId, command.tag);
         refuseUngatedCallouts(command.itemId, command.category);
@@ -2328,7 +2401,7 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
           ...(command.figure ? { figure: command.figure } : {}),
           ...detailFieldsOf({ ...command, detailGroup: command.detailGroup ?? undefined }),
         };
-        checkDetail(item.shape, merged, item.id);
+        checkDetail(item.shape, merged, item.id, unitSystemOf(reader.model));
         write(merged);
         const detailChanged = [command.lineStyle, command.closed, command.ccw, command.fill, command.component, command.batt, command.category, command.detailGroup, command.pinned].some((v) => v !== undefined);
         if (detailChanged) authored.push({ elementId: item.id, field: F.detail, value: documentFieldValue(merged, F.detail) ?? "" });
@@ -2405,6 +2478,15 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             return { ok: false, error: { code: "conflict", message: `${describe(current)} changed since your edit; undoing would overwrite that work.`, elementIds: [current.id] } };
           }
           const restored = entry.before ? restoreRecord(entry.before, current) : { ...current, deleted: true };
+          // Restoring a cleared or deleted tour is a new write. Unrelated
+          // undo operations that leave an existing storyboard intact still work.
+          if (restored.kind === "view" && !restored.deleted && restored.props?.flythrough) {
+            const existing = current.kind === "view" && !current.deleted ? current.props?.flythrough : undefined;
+            if (!existing || restored.viewType !== "three_d" || canonicalJson(existing) !== canonicalJson(restored.props.flythrough)) {
+              checkFlythroughPatch(restored.viewType, restored.props.flythrough, restored.id);
+            }
+          }
+          if (restored.kind === "view_template") checkFlythroughPatch("template", (restored.props as ViewProps).flythrough, restored.id);
           write(restored);
         }
         break;
