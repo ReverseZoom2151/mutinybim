@@ -391,6 +391,32 @@ export default defineScript({
 });
 ```
 
+## Check area by level
+
+Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.
+
+Run it: `npm run example -- level-area-coverage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/level-area-coverage.ts`](../../packages/bim-script/examples/level-area-coverage.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, ids: ["below-slab", "ground-west", "ground-east", "ground-occupied", "mezz-slab", "setback-slab"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review areas by exact saved levels");
+    ctx.report("Native level areas", building.levelAreaCoverage(ctx, { datumLevelId: "ground", levels: [
+      { levelId: "below", role: "basement", slabIds: ["below-slab"], roomIds: [] },
+      { levelId: "ground", role: "ordinary", slabIds: ["ground-west", "ground-east"], roomIds: ["ground-occupied"] },
+      { levelId: "mezz", role: "mezzanine", slabIds: ["mezz-slab"], roomIds: [] },
+      { levelId: "setback", role: "setback", slabIds: ["setback-slab"], roomIds: [] },
+    ] }));
+  },
+});
+```
+
 ## Linked wall receptacle
 
 Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.
@@ -2741,32 +2767,6 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied measurements only", { correct, shrink });
-  },
-});
-```
-
-## Check area by level
-
-Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.
-
-Run it: `npm run example -- level-area-coverage`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/level-area-coverage.ts`](../../packages/bim-script/examples/level-area-coverage.ts).
-
-```ts
-// SPDX-License-Identifier: Apache-2.0
-import { building, defineScript } from "@permitzip/bim-script";
-
-export default defineScript({
-  kind: "layout",
-  reads: { levels: true, ids: ["below-slab", "ground-west", "ground-east", "ground-occupied", "mezz-slab", "setback-slab"] },
-  parameters: {},
-  run(ctx) {
-    ctx.label("Review areas by exact saved levels");
-    ctx.report("Native level areas", building.levelAreaCoverage(ctx, { datumLevelId: "ground", levels: [
-      { levelId: "below", role: "basement", slabIds: ["below-slab"], roomIds: [] },
-      { levelId: "ground", role: "ordinary", slabIds: ["ground-west", "ground-east"], roomIds: ["ground-occupied"] },
-      { levelId: "mezz", role: "mezzanine", slabIds: ["mezz-slab"], roomIds: [] },
-      { levelId: "setback", role: "setback", slabIds: ["setback-slab"], roomIds: [] },
-    ] }));
   },
 });
 ```
@@ -5242,6 +5242,83 @@ export default defineScript({
       effectivePhase: el ? el.phaseCreated ?? "phase-new" : null,
       activeGroup: active?.activeGroupId ?? "grp-general",
       activePhase: active?.activePhaseId ?? "phase-new",
+    });
+  },
+});
+```
+
+## Discard a branch's changes to some elements
+
+On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.
+
+Run it: `npm run example -- discard-branch-changes --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/discard-branch-changes.ts`](../../packages/bim-script/examples/discard-branch-changes.ts).
+
+```ts
+/**
+ * Discard a branch's changes to some elements: they go back to the parent’s version
+ * at the branch base (#1335).
+ *
+ * Use a disposable Showcase. "inspect" (the default) saves nothing. Run
+ * "branch" to start a branch, then "change" on it: it deletes the review wall
+ * on sheet E-001, renames its view and adds a level. Then "discard": the
+ * preview lists the wall restored with its original id, the view's name
+ * edited back and the new level removed; approving lands one step.
+ * Discarding is refused on Main, for an id on neither side, and for a locked
+ * element. It is the only edit in its script.
+ *
+ * Read-only start: npm run example -- discard-branch-changes --showcase
+ */
+import { branches, defineScript } from "@permitzip/bim-script";
+
+const wall = "group-review-already";
+const view = "view-undo-phase-review";
+const added = "level-discard-demo";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["group-review-already", "view-undo-phase-review", "level-discard-demo", "sheet-e001"] },
+  notes: { publicNote: "Change synthetic Showcase elements on a branch, then discard those changes back to the branch base." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Read the branch and the three elements" },
+        { value: "branch", label: "Start a branch for the exercise" },
+        { value: "change", label: "On the branch: delete the wall, rename its view, add a level" },
+        { value: "discard", label: "Discard the branch's changes to those three elements" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    if (ctx.model.find("sheet-e001")?.kind !== "sheet") {
+      if (step !== "inspect") throw new Error("Use a disposable copy of the Showcase model.");
+      ctx.report("Exercise needs Showcase", "Open a disposable Showcase copy and start with sheet E-001.");
+      return;
+    }
+    if (step === "branch") {
+      branches.create(ctx, { name: "Discard exercise" });
+      ctx.label("Start the discard exercise branch");
+      return;
+    }
+    if (step === "change") {
+      if (!branches.current(ctx)) throw new Error("Run the branch step first: these changes belong on a branch, not Main.");
+      if (ctx.model.find(wall)) ctx.edit({ type: "delete_elements", ids: [wall], policy: "refuse" });
+      ctx.edit({ type: "rename_view", viewId: view, name: "Undo exercise wall (branch option)" });
+      if (!ctx.model.find(added)) ctx.edit({ type: "create_level", levelId: added, name: "Discard exercise level", elevationMm: 30_000 });
+      ctx.label("Branch changes to discard");
+      return;
+    }
+    if (step === "discard") {
+      branches.discardChanges(ctx, { ids: [wall, view, added], reason: "Design reversed: back to the branch base" });
+      ctx.label("Discard the branch's changes to the wall, its view and the level");
+      return;
+    }
+    const viewEl = ctx.model.find(view);
+    ctx.report("Discard exercise", {
+      branch: branches.current(ctx)?.name ?? "Main",
+      wallPresent: ctx.model.find(wall)?.kind === "wall",
+      viewName: viewEl && "name" in viewEl ? viewEl.name : null,
+      addedLevelPresent: ctx.model.find(added) !== undefined,
     });
   },
 });
