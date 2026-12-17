@@ -47,8 +47,9 @@ export async function readSavedDesignOptions(base: Reader, readers: ReadonlyMap<
       const modelId = branchModelId(spec.baseModelId, option.branchId);
       const identity = { modelId, title: option.title, branchId: option.branchId };
       const unavailable = (reason: string) => ({ ...identity, ...stop(reason) });
+      // A nested branch pins a revision of its parent, even when the number also exists on Main.
       const registered = branches.branches.filter((b) => b.modelId === modelId && b.branchId === option.branchId &&
-        b.baseModelId === spec.baseModelId && b.baseRevision === baseline.revision);
+        b.baseModelId === spec.baseModelId && b.parentBranchId === undefined && b.baseRevision === baseline.revision);
       if (registered.length !== 1) return unavailable("This option does not branch from the frozen baseline.");
       const reader = readers.get(modelId);
       if (!reader || !exact(reader, modelId)) return unavailable("Connect an authorized reader to the exact option branch.");

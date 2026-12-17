@@ -2,11 +2,12 @@ import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "../di
 import type { KernelErrorCode } from "../model";
 import { resolveConnectors } from "../parts";
 import type { BimElement, ElementId, ModelSettings, PartInstance } from "../types";
-import { angleBetween, connectorAccepts, dist3, partConnector, segmentLength3 } from "./geometry";
-import { segmentWidthAxis } from "./fittings/geometry";
+import { angleBetween, connectorRunFit, dist3, isPlumbLeg, partConnector, segmentLength3 } from "./geometry";
+import { segmentWidthAxis, straightPiece } from "./fittings/geometry";
+import { shortestStraightMm } from "./pipe/geometry";
 import { domainHasFamilies, familyMismatch, fittingFamily, missingFittingFamilyOwnerWords, paramIssue } from "./fittings/library";
 import { branchFitMessage, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
-import { orphanedFittingReason } from "./topology";
+import { isBranchTakeoff, orphanedFittingReason } from "./topology";
 import { onItsSide } from "./orientation";
 import { planHeadingOk } from "./route-angles";
 import { workingAngleOf } from "../work-frame";
@@ -14,9 +15,12 @@ import { isSlopeAt, planStepsFor, pipeTurnAngles, runSlopeAngles, turnAnglesWord
 import { isPitchedOrLevel } from "./pipe/gravity";
 import { MAX_PITCH_IN_PER_FT } from "./pipe/design";
 import { pipeRoutingIssues } from "./pipe/run-checks";
+import { isDoubleBranch, OPPOSITE_BRANCH_PORT, oppositeHostedOn } from "./hosted-double";
 import type { MepSystem, PortRef, RunFitting, RunSegment } from "./types";
 import { heightFrameOf, portInfoIn } from "./levels-across";
 import { runLabel } from "./run-label";
+import { endJoinsAcrossSystems, serviceBranchesFrom } from "./service-branch";
+import { takeoffPairs } from "./takeoff-faces";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -101,13 +105,16 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
       issues.push({ code: "profile_incompatible", message: `${partName}'s ${conn.label.toLowerCase()} takes ${conn.domain}, not ${domainWord(el.domain)}`, elementIds: [el.id, other.id] });
     } else if (conn.systemKind !== system.systemKind) {
       issues.push({ code: "profile_incompatible", message: `${partName}'s ${conn.label.toLowerCase()} is ${systemRules(conn.systemKind).label.toLowerCase()}; this run is ${system.name}`, elementIds: [el.id, other.id] });
-    } else if (!connectorAccepts(conn, mine)) {
-      issues.push({ code: "profile_incompatible", message: `${partName}'s ${conn.label.toLowerCase()} doesn't fit ${sizeLabel(mine)}; it needs a transition`, elementIds: [el.id, other.id] });
+    } else {
+      const fit = connectorRunFit(conn, mine);
+      if (fit === "direct") return;
+      const message = typeof fit === "object" ? fit.refused : `${partName}'s ${conn.label.toLowerCase()} doesn't fit ${sizeLabel(mine)}; it needs a transition`;
+      issues.push({ code: "profile_incompatible", message, elementIds: [el.id, other.id] });
     }
     return;
   }
   if (other.kind === "run_segment" || other.kind === "run_fitting") {
-    if (other.systemId !== el.systemId) {
+    if (other.systemId !== el.systemId && !endJoinsAcrossSystems((id) => elements[id], el, port, other, link.port)) {
       issues.push({ code: "profile_incompatible", message: `${runLabel(elements, el)} and ${runLabel(elements, other)} are on different systems`, elementIds: [el.id, other.id] });
       return;
     }
@@ -115,6 +122,14 @@ function linkIssues(elements: Elements, el: BimElement, port: string, link: Port
       issues.push({ code: "profile_incompatible", message: `${runLabel(elements, el)} meets ${runLabel(elements, other)} with no transition`, elementIds: [el.id, other.id] });
     }
   }
+}
+
+/** A takeoff hosted on another system's run: the takeoff's service branches off the host's (`SERVICE_BRANCH_POINT`). */
+function hostedAcrossSystems(elements: Elements, takeoff: RunSegment | RunFitting, host: RunSegment): boolean {
+  const sa = elements[takeoff.systemId];
+  const sb = elements[host.systemId];
+  if (sa?.kind !== "mep_system" || sb?.kind !== "mep_system" || sa.systemKind === sb.systemKind || takeoff.domain !== host.domain) return false;
+  return serviceBranchesFrom(sa.systemKind, sb.systemKind);
 }
 
 /** Unit direction of a straight piece leaving its `port` end ("start" or "end"), or null for a piece with no length. */
@@ -162,7 +177,7 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
       issues.push({ code: "unsupported_geometry", message: "Profile paths stay level and do not support branches or equipment connectors", elementIds: [el.id] });
     }
   }
-  const plumb = Math.hypot(d.x, d.y) < 0.01;
+  const plumb = isPlumbLeg(d);
   // A pipe turns, slopes and heads at the angles its elbows are made for (45° / 90° unless a family in force makes others).
   const pipeAngles = el.domain === "pipe" && el.size.shape === "pipe" ? pipeTurnAngles(system.systemKind, el.size) : undefined;
   const slopeAngles = runSlopeAngles(el.domain, system.systemKind, el.size);
@@ -179,10 +194,18 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     issues.push({ code: "unsupported_geometry", message: `${runLabel(elements, el)} isn't ${plan}, straight up and down, or at a ${turnAnglesWords(slopeAngles.length > 0 ? slopeAngles : [45])} slope; routing supports those only`, elementIds: [el.id] });
   }
   const len = segmentLength3(el);
-  if (len < settings.minStraightMm - 1e-3) {
-    issues.push({ code: "min_straight_length", message: `${runLabel(elements, el)} would be ${lengthText(len, unitSystemOf(settings))} long, shorter than the ${lengthText(settings.minStraightMm, unitSystemOf(settings), { round: "up" })} minimum straight piece`, elementIds: [el.id] });
+  const shortest = shortestStraightMm(settings, el.size);
+  if (len < shortest - 1e-3) {
+    issues.push({ code: "min_straight_length", message: `${runLabel(elements, el)} would be ${lengthText(len, unitSystemOf(settings))} long, shorter than the ${lengthText(shortest, unitSystemOf(settings), { round: "up" })} minimum straight piece`, elementIds: [el.id] });
   }
   for (const [port, link] of [["start", el.links.start], ["end", el.links.end]] as const) if (link) linkIssues(elements, el, port, link, settings.connectorToleranceMm, issues, unitSystemOf(settings));
+  if (el.domain === "pipe" && !el.flex && len >= shortest - 1e-3 && (el.links.start || el.links.end)) {
+    // End fittings may need more than the nominal straight minimum, even on a long pipe.
+    const piece = straightPiece(elements, el);
+    if (piece.lengthMm < -0.5) {
+      issues.push({ code: "min_straight_length", message: `${runLabel(elements, el)} would be ${lengthText(len, unitSystemOf(settings))} long, but the fittings at its ends need ${lengthText(piece.cutStart + piece.cutEnd, unitSystemOf(settings), { round: "up" })}; make it longer or choose tighter fittings`, elementIds: [el.id] });
+    }
+  }
   // Pipe: slope, and hosted tees / valves by their real lengths (a stack or a pitched drain hosts branches too).
   if (el.domain === "pipe") {
     pipeRoutingIssues(elements, el, settings, issues);
@@ -199,7 +222,6 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     return;
   }
   const clear = branchClearance(el.domain, settings);
-  const placed: Array<{ id: ElementId; s: number }> = [];
   for (const id of el.branches) {
     const b = elements[id];
     if (!b || b.kind !== "run_fitting" || b.host?.segmentId !== el.id) {
@@ -209,14 +231,13 @@ function segmentIssues(elements: Elements, el: RunSegment, settings: ModelSettin
     if (b.host.s < clear.end || b.host.s > len - clear.end) {
       issues.push({ code: "outside_host", message: `${runLabel(elements, b)} would be within ${lengthText(clear.end, unitSystemOf(settings), { round: "up" })} of the end of ${runLabel(elements, el)}`, elementIds: [b.id, el.id] });
     }
-    placed.push({ id: b.id, s: b.host.s });
   }
-  placed.sort((a, b) => a.s - b.s);
-  for (let i = 1; i < placed.length; i++) {
-    const prev = placed[i - 1];
-    const cur = placed[i];
-    if (prev && cur && cur.s - prev.s < clear.spacing) {
-      issues.push({ code: "tap_spacing", message: `Two branches would be closer than ${lengthText(clear.spacing, unitSystemOf(settings), { round: "up" })} on ${runLabel(elements, el)}`, elementIds: [prev.id, cur.id] });
+  // The spacing is between takeoffs on one face. Takeoffs on other faces only clash where their bodies meet (#1247).
+  for (const pair of takeoffPairs(elements, el, clear.spacing)) {
+    if (pair.relation === "same_face") {
+      issues.push({ code: "tap_spacing", message: `Two branches would be closer than ${lengthText(clear.spacing, unitSystemOf(settings), { round: "up" })} on the same face of ${runLabel(elements, el)}`, elementIds: [pair.a, pair.b] });
+    } else if (pair.bodiesOverlap) {
+      issues.push({ code: "tap_spacing", message: `Two branches on neighbouring faces of ${runLabel(elements, el)} would meet at its corner; move one along the run or make one narrower`, elementIds: [pair.a, pair.b] });
     }
   }
 }
@@ -232,6 +253,11 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
     issues.push({ code: "disconnected", message: `Orphaned ${el.label} is only linked to other fittings with no live run segment`, elementIds: [el.id] });
   }
   const [a, b] = el.ports;
+  const host = el.host ? elements[el.host.segmentId] : undefined;
+  // A port link omits the host. Check it even if the fitting family is unavailable.
+  if (host?.kind === "run_segment" && host.systemId !== el.systemId && isBranchTakeoff(el) && !hostedAcrossSystems(elements, el, host)) {
+    issues.push({ code: "profile_incompatible", message: `${runLabel(elements, el)} cannot branch from ${runLabel(elements, host)} on another system`, elementIds: [el.id, host.id] });
+  }
   if (el.family !== undefined) {
     const family = fittingFamily(el.family);
     if (!family) {
@@ -241,7 +267,6 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
       if (message) issues.push({ code: "invalid_value", message, elementIds: [el.id] });
       return;
     }
-    const host = el.host ? elements[el.host.segmentId] : undefined;
     const sizes = el.fittingType === "accessory" && host?.kind === "run_segment" ? [host.size] : el.ports.map((p) => p.size);
     const angleDeg = el.angleDeg ?? el.host?.angleDeg;
     const why = familyMismatch(family, { fittingType: el.fittingType, domain: el.domain, sizes, systemKind: system.systemKind, ...(angleDeg !== undefined ? { angleDeg } : {}), ...(host?.kind === "run_segment" ? { main: host.size } : {}) });
@@ -261,7 +286,7 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
         issues.push({ code: "unsupported_geometry", message: `${el.label} turns ${turn.toFixed(0)}° but is made for ${el.angleDeg ?? 90}°; swap or reroute it`, elementIds: [el.id] });
       }
       // An elbow out of a riser that turns the duct on its width leaves it on its side (24x12 reads 12x24).
-      if (!sameSize(a.size, b.size) && !sameSize(onItsSide(a.size), b.size)) issues.push({ code: "profile_incompatible", message: `${el.label} changes size; that needs a transition`, elementIds: [el.id] });
+      if (!sameSize(a.size, b.size) && !sameSize(onItsSide(a.size), b.size) && !reducingElbow(el)) issues.push({ code: "profile_incompatible", message: `${el.label} changes size; that needs a transition`, elementIds: [el.id] });
       return;
     }
     case "transition": {
@@ -286,20 +311,34 @@ function fittingIssues(elements: Elements, el: RunFitting, settings: ModelSettin
     case "tap":
     case "tee":
     case "wye": {
-      const host = el.host ? elements[el.host.segmentId] : undefined;
-      if (!el.host || !host || host.kind !== "run_segment" || !host.branches.includes(el.id) || el.ports.length !== 1 || !a) {
+      // One branch, or two from opposite sides of a double fitting (`hosted-double.ts`).
+      const double = isDoubleBranch(el);
+      const openings = el.ports.length === 1 || double;
+      if (!el.host || !host || host.kind !== "run_segment" || !host.branches.includes(el.id) || !openings || !a) {
         issues.push({ code: "disconnected", message: `${el.label} isn't on a trunk`, elementIds: [el.id] });
         return;
       }
-      const rules = systemRules(system.systemKind);
-      const riserTarget = el.host.dir ? riserBranchFitTarget(host.size, el.host.dir, segmentWidthAxis(elements, host)) : null;
-      const fitProblem = branchFitMessage(a.size, riserTarget?.trunk ?? host.size, riserTarget?.face ?? el.host.face, rules.branchMayEqualTrunk, "its", el.host.t);
-      if (fitProblem) {
+      const made = el.family ? fittingFamily(el.family) : null;
+      if (made?.pipe && (el.ports.length === 2) !== (made.pipe.doubleOf !== undefined)) {
         issues.push({
           code: "profile_incompatible",
-          message: fitProblem[0]!.toUpperCase() + fitProblem.slice(1),
-          elementIds: [el.id, host.id],
+          message: el.ports.length === 2 ? `${el.label} takes one branch, but two leave the run here; it has to be a double fitting` : `${el.label} takes branches from both sides, but only one leaves the run here; it has to be a single fitting`,
+          elementIds: [el.id],
         });
+      }
+      const rules = systemRules(system.systemKind);
+      for (const p of el.ports) {
+        const on = double && p.id === OPPOSITE_BRANCH_PORT ? oppositeHostedOn(host, el.host) : el.host;
+        const riserTarget = on.dir ? riserBranchFitTarget(host.size, on.dir, segmentWidthAxis(elements, host)) : null;
+        const fitProblem = branchFitMessage(p.size, riserTarget?.trunk ?? host.size, riserTarget?.face ?? on.face, rules.branchMayEqualTrunk, "its", on.t);
+        if (fitProblem) {
+          issues.push({
+            code: "profile_incompatible",
+            message: fitProblem[0]!.toUpperCase() + fitProblem.slice(1),
+            elementIds: [el.id, host.id],
+          });
+          break;
+        }
       }
       return;
     }
@@ -359,4 +398,9 @@ export function routingNeighbours(el: BimElement | undefined): ElementId[] {
     out.push(el.joinedTo.elementId);
   }
   return out;
+}
+
+/** An elbow whose family is made with unequal ends (`FittingFamily.reducing`) may change size as it turns. */
+function reducingElbow(el: RunFitting): boolean {
+  return el.family !== undefined && fittingFamily(el.family)?.reducing === true;
 }
