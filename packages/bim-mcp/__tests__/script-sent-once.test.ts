@@ -329,7 +329,7 @@ describe("script-sent-once", () => {
     expect(JSON.stringify(result).length).toBe(budget - 1);
   });
 
-  it("compacts redundant task hints only when the task resolves to the same recipe", () => {
+  it("prefers redundant task hints and only compacts tasks resolving to the same recipe", () => {
     const tasks = {
       "floor area": "Floor and room area",
       "cost plan": "Cost plan with a conflicting alias",
@@ -344,6 +344,10 @@ describe("script-sent-once", () => {
     expect(result.tasks).toEqual({ ...tasks, "floor area": "floor area" });
     expect(JSON.stringify(result).length).toBeLessThan(size);
     expect(index.tasks["floor area"]).toBe("Floor and room area");
+    const larger = { ...index, examples: ["a".repeat(110)] };
+    const extended = compactTaskHints(larger, resolve, size);
+    expect(extended.tasks).toEqual({ ...result.tasks, "phase review": "phase review" });
+    expect(JSON.stringify(extended).length).toBeLessThan(size);
   });
 
   it("retains the reason scripts are blocked, every example and every task topic within the index budget", async () => {

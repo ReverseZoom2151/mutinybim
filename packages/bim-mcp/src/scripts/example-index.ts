@@ -25,22 +25,21 @@ export function withExampleTitles<T extends { examples: string[] }>(
   return { ...index, examples };
 }
 
-/** A task can itself be a topic. Use the shorter phrase only when the full title
- * repeats its words in order, and the real topic resolver returns that recipe.
- * Keep distinct descriptions and single-word categories. */
+/** The tasks map holds topic lookup strings. A value may be the recipe's name
+ * or its exact task alias. Looking up either returns the canonical name and
+ * complete recipe. Prefer replacing redundant titles first. Only if still over budget
+ * (e.g. an opt-in host lists extra reads), use other multi-word topics. Never
+ * replace a title unless the topic resolver confirms it reads the same recipe. */
 export function compactTaskHints<T extends { tasks: Record<string, string> }>(
   index: T, resolvesTo: (task: string) => string | undefined, limit = REFERENCE_INDEX_LIMIT,
 ): T {
   let needed = JSON.stringify(index).length - limit + 1;
   if (needed <= 0) return index;
   const tasks = { ...index.tasks };
-  const hints = Object.entries(tasks).map(([task, name]) => ({
-    task, name, saving: JSON.stringify(name).length - JSON.stringify(task).length,
-  })).sort((a, b) => b.saving - a.saving);
-  for (const { task, name, saving } of hints) {
-    if (needed <= 0 || saving <= 0) break;
+  const hints = Object.entries(tasks).flatMap(([task, name]) => {
+    const saving = JSON.stringify(name).length - JSON.stringify(task).length;
     const words = task.toLowerCase().split(/\s+/);
-    if (words.length < 2) continue;
+    if (saving <= 0 || words.length < 2) return [];
     const title = name.toLowerCase();
     let from = 0;
     const repeated = words.every((word) => {
@@ -48,7 +47,11 @@ export function compactTaskHints<T extends { tasks: Record<string, string> }>(
       from = at + word.length;
       return at >= 0;
     });
-    if (!repeated || resolvesTo(task) !== name) continue;
+    return [{ task, name, saving, repeated }];
+  }).sort((a, b) => Number(b.repeated) - Number(a.repeated) || b.saving - a.saving);
+  for (const { task, name, saving } of hints) {
+    if (needed <= 0) break;
+    if (resolvesTo(task) !== name) continue;
     tasks[task] = task;
     needed -= saving;
   }
