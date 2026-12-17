@@ -7,7 +7,7 @@ import { TrackedReader, requireKind } from "./model";
 import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { carryJoinedEndsOfMove } from "./joins/carry";
-import { translatedFlatLine } from "./placement/line-face";
+import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
 import {
@@ -56,7 +56,7 @@ import { catalogEntryName } from "./catalog/model";
 import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
-import { peerReads } from "./elements/feature";
+import { elementCoreWritable, peerReads } from "./elements/feature";
 import { documentIndex } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
@@ -568,9 +568,16 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         if (flipSide) authored.push({ elementId: id, field: "values.host.side", value: nextSide });
         break;
       }
-      case "component":
-        p.set({ ...el, position: roundVec({ x: el.position.x + d.x, y: el.position.y + d.y }) });
+      case "component": {
+        const position = roundVec({ x: el.position.x + d.x, y: el.position.y + d.y });
+        if (el.placement?.kind === "area" && (d.x !== 0 || d.y !== 0)) {
+          if (!elementCoreWritable()) refuse("invalid_value", "Moving an area component requires a server that supports element placements", [id]);
+          p.set({ ...el, position, placement: translatedPlacement(el.placement, d) });
+        } else {
+          p.set({ ...el, position });
+        }
         break;
+      }
       default:
         // An add-on's network moves its own elements and what follows them (`translate`, contract 1.10.0).
         if (translateThroughNetworks(p, id, d)) break;
