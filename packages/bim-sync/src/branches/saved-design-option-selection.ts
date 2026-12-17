@@ -1,22 +1,22 @@
-import { CONTENT_DIGEST_RE, canonicalJson, isBranchId, payloadDigest, utf8Bytes } from "@permitzip/bim-kernel";
+import { CONTENT_DIGEST_RE, canonicalJson, payloadDigest, utf8Bytes } from "@permitzip/bim-kernel";
 import { z } from "zod";
+import { optionActorId, optionBaseId, optionBranchId, optionVersion, savedOptionVersion } from "./saved-design-option-identity";
 import type { CatalogOptionPairComparison, CatalogOptionPairPin, CatalogOptionPairSpec, SavedDesignOptionCatalog } from "./saved-design-option-catalog";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const digest = z.string().regex(CONTENT_DIGEST_RE);
-const revision = z.number().int().nonnegative();
-const pin = z.strictObject({ branchId: text(64).refine(isBranchId), versionId: text(160), revision });
+const pin = optionVersion.extend({ branchId: optionBranchId });
 const selection = z.strictObject({ batchId: digest, left: pin, right: pin });
 const request = z.strictObject({ selection, winner: pin, rationale: text(1200), unresolvedQuestions: z.array(text(240)).max(8) });
 const decisionBody = request.extend({
   format: z.literal("mutiny.native-option-selection.v1"),
   standing: z.literal("recorded_selection_only"),
   id: digest,
-  baseModelId: text(160).refine((value) => !value.includes("~")),
-  frozenBase: z.strictObject({ versionId: text(160), revision, savedBy: text(160) }),
+  baseModelId: optionBaseId,
+  frozenBase: savedOptionVersion,
   briefDigest: digest,
   comparisonDigest: digest,
-  recordedBy: text(160),
+  recordedBy: optionActorId,
   recordedAt: z.iso.datetime(),
 });
 const decision = decisionBody.extend({ digest });

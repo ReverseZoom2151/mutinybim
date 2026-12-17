@@ -313,11 +313,17 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await catalog.open("guest", modelId, first.receipt.digest)).toEqual({ state: "not_available" });
     const choose = ({ branchId, saved }: typeof first.receipt.options[number]) => ({ branchId, versionId: saved.versionId, revision: saved.revision });
     const firstPair = { batchId: first.receipt.digest, left: choose(first.receipt.options[0]!), right: choose(first.receipt.options[1]!) };
+    const editorPicker = structuredClone(firstPair);
+    const comparing = catalog.comparePairForEditor("owner", modelId, editorPicker);
+    Object.assign(editorPicker.right, editorPicker.left);
+    expect(await comparing).toMatchObject({ actorId: ownerActor.id, comparison: { selection: firstPair } });
     const accepted = { selection: firstPair, winner: firstPair.right, rationale: "It keeps service and provides the larger staging area.",
       unresolvedQuestions: ["Confirm staging equipment footprint."] };
     const decisions = new InMemorySavedOptionSelectionStore();
     const selections = new SavedDesignOptionSelections(catalog, decisions, () => "2026-01-02T00:00:00.000Z");
     expect(await selections.record("guest", modelId, accepted)).toEqual({ state: "not_available" });
+    const padded = { ...accepted.winner, versionId: accepted.winner.versionId + " " };
+    expect(await selections.record("owner", modelId, { ...accepted, winner: padded })).toEqual({ state: "not_available" });
     const forgedActor = { ...accepted, recordedBy: jordan.id };
     expect(await selections.record("owner", modelId, forgedActor)).toEqual({ state: "not_available" });
     expect(await selections.record("owner", modelId, { ...accepted, winner: choose(second.receipt.options[0]!) }))
