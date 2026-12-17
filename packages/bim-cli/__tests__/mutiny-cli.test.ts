@@ -291,6 +291,40 @@ describe("mutiny export ifc and render sheet", () => {
     expect(readFileSync(dest)).toEqual(prior);
   }, 120_000);
 
+  it("preserves the source model when the IFC output is another spelling of the same path", async () => {
+    const file = at("preserve.model.json");
+    copyExchangeModel(file);
+    const before = readFileSync(file);
+    for (const schema of ["IFC4", "IFC4X3_ADD2"]) {
+      const result = await mutiny("export", "ifc", file, "--schema", schema, "--out", dir + "/./preserve.model.json");
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("input model");
+      expect(readFileSync(file)).toEqual(before);
+    }
+    const sink = { out: [] as string[], err: [] as string[] };
+    const writeFile = jest.fn();
+    const host = io({ sameFile: async () => true, writeFile }, sink);
+    expect(await runMutiny(["export", "ifc", file, "--out", at("alias.ifc")], host)).toBe(1);
+    expect(writeFile).not.toHaveBeenCalled();
+    expect(sink.err.join(" ")).toContain("input model");
+  });
+
+  it.each(["start", "end"] as const)("refuses a conflicting wall %s in the saved line placement before replacing the IFC", async (end) => {
+    const file = at("offset-" + end + ".model.json");
+    const dest = at("offset-" + end + ".ifc");
+    copyExchangeModel(file);
+    const model = modelAt(file);
+    const wall = Object.values(model.elements).find((el) => el.kind === "wall");
+    if (!wall || wall.placement?.kind !== "line") throw new Error("Expected a straight wall");
+    const placement = { ...wall.placement, [end]: { ...wall.placement[end], x: wall.placement[end].x + 500 } };
+    writeFileSync(file, JSON.stringify({ ...model, elements: { ...model.elements, [wall.id]: { ...wall, placement } } }));
+    writeFileSync(dest, "previous IFC");
+    const result = await mutiny("export", "ifc", file, "--schema", "IFC4", "--out", dest);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("conflicting wall and placement endpoints");
+    expect(readFileSync(dest, "utf8")).toBe("previous IFC");
+  });
+
   it("rejects conflicting schema options before touching the output", async () => {
     const dest = at("ambiguous.ifc");
     writeFileSync(dest, "keep");

@@ -86,6 +86,10 @@ export function assertIfc4ArchitectureSource(model: ModelState, projectName: str
         reject(`${el.id} is not a straight, constant-height wall based at its storey.`);
       }
       if (p?.kind === "line" && p.levelId !== levelId) reject(`${el.id} names different placement and containment storeys.`);
+      // The STEP writer uses the wall endpoints. A conflicting saved placement would silently disappear.
+      if (p?.kind === "line" && (!p.start || !p.end || !(distance(p.start, el.start) <= 0.1 && distance(p.end, el.end) <= 0.1))) {
+        reject(`${el.id} has conflicting wall and placement endpoints.`);
+      }
       if (![el.start.x, el.start.y, el.end.x, el.end.y, el.height, el.thickness].every(Number.isFinite)
         || el.height <= 0 || el.thickness <= 0 || (el.start.x === el.end.x && el.start.y === el.end.y)) reject(`${el.id} has no finite wall body.`);
     } else {

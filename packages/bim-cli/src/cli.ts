@@ -1,6 +1,7 @@
 import { positiveInt, queryOptions, UsageError } from "./options";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA, Ifc4ArchitectureRefusal, exportIfc, exportIfc4Architecture } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, canonicalJson, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
@@ -34,6 +35,8 @@ export interface MutinyIo {
   readFile(path: string): Promise<Uint8Array>;
   /** A file's bytes, or null when there is no such file. */
   readFileIfExists(path: string): Promise<Uint8Array | null>;
+  /** Hosts with file aliases can recognize the same object behind different paths. */
+  sameFile?(source: string, target: string): Promise<boolean>;
   writeFile(path: string, bytes: Uint8Array): Promise<void>;
   /** Publish complete bytes at a new path only. False if a file already occupies it. */
   writeNewFile?(path: string, bytes: Uint8Array): Promise<boolean>;
@@ -453,6 +456,9 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
   if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded walls and hosted openings).");
   const model = remote ?? await readModel(io, file);
+  if (!remote && file && (resolve(file) === resolve(target) || await io.sameFile?.(file, target))) {
+    throw new Refusal("The IFC output would replace the input model. Choose another filename.");
+  }
   const fileName = target.split(/[\\/]/).pop() ?? target;
   const writeIfc = schema === IFC4_ARCHITECTURE_SCHEMA ? exportIfc4Architecture : exportIfc;
   const result = writeIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
