@@ -71,6 +71,15 @@ describe("createShowcaseDemoModel", () => {
     }
   });
 
+  it("keeps E-203 readings clear of contour labels, grid references and fixture marks", () => {
+    const scene = buildSheetSceneFor(model, "sheet-e203", { projectName: "Showcase" });
+    for (const color of ["#334155", "#0369a1"]) {
+      expect(scene.primitives.some((item) => item.kind === "text" && item.color === color && /^\d/.test(item.text))).toBe(true);
+    }
+    const proof = sheetProof(model, "sheet-e203", { labelsOnly: true });
+    expect(proof.findings).toEqual([]);
+  });
+
   it("keeps both M-303 schedules visible below the design-day evidence note", () => {
     const scene = buildSheetSceneFor(model, "sheet-m303", { projectName: "Showcase" });
     expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DESIGN-DAY EVIDENCE");
