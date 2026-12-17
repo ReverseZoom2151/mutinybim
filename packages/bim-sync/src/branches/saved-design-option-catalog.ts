@@ -1,4 +1,4 @@
-import { CONTENT_DIGEST_RE, branchModelId, canonicalJson, compareNativeDesignOptionPair, type DesignOptionPairDelta } from "@permitzip/bim-kernel";
+import { CONTENT_DIGEST_RE, actorSchema, branchModelId, canonicalJson, compareNativeDesignOptionPair, type DesignOptionPairDelta } from "@permitzip/bim-kernel";
 import type { SyncClient } from "../client";
 import { decodeSavedDesignOptionBatch, reopenSavedDesignOptionBatch, type SavedDesignOptionBatchReceipt } from "./saved-design-option-batch";
 
@@ -105,6 +105,11 @@ export interface CatalogOptionPairComparison {
 }
 type CompareResult = CatalogOptionPairComparison | { readonly state: "not_comparable"; readonly reason: string } | Unavailable;
 
+// Copy both pins before the first async grant, even for an editor using a live picker.
+const copyPair = (pair: CatalogOptionPairSpec): CatalogOptionPairSpec => ({
+  batchId: pair.batchId, left: { ...pair.left }, right: { ...pair.right },
+});
+
 const no = (): Unavailable => ({ state: "not_available" });
 const summary = (row: StoredOptionBatch, receipt: SavedDesignOptionBatchReceipt): SavedOptionBatchCatalogEntry =>
   ({ id: row.id, round: receipt.round, baseModelId: row.baseModelId, publishedBy: row.publishedBy, publishedAt: row.publishedAt });
@@ -119,7 +124,8 @@ export class SavedDesignOptionCatalog<Principal> {
 
   private async grant(principal: Principal, exactId: string): Promise<OptionBatchCatalogGrant | null> {
     const grant = await this.access(principal, exactId);
-    return grant?.actorId.trim() && grant.reader.confirmedModel()?.modelId === exactId ? grant : null;
+    if (!grant || !actorSchema.shape.id.safeParse(grant.actorId).success || !grant.actorId.trim()) return null;
+    return grant.reader.confirmedModel()?.modelId === exactId ? grant : null;
   }
 
   private async verify(principal: Principal, base: OptionBatchCatalogGrant, baseModelId: string, serialized: string,
@@ -172,8 +178,9 @@ export class SavedDesignOptionCatalog<Principal> {
   /** Compare exact receipt pins, never current heads, latest versions, or client-supplied geometry. */
   async comparePair(principal: Principal, baseModelId: string, selected: CatalogOptionPairSpec): Promise<CompareResult> {
     try {
+      const pins = copyPair(selected);
       const base = await this.grant(principal, baseModelId);
-      return base ? await this.compareGranted(principal, baseModelId, selected, base) : no();
+      return base ? await this.compareGranted(principal, baseModelId, pins, base) : no();
     } catch { return no(); }
   }
 
@@ -200,9 +207,10 @@ export class SavedDesignOptionCatalog<Principal> {
   async comparePairForEditor(principal: Principal, baseModelId: string, selected: CatalogOptionPairSpec): Promise<
     { readonly actorId: string; readonly comparison: CatalogOptionPairComparison } | null> {
     try {
+      const pins = copyPair(selected);
       const before = await this.grant(principal, baseModelId);
       if (!before?.canPublish) return null;
-      const comparison = await this.compareGranted(principal, baseModelId, selected, before);
+      const comparison = await this.compareGranted(principal, baseModelId, pins, before);
       const current = await this.grant(principal, baseModelId);
       return comparison.state === "compared" && current?.canPublish && current.actorId === before.actorId
         ? { actorId: current.actorId, comparison } : null;

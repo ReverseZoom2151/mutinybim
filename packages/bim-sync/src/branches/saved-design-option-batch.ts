@@ -1,4 +1,4 @@
-import { CONTENT_DIGEST_RE, canonicalJson, designOptionBriefProblem, designOptionBriefDigest, isBranchId, payloadDigest, utf8Bytes } from "@permitzip/bim-kernel";
+import { CONTENT_DIGEST_RE, actorSchema, canonicalJson, designOptionBriefProblem, designOptionBriefDigest, isBranchId, payloadDigest, utf8Bytes } from "@permitzip/bim-kernel";
 import { z } from "zod";
 import type { SyncClient } from "../client";
 import { readSavedDesignOptions, type SavedDesignOptionsSpec } from "./saved-design-options";
@@ -9,19 +9,20 @@ type VerifiedReview = Extract<Awaited<ReturnType<typeof readSavedDesignOptions>>
 const text = (max: number) => z.string().min(1).max(max).refine((value) => value.trim().length > 0);
 const taggedDigest = z.string().regex(CONTENT_DIGEST_RE);
 const pin = z.strictObject({ versionId: text(160), revision: z.number().int().nonnegative() });
-const saved = pin.extend({ savedBy: text(160) });
+const saved = pin.extend({ savedBy: actorSchema.shape.id.refine((id) => id.trim().length > 0) });
 const recipeSchema = z.strictObject({ id: text(120), version: text(64), constraintPolicy: text(160) });
+// The kernel owns the limits for native IDs and labels in both live and retained briefs.
 const briefSchema = z.strictObject({
-  title: text(160), sources: z.array(text(160)).max(12), envelopeId: text(160),
-  levelIds: z.array(text(160)).max(8).optional(),
-  program: z.array(z.strictObject({ id: text(160), label: text(160),
+  title: z.string(), sources: z.array(z.string()).max(12), envelopeId: z.string(),
+  levelIds: z.array(z.string()).max(8).optional(),
+  program: z.array(z.strictObject({ id: z.string(), label: z.string(),
     minimumArea: z.strictObject({ kind: z.literal("area"), value: z.number().positive() }),
     priority: z.enum(["required", "preferred"]), retainOutline: z.boolean().optional() })).min(1).max(24),
-});
+}).refine((brief) => designOptionBriefProblem(brief) === null);
 const receiptBody = z.strictObject({
   format: z.literal("mutiny.native-option-batch.v1"),
   round: text(160),
-  baseModelId: text(160).refine((value) => !value.includes("~")),
+  baseModelId: text(200).refine((value) => !value.includes("~")),
   frozenBase: saved,
   brief: briefSchema,
   briefDigest: taggedDigest,
@@ -45,7 +46,7 @@ export function decodeSavedDesignOptionBatch(serialized: string): SavedDesignOpt
     const parsed = receiptSchema.safeParse(JSON.parse(serialized));
     if (!parsed.success) return null;
     const { digest, ...body } = parsed.data;
-    if (digest !== digestOf(body) || designOptionBriefProblem(body.brief) || body.briefDigest !== designOptionBriefDigest(body.brief) ||
+    if (digest !== digestOf(body) || body.briefDigest !== designOptionBriefDigest(body.brief) ||
       new Set(body.options.map(({ branchId }) => branchId)).size !== body.options.length) return null;
     return parsed.data;
   } catch {
@@ -98,20 +99,31 @@ type Replay =
   | { readonly state: "different_input"; readonly changed: readonly Drift[] }
   | { readonly state: "same_options" | "same_input_new_options" | "same_input_overlapping_options"; readonly sharedOptions: number };
 
+const stopConflictingActors = (): Replay => ({
+  state: "not_compared", reason: "The receipts disagree on who saved the same version. Reopen both against authorized history.",
+});
+
 /** Classifies saved receipts without reading their geometry or asserting how their options were made. */
 export function compareSavedDesignOptionBatches(left: string, right: string): Replay {
   const a = decodeSavedDesignOptionBatch(left), b = decodeSavedDesignOptionBatch(right);
   if (!a || !b) return { state: "not_compared", reason: "Compare two intact supported native option batch receipts." };
   const changed: Drift[] = [];
   if (a.baseModelId !== b.baseModelId || a.frozenBase.versionId !== b.frozenBase.versionId || a.frozenBase.revision !== b.frozenBase.revision) changed.push("base");
+  else if (a.frozenBase.savedBy !== b.frozenBase.savedBy) return stopConflictingActors();
   if (a.briefDigest !== b.briefDigest) changed.push("brief");
   if (a.recipe.id !== b.recipe.id || a.recipe.version !== b.recipe.version) changed.push("recipe");
   if (a.recipe.constraintPolicy !== b.recipe.constraintPolicy) changed.push("constraint_policy");
   if (changed.length) return { state: "different_input", changed };
   const key = ({ branchId, saved }: SavedDesignOptionBatchReceipt["options"][number]) =>
     canonicalJson([branchId, saved.versionId, saved.revision]);
-  const prior = new Set(a.options.map(key));
-  const sharedOptions = b.options.filter((option) => prior.has(key(option))).length;
+  const prior = new Map(a.options.map((option) => [key(option), option.saved.savedBy]));
+  let sharedOptions = 0;
+  for (const option of b.options) {
+    const actor = prior.get(key(option));
+    if (actor === undefined) continue;
+    if (actor !== option.saved.savedBy) return stopConflictingActors();
+    sharedOptions++;
+  }
   return { state: sharedOptions === 0 ? "same_input_new_options" :
     sharedOptions === a.options.length && sharedOptions === b.options.length ? "same_options" : "same_input_overlapping_options", sharedOptions };
 }

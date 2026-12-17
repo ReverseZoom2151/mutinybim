@@ -2,7 +2,7 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_SETTINGS, asRevision, canonicalJson, compareNativeDesignOptionPair, layoutDesignOptionPair, sha256HexOf, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, canonicalJson, compareNativeDesignOptionPair, designOptionBriefProblem, designOptionSelectedIds, layoutDesignOptionPair, sha256HexOf, type Command, type ModelState, type SavedVersion } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
 import { compareSavedDesignOptionBatches, InMemoryBranchHost, InMemorySavedOptionBatchCatalogStore, InMemorySavedOptionSelectionStore, SavedDesignOptionCatalog, SavedDesignOptionSelections, prepareSavedDesignOptionBatch, readSavedDesignOptions, reopenSavedDesignOptionBatch, type SavedDesignOptionsSpec, type SyncClient } from "../src";
 import { attach, avery, expectAnswer, jordan, settle, type Attached } from "./support/b8-branch-host";
@@ -19,8 +19,26 @@ const post = async (attached: Attached, command: Command) => {
   if (attached.outcomes.at(-1)?.status !== "committed") throw new Error(JSON.stringify(attached.outcomes.at(-1)));
 };
 
+test("native record IDs follow the history protocol limit and invalid briefs request no records", () => {
+  const brief: SavedDesignOptionsSpec["brief"] = {
+    title: "Native plan", sources: [], envelopeId: "e".repeat(200), levelIds: ["l".repeat(200)],
+    program: [{ id: "s".repeat(200), label: "Space", minimumArea: measure("area", 1, "m2"), priority: "required" }],
+  };
+  expect(designOptionBriefProblem(brief)).toBeNull();
+  expect(designOptionSelectedIds(brief)).toHaveLength(4);
+  for (const invalid of [
+    { ...brief, envelopeId: "e".repeat(201) },
+    { ...brief, title: "t".repeat(161) },
+    { ...brief, program: Array.from({ length: 25 }, (_, i) => ({ ...brief.program[0]!, id: "space-" + i })) },
+  ]) {
+    expect(designOptionBriefProblem(invalid)).not.toBeNull();
+    expect(designOptionSelectedIds(invalid)).toEqual([]);
+  }
+});
+
 test.each([
   { modelId: "office-fitout", upperId: "L2", lockedArea: 4, plannedWidth: 3500, optionalLabel: "Studio" },
+  { modelId: "long-id", upperId: "L".repeat(200), lockedArea: 4, plannedWidth: 3500, optionalLabel: "Studio" },
   { modelId: "service-depot", upperId: "l-02", lockedArea: 6, plannedWidth: 4000, optionalLabel: "Receiving bay" },
 ])("compares genuine saved native options and detects a moved locked outline on $modelId", async ({ modelId, upperId, lockedArea, plannedWidth, optionalLabel }) => {
   const initial: ModelState = { modelId, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
@@ -29,7 +47,7 @@ test.each([
   const clients = [author.client];
   try {
     await settle();
-    // The upper ID matches the lower name exactly or after human name normalization.
+    // The upper ID collides with the lower name in two cases. The third uses the full native ID length.
     await post(author, { type: "create_level", levelId: "L1", name: "L2", elevationMm: 0 });
     await post(author, { type: "create_level", levelId: upperId, name: "Upper", elevationMm: 3000 });
     await post(author, { type: "create_element", elementId: "shell", kind: "slab", levelId: "L1",
@@ -39,8 +57,8 @@ test.each([
       { spaceId: "flex", levelId: "L1", number: "02", name: optionalLabel, origin: { kind: "drawn" }, outline: rect(2500, 4000, 4000) },
     ] });
     const frozenBase = await save(author.client, "Frozen base");
-    const seed = async (name: string) => {
-      const { branch } = expectAnswer(await author.client.request({ type: "branch_create", name, fromRevision: frozenBase.revision }), "branch_saved");
+    const seed = async (name: string, from?: string) => {
+      const { branch } = expectAnswer(await author.client.request({ type: "branch_create", name, ...(from ? { from } : {}), fromRevision: frozenBase.revision }), "branch_saved");
       const served = await host.open(branch.modelId);
       if (!served) throw new Error("Missing option branch");
       const editor = attach(served.hub, avery, name + "-author", { modelId: branch.modelId });
@@ -50,6 +68,10 @@ test.each([
       return { branch, editor, reader };
     };
     const a = await seed("Flexible change"), b = await seed("Locked change");
+    // Revision numbers can coincide on Main and another branch (#1339).
+    const nested = await seed("Child option", a.branch.branchId);
+    const nestedVersion = await save(nested.editor.client, "Saved child option");
+    expect(nested.branch).toMatchObject({ baseRevision: frozenBase.revision, parentBranchId: a.branch.branchId });
     await post(a.editor, { type: "edit_space", spaceId: "flex", outline: rect(plannedWidth, 4000, 4000) });
     const aVersion = await save(a.editor.client, "First proposal");
     await post(a.editor, { type: "update_level", levelId: "L1", elevationMm: 150 });
@@ -69,6 +91,13 @@ test.each([
         { branchId: a.branch.branchId, title: "Flexible change", saved: pin(aVersion) },
         { branchId: b.branch.branchId, title: "Locked change", saved: pin(bVersion) },
       ] };
+    const withNested = new Map(readers).set(nested.branch.modelId, nested.reader.client);
+    const childReport = await readSavedDesignOptions(author.client, withNested, { ...spec, options: [
+      spec.options[0]!, { branchId: nested.branch.branchId, title: "Nested", saved: pin(nestedVersion) },
+    ] });
+    expect(childReport).toMatchObject({ options: [
+      { state: "reviewed" }, { state: "not_reviewed", reason: "This option does not branch from the frozen baseline." },
+    ] });
     const mainBefore = await host.main.store.head();
     const report = await readSavedDesignOptions(author.client, readers, spec);
     expect(report).toMatchObject({ state: "review", base: pin(frozenBase), briefDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/), options: [
@@ -96,6 +125,23 @@ test.each([
     if (delta.status !== "compared") throw new Error(delta.reason);
     expect(delta.rows[0]!.commonOriginOutline[0]).toEqual(delta.rows[0]!.commonOriginOutline[1]);
     expect(delta.rows[1]!.commonOriginOutline[0]).not.toEqual(delta.rows[1]!.commonOriginOutline[1]);
+    // A separate editor commits after version_list and before state_at. The review must
+    // read the requested revision through the read-only connection, never the new head.
+    let advanced = false;
+    const interleaved: Pick<SyncClient, "confirmedModel" | "request"> = {
+      confirmedModel: () => a.reader.client.confirmedModel(),
+      async request(msg, timeoutMs) {
+        if (msg.type === "state_at" && !advanced) {
+          await post(a.editor, { type: "edit_space", spaceId: "held", outline: rect(lockedArea * 500, 2000, 500) });
+          advanced = true;
+        }
+        return a.reader.client.request(msg, timeoutMs);
+      },
+    };
+    const duringEdit = new Map<string, Pick<SyncClient, "confirmedModel" | "request">>(readers);
+    duringEdit.set(a.branch.modelId, interleaved);
+    expect(await readSavedDesignOptions(author.client, duringEdit, spec)).toEqual(report);
+    expect(advanced).toBe(true);
     const moved = { ...spec, options: [spec.options[0]!, { ...spec.options[1]!, saved: pin(upstairs) }] };
     const missingLevel = await readSavedDesignOptions(author.client, readers, moved);
     expect(missingLevel).toMatchObject({ options: [
@@ -149,12 +195,13 @@ test.each([
   }
 });
 
-
 test("durably retains two native option rounds and reopens exact history without granting access", async () => {
-  const modelId = "option-receipt-service-building";
+  const modelId = "option-receipt-service-building".padEnd(165, "a");
+  const ownerActor = { ...avery, id: avery.id.padEnd(200, "a") };
+  const optionAuthor = { ...jordan, id: jordan.id.padEnd(200, "b") };
   const initial: ModelState = { modelId, revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const host = await InMemoryBranchHost.start(initial);
-  const author = attach(host.main.hub, avery, "main-author", { modelId });
+  const author = attach(host.main.hub, ownerActor, "main-author", { modelId });
   const dir = await mkdtemp(join(tmpdir(), "mutiny-native-option-batches-"));
   const clients = [author.client];
   try {
@@ -176,12 +223,15 @@ test("durably retains two native option rounds and reopens exact history without
       const { branch } = expectAnswer(await author.client.request({ type: "branch_create", name: title, fromRevision: frozenBase.revision }), "branch_saved");
       const served = await host.open(branch.modelId);
       if (!served) throw new Error("Missing option branch");
-      const editor = attach(served.hub, avery, title + "-author", { modelId: branch.modelId });
-      clients.push(editor.client);
+      const editor = attach(served.hub, ownerActor, title + "-author", { modelId: branch.modelId });
+      // The saver of a named version need not be the editor who drew it.
+      const saver = attach(served.hub, i % 2 === 0 ? ownerActor : optionAuthor, title + "-saver", { modelId: branch.modelId });
+      clients.push(editor.client, saver.client);
       await settle();
       await post(editor, { type: "edit_space", spaceId: "staging", outline: rect(width, 3000, 4500) });
       if (i === 4) await post(editor, { type: "edit_space", spaceId: "service", outline: rect(3000, 2000, 100) });
-      const version = await save(editor.client, title);
+      const version = await save(saver.client, title);
+      saver.client.dispose();
       // A subsequent edit is deliberately not included in the named option.
       await post(editor, { type: "edit_space", spaceId: "staging", outline: rect(6200, 3000, 4200) });
       models.push(branch.modelId);
@@ -222,11 +272,25 @@ test("durably retains two native option rounds and reopens exact history without
     const catalog = new SavedDesignOptionCatalog<"owner" | "guest">(store, async (principal, exact) => {
       const reader = principal === "owner" ? exact === modelId ? author.client : readers.get(exact)
         : exact === modelId ? guestBase.client : undefined;
-      return reader ? { actorId: (principal === "owner" ? avery : jordan).id, canPublish: principal === "owner", reader } : null;
+      return reader ? { actorId: (principal === "owner" ? ownerActor : jordan).id, canPublish: principal === "owner", reader } : null;
     }, () => "2026-01-01T00:00:00.000Z");
     expect(await catalog.publish("guest", modelId, first.serialized)).toEqual({ state: "not_available" });
+    // Every grant must refer to the same native actor, even if all models are readable.
+    for (const scenario of ["mixed", "oversized", "revoked"] as const) {
+      let baseReads = 0;
+      const denied = new SavedDesignOptionCatalog(store, async (_principal: string, exact) => {
+        const reader = exact === modelId ? author.client : readers.get(exact);
+        if (!reader) return null;
+        if (exact === modelId) baseReads++;
+        const actorId = scenario === "oversized" ? "x".repeat(201)
+          : scenario === "mixed" && exact === models[1] ? jordan.id : ownerActor.id;
+        return { actorId, reader, canPublish: scenario !== "revoked" || baseReads === 1 };
+      });
+      expect(await denied.publish("owner", modelId, first.serialized)).toEqual({ state: "not_available" });
+      expect(store.snapshot()).toEqual([]);
+    }
     const firstEntry = await catalog.publish("owner", modelId, first.serialized);
-    expect(firstEntry).toMatchObject({ state: "published", entry: { id: first.receipt.digest, round: "First round", publishedBy: avery.id } });
+    expect(firstEntry).toMatchObject({ state: "published", entry: { id: first.receipt.digest, round: "First round", publishedBy: ownerActor.id } });
     expect(await catalog.publish("owner", modelId, first.serialized)).toEqual(firstEntry);
     expect(await catalog.publish("owner", modelId, second.serialized)).toMatchObject({ state: "published", entry: { id: second.receipt.digest } });
     expect(store.snapshot()).toHaveLength(2);
@@ -264,7 +328,7 @@ test("durably retains two native option rounds and reopens exact history without
     expect(decisions.snapshot()).toHaveLength(0);
     const recorded = await selections.record("owner", modelId, accepted);
     expect(recorded).toMatchObject({ state: "recorded", record: { standing: "recorded_selection_only", winner: firstPair.right,
-      rationale: accepted.rationale, unresolvedQuestions: accepted.unresolvedQuestions, recordedBy: avery.id, recordedAt: "2026-01-02T00:00:00.000Z",
+      rationale: accepted.rationale, unresolvedQuestions: accepted.unresolvedQuestions, recordedBy: ownerActor.id, recordedAt: "2026-01-02T00:00:00.000Z",
       briefDigest: first.receipt.briefDigest, frozenBase: pin(frozenBase), comparisonDigest: expect.stringMatching(/^sha256:[a-f0-9]{64}$/) } });
     if (recorded.state !== "recorded") throw new Error("Missing host-owned selection");
     expect(await selections.record("owner", modelId, { ...accepted, selection: { ...firstPair, left: firstPair.right, right: firstPair.left } })).toEqual(recorded);
@@ -290,10 +354,13 @@ test("durably retains two native option rounds and reopens exact history without
     const firstPath = join(dir, "first.json"), secondPath = join(dir, "second.json");
     await writeFile(firstPath, first.serialized, { flag: "wx" });
     await writeFile(secondPath, second.serialized, { flag: "wx" });
+    const baseReader = attach(host.main.hub, jordan, "read-only-base", { modelId, canWrite: false });
+    clients.push(baseReader.client);
     const fresh = new Map<string, SyncClient>();
     for (const branchModel of models) {
       readers.get(branchModel)!.dispose();
-      const served = await host.open(branchModel);
+      // Discard the served copy and replay its own log, not just a new client on a warm hub.
+      const served = await host.reopen(branchModel);
       if (!served) throw new Error("Missing option branch to reopen");
       const reader = attach(served.hub, jordan, "read-only-rounds", { modelId: branchModel, canWrite: false });
       clients.push(reader.client);
@@ -303,20 +370,15 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await readFile(firstPath, "utf8")).toEqual(first.serialized);
     expect(first.serialized).not.toContain("Retained service room");
     expect(first.serialized).not.toContain("outlineEvidence");
-    const earlier = await reopenSavedDesignOptionBatch(author.client, fresh, await readFile(firstPath, "utf8"));
-    const later = await reopenSavedDesignOptionBatch(author.client, fresh, await readFile(secondPath, "utf8"));
-    const expected = (areas: number[]) => areas.map((area) => ({ state: "reviewed", saved: { savedBy: avery.id },
+    const earlier = await reopenSavedDesignOptionBatch(baseReader.client, fresh, await readFile(firstPath, "utf8"));
+    const later = await reopenSavedDesignOptionBatch(baseReader.client, fresh, await readFile(secondPath, "utf8"));
+    const expected = (areas: number[]) => areas.map((area, i) => ({ state: "reviewed", saved: { savedBy: i === 0 ? ownerActor.id : optionAuthor.id },
       outlineEvidence: { program: [{ id: "service" }, { id: "staging", shape: { area: { kind: "area", value: area } } }] } }));
     expect(earlier).toMatchObject({ state: "reopened", receipt: first.receipt, review: { options: expected([9, 12]) } });
     expect(later).toMatchObject({ state: "reopened", receipt: second.receipt, review: { options: expected([15, 18]) } });
-    expect(await reopenSavedDesignOptionBatch(author.client, new Map(), second.serialized)).toMatchObject({ state: "not_reviewed" });
-    expect(await reopenSavedDesignOptionBatch(author.client, fresh, second.serialized.replace("Second round", "Changed round")))
+    expect(await reopenSavedDesignOptionBatch(baseReader.client, new Map(), second.serialized)).toMatchObject({ state: "not_reviewed" });
+    expect(await reopenSavedDesignOptionBatch(baseReader.client, fresh, second.serialized.replace("Second round", "Changed round")))
       .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/intact/) });
-    const { digest: _digest, ...body } = second.receipt;
-    body.options[0]!.saved.savedBy = "unverified-actor";
-    const forged = canonicalJson({ ...body, digest: "sha256:" + sha256HexOf(canonicalJson(body)) });
-    expect(await reopenSavedDesignOptionBatch(author.client, fresh, forged))
-      .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/revalidated/) });
     const stored = JSON.parse(await readFile(hostPath, "utf8")) as {
       catalog: ReturnType<typeof store.snapshot>; decisions: ReturnType<typeof decisions.snapshot>; native: Awaited<ReturnType<typeof host.snapshot>>;
     };
@@ -339,10 +401,15 @@ test("durably retains two native option rounds and reopens exact history without
       return reader && allowed.has(exact) ? { actorId: jordan.id, canPublish: false, reader } : null;
     });
     expect(await reopenedCatalog.list("reader", modelId)).toMatchObject([{ id: second.receipt.digest }, { id: first.receipt.digest }]);
-    expect(await reopenedCatalog.open("reader", modelId, first.receipt.digest)).toMatchObject({ state: "opened", entry: { publishedBy: avery.id },
+    expect(await reopenedCatalog.open("reader", modelId, first.receipt.digest)).toMatchObject({ state: "opened", entry: { publishedBy: ownerActor.id },
       evidence: { review: { options: expected([9, 12]) } } });
     expect(await reopenedCatalog.open("reader", "other-base", first.receipt.digest)).toEqual({ state: "not_available" });
     const selection = { batchId: first.receipt.digest, left: choose(first.receipt.options[0]!), right: choose(first.receipt.options[1]!) };
+    // Changing a picker while the host is reading must not turn the saved pair into a self-comparison.
+    const picker = structuredClone(selection);
+    const pending = reopenedCatalog.comparePair("reader", modelId, picker);
+    Object.assign(picker.right, picker.left);
+    expect(await pending).toMatchObject({ state: "compared", selection });
     const exact = await reopenedCatalog.comparePair("reader", modelId, selection);
     expect(exact).toMatchObject({ state: "compared", selection, frozenBase: pin(frozenBase), briefDigest: first.receipt.briefDigest,
       evidence: { changedNativeIds: ["staging"], rows: [{ id: "shell", change: "unchanged" }, { id: "service", change: "unchanged" },
@@ -375,6 +442,17 @@ test("durably retains two native option rounds and reopens exact history without
     expect(await reopenedCatalog.list("reader", modelId)).toEqual([]);
     expect(await reopenedCatalog.open("reader", modelId, second.receipt.digest)).toEqual({ state: "not_available" });
     expect(await restarted.main.store.head()).toEqual(baseline);
+    for (const target of ["base", "option"] as const) {
+      const { digest: _digest, ...body } = structuredClone(second.receipt);
+      const saved = target === "base" ? body.frozenBase : body.options[1]!.saved;
+      saved.savedBy = "unverified-actor";
+      const forged = canonicalJson({ ...body, digest: "sha256:" + sha256HexOf(canonicalJson(body)) });
+      expect(compareSavedDesignOptionBatches(second.serialized, forged)).toMatchObject({ state: "not_compared" });
+      expect(await reopenSavedDesignOptionBatch(baseReader.client, fresh, forged))
+        .toMatchObject({ state: "not_reviewed", reason: expect.stringMatching(/revalidated/) });
+    }
+    expectAnswer(await author.client.request({ type: "version_delete", versionId: frozenBase.versionId }), "version_deleted");
+    expect(await reopenSavedDesignOptionBatch(baseReader.client, fresh, first.serialized)).toMatchObject({ state: "not_reviewed" });
     expect(await host.main.store.head()).toEqual(baseline);
   } finally {
     clients.forEach((client) => client.dispose());
