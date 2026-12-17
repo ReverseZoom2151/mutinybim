@@ -37,6 +37,12 @@ export interface ImportExtrusion {
   readonly outerBound?: true;
   /** Planes cutting the top off, set with `TOP_CUTS` (see `ImportTopCut`). Set only when every cut was read. */
   readonly topCuts?: readonly ImportTopCut[];
+  /**
+   * Planes cutting the foot off, set with `FOOT_CUTS` (or with `TOP_CUTS` when its top is cut too): as `topCuts`
+   * upside down, each normal pointing down into the part that is cut off (its z below zero). Set only when every cut
+   * was read.
+   */
+  readonly footCuts?: readonly ImportTopCut[];
 }
 
 /**
@@ -61,6 +67,13 @@ export interface ImportTopCut {
 export const TOP_CUTS = "cut along its top";
 
 /**
+ * `ImportGeometry.unread` for a shape that was read exactly except that planes cut its foot off (a wall standing on
+ * a stair or a ramp, or raised off its floor), and its top isn't cut: as `TOP_CUTS`, the cuts kept on the extrusion
+ * (`footCuts`) for a rule that can keep a base that isn't level (a wall's body profile).
+ */
+export const FOOT_CUTS = "cut along its foot";
+
+/**
  * `ImportGeometry.unread` for a shape that was read exactly except that its outline has holes. A reader gives this
  * reason only when the holes are the one thing unread, and then puts them on the extrusion (`holes`), so a rule
  * for a kind that can have holes may take them; every other rule refuses the shape as before.
@@ -82,6 +95,16 @@ export interface ImportGeometry {
    * faces (world coordinates, ordered outwards). The kernel still has to match it to the saved box.
    */
   readonly boxEvidence?: "extrusion" | { readonly faces: readonly (readonly ImportPoint[])[] };
+}
+
+/** An opening without a usable fill, a recess or a projection the file gives a product (`ImportProduct.features`). */
+export interface ImportFeature {
+  /** `empty`: an opening with no fill; `unplaced`: the fill has no readable position; `recess`: one that stops inside its host; `projection`: added to it. */
+  readonly kind: "empty" | "unplaced" | "recess" | "projection";
+  /** Its body's corners, in world coordinates (mm). Empty: it has no body the reader could read. */
+  readonly points: readonly ImportPoint[];
+  /** Its body's volume when that is one closed solid the reader measured, mm³. */
+  readonly volume?: number;
 }
 
 /**
@@ -217,10 +240,16 @@ export interface ImportProduct {
   readonly measuredOpeningBody?: true;
   /** How many openings the file cuts through it as separate elements (not as holes in its own outline). Absent: none. */
   readonly openings?: number;
+  /**
+   * What the file cuts from it or adds to it that a placed door or window cannot fill: openings, recesses and
+   * projections, as separate elements. Absent: none. A model element here only holds a hole a door or window fills,
+   * so these say how its body differs from the file's.
+   */
+  readonly features?: readonly ImportFeature[];
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
   readonly groupIds: readonly string[];
   readonly geometry: ImportGeometry;
-  /** Its own placement. Absent or null: the reader can't say (placed on a grid or an alignment). */
+  /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
   /**
    * Which face of its section a member's line is (top, centre or bottom), when the file says so (a file this
@@ -238,6 +267,10 @@ export interface ImportProduct {
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
   /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
   readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
+  /** Measured occurrence attributes, by schema name and in canonical SI. Separate from property sets. */
+  readonly measuredAttributes?: Readonly<Record<string, Measure>>;
+  /** Other complete readings of the same source attributes, also in canonical SI. Compare each as a unit. */
+  readonly measuredAttributeAlternatives?: readonly Readonly<Record<string, Measure>>[];
   /** Length properties whose units the reader settled, by set and property name. */
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
@@ -265,8 +298,8 @@ export interface ImportProduct {
   };
   readonly ports: readonly ImportPort[];
   /**
-   * The products the file makes it of (`IfcRelAggregates`), by `sourceId`, in the file's order: a roof's slabs.
-   * Set only on a roof that has no shape of its own. Absent: none.
+   * The products the file makes it of (`IfcRelAggregates`), by `sourceId`, in the file's order: a roof's slabs, a
+   * stair's flights and landings. Set only on a roof or a stair that has no shape of its own. Absent: none.
    */
   readonly parts?: readonly string[];
   /**
