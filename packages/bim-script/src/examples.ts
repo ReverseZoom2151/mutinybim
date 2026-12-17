@@ -185,6 +185,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
   },
   {
+    name: "ifc-interchange-architecture",
+    title: "Native and IFC interchange witness",
+    builds: "One elevated wall with a hosted door and window, an authored shared frame, and explicit sizes and opening metadata for independent IFC readback.",
+    topics: ["IFC4", "interchange", "shared coordinates", "opening geometry", "wall", "door", "window"],
+  },
+  {
     name: "procurement-only-ledger",
     title: "Procurement-only work and exclusions",
     builds: "Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.",
