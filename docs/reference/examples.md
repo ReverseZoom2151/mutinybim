@@ -2194,6 +2194,73 @@ export default defineScript({
 });
 ```
 
+## Generate options while keeping selected rooms
+
+Read-only native placement options for the synthetic Showcase Plotter room. Copy a returned option ID and the layout digest to stage that option for normal approval.
+
+Run it: `npm run example -- native-space-region-options --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/native-space-region-options.ts`](../../packages/bim-script/examples/native-space-region-options.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units, type SpaceRegionEditCarry } from "@permitzip/bim-script";
+
+// After reviewing the saved hand edit, replace undefined with its carry object.
+const carry: SpaceRegionEditCarry | undefined = undefined;
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["L1", "sp-102", "sp-105"] },
+  parameters: {
+    option_id: { type: "text", label: "Option to stage from the review", default: "" },
+    input_digest: { type: "text", label: "Layout digest from the review", default: "" },
+  },
+  run(ctx, values) {
+    ctx.label("Review native placements for the Showcase Plotter room");
+    const placement = building.layoutSpaceRegion(ctx, { levelId: "L1", moveSpaceId: "sp-105", keepSpaceIds: ["sp-102"],
+      region: { min: point(14200, 6200), max: point(17200, 8800) },
+      ...(carry ? { carry } : {}),
+      ...(values.option_id ? { stage: { id: values.option_id, inputDigest: values.input_digest } } : {}) });
+    if (placement.state === "staged") ctx.note({ publicNote: "Translate only the selected synthetic room to a reviewed placement without changing its outline dimensions." });
+    ctx.report("Native placements", placement);
+  },
+});
+```
+
+## Keep one space while redrawing another
+
+Checks an out-of-region outline and a permitted redraw on synthetic Showcase sheet G-907. Optionally stages only the permitted redraw.
+
+Run it: `npm run example -- guarded-space-redraw --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/guarded-space-redraw.ts`](../../packages/bim-script/examples/guarded-space-redraw.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+const rect = (x: number, y: number, w: number, h: number) =>
+  [point(x, y), point(x + w, y), point(x + w, y + h), point(x, y + h)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["L1", "sp-102", "sp-105"] },
+  parameters: { stage_redraw: { type: "boolean", label: "Preview the selected redraw for approval", default: false } },
+  run(ctx, values) {
+    ctx.label("Review one bounded outline redraw on synthetic Showcase sheet G-907");
+    const region = { min: point(14200, 6200), max: point(17200, 8600) };
+    const keepSpaceIds = ["sp-102"];
+    const blocked = building.redrawSpaceRegion(ctx, { levelId: "L1", region, keepSpaceIds,
+      spaces: [{ spaceId: "sp-105", outline: rect(14500, 6300, 3400, 2000) }] });
+    const proposal = building.redrawSpaceRegion(ctx, { levelId: "L1", region, keepSpaceIds, stage: values.stage_redraw,
+      spaces: [{ spaceId: "sp-105", outline: rect(14500, 6300, 2400, 2000) }] });
+    if (proposal.state === "staged") ctx.note({ publicNote: "Redraw only the synthetic Plotter space inside the reviewed preview rectangle." });
+    ctx.report("Out-of-region proposal", blocked);
+    ctx.report("Selected native redraw", proposal);
+  },
+});
+```
+
 ## Consultant calendar review
 
 Projects only synthetic consultant dates, showing fixed dates, explicit calendar- and business-day offsets, pending events and estimated windows. Run report-only or preview an unissued review sheet.
@@ -2741,73 +2808,6 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied measurements only", { correct, shrink });
-  },
-});
-```
-
-## Generate options while keeping selected rooms
-
-Read-only native placement options for the synthetic Showcase Plotter room. Copy a returned option ID and the layout digest to stage that option for normal approval.
-
-Run it: `npm run example -- native-space-region-options --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/native-space-region-options.ts`](../../packages/bim-script/examples/native-space-region-options.ts).
-
-```ts
-// SPDX-License-Identifier: Apache-2.0
-import { building, defineScript, units, type SpaceRegionEditCarry } from "@permitzip/bim-script";
-
-// After reviewing the saved hand edit, replace undefined with its carry object.
-const carry: SpaceRegionEditCarry | undefined = undefined;
-
-const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
-
-export default defineScript({
-  kind: "layout",
-  reads: { ids: ["L1", "sp-102", "sp-105"] },
-  parameters: {
-    option_id: { type: "text", label: "Option to stage from the review", default: "" },
-    input_digest: { type: "text", label: "Layout digest from the review", default: "" },
-  },
-  run(ctx, values) {
-    ctx.label("Review native placements for the Showcase Plotter room");
-    const placement = building.layoutSpaceRegion(ctx, { levelId: "L1", moveSpaceId: "sp-105", keepSpaceIds: ["sp-102"],
-      region: { min: point(14200, 6200), max: point(17200, 8800) },
-      ...(carry ? { carry } : {}),
-      ...(values.option_id ? { stage: { id: values.option_id, inputDigest: values.input_digest } } : {}) });
-    if (placement.state === "staged") ctx.note({ publicNote: "Translate only the selected synthetic room to a reviewed placement without changing its outline dimensions." });
-    ctx.report("Native placements", placement);
-  },
-});
-```
-
-## Keep one space while redrawing another
-
-Checks an out-of-region outline and a permitted redraw on synthetic Showcase sheet G-907. Optionally stages only the permitted redraw.
-
-Run it: `npm run example -- guarded-space-redraw --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/guarded-space-redraw.ts`](../../packages/bim-script/examples/guarded-space-redraw.ts).
-
-```ts
-// SPDX-License-Identifier: Apache-2.0
-import { building, defineScript, units } from "@permitzip/bim-script";
-
-const point = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
-const rect = (x: number, y: number, w: number, h: number) =>
-  [point(x, y), point(x + w, y), point(x + w, y + h), point(x, y + h)];
-
-export default defineScript({
-  kind: "layout",
-  reads: { ids: ["L1", "sp-102", "sp-105"] },
-  parameters: { stage_redraw: { type: "boolean", label: "Preview the selected redraw for approval", default: false } },
-  run(ctx, values) {
-    ctx.label("Review one bounded outline redraw on synthetic Showcase sheet G-907");
-    const region = { min: point(14200, 6200), max: point(17200, 8600) };
-    const keepSpaceIds = ["sp-102"];
-    const blocked = building.redrawSpaceRegion(ctx, { levelId: "L1", region, keepSpaceIds,
-      spaces: [{ spaceId: "sp-105", outline: rect(14500, 6300, 3400, 2000) }] });
-    const proposal = building.redrawSpaceRegion(ctx, { levelId: "L1", region, keepSpaceIds, stage: values.stage_redraw,
-      spaces: [{ spaceId: "sp-105", outline: rect(14500, 6300, 2400, 2000) }] });
-    if (proposal.state === "staged") ctx.note({ publicNote: "Redraw only the synthetic Plotter space inside the reviewed preview rectangle." });
-    ctx.report("Out-of-region proposal", blocked);
-    ctx.report("Selected native redraw", proposal);
   },
 });
 ```
@@ -5283,6 +5283,83 @@ export default defineScript({
       effectivePhase: el ? el.phaseCreated ?? "phase-new" : null,
       activeGroup: active?.activeGroupId ?? "grp-general",
       activePhase: active?.activePhaseId ?? "phase-new",
+    });
+  },
+});
+```
+
+## Discard a branch's changes to some elements
+
+On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.
+
+Run it: `npm run example -- discard-branch-changes --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/discard-branch-changes.ts`](../../packages/bim-script/examples/discard-branch-changes.ts).
+
+```ts
+/**
+ * Discard a branch's changes to some elements: they go back to the parent’s version
+ * at the branch base (#1335).
+ *
+ * Use a disposable Showcase. "inspect" (the default) saves nothing. Run
+ * "branch" to start a branch, then "change" on it: it deletes the review wall
+ * on sheet E-001, renames its view and adds a level. Then "discard": the
+ * preview lists the wall restored with its original id, the view's name
+ * edited back and the new level removed; approving lands one step.
+ * Discarding is refused on Main, for an id on neither side, and for a locked
+ * element. It is the only edit in its script.
+ *
+ * Read-only start: npm run example -- discard-branch-changes --showcase
+ */
+import { branches, defineScript } from "@permitzip/bim-script";
+
+const wall = "group-review-already";
+const view = "view-undo-phase-review";
+const added = "level-discard-demo";
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["group-review-already", "view-undo-phase-review", "level-discard-demo", "sheet-e001"] },
+  notes: { publicNote: "Change synthetic Showcase elements on a branch, then discard those changes back to the branch base." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Read the branch and the three elements" },
+        { value: "branch", label: "Start a branch for the exercise" },
+        { value: "change", label: "On the branch: delete the wall, rename its view, add a level" },
+        { value: "discard", label: "Discard the branch's changes to those three elements" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    if (ctx.model.find("sheet-e001")?.kind !== "sheet") {
+      if (step !== "inspect") throw new Error("Use a disposable copy of the Showcase model.");
+      ctx.report("Exercise needs Showcase", "Open a disposable Showcase copy and start with sheet E-001.");
+      return;
+    }
+    if (step === "branch") {
+      branches.create(ctx, { name: "Discard exercise" });
+      ctx.label("Start the discard exercise branch");
+      return;
+    }
+    if (step === "change") {
+      if (!branches.current(ctx)) throw new Error("Run the branch step first: these changes belong on a branch, not Main.");
+      if (ctx.model.find(wall)) ctx.edit({ type: "delete_elements", ids: [wall], policy: "refuse" });
+      ctx.edit({ type: "rename_view", viewId: view, name: "Undo exercise wall (branch option)" });
+      if (!ctx.model.find(added)) ctx.edit({ type: "create_level", levelId: added, name: "Discard exercise level", elevationMm: 30_000 });
+      ctx.label("Branch changes to discard");
+      return;
+    }
+    if (step === "discard") {
+      branches.discardChanges(ctx, { ids: [wall, view, added], reason: "Design reversed: back to the branch base" });
+      ctx.label("Discard the branch's changes to the wall, its view and the level");
+      return;
+    }
+    const viewEl = ctx.model.find(view);
+    ctx.report("Discard exercise", {
+      branch: branches.current(ctx)?.name ?? "Main",
+      wallPresent: ctx.model.find(wall)?.kind === "wall",
+      viewName: viewEl && "name" in viewEl ? viewEl.name : null,
+      addedLevelPresent: ctx.model.find(added) !== undefined,
     });
   },
 });

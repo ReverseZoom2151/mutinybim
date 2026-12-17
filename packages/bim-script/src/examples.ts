@@ -105,6 +105,20 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
+    name: "native-space-region-options",
+    title: "Generate options while keeping selected rooms",
+    builds: "Read-only native placement options for the synthetic Showcase Plotter room. Copy a returned option ID and the layout digest to stage that option for normal approval.",
+    fixture: "showcase",
+    topics: ["space layout", "room placement options", "retained space", "preview"],
+  },
+  {
+    name: "guarded-space-redraw",
+    title: "Keep one space while redrawing another",
+    builds: "Checks an out-of-region outline and a permitted redraw on synthetic Showcase sheet G-907. Optionally stages only the permitted redraw.",
+    fixture: "showcase",
+    topics: ["space redraw", "held room", "region guard", "reviewed changes"],
+  },
+  {
     name: "audience-calendar-review",
     title: "Consultant calendar review",
     builds: "Projects only synthetic consultant dates, showing fixed dates, explicit calendar- and business-day offsets, pending events and estimated windows. Run report-only or preview an unissued review sheet.",
@@ -169,20 +183,6 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check an external author plot",
     builds: "A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.",
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
-  },
-  {
-    name: "native-space-region-options",
-    title: "Generate options while keeping selected rooms",
-    builds: "Read-only native placement options for the synthetic Showcase Plotter room. Copy a returned option ID and the layout digest to stage that option for normal approval.",
-    fixture: "showcase",
-    topics: ["space layout", "room placement options", "retained space", "preview"],
-  },
-  {
-    name: "guarded-space-redraw",
-    title: "Keep one space while redrawing another",
-    builds: "Checks an out-of-region outline and a permitted redraw on synthetic Showcase sheet G-907. Optionally stages only the permitted redraw.",
-    fixture: "showcase",
-    topics: ["space redraw", "held room", "region guard", "reviewed changes"],
   },
   {
     name: "procurement-only-ledger",
@@ -456,6 +456,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "On Showcase E-001, prepare and inspect an isolated review wall, delete it in another active group and phase, then undo your own delete. Check the implicit defaults and explicitly authored membership.",
     fixture: "showcase",
     topics: ["undo", "delete", "restore", "active group", "active phase", "wall", "showcase"],
+  },
+  {
+    name: "discard-branch-changes",
+    title: "Discard a branch's changes to some elements",
+    builds: "On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.",
+    fixture: "showcase",
+    topics: ["discard changes", "discard branch changes", "revert to main", "reset to main", "restore from main", "throw away changes", "branch", "original ids", "showcase"],
   },
   {
     name: "undo-own-revision",

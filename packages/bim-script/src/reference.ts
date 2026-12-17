@@ -1940,54 +1940,6 @@ export interface ComponentRatingReview {
   }[];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
-export interface SpaceRegionRedraw {
-  readonly levelId: string;
-  readonly region: { readonly min: PlanPoint; readonly max: PlanPoint };
-  readonly keepSpaceIds: readonly string[];
-  readonly spaces: readonly { readonly spaceId: string; readonly outline: readonly PlanPoint[] }[];
-  readonly stage?: boolean;
-}
-export type SpaceRegionReview =
-  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
-  | { readonly state: "reviewed" | "staged"; readonly baseRevision: number; readonly changedIds: readonly string[]; readonly keptIds: readonly string[] };
-/** Generate placements for one drawn space without redesigning its shape. */
-export interface SpaceRegionEditBasis {
-  readonly version: 1;
-  readonly modelId: string;
-  readonly revision: number;
-  readonly scopeDigest: string;
-  readonly moveOutlineDigest: string;
-  readonly held: readonly { readonly id: string; readonly outlineDigest: string }[];
-  readonly digest: string;
-}
-export interface SpaceRegionEditCarry {
-  readonly prior: SpaceRegionEditBasis;
-  readonly reviewedRevision: number;
-  readonly adoptHeldSpaceIds: readonly string[];
-}
-export interface SpaceRegionLayout {
-  readonly levelId: string;
-  readonly region: SpaceRegionRedraw["region"];
-  readonly moveSpaceId: string;
-  readonly keepSpaceIds: readonly string[];
-  /** Copy the selection from a prior report to stage one option for approval. */
-  readonly carry?: SpaceRegionEditCarry;
-  readonly stage?: { readonly id: string; readonly inputDigest: string };
-}
-
-export interface SpaceRegionLayoutOption {
-  readonly id: string;
-  readonly min: PlanPoint;
-  readonly max: PlanPoint;
-}
-
-export type SpaceRegionLayoutReport =
-  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
-  | { readonly state: "reviewed" | "staged"; readonly policy: "rectangular-anchors-v1"; readonly modelId: string; readonly baseRevision: number;
-    readonly inputDigest: string; readonly moveSpaceId: string; readonly keptIds: readonly string[]; readonly options: readonly SpaceRegionLayoutOption[];
-    readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
-    readonly editBasis?: SpaceRegionEditBasis;
-    readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
 export interface CampusFootprintReview {
   readonly datumLevelId: string;
   readonly sources: readonly { readonly buildingId: string; readonly buildingType: string; readonly slabId: string }[];
@@ -2215,6 +2167,54 @@ export type TagTemplate = NonNullable<Extract<EditCommand, { type: "add_drawing_
 export type PinnedSpaceUse = NonNullable<Extract<EditCommand, { type: "create_space" }>["spaces"][number]["use"]>;
 export type SpaceUseInput = string | PinnedSpaceUse;
 export interface SpaceUseSummary { readonly id: string; readonly name: string; readonly category: string; readonly occupantsPer1000Ft2?: number; readonly lpdWPerFt2?: number; readonly plugLoadWPerFt2?: number }
+export interface SpaceRegionRedraw {
+  readonly levelId: string;
+  readonly region: { readonly min: PlanPoint; readonly max: PlanPoint };
+  readonly keepSpaceIds: readonly string[];
+  readonly spaces: readonly { readonly spaceId: string; readonly outline: readonly PlanPoint[] }[];
+  readonly stage?: boolean;
+}
+export type SpaceRegionReview =
+  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
+  | { readonly state: "reviewed" | "staged"; readonly baseRevision: number; readonly changedIds: readonly string[]; readonly keptIds: readonly string[] };
+/** Generate placements for one drawn space without redesigning its shape. */
+export interface SpaceRegionEditBasis {
+  readonly version: 1;
+  readonly modelId: string;
+  readonly revision: number;
+  readonly scopeDigest: string;
+  readonly moveOutlineDigest: string;
+  readonly held: readonly { readonly id: string; readonly outlineDigest: string }[];
+  readonly digest: string;
+}
+export interface SpaceRegionEditCarry {
+  readonly prior: SpaceRegionEditBasis;
+  readonly reviewedRevision: number;
+  readonly adoptHeldSpaceIds: readonly string[];
+}
+export interface SpaceRegionLayout {
+  readonly levelId: string;
+  readonly region: SpaceRegionRedraw["region"];
+  readonly moveSpaceId: string;
+  readonly keepSpaceIds: readonly string[];
+  /** Copy the selection from a prior report to stage one option for approval. */
+  readonly carry?: SpaceRegionEditCarry;
+  readonly stage?: { readonly id: string; readonly inputDigest: string };
+}
+
+export interface SpaceRegionLayoutOption {
+  readonly id: string;
+  readonly min: PlanPoint;
+  readonly max: PlanPoint;
+}
+
+export type SpaceRegionLayoutReport =
+  | { readonly state: "refused"; readonly reason: string; readonly elementIds: readonly string[] }
+  | { readonly state: "reviewed" | "staged"; readonly policy: "rectangular-anchors-v1"; readonly modelId: string; readonly baseRevision: number;
+    readonly inputDigest: string; readonly moveSpaceId: string; readonly keptIds: readonly string[]; readonly options: readonly SpaceRegionLayoutOption[];
+    readonly rejected: readonly { readonly id: string; readonly reason: string }[]; readonly selectedId?: string;
+    readonly editBasis?: SpaceRegionEditBasis;
+    readonly carried?: { readonly adoptedSpaceIds: readonly string[]; readonly fromRevision: number; readonly toRevision: number } };
 export interface SpaceEditSpec { readonly number?: string; readonly name?: string; readonly level?: string; readonly outline?: readonly PlanPoint[]; readonly use?: SpaceUseInput | null; readonly occupants?: number | null; readonly ceilingHeight?: Measure | null; readonly slabToSlab?: Measure | null; readonly note?: string | null }
 export type CreateTagStyleFields = Omit<Extract<EditCommand, { type: "create_tag_style" }>, "type" | "styleId">;
 export type TagStyleSpec = (CreateTagStyleFields & { readonly preset?: undefined; readonly id?: string }) | (Partial<CreateTagStyleFields> & { readonly preset: string; readonly id?: string });
