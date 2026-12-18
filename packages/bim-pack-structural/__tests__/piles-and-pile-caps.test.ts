@@ -65,7 +65,9 @@ describe("piles and pile caps", () => {
     const length = STRUCT_PARAMETER_SET.parameters.find((p) => p.key === "struct.pile_length_mm");
     expect(length).toMatchObject({ classes: ["struct.pile"], kind: "length", unit: "mm", ifc: { pset: "MutinyBIM_Structural", property: "PileLength" } });
     const thickness = STRUCT_PARAMETER_SET.parameters.find((p) => p.key === "struct.footing_thickness_mm");
-    expect(thickness?.classes).toEqual(expect.arrayContaining(["struct.footing_pad", "struct.pile_cap"]));
+    // Every footing class states it, the pile cap among them.
+    expect(thickness?.classes).toEqual(["struct.footing"]);
+    for (const id of ["struct.footing_pad", "struct.pile_cap"]) expect(activeClassRegistry().ancestors(id)).toContain("struct.footing");
     expect(STRUCTURAL_BODIES.map((b) => b.classId)).toEqual(expect.arrayContaining(["struct.pile_cap", "struct.pile"]));
   });
 
@@ -103,6 +105,18 @@ describe("piles and pile caps", () => {
     expect(cap.z0).toBeCloseTo(10 * FT - 8 * IN - 36 * IN, 6);
     expect(cap.width).toBeCloseTo(7 * FT, 6);
     expect(cap.depth).toBeCloseTo(7 * FT, 6);
+  });
+
+  it("gives a pile cap with no stated thickness no body, thickness or volume: the 18 in. default is the pad's", () => {
+    const cap = el("pc-1");
+    if (cap.kind !== "component") throw new Error("Expected a footing");
+    const bare: BimElement = { ...cap, values: {} };
+    const elements = { ...model.elements, "pc-1": bare };
+    const thickness = STRUCTURAL_FIELD_PROVIDER.fields?.find((f) => f.path === "thickness" && f.classes.includes("struct.footing"));
+    expect(classSolidsOf(bare, { elements, floorMm: 0 }, activeClassRegistry())).toBeNull();
+    expect(thickness?.read?.(bare, { elements })).toBeNull();
+    expect(measureElement(elements, bare)?.values["qto.volume"]).toBeUndefined();
+    expect(measureElement(model.elements, cap)?.values["qto.volume"]).toBeCloseTo(2.1336 ** 2 * 0.9144, 6);
   });
 
   it("draws a pile as a round shaft of its width, from its top down by its length", () => {
