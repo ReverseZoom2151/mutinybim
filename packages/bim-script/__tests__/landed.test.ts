@@ -60,6 +60,37 @@ describe("verifyLanded", () => {
     expect(v.summary).toContain("findings not checked");
   });
 
+  it("tolerates a different lock author but requires the lock and its contents", () => {
+    const id = "lvl-00";
+    const record = { ...base.elements[id], name: "Renamed" };
+    const lock = { state: "existing", reason: "Pinned", by: "preview" };
+    const model = (locked?: unknown) => ({ ...base, elements: { [id]: { ...record, locked } } } as ModelState);
+    const preview = { base, after: model(lock), changedIds: [id], alternate: () => model({ ...lock, by: "alternate" }) };
+    const verify = (after: ModelState) => verifyLanded({ before: base, after, preview });
+    expect(verify(model({ ...lock, by: "owner" })).verdict).toBe("verified");
+    for (const saved of [undefined, null, { ...lock, by: undefined }, { ...lock, reason: "Other" }]) {
+      expect(verify(model(saved))).toMatchObject({ verdict: "mismatch", different_values: { ids: [id] } });
+    }
+  });
+
+  it("accepts an agent author but refuses an incomplete delegation or changed question", () => {
+    const ask = (id: string, kind: "human" | "agent", text = "Is the level correct?") => {
+      const made = withUpgradePolicy(() => true, () => executeCommand(base, {
+        type: "add_question", questions: [{ questionId: "qa-1", text, askOf: "Architect", anchor: { elementIds: ["lvl-00"] } }],
+      } as Command, { actorId: id, actor: { id, kind, name: id } }));
+      if (!made.ok) throw new Error(made.error.message);
+      return made.model;
+    };
+    const preview = { base, after: ask("preview", "human"), changedIds: ["qa-1"], alternate: () => ask("other", "human") };
+    const verify = (after: ModelState) => verifyLanded({ before: base, after, preview });
+    const saved = ask("agent:tester:run-1", "agent");
+    expect(verify(saved).verdict).toBe("verified");
+    expect(verify(ask("agent:tester:run-1", "agent", "Different question")).verdict).toBe("mismatch");
+    const incomplete = JSON.parse(JSON.stringify(saved));
+    delete incomplete.elements["qa-1"].askedByAuthor.onBehalfOf;
+    expect(verify(incomplete).verdict).toBe("mismatch");
+  });
+
   it("checks settings even when every expected record landed", () => {
     const preview = apply(base, levels(1, 1));
     const after = { ...preview.model, settings: { ...preview.model.settings, minStraightMm: 9999 } };

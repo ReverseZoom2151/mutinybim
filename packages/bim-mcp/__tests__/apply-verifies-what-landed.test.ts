@@ -202,6 +202,53 @@ describe("apply-verifies-what-landed: a landed set that differs from the preview
     };
   }
 
+  it.each(["warning", "unavailable"])("reports incomplete linked coverage on a provider %s without failing the save", async mode => {
+    const id = "linked-" + mode;
+    await models.seed(starterModel(id));
+    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    const { client, call } = await connect({
+      ...host,
+      linkedSurfaces: async () => {
+        if (mode === "unavailable") throw new Error("private-path");
+        return { sources: [], note: "Linked floor plans are still loading." };
+      },
+    });
+    try {
+      const { saved } = await previewAndApply(call, id, NEW_LEVEL);
+      const v = saved.verification as Verification;
+      expect(v.verdict).toBe("verified");
+      expect(v.summary).toContain("findings incomplete");
+      expect(v.findings.note).toContain(mode === "warning" ? "Linked floor plans are still loading" : "could not be read");
+      expect(v.findings.note).not.toContain("private-path");
+    } finally { await client.close(); }
+  }, 120_000);
+
+  it.each(["different-branch", "revoked"])("withholds derived details after a save with %s access", async mode => {
+    await models.seed(starterModel(mode));
+    const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
+    let revoked = false;
+    const { client, call } = await connect({
+      ...host,
+      authorize: (extra, ask) => revoked ? Promise.resolve({ ok: false as const, reason: "Scripts disabled" }) : host.authorize(extra, ask),
+      withModel: (extra, args, work) => host.withModel(extra, args, session => {
+        if (session.revision() === 1) {
+          if (mode === "revoked") revoked = true;
+          else jest.spyOn(session, "branch").mockReturnValue({
+            branchId: "another", modelId: mode, baseModelId: mode, baseRevision: 0, name: "Another",
+            createdBy: "tester", createdAt: "2026-01-01T00:00:00Z", state: "open",
+          });
+        }
+        return work(session);
+      }),
+    });
+    try {
+      const { saved } = await previewAndApply(call, mode, NEW_LEVEL);
+      expect(saved.verification).toBeUndefined();
+      expect(saved.verification_note).toContain(mode === "revoked" ? "Access changed" : "another model or branch");
+      expect((await models.head(mode))?.revision).toBe(1);
+    } finally { await client.close(); }
+  }, 120_000);
+
   it("withholds verification when the fresh session sees the edit ahead of its durable watermark", async () => {
     await models.seed(starterModel("ahead"));
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });

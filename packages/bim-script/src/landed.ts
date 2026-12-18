@@ -1,4 +1,4 @@
-import { canonicalJson, validateModel, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, readAuthorRef, validateModel, writeAuthorRef, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Finding, Severity } from "@permitzip/bim-lint";
 import { evaluateClashes, type RawClashReportOptions } from "./kit-checks";
@@ -208,24 +208,39 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
-/** `expected` and `saved` without the parts where `expected` and `alternate` (another actor and time) differ. */
-function withoutServerOwned(expected: unknown, alternate: unknown, saved: unknown): [unknown, unknown] {
-  if (canonicalJson(expected) === canonicalJson(alternate)) return [expected, saved];
-  if (isRecord(expected) && isRecord(alternate) && isRecord(saved)) {
-    const e: Record<string, unknown> = { ...expected };
-    const s: Record<string, unknown> = { ...saved };
-    for (const k of new Set([...Object.keys(expected), ...Object.keys(alternate)])) {
-      const [ek, sk] = withoutServerOwned(expected[k], alternate[k], saved[k]);
-      if (ek === undefined) delete e[k]; else e[k] = ek;
-      if (sk === undefined) delete s[k]; else s[k] = sk;
+/**
+ * Only the author references and actor or clock strings may vary.
+ * Never discard the enclosing lock, question or reply, even when a stamp
+ * inside it is server-owned. Compare the structure in one walk.
+ */
+function matchesStampedValue(expected: unknown, alternate: unknown, saved: unknown): boolean {
+  if (expected === saved) return true;
+  if (typeof expected === "string" && typeof alternate === "string" && expected !== alternate) {
+    return typeof saved === "string" && saved.trim().length > 0;
+  }
+  if (isRecord(expected) && isRecord(saved)) {
+    const other = isRecord(alternate) ? alternate : undefined;
+    // A human preview and the actual agent can have different author shapes.
+    // Require a complete kernel-writable author, including whom the agent represents.
+    if (other && expected.subject !== other.subject && readAuthorRef(expected).ok && readAuthorRef(other).ok) {
+      const author = readAuthorRef(saved);
+      if (!author.ok) return false;
+      try {
+        return canonicalJson(writeAuthorRef(author.value)) === canonicalJson(saved);
+      } catch {
+        return false;
+      }
     }
-    return [e, s];
+    for (const key of new Set([...Object.keys(expected), ...Object.keys(saved)])) {
+      if (!matchesStampedValue(expected[key], other?.[key], saved[key])) return false;
+    }
+    return true;
   }
-  if (Array.isArray(expected) && Array.isArray(alternate) && Array.isArray(saved) && expected.length === alternate.length && expected.length === saved.length) {
-    const pairs = expected.map((v, i) => withoutServerOwned(v, alternate[i], saved[i]));
-    return [pairs.map(([e]) => e), pairs.map(([, s]) => s)];
+  if (Array.isArray(expected) && Array.isArray(saved) && expected.length === saved.length) {
+    const other = Array.isArray(alternate) && alternate.length === expected.length ? alternate : undefined;
+    return expected.every((item, i) => matchesStampedValue(item, other?.[i], saved[i]));
   }
-  return [undefined, undefined];
+  return false;
 }
 
 function byWorst(a: LandedFinding, b: LandedFinding): number {
@@ -255,8 +270,7 @@ export function verifyLanded(input: VerifyLandedInput): LandedVerification {
     const other = alternate?.elements[id];
     if (!other) return canonicalJson(predicted) !== canonicalJson(saved);
     const { version: _av, authoredRev: _aa, ...otherPredicted } = other;
-    const [e, s] = withoutServerOwned(predicted, otherPredicted, saved);
-    return canonicalJson(e) !== canonicalJson(s);
+    return !matchesStampedValue(predicted, otherPredicted, saved);
   };
   let differing = [...previewSet].filter((id) => differs(id));
   // Only when a value differs: decide the preview again as someone else, later, and leave out what that changes.
