@@ -9,6 +9,8 @@ import {
   parameterUnitForKind,
   paramsOfDims,
   resolveDim,
+  resolveConnectors,
+  runFacePlacement,
   runInsulationSchema,
   runNeighbours,
   sameInsulation,
@@ -238,6 +240,24 @@ export interface AirBalanceResult {
 }
 
 export type DamperKind = "volume" | "fire" | "smoke" | "fire_smoke" | "backdraft";
+
+export interface MountRegisterSpec {
+  readonly segment: string;
+  readonly typeId: string;
+  readonly face: "left" | "right" | "top" | "bottom";
+  readonly at?: Measure | number;
+  readonly fromEnd?: Measure | number;
+  readonly fraction?: number;
+  readonly id?: string;
+  readonly mark?: string;
+  readonly values?: Readonly<Record<string, number | string | boolean>>;
+}
+export interface MountedRegister {
+  readonly id: string;
+  readonly fittingId: string;
+  readonly segmentId: string;
+  readonly atMm: number;
+}
 
 export interface PlaceDamperSpec {
   /** Straight duct segment id. */
@@ -553,6 +573,18 @@ export interface BuildingEnvelopeScheduleSpec {
   readonly unitId?: string;
   readonly indoorCoolingF?: number;
   readonly indoorHeatingF?: number;
+  /** Code the compliance column checks against: `"ashrae_90_1_2019"` (default) or `"iecc_2021"` (Tables C402.1.4 / C402.4). Every row keeps its 90.1 limit as `ashrae901Limit`. */
+  readonly codeBasis?: "ashrae_90_1_2019" | "iecc_2021";
+  /** IECC column: `"group_r"` for residential Group R (multifamily), else `"all_other"` (default, with a warning). */
+  readonly occupancy?: "group_r" | "all_other";
+  /** Check against this climate zone instead of the site's (reported as source `"override"`). */
+  readonly climateZone?: string;
+  /** IECC wall row for walls that are not mass walls (default `"wood_framed_and_other"`). */
+  readonly framedWallClass?: "metal_building" | "metal_framed" | "wood_framed_and_other";
+  /** IECC roof row (default `"insulation_above_deck"`). */
+  readonly roofClass?: "insulation_above_deck" | "metal_building" | "attic_and_other";
+  /** The building has daylight-responsive controls (IECC C402.4.1.1: 40 % WWR in climate zones 0 to 6). */
+  readonly daylightResponsiveControls?: boolean;
 }
 
 export interface BuildingEnvelopeScheduleResult {
@@ -1122,6 +1154,42 @@ export const mechanical = {
       ...(pressure ? { pressure } : {}),
       raw: pressRes,
     };
+  },
+
+  /** Mount a register at its single connector directly on a level rigid duct. */
+  mountRegister(ctx: ScriptContext, spec: MountRegisterSpec): MountedRegister {
+    const id = spec.id ?? ctx.id("register");
+    const fittingId = id + "-tap";
+    const { place, atMm, connectorId } = onWorking(ctx, "mechanical.mountRegister", (m) => {
+      const seg = m.elements[spec.segment];
+      if (seg?.kind !== "run_segment" || seg.domain !== "duct") {
+        throw new ScriptRunError("Choose a straight duct segment for the register.");
+      }
+      if ([spec.at, spec.fromEnd, spec.fraction].filter((v) => v !== undefined).length > 1) {
+        throw new ScriptRunError("Specify just one of at, fromEnd, or fraction.");
+      }
+      const pinned = m.elements[spec.typeId];
+      const def = pinned?.kind === "part_type" ? pinned.definition : builtinPartType(spec.typeId)?.definition;
+      if (def?.category !== "air_terminal" || def.connectors.length !== 1) {
+        throw new ScriptRunError("Choose an air terminal with a single duct connector, or define one with parts.part and terminalParams first.");
+      }
+      const atMm = resolveStationMm(seg, spec, "mechanical.mountRegister", unitSystemOf(m));
+      const connector = resolveConnectors(def, spec.values)[0]!;
+      const pose = runFacePlacement(seg, atMm, spec.face, connector, def.connectors[0]?.widthAxis);
+      if ("refused" in pose) throw new ScriptRunError(pose.refused);
+      const place: Command = {
+        type: "place_part", partId: id, typeId: spec.typeId, levelId: seg.levelId, ...pose,
+        ...(pinned ? {} : { partType: def }),
+        ...(seg.partition ? { zone: seg.partition.zone } : {}),
+        ...(spec.mark ? { mark: spec.mark } : {}),
+        ...(spec.values ? { values: spec.values } : {}),
+      };
+      return { place, atMm, connectorId: connector.id };
+    });
+    ctx.editSteps(place);
+    ctx.editSteps({ type: "attach_run_face", partId: id, fittingId, segmentId: spec.segment,
+      connectorId, s: atMm, face: spec.face });
+    return { id, fittingId, segmentId: spec.segment, atMm };
   },
 
   /**
@@ -1709,6 +1777,12 @@ export const mechanical = {
       ...(spec.unitId !== undefined ? { unit_id: spec.unitId } : {}),
       ...(spec.indoorCoolingF !== undefined ? { indoor_cooling_f: spec.indoorCoolingF } : {}),
       ...(spec.indoorHeatingF !== undefined ? { indoor_heating_f: spec.indoorHeatingF } : {}),
+      ...(spec.codeBasis !== undefined ? { code_basis: spec.codeBasis } : {}),
+      ...(spec.occupancy !== undefined ? { occupancy: spec.occupancy } : {}),
+      ...(spec.climateZone !== undefined ? { climate_zone: spec.climateZone } : {}),
+      ...(spec.framedWallClass !== undefined ? { framed_wall_class: spec.framedWallClass } : {}),
+      ...(spec.roofClass !== undefined ? { roof_class: spec.roofClass } : {}),
+      ...(spec.daylightResponsiveControls !== undefined ? { daylight_responsive_controls: spec.daylightResponsiveControls } : {}),
     };
     const res = ctx.calc({ calc: "mech.building_envelope_summary", inputs });
     if (!res.ok) {
