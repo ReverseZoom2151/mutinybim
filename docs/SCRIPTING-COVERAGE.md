@@ -88,7 +88,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_save_tag_style` | `documents.tagStyle(ctx, { preset } \| { name, lines })`, `documents.setTagStyle`, `documents.deleteTagStyle` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_apply_tag_style` | `documents.assignTagStyle(ctx, tagIds, styleId)` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_list_detail_components` | `documents.detailLibrary(ctx)` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_draw_detail` | ctx.edit: `add_drawing_item` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_draw_detail` | `drafting.*` (a solid region takes `grey`, 0 black to 1 white); `documents.placeImage` for a PNG/JPEG picture kept in the model (a logo), and a title block graphic panel's `images`; ctx.edit: `add_drawing_item` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_modify_detail` | ctx.edit: `update_drawing_item` | covered | trim, extend and fillet geometry is computed by the script itself; script covers it → retirement candidate (maintainer's call) |
 | `bim_copy_detail_items` | ctx.edit: `copy_drawing_items` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_detail_group` | ctx.edit: `update_drawing_item` | covered | script covers it → retirement candidate (maintainer's call) |
@@ -206,9 +206,9 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_delete_group` | ctx.edit: `delete_group` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_assign_to_group` | ctx.edit: `assign_elements_to_group` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_active_group_and_phase` | ctx.edit: `set_active_group`, `set_active_phase` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_create_phase` | ctx.edit: `create_phase` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_create_phase` | `building.createPhase` (reports work the new phase's views won't draw) or ctx.edit: `create_phase` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_update_phase` | ctx.edit: `update_phase` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_set_element_phases` | ctx.edit: `set_element_phases`, `demolish_elements` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_set_element_phases` | `building.setPhases`, `building.phaseStatus`, or ctx.edit: `set_element_phases`, `demolish_elements` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_view_organization` | ctx.edit: `set_view_properties` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_phase_filter` | ctx.edit: `create_phase_filter`, `update_phase_filter` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_delete_phase` | ctx.edit: `delete_phase` | covered | script covers it → retirement candidate (maintainer's call) |

@@ -23,17 +23,26 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "cad-file-link", title: "Link and reload a model drawing",
+    builds: "Links synthetic DXF linework, refreshes it in place and reports the retained model file reference.",
+    topics: ["CAD", "model files", "documents.linkCad", "documents.reloadCad", "underlay", "DXF"] },
   { name: "check-door-travel", title: "Check the Showcase hinge door", fixture: "showcase",
     builds: "Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.", topics: ["hinge", "travel", "first contact"] },
   { name: "air-terminal-design-airflow", title: "Air terminal design airflow",
     builds: "Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.",
     topics: ["air terminal", "grille", "exhaust grille", "diffuser", "design airflow", "cfm", "mechanical.airflow", "connectDiffusers", "bath exhaust", "ERV", "airflow parameter", "flow propagation", "sizeDucts", "mep.air_terminal"] },
+  { name: "air-terminals-and-wall-caps", title: "Small air terminals, exterior wall caps and intake hood",
+    builds: "Lays out a one-bedroom apartment: 12x12 and 10x10 ceiling diffusers, a 10x6 sidewall register, a 20x20 return filter grille, and on the facade a 6\" hooded wall cap with a damper and bird screen, a dryer cap and a screened intake hood, all built-in, each through a wall opening cut for its sleeve or boot (no hard clash); draws a bath grille with part.terminalParams() so it takes airflow and room; ducts an ERV to the hood, the cap, the bath and the bedroom; and links the ERV to what it serves with mechanical.linkSystems.",
+    topics: ["air terminal", "small air terminal", "apartment", "office", "diffuser", "small diffuser", "10x10 diffuser", "12x12 diffuser", "sidewall register", "wall register", "return filter grille", "filter grille", "wall cap", "exterior wall cap", "duct collar", "wall hood", "backdraft damper", "bird screen", "dryer vent", "dryer cap", "intake hood", "outdoor air intake", "ERV", "bath exhaust", "terminalParams", "airflow", "room", "linkSystems", "facade", "wallOpening", "wall penetration"] },
   { name: "duct-top-bottom-taps-and-tees", title: "Duct top/bottom face taps and SMACNA tees",
     builds: "Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.",
     topics: ["duct", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "rectangular tee", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "branch"] },
   { name: "duct-riser-opposed-branches", title: "Duct riser with opposed branches",
     builds: "Routes an 8x8 exhaust riser in a shaft with unit 1 (north) and unit 2 (south) bath exhaust branches leaving opposite faces at the same 8'-6\" height, a third branch off its east face at that height (clears the corner), and opposed side takeoffs on a level main that the duct-opposed-takeoffs check flags as a warning.",
     topics: ["duct", "riser", "shaft", "exhaust", "bath exhaust", "opposed takeoff", "opposite faces", "same height", "tap spacing", "tap_spacing", "branch spacing", "takeoff spacing", "closer than", "face", "bullhead", "duct-opposed-takeoffs", "SMACNA", "branch"] },
+  { name: "change-height", title: "Lower a duct network with its riser stretching",
+    builds: "Builds unit 1C's supply tree: an air handler with a riser up into a bullhead tee part, north and south trunks with a side tap each and four sidewall registers. routes.changeHeight lowers the trunks, elbows, taps, tee and registers 250 mm in one undo step while the riser, joined to the air handler that stays, shrinks at its top; building.copyToLevels copies the unit to Level 2 with linkTo and a per-target dzMm of -70 mm, so the copy sits lower and its riser stretches.",
+    topics: ["change height", "changeHeight", "raise", "lower", "drop duct", "lower ductwork", "raise ductwork", "move up", "move down", "height offset", "elevation change", "dzMm", "bulkhead", "riser stretches", "plumb stretches", "move network", "duct network", "terminals", "registers", "bullhead tee", "taps", "copy to levels lower", "copyToLevels dzMm", "typical floor lower"] },
   { name: "copy-to-typical-floors", title: "Copy a unit to typical floors",
     builds: "Copies unit 1B's supply trunk, its tapped branch, two diffusers and the bulkhead soffit from Level 1 to Levels 2 and 3 in one edit with building.copyToLevels: ids and marks follow the level token (sa-1b-* to sa-2b-*, 1B-SD-1 to 2B-SD-1), heights stay above each floor, links inside the unit are rewired to the copies and the trunk's start on the shared main comes back as an open end per floor.",
     topics: ["copy to levels", "copyToLevels", "copy_to_levels", "typical floor", "typical floors", "paste aligned", "paste aligned to selected levels", "copy ductwork", "copy to level", "repeat floor", "multi-story", "level token", "open ends", "soffit", "tap", "rewire links"] },
@@ -67,11 +76,17 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "beam-concrete-volume", title: "Beam concrete volume",
     builds: "Draws 18 x 30 in. and 14 x 24 in. cast-in-place beams, an IT42/24 inverted tee drawn as a plain beam that names its section, and a sketched beam with no size, then puts a beam concrete schedule (qto.volume on struct.beam, in cubic yards, with a total and a MEASURED FROM column) in the model and reads it back. The tee is measured by its catalogue section, not its box; the unsized beam's volume is blank, not zero.",
     topics: ["beam", "concrete volume", "cubic yards", "CY", "qto.volume", "beam schedule", "struct.beam", "cast-in-place", "CIP beam", "inverted tee", "plain beam", "takeoff", "measured from", "documents.schedule", "scheduleRows", "width x depth"] },
+  { name: "footing-concrete-volume", title: "Footing concrete volume",
+    builds: "Draws a 5 x 5 ft pad footing 24 in. thick, a 30 ft strip footing 2 ft wide and 12 in. thick (classId struct.footing) and a strip footing with no thickness, then puts a footing concrete schedule (thickness and qto.volume on struct.footing, in cubic yards, with a total) in the model and reads it back. Every footing is drawn and measured from its stated thickness; a pad without one assumes 18 in.; the strip footing with none has no body and a blank volume, not zero. A footing imported from IFC comes in with its file's depth as its thickness.",
+    topics: ["footing", "strip footing", "wall footing", "pad footing", "concrete volume", "cubic yards", "CY", "qto.volume", "footing schedule", "struct.footing", "struct.footing_thickness_mm", "footing thickness", "imported footing", "IFC footing", "IfcFooting", "takeoff", "building.footing", "documents.schedule", "scheduleRows"] },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
   { name: "wc-closet-bend", title: "Water closet on a closet bend",
     builds: "Places a floor-mounted water closet and routes its 3 in. PVC waste down, level 16 in. and around a turn, with a closet bend under the outlet named by its slot (fittings.drain_turn_vh). Two default long sweeps don't fit that leg: set closet_bend off to read the refusal, which names the family whose take-out it used and the shorter family and slot that fit. Lists the fittings slots a sanitary run fills (routes.fittingSlots).",
     topics: ["water closet", "WC", "toilet", "closet bend", "closet flange", "short sweep", "long sweep", "quarter bend", "take-out", "takeout", "leg too short", "shorter fitting", "elbow family", "fittings", "fittings slot", "drain_turn_vh", "pipe_elbow_90", "elbow_pipe", "elbow_round", "routes.fittingSlots", "sanitary", "DWV", "3 inch"] },
+  { name: "short-leg-elbows", title: "Short duct leg on a smooth elbow",
+    builds: "Routes a 10 in. round outside-air duct that jogs 24 in. north. Two of its system's 5-gore r/D 1.5 elbows don't fit that leg, so the refusal names the gentlest elbow that does: fittings: { elbow_round: { family: \"duct.elbow.round_smooth\", params: { r_over_w: 1 } } }, which the route then names. Shorter legs step to r/D 0.75; rectangular duct steps from r/W 1 to 0.75, then turning vanes. An unvaned mitred elbow is named only as a last resort, with why, and making one puts a last-resort warning in the preview. The radius parameter is r_over_w (r/D on round duct); r_over_d or any parameter the family lacks is refused in words. Lists the round duct elbows (routes.fittingTypes).",
+    topics: ["short leg", "leg too short", "duct elbow", "round elbow", "smooth elbow", "stamped elbow", "gored elbow", "r/D", "r_over_w", "r_over_d", "unknown parameter", "centreline radius", "tighter radius", "radius elbow", "turning vanes", "mitred elbow", "mitered elbow", "unvaned", "last resort", "warning", "min_straight_length", "shorter fitting", "elbow_round", "elbow_rect", "fittings slot", "outside air", "swap_fitting"] },
   { name: "dwv-fitting-rules", title: "DWV fitting rules",
     builds: "Routes a sloped 3 in. drain with a 45 degree wye branch and a 3 1/2 in. close-nipple stub, then resizes the trunk to 6 in. while its branch fitting slides clear of the elbow. Set slide_hosted off to read the refusal that names the fitting, the direction and the distance. Then joins two back-to-back lavatories to one 2 in. riser: the second routes.branch, opposite the first at the same height, makes the sanitary tee a double sanitary tee (or, with long_turn, the double fixture fitting); routes.hostedOn shows the one fitting with both openings, and the trap-arm-length and common-vent rules see both lavatories on it.",
     topics: ["sanitary", "drain", "DWV", "wye", "45 degree", "angleDeg", "trap arm", "short stub", "shortest straight piece", "resize", "resize_stretch", "slideHosted", "slide branch", "refusal", "back to back", "back-to-back fixtures", "double sanitary tee", "sanitary cross", "double fixture fitting", "double wye", "cross", "opposite branches", "same height", "riser", "common vent", "IPC 911", "IPC 706.3", "routes.hostedOn"] },
@@ -96,6 +111,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "stack-schedule", title: "Stack schedule",
     builds: "A stack schedule on mep.pipe: system, level range, floors, DFU and WSFU, combined by system and level range, with a DFU total that counts each stack once (a stack drawn in 5 pieces reads its own DFU, not 5 times it). Floors and level ranges count building stories only, so the L1 Ceiling and Roof datums are not floors. Reads the whole model, as the stack fields need; a narrower reads is refused with the kinds to add.",
     topics: ["stack schedule", "riser schedule", "stack DFU", "DFU total", "total once per stack", "combined schedule", "itemize false", "stack.floors", "stack.level_range", "building story", "datum level", "scheduleRows", "reads all"] },
+  { name: "connector-square-route", title: "Pipe square to a turned unit",
+    builds: "Places a synthetic fan coil unit on a 7 ft stand, turned 6° off the model's axes, reads its condensate connector with parts.connectorAt (plan x and y, z above the level, elevation, facing and heading, size and the unit's base height) and routes the drain out along the facing and 90° square to the unit with points from ahead(), every leg on the unit's own frame.",
+    topics: ["connector position", "connector world position", "connectorAt", "connector direction", "connector facing", "connector heading", "base height", "part placement", "offset above level", "rotated part", "rotated equipment", "turned unit", "skewed building", "square to the unit", "condensate", "pipe angle", "22.5", "leg runs at", "off 0°", "working angle", "ahead"] },
   { name: "pipe-plan-offset", title: "Pipe plan offset",
     builds: "Draws a level domestic-water offset with an available 45 degree elbow and an explanatory detail on P-904. Set off_angle to test the refused direct leg first.",
     topics: ["pipe", "offset", "routing", "elbow", "refusal"] },
@@ -148,10 +166,28 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["issue variants", "preflight", "owner", "submission", "drawing set", "review", "scope"],
   },
   {
+    name: "service-chase",
+    title: "Check insulated pipes between two parallel walls",
+    builds: "Check two wrapped runs against one named pair of walls with a 150 mm clear gap. Only the offset pipe lacks the 10 mm reserve.",
+    topics: ["service chase", "between walls", "two walls", "service_chase", "serviceChases", "pipe chase", "maxGapMm", "chase clearance"],
+  },
+  {
+    name: "wall-face-clearance",
+    title: "Pipe insulation clearance inside a wall",
+    builds: "Check both wall faces for a centered pipe and an offset pipe. Only the offset pipe lacks the 5 mm reserve after wrapping.",
+    topics: ["insulated pipe", "wall face clearance", "wall cavity", "concealed piping", "pipe insulation", "routing zones"],
+  },
+  {
     name: "check-rule-settings",
     title: "Check rule settings",
     builds: "Two rooms whose labels print on the same spot, then a project setting that makes that check an error and loosens one tolerance. Lists the changed rules with their defaults and the values in force. The setting is one staged edit kept in the model.",
     topics: ["lint", "checks", "rules", "rule settings", "severity", "parameters", "project standard", "firm standard", "configure rules"],
+  },
+  {
+    name: "asset-generation",
+    title: "One design basis for two different assets",
+    builds: "A synthetic growing hall and transfer depot from one generator. Verify grids, elevations, grades, cross sections and reference-only omissions before authoring model geometry.",
+    topics: ["parametric generation", "asset basis", "grid", "envelope", "section", "slope"],
   },
   {
     name: "grid-dimension-chains",
@@ -166,10 +202,28 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "schematic-sheet-fit",
+    title: "Fit an HVAC system schematic to a sheet",
+    builds: "A rooftop unit ducted into one room, its live HVAC system schematic and an empty hydronic schematic. documents.printedSize reads the size each prints at (a live diagram isn't drawn to a scale, so scale: null); each is placed from that size with its frame starting 40 mm in from the sheet's corner, and Print Proof finds no frame past the border or overlapping. The empty schematic prints a 4 in x 2 in frame.",
+    topics: ["sheets", "schematic", "diagram", "hvac system schematic", "printed size", "fit to sheet", "not to scale", "viewport size", "print proof"],
+  },
+  {
+    name: "verify-saved-edit",
+    title: "Verify a saved script edit",
+    builds: "Add a draft note on Showcase G-025 or a new exercise sheet. After approval, compare the saved revision with verification.evidence and inspect any mismatch or new findings.",
+    topics: ["verify saved edit", "post-apply verification", "readback", "preservation", "bim_apply_output"],
+  },
+  {
     name: "title-block-fit",
     title: "Fit long title block values and proof the sheet",
     builds: "Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.",
     topics: ["sheets", "title block", "long project name", "text fit", "wrap", "shrink", "overflow", "print proof", "drawing area", "viewport overhang", "issuable"],
+  },
+  {
+    name: "publication-metadata-review",
+    title: "Source-reviewed publication metadata",
+    builds: "Keeps five synthetic project facts separate, excludes masked and registry-only values from paper, and optionally stages one fresh unissued draft with native title block fields.",
+    topics: ["publication", "project metadata", "address", "contact", "contract", "project code", "title block", "draft", "mask"],
   },
   {
     name: "reviewed-title-block",
@@ -315,6 +369,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["material flow", "production", "receiving", "storage", "coordination"],
   },
   {
+    name: "development-pro-forma",
+    title: "Schematic development pro forma by phase",
+    builds: "Draws a residential wrap round a three-level garage (units drawn as rooms, stalls counted on each deck) and a liner beside a two-level garage in two construction stages, then cost.proForma works GSF by use, units, stalls, hard and soft cost, land, NOI, yield on cost, value and residual land value per stage from placeholder assumptions the script keeps, and prints the summary on a sheet. Counts the model lacks come from the assumptions, and the report says which.",
+    topics: ["pro forma", "development pro forma", "yield on cost", "residual land value", "noi", "cap rate", "rent", "units", "parking stalls", "gsf", "mixed-use", "phasing", "developer", "feasibility"],
+  },
+  {
     name: "change-order-pricing",
     title: "Change order priced with each party's own book",
     builds: "Prices one change order's shared quantity lines with an owner estimate and a GC bid, each read only by its own party. A line a book has no rate for is named as unpriced, never $0. Report-only; nothing is stored in the model.",
@@ -337,6 +397,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Bulk group review",
     builds: "Draws three walls in different groups and previews the one eligible group assignment without applying it. One wall is locked, one is already in the target group, and the level is incompatible.",
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
+  },
+  {
+    name: "phasing",
+    title: "Phasing a renovation from demolition to new work",
+    builds: "A parcel and an existing building in Existing (the parcel lands there on its own as site context), Phase 1 and Phase 2 after Existing with building.createPhase, a partition demolished in Phase 1, an addition built in Phase 2, a plan per phase, and building.phaseStatus reading what each plan draws.",
+    topics: ["phase", "phasing", "phases", "construction phase", "existing", "existing conditions", "demolition", "demolish", "renovation", "new construction", "phase 1", "phase 2", "create_phase", "set_element_phases", "phase filter", "site context", "parcel", "4D"],
+  },
+  {
+    name: "script-parameters",
+    title: "Script parameters: the form before a run",
+    builds: "Declares a text, a quantity and a choice parameter (each with a type and a label; choices as { value, label }), reads them as run(ctx, values), writes the Storybook note a strict-provenance model asks for and adds one level from the values.",
+    topics: ["parameters", "script parameters", "defineScript parameters", "parameter types", "values", "run(ctx, values)", "ctx.params", "ctx.parameters", "choice", "choices", "text parameter", "string parameter", "label", "form", "manifest", "bim_check_output"],
   },
   {
     name: "markup-notes",
@@ -369,10 +441,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["branch", "branches", "close branch", "finish branch", "abandon branch", "read-only branch", "hosted branch", "history"],
   },
   {
+    name: "branch-proposals",
+    title: "Which branches have a pending merge",
+    builds: "Lists visible branches, pending proposals and partial merges. An approved proposal can still be open. Check Merges in the editor for decisions. Changes nothing.",
+    topics: ["branch", "branches", "merge proposal", "awaiting approval", "pending merge", "did it merge", "lost branch", "branch status", "merged branch", "closed branch", "hosted branch"],
+  },
+  {
     name: "branch-merge-into",
     title: "Merge one branch into another",
     builds: "Lists hosted branches with their parents, then starts a trade branch from a shared branch (step \"fork\"), merges a branch into another branch (step \"merge\", previewed with creates, edits, deletes and conflicts, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step \"rebase\"). Main is never a target: it only changes through proposeMerge.",
     topics: ["branch", "branches", "merge into", "branch to branch", "merge branch into branch", "branch from branch", "parent branch", "rebase", "integrate trades", "conflicts", "resolutions", "hosted branch"],
+  },
+  {
+    name: "merge-proposal-checks",
+    title: "Automated checks on a merge proposal",
+    builds: "Reports the branches proposed into Main (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step \"propose\" proposes the current branch. Checks inform the review and never block the merge.",
+    topics: ["merge proposal", "pull request", "ci", "checks", "proposal checks", "propose merge", "clashes", "validation", "print proof", "review", "branch", "branches"],
   },
   {
     name: "grouped-lengths",
@@ -423,6 +507,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Toilet rooms on two floors with their fixture units counted, branches, a stack and a building drain sized by the plumbing code and sloped 1/4 in per ft, the fixtures connected, water demand from the Hunter curve, and the drain tagged with size, slope and the fixture units it carries.",
     topics: ["plumbing", "riser", "stack", "building drain", "dfu", "wsfu", "fixture units", "slope", "sanitary", "pipe.carries.dfu", "drain tag", "outfall"],
   },
+  { name: "discipline-plan-labels", title: "Tags clear of a panel's working space; no framing sizes on MEP plans",
+    builds: "Models an electrical room under two W16x26 beams with a panel on its north wall (its NEC 110.26 working space drawn in front). documents.autoTag tags the panel on a 1/8\" power plan with leaders always: the tag keeps off the working space's name and the plan's other words, moving off on its leader. A mechanical plan of the room draws the beams halftone without their sizes; the framing plan prints them. Puts the three plans on sheet E-901.",
+    topics: ["auto tag", "autoTag", "working space", "110.26", "panel tag", "leader", "tag overlaps label", "discipline plan", "reference discipline", "showReferenceDisciplines", "beam sizes", "structural labels", "mechanical plan", "power plan", "halftone"] },
   {
     name: "precast-framing-tags",
     title: "Precast framing piece-mark tags",
@@ -488,6 +575,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["undo", "delete", "restore", "active group", "active phase", "wall", "showcase"],
   },
   {
+    name: "winter-heating-duty",
+    title: "Winter heating duty",
+    builds: "One room with a single exposed wall. Calculate sensible heating with balanced ERV defrost and pass the result to the heat pump electrical calculation.",
+    topics: ["heat pump", "heating load", "COP", "defrost", "air leakage", "envelope", "ERV", "fan watts"],
+  },
+  {
     name: "discard-branch-changes",
     title: "Discard a branch's changes to some elements",
     builds: "On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.",
@@ -508,6 +601,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["mechanical details sheet", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
   },
   {
+    name: "sheet-cover-logo",
+    title: "Cover sheet with a logo, a title block picture and solid fills",
+    builds: "Makes an ANSI B cover sheet with a custom title block whose top panel carries a made-up studio mark as a picture (PNG kept in the model), places the mark on the sheet by its top-left corner 40 mm wide (height from its shape), draws a solid black band (grey 0) and a mid-grey swatch, and lists the title block fonts the host serves.",
+    topics: ["image", "picture", "logo", "png", "jpeg", "cover sheet", "title block logo", "title block image", "documents.placeImage", "solid fill", "black fill", "grey", "drafting.region", "fonts", "documents.titleBlockFonts"],
+  },
+  {
+    name: "site-aerial-drape",
+    title: "Drape a georeferenced aerial on the site and print it",
+    builds: "Places the site on the earth, imports a small DEM as existing ground, adds context massing, anchors a public-domain USDA NAIP aerial by its WGS84 box with its credit (draped on the terrain in 3D), and switches it on as a 70% halftone underlay under a 1\" = 100' site context plan placed on sheet C-001, which prints it with the credit line.",
+    topics: ["site", "aerial", "imagery", "ortho", "naip", "drape", "terrain", "underlay", "site plan", "sheets", "context massing", "georeference", "wgs84"],
+  },
+  {
     name: "precast-connection-details",
     title: "Precast connection details",
     builds: "A typical precast double-tee stem bearing on an inverted-tee ledge, drafted with the Structural add-on's parametric detail components (random-oriented fiber bearing pad, embed plates with headed studs, slug plate and AWS field fillet weld symbol, #4 ledge bar with an ACI 180° hook, longitudinal bars and strand pattern), dimensions and callout stacks; fits the crop, runs drafting.check and places it on sheet S-505.",
@@ -526,6 +631,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["civil", "terrain", "grading", "tin", "exterior wall", "junctions"],
   },
   {
+    name: "civil-spot-elevations",
+    title: "Spot elevations that build a TIN",
+    builds: "Places a top of curb, a finished-grade and a meet-existing spot elevation, builds a proposed TIN from the three, reads its elevation at their centroid, and prints their project elevations on a civil plan (C-111).",
+    topics: ["civil", "spot elevation", "grading", "tin", "top of curb", "survey", "site plan"],
+  },
+  {
     name: "concrete-foundation-design",
     title: "Concrete footings and columns (ACI 318-19)",
     builds: "Checks a precast parking garage's spread footings F9 and F16, wall footing WF4 and 34 x 34 in. precast column with struct.spread_footing, struct.wall_footing and struct.rc_column: soil bearing, punching and one-way shear, flexure and minimum steel, bar spacing and development, and the column's P-M strength by strain compatibility, each with its ACI 318-19 clause. Report only. Set showcase to check Showcase footing F2B from its gravity load path.",
@@ -536,6 +647,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Civil site grading, CRS & storm profile",
     builds: "Sets projected NAD83/NAVD88 CRS (US survey feet), imports existing and proposed LandXML 1.2 TIN surfaces onto a Site level, samples terrain elevation, computes prismoidal cut/fill earthwork, and lays out a Site Grading Plan (C-101, 1\" = 20') and 10x vertically exaggerated Storm Sewer Profile (C-301, 1\" = 50' H, 1\" = 5' V).",
     topics: ["civil", "grading", "landxml", "tin", "cut and fill", "earthwork", "site plan", "contours", "crs", "ftus", "profile view", "storm profile", "hgl"],
+  },
+  {
+    name: "civil-grading-datum",
+    title: "Grading plan in the NAVD88 vertical datum",
+    builds: "Ties project zero to 15.00' NAVD88 with building.setSiteCrs projectBaseElevation, imports existing ground and builds a proposed pad surface in project elevations, and lays out a C-102 grading plan with civil.setSitePlanGraphics: contours on whole NAVD88 feet, FFE 15.00' NAVD88 read from the slab, an elevation datum note, and spot grades in NAVD88 from civil.gradingDiagnostics.",
+    topics: ["civil", "grading plan", "vertical datum", "navd88", "datum elevations", "project elevations", "project base elevation", "contours", "contour labels", "ffe", "finished floor elevation", "spot grades", "site plan graphics", "civilSite", "setSitePlanGraphics", "benchmark"],
   },
   {
     name: "fuel-gas-hybrid-pressure",
@@ -575,11 +692,29 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "vent", "vent sizing", "stack vent", "vent stack", "vent header", "header", "904.5", "906.1", "906.2", "table 906.1", "developed length", "dfu", "stack", "size system"],
   },
   {
+    name: "presentation-flythrough",
+    title: "Presentation flythrough video",
+    builds: "A synthetic mixed-use block with five realistic shots saved as one presentation flythrough: opening and end title cards, an aerial zoom-in, a pause on the unit mix, fitness over the pool deck, a walk past the dry cleaner to the sandwich shop, a caption on every shot and a soundtrack. Render Export previews it and exports WebM with captions burned in.",
+    topics: ["flythrough", "presentation", "video", "animation", "walkthrough", "camera path", "storyboard", "captions", "title card", "soundtrack", "music", "render", "export video", "webm", "fly-through", "county", "planning"],
+  },
+  {
     name: "export-3d-object",
     // Spelled as its name, so the reference index lists the name alone and keeps its size budget.
     title: "Export 3D object",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],
+  },
+  {
+    name: "equipment-assembly",
+    title: "Editable supply cabinet",
+    builds: "Build a cabinet with two sizes, a filter, fan curve, supply and inlet ports and an internal flow path. Open the result in the part editor.",
+    topics: ["part editor", "internal flow", "equipment assembly", "fan curve", "sizes", "section links"],
+  },
+  {
+    name: "angled-connectors",
+    title: "Angled air and power connectors",
+    builds: "Place a synthetic cylinder with an angled duct opening that follows its diameter. Set the opening’s width axis and link motor voltage and horsepower to parameters.",
+    topics: ["radial connector", "angled connector", "widthAxis", "power connector", "motor horsepower", "connectorAt", "parametric part"],
   },
   {
     name: "native-equipment-interface",
@@ -600,6 +735,24 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "furniture-heights",
+    title: "Furniture and casework heights",
+    builds: "Places a table, a base cabinet and an upper cabinet 1,400 mm up with their own heights, a desk at the usual height, then raises the table to counter height.",
+    topics: ["furniture", "casework", "height", "base offset", "upper cabinet", "table", "component", "ifc import"],
+  },
+  {
+    name: "ceiling-thickness",
+    title: "Ceiling thickness",
+    builds: "Draws an acoustic tile ceiling 52 mm thick and a gypsum ceiling at the usual thickness, then gives the gypsum ceiling its own 32 mm thickness with its underside kept in place.",
+    topics: ["ceiling", "ceiling thickness", "underside", "acoustic tile", "gypsum ceiling", "ifc import"],
+  },
+  {
+    name: "raise-walls-to-slab",
+    title: "Raise existing walls to the slab above",
+    builds: "Draws four partitions 10 in under Level 2 under an 8 in slab (a 2 in gap), picks them by their top, raises three to 8 in under Level 2 and runs one to the structure above with building.setWallTop, then stands that one on the topping slab below with building.setWallBase; each keeps its ends, door and material.",
+    topics: ["wall", "wall top", "wall base", "existing wall", "raise walls", "slab above", "structure above", "underside of slab", "top offset", "top constraint", "attach top", "slab below", "gap above wall", "building.setWallTop", "building.setWallBase", "set_element_placement"],
+  },
+  {
     name: "opening-effective-sill",
     title: "Opening effective sill",
     builds: "Places two windows without instance sills (900 mm default and 1100 mm inherited) and shows how to reproduce the refusal when the inherited sill puts the head above the wall.",
@@ -610,6 +763,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Wall sleeve and floor openings",
     builds: "Route a cold water pipe through a hollow sleeve in a round wall bore and cut round and rectangular floor penetrations.",
     topics: ["sleeve", "penetration", "wall opening", "floor opening", "core drill", "pipe", "slab", "coordination"],
+  },
+  {
+    name: "duct-through-wall-opening",
+    title: "Ducts through wall openings",
+    builds: "A 6 in. round outside-air duct ending in a 7 in. round wall opening and a 12 x 8 in. exhaust duct through a 13 x 9 in. louver opening, both listed as penetrations rather than hard clashes, and a 6 in. duct at a 5 in. opening that is still a hard clash because the opening is too small.",
+    topics: ["wall opening", "louver", "duct through wall", "penetration", "clash-hard", "hard clash", "outside air", "wall cap", "opening too small", "off-centre opening", "coordination"],
   },
   {
     name: "wall-junctions",
@@ -630,10 +789,30 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "insulation-fit",
+    title: "Roof insulation fit and penetration",
+    builds: "Check two explicit Showcase A-201 proxies for solid overlap, an intended air gap and a contact mismatch without changing the model.",
+    fixture: "showcase",
+    topics: ["insulation fit example", "roof insulation example", "insulation", "lining", "air gap", "penetration"],
+  },
+  {
     name: "wall-top-slab-clearance",
     title: "Wall head below a named slab",
     builds: "Lowers a slab until the wall top cannot follow, checks the 120 mm difference from its intended height, then restores the slab with the designed 20 mm clearance.",
     topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
+  },
+  {
+    name: "floor-finish-coverage",
+    title: "Check floor finish coverage",
+    builds: "Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.",
+    fixture: "showcase",
+    topics: ["floor finish", "coverage", "finish zone", "uncovered area", "flooring gaps", "exclusions"],
+  },
+  {
+    name: "rafter-insulation",
+    title: "Insulate one rafter bay",
+    builds: "Places a 600 × 2000 mm field between two parallel rafters. Its 160 mm thickness perpendicular to the roof gives 0.192 m³. Set resize to change it to 120 mm.",
+    topics: ["rafter insulation", "roof insulation", "batt insulation", "rafter bay", "parallel rafters"],
   },
   {
     name: "precast-bearing-check",
@@ -660,10 +839,28 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ramp", "parking ramp", "parking garage", "sloped beam", "sloped floor", "slope", "double tee", "precast", "topping", "spandrel", "start offset", "end offset", "structure"],
   },
   {
+    name: "field-topped-double-tees",
+    title: "Field-topped double tees at their own widths",
+    builds: "Draws three field-topped 12DT34+3 tees (2 in. flange, 32 in. stems 6 ft apart) under a 3 in. topping: one at its 12 ft nominal width, one cut down to 9'-6\" and one cast 12'-7\" wide, as a garage's erection plan sizes them. Reports each tee's section area and concrete volume against a pretopped 12DT34, and shows a 6 ft flange (narrower than its stems) refused in words.",
+    topics: ["double tee", "field-topped", "field topped", "topping", "12DT34+3", "flange width", "narrow tee", "cut down tee", "precast", "parking garage", "concrete volume", "erection plan", "structure"],
+  },
+  {
+    name: "double-tee-trough-clashes",
+    title: "Jet fans in double tee troughs: clash by section",
+    builds: "Draws two 12DT34 double tees side by side and four jet-fan-sized 24 x 18 in. boxes hung from them: one in a tee's trough between its stems, one in the joint trough between the two tees, one across a stem and one 3 in. below a stem. checks.clashes tests a precast tee by its real section (flange and tapered stems), so only the box across the stem is a hard clash, and the clear ones, 3 in. from the concrete, raise no clearance warning either. A plain rectangular beam is still tested as its box.",
+    topics: ["double tee", "double tee clash", "tee section", "inverted tee", "stem", "stems", "trough", "between stems", "joint trough", "jet fan", "jet fans", "garage ventilation", "sprinkler main", "hung equipment", "headroom", "precast", "parking garage", "false clash", "hard clash", "clash", "clashes", "checks.clashes", "section", "12DT34"],
+  },
+  {
     name: "stair-arrival",
     title: "Check a stair at its upper slab",
     builds: "Binds a stair to its upper slab, extends the opening by 500 mm and restores it. Reports both the arrival status and the junction findings at each step.",
     topics: ["stair", "arrival", "slab", "opening", "junctions", "coordination"],
+  },
+  {
+    name: "stair-move",
+    title: "Stair move",
+    builds: "Moves a stair and a polyline railing with set_element_placement, then reads back the same ids, width, risers, group, phase and railing shape.",
+    topics: ["stair", "railing", "move", "move a railing", "move a stair", "stair run", "railing path", "add-on placement", "set_element_placement", "placement", "group", "phase"],
   },
   {
     name: "building-code-review",
@@ -676,6 +873,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Prestressed double tee check",
     builds: "A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with struct.prestressed_member to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn against Mu, 1.2 Mcr, shear at h/2, camber with the PCI long-time multipliers and live-load deflection. The same check goes on sheet S-502 as a live calculation block that reads the span from the tee. Needs licensed review.",
     topics: ["structural", "precast", "prestressed", "pretensioned", "double tee", "12DT34", "inverted tee", "parking garage", "strand", "camber", "transfer stress", "ACI 318", "PCI", "flexural strength", "phi Mn", "calc block", "struct.prestressed_member"],
+  },
+  {
+    name: "sightline-study",
+    title: "Line-of-sight study for rooftop equipment",
+    builds: "A one-story building with a 3'-0\" parapet, a rooftop unit and an exhaust fan, tested from three eye-level viewpoints at 5'-6\" (sightlines.study): hidden, partly visible or visible, the share of sample lines seen, the screen the critical sightline grazes and the clearance at the equipment's top. Saves an eye-level view from each viewpoint, cuts two sightline sections with the eye, the line over the parapet and the clearance dimension, and puts them on sheet A-801 with a verdict table.",
+    topics: ["line of sight", "sightline", "sight line", "visibility", "screening", "rooftop equipment", "rooftop unit", "parapet", "screen wall", "hidden from the street", "viewpoint", "eye level", "eye height", "zoning", "planning review", "exhaust discharge", "sightline section", "perspective view"],
   },
   {
     name: "drawing-evidence",

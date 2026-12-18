@@ -173,7 +173,7 @@ export class BranchService {
     const registry = this.opts.registry;
     switch (msg.type) {
       case "branch_list":
-        return { type: "branches", requestId, branches: await this.withParents(who.lineage && isLineageStore(registry) ? await this.readableBranches(registry, who.lineage) : await registry.list(this.baseModelId)) };
+        return { type: "branches", requestId, branches: await this.withParents(who.lineage && isLineageStore(registry) ? await this.readableBranches(registry, who.lineage, msg.includeNested === true && this.servesMergeInto()) : await registry.list(this.baseModelId)) };
       case "branch_create": {
         if (!who.canWrite) throw new BranchRefusal(BRANCH_EDIT_REQUIRED);
         const named = await this.namedFork(msg.from, who);
@@ -358,16 +358,22 @@ export class BranchService {
         const includeBranches = msg.includeBranches ?? true;
         const main = this.branch ? this.mainHistory() : this.opts.history;
         const mainHead = await main.headRevision();
-        const mainFrom = Math.max(0, mainHead - limit);
-        const rawMain = await main.changesBetween(mainFrom, mainHead);
+        // Cursors are exclusive revisions. New edits cannot shift the page boundary.
+        const lanes = msg.lanes && new Map(msg.lanes.map(lane => [lane.branchId, lane.before]));
+        const mainTo = Math.max(0, Math.min(mainHead, (msg.mainBefore ?? mainHead + 1) - 1));
+        const mainFrom = Math.max(0, mainTo - limit);
+        const rawMain = mainTo > mainFrom ? await main.changesBetween(mainFrom, mainTo) : [];
+        let hasOlder = mainFrom > 0 && rawMain.length === limit;
         const mainCommits = rawMain.slice(-limit).map((cs) => summarizeChangeset(cs, HISTORY_MAIN_LINEAGE_ID));
         const branchCommits: Record<string, readonly HistoryCommitSummary[]> = {};
         if (includeBranches) {
           const readBranchOwn = async (branch: BranchRef, history: HistoryReader): Promise<readonly HistoryCommitSummary[]> => {
-            const bHead = await history.headRevision();
-            if (bHead <= branch.baseRevision) return [];
-            const from = Math.max(branch.baseRevision, bHead - limit);
-            const rawB = await history.changesBetween(from, bHead);
+            const head = await history.headRevision();
+            const to = Math.min(head, (lanes?.get(branch.branchId) ?? head + 1) - 1);
+            if (to <= branch.baseRevision) return [];
+            const from = Math.max(branch.baseRevision, to - limit);
+            const rawB = await history.changesBetween(from, to);
+            if (from > branch.baseRevision && rawB.length === limit) hasOlder = true;
             return rawB
               .filter((cs) => Number(cs.revision) > branch.baseRevision)
               .slice(-limit)
@@ -375,9 +381,10 @@ export class BranchService {
           };
           if (this.opts.historyOfBranch) {
             const visible = who.lineage && isLineageStore(registry)
-              ? await this.readableBranches(registry, who.lineage)
+              ? await this.readableBranches(registry, who.lineage, lanes !== undefined && this.servesMergeInto())
               : await registry.list(this.baseModelId);
             for (const b of visible) {
+              if (lanes && !lanes.has(b.branchId)) continue;
               try {
                 if (this.branch && b.branchId === this.branch.branchId) {
                   branchCommits[b.branchId] = await readBranchOwn(b, this.opts.history);
@@ -389,7 +396,7 @@ export class BranchService {
                 branchCommits[b.branchId] = [];
               }
             }
-          } else if (this.branch) {
+          } else if (this.branch && (!lanes || lanes.has(this.branch.branchId))) {
             try {
               branchCommits[this.branch.branchId] = await readBranchOwn(this.branch, this.opts.history);
             } catch {
@@ -397,7 +404,7 @@ export class BranchService {
             }
           }
         }
-        return { type: "history_log_result", requestId, mainHead, mainCommits, branchCommits };
+        return { type: "history_log_result", requestId, mainHead, mainCommits, branchCommits, hasOlder };
       }
       case "coverage_check": {
         const head = this.opts.head;
@@ -533,8 +540,8 @@ export class BranchService {
     };
   }
 
-  /** Copies whose parent is the first copy, that the caller can read, in their branch form (`branch_list` for every page). */
-  private async readableBranches(store: LineageStore, lineage: PrincipalLineage): Promise<BranchRef[]> {
+  /** Only parent-aware branch lists and explicitly requested history lanes include nested forks. */
+  private async readableBranches(store: LineageStore, lineage: PrincipalLineage, includeNested = false): Promise<BranchRef[]> {
     const rows = await store.rows(this.baseModelId);
     const byId = new Map(rows.map((r) => [r.lineage.id, r]));
     const lookup = lineageLookup(rows.map((r) => r.lineage));
@@ -542,11 +549,15 @@ export class BranchService {
     for (const row of rows) {
       const parent = row.lineage.parent ? byId.get(row.lineage.parent.lineageId) : undefined;
       const ref = lineageAsBranchRef(this.baseModelId, row.lineage, parent?.lineage);
-      if (!ref) continue;
+      // Only parent-aware peers can safely display a stored fork of a fork.
+      if (!ref && !(includeNested && parent?.lineage.parent)) continue;
       const chain = lineageChain(lookup, row.lineage.id).flatMap((l) => byId.get(l.lineage.id) ?? []);
-      if (!rightsOn(lineage.rightsOf(chain), row.lineage.id).has("read")) continue;
-      const stored = await this.opts.registry.get(lineageModelId(this.baseModelId, row.lineage));
-      out.push({ ref: stored ?? ref, at: row.lineage.createdAt });
+      const rights = lineage.rightsOf(chain);
+      if (!rightsOn(rights, row.lineage.id).has("read")) continue;
+      // A direct grant on a child does not by itself disclose its parent.
+      if (!ref && chain.some(({ lineage: ancestor }) => !rightsOn(rights, ancestor.id).has("read"))) continue;
+      const branch = await this.opts.registry.get(lineageModelId(this.baseModelId, row.lineage)) ?? ref;
+      if (branch) out.push({ ref: branch, at: row.lineage.createdAt });
     }
     return out.sort((a, b) => b.at.localeCompare(a.at)).map((o) => o.ref);
   }

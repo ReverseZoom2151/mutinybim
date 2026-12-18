@@ -67,6 +67,20 @@ describe('views and sheets browser', () => {
     expect(screen.getByRole('button', { name: /Floor plans/ })).toHaveAttribute('aria-expanded', 'false')
   })
 
+  test('pages in browser order and stops at the edge of a drawing set', () => {
+    const model = run(modelWithViewAndSheet(), { type: 'create_sheet', sheetId: 's-m102', number: 'M1.02', name: 'Second floor HVAC' })
+    const onOpen = jest.fn()
+    render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={model} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={onOpen} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    const pager = within(screen.getByRole('group', { name: 'Browse drawing set' }))
+    expect(pager.getByRole('button', { name: 'Previous sheet' })).toBeDisabled()
+    fireEvent.click(pager.getByRole('button', { name: 'Next sheet' }))
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'sheet', id: 's-m102' })
+  })
+
   test('a large drawing set starts with folders, keeping only the active branch open', () => {
     let model = modelWithViewAndSheet()
     for (let i = 1; i <= 20; i++) {
@@ -96,5 +110,36 @@ describe('views and sheets browser', () => {
 
     fireEvent.click(screen.getByTestId('open-row-plan'))
     expect(onOpen).toHaveBeenCalledWith({ kind: 'model', mode: 'plan' })
+  })
+
+  test('keeps Views open on a sheet for small models or empty sheets, and folds Views on a populated sheet in a large set', () => {
+    const small = modelWithViewAndSheet()
+    const { unmount } = render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={small} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={jest.fn()} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.getByTestId('views-section-toggle')).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('view-row-v-l1')).toBeVisible()
+    unmount()
+
+    let large = modelWithViewAndSheet()
+    for (let i = 1; i <= 21; i++) {
+      large = run(large, { type: 'create_view', viewId: `v-extra-${i}`, name: `Plan ${i}`, viewType: 'floor_plan', props: { level: 'Level 1', scale: 96 } })
+    }
+    const { rerender } = render(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={large} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={jest.fn()} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.getByTestId('views-section-toggle')).toHaveAttribute('aria-expanded', 'true')
+
+    const populated = run(large, { type: 'place_viewport', viewportId: 'vp-1', sheetId: 's-m101', viewId: 'v-l1', center: { x: 400, y: 300 } })
+    rerender(
+      <TooltipProvider>
+        <ViewsSheetsPanel model={populated} canEdit blockedReason="" open={{ kind: 'sheet', id: 's-m101' }} onOpen={jest.fn()} onRequest={jest.fn()} />
+      </TooltipProvider>,
+    )
+    expect(screen.getByTestId('views-section-toggle')).toHaveAttribute('aria-expanded', 'false')
   })
 })

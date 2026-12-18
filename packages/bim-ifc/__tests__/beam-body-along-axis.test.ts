@@ -40,11 +40,15 @@ function roundTrip(model: ModelState) {
   return { out, back, file: readStep(out.text), of: (el: BimElement) => byGuid.get(out.report.globalIds[el.id] ?? "") };
 }
 
-/** The one extrusion in a product's body. */
-function extrusionOf(file: StepFile, product: ReadEntity): ReadEntity {
+function bodyItems(file: StepFile, product: ReadEntity): ReadEntity[] {
   const shape = file.entities.get(ref(product, 6)) as ReadEntity;
   const [rep] = refs(shape, 2).map((id) => file.entities.get(id) as ReadEntity);
-  const items = refs(rep as ReadEntity, 3).map((id) => file.entities.get(id) as ReadEntity);
+  return refs(rep as ReadEntity, 3).map((id) => file.entities.get(id) as ReadEntity);
+}
+
+/** The one extrusion in a product's body. */
+function extrusionOf(file: StepFile, product: ReadEntity): ReadEntity {
+  const items = bodyItems(file, product);
   expect(items.map((i) => i.type)).toEqual(["IFCEXTRUDEDAREASOLID"]);
   return items[0] as ReadEntity;
 }
@@ -68,6 +72,31 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     }
   });
 
+  it("keeps both ends plumb and the full vertical depth on a falling diagonal beam", () => {
+    const m = twoLevels("beam-falling-diagonal");
+    const start = { x: 1000, y: 500 }, end = { x: 2200, y: 2100 };
+    m.ok({ type: "create_element", elementId: "beam", levelId: "L2", kind: "beam", size: { widthMm: 80, depthMm: 250 },
+      placement: { kind: "line", start, end } });
+    m.ok({ type: "set_element_placement", elementId: "beam", placement: { kind: "line", levelId: "L2", start, end,
+      startOffsetMm: 1700, endOffsetMm: 200, lateral: "center", vertical: "top" } });
+    const { file } = roundTrip(m.head);
+    const solid = extrusionOf(file, ofType(file, "IFCBEAM")[0]!);
+    const profile = file.entities.get(ref(solid, 0))!;
+    const frame = file.entities.get(ref(solid, 1))!;
+    const xyz = (id: number) => {
+      const args = file.entities.get(id)?.args[0];
+      if (args?.kind !== "list") throw new Error("Expected three coordinates");
+      return args.items.map(t => t.kind === "number" ? t.value : null);
+    };
+    // The end plane is normal to the 2 m plan run. The 1.5 m fall is in the sweep only.
+    expect([num(profile, 3), num(profile, 4)]).toEqual([80, 250]);
+    expect(xyz(ref(frame, 0))).toEqual([1000, 500, 1575]);
+    expect(xyz(ref(frame, 1))).toEqual([0.6, 0.8, 0]);
+    expect(xyz(ref(frame, 2))).toEqual([-0.8, 0.6, 0]);
+    expect(xyz(ref(solid, 2))).toEqual([0, -0.6, 0.8]);
+    expect(num(solid, 3)).toBe(2500);
+  });
+
   it("brings level beams back as beams on their line, and a sloped one stays linked because it slopes", () => {
     const model = framing();
     const { back, of } = roundTrip(model);
@@ -87,16 +116,30 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
 
   it("lands all 72 campus beams, two S-503 tie beams and four S-601 envelopes on their original axes", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
-    // S-501's seven and S-202's four precast members go out as their real outline, a mesh, and come back linked: #1217.
+    // S-501's seven, S-202's four and S-603's two precast members go out as their real outline, a mesh, and come back linked: #1217.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
     const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
     const bay = level.filter((b) => b.id.startsWith("pc-"));
     expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
     expect(level).toHaveLength(78);
-    const { back, of } = roundTrip(model);
+    const { back, of, out, file } = roundTrip(model);
+    // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
+    const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
+    expect(meshes.map((b) => b.id).sort()).toEqual([
+      "ramp-dt-1", "ramp-dt-2", "ramp-sp-n", "ramp-sp-s",
+      "s501-dt1", "s501-dt2", "s501-dt3", "s501-it1", "s501-lb1", "s501-sp1", "s501-sp2",
+      "s603-dt-a", "s603-dt-b",
+    ]);
+    const products = new Map(ofType(file, "IFCBEAM").map((beam) => [text(beam, 0), beam]));
+    for (const beam of meshes) {
+      const product = products.get(out.report.globalIds[beam.id] ?? "");
+      if (!product) throw new Error(`${beam.id} was not written`);
+      expect(bodyItems(file, product).map((item) => item.type)).toEqual(["IFCTRIANGULATEDFACESET"]);
+      expect(of(beam)).toBeUndefined();
+    }
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 11 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 13 }] });
     for (const el of level) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);

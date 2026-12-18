@@ -10,6 +10,7 @@
  *   or `action_receipt_id` is present or when the output changes at HEAD.
  */
 import { asElementId } from "@permitzip/bim-kernel";
+import type { MergeApprovalSource } from "@permitzip/bim-sync";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -29,6 +30,12 @@ import {
   type LocalModelServer,
 } from "@permitzip/bim-mcp/local";
 import { outputHash } from "../src/scripts/change-summary";
+
+/** The server reviews merges (`branches:merge`), with no responsibilities: a proposal has somewhere to go. */
+const MERGE_REVIEWS: MergeApprovalSource = {
+  responsibilitiesFor: async () => ({ responsibilities: [], approvals: [], leads: [], rules: {} }),
+  proposalFor: async () => null,
+};
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 
@@ -103,7 +110,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
 
   beforeAll(async () => {
     installFirstPartyAddOns();
-    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+    models = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await models.seed(starterModel("demo"));
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
@@ -116,6 +123,51 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
     await client.close();
     await models.close();
   });
+
+  it.each([false, true])("rechecks the floor reached by a stair after a storey insertion (explicit %s)", async (explicit) => {
+    const model_id = explicit ? "named-top" : "inferred-top";
+    await models.seed(starterModel(model_id));
+    const preview = (source: string, kinds?: string[]) => call("bim_run_script", {
+      model_id, script: { source, reads: { levels: true, ...(kinds ? { kinds } : {}) } },
+    });
+    const apply = (result: Body) => call("bim_apply_output", (result.apply_with as { args: Body }).args);
+    const setup = levelScript("upper", "Level 2", 3000).replace("ctx.label", `ctx.edit({
+      type: "create_element", kind: "architecture.stair", elementId: "flight", levelId: "level-1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+      ${explicit ? 'values: { "architecture.top_level": "upper" },' : ""}
+    }); ctx.label`);
+    expect((await apply(await preview(setup))).status).toBe("saved");
+    const moveFlight = (y = 300) => preview(`import { defineScript } from "@permitzip/bim-script";
+      export default defineScript({
+        kind: "layout", reads: { levels: true, kinds: ["architecture.stair"] }, parameters: {},
+        run(ctx) {
+          ctx.edit({ type: "set_element_placement", elementId: "flight", placement: {
+            kind: "line", levelId: "level-1", start: { x: 0, y: ${y} }, end: { x: 4480, y: ${y} },
+            startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "bottom"
+          } });
+          ctx.label("Move the flight");
+        }
+      });`, ["architecture.stair"]);
+    // Control: with no edit between preview and apply, the move saves.
+    expect((await apply(await moveFlight(150))).status).toBe("saved");
+    const proposed = await moveFlight();
+    expect(proposed).toMatchObject({ status: "previewed" });
+    expect((await apply(await preview(levelScript("mid", "Mezzanine", 1500)))).status).toBe("saved");
+    expect((await apply(proposed)).status).toBe(explicit ? "saved" : "stale_preview");
+    if (!explicit) {
+      // A fresh preview names the storey the stair now reaches, and saves.
+      const fresh = await moveFlight(450);
+      expect(fresh.resolved_storeys).toEqual([{ inferred: true, baseId: "level-1", topId: "mid", riseMm: 1500 }]);
+      expect((await apply(fresh)).status).toBe("saved");
+    }
+    if (explicit) {
+      const fresh = await moveFlight(600);
+      const raise = levelScript("upper", "Level 2", 4300).replace("create_level", "update_level");
+      expect((await apply(await preview(raise))).status).toBe("saved");
+      expect((await apply(fresh)).status).toBe("stale_preview");
+    }
+    expect(proposed.resolved_storeys).toEqual([{ inferred: !explicit, baseId: "level-1", topId: "upper", riseMm: 3000 }]);
+  }, 120_000);
 
   it("audits a loaded review snapshot without exposing notes or diagnosing an area slice (#1180)", async () => {
     const model = starterModel("owner-test");
@@ -647,7 +699,7 @@ describe("hosted branching (#672) and disjoint-changeset rebase (#669)", () => {
   }, 180_000);
 
   test("withBranchRouting resolves branch by name, id, or main automatically for custom hosts that ignore args.branch", async () => {
-    const routingModels = startInMemoryModelServer({ branches: true, seededModelsOnly: true });
+    const routingModels = startInMemoryModelServer({ branches: true, seededModelsOnly: true, merges: MERGE_REVIEWS });
     await routingModels.seed(starterModel("demo"));
     try {
       const baseHost = createLocalHost({ server: routingModels, repoRoot: REPO_ROOT, approve: "auto" });

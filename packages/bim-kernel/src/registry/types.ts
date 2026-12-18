@@ -79,6 +79,8 @@ export interface Recognition {
  * IFC4X3_ADD2). Readers ignore fields they do not know.
  */
 export interface ObjectClassIfc {
+  /** Write this classification without claiming incoming products that lack this class's authoring inputs. */
+  readonly exportOnly?: boolean;
   readonly entity: string;
   readonly predefinedType?: string;
   readonly objectType?: string;
@@ -146,6 +148,12 @@ export type FieldValue = number | string | boolean | null | readonly ElementId[]
 
 export interface FieldReadContext {
   readonly elements: Readonly<Record<string, BimElement>>;
+  /**
+   * The model's display units (`settings.unitSystem`), for text a field
+   * writes itself (`2.5" caliper`, `64 mm caliper`). Absent: imperial, as
+   * older callers read.
+   */
+  readonly unitSystem?: "imperial" | "metric";
 }
 
 export type FieldReader = (element: BimElement, ctx: FieldReadContext) => FieldValue;

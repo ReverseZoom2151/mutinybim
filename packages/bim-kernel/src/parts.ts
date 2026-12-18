@@ -528,6 +528,8 @@ export { paramValueSchema };
 // ------------------------------------------------------------------ checks
 
 export interface PartIssue {
+  /** Clients can offer parameter-specific guidance without parsing the diagnostic text. */
+  readonly code?: "unknown_instance_parameter";
   readonly field: string;
   readonly message: string;
 }
@@ -564,15 +566,32 @@ function drawingDimensions(def: PartTypeDefinition): Dim[] {
   return out;
 }
 
+/** Writers, the part editor, scripts and the peer feature check must see the
+ * same dimensions. A broken link in a service clearance can otherwise silently
+ * resolve to zero and remove the space from coordination. */
+function visitPartDimensions(def: PartTypeDefinition, visit: (field: string, dim: Dim) => void): void {
+  for (const c of def.connectors) {
+    for (const d of [...c.position, c.width, c.height, c.diameter, c.flow, c.voltage, c.motorHp]) {
+      if (d !== undefined) visit(c.id, d);
+    }
+  }
+  if (def.model) for (const d of modelDims(def.model)) visit("model", d);
+  for (const d of drawingDimensions(def)) visit("geometry", d);
+  for (const zone of [...(def.clearances ?? []), ...(def.positions ?? []).flatMap((p) => p.envelopes)]) {
+    for (const d of [zone.depth, zone.width, zone.height, zone.offset]) {
+      if (d !== undefined) visit(`clearances.${zone.id}`, d);
+    }
+  }
+  if (def.model && "symbols" in def.model) {
+    for (const symbol of def.model.symbols) for (const label of symbol.texts ?? []) {
+      for (const d of label.at) visit(symbol.id, d);
+    }
+  }
+}
+
 function referencedParams(def: PartTypeDefinition): Set<string> {
   const out = new Set<string>();
-  const each = (dims: readonly Dim[]) => dims.forEach((d) => dimParams(d, out));
-  each(drawingDimensions(def));
-  for (const c of def.connectors) {
-    each([...c.position]);
-    for (const d of [c.width, c.height, c.diameter, c.flow, c.voltage]) if (d !== undefined) dimParams(d, out);
-  }
-  if (def.model) each(modelDims(def.model));
+  visitPartDimensions(def, (_field, dim) => dimParams(dim, out));
   return out;
 }
 
@@ -580,12 +599,9 @@ function referencedParams(def: PartTypeDefinition): Set<string> {
 function definitionFormulas(def: PartTypeDefinition): Array<{ field: string; formula: string }> {
   const out: Array<{ field: string; formula: string }> = [];
   for (const p of [...def.typeParams, ...def.instanceParams]) if (p.formula) out.push({ field: p.name, formula: p.formula });
-  const dims: Array<{ field: string; d: Dim }> = [];
-  def.connectors.forEach((c) => {
-    for (const d of [...c.position, c.width, c.height, c.diameter, c.flow, c.voltage]) if (d !== undefined) dims.push({ field: c.id, d });
+  visitPartDimensions(def, (field, d) => {
+    if (typeof d !== "number" && "formula" in d) out.push({ field, formula: d.formula });
   });
-  if (def.model) for (const d of modelDims(def.model)) dims.push({ field: "model", d });
-  for (const { field, d } of dims) if (typeof d !== "number" && "formula" in d) out.push({ field, formula: d.formula });
   return out;
 }
 
@@ -1097,6 +1113,13 @@ export function partSweep(def: PartTypeDefinition, values: Readonly<Record<strin
   return out;
 }
 
+/** What a placed part of this type can hold, for a refusal: "it takes a, b" or how to add one. */
+function takesText(def: PartTypeDefinition): string {
+  const names = def.instanceParams.filter((p) => !p.formula).map((p) => p.name);
+  if (names.length === 0) return "it takes no values per placement; add an instance parameter to the type to set one";
+  return `it takes ${names.slice(0, 20).join(", ")}${names.length > 20 ? ", …" : ""}; add an instance parameter to the type to set another`;
+}
+
 export function instanceValueIssues(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): PartIssue[] {
   const byName = new Map(def.instanceParams.map((p) => [p.name, p]));
   const issues: PartIssue[] = [];
@@ -1106,7 +1129,9 @@ export function instanceValueIssues(def: PartTypeDefinition, values: Readonly<Re
     const p = byName.get(name) ?? (name === CONNECTION_TYPE_PARAM.name && canNameConnectionType(def) ? CONNECTION_TYPE_PARAM : undefined) ?? undeclaredEquipmentParam(def, name);
     if (!p) {
       const isType = def.typeParams.some((t) => t.name === name);
-      issues.push({ field: name, message: isType ? `${name} is a type parameter; change it with Edit type` : `${def.typeName} has no parameter ${name}` });
+      issues.push(isType
+        ? { field: name, message: `${name} is a type parameter; change it with Edit type` }
+        : { field: name, code: "unknown_instance_parameter", message: `${def.typeName} has no parameter ${name} (${takesText(def)})` });
       continue;
     }
     if (p.formula) {
@@ -1276,6 +1301,7 @@ export type ResolvedSymbol =
   | ({ readonly kind: "text"; readonly at: Vec2; readonly text: string; readonly heightMm: number; readonly anchor?: "start" | "middle" | "end"; readonly uprightOffset?: readonly [number, number]; readonly mask?: boolean; readonly orientation?: "upright" | "with_part" } & ResolvedSymbolCommon);
 
 export interface ResolvedConnector {
+  readonly flowDirection?: PartConnector["flowDirection"];
   readonly id: string;
   readonly label: string;
   readonly domain: ConnectorDomain;
@@ -1403,6 +1429,7 @@ export function resolveConnectors(def: PartTypeDefinition, values: Readonly<Reco
     ...(c.height !== undefined ? { height: r(c.height) } : {}),
     ...(c.diameter !== undefined ? { diameter: r(c.diameter) } : {}),
     ...(c.flow !== undefined ? { flow: r(c.flow) } : {}),
+    ...(c.flowDirection !== undefined ? { flowDirection: c.flowDirection } : {}),
     ...(c.voltage !== undefined ? { voltage: r(c.voltage) } : {}),
     ...(c.poles !== undefined ? { poles: c.poles } : {}),
     ...(c.loadClass !== undefined ? { loadClass: c.loadClass } : {}),
@@ -1573,17 +1600,7 @@ export function withPartGroupName(def: PartTypeDefinition, name: string): PartTy
 
 /** Every formula a part type stores, wherever it is (parameters, connectors, geometry, symbol, model): the strings a peer must evaluate to read it. */
 export function storedFormulas(def: PartTypeDefinition): string[] {
-  const out = definitionFormulas(def).map((entry) => entry.formula);
-  const dims = drawingDimensions(def);
-  for (const c of def.connectors) if (c.motorHp !== undefined) dims.push(c.motorHp);
-  for (const zone of [...(def.clearances ?? []), ...(def.positions ?? []).flatMap((p) => p.envelopes)]) {
-    for (const d of [zone.depth, zone.width, zone.height, zone.offset]) if (d !== undefined) dims.push(d);
-  }
-  if (def.model && "symbols" in def.model) {
-    for (const symbol of def.model.symbols) for (const label of symbol.texts ?? []) dims.push(...label.at);
-  }
-  for (const d of dims) if (typeof d !== "number" && "formula" in d) out.push(d.formula);
-  return out;
+  return definitionFormulas(def).map((entry) => entry.formula);
 }
 
 /**
