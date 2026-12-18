@@ -3464,6 +3464,35 @@ export default defineScript({
 });
 ```
 
+## Check sheet values in a generator
+
+Read the G-025 cover on Showcase and report an assumed margin. Remove the ASSUMED comment to see the warning.
+
+Run it: `npm run example -- sheet-values --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/sheet-values.ts`](../../packages/bim-script/examples/sheet-values.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// @sheet-values G-025
+// Remove the ASSUMED comment to see a warning in the check and preview.
+// Add another sheet number to the marker to look for a missing read.
+import { defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const cover = ctx.model.ofKind("sheet").find(s => s.number === "G-025");
+    if (!cover) {
+      ctx.report("Sheet values", "Open Showcase to read the G-025 cover.");
+      return;
+    }
+    const marginMm = 28; // ASSUMED: left margin carried over from the draft
+    ctx.report("Sheet values", { sheet: cover.number, name: cover.title, marginMm, source: "ASSUMED draft margin" });
+  },
+});
+```
+
 ## Fit an HVAC system schematic to a sheet
 
 A rooftop unit ducted into one room, its live HVAC system schematic and an empty hydronic schematic. documents.printedSize reads the size each prints at (a live diagram isn't drawn to a scale, so scale: null); each is placed from that size with its frame starting 40 mm in from the sheet's corner, and Print Proof finds no frame past the border or overlapping. The empty schematic prints a 4 in x 2 in frame.
