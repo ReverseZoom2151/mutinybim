@@ -276,7 +276,7 @@ function drawPhotometricOverlay(ctx: ViewGraphicsContext, rawHints: unknown): vo
     for (const p of sampledPaths) if (p.kind !== "stair") zones.push(p);
     overallPass = res.pass;
     overallChecked = res.coverage.status !== "not_checked";
-    legendTitle = overallChecked ? `EGRESS LIGHTING (NFPA 101) — ${res.pass ? "PASS" : "FAIL"}` : "MODELED EGRESS LIGHTING - NOT CHECKED";
+    legendTitle = overallChecked ? `EGRESS LIGHTING (NFPA 101) — ${res.pass ? "PASS PER PATH" : "FAIL"}` : "MODELED EGRESS LIGHTING - NOT CHECKED";
     legendMetrics = !overallChecked ? "Preview only. Verify routes and emergency fixture ratings." : `INIT ${res.overallAvgFc.toFixed(1)} AVG / ${res.overallMinFc.toFixed(2)} MIN FC | 90-MIN ${res.overallAvgFc90Min.toFixed(1)} / ${res.overallMinFc90Min.toFixed(2)} FC`;
   } else {
     const res = evaluateNormalPhotometrics(ctx.model, {
