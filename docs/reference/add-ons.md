@@ -115,8 +115,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | --- | --- |
 | Add-on library rows | 5 |
 | Block tables | 6 |
-| Built-in part types | 29 |
-| Calculations | 12 |
+| Built-in part types | 41 |
+| Calculations | 14 |
 | Clearance purposes | 1 |
 | Commands | 6 |
 | Connector end types | 6 |
@@ -201,7 +201,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | --- | --- |
 | Add-on library rows | 6 |
 | Block dependencies | 1 |
-| Bodies by class | 4 |
+| Bodies by class | 5 |
 | Calculation sheets | 2 |
 | Calculations | 5 |
 | Derived-zone rules | 1 |
@@ -211,11 +211,11 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Linked model elements as reference geometry | 2 |
 | Lint rules | 4 |
 | Materials | 6 |
-| Measure rules | 4 |
+| Measure rules | 5 |
 | Network adapters | 1 |
 | Parameter sets | 1 |
 | Parametric detail components | 13 |
-| Plan graphics by class | 6 |
+| Plan graphics by class | 7 |
 | Services | 1 |
 | Space uses | 1 |
 | Space-use rate values | 4 |
@@ -233,9 +233,9 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | --- | --- |
 | Add-on library rows | 11 |
 | Calculations | 16 |
-| Commands | 5 |
+| Commands | 6 |
 | Element classes | 45 |
-| Element kinds | 3 |
+| Element kinds | 4 |
 | Existing conditions | 2 |
 | Field providers | 1 |
 | Form schedules | 3 |
