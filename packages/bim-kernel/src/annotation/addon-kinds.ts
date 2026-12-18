@@ -1,3 +1,4 @@
+import type { UnitSystem } from "../display-units";
 import { storedField } from "../kinds";
 import { TAG_STYLE_CATEGORIES, type TagStyleCategory } from "../organization/model";
 import { elementKindTable } from "../registry/element-kind-point";
@@ -46,8 +47,8 @@ export function addOnAnchor(el: BimElement): Vec2 | null {
 }
 
 /** The text an add-on record's tag prints by default (its size, for a run), or null. */
-export function addOnTagText(el: BimElement, elements: Elements): string | null {
-  return elementKindTable().row(el.kind)?.tagText?.(el, elements) ?? null;
+export function addOnTagText(el: BimElement, elements: Elements, unitSystem: UnitSystem): string | null {
+  return elementKindTable().row(el.kind)?.tagText?.(el, elements, unitSystem) ?? null;
 }
 
 /** True when an add-on in force registers the record's kind. */
