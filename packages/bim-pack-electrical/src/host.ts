@@ -13,5 +13,5 @@ export { circuitServing, circuitTextMismatch, fedByLink, fedFromTextMismatch } f
 export { workingSpaceZone } from "./calc/working-space";
 export { necElectricalRules } from "./calc/aggregation-rules";
 export { CONNECTED_LOAD_ONLY, connectedLoadsOnly, type ElectricalRules } from "./connections/rules";
-export { modelCodeOutsideNec } from "./connections/recorded-code";
+export { modelCodeOutsideNec, modelElectricalCodeContext, type ModelElectricalCodeContext } from "./connections/recorded-code";
 export { ElectricalLoadEngine } from "./connections/engine";

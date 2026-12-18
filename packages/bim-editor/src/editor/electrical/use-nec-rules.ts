@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { NEC_EDITIONS, noTablesForCode, notTheRecordedCode, recordedCodeOutsideNec, resolveNecEdition, type NecEdition, type NecEditionYear } from '@permitzip/bim-calc'
-import { necElectricalRules, connectedLoadsOnly, ElectricalLoadEngine, type ElectricalRules } from '@permitzip/bim-pack-electrical/host'
+import { necElectricalRules, connectedLoadsOnly, ElectricalLoadEngine, type ElectricalRules, type ModelElectricalCodeContext } from '@permitzip/bim-pack-electrical/host'
 import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 
@@ -50,10 +50,9 @@ export interface NecRules {
  * else the edition the person picks in the panel view (this tab only: a view
  * choice, not project data), else connected loads only, labelled as such. A
  * recorded code that clearly isn't the NEC is named in the label: the Code
- * Study's, or the one the open model records (`modelCode`) when the Code Study
- * has none.
+ * Study's, or the one the open model records when the Code Study has none.
  */
-export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId: string, modelCode: string | null = null): NecRules {
+export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId: string, modelCode: ModelElectricalCodeContext | null = null): NecRules {
   const [adoption, setAdoption] = useState<Adoption | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [picked, setPicked] = useState<NecEditionYear | null>(null)
@@ -79,9 +78,13 @@ export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId:
   }, [port, projectId])
 
   const missing = port ? null : `${unavailableWords("The project's Code Study")} Pick the NEC edition here.`
+  const jurisdiction = modelCode?.jurisdiction
+  const modelOutsideNec = modelCode?.outsideNec ?? null
   return useMemo(() => {
-    const resolved = resolveNecEdition({ ...(picked ? { necEdition: picked } : {}), projectAdoption: adoption })
-    const outsideNec = adoption ? recordedCodeOutsideNec(adoption) : modelCode
+    // Code Study rows omit the project's place. It disambiguates CEC but cannot choose an edition on its own here.
+    const projectAdoption = adoption && jurisdiction ? { ...adoption, jurisdiction } : adoption
+    const resolved = resolveNecEdition({ ...(picked ? { necEdition: picked } : {}), projectAdoption })
+    const outsideNec = projectAdoption ? recordedCodeOutsideNec(projectAdoption) : modelOutsideNec
     const rules: ElectricalRules = resolved.ok ? necElectricalRules(resolved.edition) : connectedLoadsOnly(outsideNec)
     const source = picked ? 'picked' : resolved.ok ? 'project' : 'none'
     const label = resolved.ok
@@ -91,5 +94,5 @@ export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId:
         : 'Connected loads only: no NEC edition is recorded in the Code Study. Pick one to see NEC demand.'
     const edition = resolved.ok ? (NEC_EDITIONS.find((e) => e === resolved.edition.edition) ?? null) : null
     return { engine: new ElectricalLoadEngine(rules), necEdition: resolved.ok ? resolved.edition : null, label, source, picked, edition, pick: setPicked, outsideNec, problem: missing ?? problem }
-  }, [adoption, modelCode, picked, problem, missing])
+  }, [adoption, jurisdiction, modelOutsideNec, picked, problem, missing])
 }

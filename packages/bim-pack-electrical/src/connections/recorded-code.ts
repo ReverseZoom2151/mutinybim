@@ -19,19 +19,29 @@ export function readModelElectricalCodeRecord(model: Pick<ModelState, "elements"
   return { adoption, jurisdiction };
 }
 
-const outsideNec = new WeakMap<ModelState["elements"], { readonly code: string | null }>();
+export interface ModelElectricalCodeContext {
+  readonly outsideNec: string | null;
+  readonly jurisdiction: string | null;
+}
+
+const codeContexts = new WeakMap<ModelState["elements"], ModelElectricalCodeContext>();
 
 /**
- * The model's recorded electrical code when it clearly isn't the NEC
- * (`recordedCodeOutsideNec`), else null. Every schedule cell and tag asks, so
+ * Keep the place even if the code comes from the editor's Code Study.
+ * Every schedule cell and tag asks for the model's code, so
  * the answer is kept per model state: one read of its decisions. Not for a
  * draft, whose elements still change.
  */
+export function modelElectricalCodeContext(model: Pick<ModelState, "elements">): ModelElectricalCodeContext {
+  const known = codeContexts.get(model.elements);
+  if (known) return known;
+  const { adoption, jurisdiction } = readModelElectricalCodeRecord(model);
+  const context = { jurisdiction, outsideNec: adoption ? recordedCodeOutsideNec(adoption) : null };
+  if (recordSlots(model.elements)) codeContexts.set(model.elements, context);
+  return context;
+}
+
+/** The model's recorded electrical code when it clearly isn't the NEC, else null. */
 export function modelCodeOutsideNec(model: Pick<ModelState, "elements">): string | null {
-  const known = outsideNec.get(model.elements);
-  if (known) return known.code;
-  const { adoption } = readModelElectricalCodeRecord(model);
-  const code = adoption ? recordedCodeOutsideNec(adoption) : null;
-  if (recordSlots(model.elements)) outsideNec.set(model.elements, { code });
-  return code;
+  return modelElectricalCodeContext(model).outsideNec;
 }
