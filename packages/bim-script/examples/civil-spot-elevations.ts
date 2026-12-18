@@ -35,8 +35,11 @@ export default defineScript({
     const centroid = building.surfaceElevation(ctx, { x: ft(940 / 3), y: ft(10), elementId: tin });
     ctx.report("Spot TIN", { tin, spots, centroidElevationMm: centroid === null ? null : Math.round(centroid.elevationMm) });
 
-    const sheet = documents.sheet(ctx, { number: "C-111", name: "Spot Elevations", discipline: "civil", group: "Civil" });
-    const plan = documents.planView(ctx, { level, name: "Spot elevation plan", scale: 240, discipline: "civil" });
-    documents.place(ctx, sheet, plan, { x: units.mm(260), y: units.mm(200) });
+    const sheet = documents.sheet(ctx, { number: "C-111", name: "Spot Elevations (Project Zero)", discipline: "civil", group: "Civil" });
+    const plan = documents.planView(ctx, {
+      level, name: "Spot elevations relative to project zero", scale: 48, discipline: "civil",
+      crop: { from: { x: ft(290), y: ft(-10) }, to: { x: ft(352), y: ft(40) } },
+    });
+    documents.place(ctx, sheet, plan, { x: units.mm(400), y: units.mm(285) });
   },
 });
