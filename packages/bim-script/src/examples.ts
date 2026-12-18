@@ -79,6 +79,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "beam-concrete-volume", title: "Beam concrete volume",
     builds: "Draws 18 x 30 in. and 14 x 24 in. cast-in-place beams, an IT42/24 inverted tee drawn as a plain beam that names its section, and a sketched beam with no size, then puts a beam concrete schedule (qto.volume on struct.beam, in cubic yards, with a total and a MEASURED FROM column) in the model and reads it back. The tee is measured by its catalogue section, not its box; the unsized beam's volume is blank, not zero.",
     topics: ["beam", "concrete volume", "cubic yards", "CY", "qto.volume", "beam schedule", "struct.beam", "cast-in-place", "CIP beam", "inverted tee", "plain beam", "takeoff", "measured from", "documents.schedule", "scheduleRows", "width x depth"] },
+  { name: "slab-net-area", title: "Floor area net of holes",
+    builds: "Draws a 60 x 40 ft floor with a stairwell drawn with it and a shaft cut later with building.floorOpening, and a mezzanine with no holes, then totals floor area with building.planArea: 3,000 SF gross, 224 SF of holes, 2,776 SF net. A slab keeps its holes in placement.holes, not beside outline, so a total from outline alone counts them as floor.",
+    topics: ["net area", "slab area", "gross area", "holes", "slab holes", "placement.holes", "less holes", "stairwell", "shaft", "floor opening", "square feet", "sf", "area takeoff", "total area", "planArea", "qto.area"] },
+  { name: "closed-railing-deck", title: "Closed railing round a deck",
+    builds: "Draws a raised 28 x 18 ft deck with a light well, a picket railing all the way round it with building.railing({ points, closed: true }) and a glass guard round the well (first corner repeated last): one continuous railing each, a post at every corner. Reports 92 ft and 32 ft of railing and 444 SF of deck net of the well.",
+    topics: ["railing", "closed railing", "closed loop", "fence", "deck", "deck railing", "railing around deck", "perimeter railing", "guardrail", "light well", "opening guard", "corner posts", "closed: true", "loop"] },
   { name: "footing-concrete-volume", title: "Footing concrete volume",
     builds: "Draws a 5 x 5 ft pad footing 24 in. thick, a 30 ft strip footing 2 ft wide and 12 in. thick (classId struct.footing) and a strip footing with no thickness, then puts a footing concrete schedule (thickness and qto.volume on struct.footing, in cubic yards, with a total) in the model and reads it back. Every footing is drawn and measured from its stated thickness; a pad without one assumes 18 in.; the strip footing with none has no body and a blank volume, not zero. A footing imported from IFC comes in with its file's depth as its thickness.",
     topics: ["footing", "strip footing", "wall footing", "pad footing", "concrete volume", "cubic yards", "CY", "qto.volume", "footing schedule", "struct.footing", "struct.footing_thickness_mm", "footing thickness", "imported footing", "IFC footing", "IfcFooting", "takeoff", "building.footing", "documents.schedule", "scheduleRows"] },
@@ -208,6 +214,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "sheet-values",
+    title: "Check sheet values in a generator",
+    builds: "Read the G-025 cover on Showcase and report an assumed margin. Remove the ASSUMED comment to see the warning.",
+    fixture: "showcase",
+    topics: ["sheet values", "assumed", "generator", "pinned read", "literal", "unread sheet"],
+  },
+  {
     name: "schematic-sheet-fit",
     title: "Fit an HVAC system schematic to a sheet",
     builds: "A rooftop unit ducted into one room, its live HVAC system schematic and an empty hydronic schematic. documents.printedSize reads the size each prints at (a live diagram isn't drawn to a scale, so scale: null); each is placed from that size with its frame starting 40 mm in from the sheet's corner, and Print Proof finds no frame past the border or overlapping. The empty schematic prints a 4 in x 2 in frame.",
@@ -224,6 +237,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Fit long title block values and proof the sheet",
     builds: "Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.",
     topics: ["sheets", "title block", "long project name", "text fit", "wrap", "shrink", "overflow", "print proof", "drawing area", "viewport overhang", "issuable"],
+  },
+  {
+    name: "sheet-layout-edits",
+    title: "Move a viewport, edit a table's rows and note the sheet frame",
+    builds: "One sheet with a custom title block strip. A key plan is placed by its centre (paper mm from the sheet's top-left corner, y down), then moved 40 mm right and 60 mm down with documents.moveViewport; a design criteria static table gets one row updated by a cell match, one removed and one added with documents.editStaticTable; a sheet note (drafting.note on the sheet) states the frame; documents.inspectSheet reports the custom title block it prints with.",
+    topics: ["sheets", "sheet layout", "move viewport", "moveViewport", "reposition viewport", "viewport centre", "sheet coordinates", "paper coordinates", "top-left", "y down", "origin", "static table", "edit static table", "editStaticTable", "table rows", "sheet note", "custom title block", "inspectSheet", "name length", "120 characters"],
   },
   {
     name: "publication-metadata-review",
@@ -619,6 +638,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["site", "aerial", "imagery", "ortho", "naip", "drape", "terrain", "underlay", "site plan", "sheets", "context massing", "georeference", "wgs84"],
   },
   {
+    name: "water-features",
+    title: "Pool, fountain and pond with water materials",
+    builds: "A pool (a recessed tiled floor under a slab of civil.water_pool at its water line), a raised fountain basin (civil.water_fountain) and a pond (civil.water_pond over a gravel bottom, banked by a lawn), a plan deep enough to show the pool floor and the water symbol, and a realistic view that sees through the pool to its tile.",
+    topics: ["water", "water material", "pool", "swimming pool", "pool basin", "fountain", "pond", "retention basin", "water line", "amenity deck", "refraction", "ior", "transmission", "water hatch", "rendering.materials", "rendering.setMaterial"],
+  },
+  {
     name: "precast-connection-details",
     title: "Precast connection details",
     builds: "A typical precast double-tee stem bearing on an inverted-tee ledge, drafted with the Structural add-on's parametric detail components (random-oriented fiber bearing pad, embed plates with headed studs, slug plate and AWS field fillet weld symbol, #4 ledge bar with an ACI 180° hook, longitudinal bars and strand pattern), dimensions and callout stacks; fits the crop, runs drafting.check and places it on sheet S-505.",
@@ -814,6 +839,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
   },
   {
+    name: "wall-top-structure-gap",
+    title: "Walls whose top stops short of the slab or roof over them",
+    builds: "Ties three partitions to Level 2, 10 in. under it: reports the 2 in. slot under an 8 in. slab and the 10 in. slot under a flat roof, leaves the wall under a double tee alone, then attaches both tops to the structure above.",
+    topics: ["wall stops short of slab", "gap between wall top and ceiling slab", "walls don't meet the floor above", "wall top", "wall head gap", "structure above", "slab underside", "flat roof", "double tee", "junctions", "wall-top-structure-gap"],
+  },
+  {
     name: "floor-finish-coverage",
     title: "Check floor finish coverage",
     builds: "Checks the saved limestone pavers on Showcase A-101. Finds a 0.30 m² gap and checks the same zone with a planned border.",
@@ -855,6 +886,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Pipe iso in the context of the building",
     builds: "Fits a saved 3D view to three cold-water pipes (`fitElements`), looks from the south-east and renders it: the camera aims at the fitted box, the picture clips to it, and linked architectural IFC draws as halftone context. Pipes in the next bay and on the floor above stay out. `regionMm` on a render is paper mm, not model mm.",
     topics: ["3d view", "iso", "isometric", "pipe iso", "coordination", "fit elements", "zoom to pipes", "linked IFC walls", "crop box", "render view", "linked model", "ifc", "context", "construction documents", "paper mm"],
+  },
+  {
+    name: "printed-3d-floors",
+    title: "Printed 3D views of floors, roofs and ceilings",
+    builds: "Draws a two-storey building with a Level 2 floor that overhangs the walls and has a stair hole, a gable roof, a Level 1 ceiling and two partitions, then saves and renders two 3D views: from the south-west, and Level 2 cut 4 ft above its floor from above. The floor, roof and ceiling print as solids: their edges print and they hide what is behind them, so the partition under the floor is hidden and the one under the stair hole shows through it.",
+    topics: ["3d view", "printed 3d view", "hidden line", "hidden lines", "floor", "slab", "floor opening", "stair hole", "roof", "gable roof", "ceiling", "section box", "cut from above", "render view", "construction documents"],
   },
   {
     name: "parking-ramp",

@@ -2728,6 +2728,7 @@ export type DoorSwing = "inward" | "outward" | "INWARD" | "OUTWARD";
 export type DoorHanding = "LH" | "RH" | "LHR" | "RHR";
 export type WindowPartitioning = "SINGLE_PANEL" | "DOUBLE_PANEL_VERTICAL" | "DOUBLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_VERTICAL" | "TRIPLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_BOTTOM" | "TRIPLE_PANEL_TOP" | "TRIPLE_PANEL_LEFT" | "TRIPLE_PANEL_RIGHT" | "USERDEFINED" | "NOTDEFINED" | "single" | "double_vertical" | "double_hung" | "double_horizontal" | "triple_vertical" | "triple_horizontal" | "triple_bottom" | "triple_top" | "triple_left" | "triple_right";
 export interface FloorOpeningSpec { floor: string; center: PlanPoint; diameter?: Measure; width?: Measure; depth?: Measure }
+export interface PlanAreaRead { readonly elementId: string; readonly kind: string; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly holes: readonly (readonly { readonly x: number; readonly y: number }[])[]; readonly grossArea: Measure; readonly holesArea: Measure; readonly netArea: Measure }
 export interface OpeningSpec { wall: string; along: Measure; width?: Measure; height?: Measure; sill?: Measure; side?: 1 | -1; typeId?: string; mark?: string; material?: string; frameDepth?: Measure; external?: boolean; values?: Record<string, string | number | boolean>; id?: string }
 export interface WallOpeningSpec extends OpeningSpec { diameter?: Measure }
 export interface GlazingDividers { readonly horizontal?: readonly number[]; readonly vertical?: readonly number[] }
@@ -2811,7 +2812,11 @@ export interface SheetSummary {
   readonly discipline: string | null;
   readonly group: string | null;
   readonly sortOrder: number | null;
+  /** The title block the sheet prints with: a library or custom title block's name, else the built-in id. */
   readonly titleBlock: string | null;
+  readonly titleBlockSource: "library" | "built_in";
+  readonly titleBlockRow: { readonly id: string; readonly revision: number } | null;
+  readonly paperMm: { readonly x: number; readonly y: number };
   readonly fields: Readonly<Record<string, string>>;
   readonly viewportCount: number;
 }
@@ -5533,7 +5538,7 @@ export interface CreateMechanicalSchematicViewResult {
   readonly name: string;
   readonly kind: MechanicalSchematicViewKind;
 }
-export type RenderingMaterialPattern = "solid" | "concrete" | "brick" | "wood" | "metal" | "glass" | "tile" | "gypsum" | "insulation" | "earth" | "stone" | "fabric" | "foliage";
+export type RenderingMaterialPattern = "solid" | "concrete" | "brick" | "wood" | "metal" | "glass" | "tile" | "gypsum" | "insulation" | "earth" | "stone" | "fabric" | "foliage" | "water";
 export interface RenderingMaterialTextureMaps {
   readonly albedo?: string; readonly normal?: string; readonly roughness?: string; readonly ao?: string;
   readonly metalness?: string; readonly repeatM?: readonly [number, number];
@@ -5542,6 +5547,7 @@ export interface RenderingMaterialInfo {
   readonly id: string; readonly name: string; readonly category?: string; readonly color: string;
   readonly roughness: number; readonly metalness: number; readonly opacity?: number;
   readonly pattern?: RenderingMaterialPattern; readonly tileSizeMm?: number;
+  readonly ripples?: "still" | "gentle" | "agitated"; readonly supportsPlacement?: boolean;
   readonly clearcoat?: number; readonly clearcoatRoughness?: number; readonly ior?: number;
   readonly transmission?: number; readonly sheen?: number; readonly sheenColor?: string;
   readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
@@ -5562,6 +5568,8 @@ export interface RenderingProjectMaterialSpec {
   /** "#rrggbb" */
   readonly color: string; readonly roughness?: number; readonly metalness?: number; readonly opacity?: number;
   readonly pattern?: RenderingMaterialPattern;
+  readonly ripples?: "still" | "gentle" | "agitated"; readonly supportsPlacement?: boolean;
+  readonly ior?: number; readonly transmission?: number;
   /** One repeat of the pattern: one length (square) or { width, height }. */
   readonly tile?: Measure | { readonly width: Measure; readonly height?: Measure };
   readonly tileRotationDeg?: number; readonly relief?: number;
