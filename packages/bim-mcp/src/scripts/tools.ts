@@ -237,6 +237,13 @@ function capped<T>(items: readonly T[], max: number): { readonly shown: readonly
   return { shown: items.slice(0, max), more: Math.max(0, items.length - max) };
 }
 
+/** Report source and output diagnostics together. One long list must not silently hide later warnings. */
+function warningFields(warnings: readonly { readonly line: number }[]) {
+  if (!warnings.length) return {};
+  const listed = capped([...warnings].sort((a, b) => a.line - b.line), MAX_FINDINGS);
+  return { warnings: listed.shown, ...(listed.more ? { more_warnings: listed.more } : {}) };
+}
+
 /** `script_id` on an answer about a kept script; `fix_with` when the script needs changing. */
 function idPart(id: string | undefined, needsFix: boolean): { script_id?: string; fix_with?: string } {
   return id ? { script_id: id, ...(needsFix ? { fix_with: FIX_WITH } : {}) } : {};
@@ -2701,7 +2708,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           if (text.reads && declared && canonicalJson(declared) !== canonicalJson(text.reads)) {
             warnings.push({ line: text.source.split("\n").findIndex((l) => /\breads\s*:/.test(l)) + 1, rule: "reads", message: `The script declares reads ${canonicalJson(declared)} but this call sends ${canonicalJson(text.reads)}. A run is refused unless they match: send the reads the script declares.` });
           }
-          if (warnings.length > 0) body.warnings = capped(warnings.sort((a, b) => a.line - b.line), MAX_FINDINGS).shown.map((w) => ({ line: w.line, rule: w.rule, ...(w.code ? { code: w.code } : {}), message: w.message }));
+          if (warnings.length > 0) body.warnings = warnings.map((w) => ({ line: w.line, rule: w.rule, ...(w.code ? { code: w.code } : {}), message: w.message }));
           const kept = text.reads ? (!text.changed && text.base ? text.base : await keepQuietly(store, ownerId, text.source, text.reads, now)) : null;
           scriptId = kept?.id;
           if (excerpt && scriptId) body.fix_hint = inspectHint(scriptId);
@@ -2717,7 +2724,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             seen.add(key);
             merged.push({ line: w.line, rule: w.rule, code: w.code, message: w.message });
           }
-          body.warnings = capped(merged.sort((a, b) => a.line - b.line), MAX_FINDINGS).shown;
+          body.warnings = merged;
         };
         if ((args.script || args.output) && args.model_id && args.project_id) {
           const modelArgs = validateBranchModelArgs({
@@ -2750,7 +2757,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               }
               if (noteWarnings.length > 0) {
                 const listed = Array.isArray(body.warnings) ? (body.warnings as { line: number; rule: string; message: string }[]) : [];
-                body.warnings = capped([...listed, ...noteWarnings].sort((a, b) => a.line - b.line), MAX_FINDINGS).shown;
+                body.warnings = [...listed, ...noteWarnings];
               }
             }
             let slice: ModelSlice | undefined;
@@ -2791,6 +2798,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         }
         if (!args.script && !args.output) return failure("Give script (to lint it and see its reads) or output (to check a change set).");
         const next = !args.script ? {} : ok ? { next: `Run it with bim_run_script${scriptId ? ` and script: { id: "${scriptId}" }` : ""} (a preview; nothing is saved).` } : {};
+        if (Array.isArray(body.warnings)) Object.assign(body, warningFields(body.warnings));
         return json({ status: ok ? "ok" : "has_issues", ...body, ...idPart(scriptId, !ok), ...next });
       } catch (err) {
         if (err instanceof ScriptOutputError) return json({ status: "has_issues", message: err.message });
@@ -3087,7 +3095,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             }
           }
         }
-        const withImages = (payload: Record<string, unknown>): ToolResult => {
+        // Every preview, including report-only scripts and part generators, shares these source warnings.
+        const sheetWarnings = sheetValueWarnings(resolved.script.source);
+        const withImages = (payload: Record<string, unknown> & { warnings?: readonly { line: number }[] }): ToolResult => {
           const coverage = linkedSliceCoverage(run);
           const linkedNote = [
             run.linkedNote ?? got.linkedNote,
@@ -3131,7 +3141,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             } : {}),
             ...(analysisNote ? { analysis_note: analysisNote } : {}),
           };
-          const full = { ...payload, ...extraMeta };
+          const full = { ...payload, ...extraMeta, ...warningFields([...(payload.warnings ?? []), ...sheetWarnings]) };
           if (renderedImages.length === 0) return json(full);
           return {
             content: [
@@ -3220,8 +3230,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               : "The script made no edits, so there is nothing to apply. Its reports are in report.";
           const receipt = action ? actionReceipt(reviewInput(args, resolved.script.seed, values, run.slice, run.branch),
             got.output, got.hash, { ...got.change.summary, changedIds: got.change.changedIds }, "unattempted") : undefined;
-          const sheetWarnings = sheetValueWarnings(resolved.script.source);
-          return withImages({ status: "reported", kind: "edits", ...(sheetWarnings.length ? { warnings: capped(sheetWarnings, MAX_FINDINGS).shown } : {}), ...branchMeta, ...(got.clashes ? { clashes: got.clashes } : {}), ...report, ...selectionEvidence, ...(hasAnalysisWriteback ? { writebackPreviewCount } : {}), message: msg, ...idPart(sid, false), nothing_changed: true, ...(receipt ? { action_receipt: receipt } : {}), ms: run.result.ok ? run.result.ms : 0 });
+          return withImages({ status: "reported", kind: "edits", ...branchMeta, ...(got.clashes ? { clashes: got.clashes } : {}), ...report, ...selectionEvidence, ...(hasAnalysisWriteback ? { writebackPreviewCount } : {}), message: msg, ...idPart(sid, false), nothing_changed: true, ...(receipt ? { action_receipt: receipt } : {}), ms: run.result.ok ? run.result.ms : 0 });
         }
         const tier = got.change.tier;
         const approval = plannedExports || hasAnalysisWriteback ? "ask_every_time" : tier.tier;
@@ -3302,14 +3311,12 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               ...(got.check.kind === "edits" && got.check.warnings ? got.check.warnings : []),
             ];
             const seen = new Set<string>();
-            const native = raw.filter((w) => {
+            return raw.filter((w) => {
               const key = `${w.rule}:${w.code}`;
               if (seen.has(key)) return false;
               seen.add(key);
               return true;
             });
-            // Each typed sheet value is its own line to fix, so these aren't folded by code.
-            return [...native, ...sheetValueWarnings(resolved.script.source)].sort((a, b) => a.line - b.line);
           })();
           const body = {
             status,
@@ -3320,7 +3327,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             changes: { creates: got.change.summary.creates, edits: got.change.summary.edits, deletes: got.change.summary.deletes },
             checks: checkLines(got.check),
             ...(got.change.resolvedStoreys ? { resolved_storeys: capped(got.change.resolvedStoreys, MAX_FINDINGS).shown } : {}),
-            ...(previewNativeWarnings.length > 0 ? { warnings: capped(previewNativeWarnings, MAX_FINDINGS).shown } : {}),
+            ...(previewNativeWarnings.length > 0 ? { warnings: previewNativeWarnings } : {}),
             ...(got.clashes ? { clashes: got.clashes } : {}),
             ...(got.selfClashes ? { self_clashes: got.selfClashes } : {}),
             ...(got.governance

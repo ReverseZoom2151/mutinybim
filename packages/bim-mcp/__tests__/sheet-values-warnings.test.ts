@@ -61,6 +61,21 @@ describe("sheet-values-warnings", () => {
     return { call: async (name: string, args: Body) => bodyOf(await c.callTool({ name, arguments: args })), close: () => c.close() };
   }
 
+  it("tells a reviewer how many warning lines did not fit in the check and preview", async () => {
+    const c = await connect();
+    try {
+      const more = Array.from({ length: 40 }, (_, i) => `const offset${i} = ${i + 1};`).join("\n");
+      const script = { source: MARKED + more, reads: READS };
+      for (const tool of ["bim_check_output", "bim_run_script"]) {
+        const result = await c.call(tool, { model_id: "demo", script });
+        expect(sheetWarnings(result)).toHaveLength(30);
+        expect(result.more_warnings).toBe(12);
+      }
+    } finally {
+      await c.close();
+    }
+  });
+
   it("the check and the preview name the typed length's line, not the read or the ASSUMED one; an unmarked script gets none", async () => {
     const c = await connect();
     const checked = await c.call("bim_check_output", { script: { source: MARKED, reads: READS } });

@@ -88,6 +88,47 @@ describe("sheet-values-check", () => {
     expect(sheetValueWarnings('// @sheet-values ABC\nctx.model.get("ABC")')).toEqual([]);
   });
 
+  it("checks expressions in nested templates, ignoring their prose, regexp digits and escaped line continuations", () => {
+    const source = [
+      "// @sheet-values A-101",
+      'const caption = `draft 300 ${ctx.model.get("A-101")} ${`wall ${units.ft(15)}`}`;',
+      'const offsetMm = Number(`${450}`);',
+      'const room = /Room[1-9]/g;',
+      'const label = "continued\\',
+      'draft 123";',
+    ].join("\r\n");
+    const warnings = sheetValueWarnings(source);
+    expect(warnings.map((w) => [w.line, w.code])).toEqual([[2, "typed_sheet_value"], [3, "typed_sheet_value"]]);
+    expect(warnings[0]?.message).toContain("units.ft(15)");
+    expect(warnings[0]?.message).not.toContain("300");
+    expect(warnings[1]?.message).toContain("450");
+  });
+
+  it("leaves aliased parameter defaults alone without skipping the next value", () => {
+    const source = "// @sheet-values\nconst inch = units.in; const size = { default: inch(6), min: inch(4) };";
+    const [warning] = sheetValueWarnings(source);
+    expect(warning?.message).toContain("types 4 into");
+    expect(warning?.message).not.toContain("6");
+  });
+
+  it("requires an exact marker and sheet read, except for a measurement label's description", () => {
+    expect(sheetValueWarnings("// @sheet-values-disabled\nconst length = 5;")).toEqual([]);
+    const source = [
+      "// @sheet-values A-101 M-101 P-101",
+      'otherctx.model.get("A-101");',
+      'ctx.model.find("M-101 draft");',
+      'ctx.read("P-101");',
+    ].join("\n");
+    expect(sheetValueWarnings(source).map(w => w.code)).toEqual(["unread_sheet", "unread_sheet", "unread_sheet"]);
+    expect(sheetValueWarnings(source + '\nctx.model.get("A-101"); ctx.model.find("M-101"); m.label === "P-101 pipe";')).toEqual([]);
+  });
+
+  it("bounds a dense line and counts the unlisted literal values", () => {
+    const [warning] = sheetValueWarnings("// @sheet-values\nconst points = [" + "42,".repeat(10000) + "];");
+    expect(warning?.message).toContain("9994 more values");
+    expect(warning?.message.length).toBeLessThan(512);
+  });
+
   it("never flags a script without the marker, so nothing the kit ships is flagged", () => {
     expect(sheetValueWarnings(GENERATOR.replace("// @sheet-values A-101\n", ""))).toEqual([]);
     for (const example of KIT_EXAMPLES) expect([example.name, sheetValueWarnings(example.source)]).toEqual([example.name, []]);
