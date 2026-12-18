@@ -1116,7 +1116,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
     if (name === "insulation") return el.insulation ? insulationLabel(el.insulation) : "";
   }
   if (name === "size" || name === "size_with_insulation") {
-    const own = addOnTagText(el, model.elements);
+    const own = addOnTagText(el, model.elements, system);
     if (own !== null) return own;
   }
   // The element's own value by its parameter key (a keynote, a firm field).
@@ -1310,7 +1310,7 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
   const template = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
   // An add-on kind with no tag category prints its row's tag text under `auto`, instead of a mark it may not carry.
   if (spec.template === "auto" && template === "mark" && addOnTagCategory(el) === null && !elementMarkText(el)) {
-    const text = addOnTagText(el, model.elements);
+    const text = addOnTagText(el, model.elements, unitSystemOf(model));
     if (text) return appendDetailRefLine(model, spec, [text]);
   }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
@@ -1326,7 +1326,7 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
           if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
           return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
-        return [addOnTagText(el, model.elements) ?? (mark || "?")];
+        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
