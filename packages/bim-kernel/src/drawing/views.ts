@@ -1965,7 +1965,6 @@ function drawPlanConnections(
  */
 function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?: ModelState, showLabel = true): void {
   if (c.outline.length < 3) return;
-  const role = ceilingRole(c);
   const form = ceilingForm(c);
   const dash = form === "cloud" || form === "open_to_structure" ? [3, 1.5] : undefined;
   polygonIn(p, c.outline, pen, tone, dash ?? p.dash);
@@ -2024,9 +2023,7 @@ function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?:
     }
   }
   const mid = centroidOf(c.outline);
-  const height = ceilingHeightAtPoint(c, mid);
-  const words = form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftInPlan(height)}`;
-  if (showLabel) textIn(p, mid, words, 2.5, "middle", tone, { mask: true });
+  if (showLabel) textIn(p, mid, ceilingPlanLabel(c, mid, model ? unitSystemOf(model) : "imperial"), 2.5, "middle", tone, { mask: true });
   const slope = ceilingSlope(c);
   if (!slope) return;
   const a = (slope.directionDeg * Math.PI) / 180;
@@ -2145,6 +2142,14 @@ function polyScanIntersections(poly: readonly Vec2[], axis: "x" | "y", coord: nu
   }
   hits.sort((a, b) => a - b);
   return hits;
+}
+
+/** A ceiling's words on a ceiling plan, its height in the model's units. The drawing and its pick target must agree. */
+function ceilingPlanLabel(c: Ceiling, at: Vec2, units: UnitSystem): string {
+  if (ceilingForm(c) === "open_to_structure") return "OPEN TO STRUCTURE";
+  const role = ceilingRole(c);
+  const height = ceilingHeightAtPoint(c, at);
+  return `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${units === "metric" ? lengthText(height, units) : ftInPlan(height)}`;
 }
 
 function ftInPlan(mm: number): string {
@@ -4668,11 +4673,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
       pushHit(el.id, text, centroidOf(el.outline), rs?.textSizeMm ?? 2.5, "auto", false);
     } else if (el.kind === "ceiling" && ceilingView && el.outline.length >= 3) {
       const mid = centroidOf(el.outline);
-      const role = ceilingRole(el);
-      const form = ceilingForm(el);
-      const height = ceilingHeightAtPoint(el, mid);
-      const text = form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftInPlan(height)}`;
-      pushHit(el.id, text, mid, 2.5, "mark", false);
+      pushHit(el.id, ceilingPlanLabel(el, mid, unitSystemOf(model)), mid, 2.5, "mark", false);
     }
   }
   return hits;
