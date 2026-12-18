@@ -175,11 +175,15 @@ import { showcaseTechnicalRoomPlate } from "./showcase-technical-room";
 import { showcaseSpaceRegionReview } from "./showcase-space-region";
 import { showcaseAcoustics } from "./showcase-acoustics";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
+import { showcaseSheetScripting } from "./showcase-sheet-scripting";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
 import { showcaseWallTops } from "./showcase-wall-tops";
 import { showcasePrecastBearing } from "./showcase-precast-bearing";
 import { showcaseDoubleTeeTroughs } from "./showcase-double-tee-trough";
+import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
+import { showcaseDeckLoop, showcaseDeckLoopSheet } from "./showcase-deck-loop";
+import { showcaseWaterFeatures, showcaseWaterFeaturesSheet } from "./showcase-water-features";
 import { showcaseProjectMaterials, showcaseProjectMaterialsSheet } from "./showcase-project-materials";
 import { showcaseProFormaMassing, showcaseProFormaSheet } from "./showcase-pro-forma";
 import { showcaseDisciplineLabelsRoom, showcaseDisciplineLabelsSheet } from "./showcase-discipline-plan-labels";
@@ -195,6 +199,7 @@ import { TYPICAL_FLOOR_GROUP, TYPICAL_FLOOR_SYSTEM, showcaseTypicalFloorCopy, sh
 import { showcaseWallOpeningRuns, showcaseWallOpeningSheet, WALL_OPENINGS_SYSTEM_EA, WALL_OPENINGS_SYSTEM_OA } from "./showcase-wall-openings";
 import { CHANGE_HEIGHT_GROUP, CHANGE_HEIGHT_SYSTEM, showcaseChangeHeight, showcaseChangeHeightRuns, showcaseChangeHeightSheet } from "./showcase-change-height";
 import { showcaseConnectorFrameRuns, showcaseConnectorFrameSheet, showcaseConnectorFrameUnits } from "./showcase-connector-frame";
+import { PART_LEVEL_GROUP, PART_LEVEL_SCHEMATIC_HIDDEN, showcasePartLevelEquipment, showcasePartLevelMove, showcasePartLevelSheet } from "./showcase-part-level";
 import { REJOIN_GROUP, REJOIN_SYSTEM, showcaseTypicalFloorRejoinCopy, showcaseTypicalFloorRejoinSheet, showcaseTypicalFloorRejoinUnit } from "./showcase-typical-floor-rejoin";
 import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet, showcasePrecastTags } from "./showcase-precast";
 import { showcaseBeamConcreteSheet, showcaseConcreteTieBeams } from "./showcase-beam-concrete";
@@ -216,6 +221,7 @@ import { showcasePipeIsoSheet } from "./showcase-pipe-iso";
 import { DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
 import { showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
 import { showcaseFanOverShaft, showcaseFanOverShaftSheet } from "./showcase-fan-over-shaft";
+import { showcasePrinted3dFloors, showcasePrinted3dFloorsSheet } from "./showcase-printed-3d-floors";
 import { showcaseSchematicFitSheet, showcaseSchematicFitViews } from "./showcase-schematic-fit";
 import { VENT_HEADER_DRAIN_SYSTEM, VENT_HEADER_GROUP, VENT_HEADER_SYSTEM, showcaseVentHeaderDrains, showcaseVentHeaderFixtures, showcaseVentHeaderHeader, showcaseVentHeaderNames, showcaseVentHeaderSheet, showcaseVentHeaderSize, showcaseVentHeaderSizing, showcaseVentHeaderStackVents } from "./showcase-vent-header";
 import { VENT_HEADER_SLOPE_DRAIN_SYSTEM, VENT_HEADER_SLOPE_SYSTEM, showcaseVentHeaderRegrade, showcaseVentHeaderRuns, showcaseVentHeaderSheet as showcaseVentHeaderSlopeSheet } from "./showcase-vent-header-slope";
@@ -252,6 +258,10 @@ const pvc4: RunSize = { shape: "conduit", tradeSizeMm: 4 * IN, conduitType: "pvc
 const dbOutsideMm = conduitOutsideDiameterMm(pvc4);
 const dbArea = conduitInternalAreas(pvc4).find((row) => row.type === "pvc40");
 
+// Keep both wings of the level-change study off the building's mechanical
+// schedules, even when a demonstration unit uses a building mark or type.
+const EXCLUDE_PART_LEVEL_STUDY = { path: "group_id", op: "not_equals", value: PART_LEVEL_GROUP } as const;
+
 // These detail sheets illustrate isolated runs without equipment. Keep them out of
 // the building air schematics while preserving normal disconnected-unit checks.
 const STANDALONE_AIR_SYSTEMS = [
@@ -267,6 +277,7 @@ const STANDALONE_AIR_SYSTEMS = [
   CHANGE_HEIGHT_SYSTEM,
   SHORT_LEG_OA_SYSTEM,
   SHORT_LEG_SA_SYSTEM,
+  ...PART_LEVEL_SCHEMATIC_HIDDEN,
   ...Object.values(SMALL_AIR_TERMINALS_SYSTEMS),
   // M-403's ERV and terminals, most of them unrouted: hidden by id, as the schematics would otherwise draw them.
   ...SMALL_AIR_TERMINALS_PART_IDS,
@@ -3708,6 +3719,7 @@ function buildShowcase(modelId: string): ModelState {
             { path: "group_id", op: "not_equals", value: AIRFLOW_GROUP },
             { path: "group_id", op: "not_equals", value: NECK_SWAP_GROUP },
             { path: "group_id", op: "not_equals", value: SMALL_AIR_TERMINALS_GROUP },
+            EXCLUDE_PART_LEVEL_STUDY,
           ],
           itemize: false,
           groups: [],
@@ -3746,7 +3758,7 @@ function buildShowcase(modelId: string): ModelState {
         scheduleV2: {
           ...MECHANICAL_EQUIPMENT_SCHEDULE,
           name: "ROOFTOP UNIT SCHEDULE",
-          filters: [{ path: "mark", op: "contains", value: "RTU" }],
+          filters: [{ path: "mark", op: "contains", value: "RTU" }, EXCLUDE_PART_LEVEL_STUDY],
           columns: MECHANICAL_EQUIPMENT_SCHEDULE.columns.filter((c) => c.id !== "own.exhaust_cfm"),
           display: {
             ...MECHANICAL_EQUIPMENT_SCHEDULE.display,
@@ -3772,7 +3784,7 @@ function buildShowcase(modelId: string): ModelState {
         scheduleV2: {
           ...MECHANICAL_EQUIPMENT_SCHEDULE,
           name: "EXHAUST FAN SCHEDULE",
-          filters: [{ path: "mark", op: "contains", value: "EF" }],
+          filters: [{ path: "mark", op: "contains", value: "EF" }, EXCLUDE_PART_LEVEL_STUDY],
           columns: MECHANICAL_EQUIPMENT_SCHEDULE.columns.filter(
             (c) => c.id !== "own.cooling_capacity" && c.id !== "own.heating_capacity" && c.id !== "own.cfm" && c.id !== "own.outdoor_cfm" && c.id !== "vendor.curb_size",
           ),
@@ -3813,7 +3825,7 @@ function buildShowcase(modelId: string): ModelState {
             { id: "vendor.manufacturer", kind: "field", path: "vendor.manufacturer", heading: "MANUFACTURER", hideWhenEmpty: true },
             { id: "vendor.model", kind: "field", path: "vendor.model", heading: "MODEL", hideWhenEmpty: true },
           ],
-          filters: [{ path: "type_mark", op: "present" }],
+          filters: [{ path: "type_mark", op: "present" }, EXCLUDE_PART_LEVEL_STUDY],
           sort: [{ path: "type_mark", direction: "asc" }],
           footerNotes: [
             "1. Coordinate electrical disconnect, starter, and roof curb dimensions with submitted equipment shop drawings.",
@@ -6990,6 +7002,14 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
     ],
   }]);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-sheet-values", ownerId: "sheet-g025-title", at: { x: 28, y: 162 }, width: 290, textSize: 3.9,
+    paragraphs: [
+      { runs: [{ text: "CHECK A GENERATOR AGAINST ITS SHEETS", bold: true }] },
+      { runs: [{ text: "Run sheet-values, then remove its ASSUMED comment and check again to see the typed 28 mm margin flagged." }] },
+      { runs: [{ text: "Add M-999 to the @sheet-values line and check again to see an unread sheet flagged." }] },
+    ],
+  }]);
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {
@@ -7367,7 +7387,8 @@ function buildShowcase(modelId: string): ModelState {
       viewType: "detail",
       props: {
         discipline: "mechanical",
-        diagram: { kind: "hydronic_schematic", hints: { showInternalSections: true, showControls: true } },
+        // The M-215 demo's heat pumps feed their air handlers through mechanical line sets; they stay off the building's schematic.
+        diagram: { kind: "hydronic_schematic", hints: { showInternalSections: true, showControls: true, hidden: [...PART_LEVEL_SCHEMATIC_HIDDEN] } },
       },
     },
     { type: "create_sheet", sheetId: "sheet-m202", number: "M-202", name: "HVAC SYSTEM & CHILLED WATER SCHEMATICS", discipline: "mechanical", group: "Mechanical", sortOrder: 403 },
@@ -7555,14 +7576,23 @@ function buildShowcase(modelId: string): ModelState {
   ]);
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
+  // G-061: sheet edits a script makes with the kit: a viewport moved down the sheet, a static table's rows edited, a sheet note on the frame, a custom title block.
+  m = runCmds(m, showcaseSheetScripting());
   m = runCmds(m, showcaseOpeningSills());
   // A-1077: partitions drawn short of the slab above, two raised to it (building.setWallTop).
   m = runCmds(m, showcaseWallTops());
   m = runCmds(m, showcasePrecastBearing());
   // S-603: jet fans in double tee troughs, clash-tested by the tees' section.
   m = runCmds(m, showcaseDoubleTeeTroughs());
+  // A-202: partitions whose tops stop short of the slab or flat roof over them (wall-top-structure-gap).
+  m = runCmds(m, showcaseWallHeadGap());
   m = runCmds(m, showcaseBuildingCodeGarage());
   m = runCmds(m, showcaseBuildingCodeSheet(m));
+  m = runCmds(m, showcaseDeckLoop());
+  m = runCmds(m, showcaseDeckLoopSheet());
+  // A-1095: a pool and a pond, each a basin floor with a water slab at its water line (civil water materials).
+  m = runCmds(m, showcaseWaterFeatures());
+  m = runCmds(m, showcaseWaterFeaturesSheet());
   // A-501: the model's own materials and envelope assemblies (project records), on a sample pavilion.
   m = runCmds(m, showcaseProjectMaterials());
   m = runCmds(m, showcaseProjectMaterialsSheet(m));
@@ -7615,6 +7645,10 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseChangeHeightRuns());
   m = runCmds(m, showcaseChangeHeight(m));
   m = runCmds(m, showcaseChangeHeightSheet(m));
+  // M-215: a wing's roof equipment moved down to its lowered roof (set_part_level), keeping its cap slab host, line set and riser.
+  m = runCmds(m, showcasePartLevelEquipment());
+  m = runCmds(m, showcasePartLevelMove());
+  m = runCmds(m, showcasePartLevelSheet(m));
   // M-209: short duct legs on the gentlest elbow that fits; an unvaned mitred elbow only as a last resort.
   m = runCmds(m, showcaseShortLegRuns());
   m = runCmds(m, showcaseShortLegSheet(m));
@@ -7654,6 +7688,9 @@ function buildShowcase(modelId: string): ModelState {
   // M-214: roof exhaust fans curb-mounted over shaft openings in their host cap slabs; a host with an opening is not a host that is gone.
   m = runCmds(m, showcaseFanOverShaft());
   m = runCmds(m, showcaseFanOverShaftSheet());
+  // A-1097: printed 3D views draw the pavilion's floors, roof and ceiling as solids that hide what is behind them.
+  m = runCmds(m, showcasePrinted3dFloors());
+  m = runCmds(m, showcasePrinted3dFloorsSheet());
   m = runCmds(m, showcaseVentHeaderRuns(m));
   m = runCmds(m, showcaseVentHeaderRegrade(m));
   m = runCmds(m, showcaseVentHeaderSlopeSheet(m));
