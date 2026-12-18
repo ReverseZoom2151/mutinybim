@@ -9,8 +9,9 @@
  * W10x33 columns on 5 ft pad footings, carrying a 14 × 20 ft office floor deck that spans between them.
  */
 import { DEFAULT_SETTINGS, ELEMENTS_CREATE_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, executeCommand, measureElement, withUpgradePolicy, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { WHOLE_MODEL_READ_SCOPE } from "@permitzip/bim-kernel/packs";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { LOAD_PATH_READ_KINDS, STEEL_BEAM_PLAN_GRAPHICS, STRUCTURAL_FIELD_PROVIDER, structuralLoadPath, type LoadPathResult } from "@permitzip/bim-pack-structural";
+import { LOAD_PATH_READ_KINDS, STEEL_BEAM_PLAN_GRAPHICS, STRUCTURAL_FIELD_PROVIDER, STRUCTURAL_READS, structuralLoadPath, type LoadPathResult } from "@permitzip/bim-pack-structural";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { to } from "@permitzip/bim-units";
 import { building, defineScript, runScript, searchReference, sliceModel, units, type ScriptOutput } from "../src";
@@ -116,6 +117,15 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
   beforeAll(async () => {
     installFirstPartyAddOns();
     model = await twoBeamFrame();
+  });
+
+  it("refuses an unverified frame even on a host that omits the scope", () => {
+    const read = STRUCTURAL_READS.find((row) => row.id === "struct.load_path")!;
+    expect(read.run(model, {})).toMatchObject({ refused: expect.stringContaining("complete frame") });
+    for (const omitted of KINDS) {
+      expect(read.run(model, {}, { holdsAll: (kind) => kind !== omitted })).toMatchObject({ refused: expect.stringContaining(`"${omitted}"`) });
+    }
+    expect(read.run(model, {}, WHOLE_MODEL_READ_SCOPE)).toEqual(structuralLoadPath(model));
   });
 
   it("invalidates beam and support fields for every kind required by the script read", () => {

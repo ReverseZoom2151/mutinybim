@@ -6,8 +6,8 @@
  *
  * The walk reads every member, deck, footing and equipment part, so a slice
  * that holds only some of them would give a smaller load with no warning. A
- * host that says what the slice holds is trusted: the read refuses, in words,
- * until the script's reads bring every kind the walk reads.
+ * missing scope cannot establish completeness. The host must confirm
+ * every kind contributing to the walk.
  */
 import type { PackReadDef, PackRefusal, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
@@ -26,7 +26,8 @@ export const STRUCTURAL_READS: readonly PackReadDef[] = [
     run(model, input, scope?: PackReadScope) {
       const p = LOAD_PATH_INPUT.safeParse(input ?? {});
       if (!p.success) return refuse(`${LOAD_PATH_READ_ID} takes no input; pass {} or nothing.`);
-      const missing = scope ? LOAD_PATH_READ_KINDS.filter((kind) => !scope.holdsAll(kind)) : [];
+      if (!scope) return refuse("The host must confirm the model includes the complete frame before reading the load path.");
+      const missing = LOAD_PATH_READ_KINDS.filter((kind) => !scope.holdsAll(kind));
       if (missing.length > 0) {
         return refuse(
           `the load path adds up every beam, column, deck, footing and piece of equipment, with the types they take their section and weight from, and this script's reads don't bring every ${missing.join(", ")}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or read all).`,
