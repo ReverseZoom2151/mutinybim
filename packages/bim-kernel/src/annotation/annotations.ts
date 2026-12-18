@@ -24,7 +24,7 @@ import { kindFieldValue } from "../kinds";
 import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
-import { addOnMarkedPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
+import { addOnAnchor, addOnMarkedPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
 import { tagFieldAliases } from "./tag-types";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
@@ -450,7 +450,8 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
       return { ...at, z: levelZ(model, el.levelId) + ceilingHeightAtPoint(el, at) };
     }
     default: {
-      const at = addOnMarkedPoint(el);
+      // A marked add-on point, else the point its kind row registers as its anchor.
+      const at = addOnMarkedPoint(el) ?? addOnAnchor(el);
       return at ? { ...at, z: UNELEVATED_Z_MM } : null;
     }
   }
@@ -1307,6 +1308,11 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
     // If a mark-only style (e.g. `tst-mark-clean`) was attached to a space, room, ceiling, or run with no `mark`, fall back to the element's template text instead of printing "?".
   }
   const template = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
+  // An add-on kind with no tag category prints its row's tag text under `auto`, instead of a mark it may not carry.
+  if (spec.template === "auto" && template === "mark" && addOnTagCategory(el) === null && !elementMarkText(el)) {
+    const text = addOnTagText(el, model.elements);
+    if (text) return appendDetailRefLine(model, spec, [text]);
+  }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
   const mark = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
   const param = (name: string): string => tagFieldValue(model, el, name);

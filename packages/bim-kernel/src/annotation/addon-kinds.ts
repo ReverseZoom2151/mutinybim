@@ -40,6 +40,11 @@ export function addOnMarkedPoint(el: BimElement): Vec2 | null {
   return points.length === 1 && at && typeof storedField(el, "mark") === "string" ? at : null;
 }
 
+/** Where an add-on record sits when its row registers an `anchor` face (a point annotation with no mark), so a tag and its leader can find it. */
+export function addOnAnchor(el: BimElement): Vec2 | null {
+  return elementKindTable().row(el.kind)?.anchor?.(el) ?? null;
+}
+
 /** The text an add-on record's tag prints by default (its size, for a run), or null. */
 export function addOnTagText(el: BimElement, elements: Elements): string | null {
   return elementKindTable().row(el.kind)?.tagText?.(el, elements) ?? null;
