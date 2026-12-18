@@ -46,7 +46,9 @@ import {
   loadPointQuantities,
   loadTemplates as readLoadTemplates,
   loadValueOf,
-  materialOf,
+  layerSetIn,
+  materialIn,
+  projectMaterials,
   modelSpaceLocator,
   nearestLockableCategory,
   nearestWallFace,
@@ -57,6 +59,7 @@ import {
   phaseStatusAt,
   parseThermalTextValue,
   planLevelSync,
+  positionOnNewLevel,
   previewGroupAssignment,
   previewWallGapRepair,
   querySurfaceElevation,
@@ -145,7 +148,7 @@ import { previewSpaceDelete, type SpaceDeletePreview } from "./space-delete-prev
 export type { SpaceImpact } from "./space-impact";
 export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDeleteReference, SpaceDeleteRelationship } from "./space-delete-preview";
 import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
-import { hasSliceFeature, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 import { placeValueRefusal } from "./place-values";
 
@@ -1069,6 +1072,28 @@ const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
   values: true, onSlab: true, onWall: true, mount: true, zone: true, id: true,
 });
 
+/** `equipment.changeLevel`: the parts, the level they go to, what stays the same, and the slab they stand on there. */
+export interface ChangeLevelSpec {
+  /** The placed parts: ids, or what `equipment.place` returned. */
+  readonly parts: string | PlacedPart | readonly (string | PlacedPart)[];
+  /** The level they go to: its id, or the name of exactly one level the script read. */
+  readonly level: string;
+  /** "offset" (default): the same height above the new level. "elevation": the same elevation in the building. */
+  readonly keep?: "offset" | "elevation";
+  /** The slab each stands on at the new level (null: none). Left out: its host is kept and checked. */
+  readonly onSlab?: string | null;
+}
+
+/** Where `equipment.changeLevel` put each part, read before the edit. */
+export interface ChangedLevel {
+  readonly levelId: string;
+  readonly keep: "offset" | "elevation";
+  /** Each part: the level it came from, its height above the new level and its elevation there, mm. */
+  readonly parts: readonly { readonly id: string; readonly fromLevelId: string; readonly offsetMm: number; readonly elevationMm: number }[];
+}
+
+const CHANGE_LEVEL_OPTIONS = knownOptionKeys<ChangeLevelSpec>({ parts: true, level: true, keep: true, onSlab: true });
+
 function arrivalSlabValue<T extends string | null>(ctx: ScriptContext, slabId: T) {
   const slice = sliceOf(ctx);
   if (slabId !== null && slice && !sliceHoldsAll(slice, "slab") && !ctx.model.find(slabId)) {
@@ -1125,6 +1150,40 @@ function phaseIdIn(model: ModelState, ref: string): string {
   const byName = org.phases.find((p) => p.entry.name.trim().toLowerCase() === low);
   if (byName) return byName.id;
   throw new ScriptRunError(`There is no phase "${ref}". The phases, in order: ${org.phases.map((p) => `${p.entry.name} (${p.id})`).join(", ")}. Read them with reads: { kinds: ["organization"] } or { all: true }.`);
+}
+
+type ScriptAssemblyLayer = { readonly materialId: string; readonly thickness: Measure };
+type AssemblyThermalOptions = { readonly includeAirFilms?: boolean };
+
+/** `building.assemblyThermal`: layers alone (add-on materials), or the script's ctx first with layers or a layer set id. */
+interface AssemblyThermalFn {
+  (layers: readonly ScriptAssemblyLayer[], opts?: AssemblyThermalOptions): AssemblyThermalSummary;
+  (ctx: ScriptContext, layersOrLayerSetId: readonly ScriptAssemblyLayer[] | string, opts?: AssemblyThermalOptions): AssemblyThermalSummary;
+}
+
+function assemblyThermal(
+  first: ScriptContext | readonly ScriptAssemblyLayer[],
+  second?: readonly ScriptAssemblyLayer[] | string | AssemblyThermalOptions,
+  third?: AssemblyThermalOptions,
+): AssemblyThermalSummary {
+  const withCtx = !Array.isArray(first) && mayBeScriptContext(first);
+  const ctx = withCtx ? (first as ScriptContext) : undefined;
+  const subject = withCtx ? second : first;
+  const opts = (withCtx ? third : second) as AssemblyThermalOptions | undefined;
+  const elements = ctx ? onWorkingIfAny(ctx, (model) => model.elements) : undefined;
+  const thermalOpts = { ...(opts?.includeAirFilms !== undefined ? { includeAirFilms: opts.includeAirFilms } : {}), ...(elements ? { elements } : {}) };
+  if (typeof subject === "string") {
+    const set = ctx ? (onWorkingIfAny(ctx, (model) => layerSetIn(model.elements, subject)) ?? layerSetIn(undefined, subject)) : layerSetIn(undefined, subject);
+    if (!set) {
+      throw new ScriptRunError(`building.assemblyThermal: unknown layer set "${subject}". List them with rendering.layerSets(ctx); save one with rendering.defineLayerSet(ctx, …).`);
+    }
+    return assemblyThermalSummary(set, thermalOpts);
+  }
+  if (!Array.isArray(subject)) {
+    throw new ScriptRunError("building.assemblyThermal takes layers ([{ materialId, thickness }]), or ctx then layers or a layer set id.");
+  }
+  const parsed: MaterialLayer[] = (subject as readonly ScriptAssemblyLayer[]).map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
+  return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, thermalOpts);
 }
 
 export const building = {
@@ -2059,8 +2118,11 @@ export const building = {
   moveWallEnd(ctx: ScriptContext, wallId: string, end: "start" | "end", to: PlanPoint, opts?: { readonly disjoin?: boolean }): void {
     ctx.edit({ type: "move_line_end", elementId: wallId, end, to: planMm(to, "Wall end"), ...(opts?.disjoin ? { disjoin: true } : {}) });
   },
-  /** Every material registered in the active add-ons (`kernel.material`), including visual and building-envelope thermal-mass properties. */
-  materials(): readonly {
+  /**
+   * Every material registered in the active add-ons (`kernel.material`), including visual and building-envelope thermal-mass properties.
+   * Pass the script's `ctx` to list the model's own materials too (`rendering.defineMaterial`), after the add-ons'.
+   */
+  materials(ctx?: ScriptContext): readonly {
     readonly id: string;
     readonly name: string;
     readonly category?: string;
@@ -2071,7 +2133,10 @@ export const building = {
     readonly specificHeatJPerKgK?: number;
     readonly shgc?: number;
   }[] {
-    return allMaterials().map((m) => ({
+    const list = ctx !== undefined && mayBeScriptContext(ctx)
+      ? (onWorkingIfAny(ctx, (model) => [...allMaterials(), ...projectMaterials(model)]) ?? allMaterials())
+      : allMaterials();
+    return list.map((m) => ({
       id: m.id,
       name: m.name,
       ...(m.category ? { category: m.category } : {}),
@@ -2083,11 +2148,13 @@ export const building = {
       ...(m.shgc !== undefined ? { shgc: m.shgc } : {}),
     }));
   },
-  /** Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered materials. */
-  assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary {
-    const parsed: MaterialLayer[] = layers.map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
-    return assemblyThermalSummary({ id: "script-assembly", layers: parsed }, opts);
-  },
+  /**
+   * Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from material conductivities.
+   *
+   * `building.assemblyThermal(layers, opts)` reads the add-ons' materials. `building.assemblyThermal(ctx, layers, opts)` also reads
+   * the model's own (`project.…`), and `building.assemblyThermal(ctx, "project.stucco_cmu_ci")` reads a saved layer set by id.
+   */
+  assemblyThermal: assemblyThermal as AssemblyThermalFn,
   /**
    * Inspects the resolved envelope assembly & thermal metadata of a wall, slab,
    * roof, ceiling, opening, or `element_type` in the working model: authored
@@ -2132,7 +2199,7 @@ export const building = {
 
       const matPick = pickVal(MATERIAL_ID_KEY);
       const materialId = typeof matPick.value === "string" ? matPick.value : undefined;
-      const matDef = materialId ? materialOf(materialId) : undefined;
+      const matDef = materialId ? (materialIn(model.elements, materialId) ?? undefined) : undefined;
       const layerSetPick = pickVal(MATERIAL_LAYER_SET_KEY);
       const materialLayerSetId = typeof layerSetPick.value === "string" ? layerSetPick.value : undefined;
       const boundaryPick = pickVal(ELEMENT_BOUNDARY_CONDITION_KEY);
@@ -3225,7 +3292,12 @@ export interface PlaceSpec {
   readonly mark?: string;
   readonly mount?: PlacePart["mount"];
   readonly values?: NonNullable<PlacePart["values"]>;
-  /** Stands on a slab or roof (its id): the part's base follows the slab's top. */
+  /**
+   * Stands on a slab or roof (its id): the part's base follows the slab's top.
+   * Over an opening in the slab its footprint decides: a curb whose edge bears
+   * on the slab round the opening (a fan over a shaft) stands on it; one with
+   * none of the slab under it is flagged as over an opening.
+   */
   readonly onSlab?: string;
   /**
    * Mounts flush on a wall finish face (`{ wall, along?, side?, toward?, offset? }`
@@ -3378,6 +3450,52 @@ export const equipment = {
     if (ids.length === 0) throw new ScriptRunError("equipment.changeType needs at least one part.");
     const command: SetPartType = { type: "set_part_type", partIds: ids, ...partTypeRef(ctx, spec.type, "equipment.changeType") };
     ctx.edit(command);
+  },
+
+  /**
+   * Moves placed parts to another level (`set_part_level`). Each keeps its id,
+   * type, mark, values, plan position, rotation, its service links and the
+   * runs joined to it. `keep: "offset"` (default) keeps its height above the
+   * level, so it goes up or down with the level change, and a plumb riser
+   * joined to it stretches or shrinks to follow; `keep: "elevation"` keeps
+   * where it is in the building and works out its height above the new level.
+   * `onSlab` names the slab it stands on at the new level (null: none);
+   * left out, its host is kept, and a part that stood on its slab is refused
+   * if it wouldn't still stand on it. A level run or fitting joined to it that
+   * would have to move with it (and stay on the old level) is refused, naming
+   * the connector and the run. One edit, one undo step.
+   */
+  changeLevel(ctx: ScriptContext, spec: ChangeLevelSpec): ChangedLevel {
+    assertKnownOptions(spec, CHANGE_LEVEL_OPTIONS, "equipment.changeLevel");
+    const list = typeof spec.parts === "string" || !Array.isArray(spec.parts) ? [spec.parts as string | PlacedPart] : (spec.parts as readonly (string | PlacedPart)[]);
+    const ids = list.map((p) => (typeof p === "string" ? p : p.id));
+    if (ids.length === 0) throw new ScriptRunError("equipment.changeLevel needs at least one part.");
+    if (spec.keep !== undefined && spec.keep !== "offset" && spec.keep !== "elevation") {
+      throw new ScriptRunError(`equipment.changeLevel keep is "offset" (its height above the level, the default) or "elevation" (where it is in the building), not "${String(spec.keep)}".`);
+    }
+    const levelId = levelOf(ctx, spec.level);
+    const keep = spec.keep ?? "offset";
+    // Where each one ends up, read before the edit (a recorder with no model behind it reports none).
+    const parts = onWorkingIfAny(ctx, (m) => {
+      const to = m.elements[levelId];
+      if (to?.kind !== "level") return [];
+      return ids.flatMap((id) => {
+        const el = m.elements[id];
+        if (el?.kind !== "part") throw new ScriptRunError(`equipment.changeLevel: "${id}" ${el ? `is a ${el.kind.replace(/_/g, " ")}, not a placed part` : `wasn't found. Read the parts to move (reads.kinds: ["part"]) or check the id`}.`);
+        const from = m.elements[el.levelId];
+        if (from?.kind !== "level") throw new ScriptRunError(`equipment.changeLevel: read the source level of "${id}" with reads.levels: true.`);
+        const { offsetMm, elevationMm } = positionOnNewLevel(from, to, el.offsetMm, keep);
+        return [{ id, fromLevelId: el.levelId as string, offsetMm, elevationMm }];
+      });
+    }) ?? [];
+    ctx.edit({
+      type: "set_part_level",
+      ids,
+      levelId,
+      ...(spec.keep !== undefined ? { keep: spec.keep } : {}),
+      ...(spec.onSlab !== undefined ? { host: spec.onSlab === null ? null : { kind: "slab" as const, elementId: spec.onSlab } } : {}),
+    });
+    return { levelId, keep, parts };
   },
 
   /**

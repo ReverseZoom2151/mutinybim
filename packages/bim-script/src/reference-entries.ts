@@ -1540,15 +1540,15 @@ export default defineScript({
   },
   {
     name: "building.materials",
-    summary: "List every material registered in the active add-ons (`kernel.material`), with visual and building-envelope thermal properties.",
-    signature: "materials(): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly shgc?: number }[]",
+    summary: "List every material registered in the active add-ons (`kernel.material`), with visual and building-envelope thermal properties. Pass `ctx` to include the model's own project materials.",
+    signature: "materials(ctx?: ScriptContext): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly shgc?: number }[]",
     example: layout(`    const mats = building.materials();\n    if (mats.length === 0) throw new Error("expected architectural materials");\n    ctx.report("Materials", { count: mats.length });`),
     topics: ["material", "color", "texture", "poche", "thermal", "envelope", "architecture"],
   },
   {
     name: "building.assemblyThermal",
-    summary: "Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities.",
-    signature: "assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary",
+    summary: "Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from material conductivities. Layers alone read the add-ons' materials; with `ctx` first it also reads the model's own (`project.…`), and takes a saved layer set id (an add-on's or the model's).",
+    signature: "assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary;\n  assemblyThermal(ctx: ScriptContext, layersOrLayerSetId: readonly { readonly materialId: string; readonly thickness: Measure }[] | string, opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary",
     example: layout(`    const env = building.assemblyThermal([{ materialId: "architecture.brick_red", thickness: units.in(4) }, { materialId: "architecture.batt_insulation", thickness: units.in(5.5) }, { materialId: "architecture.gypsum_partition", thickness: units.in(0.625) }]);\n    if (env.rImperial <= 0) throw new Error("expected positive R-value");\n    ctx.report("Thermal", { rImperial: env.rImperial });`),
     topics: ["envelope", "thermal", "r-value", "u-value", "insulation", "energy", "architecture"],
   },
@@ -1578,7 +1578,8 @@ export default defineScript({
     summary: "Unpin / unlock previously locked elements (building, structure, parts, or MEP runs).",
     signature: "unlock(ctx: ScriptContext, elementIds: string | readonly string[]): void",
     example: layout(`${WALLS}\n    building.lock(ctx, walls.element(1));\n    building.unlock(ctx, walls.element(1));`),
-    topics: ["unlock", "unpin", "selection", "architecture"],
+    searchPhrases: ["unlock a pinned wall", "unpin an element", "unlock a locked element", "unlock before merging"],
+    topics: ["unlock", "unpin", "selection", "architecture", "pinned", "locked"],
   },
   {
     name: "building.lockCategory",
@@ -1862,10 +1863,10 @@ export default defineScript({
   },
   {
     name: "equipment.place",
-    summary: "Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits. `height` is the part's base above the level; for the built-in panelboards and switchboards at version 2 (`builtin:panelboard-125-208-1ph@2`, `builtin:panelboard-225-480@2`, `builtin:panelboard-225-mcb@2`, `builtin:panelboard-225-480-mcb@2`, `builtin:switchboard-800-480@2`) that is the bottom of the enclosure, so a 30 in. load center with its top at 6'-6\" takes `height: units.in(48)`. Version 1 of those types drew the enclosure 300 mm above `height` and had no NEC 110.26(E) dedicated space; it stays readable for models that placed it, and placing it reports which version is current. Version 2 also carries the dedicated space above the enclosure (width and depth of the equipment, 6 ft up or to the structure above), so checks.clashes types ['dedicated_space'] flags a duct or pipe in it. Their working space (NEC 110.26(A)) is in front of the door: the part's +Y side, which the clearance data names face \"left\" (part frame: x along the part, y to its left). `values` names the type's instance parameters: a name it lacks is refused before any edit, saying what the type takes and how to declare it (an air terminal drawn with `parts.part` gets `airflow` and `room` from `part.terminalParams()`). Wall caps and intake hoods (`builtin:wall-cap-4@1`, `builtin:intake-hood-6@1`) mount on the outside face of a wall with `onWall: { wall, along, side }`.",
+    summary: "Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector(\"supply\")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `\"nearest\"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits. `height` is the part's base above the level; for the built-in panelboards and switchboards at version 2 (`builtin:panelboard-125-208-1ph@2`, `builtin:panelboard-225-480@2`, `builtin:panelboard-225-mcb@2`, `builtin:panelboard-225-480-mcb@2`, `builtin:switchboard-800-480@2`) that is the bottom of the enclosure, so a 30 in. load center with its top at 6'-6\" takes `height: units.in(48)`. Version 1 of those types drew the enclosure 300 mm above `height` and had no NEC 110.26(E) dedicated space; it stays readable for models that placed it, and placing it reports which version is current. Version 2 also carries the dedicated space above the enclosure (width and depth of the equipment, 6 ft up or to the structure above), so checks.clashes types ['dedicated_space'] flags a duct or pipe in it. Their working space (NEC 110.26(A)) is in front of the door: the part's +Y side, which the clearance data names face \"left\" (part frame: x along the part, y to its left). `onSlab` (a slab id) makes the slab its host. Over an opening in that slab its footprint decides: a curb or base whose edge bears on the slab round the opening (an exhaust fan over a shaft, a roof hatch) stands on the slab, and checks.clashes types ['placement'] passes it (an info note when the opening runs out past the footprint); one with none of the slab under its footprint is a floating-equipment warning that it is over an opening in its host slab, told apart from a host that is gone (see the fan-over-shaft-opening example). `values` names the type's instance parameters: a name it lacks is refused before any edit, saying what the type takes and how to declare it (an air terminal drawn with `parts.part` gets `airflow` and `room` from `part.terminalParams()`). Wall caps and intake hoods (`builtin:wall-cap-4@1`, `builtin:intake-hood-6@1`) mount on the outside face of a wall with `onWall: { wall, along, side }`.",
     signature: "place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mount?: Exclude<SubsystemMount, \"as_drawn\">; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | \"nearest\"; zone?: string; id?: string }): PlacedPart",
     example: route(`    const rtu = equipment.place(ctx, { level: "L1", type: "acme.rtu.10t", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });\n    routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, from: rtu.connector("supply"), points: [{ x: units.ft(20), y: units.ft(0) }] });`),
-    topics: ["place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall host", "onWall", "receptacle", "switch", "connect equipment", "library part", "built-in part", "panel mounting height", "panelboard height", "bottom of enclosure", "dedicated space", "NEC 110.26", "values", "has no parameter", "wall cap", "sidewall register"],
+    topics: ["place equipment", "rooftop unit", "rtu", "water heater", "panel", "fixture", "device", "wall mount", "wall host", "onWall", "onSlab", "slab host", "over an opening", "receptacle", "switch", "connect equipment", "library part", "built-in part", "panel mounting height", "panelboard height", "bottom of enclosure", "dedicated space", "NEC 110.26", "values", "has no parameter", "wall cap", "sidewall register"],
   },
   {
     name: "equipment.hostOnWall",
@@ -1903,6 +1904,13 @@ export default defineScript({
     signature: "changeType(ctx: ScriptContext, spec: { parts: string | readonly string[]; type: string }): void",
     example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });\n    const placed = equipment.place(ctx, { level, type: "builtin:disconnect-fused-60-480@1", at: { x: units.ft(8), y: units.ft(4) }, mark: "P2", values: { panel_name: "P2" } });\n    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@2" });`),
     topics: ["change type", "panelboard", "swap disconnect", "single line", "symbol", "equipment type"],
+  },
+  {
+    name: "equipment.changeLevel",
+    summary: "Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`). Each keeps its id, type, mark, values, plan position, rotation, the service links it feeds or is served by, and the runs joined to it. `keep: \"offset\"` (default) keeps its height above the level, so it goes up or down with the level change and a plumb riser joined to it stretches or shrinks; `keep: \"elevation\"` keeps where it is in the building and works out its height above the new level. `onSlab` names the slab it stands on at the new level (null: none); left out, its host is kept, and a part that stood on its slab is refused if it wouldn't still stand on it. A level duct or pipe, or a fitting, joined to it that would have to move with it and stay on the old level is refused, naming the connector and the run. Returns each part's new height above the level and elevation, mm. Not delete-and-place: nothing is rebuilt (example `change-level`).",
+    signature: "changeLevel(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; level: string; keep?: \"offset\" | \"elevation\"; onSlab?: string | null }): { levelId: string; keep: \"offset\" | \"elevation\"; parts: readonly { id: string; fromLevelId: string; offsetMm: number; elevationMm: number }[] }",
+    example: KIT_EXAMPLE_SOURCES["change-level"] ?? "",
+    topics: ["change level", "changeLevel", "set_part_level", "move to another level", "move to level", "relevel", "re-level", "roof lowered", "new roof level", "move roof equipment", "rooftop equipment", "keep elevation", "keep offset", "onSlab", "cap slab", "service link kept", "level revision", "wrong level"],
   },
   {
     name: "documents.reviewAudienceDates",
@@ -2120,10 +2128,10 @@ export default defineScript({
   },
   {
     name: "documents.view3d",
-    summary: "A saved 3D view with its 3D crop box, live projection (`perspective` or `orthographic`), and camera (`lookFrom` corner/side preset or explicit `eye`/`target`, vertical lens angle `fovDeg` in 5–120°, and `orthoHeight`). `fitElements` (or `fitRegion`) fits the crop box to those elements, grown to the levels and grid lines around them, and the camera aims at that box; give an explicit `cropBox` instead to set it exactly. With neither, the box is the whole model: its plan extent, from a foot under its deepest body (a basin, pit, sump or footing set below the lowest level; otherwise a foot under the lowest level) up to a storey above its top level (or a foot past anything higher). Printed and rendered, it clips to the box and shows linked models as halftone context. Returns the view's id. Worked example: `pipe-iso-in-context`.",
+    summary: "A saved 3D view with its 3D crop box, live projection (`perspective` or `orthographic`), and camera (`lookFrom` corner/side preset or explicit `eye`/`target`, vertical lens angle `fovDeg` in 5–120°, and `orthoHeight`). `fitElements` (or `fitRegion`) fits the crop box to those elements, grown to the levels and grid lines around them, and the camera aims at that box; give an explicit `cropBox` instead to set it exactly. With neither, the box is the whole model: its plan extent, from a foot under its deepest body (a basin, pit, sump or footing set below the lowest level; otherwise a foot under the lowest level) up to a storey above its top level (or a foot past anything higher). Printed and rendered, it clips to the box, draws floor slabs (with their holes and slopes), roofs and ceilings as solids whose edges print and which hide what is behind them, and shows linked models as halftone context. Returns the view's id. Worked examples: `pipe-iso-in-context`, `printed-3d-floors`.",
     signature: "view3d(ctx: ScriptContext, spec: View3dSpec): string",
     example: layout(`${WALLS}\n    const v = documents.view3d(ctx, { name: "South-East Perspective", lookFrom: "south_east", fovDeg: 55, projection: "perspective" });\n    const sheet = documents.sheet(ctx, { number: "A-501", name: "3D Views" });\n    documents.place(ctx, sheet, v, { x: units.mm(420), y: units.mm(300) });`),
-    topics: ["view", "3d view", "camera", "perspective", "orthographic", "field of view", "fov", "isometric", "3d crop box", "fit elements", "pipe iso", "coordination iso", "linked model context", "zoom to selection"],
+    topics: ["view", "3d view", "camera", "perspective", "orthographic", "field of view", "fov", "isometric", "3d crop box", "fit elements", "pipe iso", "coordination iso", "linked model context", "zoom to selection", "printed 3d view", "hidden line", "floor in 3d", "roof in 3d", "ceiling in 3d"],
   },
   {
     name: "documents.setCamera3d",
@@ -2622,10 +2630,10 @@ export default defineScript({
   },
   {
     name: "documents.renderView",
-    summary: "Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer. Crop with one of: regionMm, paper millimetres from the image's top-left corner, the same on every view and sheet (the answer's region_mm is in these units; the view's paper is its crop at its scale plus a 10 mm margin); modelRegion, model coordinates (plan x/y; give z too for a section or elevation, which shows z up the page), which the host places on the view's paper through the view's own mapping; or around: [ids] (with padding, default 1 m), the elements' boxes. Every coordinate is a number of millimetres or a length (units.ft(53.5)). A region off the view's paper is refused in words (render_note) rather than shrunk to a corner. A saved 3D view prints from its camera, clipped to its 3D crop box, with linked models (the architect's IFC) as halftone context unless `linkedModels: false`.",
+    summary: "Queues a PNG image of one view (by id or exact name) to be rasterized by the host and returned directly in bim_run_script's answer. Crop with one of: regionMm, paper millimetres from the image's top-left corner, the same on every view and sheet (the answer's region_mm is in these units; the view's paper is its crop at its scale plus a 10 mm margin); modelRegion, model coordinates (plan x/y; give z too for a section or elevation, which shows z up the page), which the host places on the view's paper through the view's own mapping; or around: [ids] (with padding, default 1 m), the elements' boxes. Every coordinate is a number of millimetres or a length (units.ft(53.5)). A region off the view's paper is refused in words (render_note) rather than shrunk to a corner. A saved 3D view prints from its camera, clipped to its 3D crop box (one saved without a box frames the heights it prints, not a fixed 0–30 ft), with floor slabs, roofs and ceilings drawn as solids that hide what is behind them, and linked models (the architect's IFC) as halftone context unless `linkedModels: false`.",
     signature: "renderView(ctx: ScriptContext, viewRef: string, opts?: { label?: string; regionMm?: RenderBox; modelRegion?: RenderBox; around?: readonly string[]; padding?: Measure; highlightIds?: readonly string[]; linkedModels?: boolean; dpi?: number; maxPx?: number }): ScriptRenderRequest",
     example: layout(`${PLAN}\n    documents.renderView(ctx, plan, { dpi: 150 });\n    // The same plan cropped to model coordinates: a 20 ft x 15 ft corner of the building.\n    documents.renderView(ctx, plan, { label: "Corner", modelRegion: { min: { x: units.ft(0), y: units.ft(0) }, max: { x: units.ft(20), y: units.ft(15) } }, dpi: 200 });`),
-    topics: ["render view", "view image", "png", "visual check", "crop render", "regionMm", "modelRegion", "render around elements", "zoom view image", "paper millimetres", "paper mm", "3d render", "iso render", "linked model context", "linked IFC walls"],
+    topics: ["render view", "view image", "png", "visual check", "crop render", "regionMm", "modelRegion", "render around elements", "zoom view image", "paper millimetres", "paper mm", "3d render", "iso render", "linked model context", "linked IFC walls", "hidden line", "printed 3d view"],
   },
   {
     name: "documents.exportModel",
@@ -3110,10 +3118,10 @@ export default defineScript({
   },
   {
     name: "routes.fittingSlots",
-    summary: "The `fittings` slots a route of `domain` on a system of `systemKind` fills, so `routes.along`, `routes.branch` and `routes.drop` name one the kernel will use. Duct and conduit: `elbow_rect`, `elbow_round`, `elbow_oval`, transitions, branches, `cap`, `offset`. Pressure pipe (water, gas, vent): `pipe_elbow_90`, `pipe_elbow_45`, `pipe_tee`, `pipe_reducer`, `pipe_cap`. A gravity drain picks each turn by how the flow changes direction: `drain_turn_vh` (a vertical drop turning level, the closet bend under a water closet), `drain_turn_hv`, `drain_turn_hh`, `drain_turn_45`, then `drain_branch_hv`, `drain_branch_hh`, `pipe_reducer`, `pipe_cap`. A route naming any other slot is refused with this list rather than ignored. On a drain `pipe_elbow_90` / `pipe_elbow_45` still name one family for every turn it is made for.",
+    summary: "The `fittings` slots a route of `domain` on a system of `systemKind` fills, so `routes.along`, `routes.branch` and `routes.drop` name one the kernel will use. Duct and conduit: `elbow_rect`, `elbow_round`, `elbow_oval`, transitions, branches, `cap`, `offset`. Pressure pipe (water, gas, vent): `pipe_elbow_90`, `pipe_elbow_45`, `pipe_tee`, `pipe_reducer`, `pipe_cap`. A gravity drain picks each turn by how the flow changes direction: `drain_turn_vh` (a vertical drop turning level, the closet bend under a water closet), `drain_turn_hv`, `drain_turn_hh`, `drain_turn_45`, then `drain_branch_hv`, `drain_branch_hh`, `pipe_reducer`, `pipe_cap`. The drain refuses `pipe_tee`. Omit the branch pick for automatic matching by angle and flow. A square branch into a stack can name `drain_branch_hv`, a level branch `drain_branch_hh`. On a drain `pipe_elbow_90` / `pipe_elbow_45` still name one family for every turn it is made for.",
     signature: "fittingSlots(ctx: ScriptContext, spec: { domain: \"duct\" | \"pipe\" | \"conduit\" | \"profile\"; systemKind: string }): readonly string[]",
     example: KIT_EXAMPLE_SOURCES["wc-closet-bend"]!,
-    topics: ["fittings", "fittings slot", "slot", "elbow slot", "drain_turn_vh", "drain_turn_hh", "pipe_elbow_90", "elbow_round", "elbow_pipe", "closet bend", "water closet", "take-out", "which key"],
+    topics: ["fittings", "fittings slot", "slot", "elbow slot", "pipe_tee", "drain_branch_hv", "drain_branch_hh", "drain branch", "sloped drain", "sanitary", "drain_turn_vh", "drain_turn_hh", "pipe_elbow_90", "elbow_round", "elbow_pipe", "closet bend", "water closet", "take-out", "which key"],
   },
   {
     name: "parts.previewParameterDefinitions",
@@ -4335,11 +4343,11 @@ export default defineScript({
   },
   {
     name: "branches.mergeInto",
-    summary: "Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Each conflict's `words` name the two branches (never Main) and end with how to settle it: resolve, then preview the merge again. Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` closes the source afterwards. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.",
+    summary: "Requests merging one hosted branch into another: `source` (default: the current branch) into `target` (id or exact name), with a field-level three-way merge from where they last agreed (the fork point, or the last merge between them). The preview lists creates, edits, deletes and structured conflicts (element ids and fields); resolve them with `resolutions` (`ours` = target, `theirs` = source, `custom` + `value`). A person approves every merge, which lands as one revision on the target, keeping element ids. Removing a level, host, type or system that the target's new or changed records still stand on is a `deleted_on_branch` conflict on the removed record with `dependentIds` (the records that use it), never a silent orphan: `ours` keeps it; move or remove those records first to take the removal. A carried record that uses something the target removed is a `deleted_on_main` conflict. Each conflict's `words` name the two branches (never Main) and end with how to settle it: resolve, then preview the merge again. An element the merge would change that is locked or pinned on the target (its own lock: existing conditions or issued work; or a locked element, group or category) is a `locked_on_target` conflict with `lock` (`kind`, `reason`, `by`), named in the preview because landing it would be refused: release the lock on the target first (`building.unlock` for a pin, the editor for element, group or category locks), or keep the target's copy with `ours`. `ours` on the whole element also applies to an element without a conflict (created, changed, auto-merged or removed by the source): its incoming change and connections are left out. The answer's `resolutions` reports each one as `applied`, `not_applied` (with words) or `unmatched` (no such id in this merge). Long id lists in the answer show the first 50 with `<list>_count`. `closeSource: true` also requires edit access to the source and closes it after the merge. Refused when the target is Main: Main only changes through `branches.proposeMerge`. Run in its own script without model edits.",
     signature: "mergeInto(ctx: ScriptContext, spec: BranchMergeIntoSpec): void",
-    example: layout(`    branches.mergeInto(ctx, {\n      source: "Plumbing",\n      target: "Unified construction set",\n      summary: "Condensate interface",\n      // Settle a conflict (ours = target, theirs = source):\n      // resolutions: [{ elementId: "sd-1", choose: "theirs" }],\n    });\n    ctx.label("Merge Plumbing into the unified construction set");`, "{}"),
-    searchPhrases: ["into another branch", "merge into another branch", "merge branch into branch", "combine branches", "integrate trade branches", "trade branch into unified branch", "merge deleted level conflict", "orphaned elements after merge"],
-    topics: ["into another branch", "branch to branch", "integrate", "coordination", "parent branch", "resolutions", "conflicts"],
+    example: layout(`    branches.mergeInto(ctx, {\n      source: "Plumbing",\n      target: "Unified construction set",\n      summary: "Condensate interface",\n      // Settle a conflict (ours = target, theirs = source):\n      // resolutions: [{ elementId: "sd-1", choose: "theirs" }],\n      // Keep the target's copy of an element (a pinned wall, or any change without a conflict):\n      // resolutions: [{ elementId: "wall-1", choose: "ours" }],\n    });\n    ctx.label("Merge Plumbing into the unified construction set");`, "{}"),
+    searchPhrases: ["into another branch", "merge into another branch", "merge branch into branch", "combine branches", "integrate trade branches", "trade branch into unified branch", "merge deleted level conflict", "orphaned elements after merge", "merge refused locked element", "merge pinned element on target", "locked on target", "keep target copy ours", "resolution ignored", "auto merged ours"],
+    topics: ["into another branch", "branch to branch", "integrate", "coordination", "parent branch", "resolutions", "conflicts", "locked", "pinned", "locked_on_target"],
   },
   {
     name: "branches.rebase",
@@ -4421,7 +4429,7 @@ export default defineScript({
   },
   {
     name: "rendering.materials",
-    summary: "Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs) with optional pattern or search filter.",
+    summary: "Lists registered PBR materials (including clearcoat, IOR, transmission, sheen, emissive, and external texture map URIs), then the model's own project materials (`project: true`), with optional pattern or search filter. Thermal fields (conductivity, density, specific heat, solar reflectance, emittance) come along when set.",
     signature: "materials(ctx: ScriptContext, filter?: RenderingMaterialFilter): readonly RenderingMaterialInfo[]",
     example: layout(`    const mats = rendering.materials(ctx, { pattern: "wood" });\n    ctx.report("Wood PBR materials", { count: mats.length, ids: mats.map((m) => m.id) });`, "{}"),
     topics: ["rendering", "pbr", "materials", "textures", "realistic", "clearcoat", "sheen"],
@@ -4435,7 +4443,7 @@ export default defineScript({
   },
   {
     name: "rendering.layerSets",
-    summary: "Lists registered multi-layer material assemblies (`kernel.material_layer_set`) with total thickness, ISO 6946 R-value / U-value, and exterior/interior finish material ids.",
+    summary: "Lists registered multi-layer material assemblies (`kernel.material_layer_set`), then the model's own project layer sets (`project: true`), with total thickness, ISO 6946 R-value / U-value, exterior/interior finish material ids, and any layer material with no conductivity.",
     signature: "layerSets(ctx: ScriptContext, filter?: RenderingLayerSetFilter): readonly RenderingLayerSetInfo[]",
     example: layout(`    const sets = rendering.layerSets(ctx, { query: "cedar" });\n    ctx.report("Cedar assemblies", sets);`, "{}"),
     topics: ["rendering", "assembly", "layer set", "envelope", "r-value", "u-value", "wall", "slab", "roof"],
@@ -4449,10 +4457,45 @@ export default defineScript({
   },
   {
     name: "rendering.setLayerSet",
-    summary: "Validates a registered `kernel.material_layer_set` id and assigns (or clears with null) `values[\"material.layer_set\"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.",
+    summary: "Validates a layer set id (an add-on's `kernel.material_layer_set` or the model's own `project.…`) and assigns (or clears with null) `values[\"material.layer_set\"]` on one or more elements, driving automatic exterior/interior/top/bottom 3D face finishes and thermal calcs.",
     signature: "setLayerSet(ctx: ScriptContext, elementIds: string | readonly string[], layerSetId: string | null): void",
     example: layout(`    const lv = building.level(ctx, { name: "Level 1", elevation: units.m(0) });\n    const w = building.wall(ctx, { level: lv, from: { x: units.m(0), y: units.m(0) }, to: { x: units.m(6), y: units.m(0) }, height: units.m(3), thickness: units.mm(200) });\n    rendering.setLayerSet(ctx, w, "architecture.ext_wall_cedar_rainscreen");`, "{ levels: true }"),
     topics: ["rendering", "assembly", "layer set", "multi-face", "thermal", "r-value", "wall", "slab", "roof"],
+  },
+  {
+    name: "rendering.defineMaterial",
+    summary: "Saves (or changes) a material of the model's own, `project.<word>`: colour, roughness, metalness, a procedural pattern at a real tile size, and thermal data (conductivity or R per inch, density, specific heat, solar reflectance, emittance) plus credit and licence. A model record: it syncs, branches, merges and undoes, and every reader resolves it (renderer, plan poché, `building.assemblyThermal`, the EnergyPlus compile). Returns its id.",
+    signature: "defineMaterial(ctx: ScriptContext, spec: RenderingProjectMaterialSpec): string",
+    example: KIT_EXAMPLE_SOURCES["project-materials-assemblies"] ?? "",
+    topics: ["project material", "custom material", "define material", "new material", "finish", "stucco", "stone", "tile", "wood", "pbr", "r per inch", "conductivity", "cool roof", "solar reflectance", "emittance", "license", "credit"],
+  },
+  {
+    name: "rendering.defineLayerSet",
+    summary: "Saves (or changes) a layered wall, floor or roof assembly of the model's own, `project.<word>`: layers exterior (or top) first, each a material (an add-on's or a project one: every id must exist), a thickness and a function. Assign it with `rendering.setLayerSet`; the outer layer is the rendered surface and the layers give R and U. Returns its id.",
+    signature: "defineLayerSet(ctx: ScriptContext, spec: RenderingProjectLayerSetSpec): string",
+    example: KIT_EXAMPLE_SOURCES["project-materials-assemblies"] ?? "",
+    topics: ["project assembly", "layer set", "wall assembly", "roof assembly", "floor assembly", "wall type", "roof type", "continuous insulation", "ci", "air barrier", "r-value", "u-value", "energy code"],
+  },
+  {
+    name: "rendering.libraryEntry",
+    summary: "The material library save body for one of the model's own materials: the definition, credit and licence, never the project. Writes nothing: a person saves it from the Material panel (\"Save to my library\", their own library across their projects). A `community` body is a proposal for the open library that a maintainer reviews: it needs an author and Apache-2.0.",
+    signature: "libraryEntry(ctx: ScriptContext, id: string, opts?: RenderingLibraryEntryOptions): Readonly<Record<string, unknown>>",
+    example: layout(`    const id = rendering.defineMaterial(ctx, { id: "project.terracotta_tile", name: "Terracotta clay tile", color: "#b5603a", pattern: "tile", tile: units.mm(300), thermalConductivityWPerMK: 1, provenance: { author: "Example designer", license: "Apache-2.0" } });\n    ctx.report("Personal library body", rendering.libraryEntry(ctx, id));\n    ctx.report("Community proposal", rendering.libraryEntry(ctx, id, { scope: "community" }));`, "{}"),
+    topics: ["material library", "save to library", "promote material", "share material", "community library", "public library", "license", "apache-2.0", "credit", "author"],
+  },
+  {
+    name: "rendering.removeMaterial",
+    summary: "Deletes one of the model's own materials. Refused, naming what uses it, while an element, a type, a part body or a project layer set names it.",
+    signature: "removeMaterial(ctx: ScriptContext, id: string): void",
+    example: layout(`    const id = rendering.defineMaterial(ctx, { id: "project.sample_paint", name: "Sample paint", color: "#5b7b6f" });\n    rendering.removeMaterial(ctx, id);\n    ctx.report("Removed", rendering.material(ctx, id) === null);`, "{}"),
+    topics: ["delete material", "remove material", "project material"],
+  },
+  {
+    name: "rendering.removeLayerSet",
+    summary: "Deletes one of the model's own layer sets. Refused, naming what uses it, while an element or a type names it.",
+    signature: "removeLayerSet(ctx: ScriptContext, id: string): void",
+    example: layout(`    const id = rendering.defineLayerSet(ctx, { id: "project.sample_wall", name: "Sample wall", layers: [{ material: "architecture.cmu_concrete", thickness: units.mm(194), function: "structure" }] });\n    rendering.removeLayerSet(ctx, id);\n    ctx.report("Left", rendering.layerSets(ctx, { query: "project." }).length);`, "{}"),
+    topics: ["delete layer set", "remove assembly", "project layer set"],
   },
   {
     name: "rendering.setFaceMaterials",
@@ -5034,6 +5077,19 @@ const authoredRecipes = defineRecipes([
     example: KIT_EXAMPLE_SOURCES["footing-concrete-volume"]!,
   },
   {
+    name: "A part on its side",
+    task: "part on its side",
+    summary: "Lay a part on its side (mount: \"on_side\"). A part type's extrusion (an outline pushed up: every prism brought in from IFC, and many catalogue parts) then lies along the part's x, its outline the cross-section, from the part's point back along x for the extrusion's height. The 3D view, sections, elevations, picking, clash, mesh export and IFC export keep that shape; plan, tags, travel and quantities read its box, which is its plan rectangle. A prism lying level in an IFC file comes in this way, every face checked; a tilted or slanted one, a cylinder lying down, and a beam, column or member lying down stay linked with the reason.",
+    steps: [
+      "ctx.edit({ type: \"save_part_types\" }) with a definition whose geometry is one { kind: \"extrusion\", profile, z, height }: on its side, the profile's x is the height above the part's base and its y is across.",
+      "equipment.place with mount: \"on_side\" (and rotationDeg to turn it in plan).",
+      "checks.clashes with ids and involving: true: something in the empty part of the outline's box does not clash; through its material it does.",
+    ],
+    uses: ["equipment.place", "checks.clashes"],
+    topics: ["on its side", "on_side", "mount", "lying prism", "laid flat", "extrusion", "cross-section", "clash", "bounding box", "IFC prism", "sleeper", "kerb"],
+    example: KIT_EXAMPLE_SOURCES["part-on-its-side"]!,
+  },
+  {
     name: "Precast concrete framing and its concrete volume",
     task: "precast concrete",
     summary: "Draw a precast parking bay (columns, an L-beam, an inverted-tee girder, double tees and spandrels) with the Structural pack's precast catalogue, then read its concrete volume and weight by member class and price it with a private book.",
@@ -5578,6 +5634,7 @@ const authoredRecipes = defineRecipes([
     steps: [
       "Discover registered PBR materials via `rendering.materials(ctx, { pattern?, query? })`, cross-trade visual assets via `rendering.visualAssets(ctx, { domain?, featured?, query? })`, and multi-layer envelope assemblies via `rendering.layerSets(ctx, { query? })` (which includes total thickness and ISO 6946 R-value / U-value).",
       "Assign an assembly with `rendering.setLayerSet(ctx, elementIds, layerSetId)` (driving exterior/interior/top/bottom 3D finishes and thermal calcs from one source of truth), or override individual faces via `rendering.setFaceMaterials(ctx, elementIds, { exterior, interior, top, bottom })`.",
+      "When no add-on has the finish or assembly, make it in the model: `rendering.defineMaterial(ctx, { id: \"project.<word>\", name, color, roughness, pattern, tile, rPerInch | thermalConductivityWPerMK, … })` and `rendering.defineLayerSet(ctx, { id, name, layers })`. No code change: they are model records every reader resolves (worked example: project-materials-assemblies).",
       "Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: \"glb\" })` while preserving kernel solids for clash/selection/photometrics.",
       "Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.",
       "Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.",
@@ -5588,6 +5645,8 @@ const authoredRecipes = defineRecipes([
       "rendering.attachLibraryAsset",
       "rendering.layerSets",
       "rendering.setLayerSet",
+      "rendering.defineMaterial",
+      "rendering.defineLayerSet",
       "rendering.setFaceMaterials",
       "rendering.attachVisualAsset",
       "rendering.solarPosition",

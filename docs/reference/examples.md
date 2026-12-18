@@ -635,6 +635,96 @@ export default defineScript({
 });
 ```
 
+## Move roof equipment to a lowered roof
+
+Lowers the equipment on a roof by 4'-0" to a new roof level with equipment.changeLevel: EF-1 goes from its cap slab onto the new roof's cap slab and still stands on it, HP-1 keeps its 2'-4" stand and the refrigerant line set it is the source of to AH-1 indoors, and EF-2 takes the exhaust riser from a Level 1 ceiling grille with it (the riser shrinks 4'-0" and stays joined). Each part keeps its id, type, mark, values, position and rotation, in one undo step; keep: "elevation" instead keeps where it is in the building.
+
+Run it: `npm run example -- change-level`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/change-level.ts`](../../packages/bim-script/examples/change-level.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Move roof equipment down to a lowered roof, keeping every link.
+ *
+ * A design revision lowers the roof over a wing by 4'-0". The equipment on it
+ * has to go down to the new roof level:
+ * - EF-1, an exhaust fan standing on a cap slab, goes onto the new roof's cap
+ *   slab and still stands on it;
+ * - HP-1, a heat pump on a 2'-4" stand, is the source of the refrigerant line
+ *   set to AH-1 indoors (a service link); it keeps the link and its stand;
+ * - EF-2, an exhaust fan drawing up a duct riser from a ceiling grille on
+ *   Level 1, takes its riser with it: the riser shrinks 4'-0" and stays joined.
+ *
+ * Demonstrates `equipment.changeLevel` (`set_part_level`): each part keeps its
+ * id, type, mark, values, plan position, rotation, service links and joined
+ * runs; only its level and height change, in one undo step. `keep:
+ * "elevation"` instead keeps where a part is in the building and works out its
+ * height above the new level. A level duct joined to a part that would have to
+ * move with it (and stay on the old level) is refused, naming the connector and
+ * the run; so is a fan left buried in its old cap slab.
+ *
+ * Run it: `npm run example -- change-level`.
+ */
+import { building, defineScript, equipment, mechanical, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const IN = 25.4;
+// An isolated demonstration area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(1600 + x), y: ft(1400 + y) });
+const square = (x: number, y: number, half: number) => [at(x - half, y - half), at(x + half, y - half), at(x + half, y + half), at(x - half, y + half)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "slab", "service_link", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  notes: { publicNote: "Move EF-1, HP-1 and EF-2 from the roof as drawn down to the roof lowered 4'-0\", keeping their links." },
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const highRoof = building.level(ctx, { name: "High Roof", elevation: ft(30) });
+    const lowRoof = building.level(ctx, { name: "Low Roof", elevation: ft(26) });
+
+    // 1. Part types: a roof exhaust fan drawing up through its base, a ceiling grille, a heat pump and an air handler.
+    const box = (size: [number, number, number]) => ({ geometry: [{ kind: "box", center: [0, 0, size[2] / 2], size }], symbol: [{ kind: "rect", center: [0, 0], size: [size[0], size[1]] }] });
+    const duct = (id: string, label: string, z: number, dz: number) =>
+      ({ id, label, domain: "duct", systemKind: "exhaust_air", position: [0, 0, z], direction: [0, 0, dz], shape: "rect", width: 10 * IN, height: 10 * IN });
+    const type = (familyName: string, typeName: string, category: string, connectors: unknown[], size: [number, number, number]) =>
+      ({ familyName, typeName, category, typeParams: [], typeValues: {}, instanceParams: [], connectors, ...box(size), tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "example" } });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Roof equipment",
+      types: [
+        { typeId: "example.relevel.exhaust-fan", definition: type("Roof exhaust fan", "Downblast, 800 cfm", "mechanical_equipment", [duct("inlet", "Inlet", 0, -1)], [762, 762, 610]) },
+        { typeId: "example.relevel.grille", definition: type("Ceiling exhaust grille", "10\"x10\"", "air_terminal", [duct("neck", "Neck", 0, 1)], [305, 305, 76]) },
+        { typeId: "example.relevel.heat-pump", definition: type("Heat pump", "3 ton", "mechanical_equipment", [], [914, 381, 914]) },
+        { typeId: "example.relevel.air-handler", definition: type("Air handler", "3 ton", "mechanical_equipment", [], [559, 533, 1219]) },
+      ],
+    } as never);
+
+    // 2. A cap slab on each roof where EF-1 stands.
+    const capHigh = building.floor(ctx, { id: "relevel-cap-high", level: highRoof, points: square(0, 0, 2), thickness: inch(6) });
+    const capLow = building.floor(ctx, { id: "relevel-cap-low", level: lowRoof, points: square(0, 0, 2), thickness: inch(6) });
+
+    // 3. The equipment on the roof as drawn.
+    const ef1 = equipment.place(ctx, { id: "relevel-ef-1", type: "example.relevel.exhaust-fan", level: highRoof, at: at(0, 0), onSlab: capHigh, mark: "EF-1" });
+    const hp1 = equipment.place(ctx, { id: "relevel-hp-1", type: "example.relevel.heat-pump", level: highRoof, at: at(12, 0), height: units.mm(711), rotationDeg: 90, mark: "HP-1" });
+    const ah1 = equipment.place(ctx, { id: "relevel-ah-1", type: "example.relevel.air-handler", level: l1, at: at(12, 12), mark: "AH-1" });
+    const lineSet = mechanical.linkSystems(ctx, { id: "relevel-ls-1", sourceId: hp1, members: [{ elementId: ah1.id }], description: "Refrigerant line set HP-1 to AH-1" });
+    const ef2 = equipment.place(ctx, { id: "relevel-ef-2", type: "example.relevel.exhaust-fan", level: highRoof, at: at(24, 0), mark: "EF-2" });
+    const grille = equipment.place(ctx, { id: "relevel-eg-1", type: "example.relevel.grille", level: l1, at: at(24, 0), height: ft(9), mark: "EG-1" });
+    routes.along(ctx, { id: "relevel-ex", level: l1, domain: "duct", size: routes.rect(inch(10), inch(10)), system: { id: "relevel-exhaust", kind: "exhaust_air", name: "Toilet exhaust" }, from: grille.connector("neck"), to: ef2.connector("inlet"), points: [] });
+
+    // 4. The roof is lowered 4'-0": EF-1 onto the new cap slab, HP-1 and EF-2 at the same height above the new roof.
+    const fan = equipment.changeLevel(ctx, { parts: ef1, level: lowRoof, onSlab: capLow });
+    const rest = equipment.changeLevel(ctx, { parts: [hp1, ef2], level: lowRoof });
+
+    ctx.report("moved", [...fan.parts, ...rest.parts].map((p) => ({ id: p.id, offsetMm: p.offsetMm, elevationMm: p.elevationMm })));
+    ctx.report("line set kept", { link: lineSet.linkId, source: lineSet.sourceId });
+    ctx.label(`Moved EF-1, HP-1 and EF-2 down to Low Roof (${[...fan.parts, ...rest.parts].map((p) => `${p.id.replace("relevel-", "").toUpperCase()} at ${Math.round(p.elevationMm)} mm`).join(", ")}); the line set and EF-2's riser stay joined`);
+  },
+});
+```
+
 ## Copy a unit to typical floors
 
 Copies unit 1B's supply trunk, its tapped branch, two diffusers and the bulkhead soffit from Level 1 to Levels 2 and 3 in one edit with building.copyToLevels: ids and marks follow the level token (sa-1b-* to sa-2b-*, 1B-SD-1 to 2B-SD-1), heights stay above each floor, links inside the unit are rewired to the copies and the trunk's start on the shared main comes back as an open end per floor.
@@ -1544,6 +1634,89 @@ export default defineScript({
     });
     ctx.note({ publicNote: "Draw a pad and strip footings and read their concrete volume from a footing schedule." });
     ctx.label("Footing concrete takeoff: a pad footing, a strip footing, and a strip footing with no thickness yet");
+  },
+});
+```
+
+## A part on its side keeps its shape
+
+Saves an L-shaped precast unit (an extrusion: a 600 mm foot and upstand, 150 mm thick, 2 m long), lays it on its side with mount: "on_side", and runs two 2 in. pipes along it: one in the L's open corner (inside its box, clear of it: no clash) and one through its foot (a hard clash). A part's extrusion on its side lies along its x, its outline the cross-section; 3D, sections, clash, mesh and IFC export keep that shape, not its box. An IFC prism lying level comes in the same way.
+
+Run it: `npm run example -- part-on-its-side`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/part-on-its-side.ts`](../../packages/bim-script/examples/part-on-its-side.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A part stood on its side keeps its own shape.
+ *
+ * A part type whose solid is an outline pushed up (an extrusion: every prism
+ * brought in from an IFC file, and many catalogue parts) can be placed on its
+ * side (`mount: "on_side"`). Its outline becomes the cross-section, lying
+ * along the part's x. The 3D view, sections, clash, mesh export and IFC
+ * export all keep that shape, never the box around it. A prism lying level in
+ * an IFC file (a sleeper, a kerb, a timber) comes in the same way.
+ *
+ * This script saves an L-shaped precast unit (a 600 mm foot and a 600 mm
+ * upstand, each 150 mm thick, 2 m long), lays it on its side, and runs two
+ * 2 in. pipes along it:
+ *
+ * - OS-1 in the L's open corner: inside the unit's box, clear of the unit. No clash.
+ * - OS-2 through the unit's foot: a hard clash.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- part-on-its-side`.
+ */
+import { building, checks, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const { mm, in: inch } = units;
+// Far from the Showcase campus and the other examples.
+const X0 = 912_000;
+const Y0 = 640_000;
+const TYPE = "example.precast-l-unit";
+// The outline as the type stands: x is its height once laid on its side, y across it.
+const L_OUTLINE: [number, number][] = [[0, -300], [150, -300], [150, 150], [600, 150], [600, 300], [0, 300]];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "on-side-level", name: "On-side example level", elevation: mm(0) });
+    ctx.edit({
+      type: "save_part_types",
+      label: "An L-shaped precast unit",
+      types: [{
+        typeId: TYPE,
+        definition: {
+          familyName: "Precast L unit", typeName: "600 x 600 x 150, 2 m", category: "generic",
+          typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+          geometry: [{ kind: "extrusion", profile: L_OUTLINE, z: 0, height: 2000, material: "architecture.concrete_slab" }],
+          symbol: [{ kind: "polyline", points: L_OUTLINE, closed: true }],
+          tagFields: ["mark"],
+          source: { kind: "script", key: "part-on-its-side" },
+        },
+      }],
+    });
+    // On its side it lies along x from 2 m behind its point to its point; across y from -300 to 300; up z from 0 to 600.
+    // Its foot is z 0 to 150 across the whole width; its upstand y 150 to 300 all the way up. The open corner is the rest.
+    const unit = equipment.place(ctx, { level, type: TYPE, at: { x: mm(X0), y: mm(Y0) }, mount: "on_side", mark: "L-1" });
+
+    const pipe = (mark: string, y: number, z: number) =>
+      routes.along(ctx, {
+        level, domain: "pipe", size: routes.pipe(inch(2), "copper"), height: mm(z),
+        system: { id: `on-side-${mark}`, kind: "domestic_cold_water", name: mark },
+        points: [{ x: mm(X0 - 1800), y: mm(Y0 + y) }, { x: mm(X0 - 200), y: mm(Y0 + y) }],
+      }).segment(1);
+    const clear = pipe("OS-1", 0, 400);
+    const through = pipe("OS-2", 100, 75);
+
+    const hard = (id: string) => checks.clashes(ctx, { ids: [id], types: ["hard"], involving: true }).filter((f) => f.elementIds.includes(unit.id));
+    ctx.report("L unit on its side", {
+      "OS-1 in the open corner": hard(clear).length,
+      "OS-2 through the foot": hard(through).length,
+    });
+    ctx.note({ publicNote: "Lay an L-shaped part on its side and check pipes against its real shape, not its box." });
+    ctx.label("A part on its side: an L-shaped precast unit, a pipe in its open corner and one through its foot");
   },
 });
 ```
@@ -5491,7 +5664,7 @@ export default defineScript({
 
 ## Merge one branch into another
 
-Lists hosted branches with their parents, then starts a trade branch from a shared branch (step "fork"), merges a branch into another branch (step "merge", previewed with creates, edits, deletes and conflicts, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step "rebase"). Main is never a target: it only changes through proposeMerge.
+Lists hosted branches with their parents, then starts a trade branch from a shared branch (step "fork"), merges a branch into another branch (step "merge", previewed with creates, edits, deletes and conflicts, including elements locked or pinned on the target, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step "rebase"). "ours" keeps the target's copy of an element, conflicted or not. Main is never a target: it only changes through proposeMerge.
 
 Run it: `npm run example -- branch-merge-into`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-merge-into.ts`](../../packages/bim-script/examples/branch-merge-into.ts).
 
@@ -5523,11 +5696,20 @@ Run it: `npm run example -- branch-merge-into`, or paste it to an assistant conn
  * conflict's words name the two branches, never Main, and say how to settle
  * it: resolve, then preview the merge again.
  *
+ * An element the source changed that is locked or pinned on the target comes
+ * back as a `locked_on_target` conflict with its `lock` (kind, reason, who
+ * locked it): the landing would be refused, so the preview says so first.
+ * Unlock it on the target (`building.unlock` on that branch), or settle it
+ * with `choose` "ours" on `conflictId`: `ours` on a whole element keeps the
+ * target's copy even when the element has no field conflict. The answer's
+ * `resolutions` says which ones applied and which ids matched nothing.
+ *
  * On Showcase (`npm run demo`), sheet G-708 walks through merging
- * "Plumbing (condensate interface)" into "Unified construction set", and
- * (step 7) "Levels rework (per building)" into it, which conflicts, and
- * (step 8) the unified set into the levels branch, whose conflict names the
- * levels branch as the side that removed the mezzanine.
+ * "Plumbing (condensate interface)" into "Unified construction set",
+ * (step 7) "Levels rework (per building)" into it, which conflicts,
+ * (step 8) "Facade rework (storefront)", whose storefront wall is pinned on
+ * the unified set, and (step 9) the unified set into the levels branch, whose
+ * conflict names the levels branch as the side that removed the mezzanine.
  *
  * Read-only start: npm run example -- branch-merge-into
  */
@@ -9925,6 +10107,142 @@ export default defineScript({
 });
 ```
 
+## Project materials and assemblies
+
+Five project materials saved in the model (render look plus conductivity, density, solar reflectance and emittance), a white stucco on CMU wall with continuous insulation and a cool roof built from them as project layer sets, a sample pavilion that uses both, R and U for each against declared targets, and the library save body for the stucco with its credit and licence.
+
+Run it: `npm run example -- project-materials-assemblies`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/project-materials-assemblies.ts`](../../packages/bim-script/examples/project-materials-assemblies.ts).
+
+```ts
+/**
+ * Project materials and assemblies: a model's own finishes and layered
+ * wall and roof types, made in the moment with no add-on and no code change.
+ *
+ * The script saves five project materials (render look plus thermal data),
+ * builds two project layer sets from them and from add-on materials:
+ *
+ * 1. a white stucco on CMU wall with continuous insulation outboard of the
+ *    block, checked against a declared continuous-insulation target;
+ * 2. a cool roof: a white single-ply membrane over polyiso on a concrete
+ *    deck, checked against declared solar reflectance and emittance targets.
+ *
+ * It draws a small sample pavilion (four walls and a flat roof) off to the
+ * side of whatever is in the model, assigns the two assemblies, and reports
+ * each assembly's R-value and U-factor from the materials' conductivity
+ * (ISO 6946 with air films). The walls render with the stucco and the roof
+ * with the membrane: the outer layer of the assembly is the surface.
+ *
+ * Last it builds the library save body for the stucco: what "Save to my
+ * library" in the Material panel sends, with the credit and licence and
+ * nothing about this project. A script never writes a library itself.
+ *
+ * The targets below are declared inputs for the example, not code values:
+ * take the figures from the energy code the project's jurisdiction adopted.
+ *
+ * Run it: `npm run example -- project-materials-assemblies`.
+ */
+import { building, defineScript, rendering, units } from "@permitzip/bim-script";
+
+const { m, mm, in: inch } = units;
+
+/** Declared targets (illustrative): verify against the adopted energy code. */
+const TARGETS = { wallContinuousInsulationR: 5, roofSolarReflectance: 0.65, roofThermalEmittance: 0.75 } as const;
+const CREDIT = { author: "Example designer", license: "Apache-2.0" } as const;
+
+/** The pavilion sits west of x = -40 m so it never lands on an existing building. */
+const at = (x: number, y: number) => ({ x: m(-52 + x), y: m(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: m(0) });
+
+    // 1. The project's own materials. Colours, roughness and a procedural pattern at a real tile size for the
+    //    renderer; conductivity (or R per inch, as data sheets print it), density and specific heat for energy.
+    const stucco = rendering.defineMaterial(ctx, {
+      id: "project.white_stucco", name: "White lime stucco, sand finish", category: "finish",
+      color: "#f1ede4", roughness: 0.92, pattern: "concrete", tile: m(1.2), relief: 0.6,
+      rPerInch: 0.2, densityKgPerM3: 1860, specificHeatJPerKgK: 840, solarReflectance: 0.78, thermalEmittance: 0.9,
+      provenance: CREDIT,
+    });
+    const barrier = rendering.defineMaterial(ctx, {
+      id: "project.fluid_air_barrier", name: "Fluid-applied air barrier", category: "membrane",
+      color: "#3d5a80", roughness: 0.6, thermalConductivityWPerMK: 0.2, densityKgPerM3: 1100, specificHeatJPerKgK: 1500,
+    });
+    const xps = rendering.defineMaterial(ctx, {
+      id: "project.xps_ci", name: "XPS continuous insulation board", category: "insulation",
+      color: "#9fc6e8", roughness: 0.8, pattern: "insulation", rPerInch: 5, densityKgPerM3: 30, specificHeatJPerKgK: 1500,
+    });
+    const membrane = rendering.defineMaterial(ctx, {
+      id: "project.cool_roof_membrane", name: "White single-ply cool roof membrane", category: "roofing",
+      color: "#f4f6f5", roughness: 0.55, thermalConductivityWPerMK: 0.16, densityKgPerM3: 1200, specificHeatJPerKgK: 1500,
+      solarReflectance: 0.82, thermalEmittance: 0.9, provenance: CREDIT,
+    });
+    const polyiso = rendering.defineMaterial(ctx, {
+      id: "project.polyiso_roof", name: "Polyiso roof insulation", category: "insulation",
+      color: "#e8d9a8", roughness: 0.85, pattern: "insulation", rPerInch: 5.7, densityKgPerM3: 32, specificHeatJPerKgK: 1470,
+    });
+
+    // 2. Two assemblies, exterior (or top) layer first. Layers may mix project and add-on materials.
+    const wallSet = rendering.defineLayerSet(ctx, {
+      id: "project.stucco_cmu_ci", name: "White stucco, 1.5 in. XPS ci, 8 in. CMU",
+      layers: [
+        { material: stucco, thickness: mm(22), function: "finish" },
+        { material: xps, thickness: inch(1.5), function: "insulation" },
+        { material: barrier, thickness: mm(1), function: "air_barrier" },
+        { material: "architecture.cmu_concrete", thickness: mm(194), function: "structure" },
+        { material: "architecture.gypsum_partition", thickness: mm(16), function: "finish" },
+      ],
+      provenance: CREDIT,
+    });
+    const roofSet = rendering.defineLayerSet(ctx, {
+      id: "project.cool_roof_polyiso", name: "Cool roof, 4 in. polyiso, concrete deck",
+      layers: [
+        { material: membrane, thickness: mm(1.5), function: "membrane" },
+        { material: polyiso, thickness: inch(4), function: "insulation" },
+        { material: "architecture.concrete_slab", thickness: mm(150), function: "structure" },
+      ],
+      provenance: CREDIT,
+    });
+
+    // 3. A sample pavilion with both assemblies on it.
+    const corners = [at(0, 0), at(12, 0), at(12, 8), at(0, 8)];
+    const walls = corners.map((from, i) => building.wall(ctx, { level, from, to: corners[(i + 1) % 4]!, height: m(3.6), thickness: mm(255) }));
+    const roof = building.roof(ctx, { level, form: "flat", points: corners, baseOffset: m(3.6), thickness: mm(250) });
+    rendering.setLayerSet(ctx, walls, wallSet);
+    rendering.setLayerSet(ctx, roof, roofSet);
+
+    // 4. R and U from the materials, and the declared targets.
+    const wall = building.assemblyThermal(ctx, wallSet);
+    const roofR = building.assemblyThermal(ctx, roofSet);
+    const ci = building.assemblyThermal(ctx, [{ materialId: xps, thickness: inch(1.5) }], { includeAirFilms: false });
+    const cool = rendering.material(ctx, membrane);
+    const checks = {
+      wallContinuousInsulation: { rImperial: ci.rImperial, target: TARGETS.wallContinuousInsulationR, meets: ci.rImperial >= TARGETS.wallContinuousInsulationR },
+      roofSolarReflectance: { value: cool?.solarReflectance, target: TARGETS.roofSolarReflectance, meets: (cool?.solarReflectance ?? 0) >= TARGETS.roofSolarReflectance },
+      roofThermalEmittance: { value: cool?.thermalEmittance, target: TARGETS.roofThermalEmittance, meets: (cool?.thermalEmittance ?? 0) >= TARGETS.roofThermalEmittance },
+    };
+    if (!Object.values(checks).every((c) => c.meets)) throw new Error(`An assembly misses its declared target: ${JSON.stringify(checks)}`);
+
+    ctx.report("Assemblies", {
+      wall: { id: wallSet, rImperial: wall.rImperial, uValueImperial: wall.uValueImperial, missing: wall.missingThermalMaterials },
+      roof: { id: roofSet, rImperial: roofR.rImperial, uValueImperial: roofR.uValueImperial, missing: roofR.missingThermalMaterials },
+      checks,
+      note: "Targets are declared inputs for this example; verify each against the adopted energy code.",
+    });
+    ctx.report("Project materials", rendering.materials(ctx, { query: "project." }).map((x) => ({ id: x.id, name: x.name, k: x.thermalConductivityWPerMK })));
+
+    // 5. What "Save to my library" sends for the stucco: the definition, credit and licence, never this project.
+    ctx.report("Library entry", rendering.libraryEntry(ctx, stucco));
+
+    ctx.label(`Project assemblies: stucco ci wall R-${wall.rImperial}, cool roof R-${roofR.rImperial}`);
+    ctx.note({ publicNote: "Saves five project materials and two project assemblies, and draws a sample pavilion that uses them." });
+  },
+});
+```
+
 ## Presentation flythrough video
 
 A synthetic mixed-use block with five realistic shots saved as one presentation flythrough: opening and end title cards, an aerial zoom-in, a pause on the unit mix, fitness over the pool deck, a walk past the dry cleaner to the sandwich shop, a caption on every shot and a soundtrack. Render Export previews it and exports WebM with captions burned in.
@@ -11390,6 +11708,66 @@ export default defineScript({
 });
 ```
 
+## Roof exhaust fans over shaft openings
+
+Two concrete cap slabs with 1.2 m shaft openings and a curb-mounted exhaust fan standing on each (`equipment.place` with `onSlab`). The placement check passes the fan whose 1.5 m curb bears on the slab round its opening, and warns that the 1.0 m fan is over an opening in its host slab (not that the host is gone).
+
+Run it: `npm run example -- fan-over-shaft-opening`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fan-over-shaft-opening.ts`](../../packages/bim-script/examples/fan-over-shaft-opening.ts).
+
+```ts
+/**
+ * Roof exhaust fans over shaft openings: two 3.6 m x 1.8 m concrete cap
+ * slabs, each with a 1.2 m square shaft opening, and a fan standing on each
+ * cap (`equipment.place` with `onSlab`) centred over its opening. The
+ * placement check reads each fan's footprint against the opening: EF-1's
+ * 1.5 m curb bears on the slab round the opening, so it stands on the cap
+ * and has no finding. EF-2 is 1.0 m square, all of it over the 1.2 m
+ * opening: a warning that it is over an opening in its host slab, never
+ * that the host is gone (that is said only when the slab is deleted).
+ *
+ * Run locally with `npm run example -- fan-over-shaft-opening`.
+ */
+import { building, checks, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Plan in mm, clear of anything else in the model.
+const at = (x: number, y: number) => ({ x: mm(700_000 + x), y: mm(y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["slab", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare two synthetic fan footprints over equal shaft openings for placement review. Actual support requires separate verification." });
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    // A cap at x0 (mm east), its opening centred 900 mm from its west and south edges.
+    const cap = (x0: number, mark: string) =>
+      building.floor(ctx, { level, points: rect(x0, 0, x0 + 3600, 1800), holes: [rect(x0 + 300, 300, x0 + 1500, 1500)], thickness: mm(200), mark });
+    const capA = cap(0, "SHAFT CAP 1");
+    const capB = cap(5000, "SHAFT CAP 2");
+
+    // Two curb-mounted fans, square boxes: a 1.5 m curb, and a 1.0 m one that fits inside the opening.
+    const types = [1500, 1000].map((side) => {
+      const fan = parts.part("Roof exhaust fan", { type: `Curb-mounted, ${side} mm`, category: "mechanical_equipment" });
+      fan.box({ length: mm(side), width: mm(side), height: mm(700) });
+      return { typeId: `example.exhaust-fan.${side}`, definition: fan.build() };
+    });
+    ctx.edit({ type: "save_part_types", label: "Roof exhaust fans", types });
+
+    const ef1 = equipment.place(ctx, { level, type: "example.exhaust-fan.1500", at: at(900, 900), mark: "EF-1", onSlab: capA });
+    const ef2 = equipment.place(ctx, { level, type: "example.exhaust-fan.1000", at: at(5900, 900), mark: "EF-2", onSlab: capB });
+
+    // The placement rules (floating-equipment, outside-building, buried-equipment) on the two fans.
+    const found = checks.clashes(ctx, { ids: [ef1.id, ef2.id], involving: true, types: ["placement"] });
+    ctx.report("Placement findings", found.map((f) => ({ rule: f.rule, severity: f.severity, message: f.message })));
+    // EF-1 stands on its cap: its floor is the cap's top.
+    ctx.report("EF-1 stands on", building.surfacesAt(ctx, { element: ef1.id }).floor);
+    ctx.label("Roof exhaust fans over shaft openings in their cap slabs");
+  },
+});
+```
+
 ## Check clashes near new pipes
 
 Draws a pipe across an existing one, a clear pipe 60 m away and an unrelated crossing between them. `checks.clashes({ ids })` at the default scope finds the crossing near the new pipes only.
@@ -11515,6 +11893,78 @@ export default defineScript({
     ctx.report("Iso", { view: iso, fitted: pipes, leftOut: [east.segment(1), above.segment(1)] });
     ctx.note({ publicNote: "Coordination iso of the DCW branch, fitted to its pipes." });
     ctx.label("DCW branch iso");
+  },
+});
+```
+
+## Printed 3D views of floors, roofs and ceilings
+
+Draws a two-storey building with a Level 2 floor that overhangs the walls and has a stair hole, a gable roof, a Level 1 ceiling and two partitions, then saves and renders two 3D views: from the south-west, and Level 2 cut 4 ft above its floor from above. The floor, roof and ceiling print as solids: their edges print and they hide what is behind them, so the partition under the floor is hidden and the one under the stair hole shows through it.
+
+Run it: `npm run example -- printed-3d-floors`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/printed-3d-floors.ts`](../../packages/bim-script/examples/printed-3d-floors.ts).
+
+```ts
+/**
+ * A printed 3D view of a two-storey building: its floors, roof and ceiling
+ * print as solids. Their edges print, and they hide what is behind them, as
+ * the live 3D view shows them.
+ *
+ * The Level 2 floor overhangs the walls by 1 ft and has a stair hole; a gable
+ * roof overhangs 2 ft; Level 1 has a ceiling and two partitions, one under
+ * the floor and one under the stair hole. The script saves two 3D views and
+ * renders both: the building from the south-west, and Level 2 cut 4 ft above
+ * its floor, seen from above. In the cut, the floor and its stair hole print,
+ * the partition under the hole shows through it, and the partition under the
+ * floor and the ceiling are hidden.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- printed-3d-floors`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+// Keep the example clear of the Showcase campus. Move the building and
+// both camera frames together if using a different demonstration site.
+const originFt = { x: 1900, y: 1900 };
+const at = (x: number, y: number) => ({ x: ft(originFt.x + x), y: ft(originFt.y + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "slab", "ceiling", "architecture.roof"] },
+  parameters: {},
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = building.level(ctx, { name: "Level 2", elevation: ft(12) });
+    const roofLevel = building.level(ctx, { name: "Roof", elevation: ft(22) });
+    const outline = rect(0, 0, 32, 24);
+    building.walls(ctx, { level: l1, points: outline, closed: true, thickness: inch(8), height: ft(12) });
+    building.walls(ctx, { level: l2, points: outline, closed: true, thickness: inch(8), height: ft(10) });
+
+    // The Level 2 floor, 1 ft past the walls, with an 8 x 8 ft stair hole.
+    const floor = building.floor(ctx, { level: l2, points: rect(-1, -1, 33, 25), holes: [rect(21, 13, 29, 21)], thickness: inch(10), id: "floor-l2" });
+    // A gable roof overhanging 2 ft, its ridge running east-west.
+    const roof = building.roof(ctx, { level: roofLevel, points: rect(-2, -2, 34, 26), form: "gable", slopeDirectionDeg: 90, slopeRise: 0.25, thickness: inch(10), id: "roof" });
+    const ceiling = building.ceiling(ctx, { level: l1, outline: rect(1, 1, 15, 23), height: ft(9), id: "ceiling-l1" });
+    // Two 10 ft partitions on Level 1: one under the floor, one under the stair hole.
+    const underFloor = building.wall(ctx, { level: l1, from: at(17, 3), to: at(17, 11), thickness: inch(5), height: ft(10), id: "partition-under-floor" });
+    const underHole = building.wall(ctx, { level: l1, from: at(22, 17), to: at(28, 17), thickness: inch(5), height: ft(10), id: "partition-under-hole" });
+
+    const whole = documents.view3d(ctx, {
+      name: "Building from the south-west", lookFrom: "south_west", projection: "orthographic", id: "view-3d-sw",
+      cropBox: { center: { ...at(16, 12), z: ft(13) }, halfSize: { x: ft(19), y: ft(15), z: ft(14) } },
+    });
+    // Level 2 cut 4 ft above its floor (16 ft), from above.
+    const cut = documents.view3d(ctx, {
+      name: "Level 2 cut, from above", lookFrom: "top", projection: "orthographic", id: "view-3d-l2-cut",
+      cropBox: { center: { ...at(16, 12), z: ft(7.5) }, halfSize: { x: ft(19), y: ft(15), z: ft(8.5) } },
+    });
+    documents.renderView(ctx, whole, { label: "From the south-west", maxPx: 1400 });
+    documents.renderView(ctx, cut, { label: "Level 2 cut", maxPx: 1400 });
+
+    ctx.report("Printed 3D views", { whole, cut, floor, roof, ceiling, underFloor, underHole });
+    ctx.note({ publicNote: "Two printed 3D views of a two-storey building whose floor, roof and ceiling print as solids." });
+    ctx.label("Printed 3D floors, roof and ceiling");
   },
 });
 ```
