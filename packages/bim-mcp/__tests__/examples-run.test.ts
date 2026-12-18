@@ -16,8 +16,8 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { danglingReferences, entityCounts, exportIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, sceneToSvg, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, sliceModel, type ClashReport } from "@permitzip/bim-script";
+import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, lengthText, runNeighbours, sceneToSvg, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
 import { starterModel } from "../src/cli";
@@ -82,6 +82,56 @@ describe("examples: every showcase script runs through the core tools", () => {
     const named = ofKind(m, "level").filter((l) => field<string>(l, "name") === "Level 1");
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
+
+  it("finds, calibrates and reopens the example plan on the starter level without duplicating it", async () => {
+    const place = referenceTopic("Imports")!.example;
+    const list = referenceTopic("documents.underlays")!.example;
+    const placed = await runExample(place, { repoRoot: REPO_ROOT, start: "starter" });
+    const drawings = ofKind(placed.model, "drawing_underlay");
+    expect(drawings).toMatchObject([{
+      levelId: "level-1", source: { format: "pdf", page: 1 }, calibration: { mmPerUnit: 50 },
+    }]);
+    for (const source of [list, place]) {
+      const reopened = await runExample(source, { repoRoot: REPO_ROOT, start: placed.model });
+      expect(reopened.steps).toBe(0);
+      expect(reopened.report).toMatchObject([{ value: [{ id: drawings[0]?.id, page: 1, calibrated: true }] }]);
+    }
+    const revised = place.replace('"1".repeat(64)', '"2".repeat(64)');
+    const changed = await runScriptThroughCoreTools(placed.model, revised, { repoRoot: REPO_ROOT, apply: false });
+    expect(changed.preview).toMatchObject({ status: "stopped", nothing_changed: true });
+    expect(changed.preview?.message).toContain("Review the changed page");
+    expect(changed.preview?.apply_with).toBeUndefined();
+  }, 120_000);
+
+  it("does not reuse a vertical PDF section as a floor plan on its original level", async () => {
+    const section = withUpgradePolicy(() => true, () => executeCommand(starterModel("section"), {
+      type: "place_underlay", underlayId: "section-page", levelId: "level-1",
+      source: { format: "pdf", provider: "example.synthetic", ref: "a101", page: 1, name: "Section", sourceDigest: "sha256:" + "1".repeat(64) },
+      placement: {
+        kind: "plane", origin: { x: 0, y: 0, z: 0 },
+        uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 },
+      },
+    }));
+    if (!section.ok) throw new Error(section.error.message);
+    const recipe = referenceTopic("Imports")!.example;
+    const plan = await runExample(recipe, { repoRoot: REPO_ROOT, start: section.model });
+    expect(ofKind(plan.model, "drawing_underlay")).toHaveLength(2);
+    const reopened = await runExample(recipe, { repoRoot: REPO_ROOT, start: plan.model });
+    expect(reopened.steps).toBe(0);
+    expect(reopened.report).toMatchObject([{ value: [{ hostLevelId: "level-1", calibrated: true }] }]);
+  }, 120_000);
+
+  it.each([
+    ["attach a floor plan PDF", "Imports"],
+    ["calibrate a PDF plan", "Imports"],
+    ["scale a scanned plan", "Imports"],
+    ["trace an existing floor plan", "Imports"],
+    ["list linked drawings", "documents.underlays"],
+    ["show existing underlays", "documents.underlays"],
+    ["which PDF pages are linked", "documents.underlays"],
+  ])("finds %s in the first three results", (query, expected) => {
+    expect(searchReference(query, 3).map(hit => hit.name)).toContain(expected);
+  });
 
   it("civil-swept-terrain replays grades and all four clearance cases without an edit", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["civil-swept-terrain"] ?? "", {
@@ -244,6 +294,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "architecture.railing")).toHaveLength(2);
   }, 120_000);
 
+  it("zone-air-balance reads the RTU-1 Level 1 zone on M-301 without saving", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["zone-air-balance"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([{ label: "Zone air balance", value: {
+      ok: true, run: { detail: { zones: [{ zoneId: "zone-thermal-rtu1" }], building: null, heat: [] } },
+    } }]);
+  }, 120_000);
+
   it("check-door-travel finds the Showcase stop without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["check-door-travel"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -251,6 +311,25 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.steps).toBe(0);
     expect(result.report).toMatchObject([{ label: "HD-1 swing", value: {
       kind: "contact-bracket", obstacleId: "showcase-hinge-stop",
+    } }]);
+  }, 120_000);
+
+  it("inspect-decision records four Showcase clash decisions across three edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["inspect-decision"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.model.elements["review-bollard"]).toMatchObject({ position: { x: 181350 } });
+    expect(result.model.elements["review-guide"]).toMatchObject({ position: { x: 178380 } });
+    expect(result.model.elements["review-duct"]).toMatchObject({ offsetMm: 3490 });
+    expect(result.report).toMatchObject([{ label: "Receiving Hall", value: {
+      decisions: [
+        { sequence: 0, subjectId: "review-load", obstacleId: "review-bollard", verdict: "blocked" },
+        { sequence: 1, subjectId: "review-load", obstacleId: "review-guide", verdict: "blocked" },
+        { sequence: 2, subjectId: "review-load", obstacleId: "review-duct", verdict: "blocked" },
+        { sequence: 3, subjectId: "review-load", obstacleId: "review-duct", verdict: "clear" },
+      ],
+      paths: Array.from({ length: 4 }, () => expect.objectContaining({ fps: 30, loop: false, keyframes: expect.any(Array) })),
+      remaining: 0,
     } }]);
   }, 120_000);
 
@@ -376,6 +455,11 @@ describe("examples: every showcase script runs through the core tools", () => {
     const result = await run("part-on-its-side");
     expect(result.report).toEqual([{ label: "L unit on its side", value: { "OS-1 in the open corner": 0, "OS-2 through the foot": 1 } }]);
     expect(ofKind(result.model, "part").map((p) => field<string>(p, "mount"))).toEqual(["on_side"]);
+  }, 120_000);
+
+  it("railing-pieces: a pipe under a sloped stair rail is clear, one through the rail clashes", async () => {
+    const result = await run("railing-pieces");
+    expect(result.report).toEqual([{ label: "Stair railing of pieces", value: { pieces: 6, "sloped pieces": 1, "SR-1 under the rail": 0, "SR-2 through the rail": 1 } }]);
   }, 120_000);
 
   it("part-on-its-side runs on the Showcase, beside its own parts on their side", async () => {
@@ -525,6 +609,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report?.map(({ label, value }) => label === "Wall top under the gable" ? "profile" : (value as ClashReport).total)).toEqual([1, 0, "profile", 0]);
   }, 120_000);
 
+  it("column-head-contact saves a check and reports both edges of the post", async () => {
+    const { model, report } = await run("column-head-contact");
+    const rule = "struct.column_head_contact";
+    const contacts = ofKind(model, rule);
+    expect(contacts).toHaveLength(1);
+    // Replay the script's exact selection, including its search scope in the saved report.
+    const saved = evaluateClashReport(model, { ids: [contacts[0]!.id], types: ["junctions"], detail: "full", toleranceIn: 2 / 25.4 });
+    expect(saved.ids).toEqual({ given: 1, match: "near" });
+    expect(saved.by_rule).toEqual({ [rule]: 2 });
+    expect(report).toEqual([{ label: "Post edges", value: saved }]);
+  }, 120_000);
+
   it("civil-spot-elevations builds a TIN from three spots and prints them on C-111", async () => {
     const { model, report } = await run("civil-spot-elevations");
     expect(report).toEqual([{ label: "Spot TIN", value: { tin: "gs-spot-demo", spots: ["spot-demo-tc", "spot-demo-fg", "spot-demo-me"], centroidElevationMm: 30653 } }]);
@@ -559,6 +655,15 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(hard.by_rule).not.toHaveProperty(["civil.terrain_wall_grade"]);
     const incomplete = sliceModel(model, { kinds: ["civil.terrain_wall_contact"] });
     expect(() => evaluateClashReport(model, { types: ["junctions"] }, [], incomplete)).toThrow(/reads.kinds/);
+  }, 120_000);
+
+  it("site-dem-grid retains the full C-001 fixture and labels the proposed TIN", async () => {
+    const { model, report } = await run("site-dem-grid");
+    expect(report).toMatchObject([{ value: { pointCount: 441, peakM: 76, coarsePeakM: 54, missedRiseM: 22 } }]);
+    const surface = model.elements["dem-ridge-fixture"];
+    expect(surface).toMatchObject({ role: "proposed", name: expect.stringContaining("Synthetic DEM") });
+    expect(field<unknown[]>(surface!, "points")).toHaveLength(441);
+    expect(field<unknown[]>(surface!, "faces")).toHaveLength(800);
   }, 120_000);
 
   it("site-aerial-drape anchors the credited aerial and switches it on under the C-001 plan", async () => {
