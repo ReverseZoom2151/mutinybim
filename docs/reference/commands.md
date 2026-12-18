@@ -27,6 +27,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`change_elevation`](#change_elevation) | kernel |
 | [`civil.build_grading_surface`](#civilbuild_grading_surface) | add-on |
 | [`civil.create_feature_line`](#civilcreate_feature_line) | add-on |
+| [`civil.create_spot_elevation`](#civilcreate_spot_elevation) | add-on |
 | [`civil.create_terrain_wall_contact`](#civilcreate_terrain_wall_contact) | add-on |
 | [`civil.import_landxml_pipe_networks`](#civilimport_landxml_pipe_networks) | add-on |
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
@@ -286,6 +287,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## add_drawing_item
 
+- lengthLabel?: { kind: "length"; mm: number; prefix: string; suffix: string; units: "imperial"|"metric" }
 - itemId: string
 - ownerId: string
 - shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"
@@ -304,7 +306,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string
 - pinned?: boolean
-- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId: string; name: string; mime: "image/png"|"image/jpeg" } }
+- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 
 ## add_field_block
 
@@ -413,6 +415,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - linearUnit?: "ft"|"m"|"mm"|"in"
 - featureLineIds?: string[]
 - spotPoints?: { id?: string; xMm: number; yMm: number; elevationMm: number; priority?: number }[]
+- spotElevationIds?: string[]
 - padExclusions?: { x: number; y: number }[][]
 - outerBoundary?: { x: number; y: number }[]
 - hideBoundaries?: { x: number; y: number }[][]
@@ -433,6 +436,17 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - targetSurfaceId?: string
 - stageId?: string
 - levelId?: string
+
+## civil.create_spot_elevation
+
+- id: string
+- levelId?: string
+- role: "grade"|"meet"|"top_of_curb"
+- label?: string
+- xMm: number
+- yMm: number
+- elevationMm: number
+- basis: "survey"|"design"
 
 ## civil.create_terrain_wall_contact
 
@@ -522,7 +536,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## create_ceiling
 
-- ceilings: { ceilingId: string; levelId: string; spaceId?: string; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; form?: "flat"|"sloped"|"cloud"|"soffit"|"open_to_structure"; heightMm: number; reference?: { x: number; y: number }; slope?: { directionDeg: number; pitch: number }; role?: string; classId?: string; typeId?: string; grid?: { spacingXMm: number; spacingYMm: number; origin?: {…}; rotationDeg?: number } }[]
+- ceilings: { ceilingId: string; levelId: string; spaceId?: string; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; form?: "flat"|"sloped"|"cloud"|"soffit"|"open_to_structure"; heightMm: number; thicknessMm?: number; reference?: { x: number; y: number }; slope?: { directionDeg: number; pitch: number }; role?: string; classId?: string; typeId?: string; grid?: { spacingXMm: number; spacingYMm: number; origin?: {…}; rotationDeg?: number } }[]
 
 ## create_element
 
@@ -881,6 +895,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - holes?: { x: number; y: number }[][] | null
 - form?: "flat"|"sloped"|"cloud"|"soffit"|"open_to_structure"
 - heightMm?: number
+- thicknessMm?: number | null
 - reference?: { x: number; y: number } | null
 - slope?: { directionDeg: number; pitch: number } | null
 - role?: string | null
@@ -1013,6 +1028,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## edit_underlay
 
+- replacement?: { expectedDigest: string; format: "dwg"|"dxf"|"pdf"; provider: string; ref: string; name: string; sourceFileDigest: string; page?: number }
 - underlayId: string
 - opacityPct?: number
 - locked?: boolean
@@ -1731,7 +1747,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## set_routing_zone_rules
 
-- rules: { id: string; label: string; severity: "error"|"warning"|"info"; citation: { source: string; note?: string }; appliesTo: { domains?: "duct"|"pipe"|"conduit"|"profile"[]; discipline?: string; services?: string[]; systems?: string[]; materials?: string[]; elementClasses?: string[] }; allowedZones: "wall_cavity"|"ceiling_plenum"|"under_slab"|"shaft"|"service_space"[]; disallowedWallTags?: string[]; exemptSpacePatterns?: string[]; plenumClearanceMm?: number; wallFaceClearanceMm?: number; wallCavityToleranceMm?: number; setBy?: { name: string; at: string } }[]
+- rules: { id: string; label: string; severity: "error"|"warning"|"info"; citation: { source: string; note?: string }; appliesTo: { domains?: "duct"|"pipe"|"conduit"|"profile"[]; discipline?: string; services?: string[]; systems?: string[]; materials?: string[]; elementClasses?: string[] }; allowedZones: "wall_cavity"|"service_chase"|"ceiling_plenum"|"under_slab"|"shaft"|"service_space"[]; disallowedWallTags?: string[]; exemptSpacePatterns?: string[]; plenumClearanceMm?: number; serviceChases?: { wallIds: unknown[]; maxGapMm: number; clearanceMm: number }[]; wallFaceClearanceMm?: number; wallCavityToleranceMm?: number; setBy?: { name: string; at: string } }[]
 
 ## set_run_insulation
 
@@ -2025,7 +2041,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string | null
 - pinned?: boolean
-- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId: string; name: string; mime: "image/png"|"image/jpeg" } }
+- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 
 ## update_group
 
