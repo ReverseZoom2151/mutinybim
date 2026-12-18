@@ -30,7 +30,10 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   load case (dead, live, equipment). Beams expose separate live-load and
   combined service-load elastic deflections and calculated span-to-deflection
   ratios when explicit E and catalogue strong-axis Ix are available.
-- **A lint rule** (`struct.footing_unsupported`) and **a calc**
+- **A lint rule** (`struct.footing_unsupported`): a column with no footing or
+  column below it is an error. One that stands on a beam is a warning naming
+  the beam (see Limits).
+- **A calc**
   (`struct.simple_beam`: reactions, largest moment, utilisation and, given
   E and I, the largest elastic deflection and where it is).
 - **A prestressed member calc** (`struct.prestressed_member`, #1224): a
@@ -59,6 +62,13 @@ contract only, with **no kernel edits**. It imports `@permitzip/bim-pack`,
   than reporting zero. No deflection limit is checked.
 - One-way rectangular decks; beams square to the span; simple spans only.
 - Footing and deck self-weight are not counted.
+- A post standing on a beam: the load path carries none of its load into the
+  beam. `struct.footing_unsupported` warns and names the beam when the post's
+  centre is on it in plan (within 50 mm, never past the post's edge) and its
+  base is at the beam's top: up to `struct.bearing_length`'s seat gap above
+  (1 in by default), up to the clash tolerance below (1/2 in by default). The
+  warning is about position, not strength. A post on a slab over a beam, or
+  set deeper into one, still gets the error.
 - `struct.prestressed_member`: gross (uncracked) sections; a lump-sum
   long-term loss with elastic shortening computed; one depression point at
   midspan or straight strands; normalweight concrete; no Vci / Vcw, stirrup

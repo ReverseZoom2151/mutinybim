@@ -43,7 +43,7 @@ import { PRESTRESSED_MEMBER_CALC } from "./prestressed-calc";
 import { PRESTRESSED_MEMBER_SHEET } from "./prestressed-sheet";
 import { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
-import { FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, footingUnsupported } from "./lint";
+import { FOOTING_UNSUPPORTED_RULE_ID, FOOTING_UNSUPPORTED_RULE_VERSION, runFootingUnsupported } from "./lint";
 import { LIVE_LOAD_RATE_TARGET, STRUCT_RATE_VALUES, STRUCT_SPACE_USES } from "./live-loads";
 import { LOAD_PATH_ADAPTER } from "./load-path";
 import { beamEndUnsupportedRule, bearingLengthRule, memberClashRule } from "./member-checks";
@@ -60,15 +60,19 @@ export const FOOTING_UNSUPPORTED_RULE: RuleDef = {
   version: FOOTING_UNSUPPORTED_RULE_VERSION,
   pack: STRUCT_PACK_ID,
   severity: "error",
-  title: "Column with no footing below it",
+  title: "Column with no footing or column below it (a warning when it stands on a beam)",
   scope: "element",
   kinds: ["column"],
-  // A footing removed or moved changes this rule's answer for a column nowhere near the edit.
-  reads: ["component", "column"],
-  run(ctx, el) {
-    const f = footingUnsupported(ctx.model, el);
-    if (f) ctx.emit({ rule: f.rule, severity: f.severity, elementIds: f.elementIds, at: f.at, message: f.message, ...(f.fix ? { fix: f.fix } : {}) });
+  // A footing or level removed or moved changes this rule's answer for a column nowhere near the edit.
+  // Beams are left out: a post stands on its beam, so an edit's scope, which covers the beam before and after, holds
+  // the post. Naming them would rerun every column on each beam edit, past the 50 ms check on a large frame.
+  reads: ["component", "column", "level"],
+  // A script that brought columns without what is under them would report every one of them.
+  partialModelReadIssue(_model, scope) {
+    const missing = (["component", "column", "beam", "level"] as const).filter((k) => !scope.holdsAll(k));
+    return missing.length ? `To run ${FOOTING_UNSUPPORTED_RULE_ID}, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
   },
+  run: runFootingUnsupported,
 };
 
 /** Structure against structure: members overlapping away from a joint (#1226). */
