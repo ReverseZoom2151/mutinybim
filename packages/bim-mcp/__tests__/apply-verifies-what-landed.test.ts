@@ -13,7 +13,7 @@
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { executeCommand, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
@@ -49,7 +49,7 @@ function duct(idPrefix: string, system: typeof RETURN | typeof SUPPLY, points: r
 function seeded(modelId: string, commands: readonly Command[]): ModelState {
   let model = starterModel(modelId);
   for (const command of commands) {
-    const made = executeCommand(model, command);
+    const made = withUpgradePolicy(() => true, () => executeCommand(model, command));
     if (!made.ok) throw new Error(made.error.message);
     model = made.model;
   }
@@ -117,6 +117,10 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
     const segments = (system: string) => Object.values(crossed.elements).filter((e) => e.kind === "run_segment" && (e as { systemId?: string }).systemId === system).map((e) => e.id);
     crossedIds = { ra: segments("sys-ra"), sa: segments("sys-sa") };
     await models.seed(crossed);
+    await models.seed(seeded("lockable", [{
+      type: "create_element", kind: "wall", elementId: "wall-1", levelId: "level-1",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 3000, y: 0 } }, size: { heightMm: 3000, thicknessMm: 150 },
+    } as Command]));
     ({ client, call } = await connect(createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto" })));
   }, 120_000);
   afterAll(async () => {
@@ -151,6 +155,15 @@ describe("apply-verifies-what-landed: bim_apply_output checks what the save land
     expect(clashes[0]?.element_ids.some((id) => id.startsWith("sa"))).toBe(true);
     expect(clashes[0]?.element_ids.some((id) => id.startsWith("ra"))).toBe(true);
     expect(v.summary).toMatch(/^Verified with new findings: .*clash-hard/);
+  }, 120_000);
+
+  it("a lock saved under the caller's own name is verified, not a mismatch over who locked it", async () => {
+    const lock = script(['ctx.label("Lock the wall");', 'ctx.edit({ type: "lock_elements", elementIds: ["wall-1"], state: "existing", reason: "Pinned" });']);
+    const { saved } = await previewAndApply(call, "lockable", lock);
+    const v = saved.verification as Verification;
+    expect(v.reasons).toBeUndefined();
+    expect(v.verdict).toBe("verified");
+    expect(v.landed).toEqual({ created: 0, changed: 1, deleted: 0 });
   }, 120_000);
 
   it("a clash that was there before the apply is counted as already present, not as introduced", async () => {

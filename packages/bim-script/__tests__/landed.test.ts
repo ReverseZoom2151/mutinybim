@@ -5,7 +5,8 @@
  * from two models, sorted, and bounded (ids past the cap are counted, not
  * listed).
  */
-import { DEFAULT_SETTINGS, executeCommand, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, PIPE_RUN_CHECK_POINT, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks } from "@permitzip/bim-kernel/packs";
 import { LANDED_FINDINGS_MAX_RECORDS, LANDED_MAX_IDS, landedDiff, verifyLanded } from "../src";
 
 function apply(model: ModelState, commands: readonly Command[]): { model: ModelState; changedIds: string[] } {
@@ -70,5 +71,32 @@ describe("verifyLanded", () => {
     const preview = apply(base, levels(2, 1));
     const v = verifyLanded({ before: base, after: preview.model, preview: { base, after: preview.model, changedIds: preview.changedIds } });
     expect(v).toMatchObject({ verdict: "verified", landed: { created: 2, changed: 0, deleted: 0 }, previewed: { created: 2, changed: 0, deleted: 0 }, preservation: { ok: true, changed_outside: 0 } });
+  });
+
+  it("runs the model checks under the model's own add-ons, before and after", () => {
+    const flagged = definePack(
+      { id: "landedflag", name: "Flag every pipe segment", version: "1.0.0", kernel: "^1.5.0" },
+      [contribute(PIPE_RUN_CHECK_POINT, [{ id: "landedflag.every_segment", segment: (_els, seg) => [{ code: "invalid_value", message: `Flagged ${seg.id}`, elementIds: [seg.id] }] }])],
+    );
+    const before: ModelState = { ...base, modelId: "landed-addon" };
+    const pipe = { type: "route_run", idPrefix: "p", levelId: "lvl-00", domain: "pipe", elevationMm: 3000,
+      size: { shape: "pipe", nominalMm: 50.8, material: "copper" }, system: { id: "sys-cw", kind: "domestic_cold_water", name: "Cold Water" },
+      points: [{ x: 0, y: 0 }, { x: 3000, y: 0 }] } as Command;
+    const preview = withUpgradePolicy(() => true, () => apply(before, [pipe]));
+    bindModelPacks("landed-addon", PackSet.create([flagged]));
+    try {
+      const v = verifyLanded({ before, after: preview.model, preview: { base: before, after: preview.model, changedIds: preview.changedIds } });
+      expect(v.findings.introduced.map((f) => f.message)).toContain("Flagged p-s1");
+      expect(v.verdict).toBe("verified with new findings");
+    } finally {
+      unbindModelPacks("landed-addon");
+    }
+  });
+
+  it("says the findings are incomplete when the linked models could not be read", () => {
+    const preview = apply(base, levels(1, 1));
+    const v = verifyLanded({ before: base, after: preview.model, preview: { base, after: preview.model, changedIds: preview.changedIds }, linkedNote: "Clashes with linked models were not checked." });
+    expect(v.findings.note).toBe("Clashes with linked models were not checked.");
+    expect(v.summary).toContain("findings incomplete");
   });
 });

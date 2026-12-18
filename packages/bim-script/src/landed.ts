@@ -1,4 +1,4 @@
-import { canonicalJson, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, validateModel, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import type { Finding, Severity } from "@permitzip/bim-lint";
 import { evaluateClashes, type RawClashReportOptions } from "./kit-checks";
@@ -101,11 +101,21 @@ export interface VerifyLandedInput {
     readonly base: ModelState;
     readonly after: ModelState;
     readonly changedIds: readonly string[];
+    /**
+     * The same preview decided as another actor at another time. Fields that
+     * differ between the two (who locked, asked or answered, and when) are the
+     * model server's to set, so they are left out of the value comparison.
+     */
+    readonly alternate?: () => ModelState | undefined;
   };
   /** The model server decided the save on a newer head than the one read (another change landed first). */
   readonly rebased?: boolean;
   /** The clash check run on the landed records; default: touched scope, coordination ruleset, hard, self, clearance, dedicated space and ceiling clashes. */
   readonly clashes?: RawClashReportOptions;
+  /** The linked models the clash check reads, the same for before and after (the preview's linked clashes). */
+  readonly linked?: readonly LinkedSurfaceSource[];
+  /** Why the linked models could not be read; the findings then say they are incomplete. */
+  readonly linkedNote?: string;
 }
 
 const DEFAULT_CLASHES: RawClashReportOptions = {
@@ -166,16 +176,16 @@ function clashFinding(f: Finding): LandedFinding {
   return { id: f.id, rule: f.rule, severity: f.severity, element_ids: f.elementIds, message: f.message };
 }
 
-/** Kernel model checks as findings: one id per check and set of records. */
+/** Kernel model checks as findings, under the model's own add-ons: one id per check and set of records. */
 function modelCheckFindings(model: ModelState): LandedFinding[] {
-  return validateModel(model).map((issue) => {
+  return withModelStatePacks(model, () => validateModel(model)).map((issue) => {
     const ids = [...issue.elementIds].map(String).sort();
     return { id: `model-check:${issue.code}:${ids.join("|")}`, rule: issue.code, severity: "error" as const, element_ids: ids, message: issue.message };
   });
 }
 
 /** Findings that touch `ids` (model checks) or that the touched-scope clash check reports for them. */
-function findingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, notes: string[]): Map<string, LandedFinding> {
+function findingsOn(model: ModelState, ids: readonly string[], clashes: RawClashReportOptions, linked: readonly LinkedSurfaceSource[] | undefined, notes: string[]): Map<string, LandedFinding> {
   const out = new Map<string, LandedFinding>();
   const touched = new Set(ids);
   try {
@@ -186,12 +196,36 @@ function findingsOn(model: ModelState, ids: readonly string[], clashes: RawClash
   const present = ids.filter((id) => id in model.elements);
   if (present.length > 0) {
     try {
-      for (const f of withModelStatePacks(model, () => evaluateClashes(model, clashes, present))) out.set(f.id, clashFinding(f));
+      for (const f of withModelStatePacks(model, () => evaluateClashes(model, clashes, present, undefined, linked))) out.set(f.id, clashFinding(f));
     } catch (err) {
       notes.push(`The clash check did not run: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
   return out;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** `expected` and `saved` without the parts where `expected` and `alternate` (another actor and time) differ. */
+function withoutServerOwned(expected: unknown, alternate: unknown, saved: unknown): [unknown, unknown] {
+  if (canonicalJson(expected) === canonicalJson(alternate)) return [expected, saved];
+  if (isRecord(expected) && isRecord(alternate) && isRecord(saved)) {
+    const e: Record<string, unknown> = { ...expected };
+    const s: Record<string, unknown> = { ...saved };
+    for (const k of new Set([...Object.keys(expected), ...Object.keys(alternate)])) {
+      const [ek, sk] = withoutServerOwned(expected[k], alternate[k], saved[k]);
+      if (ek === undefined) delete e[k]; else e[k] = ek;
+      if (sk === undefined) delete s[k]; else s[k] = sk;
+    }
+    return [e, s];
+  }
+  if (Array.isArray(expected) && Array.isArray(alternate) && Array.isArray(saved) && expected.length === alternate.length && expected.length === saved.length) {
+    const pairs = expected.map((v, i) => withoutServerOwned(v, alternate[i], saved[i]));
+    return [pairs.map(([e]) => e), pairs.map(([, s]) => s)];
+  }
+  return [undefined, undefined];
 }
 
 function byWorst(a: LandedFinding, b: LandedFinding): number {
@@ -209,17 +243,26 @@ export function verifyLanded(input: VerifyLandedInput): LandedVerification {
   const notLanded = idList([...previewSet].filter((id) => !landedSet.has(id)));
   const notPreviewed = idList(landedIds.filter((id) => !previewSet.has(id)));
 
-  const different = idList([...previewSet].filter(id => {
+  // The sequencer stamps version and per-field authored revisions at commit.
+  // Compare the actual record values independently of those two timestamps.
+  const differs = (id: string, alternate?: ModelState): boolean => {
     if (!landedSet.has(id)) return false;
     const expected = input.preview.after.elements[id];
     const actual = input.after.elements[id];
     if (!expected || !actual) return expected !== actual;
-    // The sequencer stamps version and per-field authored revisions at commit.
-    // Compare the actual record values independently of those two timestamps.
     const { version: _pv, authoredRev: _pa, ...predicted } = expected;
     const { version: _sv, authoredRev: _sa, ...saved } = actual;
-    return canonicalJson(predicted) !== canonicalJson(saved);
-  }));
+    const other = alternate?.elements[id];
+    if (!other) return canonicalJson(predicted) !== canonicalJson(saved);
+    const { version: _av, authoredRev: _aa, ...otherPredicted } = other;
+    const [e, s] = withoutServerOwned(predicted, otherPredicted, saved);
+    return canonicalJson(e) !== canonicalJson(s);
+  };
+  let differing = [...previewSet].filter((id) => differs(id));
+  // Only when a value differs: decide the preview again as someone else, later, and leave out what that changes.
+  const alternate = differing.length > 0 ? input.preview.alternate?.() : undefined;
+  if (alternate) differing = differing.filter((id) => differs(id, alternate));
+  const different = idList(differing);
   const reasons: string[] = [];
   if (input.before.modelId !== input.after.modelId || input.preview.base.modelId !== input.before.modelId ||
       input.preview.after.modelId !== input.before.modelId) reasons.push("The models or branches differ");
@@ -235,13 +278,13 @@ export function verifyLanded(input: VerifyLandedInput): LandedVerification {
   }
 
   const clashes = input.clashes ?? DEFAULT_CLASHES;
-  const notes: string[] = [];
+  const notes: string[] = input.linkedNote ? [input.linkedNote] : [];
   // The model checks and the clash index read the whole model; past the cap the save's answer stays fast and says so.
   const records = Math.max(Object.keys(input.before.elements).length, Object.keys(input.after.elements).length);
   const checkFindings = records <= LANDED_FINDINGS_MAX_RECORDS;
   if (!checkFindings) notes.push(`Findings were not checked: the model has ${records} records, over the ${LANDED_FINDINGS_MAX_RECORDS} this check reads after a save. Run checks.clashes in a read-only script, or bim_validation_issues.`);
-  const had = checkFindings ? findingsOn(input.before, landedIds, clashes, notes) : new Map<string, LandedFinding>();
-  const has = checkFindings ? findingsOn(input.after, landedIds, clashes, notes) : new Map<string, LandedFinding>();
+  const had = checkFindings ? findingsOn(input.before, landedIds, clashes, input.linked, notes) : new Map<string, LandedFinding>();
+  const has = checkFindings ? findingsOn(input.after, landedIds, clashes, input.linked, notes) : new Map<string, LandedFinding>();
   const introduced = [...has.values()].filter((f) => !had.has(f.id)).sort(byWorst);
   const alreadyPresent = [...has.keys()].filter((id) => had.has(id)).length;
   const resolved = [...had.keys()].filter((id) => !has.has(id)).length;

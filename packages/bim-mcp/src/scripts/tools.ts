@@ -2225,7 +2225,7 @@ function verificationAfterSave(
   helpers: ScriptToolHost,
   extra: unknown,
   args: ModelArgs,
-  preview: { readonly base: ModelState; readonly after: ModelState; readonly changedIds: readonly string[] },
+  preview: { readonly base: ModelState; readonly after: ModelState; readonly changedIds: readonly string[]; readonly alternate?: () => ModelState | undefined },
 ): Parameters<ModelAccess["edit"]>[5] {
   return async (saved, readFile) => {
     try {
@@ -2243,7 +2243,17 @@ function verificationAfterSave(
       if (after.modelId !== preview.base.modelId) return unavailable("The read returned another model or branch.");
       if (after.revision !== saved.revision) return unavailable("The read returned Rev " + after.revision + ".");
       if ("durable" in readback && !(readback.durable >= saved.revision)) return unavailable("The read has not confirmed that revision durable.");
-      const verified = verifyLanded({ before: preview.base, after, preview, rebased: saved.rebased });
+      // Linked models are outside the save: one read serves the before and after clash checks.
+      let linked: readonly LinkedSurfaceSource[] | undefined;
+      let linkedNote: string | undefined;
+      if (helpers.linkedSurfaces) {
+        try {
+          linked = (await helpers.linkedSurfaces(extra, args.project_id)).sources;
+        } catch {
+          linkedNote = "Clashes with linked models were not checked: the linked models could not be read.";
+        }
+      }
+      const verified = verifyLanded({ before: preview.base, after, preview, rebased: saved.rebased, ...(linked ? { linked } : {}), ...(linkedNote ? { linkedNote } : {}) });
       return { verification: { ...verified, evidence: {
         source: readback.source, model_id: after.modelId, base_revision: preview.base.revision, saved_revision: saved.revision,
         read_revision: after.revision, ...("durable" in readback ? { durable_through: readback.durable } : {}),
@@ -3713,7 +3723,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           activeRevision,
           activeExports,
           activeAnalyses,
-          "after" in got.change ? verificationAfterSave(helpers, extra, normArgs, { base: run.head, after: got.change.after, changedIds: got.change.changedIds }) : undefined,
+          "after" in got.change ? verificationAfterSave(helpers, extra, normArgs, { base: run.head, after: got.change.after, changedIds: got.change.changedIds, alternate: got.change.alternate }) : undefined,
         );
 
         if (mismatchObserved) {
@@ -3756,7 +3766,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             activeRevision,
             activeExports,
             activeAnalyses,
-            "after" in retryGot.change ? verificationAfterSave(helpers, extra, normArgs, { base: retryRun.head, after: retryGot.change.after, changedIds: retryGot.change.changedIds }) : undefined,
+            "after" in retryGot.change ? verificationAfterSave(helpers, extra, normArgs, { base: retryRun.head, after: retryGot.change.after, changedIds: retryGot.change.changedIds, alternate: retryGot.change.alternate }) : undefined,
           );
           if (secondAttempt.mismatchObserved) {
             return staleBaseToolResult(
@@ -4144,7 +4154,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
       mismatchObserved: mismatchObserved as { readonly currentRevision: number; readonly modelChanged: boolean } | null,
     };
   };
-  let { savedResult: saved, mismatchObserved } = await attemptOutsideEdit(activeHead, activeRevision, verificationAfterSave(helpers, extra, args, { base: verdict.head, after: verdict.change.after, changedIds: verdict.change.changedIds }));
+  let { savedResult: saved, mismatchObserved } = await attemptOutsideEdit(activeHead, activeRevision, verificationAfterSave(helpers, extra, args, { base: verdict.head, after: verdict.change.after, changedIds: verdict.change.changedIds, alternate: verdict.change.alternate }));
   if (mismatchObserved) {
     if (helpers.approvals.pinBaseRevision || mismatchObserved.modelChanged || mismatchObserved.currentRevision <= activeRevision) {
       return staleBaseToolResult(activeRevision, mismatchObserved.currentRevision, mismatchObserved.modelChanged);
@@ -4161,7 +4171,7 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     activeBranch = retryVerdict.branch;
     activeRevision = retryVerdict.head.revision;
     effectiveRebasedFrom = args.base_revision;
-    const secondAttempt = await attemptOutsideEdit(activeHead, activeRevision, verificationAfterSave(helpers, extra, args, { base: retryVerdict.head, after: retryVerdict.change.after, changedIds: retryVerdict.change.changedIds }));
+    const secondAttempt = await attemptOutsideEdit(activeHead, activeRevision, verificationAfterSave(helpers, extra, args, { base: retryVerdict.head, after: retryVerdict.change.after, changedIds: retryVerdict.change.changedIds, alternate: retryVerdict.change.alternate }));
     if (secondAttempt.mismatchObserved) {
       return staleBaseToolResult(activeRevision, secondAttempt.mismatchObserved.currentRevision, secondAttempt.mismatchObserved.modelChanged, {
         retry_attempted: true,
