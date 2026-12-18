@@ -42,6 +42,8 @@ export interface MergeConflict {
   readonly fields?: readonly MergeFieldConflict[];
   /** On `duplicate_document` conflicts, the existing Main element id that this branch element duplicates or overlaps. */
   readonly duplicateOfElementId?: ElementId;
+  /** On a removal that would leave records pointing at nothing (#1402): the records that still use it, or the removed records a carried record uses. */
+  readonly dependentIds?: readonly ElementId[];
 }
 
 /** One explicit resolution supplied by a person or AI agent to settle a merge conflict. */
@@ -65,6 +67,20 @@ export interface MergeProposal {
 
 /** An element at one revision: the record, `null` when it doesn't exist there. */
 export type ElementAt = (id: ElementId) => BimElement | null;
+
+/**
+ * How a merge's conflict words name its two sides. Absent: a merge into Main,
+ * whose words say "Main" and "this branch" and end in "propose again". A
+ * branch-to-branch merge names both branches and settles a conflict with
+ * resolutions (`ours` = receiving, `theirs` = incoming, or `custom`), then a
+ * fresh preview.
+ */
+export interface MergeSideNames {
+  /** The receiving side ("ours") as people name it, e.g. `"Unified set"`. */
+  readonly receiving: string;
+  /** The incoming side ("theirs") as people name it, e.g. `"Option B"`. */
+  readonly incoming: string;
+}
 
 /** Connections a side made and cut since the base revision. */
 export interface ConnectionChanges {
