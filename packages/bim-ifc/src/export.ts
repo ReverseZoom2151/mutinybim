@@ -907,10 +907,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const attachSets = (objectRef: StepRef, objectGuid: string, key: string, bag: PropertyBag, entity?: string) => {
     const element = els[key];
     // Parts and load points have their own value schemas and exporters.
-    if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element) {
+    if (element && element.kind !== "part" && element.kind !== "load_point") {
+      const values = "values" in element ? element.values : undefined;
+      // An unmarked pile can inherit its entire length from the type.
       const length = pileLengths.get(element.id);
-      if (length !== undefined) parameterValues(bag, { ...element.values, "struct.pile_length_mm": length }, undefined, entity);
-      else if (element.values) parameterValues(bag, element.values, undefined, entity);
+      if (length !== undefined) parameterValues(bag, { ...values, "struct.pile_length_mm": length }, undefined, entity);
+      else if (values) parameterValues(bag, values, undefined, entity);
     }
     // An explicit host side overrides handing and swing. It has no registered IFC
     // home of its own, so preserve the divided leaf's face via the native swing field.

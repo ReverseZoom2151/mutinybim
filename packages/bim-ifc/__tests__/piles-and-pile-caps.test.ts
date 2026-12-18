@@ -111,6 +111,22 @@ describe("exportIfc: piles and pile caps", () => {
     expect(propertyOf(file, product, "MutinyBIM_Structural", "PileLength")).toBeCloseTo(8123, 3);
   });
 
+  it("keeps the type length on the occurrence when the pile has no instance values", () => {
+    const m = twoLevels("unmarked-typed-pile");
+    m.ok({ type: "create_element_type", typeId: "pile-type", name: "Deep", forKinds: ["component"], values: { "struct.pile_length_mm": 8123 } });
+    m.ok({
+      type: "create_element", elementId: "deep", typeId: "pile-type", levelId: "L1",
+      kind: "component", category: "pile", classId: "struct.pile",
+      placement: { kind: "point", position: { x: 100, y: 100 } }, size: { widthMm: 400, depthMm: 400 },
+    });
+    expect(m.head.elements.deep).not.toHaveProperty("values");
+    const { file } = exported(m.head);
+    const piles = ofType(file, "IFCPILE");
+    expect(piles).toHaveLength(1);
+    expect(num(extrusionOf(file, piles[0]!), 3)).toBeCloseTo(8123, 3);
+    expect(propertyOf(file, piles[0]!, "MutinyBIM_Structural", "PileLength")).toBeCloseTo(8123, 3);
+  });
+
   it("writes each pile as an IfcPile: a round shaft of its width, down from its top by its length", () => {
     const { file } = exported(foundation());
     expect(ofType(file, "IFCPILE")).toHaveLength(2);
