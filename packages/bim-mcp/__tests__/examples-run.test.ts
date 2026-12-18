@@ -95,6 +95,27 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
+  it("sheet-values reads G-025 and reports the carried margin separately", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["sheet-values"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Sheet values", value: {
+      sheet: "G-025", name: "COVER AND DRAWING INDEX", marginMm: 28, source: "ASSUMED draft margin",
+    } }]);
+  }, 120_000);
+
+  it("verify-saved-edit adds its draft note to G-025 clear of every note already printed there", async () => {
+    const { model: m } = await runExample(KIT_EXAMPLE_SOURCES["verify-saved-edit"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const boxes = (buildSheetSceneFor(m, "sheet-g025-title", { projectName: "Showcase" }).textBlocks ?? [])
+      .map((b) => ({ id: b.itemId, top: b.origin.y, bottom: b.origin.y + b.layout.height }))
+      .sort((a, b) => a.top - b.top);
+    expect(boxes.map((b) => b.id)).toEqual(expect.arrayContaining(["note-g025-script-reads", "note-g025-sheet-values", "note-saved-edit-exercise"]));
+    // The notes share one column, so each must end at least 4 mm above the next one's top.
+    const tight = boxes.slice(1).flatMap((b, i) => (b.top - boxes[i]!.bottom < 4 ? [{ above: boxes[i], below: b }] : []));
+    expect(tight).toEqual([]);
+  }, 120_000);
+
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["plan-picks"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
@@ -169,6 +190,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.steps).toBe(0);
     expect(result.model.elements["hp1-raceway-s1"]).toMatchObject({ kind: "run_segment", size: { shape: "conduit", conduitType: "emt", tradeSizeMm: 63.5 } });
     expect(result.report).toEqual([{ label: "Assigned spans only", value: { hp1: ["hp1-raceway-s1"], transformer: [] } }]);
+  }, 120_000);
+
+  it("slab-net-area totals floor area net of the stairwell and the shaft cut later", async () => {
+    const result = await run("slab-net-area");
+    expect(result.report).toMatchObject([{ label: "Floor area less holes", value: { grossSf: 3000, holesSf: 224, netSf: 2776 } }]);
+    const slabs = ofKind(result.model, "slab");
+    expect(slabs.map((s) => field<{ holes?: unknown[] }>(s, "placement")?.holes?.length ?? 0).sort()).toEqual([0, 2]);
+  }, 120_000);
+
+  it("closed-railing-deck runs one closed railing round the deck and one round its light well", async () => {
+    const result = await run("closed-railing-deck");
+    expect(result.report).toMatchObject([{ label: "Deck railings", value: {
+      fence: { corners: 4, closed: true, lengthFt: 92 }, guard: { corners: 4, closed: true, lengthFt: 32 }, deckNetSf: 444,
+    } }]);
+    expect(ofKind(result.model, "architecture.railing")).toHaveLength(2);
   }, 120_000);
 
   it("check-door-travel finds the Showcase stop without saving", async () => {
@@ -498,6 +534,37 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(field<Record<string, unknown>>(plan, "props")?.siteImagery).toEqual({ show: true, opacityPct: 70, halftone: true });
     expect(ofKind(model, "sheet").map((s) => field<string>(s, "number"))).toContain("C-001");
     expect(report?.find((r) => r.label === "Plan settings")?.value).toEqual({ opacityPct: 70, halftone: true });
+  }, 120_000);
+
+  it("water-features puts each water material on a slab whose top is the water line, over its basin floor", async () => {
+    const { model, report } = await run("water-features");
+    const slabs = ofKind(model, "slab");
+    const byMark = (mark: string) => slabs.find((s) => field<Record<string, unknown>>(s, "values")?.mark === mark);
+    const top = (s: BimElement | undefined) => field<{ offsetMm: number }>(s, "placement")?.offsetMm;
+    const material = (s: BimElement | undefined) => field<Record<string, unknown>>(s, "values")?.["material.id"];
+    expect(material(byMark("POOL WATER"))).toBe("civil.water_pool");
+    expect(material(byMark("FOUNTAIN WATER"))).toBe("civil.water_fountain");
+    expect(material(byMark("POND WATER"))).toBe("civil.water_pond");
+    for (const mark of ["POOL WATER", "FOUNTAIN WATER", "POND WATER"]) expect(byMark(mark)).toMatchObject({ classId: "civil.water_body" });
+    expect(byMark("POOL DECK")).toMatchObject({ classId: "civil.site_surface" });
+    expect(byMark("POOL FLOOR")).toMatchObject({ classId: "civil.basin_base" });
+    // Generic site objects with explicit ObjectType labels, never IfcSlab floors.
+    const { text } = exportIfc({ model, project: { id: "water", name: "Water", number: "01" }, timeStamp: "2026-01-01T00:00:00Z" });
+    const file = readStep(text);
+    expect(danglingReferences(file)).toEqual([]);
+    expect(entityCounts(file).IFCSLAB ?? 0).toBe(0);
+    const objects = [...file.entities.values()].filter((e) => e.type === "IFCGEOGRAPHICELEMENT");
+    expect(objects).toHaveLength(8);
+    expect(objects.filter((e) => e.args[4]?.kind === "string" && e.args[4].value === "WATER_BODY")).toHaveLength(3);
+    // Pool: water line 6 in. under the deck, 4'-6" of water down to the tiled floor 5'-0" down.
+    expect(top(byMark("POOL WATER"))).toBeCloseTo(-152.4, 1);
+    expect(field<number>(byMark("POOL WATER"), "thickness")).toBeCloseTo(1371.6, 1);
+    expect(top(byMark("POOL FLOOR"))).toBeCloseTo(-1524, 1);
+    const materials = report?.find((r) => r.label === "Water materials")?.value as { id: string; supportsPlacement: boolean; ripples: string }[];
+    expect(materials.every((m) => m.supportsPlacement === false)).toBe(true);
+    expect(materials.find((m) => m.id === "civil.water_fountain")?.ripples).toBe("agitated");
+    expect(materials.map((m) => m.id).sort())
+      .toEqual(["civil.water_fountain", "civil.water_pond", "civil.water_pool", "civil.water_retention"]);
   }, 120_000);
 
   it("terrain-wall-contact asks for the omitted wall openings in a partial model read", async () => {
@@ -988,6 +1055,30 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(value.tooLong.findings).toEqual(["title_block_overflow", "viewport_overhang"]);
     expect(value.tooLong.messages[0]).toMatch(/title block client .* does not fit its 3\.701" slot even at 0\.071" text/);
     expect(ofKind(r.model, "sheet").map((s) => field<string>(s, "number")).sort()).toEqual(["S-611", "S-612"]);
+  }, 120_000);
+
+  it("sheet-layout-edits: a viewport moved down the sheet (top-left frame), a static table's rows edited, a sheet note, and the custom title block reported", async () => {
+    const r = await run("sheet-layout-edits");
+    expect(r.label).toBe("Lay out a sheet, move its plan, edit its table and note the frame");
+    const sheet = ofKind(r.model, "sheet").find((s) => field<string>(s, "number") === "G-062");
+    expect(sheet).toBeDefined();
+    const vps = ofKind(r.model, "viewport").filter((v) => field<string>(v, "sheetId") === sheet?.id);
+    const plan = vps.find((v) => field<string>(v, "viewId") === ofKind(r.model, "view").find((x) => field<string>(x, "name") === "Level 1 - Key Plan (Sheet Edits)")?.id);
+    // Placed at (250, 200) and moved by (+40, +60): y grew, so it sits LOWER on the sheet.
+    expect(field<{ x: number; y: number }>(plan, "center")).toEqual({ x: 290, y: 260 });
+    const table = ofKind(r.model, "view").find((x) => field<string>(x, "name") === "DESIGN CRITERIA (SHEET EDITS)");
+    const rows = field<{ scheduleV2: { source: { rows: Record<string, string>[] } } }>(table, "props")?.scheduleV2.source.rows;
+    expect(rows).toEqual([
+      { item: "Climate Zone", value: "4A" },
+      { item: "Occupancy", value: "B (business)" },
+      { item: "Energy Code", value: "IECC 2021" },
+    ]);
+    const notes = ofKind(r.model, "drawing_item").filter((d) => field<string>(d, "ownerId") === sheet?.id && field<string>(d, "shape") === "text");
+    expect(notes).toHaveLength(1);
+    const value = r.report?.find((x) => x.label.startsWith("G-062:"))?.value as { sheet: { titleBlock: string; titleBlockSource: string; viewports: number } };
+    expect(value.sheet.titleBlockSource).toBe("library");
+    expect(value.sheet.titleBlock).not.toBe("arch_d_mutinybim");
+    expect(value.sheet.viewports).toBe(2);
   }, 120_000);
 
   it("duct-riser-opposed-branches: unit exhaust branches leave a shaft riser north and south at one height; an opposed pair on a level main is a warning (#1247)", async () => {
