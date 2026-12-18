@@ -28,6 +28,9 @@ async function fixture(): Promise<Readonly<ModelState>> {
       building.space(ctx, { id: "corridor", level: "L1", number: "1", name: "Passage", outline: rect });
       building.space(ctx, { id: "notch", level: "L1", number: "2", name: "Notched", outline: [point(0, 1600), point(5000, 1600), point(5000, 2600), point(2500, 2600), point(2500, 4300), point(0, 4300)] });
       building.space(ctx, { id: "untouched", level: "L1", number: "3", name: "Not drawn" });
+      const away = (x: number, width: number) => [point(x, 20000), point(x + width, 20000), point(x + width, 26000), point(x, 26000)];
+      building.space(ctx, { id: "moved", level: "L1", number: "5", name: "Passage away from the origin", outline: away(10000, 914.4) });
+      building.space(ctx, { id: "tighter", level: "L1", number: "6", name: "One micrometre narrower", outline: away(30000, 914.399) });
       building.space(ctx, { id: "upper", level: "L2", number: "4", name: "Upper passage", outline: rect });
       const wall = building.wall(ctx, { level: "L1", from: point(0, 0), to: point(6000, 0), thickness: units.mm(150), height: units.mm(3000) });
       building.door(ctx, { id: "narrow", wall, along: units.mm(700), width: units.in(36) });
@@ -97,6 +100,24 @@ describe("selected passage width evidence", () => {
       { ...section, from: point(6000, 600), to: point(0, 600) },
     ]);
     expect(evidence).toMatchObject({ status: "measured", limitingSectionIndexes: [0], sections: [{ modeledWidth: units.mm(1200) }, { modeledWidth: units.mm(6000) }] });
+  });
+
+  it("ties a corridor away from the origin with a door of the same width, in either order", async () => {
+    // Subtracting these coordinates gives 914.3999999999996, not 914.4.
+    expect(10914.4 - 10000).not.toBe(914.4);
+    const moved = { kind: "space_section", space: "moved", from: point(10000, 23000), to: point(10914.4, 23000) } as const;
+    for (const sections of [[moved, narrow], [narrow, moved]]) {
+      expect(await compare(model, sections)).toMatchObject({
+        status: "measured", limitingWidth: units.mm(914.4), limitingSectionIndexes: [0, 1],
+        sections: [{ modeledWidth: units.mm(914.4) }, { modeledWidth: units.mm(914.4) }],
+      });
+    }
+  });
+
+  it("still reports a corridor one micrometre narrower as the only limit", async () => {
+    const tighter = { kind: "space_section", space: "tighter", from: point(30000, 23000), to: point(30914.399, 23000) } as const;
+    expect(await compare(model, [narrow, tighter])).toMatchObject({ status: "measured", limitingWidth: units.mm(914.399), limitingSectionIndexes: [1] });
+    expect(await compare(model, [tighter, narrow])).toMatchObject({ status: "measured", limitingWidth: units.mm(914.399), limitingSectionIndexes: [0] });
   });
 
   it.each([

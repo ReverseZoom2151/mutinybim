@@ -59,6 +59,9 @@ function rectangle(outline: readonly Vec2[]): { x0: number; x1: number; y0: numb
   return { x0, x1, y0, y1 };
 }
 
+/** Whole micrometres, the precision plan points are kept to, so 10,914.4 - 10,000 equals an authored 914.4. */
+const micrometres = (mm: number): number => Math.round(mm * 1000);
+
 type Width = { readonly mm: number; readonly hostId?: string } | { readonly reason: string };
 
 function sectionWidth(model: ModelState, level: Level, section: Extract<PassageSection, { kind: "space_section" }>): Width {
@@ -74,10 +77,10 @@ function sectionWidth(model: ModelState, level: Level, section: Extract<PassageS
   const to = pointMm(section.to);
   if (!from || !to) return { reason: "Both plan points must be finite lengths." };
   if (from.x === to.x && from.x > box.x0 && from.x < box.x1 && Math.min(from.y, to.y) === box.y0 && Math.max(from.y, to.y) === box.y1) {
-    return { mm: box.y1 - box.y0 };
+    return { mm: micrometres(box.y1 - box.y0) / 1000 };
   }
   if (from.y === to.y && from.y > box.y0 && from.y < box.y1 && Math.min(from.x, to.x) === box.x0 && Math.max(from.x, to.x) === box.x1) {
-    return { mm: box.x1 - box.x0 };
+    return { mm: micrometres(box.x1 - box.x0) / 1000 };
   }
   return { reason: "The endpoints must run square across opposite sides inside the outline, not along its edge or through its corners." };
 }
@@ -126,10 +129,10 @@ export function passageBottleneckEvidence(ctx: ScriptContext, spec: PassageBottl
         sectionIndex, kind, sourceId, status: "measured", modeledWidth: measure("length", width.mm, "mm"),
         ...(width.hostId === undefined ? {} : { hostId: width.hostId }),
       });
-      if (width.mm < min) {
+      if (micrometres(width.mm) < micrometres(min)) {
         min = width.mm;
         limitingSectionIndexes = [sectionIndex];
-      } else if (width.mm === min) {
+      } else if (micrometres(width.mm) === micrometres(min)) {
         limitingSectionIndexes.push(sectionIndex);
       }
     }
