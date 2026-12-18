@@ -666,6 +666,20 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(read.model).toEqual(model);
   }, 120_000);
 
+  it("room-rejoin-review adds a work note when Showcase requires strict provenance", async () => {
+    const { model } = await runExample(KIT_EXAMPLE_SOURCES["room-rejoin-review"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase("room-rejoin-showcase"),
+    });
+    expect(model.settings.strictProvenance).toBe(true);
+    expect(model.elements["demo-room-rejoin"]).toMatchObject({ kind: "space" });
+    expect(ofKind(model, "determination")).toContainEqual(expect.objectContaining({
+      determination: expect.objectContaining({
+        key: "script.change_note",
+        publicNote: "Draw a synthetic room and split it in two, so a second run can review rejoining it.",
+      }),
+    }));
+  }, 120_000);
+
   it("piece-mark-schedule: one row per mark with the summed length and volume of its pieces, not <varies>", async () => {
     const { model, label, report } = await run("piece-mark-schedule");
     expect(ofKind(model, "column")).toHaveLength(6);

@@ -5791,6 +5791,7 @@ export default defineScript({
       outline: [at(0.5, 0.5), at(2.5, 0.5), at(2.5, 3.5), at(0.5, 3.5)], height: units.m(2.6) });
     ctx.edit({ type: "create_zone", zoneId: "demo-east-zone", name: "Demo zone", purpose: "thermal", spaceIds: [east] });
     ctx.label("Draw the synthetic room split for the rejoin review");
+    ctx.note({ publicNote: "Draw a synthetic room and split it in two, so a second run can review rejoining it." });
   },
 });
 ```
