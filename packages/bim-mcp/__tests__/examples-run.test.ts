@@ -722,6 +722,29 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(read.model).toEqual(model);
   }, 120_000);
 
+  it("room-rejoin-review previews both restroom deletions and the A-103 split on a fresh Showcase without edits", async () => {
+    const model = freshShowcase();
+    const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["room-rejoin-review"]!, {
+      repoRoot: REPO_ROOT, values: { showcase: true }, apply: false, acceptReports: true,
+    });
+    expect(read.checked.findings).toEqual([]);
+    expect(read.applied).toBeNull();
+    expect(read.preview).not.toHaveProperty("apply_with");
+    expect(read.preview).toMatchObject({ status: "reported", report: [
+      { value: { status: "refused", spaceId: "sp-102" } },
+      { value: { status: "refused", spaceId: "sp-202" } },
+      { value: {
+        status: "would_rejoin", snapshot: { modelId: model.modelId, revision: model.revision },
+        parent: { id: "sp-219", number: "219" }, removedChildren: { total: 2, shown: ["sp-219a", "sp-219b"] },
+        references: { left: 0, total: 2, shown: [
+          { id: "dc-zone-219-lights", targetId: "sp-219a", effect: "would_remove_membership" },
+          { id: "dc-zone-219-lights", targetId: "sp-219b", effect: "would_remove_membership" },
+        ] },
+      } },
+    ] });
+    expect(read.model).toEqual(model);
+  }, 120_000);
+
   it("room-rejoin-review adds a work note when Showcase requires strict provenance", async () => {
     const { model } = await runExample(KIT_EXAMPLE_SOURCES["room-rejoin-review"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase("room-rejoin-showcase"),

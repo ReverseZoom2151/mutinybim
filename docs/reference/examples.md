@@ -5930,13 +5930,13 @@ export default defineScript({
 
 ## Review a saved room rejoin
 
-Sets up a split office with a sub-room ceiling and zone for a synthetic model. Set review to true after saving to rehearse the rejoin, or set showcase to true for a read-only deletion comparison on A-103.
+Sets up a split office with a sub-room ceiling and zone for a synthetic model. Set review to true after saving to rehearse the rejoin, or set showcase to true to compare the two restrooms and preview rejoining 219 on A-103 without edits.
 
 Run it: `npm run example -- room-rejoin-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/room-rejoin-review.ts`](../../packages/bim-script/examples/room-rejoin-review.ts).
 
 ```ts
 /**
- * On Showcase use showcase=true to compare the two RESTROOM records on A-103 without edits.
+ * On Showcase use showcase=true to compare restrooms 102 and 202 and preview the 219 rejoin on A-103 without edits.
  * Run once on a synthetic test model, then approve and apply the setup.
  * Run again with review=true. The second run rehearses a saved room rejoin
  * and reports what would happen without creating a merge or changing a record.
@@ -5956,6 +5956,7 @@ export default defineScript({
   run(ctx, { review, showcase }) {
     if (showcase) {
       for (const id of ["sp-102", "sp-202"]) ctx.report(id, building.previewSpaceDelete(ctx, id));
+      ctx.report("219 rejoin, not applied", building.previewSpaceRejoin(ctx, { spaceId: "sp-219" }));
       return;
     }
     if (review) {

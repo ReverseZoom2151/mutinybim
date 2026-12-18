@@ -3402,8 +3402,8 @@ function buildShowcase(modelId: string): ModelState {
     {
       type: "create_text_note", itemId: "note-a103-room-identity", ownerId: "sheet-a103", at: { x: 376, y: 340 }, width: 110, textSize: 2.5,
       paragraphs: [
-        { runs: [{ text: "TWO RESTROOMS, TWO ROOM IDS", bold: true }] },
-        { runs: [{ text: "Compare 102 and 202 in the Room Schedule. Run room-rejoin-review with showcase=true to check each room’s dependencies without deleting either room." }] },
+        { runs: [{ text: "ROOM IDS AND REJOIN STUDY", bold: true }] },
+        { runs: [{ text: "Run room-rejoin-review with showcase=true to compare restrooms 102 and 202 and preview a rejoin without edits. Room 219 already includes 219A and 219B. Both would leave the lighting zone." }] },
       ],
     },
     {

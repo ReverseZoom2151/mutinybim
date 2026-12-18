@@ -3,7 +3,7 @@ import { asElementId, canonicalJson, childrenOf, commandSchema, elementsOfKind, 
   type Command, type ModelState, type Space } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
 import { jsonBytes } from "./output";
-import { hasSliceFeature, onWorkingWithTouched, sliceOf } from "./working";
+import { hasSliceFeature, onUneditedInput, sliceOf } from "./working";
 
 export interface SpaceRejoinSnapshot {
   readonly modelId: string;
@@ -99,8 +99,8 @@ function references(before: ModelState, after: ModelState, kids: ReadonlySet<str
 /** Review the native command on an unchanged, complete saved snapshot. */
 export function previewSpaceRejoin(ctx: ScriptContext, spec: SpaceRejoinSpec): SpaceRejoinReview {
   if (sliceOf(ctx)?.complete !== true) return { status: "not_checked", message: "Read the complete saved model. Unread records can still refer to the sub-rooms." };
-  return onWorkingWithTouched(ctx, "building.previewSpaceRejoin", (model, touched): SpaceRejoinReview => {
-    if (touched.length) return { status: "not_checked", message: "Review the saved room before proposing other edits in the script." };
+  return onUneditedInput(ctx, "building.previewSpaceRejoin", (model): SpaceRejoinReview => {
+    if (!model) return { status: "not_checked", message: "Review the saved room before proposing other edits in the script." };
     if (spec.expected && (model.modelId !== spec.expected.modelId || model.revision !== spec.expected.revision)) {
       return { status: "not_checked", message: "The saved model or revision changed. Select the parent room again." };
     }

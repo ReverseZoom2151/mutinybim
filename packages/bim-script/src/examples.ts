@@ -479,7 +479,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "room-rejoin-review",
     title: "Review a saved room rejoin",
-    builds: "Sets up a split office with a sub-room ceiling and zone for a synthetic model. Set review to true after saving to rehearse the rejoin, or set showcase to true for a read-only deletion comparison on A-103.",
+    builds: "Sets up a split office with a sub-room ceiling and zone for a synthetic model. Set review to true after saving to rehearse the rejoin, or set showcase to true to compare the two restrooms and preview rejoining 219 on A-103 without edits.",
     topics: ["room", "space", "split", "rejoin", "zone", "ceiling", "review"],
   },
   {

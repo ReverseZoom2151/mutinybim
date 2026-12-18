@@ -6,7 +6,7 @@ import {
 import type { ScriptContext } from "./context";
 import { jsonBytes } from "./output";
 import type { SpaceRejoinSnapshot } from "./space-rejoin-review";
-import { hasSliceFeature, onWorkingWithTouched, sliceOf } from "./working";
+import { hasSliceFeature, onUneditedInput, sliceOf } from "./working";
 
 const RELATIONSHIPS = ["load_anchor", "zone_membership", "hosted_ceiling", "child_space", "separation_line"] as const;
 export type SpaceDeleteRelationship = (typeof RELATIONSHIPS)[number];
@@ -103,8 +103,8 @@ export function previewSpaceDelete(ctx: ScriptContext, requestedId: string, expe
   if (sliceOf(ctx)?.complete !== true) {
     return { status: "not_checked", spaceId, reason: "This run cannot prove its native model read is complete. An unread record could still refer to the space." };
   }
-  return onWorkingWithTouched(ctx, "building.previewSpaceDelete", (model, touched): SpaceDeletePreview => {
-    if (touched.length || (expected && (expected.modelId !== model.modelId || expected.revision !== model.revision))) {
+  return onUneditedInput(ctx, "building.previewSpaceDelete", (model): SpaceDeletePreview => {
+    if (!model || (expected && (expected.modelId !== model.modelId || expected.revision !== model.revision))) {
       return { status: "not_checked", spaceId, reason: "The model changed. Review the saved space before proposing other edits." };
     }
     const raw = { type: "delete_spaces", spaceIds: [spaceId] };

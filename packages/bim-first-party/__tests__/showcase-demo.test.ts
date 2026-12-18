@@ -451,6 +451,17 @@ describe("createShowcaseDemoModel", () => {
     expect(svg).toContain("TYPE SWAP: PARTITION TO 8&quot; CMU");
   });
 
+  it("shows the saved sub-rooms and read-only example on A-103", () => {
+    for (const id of ["sp-219", "sp-219a", "sp-219b", "sp-219-line", "dc-zone-219-lights"]) {
+      expect(model.elements[id]).toMatchObject({ groupId: "grp-demolition", phaseCreated: "phase-2-data-center" });
+    }
+    const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-a103", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(svg).toContain(">219A</text>");
+    expect(svg).toContain(">219B</text>");
+    expect(svg).toContain("room-rejoin-review");
+    expect(svg).toContain("showcase=true");
+  });
+
   it("preserves the specified southwest corner of Print / Plotter 105 on sheet A-101", () => {
     const sheet = buildSheetSceneFor(model, "sheet-a101", { projectName: "Showcase" });
     expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("at the southwest corner");
@@ -565,7 +576,7 @@ describe("createShowcaseDemoModel", () => {
     expect(count("level")).toBe(4);
     expect(count("wall")).toBeGreaterThanOrEqual(25);
     expect(count("opening")).toBeGreaterThanOrEqual(17);
-    expect(count("space")).toBe(19);
+    expect(count("space")).toBe(21); // 19 parent spaces, plus the two sub-rooms in 219.
     expect(count("grid")).toBe(17);
     // Three building roofs, the small roof the P-001 air admittance valve detail's stack vent goes through, the wing roof on M-212
     // and the two pavilions (A-501 cool roof and A-1097 gable roof).
@@ -963,7 +974,7 @@ describe("createShowcaseDemoModel", () => {
     ].sort());
 
     const normal = evaluateNormalPhotometrics(model, { gridSpacingFt: 2, interReflectance: true });
-    expect(normal.spaces.length).toBe(21); // 19 spaces + architect rooms Stair 1 and Roof Mechanical
+    expect(normal.spaces.length).toBe(23); // 21 spaces + architect rooms Stair 1 and Roof Mechanical
     expect(normal.failingSpaces).toBe(0);
     expect(normal.pass).toBe(true);
 

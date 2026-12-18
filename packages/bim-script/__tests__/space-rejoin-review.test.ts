@@ -134,3 +134,22 @@ it("reports the full count and keeps important references first when the sample 
   expect(got.review.references.shown.length).toBeLessThan(42);
   expect(got.review.references.shown[0]).toMatchObject({ id: "review-ceiling", effect: "would_leave_reference" });
 });
+
+it("refuses both saved-room previews after staging a settings change with no touched elements", async () => {
+  const saved = split();
+  const model = { ...saved, settings: { ...saved.settings, strictProvenance: true } };
+  const script = defineScript({ kind: "layout", reads: { all: true }, parameters: {},
+    run(ctx) {
+      ctx.edit({ type: "set_strict_provenance", enabled: false });
+      ctx.report("Delete", building.previewSpaceDelete(ctx, "namesake"));
+      ctx.report("Rejoin", building.previewSpaceRejoin(ctx, { spaceId: room }));
+    },
+  });
+  const slice = sliceModel(model, script.manifest.reads, [], features);
+  const result = await runScript(script, { slice, values: {}, scriptHash: "settings-only-edit" });
+  expect(result).toMatchObject({ kind: "edits", report: [
+    { value: { status: "not_checked" } },
+    { value: { status: "not_checked" } },
+  ] });
+  expect(model.settings.strictProvenance).toBe(true);
+});

@@ -1,5 +1,5 @@
 /**
- * On Showcase use showcase=true to compare the two RESTROOM records on A-103 without edits.
+ * On Showcase use showcase=true to compare restrooms 102 and 202 and preview the 219 rejoin on A-103 without edits.
  * Run once on a synthetic test model, then approve and apply the setup.
  * Run again with review=true. The second run rehearses a saved room rejoin
  * and reports what would happen without creating a merge or changing a record.
@@ -19,6 +19,7 @@ export default defineScript({
   run(ctx, { review, showcase }) {
     if (showcase) {
       for (const id of ["sp-102", "sp-202"]) ctx.report(id, building.previewSpaceDelete(ctx, id));
+      ctx.report("219 rejoin, not applied", building.previewSpaceRejoin(ctx, { spaceId: "sp-219" }));
       return;
     }
     if (review) {
