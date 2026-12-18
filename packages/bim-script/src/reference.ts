@@ -57,8 +57,8 @@ const UPDATED_ENTRY_OVERRIDES: ReadonlyMap<string, KitEntry> = new Map<string, K
     "building.materials",
     {
       name: "building.materials",
-      summary: "List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`).",
-      signature: "materials(): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number; readonly shgc?: number }[]",
+      summary: "List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`). Pass `ctx` to list the model's own project materials (`rendering.defineMaterial`) too, after the add-ons'.",
+      signature: "materials(ctx?: ScriptContext): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number; readonly shgc?: number }[]",
       example: `import { defineScript, building } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const mats = building.materials();\n    if (mats.length === 0) throw new Error("expected architectural materials");\n    ctx.report("Materials", { count: mats.length });\n  },\n});\n`,
       topics: ["material", "color", "texture", "poche", "thermal", "thermal mass", "specific heat", "density", "conductivity", "envelope", "architecture"],
     },
@@ -1023,7 +1023,7 @@ const ENVELOPE_AND_ENERGYPLUS_RECIPE: KitRecipe = {
     summary: "Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.",
     steps: [
       "Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.",
-      "Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.",
+      "Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`, or for a saved layer set (an add-on's or the model's own) with `building.assemblyThermal(ctx, layerSetId)`. A project's own materials and assemblies (`rendering.defineMaterial`, `rendering.defineLayerSet`) feed the same calc and the EnergyPlus compile.",
       "Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === \"air_boundary\"`), and multi-story Open-to-Below voids (`space.role: \"void_open_to_below\"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).",
       "Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).",
       "Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: \"energyplus_native\"` with provenance.",
@@ -1643,7 +1643,7 @@ export interface BranchRebaseResolution { readonly elementId: string; readonly f
 export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 /** onto: "parent" (default, the branch it was started from) or "main" (only for a branch started from Main). ours = the line rebased onto, theirs = this branch. */
 export interface BranchRebaseSpec { readonly onto?: "parent" | "main"; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
-/** branches.mergeInto: source (default: current branch) into target, by id or exact name. target is never "main" (use branches.proposeMerge). ours = target, theirs = source. */
+/** branches.mergeInto: source (default: current branch) into target, by id or exact name. target is never "main" (use branches.proposeMerge). ours = target, theirs = source; ours on a whole element also keeps the target's copy of an element without a conflict (e.g. one locked on the target: a locked_on_target conflict). */
 export interface BranchMergeIntoSpec { readonly source?: string; readonly target: string; readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[]; readonly closeSource?: boolean }
 /** branches.close target: a branch id, composite <model>~<branch id>, or exact name (never "main"), and an optional reason shown on the approval. */
 export interface BranchCloseSpec { readonly target: string; readonly reason?: string }
@@ -1983,6 +1983,56 @@ export interface ComponentRatingReview {
   }[];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface SpaceImpact {
+  /** Exact membership in native gen.space list schedules. No name matching. */
+  readonly schedules: { readonly checked: number; readonly unchecked: number; readonly total: number;
+    readonly shown: readonly { readonly viewId: string; readonly spaceId: string; readonly before: boolean; readonly after: boolean }[] };
+  /** Grouped service loads anchored to the reviewed spaces. No automatic repair. */
+  readonly assemblyLoads: { readonly total: number; readonly shown: readonly {
+    readonly groupId: string; readonly loadId: string; readonly before: string | null; readonly after: string | null;
+  }[] };
+}
+export type SpaceDeleteRelationship = "load_anchor" | "zone_membership" | "hosted_ceiling" | "child_space" | "separation_line";
+export type SpaceDeleteEffect = "blocks_delete" | "unchanged_on_refusal" | "would_remove_record" | "would_remove_reference" | "would_leave_reference";
+export interface SpaceDeleteReference { readonly id: string; readonly relationship: SpaceDeleteRelationship; readonly effect: SpaceDeleteEffect }
+export interface SpaceDeleteIdList { readonly total: number; readonly ids: readonly string[] }
+export type SpaceDeletePreview =
+  | { readonly status: "not_checked"; readonly spaceId: string; readonly reason: string }
+  | {
+      readonly status: "would_delete" | "refused";
+      readonly spaceId: string;
+      readonly scope: "native_delete_spaces";
+      readonly snapshot: SpaceRejoinSnapshot;
+      readonly impact: SpaceImpact;
+      readonly checkedRelationships: readonly SpaceDeleteRelationship[];
+      readonly refusal?: { readonly code: string; readonly message: string; readonly implicated: SpaceDeleteIdList };
+      readonly wouldChange: SpaceDeleteIdList;
+      readonly wouldRemove: SpaceDeleteIdList;
+      readonly references: {
+        readonly total: number;
+        readonly byEffect: Readonly<Record<SpaceDeleteEffect, number>>;
+        readonly shown: readonly SpaceDeleteReference[];
+      };
+    };
+export interface SpaceRejoinSnapshot { readonly modelId: string; readonly revision: number }
+export interface SpaceRejoinSpec { readonly spaceId: string; readonly expected?: SpaceRejoinSnapshot }
+export type SpaceRejoinEffect = "would_move_anchor" | "would_remove_record" | "would_remove_membership" | "would_leave_reference";
+export interface SpaceRejoinReference {
+  readonly id: string;
+  readonly kind: "space_load" | "zone_membership" | "ceiling_host" | "room_boundary";
+  readonly targetId: string;
+  readonly effect: SpaceRejoinEffect;
+  readonly newTargetId?: string;
+}
+export interface SpaceRejoinList<T> { readonly total: number; readonly shown: readonly T[] }
+export type SpaceRejoinReview =
+  | { readonly status: "not_checked" | "refused"; readonly message: string; readonly code?: string }
+  | { readonly status: "would_rejoin"; readonly snapshot: SpaceRejoinSnapshot;
+      readonly parent: { readonly id: string; readonly name: string; readonly number: string; readonly levelId: string };
+      readonly impact: SpaceImpact;
+      readonly separationLineId: string; readonly removedChildren: SpaceRejoinList<string>;
+      readonly changedIds: SpaceRejoinList<string>; readonly removedIds: SpaceRejoinList<string>;
+      readonly createdLoadIds: SpaceRejoinList<string>; readonly references: SpaceRejoinList<SpaceRejoinReference> & { readonly left: number } };
 export interface NativeLevelCoverageSelection {
   readonly levelId: string; readonly role: "ordinary" | "setback" | "mezzanine" | "basement";
   readonly slabIds: readonly string[]; readonly roomIds: readonly string[];
@@ -2728,6 +2778,7 @@ export type DoorSwing = "inward" | "outward" | "INWARD" | "OUTWARD";
 export type DoorHanding = "LH" | "RH" | "LHR" | "RHR";
 export type WindowPartitioning = "SINGLE_PANEL" | "DOUBLE_PANEL_VERTICAL" | "DOUBLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_VERTICAL" | "TRIPLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_BOTTOM" | "TRIPLE_PANEL_TOP" | "TRIPLE_PANEL_LEFT" | "TRIPLE_PANEL_RIGHT" | "USERDEFINED" | "NOTDEFINED" | "single" | "double_vertical" | "double_hung" | "double_horizontal" | "triple_vertical" | "triple_horizontal" | "triple_bottom" | "triple_top" | "triple_left" | "triple_right";
 export interface FloorOpeningSpec { floor: string; center: PlanPoint; diameter?: Measure; width?: Measure; depth?: Measure }
+export interface PlanAreaRead { readonly elementId: string; readonly kind: string; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly holes: readonly (readonly { readonly x: number; readonly y: number }[])[]; readonly grossArea: Measure; readonly holesArea: Measure; readonly netArea: Measure }
 export interface OpeningSpec { wall: string; along: Measure; width?: Measure; height?: Measure; sill?: Measure; side?: 1 | -1; typeId?: string; mark?: string; material?: string; frameDepth?: Measure; external?: boolean; values?: Record<string, string | number | boolean>; id?: string }
 export interface WallOpeningSpec extends OpeningSpec { diameter?: Measure }
 export interface GlazingDividers { readonly horizontal?: readonly number[]; readonly vertical?: readonly number[] }
@@ -2811,7 +2862,11 @@ export interface SheetSummary {
   readonly discipline: string | null;
   readonly group: string | null;
   readonly sortOrder: number | null;
+  /** The title block the sheet prints with: a library or custom title block's name, else the built-in id. */
   readonly titleBlock: string | null;
+  readonly titleBlockSource: "library" | "built_in";
+  readonly titleBlockRow: { readonly id: string; readonly revision: number } | null;
+  readonly paperMm: { readonly x: number; readonly y: number };
   readonly fields: Readonly<Record<string, string>>;
   readonly viewportCount: number;
 }
@@ -4697,6 +4752,8 @@ export interface CivilFeatureLineVertexSpec {
   readonly relativeToSurfaceId?: string; readonly offset?: Measure | number; readonly label?: string;
 }
 export interface CivilFeatureLineSpec {
+  /** Persist the terrain check for a swept_path line. */
+  readonly sweptPathTerrain?: CivilSweptPathTerrain;
   readonly id?: string; readonly name: string; readonly role: CivilFeatureLineRole;
   readonly closed?: boolean; readonly vertices: readonly CivilFeatureLineVertexSpec[];
   readonly site?: string; readonly priority?: number; readonly crossSlopePct?: number;
@@ -4854,7 +4911,17 @@ export interface CivilSiteStatisticsSpec {
 }
 export interface CivilEscTakeoffSpec { readonly stageId?: string; readonly inletProtectionRadiusFt?: number; readonly perimeterThresholdSqFt?: number; }
 export interface CivilLandscapeSpec { readonly minInteriorPct?: number; readonly peripheralTreeSpacingFt?: number; }
+/** Only the supplied vehicle or project limits are checked on the selected surface. */
+export interface CivilSweptPathTerrain {
+  readonly surfaceId: string;
+  readonly groundClearanceMm?: number;
+  readonly approachAngleDeg?: number;
+  readonly departureAngleDeg?: number;
+  readonly maxGradePct?: number;
+  readonly maxCrossSlopePct?: number;
+}
 export interface CivilSweptPathSpec {
+  readonly terrain?: CivilSweptPathTerrain;
   readonly vehicle?: "fire_apparatus" | "su_30" | "refuse_truck" | "wb_50" | "wb_67";
   readonly featureLineId?: string; readonly centerlineFt?: readonly { readonly xFt: number; readonly yFt: number }[];
   readonly clearanceBufferFt?: number; readonly stepFt?: number;
@@ -4884,6 +4951,7 @@ export interface ScheduleStageSummary {
   readonly phaseId?: string; readonly plannedStart?: string; readonly plannedFinish?: string;
   readonly baselineStart?: string; readonly baselineFinish?: string; readonly percentComplete: number;
   readonly dependencies: readonly StageDependency[]; readonly segments: readonly StageSegment[]; readonly elementCount: number;
+  readonly plannedState?: PlannedStageState;
 }
 export interface AddScheduleStageSpec {
   readonly id?: string; readonly name: string; readonly kind?: "task" | "milestone"; readonly order?: number;
@@ -4935,6 +5003,15 @@ export interface CascadeShiftItem {
 export interface CascadeShiftPreview {
   readonly rootStageId: string; readonly requestedDeltaDays: number; readonly updates: readonly CascadeShiftItem[];
 }
+export interface SchedulePlayback {
+  readonly completeRead: boolean;
+  readonly date: string;
+  readonly dates: readonly string[];
+  readonly linkedPhase: { readonly id: string; readonly name: string } | null;
+  readonly elementIds: Readonly<Record<PlannedStageState, readonly string[]>>;
+  readonly undatedStageIds: readonly string[];
+}
+export type PlannedStageState = "not-started" | "in-progress" | "complete";
 export type PackSet = unknown;
 export interface Money { readonly minor: number; readonly currency: string; }
 export type ReaderParty = string;
@@ -5533,7 +5610,7 @@ export interface CreateMechanicalSchematicViewResult {
   readonly name: string;
   readonly kind: MechanicalSchematicViewKind;
 }
-export type RenderingMaterialPattern = "solid" | "concrete" | "brick" | "wood" | "metal" | "glass" | "tile" | "gypsum" | "insulation" | "earth" | "stone" | "fabric" | "foliage";
+export type RenderingMaterialPattern = "solid" | "concrete" | "brick" | "wood" | "metal" | "glass" | "tile" | "gypsum" | "insulation" | "earth" | "stone" | "fabric" | "foliage" | "water";
 export interface RenderingMaterialTextureMaps {
   readonly albedo?: string; readonly normal?: string; readonly roughness?: string; readonly ao?: string;
   readonly metalness?: string; readonly repeatM?: readonly [number, number];
@@ -5542,9 +5619,55 @@ export interface RenderingMaterialInfo {
   readonly id: string; readonly name: string; readonly category?: string; readonly color: string;
   readonly roughness: number; readonly metalness: number; readonly opacity?: number;
   readonly pattern?: RenderingMaterialPattern; readonly tileSizeMm?: number;
+  readonly ripples?: "still" | "gentle" | "agitated"; readonly supportsPlacement?: boolean;
   readonly clearcoat?: number; readonly clearcoatRoughness?: number; readonly ior?: number;
   readonly transmission?: number; readonly sheen?: number; readonly sheenColor?: string;
   readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
+  readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
+  readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  /** true for a material saved in this model (rendering.defineMaterial). */
+  readonly project?: true;
+}
+/** Credit, licence (SPDX) and the library item a project record copies. Never a project's name. */
+export interface RenderingAssetProvenance {
+  readonly author?: string; readonly license?: string;
+  readonly source?: { readonly scope: "personal" | "firm" | "community" | "builtin"; readonly itemId: string; readonly revision?: number };
+}
+/** A model's own material: render look (colour, roughness, procedural pattern at a real tile size) plus thermal data. */
+export interface RenderingProjectMaterialSpec {
+  /** "project." then lower case letters, digits or underscores. Saving the same id again changes it. */
+  readonly id: string; readonly name: string; readonly category?: string;
+  /** "#rrggbb" */
+  readonly color: string; readonly roughness?: number; readonly metalness?: number; readonly opacity?: number;
+  readonly pattern?: RenderingMaterialPattern;
+  readonly ripples?: "still" | "gentle" | "agitated"; readonly supportsPlacement?: boolean;
+  readonly ior?: number; readonly transmission?: number;
+  /** One repeat of the pattern: one length (square) or { width, height }. */
+  readonly tile?: Measure | { readonly width: Measure; readonly height?: Measure };
+  readonly tileRotationDeg?: number; readonly relief?: number;
+  /** W/(m·K). Give this or rPerInch, not both. */
+  readonly thermalConductivityWPerMK?: number;
+  /** R per inch of thickness (h·ft²·°F/Btu per in.), as data sheets print it. */
+  readonly rPerInch?: number;
+  readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number;
+  readonly reflectance?: number; readonly solarReflectance?: number; readonly thermalEmittance?: number;
+  readonly clearcoat?: number; readonly clearcoatRoughness?: number;
+  readonly planCutFill?: string | number; readonly planCutHatch?: string; readonly surfaceHatch?: string;
+  readonly provenance?: RenderingAssetProvenance;
+}
+/** One layer, exterior (or top) first: an add-on's or a project material, a thickness, and a function. */
+export interface RenderingProjectLayerSpec {
+  readonly material: string; readonly thickness: Measure;
+  readonly function?: "structure" | "substrate" | "insulation" | "membrane" | "air_gap" | "finish" | "air_barrier" | "vapor_retarder" | string;
+}
+export interface RenderingProjectLayerSetSpec {
+  /** "project." then lower case letters, digits or underscores. */
+  readonly id: string; readonly name: string; readonly layers: readonly RenderingProjectLayerSpec[];
+  readonly provenance?: RenderingAssetProvenance;
+}
+export interface RenderingLibraryEntryOptions {
+  /** "personal" (default) or "community" (a proposal a maintainer reviews; needs author and Apache-2.0). */
+  readonly scope?: "personal" | "community"; readonly author?: string; readonly license?: string; readonly tags?: readonly string[];
 }
 /** A point in model mm (x east, y north, z above project zero). */
 export interface SightlinePoint { readonly x: number; readonly y: number; readonly z: number }
@@ -5590,6 +5713,10 @@ export interface RenderingLayerSetInfo {
   readonly rImperial: number; readonly uValueImperial: number;
   readonly exteriorMaterialId?: string; readonly interiorMaterialId?: string;
   readonly layers: readonly RenderingMaterialLayer[];
+  /** Layer materials with no conductivity: the R-value leaves them out. */
+  readonly missingThermalMaterials?: readonly string[];
+  /** true for a layer set saved in this model (rendering.defineLayerSet). */
+  readonly project?: true;
 }
 export interface RenderingFaceMaterialsSpec {
   readonly primary?: string; readonly exterior?: string; readonly interior?: string;
