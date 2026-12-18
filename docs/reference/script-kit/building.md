@@ -24,6 +24,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.railing`](#buildingrailing): A guardrail or handrail (`architecture.railing` → `IfcRailing`) along a straight run or multi-segment polyline (`glass`, `picket`, `cable`, `horizontal_bar`, or `solid`, default 42" IBC commercial height); returns its id.
 - [`building.grid`](#buildinggrid): A structural column grid line (`grid`, e.g. `1`, `A`) drawn with Revit circular bubbles across every plan, RCP, and building section; returns its id.
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC wide-flange or precast concrete `section` (`PC18X18`, `PC24X24`, `PC24X36`: sized and classed `struct.column_precast`), `grade`, and `mark`; returns its id.
+- [`building.columnHeadContact`](#buildingcolumnheadcontact): Save a geometry check across the full head of a vertical column or post under a named beam, roof (including a rafter modeled as a sloping roof) or flat slab.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`.
 - [`building.footing`](#buildingfooting): A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` with `width`, `depth`, `thickness`, and `mark`; returns its id.
 - [`building.furniture`](#buildingfurniture): A piece of furniture or casework (`category`): a `width` by `depth` box centred at `at` on `level`, `height` tall from `baseOffset` above the floor (an upper cabinet starts above it); returns its id.
@@ -92,7 +93,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.placeTemplateLoads`](#buildingplacetemplateloads): Instantiates or updates synced `load_point` instances linked to a `load_template` across run ends, spaces, zones, points, parts, or logical sources (projecting to each instance's service).
 - [`building.deleteLoadTemplate`](#buildingdeleteloadtemplate): Deletes an unused `load_template` from the service catalog (refused if linked load points still reference it).
 - [`building.lockableCategories`](#buildinglockablecategories): List every canonical view category accepted by `building.lockCategory` and `lock_category`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts.
-- [`building.inspectAssembly`](#buildinginspectassembly): Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id, `boundary.condition` override, and any incomplete/defaulted or legacy-text fields).
+- [`building.inspectAssembly`](#buildinginspectassembly): Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id and its R/U from its layers, `boundary.condition` override). `effective` is the U/R EnergyPlus gets and where it came from (authored, layer set, material, default); `incompleteFields` names every missing piece in words, including each layer-set layer with no conductivity, and is empty only when nothing is missing.
 
 ## building.walls
 
@@ -847,6 +848,48 @@ export default defineScript({
 
 </details>
 
+## building.columnHeadContact
+
+Save a geometry check across the full head of a vertical column or post under a named beam, roof (including a rafter modeled as a sloping roof) or flat slab. Use a straight, centered beam without roll. It can slope. The optional vertical clearance defaults to zero. Read both members, their levels and types, and struct.column_head_contact. Run checks.clashReport with junctions for gap, overlap, incomplete coverage or unavailable geometry. Unsupported placements and self-crossing outlines are reported as unverifiable. Does not size, cut, move or certify the members. See the column-head-contact example. Members that never stand together in the modeled phases cannot establish contact.
+
+```ts
+columnHeadContact(ctx: ScriptContext, spec: { readonly columnId: string; readonly targetId: string; readonly clearance?: Measure; readonly id?: string }): string
+```
+
+Topics: column head, post to rafter, timber joint, column to beam, post contact, sloped beam, column head clearance, roof contact, column to slab, junctions, gap, overlap
+
+<details><summary>Example script</summary>
+
+```ts
+/** Run locally with `npm run example -- column-head-contact`. */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "contact-level", name: "Column contact example", elevation: mm(0) });
+    const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+    const columnId = building.column(ctx, { level, at: point(0, 0), width: mm(80), depth: mm(120), height: mm(1000) });
+    const targetId = building.roof(ctx, {
+      level, points: [point(-40, -100), point(40, -100), point(40, 100), point(-40, 100)],
+      form: "shed", baseOffset: mm(921), thickness: mm(160), slopeDirectionDeg: 90, slopeRise: 0.79,
+    });
+    const contact = building.columnHeadContact(ctx, { columnId, targetId });
+    ctx.report("Post edges", checks.clashReport(ctx, { ids: [contact], types: ["junctions"], detail: "full", tolerance: mm(2) }));
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Compared the whole column head with the sloping roof underside." });
+    }
+    ctx.label("Check both edges of a post under a sloping rafter");
+  },
+});
+```
+
+</details>
+
 ## building.beam
 
 A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`. A precast beam (`struct.beam_precast`) draws its real cross-section in 3D, sections and plan (tee stems dashed), and `cost.takeoff` reports `qto.volume` from the true section area × plan length. An unknown section is refused with the families available. Also `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam takes `startOffset` and `endOffset` for its top elevations above the level. Its ends stay plumb and depth vertical up to 45°. Reported length follows the slope.
@@ -1229,7 +1272,7 @@ export default defineScript({
 
 ## building.assemblyThermal
 
-Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from material conductivities. Layers alone read the add-ons' materials; with `ctx` first it also reads the model's own (`project.…`), and takes a saved layer set id (an add-on's or the model's).
+Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from material conductivities. Layers alone read the add-ons' materials; with `ctx` first it also reads the model's own (`project.…`), and takes a saved layer set id (an add-on's or the model's). A missing conductivity gives null R and U, with missingLayers naming the gaps.
 
 ```ts
 assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary;
@@ -1248,8 +1291,8 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const env = building.assemblyThermal([{ materialId: "architecture.brick_red", thickness: units.in(4) }, { materialId: "architecture.batt_insulation", thickness: units.in(5.5) }, { materialId: "architecture.gypsum_partition", thickness: units.in(0.625) }]);
-    if (env.rImperial <= 0) throw new Error("expected positive R-value");
-    ctx.report("Thermal", { rImperial: env.rImperial });
+    if (env.rImperial === null) throw new Error(`incomplete assembly: ${env.missingThermalMaterials.join(", ")}`);
+    ctx.report("Thermal", { rImperial: env.rImperial, uValueImperial: env.uValueImperial });
   },
 });
 ```
@@ -3276,7 +3319,7 @@ export default defineScript({
 
 ## building.inspectAssembly
 
-Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id, `boundary.condition` override, and any incomplete/defaulted or legacy-text fields).
+Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id and its R/U from its layers, `boundary.condition` override). `effective` is the U/R EnergyPlus gets and where it came from (authored, layer set, material, default); `incompleteFields` names every missing piece in words, including each layer-set layer with no conductivity, and is empty only when nothing is missing.
 
 ```ts
 inspectAssembly(ctx: ScriptContext, elementOrTypeId: string): AssemblyThermalInspection
@@ -3295,7 +3338,7 @@ export default defineScript({
   run(ctx) {
     const wallId = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, thickness: units.in(8), material: "architecture.cmu_8" });
     const info = building.inspectAssembly(ctx, wallId);
-    ctx.report("Assembly thermal", { materialId: info.materialId, incompleteFields: info.incompleteFields });
+    ctx.report("Assembly thermal", { materialId: info.materialId, effective: info.effective, incompleteFields: info.incompleteFields });
   },
 });
 ```
