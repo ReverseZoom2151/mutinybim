@@ -3,8 +3,10 @@
  *
  * A post standing on a beam (#1513). `struct.footing_unsupported` looked for
  * a footing or a column below and never for a beam, so it called such a post
- * an error with "no footing below it". It names the beam in a warning now:
- * the gravity load path still does not carry the post's load into that beam.
+ * an error with "no footing below it". `struct.column_on_beam` names the beam
+ * in a warning instead: the gravity load path still does not carry the post's
+ * load into that beam. Each rule id keeps one severity, so accepting the
+ * warning can't hide the error.
  *
  * The frame, synthetic, mm (posts 105 x 105, beams 105 wide x 240 deep, tops
  * on Level 2 at 2,800):
@@ -19,7 +21,7 @@
 import { asElementId, asRevision, DEFAULT_SETTINGS, type Beam, type BimElement, type Column, type Component, type ElementTypeElement, type Level, type ModelState, type Vec2 } from "@permitzip/bim-kernel/types";
 import { installFirstPartyAddOns } from "../src";
 import { DEFAULT_LINT_CONFIG, lintEdit, LintEngine, type Finding } from "@permitzip/bim-lint";
-import { columnBearings, FOOTING_UNSUPPORTED_RULE, FOOTING_UNSUPPORTED_RULE_ID, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
+import { COLUMN_ON_BEAM_RULE, COLUMN_ON_BEAM_RULE_ID, columnBearings, FOOTING_UNSUPPORTED_RULE, FOOTING_UNSUPPORTED_RULE_ID, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
 
 installFirstPartyAddOns();
 
@@ -87,8 +89,8 @@ function edited(model: ModelState, put: readonly BimElement[], remove: readonly 
   return { ...model, revision: asRevision(model.revision + 1), elements };
 }
 
-const OPTIONS = { config: DEFAULT_LINT_CONFIG, onlyRules: [FOOTING_UNSUPPORTED_RULE_ID] };
-const said = (fs: readonly Finding[]) => fs.map((f) => ({ severity: f.severity, ids: [...f.elementIds], message: f.message }));
+const OPTIONS = { config: DEFAULT_LINT_CONFIG, onlyRules: [FOOTING_UNSUPPORTED_RULE_ID, COLUMN_ON_BEAM_RULE_ID] };
+const said = (fs: readonly Finding[]) => fs.map((f) => ({ rule: f.rule, severity: f.severity, ids: [...f.elementIds], message: f.message }));
 
 function check(model: ModelState, ids?: readonly string[]): Finding[] {
   const engine = new LintEngine();
@@ -97,13 +99,14 @@ function check(model: ModelState, ids?: readonly string[]): Finding[] {
 }
 
 const standsOn = (beams: readonly string[], names = beams.join(" and "), column = "U5") => ({
+  rule: COLUMN_ON_BEAM_RULE_ID,
   severity: "warning",
   ids: [...beams, column].sort(),
   message: `${column} stands on ${names}, but the load path does not yet carry its load into ${beams.length > 1 ? "them" : "that beam"}`,
 });
-const noSupport = (column = "U5") => ({ severity: "error", ids: [column], message: `${column} has no footing below it, so its load reaches no foundation` });
+const noSupport = (column = "U5") => ({ rule: FOOTING_UNSUPPORTED_RULE_ID, severity: "error", ids: [column], message: `${column} has no footing below it, so its load reaches no foundation` });
 
-describe("struct.footing_unsupported names the beam a post stands on", () => {
+describe("struct.column_on_beam names the beam a post stands on", () => {
   it("five upper posts: four on posts say nothing, one on a beam is one warning naming it", () => {
     expect(said(check(timberFrame()))).toEqual([standsOn(["BS"])]);
   });
@@ -182,9 +185,24 @@ describe("struct.footing_unsupported names the beam a post stands on", () => {
     expect(said(check(edited(model, [{ ...bs, phaseDemolished: "phase-new" }])))).toEqual([noSupport()]);
   });
 
+  it("each rule run alone gives its own finding and its declared severity, never the other's", () => {
+    const model = timberFrame();
+    const floating = edited(model, [post("U5", BAY / 2, 500)]);
+    const alone = (m: ModelState, rule: string) => {
+      const engine = new LintEngine();
+      engine.build(m);
+      return said(engine.check({ config: DEFAULT_LINT_CONFIG, onlyRules: [rule] }));
+    };
+    expect(alone(model, FOOTING_UNSUPPORTED_RULE_ID)).toEqual([]);
+    expect(alone(model, COLUMN_ON_BEAM_RULE_ID)).toEqual([standsOn(["BS"])]);
+    expect(alone(floating, FOOTING_UNSUPPORTED_RULE_ID)).toEqual([noSupport()]);
+    expect(alone(floating, COLUMN_ON_BEAM_RULE_ID)).toEqual([]);
+    expect([FOOTING_UNSUPPORTED_RULE.severity, COLUMN_ON_BEAM_RULE.severity]).toEqual(["error", "warning"]);
+  });
+
   it("says nothing about the beam being enough", () => {
     const [f] = check(timberFrame());
-    expect(`${f?.message} ${f?.fix?.hint} ${FOOTING_UNSUPPORTED_RULE.title}`).not.toMatch(/adequate|supported|safe|sufficient/i);
+    expect(`${f?.message} ${f?.fix?.hint} ${COLUMN_ON_BEAM_RULE.title}`).not.toMatch(/adequate|supported|safe|sufficient/i);
     expect(f?.message.length).toBeLessThanOrEqual(160);
   });
 
@@ -197,7 +215,7 @@ describe("struct.footing_unsupported names the beam a post stands on", () => {
   });
 });
 
-describe("struct.footing_unsupported follows the beam, not only the post", () => {
+describe("both rules follow the beam, not only the post", () => {
   const TYPE = "beam-type";
   const type = (widthMm: number, depthMm: number): ElementTypeElement => ({ ...base(TYPE), kind: "element_type", name: "Timber beam", size: { widthMm, depthMm }, forKinds: ["beam"] });
   const before = timberFrame();
@@ -219,13 +237,13 @@ describe("struct.footing_unsupported follows the beam, not only the post", () =>
     { name: "carried up with its level", before: edited(raised, [before.elements[L2]!]), after: raised, changed: [L2] },
   ];
 
-  it.each(cases)("a beam $name: the saved edit's check turns the warning into the error, and back", ({ before: was, after: now, changed }) => {
+  it.each(cases)("a beam $name: the saved edit's check swaps the warning for the error, and back", ({ before: was, after: now, changed }) => {
     const ids = (fs: readonly Finding[]) => fs.filter((f) => f.elementIds.includes("U5" as never)).map((f) => f.id);
     const engine = new LintEngine();
     const warned = ids(check(was));
     expect(said(check(was))).toContainEqual(standsOn(["BS"]));
     engine.build(was);
-    const options = { config: DEFAULT_LINT_CONFIG, onlyRules: [FOOTING_UNSUPPORTED_RULE_ID] };
+    const options = OPTIONS;
     const lost = lintEdit(engine, { budgetMs: 5_000, before: was, after: now, changedIds: changed, options });
     expect(lost.new).toContainEqual(expect.objectContaining({ rule: FOOTING_UNSUPPORTED_RULE_ID, sev: "error", ids: ["U5"] }));
     expect(lost.resolved).toEqual(expect.arrayContaining(warned));
@@ -233,7 +251,7 @@ describe("struct.footing_unsupported follows the beam, not only the post", () =>
     expect(said(engine.check(options))).toEqual(said(check(now)));
     const back = { ...was, revision: asRevision(now.revision + 1) };
     const found = lintEdit(engine, { budgetMs: 5_000, before: now, after: back, changedIds: changed, options });
-    expect(found.new).toContainEqual(expect.objectContaining({ rule: FOOTING_UNSUPPORTED_RULE_ID, sev: "warning", ids: ["BS", "U5"] }));
+    expect(found.new).toContainEqual(expect.objectContaining({ rule: COLUMN_ON_BEAM_RULE_ID, sev: "warning", ids: ["BS", "U5"] }));
     expect(said(engine.check(options))).toEqual(said(check(was)));
   });
 
@@ -245,9 +263,11 @@ describe("struct.footing_unsupported follows the beam, not only the post", () =>
 describe("a script that brought only part of the model", () => {
   it("is asked for the kinds the answer needs, not told a post has no support", () => {
     const scope = (...kinds: string[]) => ({ holdsAll: (kind: string) => kinds.includes(kind) });
-    const issue = (...kinds: string[]) => FOOTING_UNSUPPORTED_RULE.partialModelReadIssue?.(timberFrame(), scope(...kinds));
-    expect(issue("column", "component", "level")).toBe("To run struct.footing_unsupported, include beam in reads.kinds or set reads.all to true.");
-    expect(issue("column", "component", "level", "beam")).toBeNull();
+    for (const rule of [FOOTING_UNSUPPORTED_RULE, COLUMN_ON_BEAM_RULE]) {
+      const issue = (...kinds: string[]) => rule.partialModelReadIssue?.(timberFrame(), scope(...kinds));
+      expect(issue("column", "component", "level")).toBe(`To run ${rule.id}, include beam in reads.kinds or set reads.all to true.`);
+      expect(issue("column", "component", "level", "beam")).toBeNull();
+    }
   });
 });
 

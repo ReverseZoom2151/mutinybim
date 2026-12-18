@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Showcase S-506 (#1513): nine timber posts, counted by hand. Four stand on
- * footings, four on posts and one on a beam. Only that one is reported, as a
- * warning naming the beam. Deleting the beam in a saved edit turns it into
- * the error for a post with nothing below it.
+ * footings, four on posts and one on a beam. Only that one is reported, as
+ * struct.column_on_beam's warning naming the beam. Deleting the beam in a
+ * saved edit resolves it and raises struct.footing_unsupported's error.
  */
 import { buildSheetSceneFor, executeCommand, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
@@ -14,7 +14,7 @@ import { createShowcaseDemoModel } from "../src/seed";
 import { POST_ON_BEAM_FOOTING_MARKS, POST_ON_BEAM_IDS, POST_ON_BEAM_SHEET } from "../src/seed/showcase-post-on-beam";
 
 const model: ModelState = createShowcaseDemoModel("showcase-s506");
-const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.footing_unsupported"] };
+const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.footing_unsupported", "struct.column_on_beam"] };
 const [, , , , onBeam] = POST_ON_BEAM_IDS.upperPosts;
 const [beam] = POST_ON_BEAM_IDS.beams;
 
@@ -22,11 +22,11 @@ it("reports the one post on a beam, and nothing else on the Showcase", () => {
   withModelStatePacks(model, () => {
     const engine = new LintEngine();
     engine.build(model, []);
-    expect(engine.check(options).map((f) => [f.severity, f.message])).toEqual([
-      ["warning", "TP-9 stands on TB-1, but the load path does not yet carry its load into that beam"],
+    expect(engine.check(options).map((f) => [f.rule, f.severity, f.message])).toEqual([
+      ["struct.column_on_beam", "warning", "TP-9 stands on TB-1, but the load path does not yet carry its load into that beam"],
     ]);
     const mine = new Set<string>(Object.values(POST_ON_BEAM_IDS).flat());
-    expect(engine.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.rule !== "struct.footing_unsupported" && f.elementIds.some((id) => mine.has(id))).map((f) => f.message)).toEqual([]);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.rule !== "struct.column_on_beam" && f.elementIds.some((id) => mine.has(id))).map((f) => f.message)).toEqual([]);
   });
 });
 
@@ -37,7 +37,7 @@ it("becomes the error when a saved edit deletes the beam", () => {
     const engine = new LintEngine();
     engine.build(model, []);
     const block = lintEdit(engine, { budgetMs: 5_000, before: model, after: done.model, changedIds: [beam], options });
-    expect(block.new).toEqual([expect.objectContaining({ sev: "error", ids: [onBeam], msg: "TP-9 has no footing below it, so its load reaches no foundation" })]);
+    expect(block.new).toEqual([expect.objectContaining({ rule: "struct.footing_unsupported", sev: "error", ids: [onBeam], msg: "TP-9 has no footing below it, so its load reaches no foundation" })]);
     expect(block.resolved).toHaveLength(1);
   });
 });

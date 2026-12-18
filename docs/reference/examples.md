@@ -12075,7 +12075,7 @@ export default defineScript({
 
 ## Staged timber frame: posts on posts and posts on beams
 
-A small two-storey timber frame in four construction stages (footings, ground posts, floor beams, upper posts), then a list of what each of its five upper posts stands on: four on posts, one on a beam. struct.footing_unsupported warns and names that beam, since the load path doesn't carry the post's load into it yet. Also lists the beams' seats under struct.bearing_length, a precast concrete rule that doesn't check timber.
+A small two-storey timber frame in four construction stages (footings, ground posts, floor beams, upper posts), then a list of what each of its five upper posts stands on: four on posts, one on a beam. struct.column_on_beam warns and names that beam, since the load path doesn't carry the post's load into it yet. Also lists the beams' seats under struct.bearing_length, a precast concrete rule that doesn't check timber.
 
 Run it: `npm run example -- timber-post-and-beam-stages`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/timber-post-and-beam-stages.ts`](../../packages/bim-script/examples/timber-post-and-beam-stages.ts).
 
@@ -12089,12 +12089,13 @@ Run it: `npm run example -- timber-post-and-beam-stages`, or paste it to an assi
  * and five upper posts: U-1 to U-4 over the ground posts, and U-5 in the
  * middle of the south beam. Four stand on posts. One stands on a beam.
  *
- * `struct.footing_unsupported` answers: it says nothing about a post on a
- * post or a footing, warns and names the beam when a post stands on one, and
- * reports an error when there is nothing below. The warning is there because
- * the gravity load path doesn't yet carry U-5's load into the beam: allow for
- * it in the beam's design yourself. "Stands on" is about position only. It
- * doesn't say that the beam is strong enough.
+ * Two checks answer, and neither says anything about a post on a post or a
+ * footing. `struct.column_on_beam` warns and names the beam when a post stands
+ * on one. `struct.footing_unsupported` is the error for a post with nothing
+ * below. The warning is there because the gravity load path doesn't yet carry
+ * U-5's load into the beam: allow for it in the beam's design yourself.
+ * "Stands on" is about position only. It doesn't say that the beam is strong
+ * enough.
  *
  * Read the second report with care. The beams bear about 2 in. on the 105 mm
  * posts, and `struct.bearing_length` calls that short: its 3 in. default is
@@ -12148,7 +12149,7 @@ export default defineScript({
 
     const markOf = (id: string) => marks.get(id) ?? id;
     const frame = new Set([...groundPosts, ...beams, ...upperPosts]);
-    const found = checks.clashes(ctx, { onlyRules: ["struct.footing_unsupported"] }).filter((f) => f.elementIds.some((id) => frame.has(id)));
+    const found = checks.clashes(ctx, { onlyRules: ["struct.footing_unsupported", "struct.column_on_beam"] }).filter((f) => f.elementIds.some((id) => frame.has(id)));
     // No finding means a footing or a post is below. Here every footing is under a ground post, so it is a post.
     const standing = upperPosts.map((id) => {
       const finding = found.find((f) => f.elementIds.includes(id as never));

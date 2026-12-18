@@ -7,10 +7,11 @@ import type { Command } from "@permitzip/bim-kernel";
  * and five posts on Level 2. TP-5 to TP-8 stand over the corner posts. TP-9
  * stands in the middle of beam TB-1.
  *
- * `struct.footing_unsupported` says nothing about the first eight posts. For
- * TP-9 it warns and names TB-1: the gravity load path doesn't carry TP-9's
- * load into the beam yet. Move or delete TB-1 and the warning becomes the
- * error for a post with nothing below it.
+ * Nothing is reported for the first eight posts. For TP-9,
+ * `struct.column_on_beam` warns and names TB-1: the gravity load path doesn't
+ * carry TP-9's load into the beam yet. Move or delete TB-1 and that warning
+ * gives way to `struct.footing_unsupported`'s error for a post with nothing
+ * below it.
  *
  * The posts are 8 x 8 (7 1/2 in. square), so each beam bears 3 3/4 in. and
  * `struct.bearing_length` has nothing to report here. That rule is for precast
@@ -101,10 +102,10 @@ export function showcasePostOnBeam(): readonly Command[] {
     {
       type: "create_text_note", itemId: "note-s506-posts", ownerId: POST_ON_BEAM_SHEET, at: { x: 340, y: 120 }, width: 300, textSize: 3,
       paragraphs: [
-        { runs: [{ text: "WHAT EACH POST STANDS ON (struct.footing_unsupported)", bold: true }] },
+        { runs: [{ text: "WHAT EACH POST STANDS ON (struct.column_on_beam)", bold: true }] },
         { runs: [{ text: "1. TP-1 TO TP-4 STAND ON FOOTINGS. TP-5 TO TP-8 STAND ON TP-1 TO TP-4. NOTHING IS REPORTED FOR THEM." }] },
         { runs: [{ text: "2. TP-9 STANDS ON BEAM TB-1. THE CHECK WARNS AND NAMES THE BEAM: THE LOAD PATH DOES NOT YET CARRY TP-9'S LOAD INTO TB-1. ALLOW FOR THAT LOAD IN THE BEAM'S DESIGN SEPARATELY." }] },
-        { runs: [{ text: "3. MOVE, LOWER OR DELETE TB-1 AND THE WARNING BECOMES AN ERROR: TP-9 HAS NO FOOTING BELOW IT." }] },
+        { runs: [{ text: "3. MOVE, LOWER OR DELETE TB-1 AND AN ERROR REPLACES THE WARNING (struct.footing_unsupported): NO FOOTING BELOW TP-9." }] },
         { runs: [{ text: "4. \"STANDS ON\" IS POSITION ONLY. IT DOES NOT SAY THE BEAM IS STRONG ENOUGH." }] },
         { runs: [{ text: "5. THE timber-post-and-beam-stages EXAMPLE BUILDS A FRAME LIKE THIS IN FOUR STAGES. SYNTHETIC, NOT FOR CONSTRUCTION." }] },
       ],
