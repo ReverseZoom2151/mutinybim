@@ -11,6 +11,8 @@ minimum datum height and gap below the named slab's underside. These are
 project inputs, not default code requirements or a clearance from an
 independently surveyed finished floor. The slab is a geometric reference,
 not a designed suspension connection. Select the finish-only assumption.
+When the finish type states a thickness, the gap is measured from the top of
+the finish; its height stays the underside.
 
 Call `building.reviewHostedFinish` without a confirmation to read the exact
 plan area, underside elevation, and gap. Submit the reviewed digest to

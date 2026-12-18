@@ -36,6 +36,7 @@ async function fixture(scenario: "normal" | "slab_hole" | "overlap" | "nonrect_r
       building.floor(ctx, { id: "slab", level: upper, points: rect(-1, -1, 10, 8), thickness: units.mm(200),
         ...(scenario === "slab_hole" ? { holes: [rect(2, 2, 1, 1)] } : {}) });
       ctx.edit({ type: "create_element_type", typeId: "finish-type", name: "Synthetic ceiling finish", forKinds: ["ceiling"] });
+      ctx.edit({ type: "create_element_type", typeId: "thick-finish", name: "Thick ceiling finish", forKinds: ["ceiling"], size: { thicknessMm: 32 } });
       ctx.edit({ type: "create_element_type", typeId: "wall-only", name: "Not a ceiling", forKinds: ["wall"] });
       if (scenario === "overlap") building.ceiling(ctx, { id: "old", space: "room", level: lower,
         outline: rect(4, 3, 2, 2), height: units.m(2.9), typeId: "finish-type" });
@@ -103,6 +104,15 @@ it("draws the approved finish at the independently calculated section span and s
   for (const id of ["tangent", "outside"]) expect(lines(after, id)).not.toContainEqual(span);
 });
 
+it("measures the slab gap from the top of a finish whose type states a thickness", async () => {
+  const model = await fixture();
+  const review = await stage(model, { typeId: "thick-finish", minimumGapBelowSlab: units.mm(968) });
+  if (review.result.status !== "reviewed") throw new Error(JSON.stringify(review.result));
+  expect(review.result.receipt.gapToUnderside).toEqual({ kind: "length", value: expect.closeTo(0.968, 10) });
+  const { after } = await stage(model, { typeId: "thick-finish", minimumGapBelowSlab: units.mm(968), confirm: review.result.receipt.digest });
+  expect(after.elements["new-finish"]).toMatchObject({ heightMm: 2800, thicknessMm: 32 });
+});
+
 it.each([
   ["edge-touching", () => ({ outline: rect(0, 2, 3, 2) })],
   ["crossed rectangle", () => ({ outline: [point(2, 2), point(5, 4), point(5, 2), point(2, 4)] })],
@@ -110,6 +120,7 @@ it.each([
   ["absent host", () => ({ overheadSlabId: "not-a-slab" })],
   ["requested datum height", () => ({ minimumHeightAboveDatum: units.m(2.9) })],
   ["requested slab gap", () => ({ minimumGapBelowSlab: units.m(1.01) })],
+  ["slab gap above a thick type", () => ({ typeId: "thick-finish", minimumGapBelowSlab: units.mm(969) })],
   ["stale revision", () => ({ expectedRevision: -1 })],
   ["wrong confirmation", () => ({ confirm: "sha256:" + "f".repeat(64) })],
 ])("withholds %s without edits", async (_, options) => {

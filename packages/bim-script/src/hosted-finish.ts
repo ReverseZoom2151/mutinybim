@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  asElementId, canonicalBytes, ceilingStructureProblem, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, payloadDigest, slabCutKinds,
+  asElementId, canonicalBytes, ceilingStructureProblem, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, payloadDigest, slabCutKinds, storedCeilingThicknessMm,
   type Command, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
@@ -125,8 +125,8 @@ export function prepareHostedFinish(model: ModelState, spec: HostedFinishSpec): 
     return child && cutterKinds.includes(child.kind);
   })) return withheld("The named slab has an attached cutter. This uncut finish mode cannot review its opening.");
   const underside = upper.elevationMm - slab.thickness;
-  const actualGap = underside - (level.elevationMm + height);
-  if (!sane(underside) || !Number.isFinite(actualGap) || actualGap < gap)
+  const planeGap = underside - (level.elevationMm + height);
+  if (!sane(underside) || !Number.isFinite(planeGap) || planeGap < gap)
     return withheld("The selected finish does not meet the stated minimum gap below the saved slab underside.");
   if (space.ceilingHeightMm !== undefined && (!sane(space.ceilingHeightMm) || height > space.ceilingHeightMm))
     return withheld("The proposed finish is above the clear height already stated on the host space.");
@@ -146,6 +146,10 @@ export function prepareHostedFinish(model: ModelState, spec: HostedFinishSpec): 
   const made = evaluated.model.elements[ceilingId];
   if (evaluated.changedIds.length !== 1 || evaluated.changedIds[0] !== ceilingId || evaluated.removedIds.length !== 0 || made?.kind !== "ceiling")
     return withheld("The native write would touch something other than the chosen finish.");
+  // A type that states a thickness gives it to the finish, up from its underside: the gap starts at that top.
+  const actualGap = planeGap - (storedCeilingThicknessMm(made) ?? 0);
+  if (actualGap < gap)
+    return withheld("The finish type's thickness leaves less than the stated minimum gap below the saved slab underside.");
   const warning = ceilingStructureProblem(model, made);
   if (warning) return withheld(warning);
   const body = { format: "mutiny.hosted-finish-review/v1" as const, modelId: model.modelId, revision: model.revision, ceilingId,
