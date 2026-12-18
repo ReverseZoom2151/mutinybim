@@ -1491,6 +1491,16 @@ describe("createShowcaseDemoModel", () => {
     expect(elementIds.flat().filter((id) => id.startsWith("pile-dh-"))).toEqual([]);
   });
 
+  it("keeps the S-151 pile note consistent with the S-101 cap mark in metric", () => {
+    const metric = showcaseInUnits(model, "metric");
+    const scene = buildSheetSceneFor(metric, "sheet-s151", { projectName: "Showcase" });
+    const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
+    expect(text).toContain("pile cap FD-D3DC");
+    expect(text).toContain("406 mm diameter piles");
+    expect(text).toContain("12.192 m long");
+    expect(sheetProof(metric, "sheet-s151", { projectName: "Showcase" }).counts.unit_leak).toBe(0);
+  });
+
   it("keeps S-101 foundation membership when the pile cap and an S-601 pad swap marks", () => {
     const view = model.elements["view-sched-footings"];
     const cap = model.elements["ftg-dh-D3-DC"];

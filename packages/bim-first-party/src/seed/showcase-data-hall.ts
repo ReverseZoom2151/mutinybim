@@ -185,6 +185,11 @@ export function showcaseDataHall(): readonly Command[] {
     "w-dh-yard-e",
   ];
 
+  // The S-151 note and its geometry use the same stored millimetres.
+  const pileDiameterMm = Math.round(16 * IN);
+  const pileLengthMm = Math.round(40 * FT);
+  const matThicknessMm = Math.round(10 * IN);
+  const yardThicknessMm = Math.round(12 * IN);
   for (const gx of gxDefs) {
     for (const gy of gyDefs) {
       const colId = `col-dh-${gx.key}-${gy.key}`;
@@ -239,9 +244,9 @@ export function showcaseDataHall(): readonly Command[] {
             classId: "struct.pile",
             label: "16\" Pile",
             placement: { kind: "point", position: pt(gx.x + (sx ?? 0) * 21 * IN, gy.y + (sy ?? 0) * 21 * IN) },
-            size: { widthMm: Math.round(16 * IN), depthMm: Math.round(16 * IN) },
+            size: { widthMm: pileDiameterMm, depthMm: pileDiameterMm },
             baseOffsetMm: -Math.round(32 * IN),
-            values: { mark: `PD-${gx.key}${gy.key}-${i + 1}`, "struct.pile_length_mm": Math.round(40 * FT) },
+            values: { mark: `PD-${gx.key}${gy.key}-${i + 1}`, "struct.pile_length_mm": pileLengthMm },
           });
         });
       }
@@ -804,7 +809,7 @@ export function showcaseDataHall(): readonly Command[] {
       kind: "slab",
       typeId: "type-slab-dc-sog",
       placement: { kind: "area", outline: [pt(DC_X0 - HALF_EXT, DC_Y0 - HALF_EXT), pt(DC_X1 + HALF_EXT, DC_Y0 - HALF_EXT), pt(DC_X1 + HALF_EXT, DC_Y1 + HALF_EXT), pt(DC_X0 - HALF_EXT, DC_Y1 + HALF_EXT)] },
-      size: { thicknessMm: Math.round(10 * IN) },
+      size: { thicknessMm: matThicknessMm },
     },
     {
       type: "create_element",
@@ -834,7 +839,7 @@ export function showcaseDataHall(): readonly Command[] {
       typeId: "type-slab-concrete",
       baseOffsetMm: -80,
       placement: { kind: "area", outline: [pt(DC_X0, DC_Y1 + HALF_EXT), pt(DC_X1, DC_Y1 + HALF_EXT), pt(DC_X1, 93 * FT), pt(DC_X0, 93 * FT)] },
-      size: { thicknessMm: Math.round(12 * IN) },
+      size: { thicknessMm: yardThicknessMm },
     },
     {
       type: "create_element",
@@ -1116,7 +1121,7 @@ export function showcaseDataHall(): readonly Command[] {
       width: 680,
       paragraphs: [
         { runs: [{ text: "BUILDING B — STRUCTURAL STEEL FRAMING (6×4 GRID: 24× W10×33 COLUMNS, W18×35 GIRDERS, W14×22 INFILL)", bold: true }] },
-        { runs: [{ text: "D3-DC bears on a pile cap over four 16\" piles, each 40 ft long. The other 23 columns bear on 5 ft or 6 ft concrete pads. Data hall mat slab 10\", yard pad 12\"." }] },
+        { runs: [{ text: `D3-DC bears on pile cap FD-D3DC over four ${pileDiameterMm} mm diameter piles, each ${pileLengthMm / 1000} m long. The other 23 columns bear on concrete pads. See S-101 for foundation sizes. Data hall mat ${matThicknessMm} mm, yard pad ${yardThicknessMm} mm.` }] },
       ],
     },
 
