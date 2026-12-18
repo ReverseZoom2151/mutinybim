@@ -1,4 +1,4 @@
-import { asCeiling, ceilingReference, ceilingSlope } from "../ceilings/read";
+import { asCeiling, ceilingReference, ceilingSlope, ceilingThicknessMm } from "../ceilings/read";
 import { rectangularBeamPrism } from "../elements/beam-prism";
 import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
@@ -6,7 +6,7 @@ import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
 import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
-import { materialOf, parseHexColor, resolveElementMaterial } from "../materials/registry";
+import { materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import { partGeometryReady, partMesh } from "../part-model/engine";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
@@ -107,7 +107,6 @@ export interface CollectedExportMeshScene extends ExportMeshScene {
 }
 
 const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
-const CEILING_THICKNESS_MM = 20;
 const RADIAL_SEGMENTS: Readonly<Record<ExportDetail, number>> = { fine: 32, medium: 20, coarse: 12 };
 
 const cross3 = (a: RunPoint, b: RunPoint): RunPoint => p3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
@@ -808,7 +807,7 @@ function defaultMaterialHexForElement(model: ModelState, el: BimElement): { hex:
 }
 
 function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<ExportMaterial, "id"> & { key: string } {
-  const mat = resolveElementMaterial(model, el);
+  const mat = resolveElementSurfaceMaterial(model, el);
   if (mat) {
     const alpha = clamp01(mat.opacity ?? 1, 1);
     const [r, g, b] = hexToLinearRgb(mat.color);
@@ -829,7 +828,7 @@ function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<Expor
   if (partType?.kind === "part_type") {
     const typeMatId = partType.definition.typeValues["material_id"];
     if (typeof typeMatId === "string") {
-      const resolved = materialOf(typeMatId);
+      const resolved = materialIn(model.elements, typeMatId);
       if (resolved) {
         const alpha = clamp01(resolved.opacity ?? 1, 1);
         const [r, g, b] = hexToLinearRgb(resolved.color);
@@ -849,7 +848,7 @@ function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<Expor
     if (defModel && "features" in defModel && Array.isArray(defModel.features)) {
       for (const f of defModel.features) {
         if (f && typeof f === "object" && "material" in f && typeof f.material === "string") {
-          const resolved = materialOf(f.material);
+          const resolved = materialIn(model.elements, f.material);
           if (resolved) {
             const alpha = clamp01(resolved.opacity ?? 1, 1);
             const [r, g, b] = hexToLinearRgb(resolved.color);
@@ -1007,7 +1006,7 @@ function appendElementGeometry(
             },
           }
         : undefined;
-      appendPrism(builder, c.outline, c.holes ?? [], zBase, zBase + CEILING_THICKNESS_MM, tilt, tilt);
+      appendPrism(builder, c.outline, c.holes ?? [], zBase, zBase + ceilingThicknessMm(c), tilt, tilt);
       return "handled";
     }
     case "column": {

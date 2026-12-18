@@ -21,6 +21,7 @@ import {
   withPackParameters,
   buildClassIndex,
   ceilingRole,
+  ceilingThicknessMm,
   ceilingSlope,
   columnVerticalSpan,
   wallBaseAtMm,
@@ -198,9 +199,6 @@ function isProductKind(kind: string): boolean {
   const row = kindRowOf(kind);
   return row !== undefined && kindNatureOf(row) === "physical";
 }
-
-/** A ceiling's board, drawn up from its height: the thickness the 3D view draws (the kernel states none). */
-const CEILING_BOARD_MM = 20;
 
 /** A run's section as a swept profile: a rectangle for rect and oval duct, a circle for round duct, pipe and conduit. */
 function sectionOf(s: RunSize): Section {
@@ -1430,10 +1428,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         shapelessInsulation.add(el.id);
       }
     } else if (el.kind === "ceiling") {
-      // The board the 3D view draws: its outline, less its holes, from its height up. In its room when it has one.
+      // The board the 3D view draws: its outline, less its holes, from its underside up, as thick as it is. In its room when it has one.
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }));
       if (ceilingSlope(el)) warn(`${el.id}: a sloped ceiling is written flat at its stated height, so its body is only right where that height is measured`);
-      product = writeElement(el, cls, ceilingRole(el).label, null, placement, geo.prism(el.outline, el.heightMm, CEILING_BOARD_MM, Array.isArray(el.holes) ? el.holes : []));
+      product = writeElement(el, cls, ceilingRole(el).label, null, placement, geo.prism(el.outline, el.heightMm, ceilingThicknessMm(el), Array.isArray(el.holes) ? el.holes : []));
       hostSpace = el.spaceId && spaceRefs.has(el.spaceId) ? el.spaceId : null;
     } else if (el.kind === "column") {
       const baseLevel = levelId ? els[levelId] : undefined;
@@ -1544,9 +1542,15 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         }
         if (!body) warn(`${el.id}: the model has no shape for this ${(kindRowOf(el.kind)?.label ?? el.kind).toLowerCase()}, so it has no body in the file. Open it in a 3D view: if it is missing there too, fix it in the model and export again`);
       } else if (el.kind === "component" && el.category === "footing" && el.size.x > 0 && el.size.y > 0) {
-        const rawThick = elementTypeValue(els, el, "struct.footing_thickness_mm");
-        const thickMm = typeof rawThick === "number" && Number.isFinite(rawThick) && rawThick > 0 ? rawThick : 18 * 25.4;
-        body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: -thickMm }, { x: el.size.x / 2, y: el.size.y / 2, z: 0 });
+        // Use the same class body as sections and takeoff. Only the pad class
+        // supplies a default depth. A fabricated depth becomes real concrete on re-import.
+        const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
+        const shape = parts?.length === 1 ? parts[0]?.shape : null;
+        if (shape?.form === "prism" && shape.z1 > shape.z0) {
+          body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
+        } else {
+          warn(`${el.id}: this footing has no block to export. Check its thickness and class. The file keeps the footing without a body.`);
+        }
       } else if (el.kind === "component" && keepsOwnHeight(el.category) && el.size.x > 0 && el.size.y > 0) {
         // Furniture and casework: the box the 3D view draws, so another tool shows it and a re-import keeps its height.
         const height = componentHeightMm(el);

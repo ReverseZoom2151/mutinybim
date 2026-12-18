@@ -200,7 +200,7 @@ import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
 import { captureAssistantSelection, sameAssistantTarget } from './connect-agent/selection-context'
-import { ASSISTANT_SELECTION_MAX, checkAssistantSelection, type AssistantSelectionContext } from '@permitzip/bim-kernel'
+import { ASSISTANT_SELECTION_MAX, applyLibraryMaterialCommand, checkAssistantSelection, type AssistantSelectionContext } from '@permitzip/bim-kernel'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
 import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
 import { besidePropertiesRight, propertiesSurfaceClass } from './layout/properties-cover'
@@ -315,6 +315,8 @@ interface Props {
   onClosePublishedReview?: () => void
   onPublishedReviewDetails?: () => void
   publishedReviewDetailsLabel?: string
+  /** Compare the merge preview against the parent through authorized history reads. */
+  compareMergeItems?: boolean
   /** Display the connected branch in host controls. Clear it on disconnect or navigation. */
   onBranchChange?: (branch: Pick<BranchRef, 'branchId' | 'name'> | null) => void
 }
@@ -372,7 +374,7 @@ function RibbonTrailing({ targetId, children }: { targetId: string; children: Re
 /** The project's black-only printing choice (Sheets › Black only), re-read only when the model changes. */
 const printBlackOnlySelector: ModelSelector<boolean> = (snapshot) => (snapshot.model ? organizationOf(snapshot.model).printBlackOnly : false)
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
+export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
@@ -927,7 +929,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   shownRef.current = open
   const openView = vanished ? null : requestedView
   openViewTypeRef.current = openView?.viewType ?? null
-  const renderExport = useRenderExportController(viewer, model, openView?.name)
+  const renderExport = useRenderExportController(viewer, model, openView?.name, pageBranch ? undefined : host.data.saveRender)
   const openSheet = vanished ? null : requestedSheet
   const openViewAtmosphere = useMemo(() => {
     if (!model || !openView || openView.viewType !== 'three_d') return undefined
@@ -1514,6 +1516,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const versions = useVersions({ channel: syncChannel, connected: socketLive, projectId, modelId: authorityModelId })
   const versionEntries = versions.state.status === 'ready' ? versions.state.entries : null
   const [historyDialog, setHistoryDialog] = useState<'versions' | 'responsibilities' | 'change_orders' | 'propose_merge' | 'copies' | null>(null)
+  // Bumped when the Propose merge dialog closes, so the branch list reads its "awaiting approval" badges again.
+  const [proposalsRefreshKey, setProposalsRefreshKey] = useState(0)
   const [startFrom, setStartFrom] = useState<{ readonly key: string; readonly nonce: number } | null>(null)
   const [proposalFocus, setProposalFocus] = useState<{ readonly projectId: string; readonly startingBranch: string | null; readonly request: ProposalObjectFocus } | null>(null)
   const openBranch = useCallback((branchId: string | null) => router.replace(withBranch(`${pathname}?${searchParams.toString()}`, branchId)), [pathname, router, searchParams])
@@ -4383,6 +4387,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onPersonChose={personChose}
               onBranchesLoaded={setKnownBranches}
               projectName={projectName}
+              projectId={projectId}
+              proposalsRefreshKey={proposalsRefreshKey}
+              onReviewProposal={() => setCoordinationOpen(true)}
               mergeBlocked={mergeBlocked}
               onProposeMerge={() => setHistoryDialog('propose_merge')}
               railWidth={studio ? 264 : railWidth <= SIDE_RAIL_STRIP_PX ? undefined : railWidth}
@@ -4569,11 +4576,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   hasSelectedLayerHost={hasLayerHost}
                   disabledReason={!canEdit ? (blockedReason ?? 'Read-only view') : null}
                   onApplyMaterial={(material) => {
-                    if (!canEdit || selectedIds.length === 0) return
+                    if (!canEdit || selectedIds.length === 0 || !model) return
                     const label = `Apply material ${material.name}`
-                    const err = submitWithUndo({ type: 'set_element_values', elementIds: [...selectedIds], values: { 'material.id': material.id } }, label)
+                    // A library material is copied into the model first (a project material naming the library item),
+                    // so every client, the renderer and the energy model read the same definition.
+                    const plan = applyLibraryMaterialCommand(model.elements, material, selectedIds, { label })
+                    if (!plan) {
+                      toast.error(`${material.name} can't be used: it has no name or colour.`)
+                      return
+                    }
+                    const err = submitWithUndo(plan.command, label)
                     if (err) toast.error(err)
-                    else toast.success(`Applied ${material.name}.`)
+                    else toast.success(plan.copied ? `Applied ${material.name} (saved in this model as ${plan.materialId}).` : `Applied ${material.name}.`)
                   }}
                   onApplyLayerSet={(layerSet) => {
                     if (!canEdit || selectedIds.length === 0) return
@@ -5765,6 +5779,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     submit={(command, label) => submitWithUndo(command, label)}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
                     onClose={() => setCoordinationOpen(false)}
+                    onReviewMerge={connectedBranch && !mergeBlocked ? () => {
+                      setCoordinationOpen(false)
+                      setHistoryDialog('propose_merge')
+                    } : undefined}
                     questions={{
                       model: shown,
                       projectName,
@@ -6169,10 +6187,16 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             key={onBranch.branchId}
             open
             model={live}
-            onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)}
+            onOpenChange={(isOpen) => {
+              if (isOpen) return
+              setHistoryDialog(null)
+              setProposalsRefreshKey((k) => k + 1)
+            }}
             projectId={projectId}
             branchId={onBranch.branchId}
             targetName={mergeTarget.name}
+            targetId={compareMergeItems ? mergeTarget.id : undefined}
+            branchChannel={compareMergeItems && connectedBranch && !mergeBlocked ? syncChannel : null}
             blockedReason={mergeBlocked}
             requestPreview={requestMergePreview}
             requestApply={requestMergeApply}

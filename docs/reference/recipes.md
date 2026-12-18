@@ -4,6 +4,18 @@
 
 Worked tasks: which kit functions to call, in which order. Start from the closest one.
 
+## Verify a saved edit
+
+Task: verification
+
+Check what bim_apply_output saved using an independent read of the same model and revision.
+
+1. Check and preview the verify-saved-edit example on Showcase. Expect two new records, a draft note on G-025 and its Storybook entry.
+2. After approval, use apply_with.args unchanged. Compare verification.evidence.read_revision and saved_revision. A verification_note means the save could not be verified.
+3. Review different_values, missing or additional IDs and introduced findings. If anything differs, inspect the saved model before reporting success.
+
+Uses: `ctx.edit`, `ctx.report`, `documents.sheet`
+
 ## Part definition
 
 Task: parts
@@ -214,6 +226,18 @@ New levels at elevations, or one above the highest level the model has.
 
 Uses: `ctx.model`, `building.level`
 
+## Winter heating duty
+
+Task: winter heating duty
+
+Check sensible heat loss and heat pump electrical demand at the same operating point.
+
+1. Read a synthetic room's exposed wall area.
+2. Run mech.space_heating_load with balanced ERV bypass and leakage.
+3. Send the gross heating watts to mech.heat_pump_electrical with operating COP and separate fan power.
+
+Uses: `building.walls`, `building.room`, `ctx.calc`, `ctx.report`
+
 ## Duct routing
 
 Task: duct routing
@@ -331,6 +355,18 @@ Read the concrete volume of beams drawn as plain beams (cast-in-place, or precas
 4. cost.takeoff: the same values by classId (struct.beam, struct.beam_precast, struct.beam_steel) for pricing.
 
 Uses: `building.beam`, `documents.schedule`, `documents.scheduleRows`, `cost.takeoff`
+
+## Footing concrete volume
+
+Task: footing concrete volume
+
+Read the concrete volume of footings of every kind (pad, strip or wall footings, footings imported from IFC) from a schedule of struct.footing with qto.volume in cubic yards and a total. A footing is drawn in 3D and sections and measured as its plan size × its thickness (struct.footing_thickness_mm, its own or its type's) below its top of footing. A pad footing with no thickness assumes 18 in.; any other footing with none has no body and no volume (a blank cell, never zero). An IfcFooting that is one level rectangular block comes in with the file's depth as its thickness; any other shape stays linked with the reason.
+
+1. building.footing with width, depth, thickness and baseOffset (top of footing below the level); classId: "struct.footing" for a strip or wall footing, the default struct.footing_pad for a pad under a column.
+2. documents.schedule with classes ["struct.footing"] and columns thickness and { path: "qto.volume", unit: "yd3", total: true }; totals: true.
+3. documents.scheduleRows: cells["qto.volume"] is m³ (null when a footing other than a pad states no thickness); totals["qto.volume"] is the sum.
+
+Uses: `building.footing`, `documents.schedule`, `documents.scheduleRows`
 
 ## Precast concrete framing and its concrete volume
 
@@ -638,7 +674,7 @@ Author feature lines, build Constrained Delaunay TIN grading surfaces, compute s
 4. Tie project zero to the vertical datum (`building.setSiteCrs` `projectBaseElevation`) and turn a civil plan into the grading plan with `civil.setSitePlanGraphics` (`mode: "grading", elevations: "datum"`). Supply `finishedFloorSlabId` for a verified finished floor.
 5. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
 
-Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.setSitePlanGraphics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
+Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.spotElevation`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.setSitePlanGraphics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
 
 ## Commercial plumbing and fuel gas kit
 
@@ -763,6 +799,19 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 
 Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`
 
+## Line-of-sight study
+
+Task: line of sight
+
+Prove rooftop equipment and exhaust discharges are hidden behind parapets or screens from eye-level viewpoints round a property, with views, sightline sections and a verdict table on a sheet.
+
+1. Declare reads: { all: true }: anything between the eye and the target can block it.
+2. Run sightlines.study(ctx, { viewpoints, targets }) with each viewpoint's plan point and ground (a level or a length); targets by marks, ids, category or system.
+3. Save an eye-level view per viewpoint with sightlines.viewpoints, and cut sections along the critical sightlines with sightlines.section.
+4. Make the verdict table with sightlines.table and place everything on a sheet with documents.sheet and documents.place.
+
+Uses: `sightlines.study`, `sightlines.visibility`, `sightlines.viewpoints`, `sightlines.section`, `sightlines.table`, `documents.sheet`, `documents.place`
+
 ## Photorealistic rendering, PBR materials & walkthroughs
 
 Task: realistic rendering
@@ -771,11 +820,12 @@ Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and c
 
 1. Discover registered PBR materials via `rendering.materials(ctx, { pattern?, query? })`, cross-trade visual assets via `rendering.visualAssets(ctx, { domain?, featured?, query? })`, and multi-layer envelope assemblies via `rendering.layerSets(ctx, { query? })` (which includes total thickness and ISO 6946 R-value / U-value).
 2. Assign an assembly with `rendering.setLayerSet(ctx, elementIds, layerSetId)` (driving exterior/interior/top/bottom 3D finishes and thermal calcs from one source of truth), or override individual faces via `rendering.setFaceMaterials(ctx, elementIds, { exterior, interior, top, bottom })`.
-3. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
-4. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
-5. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
+3. When no add-on has the finish or assembly, make it in the model: `rendering.defineMaterial(ctx, { id: "project.<word>", name, color, roughness, pattern, tile, rPerInch | thermalConductivityWPerMK, … })` and `rendering.defineLayerSet(ctx, { id, name, layers })`. No code change: they are model records every reader resolves (worked example: project-materials-assemblies).
+4. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
+5. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
+6. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
 
-Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
+Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
 
 ## Connector end types
 
@@ -823,7 +873,7 @@ Task: energyplus thermal envelope
 Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.
 
 1. Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.
-2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.
+2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`, or for a saved layer set (an add-on's or the model's own) with `building.assemblyThermal(ctx, layerSetId)`. A project's own materials and assemblies (`rendering.defineMaterial`, `rendering.defineLayerSet`) feed the same calc and the EnergyPlus compile.
 3. Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === "air_boundary"`), and multi-story Open-to-Below voids (`space.role: "void_open_to_below"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).
 4. Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).
 5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: "energyplus_native"` with provenance.
