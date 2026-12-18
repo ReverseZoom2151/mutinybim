@@ -2620,8 +2620,9 @@ export const building = {
   },
   /** Review or propose one nonstructural rectangular ceiling finish in an exact saved native space under a named slab. */
   reviewHostedFinish(ctx: ScriptContext, spec: HostedFinishSpec): HostedFinishResult {
-    const planned = onCompleteWorking(ctx, "building.reviewHostedFinish", (model, touched) => {
-      if (touched.length) return { result: { status: "withheld" as const, reason: "Review a saved space and slab in a separate run before proposing a finish." }, command: undefined };
+    const planned = onCompleteWorking(ctx, "building.reviewHostedFinish", (model) => {
+      const saved = onUneditedInput(ctx, "building.reviewHostedFinish", (input) => input === model);
+      if (!saved) return { result: { status: "withheld" as const, reason: "Review a saved space and slab in a separate run before proposing a finish." }, command: undefined };
       return prepareHostedFinish(model, spec);
     });
     if (planned.command) ctx.edit(planned.command);

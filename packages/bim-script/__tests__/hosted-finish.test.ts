@@ -84,6 +84,24 @@ it("reviews exactly 6 m² and a 1 m slab gap, then creates one native ceiling wi
   expect(await stage(result.after, { id: "second-finish", confirm: review.result.receipt.digest })).toMatchObject({ result: { status: "withheld" } });
 });
 
+it("withholds review and confirmation after a settings edit with no touched elements", async () => {
+  const model = await fixture();
+  const { result } = await stage(model);
+  if (result.status !== "reviewed") throw new Error(JSON.stringify(result));
+  const confirm = result.receipt.digest;
+  const output = await execute(model, defineScript({
+    kind: "layout", reads, parameters: {}, run(ctx) {
+      ctx.edit({ type: "set_strict_provenance", enabled: !model.settings.strictProvenance });
+      ctx.report("Review", building.reviewHostedFinish(ctx, spec(model)));
+      ctx.report("Confirm", building.reviewHostedFinish(ctx, { ...spec(model), confirm }));
+    },
+  }));
+  expect(output).toMatchObject({ kind: "edits", steps: 1, report: [
+    { value: { status: "withheld" } },
+    { value: { status: "withheld" } },
+  ] });
+});
+
 it("draws the approved finish at the independently calculated section span and slab clearance", async () => {
   const model = await fixture();
   const review = await stage(model);
