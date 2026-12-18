@@ -173,6 +173,7 @@ import { showcaseOpeningSills } from "./showcase-opening-sills";
 import { showcasePrecastBearing } from "./showcase-precast-bearing";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
 import { showcaseProFormaMassing, showcaseProFormaSheet } from "./showcase-pro-forma";
+import { showcaseHeatingDutyNote } from "./showcase-heating-duty";
 import { NECK_SWAP_GROUP, NECK_SWAP_SYSTEM, showcaseTerminalNeckSwap, showcaseTerminalNeckSwapRuns, showcaseTerminalNeckSwapSheet } from "./showcase-terminal-neck-swap";
 import { AIRFLOW_GROUP, AIRFLOW_SYSTEM, showcaseAirTerminalAirflowRuns, showcaseAirTerminalAirflowSheet } from "./showcase-air-terminal-airflow";
 import { SHORT_TAKEOFF_SYSTEM, showcaseShortTakeoffRuns, showcaseShortTakeoffSheet } from "./showcase-short-takeoff";
@@ -4040,11 +4041,6 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "2. EQUIPMENT VERIFICATION: CARRIER 48FCDA06 5.0-TON PACKAGED GAS/ELECTRIC RTU-1 (2,000 CFM SUPPLY, 400 CFM MIN OA) SERVES CONDITIONED L1 & L2 ZONES. CALCULATED BUILDING PEAK COOLING = 55,200 BTU/H (4.60 TONS, 92% RATED CAPACITY); HEATING = 46,400 BTU/H." }] },
         { runs: [{ text: "3. ENVELOPE & ENERGYPLUS BASIS: SPACE 104 (DESIGN STUDIO) IS NON-CONVEX (L-SHAPED, 270° REFLEX CORNER); ENERGYPLUS 26.1 SOLAR DISTRIBUTION AUTOMATICALLY USES FULLEXTERIOR. SEE SHEET M-303 FOR COMPLETE ASHRAE 90.1-2019 BUILDING ENVELOPE SCHEDULE & PER-SPACE LOAD ASSUMPTIONS." }] },
       ],
-    },
-    {
-      type: "create_text_note",
-      itemId: "note-m301-heating-duty", ownerId: "sheet-m301", at: { x: 45, y: 82 }, width: 720, textSize: 2.5,
-      paragraphs: [{ runs: [{ text: "SEPARATE SYNTHETIC EXERCISE - Run winter-heating-duty on a fresh model. One exposed wall, leakage and balanced ERV supply require 1,380 W of heating. At COP 3 plus a 90 W fan, HP-1 draws 0.550 kW." }] }],
     },
     {
       type: "add_field_block",
@@ -8062,6 +8058,9 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
   ]);
+
+  // M-301: 201 Conference's winter heating duty and heat pump input, worked last from the finished model.
+  m = runCmds(m, [showcaseHeatingDutyNote(m)]);
 
   m = addPresentationFlythrough(m);
   return m;
