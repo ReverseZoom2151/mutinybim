@@ -174,14 +174,20 @@ const US_CEC_PLACE = /California|Chicago|Colorado|Connecticut/i;
  *
  * Clearly not the NEC: the recorded name, instrument or edition names a
  * standard in the list above, and that text doesn't name the NEC as well.
+ * "CEC" alone could be either, so it counts only for a project in Canada, or
+ * when its year has no NEC tables here and the project isn't in the US. A
+ * "CEC 2023" with no place on record keeps its result.
  */
 export function recordedCodeOutsideNec(adoption: ProjectElectricalAdoption): string | null {
   const name = adoption.codeName.trim();
   const edition = adoption.edition.trim();
   const instrument = adoption.instrument?.trim() ?? "";
   const texts = [name, instrument, edition];
-  const inUs = parseJurisdiction(adoption.jurisdiction)?.country === "US" || texts.some((t) => US_CEC_PLACE.test(t));
-  const other = (text: string) => !NAMES_NEC.test(text) && (OTHER_WIRING_STANDARDS.some((s) => s.test(text)) || (!inUs && CEC.test(text)));
+  const country = parseJurisdiction(adoption.jurisdiction)?.country;
+  const inUs = country === "US" || texts.some((t) => US_CEC_PLACE.test(t));
+  const year = necYearFromAdoption(adoption);
+  const cecIsCanadian = country === "CA" || (!inUs && year !== null && "unsupported" in year);
+  const other = (text: string) => !NAMES_NEC.test(text) && (OTHER_WIRING_STANDARDS.some((s) => s.test(text)) || (cecIsCanadian && CEC.test(text)));
   if (!texts.some(other)) return null;
   // A record with no name of its own reads as "NEC" by default; the text that names the standard speaks for it.
   const label = NAMES_NEC.test(name) ? (other(instrument) ? instrument : edition) : name;

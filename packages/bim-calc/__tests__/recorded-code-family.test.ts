@@ -87,6 +87,17 @@ describe("everything else stays as it was", () => {
     expect(run({ ...adopted("CEC", "2023"), jurisdiction: "CA/CA-ON" }).ok).toBe(false);
   });
 
+  it.each([
+    ["no place on record", {}],
+    ["the NEC as its instrument", { instrument: "NEC" }],
+  ])("CEC 2023 with %s can be California's, so it keeps its result", (_, extra) => {
+    const r = run({ projectAdoption: { codeName: "CEC 2023", edition: "2023", status: "confirmed", ...extra } });
+    const asked = run({ necEdition: "2023" });
+    if (!r.ok || !asked.ok) throw new Error(r.ok ? "asked" : r.reason);
+    expect(r.run.values).toEqual(asked.run.values);
+    expect(r.run.runKey).toBe(asked.run.runKey);
+  });
+
   it("an NEC edition the pack doesn't hold keeps its own words", () => {
     const r = run(adopted("NEC", "2017"));
     expect(!r.ok && r.reason).toMatch(/^This project's electrical code is NEC 2017 \(NEC 2017\); the NEC pack covers 2020 and 2023/);
