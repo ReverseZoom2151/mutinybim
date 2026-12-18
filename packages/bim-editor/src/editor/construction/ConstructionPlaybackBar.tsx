@@ -1,7 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
-import { isPlannedDate, plannedPhaseAt, plannedProgressAt, plannedStageDates, type ModelState } from '@permitzip/bim-kernel'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { isPlannedDate, plannedPhaseAt, plannedProgressCountsAt, plannedStageDates, type ModelState } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, Badge, Button, Card, Field, Input, Label } from '@permitzip/bim-ui'
 
 const STEP_MS = 1200
@@ -33,23 +33,27 @@ export function ConstructionPlaybackBar({ model, date, onDate, followPhase, righ
   const [playing, setPlaying] = useState(false)
   const dates = useMemo(() => plannedStageDates(model.elements), [model.elements])
   const valid = isPlannedDate(date)
-  const progress = useMemo(() => (valid ? plannedProgressAt(model.elements, date) : null), [model.elements, date, valid])
+  const progress = useMemo(() => (valid ? plannedProgressCountsAt(model.elements, date) : null), [model.elements, date, valid])
   const phase = useMemo(() => (valid ? plannedPhaseAt(model, date) : null), [model, date, valid])
   const next = valid ? dates.find((d) => d > date) : dates[0]
   const previous = valid ? dates.findLast((d) => d < date) : undefined
 
+  // Live presence and panel updates replace the callback between dates.
+  // Use its latest value without restarting the clock on every render.
+  const advance = useRef(onDate)
+  useEffect(() => { advance.current = onDate }, [onDate])
   useEffect(() => {
     if (!playing) return
     if (!next) {
       setPlaying(false)
       return
     }
-    const timer = window.setTimeout(() => onDate(next), STEP_MS)
+    const timer = window.setTimeout(() => advance.current(next), STEP_MS)
     return () => window.clearTimeout(timer)
-  }, [playing, next, onDate])
+  }, [playing, next])
 
-  const count = (state: 'not-started' | 'in-progress' | 'complete') => progress?.stages.filter((s) => s.state === state).length ?? 0
-  const hidden = progress?.elementIds['not-started'].length ?? 0
+  const count = (state: 'not-started' | 'in-progress' | 'complete') => progress?.counts[state] ?? 0
+  const hidden = progress?.pendingElements ?? 0
 
   return (
     // Centered in the part of the 3D view the Properties rail leaves open, so Close is always in reach.
@@ -99,7 +103,7 @@ export function ConstructionPlaybackBar({ model, date, onDate, followPhase, righ
               </div>
             )}
             <p className="text-xs text-(--mutiny-muted)">
-              Planned dates only, not site progress. Other visibility filters still apply{progress && progress.undatedStageIds.length > 0 ? `; ${progress.undatedStageIds.length === 1 ? '1 stage has' : `${progress.undatedStageIds.length} stages have`} incomplete dates` : ''}. Drawings and the model do not change.
+              Planned dates only, not site progress. Other visibility filters still apply{progress && progress.undatedStages > 0 ? `; ${progress.undatedStages === 1 ? '1 stage has' : `${progress.undatedStages} stages have`} incomplete dates` : ''}. Drawings and the model do not change.
             </p>
           </>
         )}

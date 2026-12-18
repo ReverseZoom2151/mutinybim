@@ -9,7 +9,7 @@
  *
  * Fails on the old code: there was no planned-progress read.
  */
-import { plannedPhaseAt, plannedProgressAt, plannedStageDates, plannedStateResolver, type ModelState } from "../src";
+import { asElementId, type BimElement, plannedPhaseAt, plannedProgressAt, plannedProgressCountsAt, plannedStageDates, plannedStateResolver, type ModelState } from "../src";
 import { commit, threeOffices } from "./q7-fixtures";
 
 function staged(): ModelState {
@@ -42,8 +42,28 @@ describe("planned progress at a date (4D playback)", () => {
   it("names the elements in each state and the stages it cannot place in time", () => {
     const p = plannedProgressAt(staged().elements, "2027-02-01");
     expect(p.elementIds).toEqual({ "not-started": ["W-13"], "in-progress": ["W-11", "W-12"], complete: [] });
+    expect(plannedProgressCountsAt(staged().elements, p.date)).toEqual({
+      counts: { "not-started": 2, "in-progress": 1, complete: 0 },
+      pendingElements: p.elementIds["not-started"].length,
+      undatedStages: p.undatedStageIds.length,
+    });
     expect(p.undatedStageIds).toEqual(["st-x"]);
     expect(p.stages.find((s) => s.id === "st-a")?.elementIds).toEqual(["W-11", "W-12"]);
+  });
+
+  it("collects a 250k-member stage in order without exceeding the function argument limit", () => {
+    const m = staged();
+    const wall = m.elements["W-11"]!;
+    const elements: Record<string, BimElement> = { "st-a": m.elements["st-a"]! };
+    for (let i = 249999; i >= 0; i--) {
+      const id = asElementId(String(i).padStart(6, "0"));
+      elements[id] = { ...wall, id };
+    }
+    expect(plannedProgressCountsAt(elements, "2026-12-31").pendingElements).toBe(250000);
+    const frame = plannedProgressAt(elements, "2027-02-01");
+    const ids = frame.elementIds["in-progress"];
+    expect(ids).toHaveLength(250000);
+    expect([ids[0], ids.at(-1)]).toEqual(["000000", "249999"]);
   });
 
   it("resolves an element to its stage's state; an unstaged or undated element is not narrowed", () => {

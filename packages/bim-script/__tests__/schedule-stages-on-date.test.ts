@@ -8,6 +8,7 @@
  * Fails on main: `on` is ignored and no stage has a plannedState.
  */
 import { DEFAULT_SETTINGS, asRevision, type ModelState } from "@permitzip/bim-kernel";
+import { threeOffices, commit } from "../../bim-kernel/__tests__/q7-fixtures";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 import { building, defineScript, runScript, schedule, sliceModel, units, type ScriptContext } from "../src";
 
@@ -58,8 +59,34 @@ it("reports the shared milestone once and separates pending, active and undated 
   const out = await report((ctx) => schedule.playback(ctx, "2027-03-10"));
   if (out.kind !== "edits") throw new Error("Missing frame");
   expect(out.report?.[0]?.value).toEqual({
-    date: "2027-03-10", dates: ["2027-03-01", "2027-04-15", "2027-06-01"], linkedPhase: null,
+    date: "2027-03-10", completeRead: true, dates: ["2027-03-01", "2027-04-15", "2027-06-01"], linkedPhase: null,
     elementIds: { "in-progress": ["south-1"], "not-started": ["north-1"], complete: [] },
     undatedStageIds: ["undated"],
+  });
+});
+
+it("retains a linked custom phase when a stage-only read omits its walls", async () => {
+  let m = threeOffices();
+  m = commit(m, { type: "create_phase", phaseId: "later", name: "Later", after: "phase-new" });
+  m = commit(m, { type: "create_phase", phaseId: "unrelated", name: "Unrelated", after: "later" });
+  m = commit(m, { type: "add_construction_stage", stageId: "shell", name: "Shell", phaseId: "later", plannedStart: "2027-03-01", plannedFinish: "2027-04-15" });
+  m = commit(m, { type: "set_construction_stage", stageId: "shell", elementIds: ["W-11"] });
+  const script = defineScript({
+    kind: "layout",
+    reads: { kinds: ["construction_stage"] },
+    parameters: {},
+    run(ctx) {
+      ctx.report("Frame", schedule.playback(ctx, "2027-03-10"));
+    },
+  });
+  const slice = sliceModel(m, script.manifest.reads, [], FEATURES);
+  expect(slice.elements.unrelated).toBeUndefined();
+  expect(slice.elements["W-11"]).toBeUndefined();
+  const out = await runScript(script, { slice, values: {}, scriptHash: "sha256:scoped-frame" });
+  if (out.kind !== "edits") throw new Error("Missing scoped frame");
+  expect(out.report?.[0]?.value).toMatchObject({
+    completeRead: false,
+    linkedPhase: { id: "later", name: "Later" },
+    elementIds: { "in-progress": [] },
   });
 });

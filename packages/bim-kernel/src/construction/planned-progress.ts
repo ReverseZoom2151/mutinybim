@@ -85,10 +85,37 @@ export function plannedProgressAt(elements: Elements, date: string): PlannedProg
     }
     const state = stateAt(dates.start, dates.finish, date);
     const elementIds = [...(members.byStage.get(stage.id) ?? [])].filter((id) => elements[id] !== undefined).sort();
-    byState[state].push(...elementIds);
+    // A single stage can exceed the engine's function argument limit.
+    for (const id of elementIds) byState[state].push(id);
     stages.push({ id: stage.id, name: stage.stage.name, plannedStart: dates.start, plannedFinish: dates.finish, state, elementIds });
   }
   return { date, stages, undatedStageIds, elementIds: byState };
+}
+
+/** Status-only readers do not need to copy and sort every assigned element id. */
+export function plannedStageStatesAt(stages: readonly ConstructionStageElement[], date: string): ReadonlyMap<string, PlannedStageState> {
+  checkDate(date);
+  const states = new Map<string, PlannedStageState>();
+  for (const stage of stages) {
+    const dates = datesOf(stage);
+    if (dates) states.set(stage.id, stateAt(dates.start, dates.finish, date));
+  }
+  return states;
+}
+
+/** Counts for playback controls. Use the membership index, so a date change
+ * costs one pass over the stages without rebuilding every member list. */
+export function plannedProgressCountsAt(elements: Elements, date: string) {
+  const stages = constructionStages(elements);
+  const states = plannedStageStatesAt(stages, date);
+  const members = stageMembersOf(elements);
+  const counts: Record<PlannedStageState, number> = { "not-started": 0, "in-progress": 0, complete: 0 };
+  let pendingElements = 0;
+  for (const [id, state] of states) {
+    counts[state]++;
+    if (state === "not-started") pendingElements += members.byStage.get(id)?.size ?? 0;
+  }
+  return { counts, pendingElements, undatedStages: stages.length - states.size };
 }
 
 /**
@@ -97,12 +124,7 @@ export function plannedProgressAt(elements: Elements, date: string): PlannedProg
  * work under way.
  */
 export function plannedStateResolver(elements: Elements, date: string): (el: BimElement) => PlannedStageState | null {
-  checkDate(date);
-  const states = new Map<string, PlannedStageState>();
-  for (const stage of constructionStages(elements)) {
-    const dates = datesOf(stage);
-    if (dates) states.set(stage.id, stateAt(dates.start, dates.finish, date));
-  }
+  const states = plannedStageStatesAt(constructionStages(elements), date);
   return (el) => {
     if (states.size === 0) return null;
     const stageId = constructionStageIdOf(el);

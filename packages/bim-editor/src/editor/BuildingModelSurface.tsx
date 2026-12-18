@@ -212,7 +212,7 @@ import { CameraPlacement, cameraMemoryKey, framingSignature } from './views-shee
 import { FREE_3D_KEY } from '../contracts/building-model/view-camera-prefs'
 import { VIEW_TYPE_LABEL, newId, sameOpen, type CreatableViewType, type OpenItem, type ProjectHubSection, type SubmitCommand } from './views-sheets/types'
 import { DocumentTabBar } from './views-sheets/DocumentTabBar'
-import { closeOpenTab, documentTabText, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
+import { closeOpenTab, documentTabText, openItemKey, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
 import { useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
 import { addOns, loadAddOns } from '../contracts/building-model/add-ons'
 
@@ -1409,7 +1409,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // The live model draws by the open view's phase, phase filter and groups (or the free model's own choices).
   // 4D playback narrows the live model only, on top of the view's own choices; drawings never read it.
   const playbackScope = (key: string) => JSON.stringify([projectId, pageBranch, key])
-  const scope = playbackScope(showDrawing ? 'drawing' : openKey)
+  // A saved view's version changes when its visibility or projection changes.
+  const scope = playbackScope(showDrawing ? 'drawing' : openItemKey(open))
   const frame = playback?.scope === scope ? playback : null
   useEffect(() => {
     if (playback && !frame) setPlayback(null)

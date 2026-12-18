@@ -6,6 +6,7 @@ import {
   plannedProgressAt,
   plannedPhaseAt,
   plannedStageDates,
+  plannedStageStatesAt,
   previewStageCascadeShift,
   stageMembersOf,
   type CascadeShiftPreview,
@@ -16,7 +17,7 @@ import {
   type StageSegment,
 } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
-import { onWorking } from "./working";
+import { onWorking, sliceOf } from "./working";
 
 export interface ScheduleStageSummary {
   readonly id: string;
@@ -107,10 +108,9 @@ export const schedule = {
   playback(ctx: ScriptContext, on: string) {
     return onWorking(ctx, "schedule.playback", (model) => {
       const { date, elementIds, undatedStageIds } = plannedProgressAt(model.elements, on);
-      return { date, dates: plannedStageDates(model.elements), linkedPhase: plannedPhaseAt(model, on), elementIds, undatedStageIds };
+      return { date, completeRead: sliceOf(ctx)?.complete === true, dates: plannedStageDates(model.elements), linkedPhase: plannedPhaseAt(model, on), elementIds, undatedStageIds };
     });
   },
-
 
   /**
    * List all construction stages and milestones in sequence order with element counts and CPM metadata.
@@ -122,7 +122,7 @@ export const schedule = {
     return onWorking(ctx, "schedule.stages", (model) => {
       const list = constructionStages(model.elements);
       const members = stageMembersOf(model.elements);
-      const planned = options.on === undefined ? null : new Map(plannedProgressAt(model.elements, options.on).stages.map((p) => [p.id, p.state]));
+      const planned = options.on === undefined ? null : plannedStageStatesAt(list, options.on);
       return list.map((s) => ({
         id: String(s.id),
         name: s.stage.name,

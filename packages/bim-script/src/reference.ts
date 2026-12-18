@@ -4937,6 +4937,7 @@ export interface CascadeShiftPreview {
   readonly rootStageId: string; readonly requestedDeltaDays: number; readonly updates: readonly CascadeShiftItem[];
 }
 export interface SchedulePlayback {
+  readonly completeRead: boolean;
   readonly date: string;
   readonly dates: readonly string[];
   readonly linkedPhase: { readonly id: string; readonly name: string } | null;

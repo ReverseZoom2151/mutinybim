@@ -129,3 +129,21 @@ test('the bar stops short of the Properties rail and follows its width', () => {
   rerender(<Harness model={model} start="2027-03-01" rightInset={0} />)
   expect(space()).toBe('12px')
 })
+
+test('parent updates during playback do not postpone the next date or keep a stale callback', () => {
+  jest.useFakeTimers()
+  try {
+    const model = staged()
+    const first = jest.fn()
+    const latest = jest.fn()
+    const { rerender } = render(<Harness model={model} start="2027-03-01" onDate={first} />)
+    fireEvent.click(screen.getByTestId('construction-playback-play'))
+    act(() => { jest.advanceTimersByTime(800) })
+    rerender(<Harness model={model} start="2027-03-01" rightInset={288} onDate={latest} />)
+    act(() => { jest.advanceTimersByTime(400) })
+    expect(first).not.toHaveBeenCalled()
+    expect(latest).toHaveBeenCalledWith('2027-04-15')
+  } finally {
+    jest.useRealTimers()
+  }
+})
