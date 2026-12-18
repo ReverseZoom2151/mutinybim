@@ -14,12 +14,6 @@
  * `civil.gradingDiagnostics` reports spot grades in NAVD88. The same view
  * switches to project elevations with `elevations: "project"`.
  *
- * Three named spot elevations (`civil.spotElevation`) shape the proposed
- * grade beside the pad: a design top of curb and finished grade, and a
- * survey shot that meets existing ground. The proposed TIN takes them as
- * vertices (`spotElevationIds`), and the plan prints each with its NAVD88
- * elevation.
- *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server
  * ("run this script"), or `npm run example -- civil-grading-datum`.
  */
@@ -46,7 +40,7 @@ const EXISTING_LANDXML = `<?xml version="1.0"?>
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["site", "view", "civil.spot_elevation", "civil.grading_surface"] },
+  reads: { levels: true, kinds: ["site", "view"] },
   parameters: {},
   notes: { publicNote: "Ties project zero to 15.00' NAVD88 and lays out a grading plan whose contours, spot grades and FFE print in NAVD88." },
   run(ctx) {
@@ -85,15 +79,7 @@ export default defineScript({
         { x: ft(25), y: ft(60), elevation: ft(0), label: "FFE" },
       ],
     });
-    // Spot elevations east of the pad: two design values and a survey shot that meets existing ground.
-    const meetAt = { x: ft(75), y: ft(80) };
-    const existingAtMeet = building.surfaceElevation(ctx, { ...meetAt, elementId: "gs-existing-grade" });
-    const spots = [
-      civil.spotElevation(ctx, { id: "spot-tc-1", role: "top_of_curb", basis: "design", level: level1, x: ft(75), y: ft(10), elevation: ft(-0.2) }),
-      civil.spotElevation(ctx, { id: "spot-fg-1", role: "grade", basis: "design", level: level1, x: ft(72), y: ft(45), elevation: ft(-0.9) }),
-      civil.spotElevation(ctx, { id: "spot-me-1", role: "meet", basis: "survey", level: level1, ...meetAt, elevation: units.mm(existingAtMeet?.elevationMm ?? 0) }),
-    ];
-    const proposed = civil.buildGradingSurface(ctx, { name: "Proposed Grade", role: "proposed", level: level1, featureLineIds: [pad], spotElevationIds: spots, compositeBaseSurfaceId: "gs-existing-grade" });
+    civil.buildGradingSurface(ctx, { name: "Proposed Grade", role: "proposed", level: level1, featureLineIds: [pad], compositeBaseSurfaceId: "gs-existing-grade" });
 
     // 4. The grading plan: civil graphics on a civil plan, elevations in the datum.
     const plan = documents.planView(ctx, { level: level1, name: "Grading Plan (NAVD88)", scale: 120, discipline: "civil" });
@@ -103,8 +89,5 @@ export default defineScript({
 
     // 5. Read back what the plan prints.
     ctx.report("Vertical datum", { crs: building.siteCrs(ctx), grading: civil.gradingDiagnostics(ctx, { elevations: "datum" }) });
-    // The proposed grade passes through the design top of curb: -0.20' project, 14.80' NAVD88.
-    const atCurb = building.surfaceElevation(ctx, { x: ft(75), y: ft(10), elementId: proposed });
-    ctx.report("Spot elevations", { spots, proposedAtCurbMm: atCurb === null ? null : Math.round(atCurb.elevationMm) });
   },
 });
