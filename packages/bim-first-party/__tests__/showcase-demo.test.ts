@@ -971,7 +971,7 @@ describe("createShowcaseDemoModel", () => {
       "S-503",
       "S-504",
       "S-505",
-      "S-506",
+      "S-507",
       "S-601",
       "S-603",
       wallOpeningSheet,
@@ -1452,7 +1452,7 @@ describe("createShowcaseDemoModel", () => {
     // S-601's precast bay (#1226) is left out: the load path doesn't yet follow a tee onto a girder's ledge (#1214),
     // and its concrete members have no catalogue section to weigh. Its seats are checked by struct.bearing_length.
     // S-505's footings (footings of every kind drawn at their thickness) stand under no column, so they carry no load.
-    // S-506's timber frame (#1513) has no catalogue section either; its own test covers it.
+    // S-507's timber frame (#1513) has no catalogue section either; its own test covers it.
     const bay = new Set<string>([...Object.values(SHOWCASE_PRECAST_BAY_IDS).flat(), ...FOOTING_BODY_IDS, ...Object.values(POST_ON_BEAM_IDS).flat()]);
     // S-603's tees and A-202's tee bear on two walls each, which the load path doesn't follow yet (#1214).
     const unsupported = ["s501-dt1", "s501-dt2", "s501-dt3", "s501-sp1", "s501-sp2",
@@ -1477,7 +1477,7 @@ describe("createShowcaseDemoModel", () => {
     const strips = frame.beams.flatMap((b) => beamStrips(frame, b));
     expect(strips.length).toBeGreaterThanOrEqual(10);
 
-    // 4. Structural lint: every L1 column bears on a pad footing. S-506's TP-9 stands on a beam, which this list doesn't look for.
+    // 4. Structural lint: every L1 column bears on a pad footing. S-507's TP-9 stands on a beam, which this list doesn't look for.
     expect(footingUnsupportedAll(model).map((f) => f.elementIds)).toEqual([[POST_ON_BEAM_IDS.upperPosts[4]]]);
   });
 

@@ -3539,7 +3539,7 @@ function buildShowcase(modelId: string): ModelState {
         section: { start: pt(W_MAIN, -7 * FT), end: pt(W_MAIN, D_ALL + 4 * FT), depthMm: Math.round(18 * FT), direction: 1, referencingViewId: "view-struct-fnd", showInDisciplines: ["structure"] },
       },
     },
-    // S-506's demonstration footings (#1513) print on no schedule: their marks are left out here.
+    // S-507's demonstration footings (#1513) print on no schedule: their marks are left out here.
     { type: "create_view", viewId: "view-sched-footings", name: "Pad Footing Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...FOOTING_SCHEDULE, filters: [...(FOOTING_SCHEDULE.filters ?? []), ...POST_ON_BEAM_FOOTING_MARKS.map((value) => ({ path: "mark", op: "not_equals" as const, value }))] } } },
     // Catalogue columns only (steel and S-501's precast): S-601's bearing-bay columns (#1226) are drawn as plain concrete envelopes with no section.
     { type: "create_view", viewId: "view-sched-columns", name: "Structural Column Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...COLUMN_SCHEDULE, filters: [...(COLUMN_SCHEDULE.filters ?? []), { path: "section", op: "present" }] } } },
@@ -7633,7 +7633,7 @@ function buildShowcase(modelId: string): ModelState {
   // S-505: a pad, a strip and a turned footing drawn at their thickness, with their concrete takeoff.
   m = runCmds(m, showcaseFootingBodies());
   m = runCmds(m, showcaseFootingBodiesSheet(m));
-  // S-506 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
+  // S-507 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
   m = runCmds(m, showcasePostOnBeam());
   // G-909: an L-shaped unit and two sleepers laid on their side, drawn and clash-checked as their own shape.
   m = runCmds(m, showcasePartsOnSide());

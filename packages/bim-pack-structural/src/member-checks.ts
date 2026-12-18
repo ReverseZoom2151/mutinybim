@@ -442,12 +442,31 @@ function runBeamEndUnsupported(ctx: RuleContext, el: BimElement): void {
   }
 }
 
+/** Whether any of the post's convex pieces covers part of the beam's plan rectangle (separating axes, in plan). */
+function overlapsInPlan(post: readonly Convex[], f: MemberFrame, start: { readonly x: number; readonly y: number }, along: { readonly x: number; readonly y: number }, length: number): boolean {
+  const side = f.axes[1];
+  const shift = start.x * along.x + start.y * along.y;
+  const origin = f.origin.x * side.x + f.origin.y * side.y;
+  const corners = [0, length].flatMap((s) => f.ranges[1].map((c) => ({
+    x: (shift + s) * along.x + (origin + c) * side.x,
+    y: (shift + s) * along.y + (origin + c) * side.y,
+  })));
+  return post.some((piece) =>
+    [along, side, ...piece.normals.filter((n) => Math.hypot(n.x, n.y) > 0.5)].every((axis) => {
+      const on = (q: { readonly x: number; readonly y: number }) => q.x * axis.x + q.y * axis.y;
+      const [a, b] = [piece.points.map(on), corners.map(on)];
+      return Math.min(Math.max(...a), Math.max(...b)) - Math.max(Math.min(...a), Math.min(...b)) > EPS_MM;
+    }),
+  );
+}
+
 /**
  * The beams a post stands on, by name order; empty when there is none. For a column the load path finds bearing on
  * nothing: its bearings name footings and columns only, and stay as they are, since it carries no load into a beam.
  *
  * - In plan, the post's centre is on the beam or within the load path's bearing slack of it, and never past the
- *   post's own edge, so a small post clear of the beam does not count.
+ *   post's own edge, so a small post clear of the beam does not count. The two outlines must also overlap in plan:
+ *   a turned post off a beam's corner can be within the slack both ways and still touch no part of it.
  * - The post's base is at the beam's top under that centre: at most struct.bearing_length's seat gap above it (a
  *   bearing pad) and the clash tolerance below it. The load path's 600 mm between bearing heights is for a beam's
  *   depth between two columns; here it would call a post a foot above a beam one that stands on it.
@@ -461,7 +480,9 @@ export function beamsUnderPost(ctx: RuleContext, post: FrameSupportColumn): stri
   const { seatGapMm, tolMm } = seatSettings(ctx);
   const slack = Math.min(BEARING_SLACK_MM, el.size.x / 2, el.size.y / 2);
   const { position: at, baseZMm: z, radiusMm: half } = post;
-  const reach = { min: { x: at.x - slack, y: at.y - slack, z: z - seatGapMm - half }, max: { x: at.x + slack, y: at.y + slack, z: z + tolMm + half } };
+  // The slack is along and across each beam, so a beam running diagonally can be up to its diagonal away in x or y.
+  const far = slack * Math.SQRT2;
+  const reach = { min: { x: at.x - far, y: at.y - far, z: z - seatGapMm - half }, max: { x: at.x + far, y: at.y + far, z: z + tolMm + half } };
   const found = new Set<string>();
   for (const near of ctx.obstaclesNear(reach)) {
     const id = near.elementId;
@@ -477,6 +498,7 @@ export function beamsUnderPost(ctx: RuleContext, post: FrameSupportColumn): stri
     const [, across, up] = frameStations(f, { x: at.x, y: at.y, z });
     const [left, right] = f.ranges[1];
     if (across < left - slack || across > right + slack) continue;
+    if (!overlapsInPlan(body.pieces(), f, beam.start, { x: run.x / length, y: run.y / length }, length)) continue;
     // From the base down to the top face, plumb; the axes' tilt is the beam's slope.
     const gap = (up - f.ranges[2][1]) / f.axes[2].z;
     const rise = Math.min(half, (Math.abs(f.axes[0].z) / f.axes[2].z) * half);

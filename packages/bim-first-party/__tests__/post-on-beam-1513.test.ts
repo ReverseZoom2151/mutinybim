@@ -40,12 +40,13 @@ interface PostSpec {
   readonly height?: number;
   readonly size?: number;
   readonly levelId?: string;
+  readonly rotationDeg?: number;
 }
 function post(id: string, x: number, y: number, spec: PostSpec = {}): Column {
   const size = spec.size ?? POST;
   return {
     ...base(id), kind: "column", material: "timber", position: { x, y }, size: { x: size, y: size }, height: spec.height ?? 2600, values: { mark: id },
-    placement: { kind: "point", levelId: asElementId(spec.levelId ?? L2), position: { x, y }, offsetMm: spec.offsetMm ?? 0, rotationDeg: 0 },
+    placement: { kind: "point", levelId: asElementId(spec.levelId ?? L2), position: { x, y }, offsetMm: spec.offsetMm ?? 0, rotationDeg: spec.rotationDeg ?? 0 },
   };
 }
 
@@ -168,6 +169,31 @@ describe("struct.column_on_beam names the beam a post stands on", () => {
     expect(at(-900)).toEqual([standsOn(["BC"])]);
     expect(at(-949)).toEqual([standsOn(["BC"])]);
     expect(at(-951)).toEqual([noSupport()]);
+  });
+
+  it("a turned post off a beam's corner touches no part of it, though it is within the slack both ways", () => {
+    const model = timberFrame();
+    // BC ends at y = -900, 105 wide. The post's centre is 49 mm past its end and 49 mm past its side.
+    // Turned 45 degrees, its face is 52.5 mm away along the diagonal; the beam's corner is 49 x sqrt(2) = 69.3 mm away.
+    const free = edited(model, [beam("BC", { x: BAY / 2, y: BAY }, { x: BAY / 2, y: -900 }, {})], ["U5"]);
+    const at = (off: number, rotationDeg: number) => said(check(edited(free, [post("U5", BAY / 2 + POST / 2 + off, -900 - off, { rotationDeg })])));
+    expect(at(49, 0)).toEqual([standsOn(["BC"])]);
+    expect(at(49, 90)).toEqual([standsOn(["BC"])]);
+    expect(at(49, 45)).toEqual([noSupport()]);
+    // 52.5 / sqrt(2) = 37.1 mm each way is where the turned post's face reaches the corner.
+    expect(at(38, 45)).toEqual([noSupport()]);
+    expect(at(36, 45)).toEqual([standsOn(["BC"])]);
+  });
+
+  it("finds the same contact for a frame turned in plan", () => {
+    const model = timberFrame();
+    const u = { x: Math.SQRT1_2, y: Math.SQRT1_2 };
+    const end = { x: 20_000, y: 20_000 };
+    const skew = beam("BK", { x: end.x - 3000 * u.x, y: end.y - 3000 * u.y }, end);
+    // Past the end by `off` along the beam, and past its side by `off` across it.
+    const at = (off: number, rotationDeg: number) => said(check(edited(model, [skew, post("U5", end.x + off * u.x - (POST / 2 + off) * u.y, end.y + off * u.y + (POST / 2 + off) * u.x, { rotationDeg })])));
+    expect(at(49, 45)).toEqual([standsOn(["BK"])]);
+    expect(at(49, 0)).toEqual([noSupport()]);
   });
 
   it("names both beams where they cross under the post, and only the top one where one passes under the other", () => {
