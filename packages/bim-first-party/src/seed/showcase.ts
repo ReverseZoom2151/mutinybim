@@ -6982,7 +6982,7 @@ function buildShowcase(modelId: string): ModelState {
     ] },
   ] });
   m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-g025-phase", ownerId: "sheet-g025-title", at: { x: 28, y: 165 }, width: 290, textSize: 3.9,
+    type: "create_text_note", itemId: "note-g025-phase", ownerId: "sheet-g025-title", at: { x: 28, y: 158 }, width: 290, textSize: 3.9,
     paragraphs: [
       { runs: [{ text: "SYNTHETIC PHASE READINESS", bold: true }] },
       ...coverReview.rows.map(row => ({ runs: [{ text: row.label + " — " + row.state + (row.blockers.length ? " (missing handoff receipt)" : "") }] })),
