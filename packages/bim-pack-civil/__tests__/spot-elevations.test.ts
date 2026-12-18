@@ -5,7 +5,7 @@
  * and print on a civil plan with their elevation on the site datum.
  */
 import { qty, to } from "@permitzip/bim-units";
-import { commandSchema, DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type BimElement, type ModelState, type PlanGraphic } from "@permitzip/bim-kernel";
+import { commandSchema, DEFAULT_SETTINGS, planCommit, tagLeaderTarget, tagLines, withUpgradePolicy, type BimElement, type ModelState, type PlanGraphic, type TagSpec } from "@permitzip/bim-kernel";
 import { CIVIL_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { bindModelPacks, COMMAND_POINT, contribute, definePack, ELEMENT_KIND_POINT, PackSet, querySurfaceElevation, withPackSet } from "@permitzip/bim-pack";
 
@@ -103,6 +103,20 @@ describe("civil spot elevations", () => {
     expect(SPOT_ELEVATION_KIND_ROW.tagText?.(tc, m.elements)).toBe("TC 100.50' (NAVD88, design)");
     expect(SPOT_ELEVATION_KIND_ROW.planGraphics?.(tc, planCtx(m.elements, { discipline: "architecture" }))).toEqual([]);
     expect(SPOT_ELEVATION_KIND_ROW.planGraphics?.(tc, planCtx(m.elements, { lookingUp: true }))).toEqual([]);
+  });
+
+  it("prints its row's tag text under the automatic tag template, not a missing mark", () => {
+    const m = stationZero();
+    const lines = withPackSet(SET, () => tagLines(m, { elementId: "spot-tc", template: "auto", leader: false } as TagSpec));
+    expect(lines).toEqual(["TC 100.50' (NAVD88, design)"]);
+    // An explicit mark template still prints the mark, which a spot does not carry.
+    expect(withPackSet(SET, () => tagLines(m, { elementId: "spot-tc", template: "mark", leader: false } as TagSpec))).toEqual(["?"]);
+  });
+
+  it("gives a tag leader the spot's registered anchor point", () => {
+    const m = stationZero();
+    const spec = { elementId: "spot-fg", template: "auto", leader: true } as TagSpec;
+    expect(withPackSet(SET, () => tagLeaderTarget(m, null, spec, { x: 45 * FT, y: 5 * FT }))).toEqual({ x: 40 * FT, y: 0 });
   });
 
   it("says the datum is not set rather than naming one", () => {
