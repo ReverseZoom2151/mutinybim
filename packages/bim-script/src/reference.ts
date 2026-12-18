@@ -118,6 +118,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
     name: "thermal.compileEpJson",
     summary: "Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`). Walls, roofs and slabs with a `material.layer_set` compile layer by layer; glass walls compile as windows. `summary.climate` says where the climate zone came from and `summary.defaultDesignDays` whether generic design days were used (both also in `warnings`); `summary.annualWeather` names the station an annual run uses. `summary.digest` (sha256:...) changes with the annual weather and run period.",
     topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "airloop", "plantloop", "hvacMode", "annual", "epw", "weather", "loads", "thermal mass", "true north"],
+    searchPhrases: ["interzone wall", "interzone walls"],
     signature: "compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult",
     example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod });\n  },\n});\n`,
   },
@@ -3046,6 +3047,8 @@ export interface PhotometricOverlaySpec {
   gridSpacing?: Measure | number; workplaneHeight?: Measure | number; contourLevels?: readonly number[];
 }
 export type SymbolPrimitive = NonNullable<PartTypeDefinition["symbol"]>[number];
+/** A solid of a part type's simple geometry, as parts.pieceAlong makes one. */
+export type PiecePrimitive = PartTypeDefinition["geometry"][number];
 export type PlanSymbolPrimitive = Exclude<SymbolPrimitive, { kind: "rect" | "polyline" }> | Extract<SymbolPrimitive, { kind: "rect" }> | (Omit<Extract<SymbolPrimitive, { kind: "rect" }>, "center" | "size"> & { readonly min: readonly [number, number]; readonly max: readonly [number, number]; readonly center?: undefined; readonly size?: undefined }) | (Omit<Extract<SymbolPrimitive, { kind: "polyline" }>, "closed"> & { readonly closed?: boolean });
 export type CeilingGridSpec =
   | { readonly preset: "2x4" | "2x2"; readonly origin?: PlanPoint; readonly rotationDeg?: number }
@@ -3657,6 +3660,8 @@ export interface UnderlaySummary {
   readonly format: "pdf" | "image" | "dxf" | "dwg";
   readonly sourceFileDigest?: string;
   readonly hostKind: "level" | "reference_plane" | "view_plane" | "plane";
+  /** Level used for plan tracing. A custom or vertical plane has no host level. */
+  readonly hostLevelId: string | null;
   readonly hostLabel: string;
   readonly orientation: "horizontal" | "vertical" | "oblique" | null;
   readonly calibrated: boolean;
@@ -5859,6 +5864,8 @@ export interface RenderingRealisticViewSpec {
   readonly level?: string; readonly discipline?: string;
 }
 export interface RenderingWalkthroughPresetSpec {
+  /** Up to 16 probe heights above the floor. Obstacles between samples may be missed. */
+  readonly walkProfile?: { readonly bands: readonly Measure[]; readonly maxStep: Measure };
   readonly id?: string; readonly roomId?: string; readonly roomName?: string; readonly name?: string;
   readonly eyeHeight?: Measure; readonly lookDirectionDeg?: number; readonly lightingPreset?: ViewLightingPreset;
   readonly localTimeHours?: number; readonly dayOfYear?: number; readonly exposureOffset?: number;
