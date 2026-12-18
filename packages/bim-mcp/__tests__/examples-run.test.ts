@@ -402,12 +402,11 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(report?.map(({ label, value }) => label === "Wall top under the gable" ? "profile" : (value as ClashReport).total)).toEqual([1, 0, "profile", 0]);
   }, 120_000);
 
-  it("civil-spot-elevations builds a TIN from three spots and prints them on C-111", async () => {
-    const { model, report } = await run("civil-spot-elevations");
-    expect(report).toEqual([{ label: "Spot TIN", value: { tin: "gs-spot-demo", spots: ["spot-demo-tc", "spot-demo-fg", "spot-demo-me"], centroidElevationMm: 30653 } }]);
-    const spots = Object.values(model.elements).filter((el) => String(el.kind) === "civil.spot_elevation");
-    expect(spots.map((el) => (el as unknown as { label: string; basis: string }).label).sort()).toEqual(["FG", "ME", "TC"]);
-    expect(Object.values(model.elements).some((el) => el.kind === "sheet" && (el as { number?: string }).number === "C-111")).toBe(true);
+  it("civil-grading-datum builds the proposed TIN through its three named spot elevations", async () => {
+    const { model, report } = await run("civil-grading-datum");
+    expect(report?.find(({ label }) => label === "Spot elevations")?.value).toEqual({ spots: ["spot-tc-1", "spot-fg-1", "spot-me-1"], proposedAtCurbMm: -61 });
+    const spots = Object.values(model.elements).filter((el) => String(el.kind) === "civil.spot_elevation") as unknown as { id: string; label: string; basis: string }[];
+    expect(spots.map(({ id, label, basis }) => `${id} ${label} ${basis}`).sort()).toEqual(["spot-fg-1 FG design", "spot-me-1 ME survey", "spot-tc-1 TC design"]);
   }, 120_000);
 
   it("terrain-wall-contact distinguishes a lateral gap from a low point in the grade", async () => {
