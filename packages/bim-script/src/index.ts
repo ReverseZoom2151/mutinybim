@@ -67,6 +67,7 @@ export * from "./self-clash";
 export * from "./native-first-check";
 export * from "./sheet-values-check";
 export * from "./lint";
+export { sheetNameWarnings, sheetReadsWarnings, type SheetCheckWarning } from "./sheet-check";
 export * from "./preflight";
 export { ctxFirstKitCalls, type CtxFirstKitCall } from "./kit-ctx";
 export * from "./reference";
