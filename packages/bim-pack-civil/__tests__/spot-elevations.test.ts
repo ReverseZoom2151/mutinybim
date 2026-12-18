@@ -58,7 +58,7 @@ function stationZero(): ModelState {
 }
 
 const planCtx = (elements: Readonly<Record<string, BimElement>>, over: object = {}) => ({
-  elements, scale: 240, levelId: "L-site", detail: "medium" as const, drawing: "view" as const, lookingUp: false, discipline: "civil", connectedTo: () => null, ...over,
+  elements, scale: 240, levelId: "L-site", detail: "medium" as const, drawing: "view" as const, lookingUp: false, discipline: "civil", viewHints: { civilSite: { mode: "grading", elevations: "datum" } as const }, connectedTo: () => null, ...over,
 });
 
 const texts = (gfx: readonly PlanGraphic[] | null | undefined): string[] =>
@@ -88,6 +88,49 @@ describe("civil spot elevations", () => {
     expect(to(qty("length", at?.elevationMm ?? 0, "mm"), "ft")).toBeCloseTo(0.5667, 3);
   });
 
+  it("tracks named points across a composite and refuses a deleted spot", () => {
+    const base = commit(stationZero(), {
+      type: BUILD_GRADING_SURFACE, id: "gs-base", name: "Base", featureLineIds: [],
+      spotPoints: [[-100, -100], [40000, -100], [-100, 40000]].map(([xMm, yMm]) => ({ xMm, yMm, elevationMm: 0 })),
+    });
+    const overlay = {
+      type: BUILD_GRADING_SURFACE, id: "gs-overlay", name: "Overlay", featureLineIds: [],
+      compositeBaseSurfaceId: "gs-base", spotElevationIds: ["spot-tc", "spot-fg", "spot-me"],
+    };
+    const m = commit(base, overlay);
+    const points = readGradingSurfaces(m.elements).surfaces.find((s) => s.id === "gs-overlay")?.points;
+    expect(points?.map((p) => p.id)).toEqual(expect.arrayContaining(["ov-spot-tc", "ov-spot-fg", "ov-spot-me"]));
+    const elements = { ...base.elements, "spot-me": { ...base.elements["spot-me"]!, deleted: true } as BimElement };
+    expect(() => commit({ ...base, elements }, overlay)).toThrow(/Spot elevation spot-me does not exist/);
+  });
+
+  it("refuses to drop one of two named elevations at the same location, in either order", () => {
+    const m = commit(stationZero(), spot("spot-high", "grade", "design", 0, 0, 3));
+    for (const pair of [["spot-high", "spot-tc"], ["spot-tc", "spot-high"]]) {
+      expect(() => commit(m, {
+        type: BUILD_GRADING_SURFACE, name: "Conflict", featureLineIds: [],
+        spotElevationIds: [...pair, "spot-me", "spot-fg"],
+      })).toThrow(/Spot elevation .*vertex/);
+    }
+  });
+
+  it("refuses to attribute a higher-priority vertex to a survey shot with a different elevation", () => {
+    const m = stationZero();
+    expect(() => commit(m, {
+      type: BUILD_GRADING_SURFACE, name: "Conflict", featureLineIds: [],
+      spotPoints: [{ id: "spot-me", xMm: 0, yMm: 30 * FT, elevationMm: 2000, priority: 10 }],
+      spotElevationIds: ["spot-tc", "spot-fg", "spot-me"],
+    })).toThrow(/Spot elevation spot-me .*vertex/);
+  });
+
+  it("keeps the grade in the model's units on both plan and automatic tag", () => {
+    const m = stationZero();
+    const metric = { ...m, settings: { ...m.settings, unitSystem: "metric" as const } };
+    const label = texts(SPOT_ELEVATION_KIND_ROW.planGraphics?.(m.elements["spot-tc"]!, planCtx(m.elements, { unitSystem: "metric" })));
+    expect(label).toEqual(["TC 30.632 m"]);
+    expect(withPackSet(SET, () => tagLines(metric, { elementId: "spot-tc", template: "auto", leader: false }))).toEqual(["TC 30.632 m (NAVD88, design)"]);
+  });
+
   it("refuses a TIN that names a spot the model does not have", () => {
     const m = stationZero();
     expect(() => commit(m, { type: BUILD_GRADING_SURFACE, name: "Bad", featureLineIds: [], spotElevationIds: ["spot-tc", "spot-fg", "spot-gone"] }))
@@ -103,6 +146,19 @@ describe("civil spot elevations", () => {
     expect(SPOT_ELEVATION_KIND_ROW.tagText?.(tc, m.elements)).toBe("TC 100.50' (NAVD88, design)");
     expect(SPOT_ELEVATION_KIND_ROW.planGraphics?.(tc, planCtx(m.elements, { discipline: "architecture" }))).toEqual([]);
     expect(SPOT_ELEVATION_KIND_ROW.planGraphics?.(tc, planCtx(m.elements, { lookingUp: true }))).toEqual([]);
+  });
+
+  it("follows the plan frame and never treats a datum name alone as a vertical tie", () => {
+    const m = stationZero();
+    const tc = m.elements["spot-tc"]!;
+    for (const civilSite of [{ mode: "grading", elevations: "project" }, undefined]) {
+      expect(texts(SPOT_ELEVATION_KIND_ROW.planGraphics?.(tc, planCtx(m.elements, { viewHints: { civilSite } })))).toEqual(["TC 0.50'"]);
+    }
+    for (const mode of ["utilities", "off"]) {
+      expect(SPOT_ELEVATION_KIND_ROW.planGraphics?.(tc, planCtx(m.elements, { viewHints: { civilSite: { mode } } }))).toEqual([]);
+    }
+    const untied = { ...m.elements, site: { ...site, basePointShared: { eastWest: 0, northSouth: 0, elevation: 0 } } as BimElement };
+    expect(SPOT_ELEVATION_KIND_ROW.tagText?.(tc, untied)).toBe("TC 0.50' (datum not set, design)");
   });
 
   it("prints its row's tag text under the automatic tag template, not a missing mark", () => {

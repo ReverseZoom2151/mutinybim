@@ -597,7 +597,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "civil-spot-elevations",
     title: "Spot elevations that build a TIN",
-    builds: "Places a top of curb, a finished-grade and a meet-existing spot elevation, builds a proposed TIN from the three, reads its elevation at their centroid, and prints the spots with their datum elevations on a civil plan (C-111).",
+    builds: "Places a top of curb, a finished-grade and a meet-existing spot elevation, builds a proposed TIN from the three, reads its elevation at their centroid, and prints their project elevations on a civil plan (C-111).",
     topics: ["civil", "spot elevation", "grading", "tin", "top of curb", "survey", "site plan"],
   },
   {

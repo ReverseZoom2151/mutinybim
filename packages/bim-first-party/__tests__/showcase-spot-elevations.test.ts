@@ -31,6 +31,13 @@ describe("Showcase spot-elevation tie-in surface", () => {
     expect(spots.get("spot-c101-me")).toMatchObject({ role: "meet", basis: "survey" });
   });
 
+  it("prints the survey shot in project elevations on C-101 and 102 ft higher on the tied C-106", () => {
+    const texts = (id: string) => sceneToSvg(buildSheetSceneFor(model, id, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
+    expect(texts("sheet-c101")).toContain(">ME -1.39'<");
+    expect(texts("sheet-c106")).toContain(">ME 100.61'<");
+    expect(texts("sheet-c102")).not.toContain(">ME -1.39'<");
+  });
+
   it("prints the spots and lists the spot-built surface on C-101", () => {
     const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-c101", { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     expect(svg).toContain("West Lawn Tie-In (Spots)");

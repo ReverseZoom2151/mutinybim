@@ -3990,10 +3990,10 @@ export default defineScript({
   },
   {
     name: "civil.spotElevation",
-    summary: "Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default). Pass its id in `spotElevationIds` and the TIN takes it as a vertex. A civil plan prints it on the site's vertical datum.",
+    summary: "Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default). Pass its id in `spotElevationIds` and the TIN takes it as a vertex. Plans use project elevations unless set to a verified site datum.",
     signature: "spotElevation(ctx: ScriptContext, spec: CivilSpotElevationSpec): string",
     example: layout(`    const tc = civil.spotElevation(ctx, { id: "spot-tc-1", role: "top_of_curb", basis: "design", level: "L1", x: units.ft(0), y: units.ft(0), elevation: units.ft(100.5) });\n    ctx.report("Spot", { tc });`),
-    topics: ["civil", "spot elevation", "grading", "tin", "survey", "top of curb"],
+    topics: ["civil", "spot elevation", "grading", "tin", "survey", "top of curb", "finished grade"],
   },
   {
     name: "civil.terrainWallContact",

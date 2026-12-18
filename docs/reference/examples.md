@@ -7546,7 +7546,7 @@ export default defineScript({
 
 ## Spot elevations that build a TIN
 
-Places a top of curb, a finished-grade and a meet-existing spot elevation, builds a proposed TIN from the three, reads its elevation at their centroid, and prints the spots with their datum elevations on a civil plan (C-111).
+Places a top of curb, a finished-grade and a meet-existing spot elevation, builds a proposed TIN from the three, reads its elevation at their centroid, and prints their project elevations on a civil plan (C-111).
 
 Run it: `npm run example -- civil-spot-elevations`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/civil-spot-elevations.ts`](../../packages/bim-script/examples/civil-spot-elevations.ts).
 
@@ -7558,7 +7558,7 @@ Run it: `npm run example -- civil-spot-elevations`, or paste it to an assistant 
  * spot from a survey shot, placed as civil spot elevations. The TIN takes the
  * three as its vertices, a sample at their centroid reads back the plane they
  * make, and the plan on sheet C-111 prints each one with its code and its
- * elevation on the site's vertical datum. Its tag names that datum, or says
+ * project elevation. A separate tag names the verified site datum, or says
  * "datum not set" when the site has none.
  *
  * Run it: `npm run example -- civil-spot-elevations`.

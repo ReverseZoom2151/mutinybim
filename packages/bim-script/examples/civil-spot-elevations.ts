@@ -5,7 +5,7 @@
  * spot from a survey shot, placed as civil spot elevations. The TIN takes the
  * three as its vertices, a sample at their centroid reads back the plane they
  * make, and the plan on sheet C-111 prints each one with its code and its
- * elevation on the site's vertical datum. Its tag names that datum, or says
+ * project elevation. A separate tag names the verified site datum, or says
  * "datum not set" when the site has none.
  *
  * Run it: `npm run example -- civil-spot-elevations`.

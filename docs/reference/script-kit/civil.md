@@ -96,13 +96,13 @@ export default defineScript({
 
 ## civil.spotElevation
 
-Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default). Pass its id in `spotElevationIds` and the TIN takes it as a vertex. A civil plan prints it on the site's vertical datum.
+Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default). Pass its id in `spotElevationIds` and the TIN takes it as a vertex. Plans use project elevations unless set to a verified site datum.
 
 ```ts
 spotElevation(ctx: ScriptContext, spec: CivilSpotElevationSpec): string
 ```
 
-Topics: civil, spot elevation, grading, tin, survey, top of curb
+Topics: civil, spot elevation, grading, tin, survey, top of curb, finished grade
 
 <details><summary>Example script</summary>
 

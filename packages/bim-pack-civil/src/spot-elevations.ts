@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import {
-  asElementId, draftElements, finish, guard, modelToShared, refuse, siteOf, TrackedReader,
-  type BimElement, type ElementKindItem, type PlanGraphic,
+  asElementId, draftElements, finish, guard, isLiveElement, refuse, TrackedReader,
+  type BimElement, type ElementKindItem, type PlanGraphic, type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { convert } from "@permitzip/bim-units";
+import { siteElevationText } from "./units-text";
+import { civilElevationFrame, civilViewElevationFrame } from "./vertical-datum";
 import type { PackCommandDef } from "@permitzip/bim-pack/runtime";
 
 /**
@@ -11,10 +14,10 @@ import type { PackCommandDef } from "@permitzip/bim-pack/runtime";
  * (finished grade, a meet-existing tie-in, a top of curb) with its own
  * elevation and label. A TIN takes each one as a vertex
  * (`civil.build_grading_surface`), and a civil plan prints it as a cross and
- * its label with the elevation on the site's vertical datum.
+ * its label in the same elevation frame as its contours.
  *
  * The elevation is stored in model millimetres, like feature-line vertices.
- * The printed value is the site elevation (`modelToShared`). Its tag names the
+ * A standalone tag uses a verified vertical tie. It names the
  * site's vertical datum when one is set and says "datum not set" when not.
  * `basis` says where the value came from (a survey shot or a design value);
  * it is never assumed.
@@ -65,7 +68,7 @@ export function readSpotElevation(record: object): SpotElevation | null {
 export function readSpotElevations(elements: Readonly<Record<string, BimElement>>): SpotElevation[] {
   const out: SpotElevation[] = [];
   for (const el of Object.values(elements)) {
-    if (String(el.kind) !== SPOT_ELEVATION_KIND) continue;
+    if (!isLiveElement(el) || String(el.kind) !== SPOT_ELEVATION_KIND) continue;
     const spot = readSpotElevation(el);
     if (spot) out.push(spot);
   }
@@ -77,30 +80,27 @@ export function spotSiteElevation(
   spot: Pick<SpotElevation, "xMm" | "yMm" | "elevationMm">,
   elements: Readonly<Record<string, BimElement>>,
 ): { readonly elevationMm: number; readonly datum: string | null } {
-  const site = siteOf({ elements });
-  const shared = modelToShared(site, { x: spot.xMm, y: spot.yMm, z: spot.elevationMm });
-  const datum = site.crs?.verticalDatum?.trim();
-  return { elevationMm: shared.elevation, datum: datum ? datum : null };
+  const frame = civilElevationFrame(elements, "datum");
+  return { elevationMm: spot.elevationMm + frame.offsetMm, datum: frame.datum };
 }
 
-const FT_MM = 304.8;
-const M_MM = 1000;
-
-/** The printed label: code, then the site elevation to 0.01 ft or 0.01 m. */
-export function spotElevationText(spot: SpotElevation, elements: Readonly<Record<string, BimElement>>, units: "imperial" | "metric" = "imperial"): string {
-  const { elevationMm } = spotSiteElevation(spot, elements);
-  const value = units === "metric" ? `${(elevationMm / M_MM).toFixed(2)} m` : `${(elevationMm / FT_MM).toFixed(2)}'`;
-  return `${spot.label} ${value}`;
+function labelAt(label: string, elevationMm: number, units: UnitSystem): string {
+  return label + " " + siteElevationText(convert(elevationMm, "mm", "ft"), units);
 }
 
-function spotPlanGraphics(spot: SpotElevation, elements: Readonly<Record<string, BimElement>>, scale: number, units: "imperial" | "metric"): PlanGraphic[] {
+/** A standalone spot label in the verified site datum, or project elevations if untied. */
+export function spotElevationText(spot: SpotElevation, elements: Readonly<Record<string, BimElement>>, units: UnitSystem = "imperial"): string {
+  return labelAt(spot.label, spotSiteElevation(spot, elements).elevationMm, units);
+}
+
+function spotPlanGraphics(spot: SpotElevation, elevationMm: number, scale: number, units: UnitSystem): PlanGraphic[] {
   // The same cross and label the grading annotations draw (`grading-annotations.ts`).
   const r = 1.5 * scale;
   const at = { x: spot.xMm, y: spot.yMm };
   return [
     { form: "line", a: { x: at.x - r, y: at.y }, b: { x: at.x + r, y: at.y }, pen: "thin" },
     { form: "line", a: { x: at.x, y: at.y - r }, b: { x: at.x, y: at.y + r }, pen: "thin" },
-    { form: "text", at: { x: at.x + 2.2 * scale, y: at.y + 0.6 * scale }, text: spotElevationText(spot, elements, units), heightMm: 2.0, rotationDeg: 0, anchor: "start" },
+    { form: "text", at: { x: at.x + 2.2 * scale, y: at.y + 0.6 * scale }, text: labelAt(spot.label, elevationMm, units), heightMm: 2.0, rotationDeg: 0, anchor: "start" },
   ];
 }
 
@@ -133,11 +133,11 @@ export const SPOT_ELEVATION_KIND_ROW: ElementKindItem = {
   read: (record) => readSpotElevation(record)
     ? { ok: true }
     : { ok: false, reason: "A spot elevation needs a role (grade, meet or top of curb), a label, a plan point, an elevation and where the elevation came from (survey or design)." },
-  tagText: (el, elements) => {
+  tagText: (el, elements, units = "imperial") => {
     const spot = readSpotElevation(el);
     if (!spot) return null;
-    const { datum } = spotSiteElevation(spot, elements);
-    return `${spotElevationText(spot, elements)} (${datum ?? "datum not set"}, ${spot.basis})`;
+    const { elevationMm, datum } = spotSiteElevation(spot, elements);
+    return `${labelAt(spot.label, elevationMm, units)} (${datum ?? "datum not set"}, ${spot.basis})`;
   },
   pickShape: (el) => {
     const spot = readSpotElevation(el);
@@ -146,8 +146,12 @@ export const SPOT_ELEVATION_KIND_ROW: ElementKindItem = {
   planGraphics: (el, ctx) => {
     if (ctx.lookingUp) return [];
     if (ctx.discipline !== undefined && ctx.discipline !== "civil" && ctx.discipline !== "site") return [];
+    const mode = ctx.viewHints?.civilSite?.mode;
+    if (mode !== undefined && mode !== "grading" && mode !== "site_plan") return [];
     const spot = readSpotElevation(el);
-    return spot ? spotPlanGraphics(spot, ctx.elements, ctx.scale, ctx.unitSystem ?? "imperial") : null;
+    if (!spot) return null;
+    const frame = civilViewElevationFrame(ctx.elements, ctx.viewHints?.civilSite);
+    return spotPlanGraphics(spot, spot.elevationMm + frame.offsetMm, ctx.scale, ctx.unitSystem ?? "imperial");
   },
 };
 
