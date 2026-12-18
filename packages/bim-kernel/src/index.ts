@@ -20,6 +20,7 @@ export { editDistance } from "./edit-distance";
 export * from "./part-commands";
 export * from "./part-model";
 export * from "./part-mount";
+export * from "./part-lying";
 export * from "./part-placed";
 export * from "./part-model/intake-hood";
 export * from "./mounting-plane";
@@ -189,7 +190,7 @@ export * from "./balance";
 export * from "./spaces";
 export { previewWallGapRepair, type WallGapEnd, type WallGapRepairPreview } from "./spaces/wall-gap-repair";
 export * from "./surfaces";
-export { flatSlabTopOffsetMm, slabIsSloped, slabSlopeGradient, slabTop, slabTopAt, slabTopRange, type SlabTop } from "./placement/slab-top";
+export { flatSlabTopOffsetMm, footprintOverOpening, slabIsSloped, slabSlopeGradient, slabTop, slabTopAt, slabTopRange, type FootprintOverOpening, type SlabTop } from "./placement/slab-top";
 export * from "./blocks";
 export * from "./questions";
 export * from "./submittals";
@@ -352,7 +353,7 @@ export * from "./sightline";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
 export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
-export { roundBore } from "./placement/area-holes";
+export { areaRingsProblem, roundBore } from "./placement/area-holes";
 export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-coverage";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";
