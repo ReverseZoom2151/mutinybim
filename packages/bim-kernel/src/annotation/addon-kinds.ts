@@ -33,17 +33,16 @@ export function addOnRun(el: BimElement): { readonly start: Vec2; readonly end: 
   return { start, end, widthMm: solid?.form === "run" ? solid.sizeMm : 0 };
 }
 
-/** An add-on record placed at one point that carries a mark (a unit, a device), so a tag can point at it. */
-export function addOnMarkedPoint(el: BimElement): Vec2 | null {
+/** A point annotation can follow a marked placement or an explicit point anchor.
+ * An outline's centroid locates the object, but does not turn its entire footprint
+ * into a point-symbol obstacle for automatic tags on that plan. */
+export function addOnAnnotationPoint(el: BimElement): Vec2 | null {
   const row = elementKindTable().row(el.kind);
   const points = row?.shape?.points?.(el) ?? [];
+  if (points.length > 1) return null;
   const [at] = points;
-  return points.length === 1 && at && typeof storedField(el, "mark") === "string" ? at : null;
-}
-
-/** Where an add-on record sits when its row registers an `anchor` face (a point annotation with no mark), so a tag and its leader can find it. */
-export function addOnAnchor(el: BimElement): Vec2 | null {
-  return elementKindTable().row(el.kind)?.anchor?.(el) ?? null;
+  if (at && typeof storedField(el, "mark") === "string") return at;
+  return row?.anchor?.(el) ?? null;
 }
 
 /** The text an add-on record's tag prints by default (its size, for a run), or null. */
