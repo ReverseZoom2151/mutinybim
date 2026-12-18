@@ -22,7 +22,7 @@ const R_AIR = 287.05;
 const CP_AIR = 1006;
 
 interface EnvelopeDetail {
-  readonly surfaces: readonly { readonly category: string; readonly assemblyName: string; readonly netAreaM2: number; readonly uValueSi: number }[];
+  readonly assemblies: readonly { readonly category: string; readonly assemblyName: string; readonly thermalSource: string; readonly netAreaM2: number; readonly uValueSi: number }[];
   readonly spaceAssumptions: readonly { readonly spaceNumber: string; readonly spaceName: string; readonly infiltrationCfm: number; readonly totalOaCfm: number; readonly heatingSetpointF: number }[];
   readonly simulationBasis: { readonly barometricPressureKPa: number };
 }
@@ -48,7 +48,7 @@ const valueOf = (r: CalcRun, key: string): number => {
 };
 
 export function showcaseHeatingDuty(model: ModelState): ShowcaseHeatingDuty {
-  const env = run("mech.building_envelope_summary", { space_ids: [HEATING_DUTY_SPACE] }, model).detail as EnvelopeDetail;
+  const env = run("mech.building_envelope_summary", { space_ids: [HEATING_DUTY_SPACE], source_precision: true }, model).detail as EnvelopeDetail;
   const space = env.spaceAssumptions[0];
   const winter = siteOf(model).designConditions?.find((c) => c.season === "winter" && c.basis === "heating_dry_bulb");
   if (!space || !winter) throw new Error("Showcase M-301: 201 Conference or the winter design day is missing.");
@@ -63,8 +63,11 @@ export function showcaseHeatingDuty(model: ModelState): ShowcaseHeatingDuty {
     basis: `Showcase M-303 envelope and ${winter.label}; placeholder ERV`,
     indoor_c: indoorC,
     outdoor_c: outdoorC,
-    // Ground contact is not at the outdoor air temperature.
-    surfaces: env.surfaces.filter((s) => s.category !== "Ground Slab").map((s) => ({ assembly: s.assemblyName, net_area_m2: s.netAreaM2, u_w_m2k: s.uValueSi })),
+    // The net parent surfaces exclude openings. Assembly rows include each
+    // window, door and skylight separately, including on fully glazed walls.
+    surfaces: env.assemblies
+      .filter((s) => s.category !== "Ground Slab" && s.netAreaM2 > 0)
+      .map((s) => ({ assembly: `${s.assemblyName} (${s.thermalSource})`, net_area_m2: s.netAreaM2, u_w_m2k: s.uValueSi })),
     air_capacity_j_m3k: airCapacity,
     infiltration_m3_s: convert(space.infiltrationCfm, "cfm", "m3/s"),
     outdoor_air_m3_s: convert(space.totalOaCfm, "cfm", "m3/s"),
@@ -83,14 +86,11 @@ export function showcaseHeatingDutyNote(model: ModelState): Command {
   const e = HEATING_DUTY_EQUIPMENT;
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   return {
-    type: "create_text_note", itemId: HEATING_DUTY_NOTE, ownerId: "sheet-m301", at: { x: 45, y: 82 }, width: 720, textSize: 2.5,
-    paragraphs: [{
-      runs: [{
-        text: `WINTER HEAT PUMP CHECK, ${d.label} (mech.space_heating_load, mech.heat_pump_electrical, worked from this model): ` +
-          `${d.indoorC.toFixed(1)}°C in, ${d.outdoorC.toFixed(1)}°C out. Envelope ${w("envelope_w")} + leakage ${w("infiltration_w")} + outdoor air ${w("outdoor_air_w")} less ${w("recovered_w")} recovered ` +
-          `= ${w("heating_w")} [${Math.round(convert(total, "W", "Btu/h")).toLocaleString("en-US")} BTU/H]. ` +
-          `Placeholder ERV ${pct(e.ervEffectiveness)}, ${pct(e.defrostBypass)} defrost bypass; heat pump COP ${e.cop} + ${e.fanW} W fan draws ${valueOf(d.power, "electrical_kw").toFixed(3)} kW.`,
-      }],
-    }],
+    type: "create_text_note", itemId: HEATING_DUTY_NOTE, ownerId: "sheet-m301", at: { x: 45, y: 72 }, width: 720, textSize: 2.8,
+    paragraphs: [
+      { runs: [{ bold: true, text: `WINTER ALTERNATE, ${d.label}  |  Snapshot at model creation. RTU-1 schedule unchanged.` }] },
+      { runs: [{ text: `${d.indoorC.toFixed(1)}°C in, ${d.outdoorC.toFixed(1)}°C out. Envelope incl. glazing ${w("envelope_w")} + leakage ${w("infiltration_w")} + outdoor air ${w("outdoor_air_w")} less ${w("recovered_w")} recovered = ${w("heating_w")} [${Math.round(convert(total, "W", "Btu/h")).toLocaleString("en-US")} BTU/H].` }] },
+      { runs: [{ text: `Assumed ERV ${pct(e.ervEffectiveness)}, ${pct(e.defrostBypass)} defrost bypass. Heat pump at gross COP ${e.cop} plus ${e.fanW} W fan draws ${valueOf(d.power, "electrical_kw").toFixed(3)} kW. No auxiliary heat.` }] },
+    ],
   };
 }

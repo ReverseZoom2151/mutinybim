@@ -4583,6 +4583,8 @@ export interface MechanicalDesignDayBasis {
 }
 
 export interface BuildingEnvelopeScheduleSpec {
+  /** Retain source precision for net assembly areas and U-values in SI and for air flows used in later calculations. */
+  readonly sourcePrecision?: boolean;
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;
   readonly indoorCoolingF?: number;

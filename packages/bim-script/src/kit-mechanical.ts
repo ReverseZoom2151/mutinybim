@@ -546,6 +546,8 @@ export interface DesignDayLoadsResult {
 }
 
 export interface BuildingEnvelopeScheduleSpec {
+  /** Retain source precision for net assembly areas and U-values in SI and for air flows used in later calculations. */
+  readonly sourcePrecision?: boolean;
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;
   readonly indoorCoolingF?: number;
@@ -1701,6 +1703,7 @@ export const mechanical = {
    */
   envelopeSchedule(ctx: ScriptContext, spec: BuildingEnvelopeScheduleSpec = {}): BuildingEnvelopeScheduleResult {
     const inputs: Record<string, unknown> = {
+      ...(spec.sourcePrecision !== undefined ? { source_precision: spec.sourcePrecision } : {}),
       ...(spec.spaceIds !== undefined ? { space_ids: [...spec.spaceIds] } : {}),
       ...(spec.unitId !== undefined ? { unit_id: spec.unitId } : {}),
       ...(spec.indoorCoolingF !== undefined ? { indoor_cooling_f: spec.indoorCoolingF } : {}),
