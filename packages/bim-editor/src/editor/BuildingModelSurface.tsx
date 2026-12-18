@@ -4892,7 +4892,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {frame && !showDrawing && (
             <ModelFromStore store={modelStore}>
-              {(shown) => shown && <ConstructionPlaybackBar model={shown} date={frame.date} followPhase={frame.followPhase}
+              {(shown) => shown && <ConstructionPlaybackBar model={shown} date={frame.date} followPhase={frame.followPhase} rightInset={besidePropertiesRight(propertiesOpen, propertiesWidth)}
                 onDate={(date) => setPlayback({ ...frame, date })} onFollowPhase={(followPhase) => setPlayback({ ...frame, followPhase })} onClose={() => setPlayback(null)} />}
             </ModelFromStore>
           )}

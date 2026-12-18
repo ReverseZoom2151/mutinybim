@@ -38,10 +38,10 @@ function staged(withStages = true, phased = false): ModelState {
   return head
 }
 
-function Harness({ model, start, onDate }: { model: ModelState; start: string; onDate?: (d: string) => void }) {
+function Harness({ model, start, onDate, rightInset = 0 }: { model: ModelState; start: string; onDate?: (d: string) => void; rightInset?: number }) {
   const [date, setDate] = useState(start)
   const [follow, setFollow] = useState(false)
-  return <ConstructionPlaybackBar followPhase={follow} onFollowPhase={setFollow} model={model} date={date} onDate={(d) => { setDate(d); onDate?.(d) }} onClose={() => {}} />
+  return <ConstructionPlaybackBar rightInset={rightInset} followPhase={follow} onFollowPhase={setFollow} model={model} date={date} onDate={(d) => { setDate(d); onDate?.(d) }} onClose={() => {}} />
 }
 
 const status = () => screen.getByTestId('construction-playback-status').textContent
@@ -114,4 +114,18 @@ test('without phase links the bar names no phase', () => {
   render(<Harness model={staged()} start="2027-03-01" />)
   expect(screen.queryByTestId('construction-playback-phase')).toBeNull()
   expect(screen.getByRole('region', { name: '4D playback' }).textContent).toContain('Other visibility filters still apply')
+})
+
+/**
+ * Fails on the old bar: it was centered on the whole canvas, so an open
+ * Properties rail covered Close. jsdom has no layout, so this checks the space
+ * the bar is given; whether Close can be clicked needs a browser.
+ */
+test('the bar stops short of the Properties rail and follows its width', () => {
+  const model = staged()
+  const space = () => screen.getByRole('region', { name: '4D playback' }).parentElement!.style.right
+  const { rerender } = render(<Harness model={model} start="2027-03-01" rightInset={288} />)
+  expect(space()).toBe('300px')
+  rerender(<Harness model={model} start="2027-03-01" rightInset={0} />)
+  expect(space()).toBe('12px')
 })
