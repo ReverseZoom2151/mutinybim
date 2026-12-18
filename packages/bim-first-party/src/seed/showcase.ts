@@ -62,6 +62,7 @@ import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
 import { showcaseCivilTypes } from "./showcase-civil-parts";
 import { DOOR_SCHEDULE, encodeGlazingDividers, GLAZING_DIVIDERS_KEY, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE } from "@permitzip/bim-pack-architecture";
 import {
+  BUILD_GRADING_SURFACE,
   CIVIL_CLASS,
   CIVIL_MATERIAL,
   CIVIL_PARAM,
@@ -5183,6 +5184,14 @@ function buildShowcase(modelId: string): ModelState {
     { type: CREATE_SPOT_ELEVATION, id: "spot-c101-tc", role: "top_of_curb", basis: "design", levelId: "L1", xMm: Math.round(30 * FT), yMm: northCurbY, elevationMm: proposedGradeMm(30, 44, -0.5) },
     { type: CREATE_SPOT_ELEVATION, id: "spot-c101-fg", role: "grade", basis: "design", levelId: "L1", xMm: Math.round(12 * FT), yMm: Math.round(-36 * FT), elevationMm: proposedGradeMm(12, -36, -1.5) },
     { type: CREATE_SPOT_ELEVATION, id: "spot-c101-me", role: "meet", basis: "survey", levelId: "L1", xMm: Math.round(-32 * FT), yMm: Math.round(35 * FT), elevationMm: existingGradeMm(-32, 35) },
+    // Two design grades beside the ME shot, and a small west-lawn tie-in TIN built from those three named spots alone
+    // (`spotElevationIds`, no feature lines). It prints on C-101 and is listed in its grading surface schedule.
+    { type: CREATE_SPOT_ELEVATION, id: "spot-c101-fg-w1", role: "grade", basis: "design", levelId: "L1", xMm: Math.round(-20 * FT), yMm: Math.round(35 * FT), elevationMm: proposedGradeMm(-20, 35, -1.5) },
+    { type: CREATE_SPOT_ELEVATION, id: "spot-c101-fg-w2", role: "grade", basis: "design", levelId: "L1", xMm: Math.round(-26 * FT), yMm: Math.round(46 * FT), elevationMm: proposedGradeMm(-26, 46, -1.4) },
+    {
+      type: BUILD_GRADING_SURFACE, id: "gs-west-lawn-spots", name: "West Lawn Tie-In (Spots)", role: "proposed", levelId: "L1",
+      featureLineIds: [], spotElevationIds: ["spot-c101-me", "spot-c101-fg-w1", "spot-c101-fg-w2"],
+    },
   ] as unknown as Command[]);
 
   const earthwork = cutFillBetween(existingTin, proposedTin);
@@ -5695,7 +5704,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "DATUM & CRS: NAD83 / State Plane North (ftUS, EPSG:2283, Grid Factor 0.99995). SEE PLAN FOR PROJECT ZERO. C-106 SHOWS DATUM ELEVATIONS." }] },
         { runs: [{ text: siteReviewWords }] },
         { runs: [{ text: "NORTH LAWN WALL: Check ground contact and finish grade along the middle 8 ft of its south face." }] },
-        { runs: [{ text: "SPOT ELEVATIONS: TC and FG are design values, ME is a survey shot. Each prints on the site datum, and a TIN can take each as a vertex." }] },
+        { runs: [{ text: "SPOT ELEVATIONS: TC and FG are design values, ME is a survey shot. Each prints on the site datum. The west lawn tie-in TIN is built from the ME and two FG spots." }] },
         { runs: [{ text: "NOTE: Preliminary engine takeoff — requires review by a licensed civil engineer prior to permit or bid." }] },
       ],
     },
