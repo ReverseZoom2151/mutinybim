@@ -83,9 +83,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("insulation-fit measures the same Showcase gap against two expectations without an edit", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["insulation-fit"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    expect(result.report).toMatchObject([
+      { value: { insulationId: "roof-east-flat", counterpartId: "deck-roof-east", status: "clear", penetrationMm: 0 } },
+      { value: { liningId: "deck-roof-east", status: "fit", expectedGapMm: 102, minGapMm: 102, maxGapMm: 102 } },
+      { value: { liningId: "deck-roof-east", status: "mismatch", expectedGapMm: 0, minGapMm: 102, maxGapMm: 102 } },
+    ]);
+  }, 120_000);
+
   it("sheet-values reads G-025 and reports the carried margin separately", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["sheet-values"] ?? "", {
-      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+      repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
     expect(result.report).toEqual([{ label: "Sheet values", value: {
@@ -102,18 +114,6 @@ describe("examples: every showcase script runs through the core tools", () => {
     // The notes share one column, so each must end at least 4 mm above the next one's top.
     const tight = boxes.slice(1).flatMap((b, i) => (b.top - boxes[i]!.bottom < 4 ? [{ above: boxes[i], below: b }] : []));
     expect(tight).toEqual([]);
-  }, 120_000);
-
-  it("insulation-fit measures the same Showcase gap against two expectations without an edit", async () => {
-    const result = await runExample(KIT_EXAMPLE_SOURCES["insulation-fit"] ?? "", {
-      repoRoot: REPO_ROOT, start: freshShowcase(),
-    });
-    expect(result.steps).toBe(0);
-    expect(result.report).toMatchObject([
-      { value: { insulationId: "roof-east-flat", counterpartId: "deck-roof-east", status: "clear", penetrationMm: 0 } },
-      { value: { liningId: "deck-roof-east", status: "fit", expectedGapMm: 102, minGapMm: 102, maxGapMm: 102 } },
-      { value: { liningId: "deck-roof-east", status: "mismatch", expectedGapMm: 0, minGapMm: 102, maxGapMm: 102 } },
-    ]);
   }, 120_000);
 
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
