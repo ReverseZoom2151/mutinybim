@@ -1,3 +1,4 @@
+import type { LengthLabel } from "./length-label";
 import type { DimSpec, TagSpec } from "./annotation/annotations";
 import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
 import type { SheetFigureSpec } from "./annotation/figures";
@@ -259,6 +260,19 @@ export const VIEW_RANGE_AND_BROWSER_FEATURE = "views:range_and_browser";
 /** Peers that store and render reflected ceiling plan floor underlays (`ViewProps.showFloorUnderlay`). */
 export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 
+/** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
+export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
+
+/** How a floor plan shows the site's aerial imagery (`ViewProps.siteImagery`). */
+export interface ViewSiteImagery {
+  /** Draw it in this view and on the sheets it is placed on. */
+  readonly show: boolean;
+  /** 10–100. Absent: 60 (a screened background the linework reads over). */
+  readonly opacityPct?: number;
+  /** Grey the picture (a halftone background, the way site plans print it). Absent: off (colour). */
+  readonly halftone?: boolean;
+}
+
 /** Peers that store and resolve reusable first-class view templates (`view_template` elements & `ViewProps.viewTemplateId`). */
 export const VIEW_TEMPLATES_FEATURE = "views:templates";
 
@@ -267,7 +281,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`
- * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`
+ * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
@@ -288,7 +302,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
-  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere"],
+  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
   annotations: ["hideDeviceMarks", "showClearanceLabels"],
   pack_props: [],
@@ -335,6 +349,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "viewTopMm",
   "viewTopRef",
   "showFloorUnderlay",
+  "siteImagery",
   "browserGroup",
   "sortOrder",
   "discipline",
@@ -523,6 +538,9 @@ export function bakeResolvedTemplateProps(
   if (view.viewType !== "three_d") {
     delete out.atmosphere;
   }
+  if (view.viewType !== "floor_plan") {
+    delete out.siteImagery;
+  }
   if ((view.viewType === "schedule" || Boolean(base.diagram)) && out.scale !== undefined && out.scale !== 1) {
     if (base.scale !== undefined) out.scale = base.scale;
     else delete out.scale;
@@ -563,6 +581,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly viewTopRef?: ViewTopRef;
   /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. Absent: off. */
   readonly showFloorUnderlay?: boolean;
+  /** Floor plans: draw the site's aerial/ortho imagery (`site.visualContext.imageryDrape`) under the linework, and print it. Absent: off. */
+  readonly siteImagery?: ViewSiteImagery;
   /** Optional Project Browser folder/group label for organizing views alongside sheets. */
   readonly browserGroup?: string;
   /** Optional numeric sort key for ordering views in the Project Browser. */
@@ -598,7 +618,11 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly stackedRunSpacingMm?: number;
   /** Plans: emit a combined multi-line callout tag (service code, nominal size, and elevation) for each stacked single-line run group, suppressing redundant per-segment labels on grouped runs. Absent: off. */
   readonly stackedRunCallout?: boolean;
-  /** Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view). */
+  /**
+   * Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view).
+   * In a plan drawn for one discipline, also the other disciplines whose members (beams, columns, walls, slabs, footings) print their
+   * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
+   */
   readonly showReferenceDisciplines?: readonly string[];
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
@@ -858,6 +882,8 @@ export interface DrawingItem {
   /** Pinned: Move, Rotate, trims, splits and Delete refuse it until it is unpinned. */
   readonly pinned?: boolean;
   readonly text?: string;
+  /** For a generated caption, text remains the editable fallback for older readers. */
+  readonly lengthLabel?: LengthLabel;
   /** Cap height, paper mm (a rich note's default run size). */
   readonly textSize?: number;
   /** Rich text: a wrapping box of styled paragraphs (`annotation/rich-text`). Its point is the box's top-left. */

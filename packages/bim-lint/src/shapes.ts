@@ -11,7 +11,7 @@ import {
   mountPoint,
   partConvexPieces,
   partGeometryReady,
-  partHollowPrisms,
+  partClashPrisms,
   partThroughRings,
   partLabelOf,
   partToWorld,
@@ -46,7 +46,8 @@ type Elements = ModelState["elements"];
  *
  * Runs use their outside envelope: the sheet-metal size plus an external
  * wrap (`runOuterSize`), the face other work has to clear. A modeled part is
- * tested by its real solid: the convex pieces of the same mesh the screen and
+ * tested by its individual extrusions when possible. Other solids use
+ * the convex pieces of the same mesh the screen and
  * sheets draw (`partConvexPieces`), so a pipe through an air handler's hollow
  * is clear. Its feature boxes are only the broad-phase box. Simple parts, and
  * modeled ones before the geometry engine has loaded, use their primitives.
@@ -206,6 +207,12 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
   return out;
 }
 
+/** Mark only a fallback actually used by the narrow phase, for reporting. */
+const approximations = new WeakMap<readonly Convex[], string>();
+export function partApproximation(pieces: readonly Convex[]): string | undefined {
+  return approximations.get(pieces);
+}
+
 /** Narrow phase metadata shares the lifetime of the spatial index's cached pieces.
  * Only a proved through extrusion (no attached solids) can occupy a host opening. */
 const hollowBodies = new WeakMap<readonly Convex[], readonly (readonly P3[])[]>();
@@ -293,6 +300,12 @@ function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
         } else {
           out.push(prismConvex(b.outline, b.z0, b.z1));
         }
+      }
+    } else if (s.form === "mesh" && s.convex) {
+      // A mesh is tested by the convex pieces its add-on gives (a double tee's flange and each stem), never by its hull,
+      // which would fill the troughs between the stems. A mesh with none gives no piece here: the record keeps its own box.
+      for (const piece of s.convex) {
+        if (piece.r0.length >= 3 && piece.r0.length === piece.r1.length) out.push(loftConvex(piece.r0.map((q) => p3(q.x, q.y, q.z)), piece.r1.map((q) => p3(q.x, q.y, q.z))));
       }
     }
   }
@@ -558,15 +571,19 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const role: BodyRole = category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
       return { role, box, pieces: () => {
         if (type.definition.model) {
-          const shell = partHollowPrisms(type.definition, el.values);
-          if (shell?.length) {
-            const pieces = placePrisms(shell, el, z);
+          const prisms = partClashPrisms(type.definition, el.values);
+          if (prisms?.length) {
+            const pieces = placePrisms(prisms, el, z);
             const extras = placedIntakePrimitives(type, el);
-            if (extras.length === 0) hollowBodies.set(pieces, partThroughRings(shell).map(([entry]) => entry.map(prismPlacement(el, z))));
+            const bores = partThroughRings(prisms);
+            if (bores.length && extras.length === 0) hollowBodies.set(pieces, bores.map(([entry]) => entry.map(prismPlacement(el, z))));
             else pieces.push(...partPieces(el, extras, z));
             return pieces;
           }
-          if (partGeometryReady()) return modeledPartPieces(type, el, z);
+          const mesh = partGeometryReady();
+          const approximate = mesh ? modeledPartPieces(type, el, z) : partPieces(el, resolved.prims, z, el.mount);
+          approximations.set(approximate, mesh ? "mesh hulls" : "feature boxes");
+          return approximate;
         }
         return partPieces(el, resolved.prims, z, el.mount);
       } };
