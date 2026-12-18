@@ -50,10 +50,12 @@ import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
+import { partConnectorAt, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking } from "./working";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
+export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
 
 /**
  * `parts`: the kit's part helpers. A script builds one size of a part and
@@ -490,6 +492,11 @@ const PARAMETER_OPTIONS = {
 } as const;
 const PART_PARAM_OPTIONS = knownOptionKeys<TypeParameter>({ ...PARAMETER_OPTIONS, value: true });
 const PART_INSTANCE_PARAM_OPTIONS = knownOptionKeys<InstanceParameter>({ ...PARAMETER_OPTIONS, default: true, showDefaultAsBlank: true });
+const TERMINAL_PARAM_OPTIONS = knownOptionKeys<{ readonly airflow?: number }>({ airflow: true });
+/** The built-in air terminals' instance parameter names and airflow ceiling (bim-pack-mechanical library/mechanical.ts). */
+const TERMINAL_AIRFLOW = "airflow";
+const TERMINAL_ROOM = "room";
+const TERMINAL_MAX_CFM = 20000;
 
 function parameterOptions(name: string, kind: ParamDef["kind"], spec: ParameterOptions): ParamDef {
   if (spec.min !== undefined && spec.max !== undefined && spec.min > spec.max) throw new PartBuildError(`${spec.label} has a minimum greater than its maximum.`);
@@ -753,6 +760,8 @@ export class PartBuilder {
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
   private counter = 0;
   private lastIds: string[] = [];
+  /** `terminalParams()` was called: duct connectors without a flow carry `airflow`. */
+  private terminal = false;
 
   constructor(
     private readonly name: string,
@@ -809,6 +818,25 @@ export class PartBuilder {
       ...(spec.default !== undefined ? { default: parameterValue(spec.default, param) } : {}),
       ...(spec.showDefaultAsBlank !== undefined ? { showDefaultAsBlank: spec.showDefaultAsBlank } : {}),
     });
+    return this;
+  }
+
+  /**
+   * The air terminal parameters the built-in diffusers, registers, grilles and
+   * wall caps have: `airflow` (CFM, a value per placement) and `room` (text).
+   * Every duct connector that has no `flow` of its own carries `airflow`, so
+   * a run connected to it carries the terminal's CFM; tags show `mark` and
+   * `airflow` unless the part names its own `tagFields`. After it,
+   * `equipment.place(ctx, { type, values: { airflow: 120, room: "Bath" } })`
+   * works on the saved part as it does on `builtin:supply-diffuser-12@1`.
+   */
+  terminalParams(opts: { readonly airflow?: number } = {}): this {
+    assertKnownOptions(opts, TERMINAL_PARAM_OPTIONS, "PartBuilder.terminalParams");
+    const cfm = opts.airflow ?? 0;
+    if (!Number.isFinite(cfm) || cfm < 0 || cfm > TERMINAL_MAX_CFM) throw new PartBuildError(`terminalParams: airflow is a default in CFM from 0 to ${TERMINAL_MAX_CFM} (got ${describeInvalidValue(cfm)}).`);
+    this.instanceParam(TERMINAL_AIRFLOW, { kind: "number", label: "Airflow", unit: "cfm", min: 0, max: TERMINAL_MAX_CFM, default: cfm });
+    this.instanceParam(TERMINAL_ROOM, { kind: "text", label: "Room" });
+    this.terminal = true;
     return this;
   }
 
@@ -1516,10 +1544,10 @@ export class PartBuilder {
       typeParams: this.typeParams,
       typeValues: this.typeValues,
       instanceParams: [...this.instanceParams],
-      connectors: [...connectors],
+      connectors: this.terminal ? connectors.map((c) => (c.domain === "duct" && c.flow === undefined && !c.openAsDesigned ? { ...c, flow: { param: TERMINAL_AIRFLOW } } : c)) : [...connectors],
       geometry: [],
       symbol: [...this.planSymbols],
-      tagFields: [...(this.start.tagFields ?? ["mark", "type_name"])],
+      tagFields: [...(this.start.tagFields ?? (this.terminal ? ["mark", TERMINAL_AIRFLOW] : ["mark", "type_name"]))],
       source: { kind: "script" },
       ...(this.features.length > 0 || this.motion ? { model: this.motion ? { ...model, ...this.motion, schema: 3 } : model } : {}),
       ...(this.clearances.length > 0 ? { clearances: [...this.clearances] } : {}),
@@ -1766,6 +1794,16 @@ export const parts = {
       connectorDispositions: { [connectorId]: disposition },
     });
   },
+  /**
+   * One connector of a placed part in model terms: its centre (`x`, `y`, and `z` above the part's level, plus
+   * `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg`, its size, domain and
+   * system, what it is joined to, and the part's placement. The kernel's own read (the one `route_run` uses), so
+   * the part's rotation, mount and values are applied. `ahead(distance, left?)` gives a plan point out along the
+   * facing, for route points square to a turned part.
+   */
+  connectorAt: partConnectorAt,
+  /** Where a placed part stands: insertion point, `base` height above its level, level elevation and rotation. */
+  placement: partPlacement,
   /** Start one size of a part: `parts.part("Plenum", { type: "24x12", category: "duct_accessory" })`. */
   part: (name: string, start: PartStart): PartBuilder => new PartBuilder(name, start),
   /** A rectangle (width along the view's first axis, height along its second), centred unless `center` moves it; corners filleted or chamfered. */
