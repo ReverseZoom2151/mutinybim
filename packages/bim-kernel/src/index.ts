@@ -16,6 +16,7 @@ export * from "./parts";
 export * from "./part-model/travel-contact";
 export * from "./services";
 export * from "./ids";
+export { editDistance } from "./edit-distance";
 export * from "./part-commands";
 export * from "./part-model";
 export * from "./part-mount";
@@ -63,6 +64,7 @@ export * from "./drawing/views";
 export * from "./drawing/sheet-proof";
 export { STANDARD_SHEET_CAP_RATIO, usesCourier } from "./drawing/printed-text";
 export * from "./drawing/title-block-definition";
+export * from "./drawing/inline-picture";
 export * from "./drawing/title-block";
 export * from "./drawing/title-block-fit";
 export * from "./project-parameters";
@@ -83,7 +85,9 @@ export * from "./routing/rules";
 export * from "./routing/geometry";
 export { BRANCH_PORT, OPPOSITE_BRANCH_PORT, DOUBLE_STATION_TOL_MM, doubleFamiliesOf, doubleFamilyFor, isDoubleBranch, singleFamilyOf } from "./routing/hosted-double";
 export * from "./routing/topology";
+export { collectHeightChange, type HeightChangeSet } from "./routing/height-change";
 export * from "./routing/commands";
+export * from "./routing/last-resort";
 export { routeFittingSlots, routeFittingSlotsFor } from "./routing/route-fitting-slots";
 export * from "./routing/route-height";
 export * from "./routing/connect-commands";
@@ -145,6 +149,8 @@ export * from "./drawing/detail-staleness";
 export { NOTE_FONT_FACES, NOTE_FONT_FILES } from "./annotation/font-metrics.generated";
 export * from "./organization/model";
 export * from "./organization/rules";
+export * from "./organization/existing-conditions";
+export { laterPhaseWork, laterPhaseWorkWarning, type PhaseWork } from "./organization/phase-order";
 export * from "./organization/commands";
 export * from "./organization/setup";
 export * from "./organization/interop";
@@ -342,6 +348,7 @@ export * from "./coordination/federation-scene";
 export * from "./coordination/native-subsystems";
 // Shared revision-carried 3D spatial occlusion, convex visibility culling & surface-material index.
 export * from "./spatial-occlusion";
+export * from "./sightline";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
 export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
@@ -350,6 +357,7 @@ export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-covera
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
 export * from "./view-atmosphere";
 export * from "./camera-path";
+export * from "./flythrough";
 export * from "./drawing/spec-sheet";
 // Configurable spatial containment and routing-zone policy rules.
 export * from "./policy/routing-zones";
