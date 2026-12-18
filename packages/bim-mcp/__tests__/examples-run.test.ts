@@ -260,6 +260,39 @@ describe("examples: every showcase script runs through the core tools", () => {
       .toEqual(["Beam Concrete Takeoff", "Precast Bay Beam Concrete Takeoff"]);
   }, 180_000);
 
+  it("footing-concrete-volume schedules a pad's and a strip footing's concrete, and a blank for the strip footing with no thickness", async () => {
+    const result = await run("footing-concrete-volume");
+    expect(result.report).toEqual([{
+      label: "Footing concrete takeoff",
+      value: {
+        rows: [
+          { mark: "FV-P1", cubicYards: 1.85 },
+          { mark: "FV-S1", cubicYards: 2.22 },
+          { mark: "FV-S2", cubicYards: null },
+        ],
+        totalCubicYards: Math.round((5 * 5 * 2 + 30 * 2 * 1) / 27 * 100) / 100,
+      },
+    }]);
+    expect(ofKind(result.model, "component").map((c) => field<string>(c, "classId")).sort()).toEqual(["struct.footing", "struct.footing", "struct.footing_pad"]);
+  }, 120_000);
+
+  it("footing-concrete-volume runs on the Showcase, beside S-505's own footing takeoff", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["footing-concrete-volume"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(result.report).toEqual([{
+      label: "Footing concrete takeoff",
+      value: {
+        rows: [
+          { mark: "FV-P1", cubicYards: 1.85 },
+          { mark: "FV-S1", cubicYards: 2.22 },
+          { mark: "FV-S2", cubicYards: null },
+        ],
+        totalCubicYards: Math.round((5 * 5 * 2 + 30 * 2 * 1) / 27 * 100) / 100,
+      },
+    }]);
+    const schedules = ofKind(result.model, "view").filter((v) => field<string>(v, "viewType") === "schedule").map((v) => field<string>(v, "name"));
+    expect(schedules).toEqual(expect.arrayContaining(["Footing Concrete Takeoff", "Footing Concrete Example"]));
+  }, 120_000);
+
   it("budget reconciliation reports pinned line outcomes without applying anything", async () => {
     const result = await run("budget-reconciliation");
     expect(result.steps).toBe(0);
@@ -434,6 +467,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(() => evaluateClashReport(model, { types: ["junctions"] }, [], incomplete)).toThrow(/reads.kinds/);
   }, 120_000);
 
+  it("site-aerial-drape anchors the credited aerial and switches it on under the C-001 plan", async () => {
+    const { model, report } = await run("site-aerial-drape");
+    const site = ofKind(model, "site")[0];
+    const drape = field<{ imageryDrape?: { uri: string; attribution?: string; license?: string } }>(site, "visualContext");
+    expect(drape?.imageryDrape?.uri).toMatch(/^data:image\/jpeg;base64,/);
+    expect(drape?.imageryDrape).toMatchObject({ license: "public-domain", attribution: expect.stringContaining("NAIP") });
+    const plan = ofKind(model, "view").find((v) => field<string>(v, "name") === "Site Context - Aerial");
+    expect(field<Record<string, unknown>>(plan, "props")?.siteImagery).toEqual({ show: true, opacityPct: 70, halftone: true });
+    expect(ofKind(model, "sheet").map((s) => field<string>(s, "number"))).toContain("C-001");
+    expect(report?.find((r) => r.label === "Plan settings")?.value).toEqual({ opacityPct: 70, halftone: true });
+  }, 120_000);
+
   it("terrain-wall-contact asks for the omitted wall openings in a partial model read", async () => {
     const source = KIT_EXAMPLE_SOURCES["terrain-wall-contact"]!.replace('"wall", "opening"', '"wall"');
     const { report } = await runExample(source, { repoRoot: REPO_ROOT, start: freshShowcase("terrain-wall-partial") });
@@ -505,6 +550,18 @@ describe("examples: every showcase script runs through the core tools", () => {
       { label: "Clashes the new pipes are in", value: [near[0]?.elements] },
       { label: "Whole model", value: expect.objectContaining({ total: 2, by_rule: { "clash-hard": 2 } }) },
     ]);
+  }, 120_000);
+
+  it("duct-through-wall-opening: ducts in openings made for them are penetrations; a duct at a too-small opening is still a hard clash", async () => {
+    const { report, label } = await run("duct-through-wall-opening");
+    const ducts = report?.find((r) => r.label === "Ducts")?.value as { outsideAir: string; exhaust: string; tooBig: string };
+    const found = report?.find((r) => r.label === "Wall findings")?.value as { rule: string; elements: string[]; message: string }[];
+    const of = (id: string) => found.filter((f) => f.elements.includes(id)).map((f) => f.rule);
+    expect(of(ducts.outsideAir)).toEqual(["penetration"]);
+    expect(of(ducts.exhaust)).toEqual(["penetration"]);
+    expect(of(ducts.tooBig)).toEqual(["clash-hard"]);
+    expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/opening OA-2 is too small for it/);
+    expect(label).toBe("Ducts through wall openings: 2 penetration(s), 1 hard clash(es)");
   }, 120_000);
 
   it("pipe-iso-in-context fits its 3D view to the branch and leaves the other pipes out (#1279)", async () => {
@@ -827,6 +884,21 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(value.opposedTakeoffWarnings).toBe(1);
     expect(value.messages?.[0]).toMatch(/^Opposed takeoffs 0'-0" apart on .*12"x8" exhaust air duct/);
     expect(r.label).toBe(`Shaft riser: unit 1 north and unit 2 south at 8'-6"; 1 opposed-takeoff warning(s) on the level main`);
+  }, 120_000);
+
+  it("short-leg-elbows: a short round jog on smooth r/D 1 elbows; the system's own elbows are refused naming them; unvaned mitred elbows carry a preview warning", async () => {
+    const r = await run("short-leg-elbows");
+    const placed = r.report?.find((x) => x.label === "Elbows placed")?.value;
+    expect(placed).toEqual([{ id: "oa-jog-f1", family: "duct.elbow.round_smooth", r_over_d: 1 }, { id: "oa-jog-f2", family: "duct.elbow.round_smooth", r_over_d: 1 }]);
+    expect(r.report?.some((x) => x.label.startsWith("Warning"))).toBe(false);
+    const source = KIT_EXAMPLE_SOURCES["short-leg-elbows"] ?? "";
+    const system = await runScriptThroughCoreTools(starterModel("short-leg-system"), source, { repoRoot: REPO_ROOT, apply: false, values: { elbow: "system" } });
+    expect(JSON.stringify(system.preview)).toContain(`fittings.elbow_round = { family: \\"duct.elbow.round_smooth\\", params: { r_over_w: 1 } } (Smooth round elbow) leaves room.`);
+    const mitred = await runScriptThroughCoreTools(starterModel("short-leg-mitred"), source, { repoRoot: REPO_ROOT, apply: false, values: { elbow: "mitred" } });
+    expect(mitred.preview).toMatchObject({ status: "previewed" });
+    const warning = (mitred.preview?.report as readonly { label: string; value: unknown }[] | undefined)?.find((x) => x.label.startsWith("Warning"));
+    expect(warning?.label).toBe("Warning: step 1 (route_run) made a last-resort fitting");
+    expect(warning?.value).toMatch(/^Warning: oa-jog-f1 and oa-jog-f2 are Mitred elbow, no vanes, a last resort: an unvaned mitred elbow can have high pressure loss at 90°/);
   }, 120_000);
 
   it("cap-open-duct-riser: an open riser foot capped in place, a dead leg capped at its tap's end clearance, one trimmed to a height and capped (#1345)", async () => {
