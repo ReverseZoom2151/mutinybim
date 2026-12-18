@@ -1,3 +1,4 @@
+import type { LengthLabel } from "./length-label";
 import type { DimSpec, TagSpec } from "./annotation/annotations";
 import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
 import type { SheetFigureSpec } from "./annotation/figures";
@@ -617,7 +618,11 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly stackedRunSpacingMm?: number;
   /** Plans: emit a combined multi-line callout tag (service code, nominal size, and elevation) for each stacked single-line run group, suppressing redundant per-segment labels on grouped runs. Absent: off. */
   readonly stackedRunCallout?: boolean;
-  /** Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view). */
+  /**
+   * Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view).
+   * In a plan drawn for one discipline, also the other disciplines whose members (beams, columns, walls, slabs, footings) print their
+   * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
+   */
   readonly showReferenceDisciplines?: readonly string[];
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
@@ -877,6 +882,8 @@ export interface DrawingItem {
   /** Pinned: Move, Rotate, trims, splits and Delete refuse it until it is unpinned. */
   readonly pinned?: boolean;
   readonly text?: string;
+  /** For a generated caption, text remains the editable fallback for older readers. */
+  readonly lengthLabel?: LengthLabel;
   /** Cap height, paper mm (a rich note's default run size). */
   readonly textSize?: number;
   /** Rich text: a wrapping box of styled paragraphs (`annotation/rich-text`). Its point is the box's top-left. */
