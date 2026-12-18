@@ -4348,7 +4348,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-e001", number: "E-001", name: "ELECTRICAL GENERAL NOTES & STANDARDS", discipline: "electrical", group: "Electrical", sortOrder: 500 },
 
     { type: "create_sheet", sheetId: "sheet-e101", number: "E-101", name: "POWER PLANS & PANEL SCHEDULES", discipline: "electrical", group: "Electrical", sortOrder: 501 },
-    { type: "create_text_note", itemId: "note-e101-remap", ownerId: "sheet-e101", at: { x: 92, y: 291 }, width: 250, textSize: 2.5,
+    { type: "create_text_note", itemId: "note-e101-remap", ownerId: "sheet-e101", at: { x: 486, y: 318 }, width: 250, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "R-17 / DEDICATED BRANCH REMAP", bold: true }] },
         { runs: [{ text: "Run storey-wall-face-part-copy with showcase=true to review LP-1 position 17 to 19. Only the receptacle and its branch copy to Level 2." }] },
