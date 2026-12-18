@@ -1,6 +1,6 @@
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { asElementId, codeOfRecordDecision, GLOBAL_PARTITION, type ModelState } from '@permitzip/bim-kernel'
-import { modelCodeOutsideNec } from '@permitzip/bim-pack-electrical'
+import { modelElectricalCodeContext } from '@permitzip/bim-pack-electrical'
 import { referenceBuilding } from '../../bim-kernel/__tests__/fixtures/electrical-building'
 import { PanelView } from '../src/editor/electrical/PanelView'
 import { useNecRulesFrom } from '../src/editor/electrical/use-nec-rules'
@@ -38,7 +38,7 @@ it('names the Code Study code, keeps connected loads, and still runs an edition 
 it('names the code the open model records when there is no Code Study, in the panel view itself', () => {
   const model = recorded('I.S. 10101', '2020')
   function Docked() {
-    const nec = useNecRulesFrom(undefined, 'p1', modelCodeOutsideNec(model))
+    const nec = useNecRulesFrom(undefined, 'p1', modelElectricalCodeContext(model))
     return (
       <TooltipProvider>
         <PanelView model={model} panelId="l1" canEdit editBlocked={null} submit={jest.fn()} nec={nec} onPanel={jest.fn()} onClose={jest.fn()} onEditCircuit={jest.fn()} onFeed={jest.fn()} />
@@ -50,10 +50,38 @@ it('names the code the open model records when there is no Code Study, in the pa
   expect(screen.getByTestId('panel-view-code').textContent).not.toContain('no NEC edition is recorded')
 })
 
+it('uses the model jurisdiction for CEC after Code Study loads and after the place changes', async () => {
+  const study = studyOf('CEC', '2023')
+  const model = recorded('CEC', '2023')
+  const located = (value: string): ModelState => ({
+    ...model,
+    elements: {
+      ...model.elements,
+      [asElementId('place')]: {
+        id: asElementId('place'), kind: 'determination', version: 1, authoredRev: {}, partition: GLOBAL_PARTITION,
+        determination: { subject: { kind: 'model' }, reasoning: 'Fixture', decidedBy: 'Test', confidence: 'high', status: 'recorded', inputs: [], key: 'jurisdiction', value },
+      },
+    },
+  })
+  const { result, rerender } = renderHook((current: ModelState) => useNecRulesFrom(study, 'p1', modelElectricalCodeContext(current)), { initialProps: model })
+  // Wait for the study, so the initial model-only fallback cannot satisfy the Canadian assertion.
+  await waitFor(() => expect(result.current).toMatchObject({ source: 'project', edition: '2023', outsideNec: null }))
+  rerender(located('CA/CA-ON'))
+  expect(result.current).toMatchObject({ source: 'none', edition: null, necEdition: null, outsideNec: 'CEC 2023' })
+  expect(result.current.engine.rules.id).toBe('connected-only')
+  expect(result.current.label).toContain("This project's electrical code is CEC 2023. MutinyBIM has no tables for it.")
+  act(() => result.current.pick('2023'))
+  expect(result.current.label).toBe("NEC 2023 (picked here). This project's electrical code is CEC 2023, not the NEC.")
+  act(() => result.current.pick(null))
+  expect(result.current.necEdition).toBeNull()
+  rerender(located('US/US-CA'))
+  expect(result.current).toMatchObject({ source: 'project', edition: '2023', outsideNec: null })
+})
+
 it('keeps the older words for the NEC and for no code at all', async () => {
   const study = studyOf('NEC', '2023')
-  const { result } = renderHook(() => useNecRulesFrom(study, 'p1', 'I.S. 10101 2020'))
+  const { result } = renderHook(() => useNecRulesFrom(study, 'p1', modelElectricalCodeContext(recorded('I.S. 10101', '2020'))))
   await waitFor(() => expect(result.current.label).toBe('NEC 2023 (Code Study: NEC 2023)'))
-  const none = renderHook(() => useNecRulesFrom(undefined, 'p1', modelCodeOutsideNec(recorded('NEC', '2023'))))
+  const none = renderHook(() => useNecRulesFrom(undefined, 'p1', modelElectricalCodeContext(recorded('NEC', '2023'))))
   expect(none.result.current.label).toBe('Connected loads only: no NEC edition is recorded in the Code Study. Pick one to see NEC demand.')
 })

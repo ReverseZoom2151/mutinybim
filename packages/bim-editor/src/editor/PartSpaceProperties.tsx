@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { noTablesForCode } from '@permitzip/bim-calc'
-import { modelCodeOutsideNec, workingSpaceZone } from '@permitzip/bim-pack-electrical/host'
+import { modelElectricalCodeContext, workingSpaceZone } from '@permitzip/bim-pack-electrical/host'
 import {
   CLEARANCE_FACES,
   CLEARANCE_PURPOSE_LABELS,
@@ -323,7 +323,7 @@ function ZoneEditor({ part, zone, fromType, send, onDone }: { part: PartInstance
 }
 
 function WorkingSpaceForm({ projectId, model, part, type, canEdit, send }: { projectId: string; model: ModelState; part: PartInstance; type: PartTypeDefinition; canEdit: boolean; send: (command: Command) => void }) {
-  const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId, modelCodeOutsideNec(model))
+  const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId, modelElectricalCodeContext(model))
   const saved = part.clearances?.working_space?.basis ?? type.clearances?.find((z) => z.purpose === 'working_space')?.basis
   const [volts, setVolts] = useState(String(saved?.voltageToGround ?? 120))
   const [condition, setCondition] = useState<'1' | '2' | '3'>(saved ? (String(saved.condition) as '1' | '2' | '3') : '1')
