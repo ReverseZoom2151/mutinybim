@@ -56,6 +56,8 @@ export default defineScript({
       if (pad?.kind !== "component" || pad.classId !== "struct.footing_pad") throw new Error("This check requires the Showcase F2B pad footing.");
       // Numeric schedule cells use canonical SI regardless of display units.
       const rows = documents.scheduleRows(ctx, "view-sched-footings");
+      // Leave absent reactions unmeasured, including the three S-505 samples.
+      const missing = rows.rows.filter((row) => row.cells.gravity_total == null);
       const f2b = rows.rows.find((row) => row.element === pad.id && !row.elements && row.cells.mark === "F2B");
       if (!f2b) throw new Error(`Show F2B as an individual pad footing in ${rows.name}.`);
       const n = (id: string) => {
@@ -74,7 +76,7 @@ export default defineScript({
         },
         ["bearing_pressure", "pu", "phi_vc_two_way", "as_min_x", "as_provided_x"],
       );
-      ctx.report("Showcase F2B spread footing (ACI 318-19)", result);
+      ctx.report("Showcase F2B spread footing (ACI 318-19)", { ...result, footingsWithoutReactions: missing.map((row) => row.cells.mark) });
       return;
     }
 
