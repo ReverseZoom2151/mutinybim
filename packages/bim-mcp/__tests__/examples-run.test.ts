@@ -246,7 +246,20 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("concrete-foundation-design reads F2B in canonical units even when schedules show metric values", async () => {
     const model = freshShowcase("metric-footing");
-    const metric = { ...model, settings: { ...model.settings, unitSystem: "metric" as const } };
+    // S-101 excludes S-505's separate demonstration by default. Include it
+    // in this fixture to exercise the three known cases with no column reaction.
+    const view = model.elements["view-sched-footings"];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing footing schedule");
+    const schedule = view.props.scheduleV2;
+    const filters = schedule.filters.filter((f) => !(f.path === "group_id" && f.value === "group-s505-footings"));
+    expect(filters).toHaveLength(schedule.filters.length - 1);
+    const metric: ModelState = {
+      ...model, settings: { ...model.settings, unitSystem: "metric" },
+      elements: {
+        ...model.elements,
+        [view.id]: { ...view, props: { ...view.props, scheduleV2: { ...schedule, filters } } },
+      },
+    };
     const result = await runScriptThroughCoreTools(metric, KIT_EXAMPLE_SOURCES["concrete-foundation-design"] ?? "", {
       repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { showcase: true },
     });
