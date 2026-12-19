@@ -11,7 +11,7 @@
  */
 import type { PackReadDef, PackRefusal, PackReadScope } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
-import { LOAD_PATH_READ_KINDS, structuralLoadPath } from "./load-path";
+import { hasFootingReaction, LOAD_PATH_READ_KINDS, structuralLoadPath } from "./load-path";
 
 export const LOAD_PATH_READ_ID = "struct.load_path";
 
@@ -22,7 +22,7 @@ const refuse = (refused: string): PackRefusal => ({ refused });
 export const STRUCTURAL_READS: readonly PackReadDef[] = [
   {
     id: LOAD_PATH_READ_ID,
-    label: "Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends)",
+    label: "Structural: the gravity load path (beam reactions, column and footing loads, deflections, unsupported beam ends). Footing load is null without a bearing column.",
     run(model, input, scope?: PackReadScope) {
       const p = LOAD_PATH_INPUT.safeParse(input ?? {});
       if (!p.success) return refuse(`${LOAD_PATH_READ_ID} takes no input; pass {} or nothing.`);
@@ -33,7 +33,11 @@ export const STRUCTURAL_READS: readonly PackReadDef[] = [
           `the load path adds up every beam, column, deck, footing and piece of equipment, with the types they take their section and weight from, and this script's reads don't bring every ${missing.join(", ")}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or read all).`,
         );
       }
-      return structuralLoadPath(model);
+      const path = structuralLoadPath(model);
+      return {
+        ...path,
+        footings: path.footings.map((f) => hasFootingReaction(f) ? f : { ...f, load: null }),
+      };
     },
   },
 ];

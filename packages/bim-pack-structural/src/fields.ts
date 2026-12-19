@@ -3,7 +3,7 @@ import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
 import { drawnFootingThicknessMm } from "./bodies";
 import { sectionNameOf } from "./frame";
-import { LOAD_PATH_READ_KINDS, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
+import { hasFootingReaction, LOAD_PATH_READ_KINDS, structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { memberSectionById } from "./sections";
 
 /**
@@ -45,9 +45,7 @@ function loadPathFor(elements: Elements): LoadPathIndex {
   const idx: LoadPathIndex = {
     beams: new Map(result.beams.map((b) => [b.id, b] as const)),
     columns: new Map(result.columns.map((c) => [c.id, c] as const)),
-    // The walk has no reaction for a footing without a bearing column.
-    // Keep a real zero (e.g. no equipment) when a column does bear on it.
-    footings: new Map(result.footings.filter((f) => f.columnIds.length > 0).map((f) => [f.id, f] as const)),
+    footings: new Map(result.footings.filter(hasFootingReaction).map((f) => [f.id, f] as const)),
   };
   loadPathCache.set(elements, idx);
   return idx;

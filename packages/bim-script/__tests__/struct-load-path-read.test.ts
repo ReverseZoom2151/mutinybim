@@ -128,6 +128,14 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
     expect(read.run(model, {}, WHOLE_MODEL_READ_SCOPE)).toEqual(structuralLoadPath(model));
   });
 
+  it("leaves an unconnected footing reaction blank while preserving a real zero component", async () => {
+    const elements = { ...model.elements };
+    delete elements["c-a"];
+    const result = reported(await readLoadPath({ ...model, elements }, { kinds: KINDS }));
+    expect(result?.footings.find(f => f.id === "f-a")).toMatchObject({ columnIds: [], load: null });
+    expect(result?.footings.find(f => f.id === "f-b")).toMatchObject({ columnIds: ["c-b"], load: { equipment: 0 } });
+  });
+
   it("invalidates beam and support fields for every kind required by the script read", () => {
     expect(new Set(LOAD_PATH_READ_KINDS)).toEqual(new Set(KINDS));
     for (const path of ["end_reaction", "max_deflection", "gravity_equipment"]) {

@@ -97,6 +97,12 @@ export interface FootingLoadResult {
   readonly load: CaseLoads;
 }
 
+/** An empty network sum gives zero even when no bearing was established.
+ * Keep zero components of an actual reaction and withhold a missing reaction. */
+export function hasFootingReaction(footing: FootingLoadResult): boolean {
+  return footing.columnIds.length > 0;
+}
+
 export interface LoadPathResult {
   readonly beams: readonly BeamLoadResult[];
   readonly columns: readonly ColumnLoadResult[];
