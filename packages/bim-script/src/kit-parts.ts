@@ -1089,6 +1089,29 @@ export class PartBuilder {
     }
   };
 
+  /**
+   * A refused operation can leave partial sketches, planes or loft sections.
+   * Restore those append-only drafts so a caller can check headroom and retry.
+   * Features and symbols are committed only as the last step of each operation.
+   */
+  private drawGeometry(draw: () => void): this {
+    const sketches = this.sketches.length;
+    const profiles = this.profiles.length;
+    const planes = this.planes.length;
+    const { counter, mostCorners } = this;
+    try {
+      draw();
+    } catch (error) {
+      this.sketches.length = sketches;
+      this.profiles.length = profiles;
+      this.planes.length = planes;
+      this.counter = counter;
+      this.mostCorners = mostCorners;
+      throw error;
+    }
+    return this;
+  }
+
   private readonly nextId = (prefix: string): string => {
     this.counter++;
     return `${prefix}${this.counter}`;
@@ -1260,10 +1283,11 @@ export class PartBuilder {
     const to = mm(spec.to, "To");
     // The side plane's normal points right (-y); "to the left" is negative along it.
     const [start, end] = on === "side" ? [neg(to), neg(from)] : [from, to];
-    const base = this.base(spec, `Extrude (${on})`);
-    const pr = this.profileOn(profile, axis, at, `${base.name} profile`);
-    this.body({ kind: "extrude", ...base, profile: pr, start, end });
-    return this;
+    return this.drawGeometry(() => {
+      const base = this.base(spec, `Extrude (${on})`);
+      const pr = this.profileOn(profile, axis, at, `${base.name} profile`);
+      this.body({ kind: "extrude", ...base, profile: pr, start, end });
+    });
   }
 
   /** `extrude` that removes material: openings, recesses, holes through a casing. */
@@ -1277,15 +1301,16 @@ export class PartBuilder {
     assertKnownOptions(spec, PART_REVOLVE_OPTIONS, "PartBuilder.revolve");
     const on = spec.on ?? "front";
     const at = spec.at === undefined ? 0 : mm(spec.at, "Plane position");
-    const base = this.base(spec, `Revolve (${on})`);
-    const pr = this.profileOn(profile, VIEW_AXIS[on], at, `${base.name} profile`);
-    const sketch = this.sketches[this.sketches.length - 1] as SketchDraft;
-    const a = this.point(sketch, mm(spec.axis[0][0], "Axis"), mm(spec.axis[0][1], "Axis"));
-    const b = this.point(sketch, mm(spec.axis[1][0], "Axis"), mm(spec.axis[1][1], "Axis"));
-    const axisLine = this.line(sketch, a, b, true);
-    const startAngle = spec.startAngle ?? 0;
-    this.body({ kind: "revolve", ...base, profile: pr, axis: axisLine, startAngle, endAngle: startAngle + (spec.angle ?? 360) });
-    return this;
+    return this.drawGeometry(() => {
+      const base = this.base(spec, `Revolve (${on})`);
+      const pr = this.profileOn(profile, VIEW_AXIS[on], at, `${base.name} profile`);
+      const sketch = this.sketches[this.sketches.length - 1] as SketchDraft;
+      const a = this.point(sketch, mm(spec.axis[0][0], "Axis"), mm(spec.axis[0][1], "Axis"));
+      const b = this.point(sketch, mm(spec.axis[1][0], "Axis"), mm(spec.axis[1][1], "Axis"));
+      const axisLine = this.line(sketch, a, b, true);
+      const startAngle = spec.startAngle ?? 0;
+      this.body({ kind: "revolve", ...base, profile: pr, axis: axisLine, startAngle, endAngle: startAngle + (spec.angle ?? 360) });
+    });
   }
 
   /**
@@ -1299,55 +1324,56 @@ export class PartBuilder {
     const axis = VIEW_AXIS[path.on];
     const at = path.at === undefined ? 0 : fixed(path.at, "Path plane position");
     const frame = planeFrame(axis, at);
-    const base = this.base(opts, `Sweep (${path.on})`);
-    const s = this.sketchOn(this.plane(axis, at), `${base.name} path`);
-    let u = fixed(path.start[0], "Path start");
-    let v = fixed(path.start[1], "Path start");
-    let dir: [number, number] = path.heading === "right" ? [1, 0] : path.heading === "left" ? [-1, 0] : path.heading === "up" ? [0, 1] : [0, -1];
-    const startHeading = dir;
-    let cur = this.point(s, u, v);
-    const edges: string[] = [];
-    for (const [i, seg] of path.segments.entries()) {
-      if ("straight" in seg) {
-        const L = fixed(seg.straight, `Path straight ${i + 1}`);
-        if (!(L > 0)) throw new PartBuildError(`Path straight ${i + 1} has no length.`);
-        u += dir[0] * L;
-        v += dir[1] * L;
-        const next = this.point(s, u, v);
-        edges.push(this.line(s, cur, next));
-        cur = next;
-      } else {
-        const r = fixed(seg.bend.radius, `Path bend ${i + 1} radius`);
-        const ang = seg.bend.angle;
-        if (!(r > 0) || !(ang > 0) || ang > 180) throw new PartBuildError(`Path bend ${i + 1} needs a radius and an angle between 0 and 180 degrees.`);
-        const left = seg.bend.turn === "left";
-        const n: [number, number] = left ? [-dir[1], dir[0]] : [dir[1], -dir[0]];
-        const cu = u + n[0] * r;
-        const cv = v + n[1] * r;
-        const rad = ((left ? 1 : -1) * ang * Math.PI) / 180;
-        const ru = u - cu;
-        const rv = v - cv;
-        u = cu + ru * Math.cos(rad) - rv * Math.sin(rad);
-        v = cv + ru * Math.sin(rad) + rv * Math.cos(rad);
-        dir = [dir[0] * Math.cos(rad) - dir[1] * Math.sin(rad), dir[0] * Math.sin(rad) + dir[1] * Math.cos(rad)];
-        const next = this.point(s, u, v);
-        const c = this.point(s, cu, cv);
-        // Arcs run counter-clockwise from start to end as drawn; a right turn is drawn end to start.
-        edges.push(left ? this.arc(s, c, cur, next) : this.arc(s, c, next, cur));
-        cur = next;
+    return this.drawGeometry(() => {
+      const base = this.base(opts, `Sweep (${path.on})`);
+      const s = this.sketchOn(this.plane(axis, at), `${base.name} path`);
+      let u = fixed(path.start[0], "Path start");
+      let v = fixed(path.start[1], "Path start");
+      let dir: [number, number] = path.heading === "right" ? [1, 0] : path.heading === "left" ? [-1, 0] : path.heading === "up" ? [0, 1] : [0, -1];
+      const startHeading = dir;
+      let cur = this.point(s, u, v);
+      const edges: string[] = [];
+      for (const [i, seg] of path.segments.entries()) {
+        if ("straight" in seg) {
+          const L = fixed(seg.straight, `Path straight ${i + 1}`);
+          if (!(L > 0)) throw new PartBuildError(`Path straight ${i + 1} has no length.`);
+          u += dir[0] * L;
+          v += dir[1] * L;
+          const next = this.point(s, u, v);
+          edges.push(this.line(s, cur, next));
+          cur = next;
+        } else {
+          const r = fixed(seg.bend.radius, `Path bend ${i + 1} radius`);
+          const ang = seg.bend.angle;
+          if (!(r > 0) || !(ang > 0) || ang > 180) throw new PartBuildError(`Path bend ${i + 1} needs a radius and an angle between 0 and 180 degrees.`);
+          const left = seg.bend.turn === "left";
+          const n: [number, number] = left ? [-dir[1], dir[0]] : [dir[1], -dir[0]];
+          const cu = u + n[0] * r;
+          const cv = v + n[1] * r;
+          const rad = ((left ? 1 : -1) * ang * Math.PI) / 180;
+          const ru = u - cu;
+          const rv = v - cv;
+          u = cu + ru * Math.cos(rad) - rv * Math.sin(rad);
+          v = cv + ru * Math.sin(rad) + rv * Math.cos(rad);
+          dir = [dir[0] * Math.cos(rad) - dir[1] * Math.sin(rad), dir[0] * Math.sin(rad) + dir[1] * Math.cos(rad)];
+          const next = this.point(s, u, v);
+          const c = this.point(s, cu, cv);
+          // Arcs run counter-clockwise from start to end as drawn; a right turn is drawn end to start.
+          edges.push(left ? this.arc(s, c, cur, next) : this.arc(s, c, next, cur));
+          cur = next;
+        }
       }
-    }
-    // The profile on the plane square to the start heading, through the start point.
-    const p0 = fixedPoint(frame, fixed(path.start[0], "Path start"), fixed(path.start[1], "Path start"));
-    const t = [frame.uAxis[0] * startHeading[0] + frame.vAxis[0] * startHeading[1], frame.uAxis[1] * startHeading[0] + frame.vAxis[1] * startHeading[1], frame.uAxis[2] * startHeading[0] + frame.vAxis[2] * startHeading[1]] as const;
-    const profAxis: PlaneAxis = Math.abs(t[0]) > 0.5 ? "x" : Math.abs(t[1]) > 0.5 ? "y" : "z";
-    const k = profAxis === "x" ? 0 : profAxis === "y" ? 1 : 2;
-    const pf = planeFrame(profAxis, p0[k] ?? 0);
-    const du = p0[0] * pf.uAxis[0] + p0[1] * pf.uAxis[1] + p0[2] * pf.uAxis[2];
-    const dv = p0[0] * pf.vAxis[0] + p0[1] * pf.vAxis[1] + p0[2] * pf.vAxis[2];
-    const pr = this.profileOn(profile, profAxis, Math.round((p0[k] ?? 0) * 1000) / 1000, `${base.name} profile`, Math.round(du * 1000) / 1000, Math.round(dv * 1000) / 1000);
-    this.body({ kind: "sweep", ...base, profile: pr, path: { sketch: s.id, edges } });
-    return this;
+      // The profile on the plane square to the start heading, through the start point.
+      const p0 = fixedPoint(frame, fixed(path.start[0], "Path start"), fixed(path.start[1], "Path start"));
+      const t = [frame.uAxis[0] * startHeading[0] + frame.vAxis[0] * startHeading[1], frame.uAxis[1] * startHeading[0] + frame.vAxis[1] * startHeading[1], frame.uAxis[2] * startHeading[0] + frame.vAxis[2] * startHeading[1]] as const;
+      const profAxis: PlaneAxis = Math.abs(t[0]) > 0.5 ? "x" : Math.abs(t[1]) > 0.5 ? "y" : "z";
+      const k = profAxis === "x" ? 0 : profAxis === "y" ? 1 : 2;
+      const pf = planeFrame(profAxis, p0[k] ?? 0);
+      const du = p0[0] * pf.uAxis[0] + p0[1] * pf.uAxis[1] + p0[2] * pf.uAxis[2];
+      const dv = p0[0] * pf.vAxis[0] + p0[1] * pf.vAxis[1] + p0[2] * pf.vAxis[2];
+      const pr = this.profileOn(profile, profAxis, Math.round((p0[k] ?? 0) * 1000) / 1000, `${base.name} profile`, Math.round(du * 1000) / 1000, Math.round(dv * 1000) / 1000);
+      this.body({ kind: "sweep", ...base, profile: pr, path: { sketch: s.id, edges } });
+    });
   }
 
   /**
@@ -1360,14 +1386,15 @@ export class PartBuilder {
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
     assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
-    const base = this.base(opts, "Loft");
-    const ids = sections.map((sec, i) => {
-      assertKnownOptions(sec, PART_LOFT_SECTION_OPTIONS, `PartBuilder.loft section ${i + 1}`);
-      if (sec.profile.holes.length > 0) throw new PartBuildError(`Loft section ${i + 1} has holes; a section is one outline (cut the hole after).`);
-      return this.profileOn(sec.profile, VIEW_AXIS[sec.on ?? "plan"], mm(sec.at, `Section ${i + 1} position`), `${base.name} section ${i + 1}`);
+    return this.drawGeometry(() => {
+      const base = this.base(opts, "Loft");
+      const ids = sections.map((sec, i) => {
+        assertKnownOptions(sec, PART_LOFT_SECTION_OPTIONS, `PartBuilder.loft section ${i + 1}`);
+        if (sec.profile.holes.length > 0) throw new PartBuildError(`Loft section ${i + 1} has holes; a section is one outline (cut the hole after).`);
+        return this.profileOn(sec.profile, VIEW_AXIS[sec.on ?? "plan"], mm(sec.at, `Section ${i + 1} position`), `${base.name} section ${i + 1}`);
+      });
+      this.body({ kind: "loft", ...base, profiles: ids });
     });
-    this.body({ kind: "loft", ...base, profiles: ids });
-    return this;
   }
 
   /** A box standing on the base, centred on the insertion point unless `at` (its centre on plan, and its base height) says otherwise. The first box is the part's envelope: faces for connectors are its faces. */
@@ -1475,9 +1502,10 @@ export class PartBuilder {
   /** A mirrored copy of earlier bodies across the plane square to an axis (`at` along it; default the centre). */
   mirror(ids: readonly string[] | "last", spec: { readonly across: "x" | "y" | "z"; readonly at?: Length }, opts: { readonly id?: string } = {}): this {
     const features = this.refs(ids);
-    const id = opts.id ?? this.nextId("f");
-    this.body({ kind: "mirror", id, name: "Mirror", features, plane: this.plane(spec.across, spec.at === undefined ? 0 : mm(spec.at, "Mirror plane")) });
-    return this;
+    return this.drawGeometry(() => {
+      const id = opts.id ?? this.nextId("f");
+      this.body({ kind: "mirror", id, name: "Mirror", features, plane: this.plane(spec.across, spec.at === undefined ? 0 : mm(spec.at, "Mirror plane")) });
+    });
   }
 
   private readonly refs = (ids: readonly string[] | "last"): string[] => {
@@ -1529,36 +1557,37 @@ export class PartBuilder {
     const hasGeom = (draw.shapes?.length ?? 0) > 0 || (draw.lines?.length ?? 0) > 0;
     const hasTexts = (draw.texts?.length ?? 0) > 0;
     if (!hasGeom && !hasTexts) throw new PartBuildError("A symbol needs shapes, lines, or texts.");
-    let sketchId: string | undefined;
-    if (hasGeom) {
-      const s = this.sketchOn("base", `${view} symbol`);
-      for (const p of draw.shapes ?? []) {
-        this.shape(s, p.outline, 0, 0);
-        for (const h of p.holes) this.shape(s, h, 0, 0);
+    return this.drawGeometry(() => {
+      let sketchId: string | undefined;
+      if (hasGeom) {
+        const s = this.sketchOn("base", `${view} symbol`);
+        for (const p of draw.shapes ?? []) {
+          this.shape(s, p.outline, 0, 0);
+          for (const h of p.holes) this.shape(s, h, 0, 0);
+        }
+        for (const [a, b] of draw.lines ?? []) this.line(s, this.point(s, mm(a[0], "Line"), mm(a[1], "Line")), this.point(s, mm(b[0], "Line"), mm(b[1], "Line")));
+        sketchId = s.id;
       }
-      for (const [a, b] of draw.lines ?? []) this.line(s, this.point(s, mm(a[0], "Line"), mm(a[1], "Line")), this.point(s, mm(b[0], "Line"), mm(b[1], "Line")));
-      sketchId = s.id;
-    }
-    const texts = draw.texts?.map((t) => ({
-      at: [mm(t.at[0], "Symbol text x"), mm(t.at[1], "Symbol text y")] as [Dim, Dim],
-      text: t.text,
-      heightMm: t.heightMm ?? 1.8,
-      ...(t.anchor !== undefined ? { anchor: t.anchor } : {}),
-    }));
-    this.symbols.push({
-      id: this.nextId("sy"),
-      name: `${view} symbol`,
-      view,
-      detailLevels: typeof levels === "string" ? [levels] : [...levels],
-      ...(sketchId !== undefined ? { sketch: sketchId } : {}),
-      ...(draw.units !== undefined ? { units: draw.units } : {}),
-      ...(draw.minPaperMm !== undefined ? { minPaperMm: draw.minPaperMm } : {}),
-      ...(draw.pen !== undefined ? { pen: draw.pen } : {}),
-      ...(draw.filled ? { filled: true } : {}),
-      ...(draw.mask ? { mask: true } : {}),
-      ...(texts && texts.length > 0 ? { texts } : {}),
+      const texts = draw.texts?.map((t) => ({
+        at: [mm(t.at[0], "Symbol text x"), mm(t.at[1], "Symbol text y")] as [Dim, Dim],
+        text: t.text,
+        heightMm: t.heightMm ?? 1.8,
+        ...(t.anchor !== undefined ? { anchor: t.anchor } : {}),
+      }));
+      this.symbols.push({
+        id: this.nextId("sy"),
+        name: `${view} symbol`,
+        view,
+        detailLevels: typeof levels === "string" ? [levels] : [...levels],
+        ...(sketchId !== undefined ? { sketch: sketchId } : {}),
+        ...(draw.units !== undefined ? { units: draw.units } : {}),
+        ...(draw.minPaperMm !== undefined ? { minPaperMm: draw.minPaperMm } : {}),
+        ...(draw.pen !== undefined ? { pen: draw.pen } : {}),
+        ...(draw.filled ? { filled: true } : {}),
+        ...(draw.mask ? { mask: true } : {}),
+        ...(texts && texts.length > 0 ? { texts } : {}),
+      });
     });
-    return this;
   }
 
   /**

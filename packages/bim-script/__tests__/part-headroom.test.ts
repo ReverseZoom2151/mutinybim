@@ -48,6 +48,31 @@ describe("PartBuilder.headroom", () => {
     expect(() => b.box({ length: mm(10), width: mm(10), height: mm(10) })).toThrow("The part already has 200 sketches, the most it can hold (200); combine profiles or use pattern.");
   });
 
+  it("counts chamfered holes separately from their input corners", () => {
+    const b = parts.part("Plate", { type: "P", category: "generic" });
+    const profile = parts.rect(mm(500), mm(500)).hole(parts.polygon(gear(6, 4), { chamfer: mm(1) }));
+    b.extrude(profile, { on: "plan", to: mm(5) });
+    const { limits } = b.check().headroom;
+    expect(limits.find((l) => l.limit === "polygonCorners")?.used).toBe(24);
+    expect(limits.find((l) => l.limit === "loopEdges")?.used).toBe(48);
+  });
+
+  it("leaves the previous report intact when a polygon or duplicate body is refused", () => {
+    const b = parts.part("Plate", { type: "P", category: "generic" });
+    b.extrude(parts.rect(mm(300), mm(300)), { id: "base", to: mm(5) });
+    const before = b.check().headroom;
+    const bad = parts.polygon(gear(30, 4), { chamfer: mm(30) });
+    expect(() => b.extrude(bad, { on: "front", at: mm(25), to: mm(10) })).toThrow(/doesn't fit/);
+    expect(b.headroom()).toEqual(before);
+    expect(() => b.extrude(parts.polygon(gear(30, 4)), { id: "base", to: mm(5) })).toThrow(/already exists/);
+    expect(b.check().headroom).toEqual(before);
+    expect(() => b.loft([{ profile: parts.rect(mm(20), mm(20)), at: mm(20) }, { profile: bad, at: mm(30) }])).toThrow(/doesn't fit/);
+    expect(() => b.symbol("fine", { shapes: [bad] })).toThrow(/doesn't fit/);
+    expect(b.headroom()).toEqual(before);
+    b.extrude(parts.polygon(gear(6, 4)), { id: "cap", from: mm(5), to: mm(10) });
+    expect(b.check().headroom.limits.find((l) => l.limit === "polygonCorners")?.used).toBe(24);
+  });
+
   it("keeps the kit's limits equal to the kernel's part-model schema", () => {
     // The schema refuses one more than its cap as too big, and not the cap itself.
     const tooBig = (schema: { safeParse(v: unknown): { success: boolean; error?: { issues: readonly { code: string }[] } } }, n: number) =>
