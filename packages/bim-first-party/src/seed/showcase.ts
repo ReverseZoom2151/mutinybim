@@ -7131,8 +7131,8 @@ function buildShowcase(modelId: string): ModelState {
     scenarios: [{ name: "Day", occupants: 160, assigned: { A: 80, B: 80 } }],
   });
   const exitRows = exitReview.scenarios[0]!.rows.map((row) => {
-    const details = row.required && row.credited && row.perPerson
-      ? `${measureIn(row.perPerson, "mm")} mm/person, required ${measureIn(row.required, "mm")} mm, credited ${measureIn(row.credited, "mm")} mm.`
+    const details = row.demand && row.credited && row.perPerson
+      ? `${measureIn(row.perPerson, "mm")} mm/person needs ${measureIn(row.demand, "mm")} mm, credited ${measureIn(row.credited, "mm")} mm. ${row.message}`
       : row.message;
     return { runs: [{ text: `Stair ${row.id} (${row.assigned} people) — ${details}` }] };
   });
