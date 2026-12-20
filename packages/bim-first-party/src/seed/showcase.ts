@@ -39,7 +39,6 @@ import {
   querySurfaceElevation,
   START_INVERT_KEY,
   tagStylePreset,
-  takeoffScheduleDefinition,
   TILE_2FT_MM,
   TILE_4FT_MM,
   titleBlockRowSchema,
@@ -69,6 +68,7 @@ import { sourceIntakeShowcaseCommands } from "./source-intake-showcase";
 import { showcaseDeliverableMatrix } from "./showcase-deliverable-matrix";
 import { showcaseSweptTerrain } from "./showcase-swept-terrain";
 import { showcaseCivilTypes } from "./showcase-civil-parts";
+import { EXCLUDE_WALL_DEVICE_TRIAL, showcaseTakeoffSchedule, WALL_DEVICE_TRIAL_GROUP } from "./showcase-takeoff";
 import { DOOR_SCHEDULE, encodeGlazingDividers, GLAZING_DIVIDERS_KEY, WALL_TYPES_SCHEDULE, WINDOW_SCHEDULE, sprinkleredDecision, sprinkleredEvidence } from "@permitzip/bim-pack-architecture";
 import {
   BUILD_GRADING_SURFACE,
@@ -295,7 +295,6 @@ import { RISER_DATUM_SYSTEM, showcaseRiserDatumRuns, showcaseRiserDatumSheet } f
  */
 
 const FT = 304.8;
-const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
 const IN = 25.4;
 const pvc4: RunSize = { shape: "conduit", tradeSizeMm: 4 * IN, conduitType: "pvc" };
 const dbOutsideMm = conduitOutsideDiameterMm(pvc4);
@@ -3522,7 +3521,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
       ...WALL_TYPES_SCHEDULE,
       // The G-058 demonstration wall is a device host, outside the building inventory.
-      filters: [...WALL_TYPES_SCHEDULE.filters, { path: "group_id", op: "not_equals", value: WALL_DEVICE_TRIAL_GROUP }],
+      filters: [...WALL_TYPES_SCHEDULE.filters, EXCLUDE_WALL_DEVICE_TRIAL],
     } } },
 
     { type: "create_sheet", sheetId: "sheet-a101", number: "A-101", name: "LEVEL 1 ARCHITECTURAL FLOOR PLAN", discipline: "architecture", group: "Architectural", sortOrder: 101 },
@@ -7879,7 +7878,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, SHOWCASE_ISSUE_VARIANT_COMMANDS);
   const hero = m.elements["view-3d-hero"] as ViewElement | undefined;
   if (!hero) throw new Error("showcase: missing view-3d-hero");
-  const takeoff = takeoffScheduleDefinition();
+  const takeoff = showcaseTakeoffSchedule();
   // The discipline files the schedule in Showcase's browser; its rows still cover every trade.
   m = runCmds(m, [{ type: "create_view", viewId: "view-quantity-handoff", name: takeoff.name, viewType: "schedule", props: { discipline: "architecture", scheduleV2: takeoff } }]);
 

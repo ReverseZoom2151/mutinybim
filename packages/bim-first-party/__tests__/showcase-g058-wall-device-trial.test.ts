@@ -5,7 +5,7 @@
  * clear space, off the native subsystem review note above it and off everything
  * else on the sheet.
  */
-import { buildSheetSceneFor, sheetProof } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, scheduleV2Paper, sheetProof } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
 
@@ -29,6 +29,16 @@ it("G-058 shows only the retained wall device with a live mark and clear notes",
   expect(rows.rowElementIds?.flat().length).toBeGreaterThan(0);
   expect(rows.rowElementIds?.flat()).not.toContain("g058-wall");
   expect(sheetProof(model, "sheet-a103").counts.viewport_overhang).toBe(0);
+  for (const id of ["view-sched-campus-takeoff", "view-quantity-handoff"]) {
+    const view = model.elements[id];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing takeoff " + id);
+    const paper = scheduleV2Paper(model, view.props.scheduleV2);
+    if (paper.kind !== "list") throw new Error("Missing takeoff rows");
+    const ids = paper.table.evaluated.elementIds.flat();
+    expect(ids.length).toBeGreaterThan(0);
+    expect(ids).not.toContain("g058-station");
+    expect(ids).not.toContain("g058-wall");
+  }
   const blocks = scene.textBlocks ?? [];
   const printed = blocks.find((b) => b.itemId === "note-g058-wall-device-trial");
   if (!printed) throw new Error("The wall device trial note does not print on G-058");
