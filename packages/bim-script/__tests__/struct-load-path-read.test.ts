@@ -191,6 +191,24 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
     await expect(readLoadPath(typed, { kinds: UNTYPED })).rejects.toThrow('Add "part_type", "element_type" to reads.kinds (or read all).');
   });
 
+  it("does not infer steel weight or stiffness from a plain beam's drawing label", async () => {
+    const member = model.elements["b-1"];
+    if (member?.kind !== "beam") throw new Error("missing beam");
+    const plain = { ...member, classId: "struct.beam", sectionName: "W16x26", widthMm: 100, depthMm: 200,
+      values: { "struct.elastic_modulus": 29_000 } };
+    const elements = { ...model.elements, [plain.id]: plain };
+    expect(measureElement(elements, plain)?.values["qto.mass"]).toBeUndefined();
+    const result = reported(await readLoadPath({ ...model, elements }, { kinds: KINDS }));
+    const beam = result?.beams.find((b) => b.id === plain.id);
+    expect(beam?.maxDeflection).toBeUndefined();
+    expect(beam?.uniformDead).toBe(0);
+    expect(result?.problems).toEqual(expect.arrayContaining([expect.stringContaining("own weight isn't counted")]));
+    // The same plain beam with an explicit section can use the catalogue properties.
+    const selected = { ...plain, values: { ...plain.values, "struct.section": "W16x26" } };
+    const explicit = reported(await readLoadPath({ ...model, elements: { ...elements, [plain.id]: selected } }, { kinds: KINDS }));
+    expect(explicit?.beams.find((b) => b.id === plain.id)?.maxDeflection).toBeGreaterThan(0);
+  });
+
   it.each(["member", "type"])("does not substitute a legacy section for malformed data on the %s", async (where) => {
     const typed = await typedFrame();
     const elements = { ...typed.elements } as Record<string, BimElement>;
