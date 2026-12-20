@@ -27,7 +27,7 @@ export default defineScript({
     const before = lighting();
 
     // Added since: a VAV box hung under the light, and a wall receptacle.
-    const vav = equipment.place(ctx, { level, type: "builtin:vav-8@1", at: corner(8, 4), height: ft(7), mark: "VAV-1" });
+    const vav = equipment.place(ctx, { level, type: "builtin:vav-8@2", at: corner(8, 4), height: ft(7), mark: "VAV-1" });
     const outlet = equipment.place(ctx, { level, type: "builtin:duplex-receptacle@1", at: corner(0.5, 4), height: inch(18), mark: "R-1" });
 
     const found = checks.whichChanged(ctx, { groups: { mechanical: [vav.id], devices: [outlet.id] }, result: lighting, before, tolerance: 0.01 });
