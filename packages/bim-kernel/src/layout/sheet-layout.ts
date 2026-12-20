@@ -1,5 +1,5 @@
 import { DEFAULT_UNIT_SYSTEM, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
-import { documentIndex, viewportFrameSize } from "../commands/views";
+import { documentIndex, viewportAnchorSize, viewportFrameSize } from "../commands/views";
 import { STANDARD_SCALES, PAPER_SIZES, sheetPaperSize, viewportHasTitle } from "../documents";
 import { titleBlockDrawingArea } from "../drawing/title-block-definition";
 import type { ModelState, Sheet, Vec2, ViewElement } from "../types";
@@ -83,7 +83,7 @@ export interface ViewportOverhang {
 }
 
 /** Frames this close to the drawing area's edge (paper mm) still count as inside it. */
-const OVERHANG_TOLERANCE_MM = 0.5;
+export const OVERHANG_TOLERANCE_MM = 0.5;
 
 
 /** The overhang of a frame (top-left `min`, paper mm) on `sheet`, or null when it sits inside the drawing area. */
@@ -110,7 +110,8 @@ export function storedViewportOverhangs(model: Pick<ModelState, "elements"> & { 
     const sheet = model.elements[vp.sheetId];
     const view = model.elements[vp.viewId];
     if (sheet?.kind !== "sheet" || sheet.deleted || view?.kind !== "view" || view.deleted) continue;
-    const found = frameOverhang(sheet, view, vp.id, { x: vp.center.x - vp.size.x / 2, y: vp.center.y - vp.size.y / 2 }, vp.size, unitSystemOf(model));
+    const size = viewportAnchorSize(vp, view);
+    const found = frameOverhang(sheet, view, vp.id, { x: vp.center.x - size.x / 2, y: vp.center.y - size.y / 2 }, size, unitSystemOf(model));
     if (found) out.push(found);
   }
   return out;
@@ -122,7 +123,7 @@ function band(item: Pick<LayoutItem, "isSchedule" | "hasTitle">): number {
 
 /** The largest standard drawing (smallest scale number, not larger than `current`) whose frame fits `room`. */
 export function fitScale(
-  model: Pick<ModelState, "elements" | "connections">,
+  model: ModelState,
   view: ViewElement,
   current: number,
   room: Vec2,

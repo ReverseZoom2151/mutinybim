@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 236 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -16,15 +16,19 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`add_question`](#add_question) | kernel |
 | [`add_sheet_markup`](#add_sheet_markup) | kernel |
 | [`add_submittal`](#add_submittal) | kernel |
+| [`align_elements`](#align_elements) | kernel |
 | [`answer_question`](#answer_question) | kernel |
+| [`apply_construction_stage_date_rebase`](#apply_construction_stage_date_rebase) | kernel |
 | [`assign_elements_to_group`](#assign_elements_to_group) | kernel |
 | [`attach_part_to_load_point`](#attach_part_to_load_point) | kernel |
 | [`attach_record_evidence`](#attach_record_evidence) | kernel |
+| [`attach_run_face`](#attach_run_face) | kernel |
 | [`auto_connect_runs`](#auto_connect_runs) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
 | [`civil.build_grading_surface`](#civilbuild_grading_surface) | add-on |
 | [`civil.create_feature_line`](#civilcreate_feature_line) | add-on |
+| [`civil.create_spot_elevation`](#civilcreate_spot_elevation) | add-on |
 | [`civil.create_terrain_wall_contact`](#civilcreate_terrain_wall_contact) | add-on |
 | [`civil.import_landxml_pipe_networks`](#civilimport_landxml_pipe_networks) | add-on |
 | [`civil.import_landxml_surfaces`](#civilimport_landxml_surfaces) | add-on |
@@ -35,6 +39,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`connect_runs`](#connect_runs) | kernel |
 | [`copy_drawing_items`](#copy_drawing_items) | kernel |
 | [`copy_elements`](#copy_elements) | kernel |
+| [`copy_to_levels`](#copy_to_levels) | kernel |
 | [`create_3d_view`](#create_3d_view) | kernel |
 | [`create_ceiling`](#create_ceiling) | kernel |
 | [`create_element`](#create_element) | kernel |
@@ -83,6 +88,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`delete_zones`](#delete_zones) | kernel |
 | [`demolish_elements`](#demolish_elements) | kernel |
 | [`detach_part_from_load_point`](#detach_part_from_load_point) | kernel |
+| [`discard_branch_changes`](#discard_branch_changes) | kernel |
 | [`disconnect_run`](#disconnect_run) | kernel |
 | [`drag_run`](#drag_run) | kernel |
 | [`duplicate_view`](#duplicate_view) | kernel |
@@ -137,6 +143,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`record_finding_disposition`](#record_finding_disposition) | kernel |
 | [`record_issued_artifact`](#record_issued_artifact) | kernel |
 | [`record_reference_measurement`](#record_reference_measurement) | kernel |
+| [`redraw_spaces_in_region`](#redraw_spaces_in_region) | kernel |
 | [`remove_link_members`](#remove_link_members) | kernel |
 | [`remove_viewport`](#remove_viewport) | kernel |
 | [`rename_view`](#rename_view) | kernel |
@@ -163,6 +170,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_3d_view_camera`](#set_3d_view_camera) | kernel |
 | [`set_active_group`](#set_active_group) | kernel |
 | [`set_active_phase`](#set_active_phase) | kernel |
+| [`set_branch_approvals`](#set_branch_approvals) | kernel |
 | [`set_classification`](#set_classification) | kernel |
 | [`set_construction_stage`](#set_construction_stage) | kernel |
 | [`set_element_class`](#set_element_class) | kernel |
@@ -183,6 +191,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_parameters`](#set_parameters) | kernel |
 | [`set_part_clearances`](#set_part_clearances) | kernel |
 | [`set_part_host`](#set_part_host) | kernel |
+| [`set_part_level`](#set_part_level) | kernel |
 | [`set_part_position`](#set_part_position) | kernel |
 | [`set_part_type`](#set_part_type) | kernel |
 | [`set_pipe_insulation`](#set_pipe_insulation) | add-on |
@@ -190,10 +199,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`set_print_black_only`](#set_print_black_only) | kernel |
 | [`set_project_origin`](#set_project_origin) | kernel |
 | [`set_project_parameters`](#set_project_parameters) | kernel |
+| [`set_project_publication`](#set_project_publication) | kernel |
 | [`set_question_status`](#set_question_status) | kernel |
 | [`set_record_notes`](#set_record_notes) | kernel |
 | [`set_requirement_state`](#set_requirement_state) | kernel |
+| [`set_routing_zone_rules`](#set_routing_zone_rules) | kernel |
 | [`set_run_insulation`](#set_run_insulation) | add-on |
+| [`set_run_support`](#set_run_support) | kernel |
 | [`set_sheet_properties`](#set_sheet_properties) | kernel |
 | [`set_site_crs`](#set_site_crs) | kernel |
 | [`set_site_location`](#set_site_location) | kernel |
@@ -222,10 +234,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`split_run`](#split_run) | kernel |
 | [`split_space`](#split_space) | kernel |
 | [`stretch_to_side`](#stretch_to_side) | kernel |
+| [`struct.create_column_head_contact`](#structcreate_column_head_contact) | add-on |
 | [`supersede_determination`](#supersede_determination) | kernel |
 | [`swap_fitting`](#swap_fitting) | kernel |
 | [`sync_levels`](#sync_levels) | kernel |
 | [`take_over_question`](#take_over_question) | kernel |
+| [`trim_extend_runs`](#trim_extend_runs) | kernel |
 | [`undemolish_elements`](#undemolish_elements) | kernel |
 | [`undo`](#undo) | kernel |
 | [`unlock_elements`](#unlock_elements) | kernel |
@@ -278,6 +292,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## add_drawing_item
 
+- lengthLabel?: { kind: "length"; mm: number; prefix: string; suffix: string; units: "imperial"|"metric" }
 - itemId: string
 - ownerId: string
 - shape: "text"|"line"|"rect"|"cloud"|"dimension"|"tag"|"arc"|"circle"|"polyline"|"spline"|"region"|"component"|"repeat"|"batt"|"callout"|"figure"|"field_block"|"markup"
@@ -291,19 +306,19 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - closed?: boolean
 - ccw?: boolean
 - fill?: { pattern: "solid"|"diagonal"|"diagonal_reverse"|"crosshatch"|"horizontal"|"vertical"|"dots"|"concrete"|"earth"|"insulation_rigid"|"masonry"|"steel_section"|"gravel"|"sand"|"gypsum"|"wood_grain"|"metal_deck"|"roofing_membrane"|"acoustic"; spacingMm?: number; grey?: number; tone?: "ink"|"halftone"|"screened"; masking?: boolean; boundary?: boolean }
-- component?: { symbolId: string; widthMm?: number; heightMm?: number; rotationDeg?: number; mirror?: boolean; spacingMm?: number }
+- component?: { symbolId: string; widthMm?: number; heightMm?: number; rotationDeg?: number; mirror?: boolean; spacingMm?: number; options?: object }
 - batt?: { thicknessMm: number }
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string
 - pinned?: boolean
-- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId: string; name: string; mime: "image/png"|"image/jpeg" } }
+- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 
 ## add_field_block
 
 - itemId: string
 - sheetId: string
 - at: { x: number; y: number }
-- block: { template: string; subjectId?: string; title?: string; table?: { kind: "ventilation"|"pressurization"|"mech.thermal_loads_table"|"mech.psychrometric_coil_table"|"mech.building_envelope_table"|"mech.load_assumptions_table"|"gas"; scope: {…} | {…} | {…} } | { kind: "keynotes"; sheetId: string; table: {…}; keyBadge?: "box"|"hex"|"circle"|"plain"; showGroups?: boolean; showColumnHeaders?: boolean; graphics?: {…} } | { kind: "legend"; discipline?: string; includeSystems?: boolean | string[]; includeRiseDrop?: boolean | "elbow_up"|"elbow_down"|"tee_up"|"tee_down"|"up_and_down"[]; riseDropDetail?: "auto"|"single_line"|"double_line"; includeParts?: boolean; includeCategories?: string[]; excludeCategories?: string[]; showQuantities?: boolean; groupBy?: "section"|"category"|"system"|"none"; sortBy?: "name"|"mark"|"category"|"quantity"; showDescriptions?: boolean; lineSeparator?: "solid"|"hairline"|"none"; columns?: 1 | 2; monochromeLines?: boolean; graphics?: {…} }; calc?: { template: string; options?: object }; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } }
+- block: { template: string; subjectId?: string; title?: string; table?: { kind: "ventilation"|"pressurization"|"mech.thermal_loads_table"|"mech.psychrometric_coil_table"|"mech.building_envelope_table"|"mech.load_assumptions_table"|"gas"; scope: {…} | {…} | {…} } | { kind: "keynotes"; sheetId: string; table: {…}; keyBadge?: "box"|"hex"|"circle"|"plain"; showGroups?: boolean; showColumnHeaders?: boolean; graphics?: {…} } | { kind: "legend"; discipline?: string; includeSystems?: boolean | string[]; includeRiseDrop?: boolean | "elbow_up"|"elbow_down"|"tee_up"|"tee_down"|"up_and_down"[]; riseDropDetail?: "auto"|"single_line"|"double_line"; includeParts?: boolean; includeCategories?: string[]; excludeCategories?: string[]; showQuantities?: boolean; groupBy?: "section"|"category"|"system"|"none"; sortBy?: "name"|"mark"|"category"|"quantity"; showDescriptions?: boolean; lineSeparator?: "solid"|"hairline"|"none"; columns?: 1 | 2; monochromeLines?: boolean; graphics?: {…} } | { kind: "spec_sheet"; title: string; columns: 2 | 3 | 4; columnGapMm?: number; maxHeightMm?: number; widthMm?: number; sections: {…}[]; graphics?: {…} }; calc?: { template: string; options?: object }; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } }
 - textSize?: number
 
 ## add_link_members
@@ -337,6 +352,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - lineageId?: string
 - deltaDigest?: string
 
+## align_elements
+
+- referenceId: string
+- elementIds: string[]
+- axis?: "center"|"x"|"y"|"elevation"
+
 ## answer_question
 
 - questionId: string
@@ -346,6 +367,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - links?: { kind: string; ref: string }[]
 - reliesOn?: { elementIds?: string[]; requirementRefs?: string[] }
 - at?: string
+
+## apply_construction_stage_date_rebase
+
+- input: { modelId: string; mappingSource: { id: string; revision: string; digest: string }; approved: unknown; proposed: unknown; targetAnchor: unknown; logic?: unknown; stages: { stageId: string; laneId: string; bandId: string }[] }
+- reviewedDigest: string
 
 ## assign_elements_to_group
 
@@ -362,6 +388,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - recordId: string
 - evidence: { assetRef: string; digest: string; reading: "direct"|"ocr_pending"; locator: { kind: "pdf_page"; page: number; region?: {…} } | { kind: "image_region"; region: {…} } | { kind: "worksheet_cells"; sheet: string; range: string } }
 - remove?: boolean
+
+## attach_run_face
+
+- fittingId: string
+- segmentId: string
+- partId: string
+- connectorId: string
+- s: number
+- face: "left"|"right"|"top"|"bottom"
 
 ## auto_connect_runs
 
@@ -388,12 +423,14 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## civil.build_grading_surface
 
+- sourceNotice?: string
 - id?: string
 - name: string
 - role?: "existing"|"proposed"|"unassigned"
 - linearUnit?: "ft"|"m"|"mm"|"in"
 - featureLineIds?: string[]
 - spotPoints?: { id?: string; xMm: number; yMm: number; elevationMm: number; priority?: number }[]
+- spotElevationIds?: string[]
 - padExclusions?: { x: number; y: number }[][]
 - outerBoundary?: { x: number; y: number }[]
 - hideBoundaries?: { x: number; y: number }[][]
@@ -411,9 +448,21 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - priority?: number
 - crossSlopePct?: number
 - parentFeatureLineId?: string
+- sweptPathTerrain?: { groundClearanceMm?: number; approachAngleDeg?: number; departureAngleDeg?: number; maxGradePct?: number; maxCrossSlopePct?: number; surfaceId: string }
 - targetSurfaceId?: string
 - stageId?: string
 - levelId?: string
+
+## civil.create_spot_elevation
+
+- id: string
+- levelId?: string
+- role: "grade"|"meet"|"top_of_curb"
+- label?: string
+- xMm: number
+- yMm: number
+- elevationMm: number
+- basis: "survey"|"design"
 
 ## civil.create_terrain_wall_contact
 
@@ -477,11 +526,22 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - newIds: string[]
 - delta: { x: number; y: number }
 
+## copy_to_levels
+
+- ids: string[]
+- targets: { levelId: string; token?: string; idMap?: object; linkTo?: object }[]
+- fromToken?: string
+- marks?: "clear"|"renumber"
+- rejoin?: "coincident"
+
 ## create_3d_view
 
 - viewId: string
 - name: string
 - camera?: { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; up: { x: number; y: number; z: number }; fovDeg: number; orthoHeightMm: number }
+- walkProfile?: { eyeHeightMm: number; bandsMm: number[]; maxStepMm: number }
+- lookFrom?: "south_west"|"south_east"|"north_west"|"north_east"|"south"|"north"|"east"|"west"|"top"
+- fovDeg?: number
 - projection?: "perspective"|"orthographic"
 - cropBox?: { center: { x: number; y: number; z: number }; halfSize: { x: number; y: number; z: number }; rotationDeg: number }
 - fit?: { elementIds?: string[]; region?: { min: {…}; max: {…} } }
@@ -493,13 +553,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## create_ceiling
 
-- ceilings: { ceilingId: string; levelId: string; spaceId?: string; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; form?: "flat"|"sloped"|"cloud"|"soffit"|"open_to_structure"; heightMm: number; reference?: { x: number; y: number }; slope?: { directionDeg: number; pitch: number }; role?: string; classId?: string; typeId?: string; grid?: { spacingXMm: number; spacingYMm: number; origin?: {…}; rotationDeg?: number } }[]
+- ceilings: { ceilingId: string; levelId: string; spaceId?: string; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; form?: "flat"|"sloped"|"cloud"|"soffit"|"open_to_structure"; heightMm: number; thicknessMm?: number; reference?: { x: number; y: number }; slope?: { directionDeg: number; pitch: number }; role?: string; classId?: string; typeId?: string; grid?: { spacingXMm: number; spacingYMm: number; origin?: {…}; rotationDeg?: number } }[]
 
 ## create_element
 
 - elementId: string
 - levelId: string
-- placement: { kind: "point"; position: { x: number; y: number }; rotationDeg?: number } | { kind: "line"; start: { x: number; y: number }; end: { x: number; y: number } } | { kind: "area"; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; spanDirectionDeg?: number }
+- placement: { kind: "point"; position: { x: number; y: number }; rotationDeg?: number } | { kind: "line"; start: { x: number; y: number }; end: { x: number; y: number } } | { kind: "polyline"; points: { x: number; y: number }[]; closed?: boolean } | { kind: "area"; outline: { x: number; y: number }[]; holes?: { x: number; y: number }[][]; spanDirectionDeg?: number; slope?: { directionDeg: number; rise: number } }
 - kind: string
 - classId?: string
 - typeId?: string
@@ -513,13 +573,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - topSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
+- endOffsetMm?: number
+- sectionOutline?: { x: number; y: number }[]
 
 ## create_element_type
 
 - typeId: string
 - name: string
 - classId?: string
-- forKinds?: "wall"|"slab"|"opening"|"room"|"grid"|"column"|"beam"|"component"|"ceiling"[]
+- forKinds?: string[]
 - values?: object
 - size?: { thicknessMm?: number; widthMm?: number; heightMm?: number; depthMm?: number }
 
@@ -542,6 +604,8 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - topSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseSurface?: { to: "structure"|"ceiling"|"roof"|"floor"|"terrain"; elementId?: string; face?: "top"|"underside"; offsetMm?: number }
 - baseOffsetMm?: number
+- endOffsetMm?: number
+- sectionOutline?: { x: number; y: number }[]
 
 ## create_group
 
@@ -619,7 +683,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - number: string
 - name: string
 - titleBlock?: "arch_d_mutinybim"|"ansi_b_mutinybim"|"iso_a0_mutinybim"|"iso_a1_mutinybim"|"iso_a2_mutinybim"|"iso_a3_mutinybim"|"iso_a4_mutinybim"
-- titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; paperName: string; paperMm: {…}; marginsMm: {…}; stripWidthMm: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } }
+- titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; paperName: string; paperMm: {…}; marginsMm: {…}; orientation?: "right"|"bottom"; stripWidthMm?: number; stripHeightMm?: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } }
 - fields?: object
 - revisions?: { number: string; date: string; description: string }[]
 - discipline?: string
@@ -684,7 +748,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - name: string
 - viewType: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"detail"|"schedule"|"profile"
 - crop?: { min: { x: number; y: number }; max: { x: number; y: number } }
-- props?: { level?: string; levelElevationMm?: number; scale?: number; cutHeightMm?: number; viewDepthMm?: number; viewBottomMm?: number | null; viewTopMm?: number | null; viewTopRef?: "associated_level"|"level_above"|"unlimited" | null; showFloorUnderlay?: boolean; viewTemplateId?: string | null; browserGroup?: string | null; sortOrder?: number|null; discipline?: string|null; hiddenCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; hiddenElementIds?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean; hiddenDraftingCategories?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"[]; hiddenDrafting?: "run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"[]; hideDrafting?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"|"run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"|"pipe_labels"|"room_labels"[]; references?: object; linkedHiddenLines?: boolean; linkedMinObjectMm?: number; detailLevel?: "coarse"|"medium"|"fine"; showLineCodes?: boolean; offsetStackedRuns?: boolean; showReferenceDisciplines?: string[]; symbolScale?: number; visualStyle?: "wireframe"|"hidden_line"|"shaded"|"shaded_edges"|"realistic"; showHiddenLines?: boolean; hiddenLineCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; lineWeights?: object; categoryOverrides?: object; cutPattern?: "cross"|"solid"|"hatch"; section?: { start: {…}; end: {…}; direction: 1 | -1; depthMm: number; headExtMm?: number; tailExtMm?: number; splitGap?: boolean; referencingViewId?: string; showInDisciplines?: string[] }; profile?: { horizontalScale: number; verticalScale: number; startStationMm: number; endStationMm: number; minElevationMm: number; maxElevationMm: number; stationMajorStepMm?: number; elevationMajorStepMm?: number; stationStyle?: "us_feet"|"metric"; alignmentId?: string; series?: {…}[]; structures?: {…}[]; runs?: {…}[]; crossings?: {…}[]; bands?: {…}[] }; cropView?: boolean; cropPolygon?: { x: number; y: number }[] | null; showCropBox?: boolean; annotationCrop?: boolean; annotationCropOffsetMm?: number; levelLeftExtMm?: number; levelRightExtMm?: number; phaseId?: string; phaseFilterId?: string; groupDisplay?: object; orientation?: "plan_north"|"true_north"|"working_angle"; workingAngleDeg?: number | null; projection?: "perspective"|"orthographic"; schedule?: { category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"|"sheet_list"|"duct"|"pipe"; title?: string; columns: {…}[]; sort?: {…}[]; filters?: {…}[]; level?: string; itemize?: boolean; textSizeMm?: number; emptyText?: string; graphics?: {…} }; formSchedule?: { kind: string; elementId?: string; template: {…}; rules?: string; textSizeMm?: number; emptyText?: string; templateSource?: {…}; graphics?: {…} }; scheduleV2?: { name: string; source: {…} | {…} | {…}; columns: {…} | {…} | {…} | {…} | {…}[]; filters: {…}[]; sort: {…}[]; groups: {…}[]; grandTotals: boolean; itemize: boolean; presentation: {…} | {…}; display: {…}; pins?: {…}[]; footerNotes?: string[] }; diagram?: { kind: string; hints?: {…} }; diagramHints?: { orientation?: "vertical"|"horizontal"; style?: "flat"|"box3d"; detail?: "full"|"schematic"; order?: object; pins?: object; sections?: {…}[]; futureSpaces?: object; hidden?: string[]; roots?: string[]; utility?: boolean; showWarnings?: boolean; showLoads?: boolean; showLinkLoads?: boolean; labels?: object; title?: string; notes?: string[]; systemKinds?: string[]; pipeLabels?: "size"|"load"|"slope"|"invert"|"length"[]; showCapacity?: boolean; highlightCriticalPath?: boolean; textOffsets?: object; faultCurrent?: boolean; lengthMode?: "explicit"|"shortest"|"manhattan"; minLoadRatingA?: number; phaseScope?: "all"|"new"|"existing"|"demolition"; includeEquipmentIds?: string[]; excludeEquipmentIds?: string[]; maxWidthMm?: number; compact?: boolean; showInternalSections?: boolean; showControls?: boolean; systemScope?: string }; linkedElementIds?: string[] | null; linkedSystemIds?: string[] | null; lastReviewedRevision?: number | null; atmosphere?: { lightingPreset?: "morning"|"noon"|"afternoon"|"evening"|"dusk"|"night"|"night_blackout"|"overcast"; useSolarTime?: boolean; localTimeHours?: number; dayOfYear?: number; hdriMode?: "auto"|"overcast"|"golden_hour"|"studio"|"custom"; hdriUri?: string | null; hdriIntensity?: number; hdriRotationDeg?: number; hdriAsBackground?: boolean; exposureOffset?: number; emitterDimmer?: number; emitterColorTempK?: number | null; interiorSpotShadows?: boolean; siteContext?: {…} } | null }
+- props?: { level?: string; levelElevationMm?: number; scale?: number; cutHeightMm?: number; viewDepthMm?: number; viewBottomMm?: number | null; viewTopMm?: number | null; viewTopRef?: "associated_level"|"level_above"|"unlimited" | null; showFloorUnderlay?: boolean; siteImagery?: { show: boolean; opacityPct?: number; halftone?: boolean } | null; viewTemplateId?: string | null; browserGroup?: string | null; sortOrder?: number|null; discipline?: string|null; hiddenCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; hiddenElementIds?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean; hiddenDraftingCategories?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"[]; hiddenDrafting?: "run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"[]; hideDrafting?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"|"run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"|"pipe_labels"|"room_labels"[]; references?: object; linkedHiddenLines?: boolean; linkedMinObjectMm?: number; detailLevel?: "coarse"|"medium"|"fine"; showLineCodes?: boolean; offsetStackedRuns?: boolean; stackedRunSpacingMm?: number; stackedRunCallout?: boolean; showReferenceDisciplines?: string[]; symbolScale?: number; visualStyle?: "wireframe"|"hidden_line"|"shaded"|"shaded_edges"|"realistic"; showHiddenLines?: boolean; hiddenLineCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; lineWeights?: object; categoryOverrides?: object; cutPattern?: "cross"|"solid"|"hatch"; section?: { start: {…}; end: {…}; direction: 1 | -1; depthMm: number; headExtMm?: number; tailExtMm?: number; splitGap?: boolean; referencingViewId?: string; showInDisciplines?: string[] }; profile?: { horizontalScale: number; verticalScale: number; startStationMm: number; endStationMm: number; minElevationMm: number; maxElevationMm: number; stationMajorStepMm?: number; elevationMajorStepMm?: number; stationStyle?: "us_feet"|"metric"; alignmentId?: string; series?: {…}[]; structures?: {…}[]; runs?: {…}[]; crossings?: {…}[]; bands?: {…}[] }; cropView?: boolean; cropPolygon?: { x: number; y: number }[] | null; showCropBox?: boolean; annotationCrop?: boolean; annotationCropOffsetMm?: number; levelLeftExtMm?: number; levelRightExtMm?: number; phaseId?: string; phaseFilterId?: string; groupDisplay?: object; orientation?: "plan_north"|"true_north"|"working_angle"; workingAngleDeg?: number | null; projection?: "perspective"|"orthographic"; schedule?: { category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"|"sheet_list"|"duct"|"pipe"; title?: string; columns: {…}[]; sort?: {…}[]; filters?: {…}[]; level?: string; itemize?: boolean; textSizeMm?: number; emptyText?: string; graphics?: {…} }; formSchedule?: { kind: string; elementId?: string; template: {…}; rules?: string; textSizeMm?: number; emptyText?: string; templateSource?: {…}; graphics?: {…} }; scheduleV2?: { name: string; source: {…} | {…} | {…} | {…}; columns: {…} | {…} | {…} | {…} | {…}[]; filters: {…}[]; sort: {…}[]; groups: {…}[]; grandTotals: boolean; itemize: boolean; presentation: {…} | {…}; display: {…}; pins?: {…}[]; footerNotes?: string[] }; diagram?: { kind: string; hints?: {…} }; diagramHints?: { orientation?: "vertical"|"horizontal"; style?: "flat"|"box3d"; detail?: "full"|"schematic"; order?: object; pins?: object; sections?: {…}[]; futureSpaces?: object; hidden?: string[]; roots?: string[]; utility?: boolean; showWarnings?: boolean; showLoads?: boolean; showLinkLoads?: boolean; labels?: object; title?: string; notes?: string[]; systemKinds?: string[]; pipeLabels?: "size"|"load"|"slope"|"invert"|"length"[]; showCapacity?: boolean; highlightCriticalPath?: boolean; textOffsets?: object; faultCurrent?: boolean; lengthMode?: "explicit"|"shortest"|"manhattan"; minLoadRatingA?: number; phaseScope?: "all"|"new"|"existing"|"demolition"; includeEquipmentIds?: string[]; excludeEquipmentIds?: string[]; maxWidthMm?: number; compact?: boolean; sheetIndex?: number; sheetCount?: number; sheetNumbers?: string[]; showInternalSections?: boolean; showControls?: boolean; systemScope?: string }; linkedElementIds?: string[] | null; linkedSystemIds?: string[] | null; lastReviewedRevision?: number | null; atmosphere?: { lightingPreset?: "morning"|"noon"|"afternoon"|"evening"|"dusk"|"night"|"night_blackout"|"overcast"; useSolarTime?: boolean; localTimeHours?: number; dayOfYear?: number; hdriMode?: "auto"|"overcast"|"golden_hour"|"studio"|"custom"; hdriUri?: string | null; hdriIntensity?: number; hdriRotationDeg?: number; hdriAsBackground?: boolean; exposureOffset?: number; emitterDimmer?: number; emitterColorTempK?: number | null; interiorSpotShadows?: boolean; siteContext?: {…} } | null; flythrough?: { fps: number; shots: {…}[]; titleCards?: {…}[]; soundtrack?: {…} } | null }
 
 ## create_view_template
 
@@ -693,7 +757,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - description?: string
 - viewTypes?: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"detail"|"schedule"|"profile"[]
 - locks: "view_range"|"category_overrides"|"detail_level"|"visual_style"|"discipline"|"annotations"|"pack_props"[]
-- props: { level?: string; levelElevationMm?: number; scale?: number; cutHeightMm?: number; viewDepthMm?: number; viewBottomMm?: number | null; viewTopMm?: number | null; viewTopRef?: "associated_level"|"level_above"|"unlimited" | null; showFloorUnderlay?: boolean; viewTemplateId?: string | null; browserGroup?: string | null; sortOrder?: number|null; discipline?: string|null; hiddenCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; hiddenElementIds?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean; hiddenDraftingCategories?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"[]; hiddenDrafting?: "run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"[]; hideDrafting?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"|"run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"|"pipe_labels"|"room_labels"[]; references?: object; linkedHiddenLines?: boolean; linkedMinObjectMm?: number; detailLevel?: "coarse"|"medium"|"fine"; showLineCodes?: boolean; offsetStackedRuns?: boolean; showReferenceDisciplines?: string[]; symbolScale?: number; visualStyle?: "wireframe"|"hidden_line"|"shaded"|"shaded_edges"|"realistic"; showHiddenLines?: boolean; hiddenLineCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; lineWeights?: object; categoryOverrides?: object; cutPattern?: "cross"|"solid"|"hatch"; section?: { start: {…}; end: {…}; direction: 1 | -1; depthMm: number; headExtMm?: number; tailExtMm?: number; splitGap?: boolean; referencingViewId?: string; showInDisciplines?: string[] }; profile?: { horizontalScale: number; verticalScale: number; startStationMm: number; endStationMm: number; minElevationMm: number; maxElevationMm: number; stationMajorStepMm?: number; elevationMajorStepMm?: number; stationStyle?: "us_feet"|"metric"; alignmentId?: string; series?: {…}[]; structures?: {…}[]; runs?: {…}[]; crossings?: {…}[]; bands?: {…}[] }; cropView?: boolean; cropPolygon?: { x: number; y: number }[] | null; showCropBox?: boolean; annotationCrop?: boolean; annotationCropOffsetMm?: number; levelLeftExtMm?: number; levelRightExtMm?: number; phaseId?: string; phaseFilterId?: string; groupDisplay?: object; orientation?: "plan_north"|"true_north"|"working_angle"; workingAngleDeg?: number | null; projection?: "perspective"|"orthographic"; schedule?: { category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"|"sheet_list"|"duct"|"pipe"; title?: string; columns: {…}[]; sort?: {…}[]; filters?: {…}[]; level?: string; itemize?: boolean; textSizeMm?: number; emptyText?: string; graphics?: {…} }; formSchedule?: { kind: string; elementId?: string; template: {…}; rules?: string; textSizeMm?: number; emptyText?: string; templateSource?: {…}; graphics?: {…} }; scheduleV2?: { name: string; source: {…} | {…} | {…}; columns: {…} | {…} | {…} | {…} | {…}[]; filters: {…}[]; sort: {…}[]; groups: {…}[]; grandTotals: boolean; itemize: boolean; presentation: {…} | {…}; display: {…}; pins?: {…}[]; footerNotes?: string[] }; diagram?: { kind: string; hints?: {…} }; diagramHints?: { orientation?: "vertical"|"horizontal"; style?: "flat"|"box3d"; detail?: "full"|"schematic"; order?: object; pins?: object; sections?: {…}[]; futureSpaces?: object; hidden?: string[]; roots?: string[]; utility?: boolean; showWarnings?: boolean; showLoads?: boolean; showLinkLoads?: boolean; labels?: object; title?: string; notes?: string[]; systemKinds?: string[]; pipeLabels?: "size"|"load"|"slope"|"invert"|"length"[]; showCapacity?: boolean; highlightCriticalPath?: boolean; textOffsets?: object; faultCurrent?: boolean; lengthMode?: "explicit"|"shortest"|"manhattan"; minLoadRatingA?: number; phaseScope?: "all"|"new"|"existing"|"demolition"; includeEquipmentIds?: string[]; excludeEquipmentIds?: string[]; maxWidthMm?: number; compact?: boolean; showInternalSections?: boolean; showControls?: boolean; systemScope?: string }; linkedElementIds?: string[] | null; linkedSystemIds?: string[] | null; lastReviewedRevision?: number | null; atmosphere?: { lightingPreset?: "morning"|"noon"|"afternoon"|"evening"|"dusk"|"night"|"night_blackout"|"overcast"; useSolarTime?: boolean; localTimeHours?: number; dayOfYear?: number; hdriMode?: "auto"|"overcast"|"golden_hour"|"studio"|"custom"; hdriUri?: string | null; hdriIntensity?: number; hdriRotationDeg?: number; hdriAsBackground?: boolean; exposureOffset?: number; emitterDimmer?: number; emitterColorTempK?: number | null; interiorSpotShadows?: boolean; siteContext?: {…} } | null }
+- props: { level?: string; levelElevationMm?: number; scale?: number; cutHeightMm?: number; viewDepthMm?: number; viewBottomMm?: number | null; viewTopMm?: number | null; viewTopRef?: "associated_level"|"level_above"|"unlimited" | null; showFloorUnderlay?: boolean; siteImagery?: { show: boolean; opacityPct?: number; halftone?: boolean } | null; viewTemplateId?: string | null; browserGroup?: string | null; sortOrder?: number|null; discipline?: string|null; hiddenCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; hiddenElementIds?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean; hiddenDraftingCategories?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"[]; hiddenDrafting?: "run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"[]; hideDrafting?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"|"run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"|"pipe_labels"|"room_labels"[]; references?: object; linkedHiddenLines?: boolean; linkedMinObjectMm?: number; detailLevel?: "coarse"|"medium"|"fine"; showLineCodes?: boolean; offsetStackedRuns?: boolean; stackedRunSpacingMm?: number; stackedRunCallout?: boolean; showReferenceDisciplines?: string[]; symbolScale?: number; visualStyle?: "wireframe"|"hidden_line"|"shaded"|"shaded_edges"|"realistic"; showHiddenLines?: boolean; hiddenLineCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; lineWeights?: object; categoryOverrides?: object; cutPattern?: "cross"|"solid"|"hatch"; section?: { start: {…}; end: {…}; direction: 1 | -1; depthMm: number; headExtMm?: number; tailExtMm?: number; splitGap?: boolean; referencingViewId?: string; showInDisciplines?: string[] }; profile?: { horizontalScale: number; verticalScale: number; startStationMm: number; endStationMm: number; minElevationMm: number; maxElevationMm: number; stationMajorStepMm?: number; elevationMajorStepMm?: number; stationStyle?: "us_feet"|"metric"; alignmentId?: string; series?: {…}[]; structures?: {…}[]; runs?: {…}[]; crossings?: {…}[]; bands?: {…}[] }; cropView?: boolean; cropPolygon?: { x: number; y: number }[] | null; showCropBox?: boolean; annotationCrop?: boolean; annotationCropOffsetMm?: number; levelLeftExtMm?: number; levelRightExtMm?: number; phaseId?: string; phaseFilterId?: string; groupDisplay?: object; orientation?: "plan_north"|"true_north"|"working_angle"; workingAngleDeg?: number | null; projection?: "perspective"|"orthographic"; schedule?: { category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"|"sheet_list"|"duct"|"pipe"; title?: string; columns: {…}[]; sort?: {…}[]; filters?: {…}[]; level?: string; itemize?: boolean; textSizeMm?: number; emptyText?: string; graphics?: {…} }; formSchedule?: { kind: string; elementId?: string; template: {…}; rules?: string; textSizeMm?: number; emptyText?: string; templateSource?: {…}; graphics?: {…} }; scheduleV2?: { name: string; source: {…} | {…} | {…} | {…}; columns: {…} | {…} | {…} | {…} | {…}[]; filters: {…}[]; sort: {…}[]; groups: {…}[]; grandTotals: boolean; itemize: boolean; presentation: {…} | {…}; display: {…}; pins?: {…}[]; footerNotes?: string[] }; diagram?: { kind: string; hints?: {…} }; diagramHints?: { orientation?: "vertical"|"horizontal"; style?: "flat"|"box3d"; detail?: "full"|"schematic"; order?: object; pins?: object; sections?: {…}[]; futureSpaces?: object; hidden?: string[]; roots?: string[]; utility?: boolean; showWarnings?: boolean; showLoads?: boolean; showLinkLoads?: boolean; labels?: object; title?: string; notes?: string[]; systemKinds?: string[]; pipeLabels?: "size"|"load"|"slope"|"invert"|"length"[]; showCapacity?: boolean; highlightCriticalPath?: boolean; textOffsets?: object; faultCurrent?: boolean; lengthMode?: "explicit"|"shortest"|"manhattan"; minLoadRatingA?: number; phaseScope?: "all"|"new"|"existing"|"demolition"; includeEquipmentIds?: string[]; excludeEquipmentIds?: string[]; maxWidthMm?: number; compact?: boolean; sheetIndex?: number; sheetCount?: number; sheetNumbers?: string[]; showInternalSections?: boolean; showControls?: boolean; systemScope?: string }; linkedElementIds?: string[] | null; linkedSystemIds?: string[] | null; lastReviewedRevision?: number | null; atmosphere?: { lightingPreset?: "morning"|"noon"|"afternoon"|"evening"|"dusk"|"night"|"night_blackout"|"overcast"; useSolarTime?: boolean; localTimeHours?: number; dayOfYear?: number; hdriMode?: "auto"|"overcast"|"golden_hour"|"studio"|"custom"; hdriUri?: string | null; hdriIntensity?: number; hdriRotationDeg?: number; hdriAsBackground?: boolean; exposureOffset?: number; emitterDimmer?: number; emitterColorTempK?: number | null; interiorSpotShadows?: boolean; siteContext?: {…} } | null; flythrough?: { fps: number; shots: {…}[]; titleCards?: {…}[]; soundtrack?: {…} } | null }
 - sourceLibraryId?: string
 
 ## create_zone
@@ -818,6 +882,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - loadPointId: string
 
+## discard_branch_changes
+
+- ids: string[]
+- reason?: string
+
 ## disconnect_run
 
 - elementId: string
@@ -845,6 +914,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - holes?: { x: number; y: number }[][] | null
 - form?: "flat"|"sloped"|"cloud"|"soffit"|"open_to_structure"
 - heightMm?: number
+- thicknessMm?: number | null
 - reference?: { x: number; y: number } | null
 - slope?: { directionDeg: number; pitch: number } | null
 - role?: string | null
@@ -875,7 +945,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - templateReplace?: { old: string; new: string; all?: boolean }[]
 - title?: string | null
 - subjectId?: string | null
-- table?: { kind: "ventilation"|"pressurization"|"mech.thermal_loads_table"|"mech.psychrometric_coil_table"|"mech.building_envelope_table"|"mech.load_assumptions_table"|"gas"; scope: { kind: "model" } | { kind: "level"; levelId: string } | { kind: "zone"; zoneId: string } } | { kind: "keynotes"; sheetId: string; table: { id: string; revision: number; name: string; keynotes: {…}[] }; keyBadge?: "box"|"hex"|"circle"|"plain"; showGroups?: boolean; showColumnHeaders?: boolean; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } } | { kind: "legend"; discipline?: string; includeSystems?: boolean | string[]; includeRiseDrop?: boolean | "elbow_up"|"elbow_down"|"tee_up"|"tee_down"|"up_and_down"[]; riseDropDetail?: "auto"|"single_line"|"double_line"; includeParts?: boolean; includeCategories?: string[]; excludeCategories?: string[]; showQuantities?: boolean; groupBy?: "section"|"category"|"system"|"none"; sortBy?: "name"|"mark"|"category"|"quantity"; showDescriptions?: boolean; lineSeparator?: "solid"|"hairline"|"none"; columns?: 1 | 2; monochromeLines?: boolean; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } } | null
+- table?: { kind: "ventilation"|"pressurization"|"mech.thermal_loads_table"|"mech.psychrometric_coil_table"|"mech.building_envelope_table"|"mech.load_assumptions_table"|"gas"; scope: { kind: "model" } | { kind: "level"; levelId: string } | { kind: "zone"; zoneId: string } } | { kind: "keynotes"; sheetId: string; table: { id: string; revision: number; name: string; keynotes: {…}[] }; keyBadge?: "box"|"hex"|"circle"|"plain"; showGroups?: boolean; showColumnHeaders?: boolean; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } } | { kind: "legend"; discipline?: string; includeSystems?: boolean | string[]; includeRiseDrop?: boolean | "elbow_up"|"elbow_down"|"tee_up"|"tee_down"|"up_and_down"[]; riseDropDetail?: "auto"|"single_line"|"double_line"; includeParts?: boolean; includeCategories?: string[]; excludeCategories?: string[]; showQuantities?: boolean; groupBy?: "section"|"category"|"system"|"none"; sortBy?: "name"|"mark"|"category"|"quantity"; showDescriptions?: boolean; lineSeparator?: "solid"|"hairline"|"none"; columns?: 1 | 2; monochromeLines?: boolean; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } } | { kind: "spec_sheet"; title: string; columns: 2 | 3 | 4; columnGapMm?: number; maxHeightMm?: number; widthMm?: number; sections: { code?: string; heading: string; paragraphs: string[] }[]; graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } } | null
 - keynotePatch?: { upsert?: { key: string; text: string; group?: string }[]; remove?: string[]; replace?: { key: string; replace: {…}[] }[] }
 - calc?: { template: string; options?: object } | null
 - graphics?: { border?: "box"|"header_only"|"none"; rowDivider?: "solid"|"hairline"|"none"; columnDivider?: "solid"|"hairline"|"none"; headerFill?: "none"|"light"|"solid"; zebraStripe?: boolean; titleAlign?: "left"|"center"; textSizeMm?: number; maxWidthMm?: number; columns?: 1 | 2; cellPaddingMm?: number } | null
@@ -932,6 +1002,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - positions?: number[]
 - description?: string
 - electrical?: { ratingA?: number | null; frameA?: number | null; loadClass?: string | null; conductors?: { sets: number; phaseSize: string; neutralSize?: string; groundSize?: string; material: "cu"|"al" } | null; lengthFt?: number | null; feederType?: string | null }
+- realizedBy?: string[]
 - sourcePort?: string
 - design?: object
 
@@ -976,6 +1047,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## edit_underlay
 
+- replacement?: { expectedDigest: string; format: "dwg"|"dxf"|"pdf"; provider: string; ref: string; name: string; sourceFileDigest: string; page?: number }
 - underlayId: string
 - opacityPct?: number
 - locked?: boolean
@@ -1004,6 +1076,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - through: string
 - idPrefix: string
 - face?: "top"|"bottom"
+- runOn?: "shortest"
 
 ## ensure_starter_level
 
@@ -1151,14 +1224,14 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - label: string
 - levelId: string
-- partTypes?: { typeId: string; definition: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }[]
+- partTypes?: { typeId: string; definition: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }[]
 - devices: { partId: string; typeId: string; position: { x: number; y: number }; rotationDeg?: number; offsetMm?: number; zone?: string; mark?: string; values?: object }[]
 
 ## place_part
 
 - partId: string
 - typeId: string
-- partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; formula?: string }[]; typeValues: object; instanceParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; formula?: string }[]; connectors: { id: string; label: string; domain: unknown; systemKind: unknown; position: unknown[]; direction: unknown[]; shape: "rect"|"round"|"none"; width?: number | {…} | {…}; height?: number | {…} | {…}; diameter?: number | {…} | {…}; flow?: number | {…} | {…}; voltage?: number | {…} | {…}; poles?: number; loadClass?: string; continuous?: boolean; motorHp?: number | {…} | {…}; flowDirection?: "in"|"out"|"bidirectional"; role?: "source"|"load"|"passthrough"; openAsDesigned?: boolean; widthAxis?: unknown[]; intake?: "hood"|"louver"|"screen"; values?: object; endType?: unknown }[]; geometry: { kind: "box"; center: unknown[]; size: unknown[]; material?: string } | { kind: "cylinder"; center: unknown[]; radius: number | {…} | {…}; height: number | {…} | {…}; axis: "x"|"y"|"z"; material?: string } | { kind: "extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; material?: string }[]; symbol: { kind: "rect"; center: unknown[]; size: unknown[]; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "circle"; center: unknown[]; radius: number | {…} | {…}; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "arc"; center: unknown[]; radius: number | {…} | {…}; startDeg: number; sweepDeg: number; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "line"; from: unknown[]; to: unknown[]; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "polyline"; points: unknown[][]; closed: boolean; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "text"; at: unknown[]; text: string; heightMm: number; anchor?: "start"|"middle"|"end"; uprightOffset?: unknown[]; mask?: boolean; orientation?: "upright"|"with_part"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} }[]; tagFields: string[]; source: { kind: "builtin"; libraryVersion: string } | { kind: "revit"; familyName: string; typeName: string; revitCategory: string; origin?: string; boundingBoxGeometry: boolean } | { kind: "cut_sheet"; fileName: string; fileId?: string } | { kind: "script"; key?: string; version?: string } | { kind: "ifc"; entity: string; typeName: string; boundingBoxGeometry: true }; model?: { schema: 3; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; bodies: {…}[]; joints: {…} | {…} | {…}[]; closures: {…} | {…}[] } | { schema: 2; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[] } | { id: string; referencePlanes: {…}[]; sketches: {…}[]; features: {…} | {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; schema?: unknown }; visualAsset?: { format: "glb"|"gltf"; uri: string; digest?: string; scale?: number; offsetMm?: unknown[]; rotationDeg?: unknown[] }; clearances?: { id: string; name: string; purpose: string; face: "front"|"back"|"left"|"right"|"top"|"bottom"; depth: number | {…} | {…}; width?: number | {…} | {…}; height?: number | {…} | {…}; offset?: number | {…} | {…}; fromFloor?: boolean; basis?: {…}; excludes?: "solid"|"foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string }[]; positions?: { id: string; name: string; role: string; envelopes: {…}[]; values?: object; sweep?: {…} }[]; sections?: { id: string; name: string; role: string; order?: number; partTypeId?: string; quantity?: number; connectorIds?: string[]; ports?: {…}[]; schematic?: {…}; classification?: string; params?: object; curves?: object; scheduleKey?: string }[]; sectionLinks?: { id: string; from: {…} | {…}; to: {…} | {…}; stream?: string; kind?: "flow"|"return"|"bypass"|"control"|"thermal_coupling"|"power"; label?: string }[]; schematic?: { mode?: "auto"|"custom"|"hybrid"; widthMm?: number; heightMm?: number; symbolId?: string; primitives?: {…} | {…} | {…} | {…} | {…} | {…}[]; ports?: {…}[]; labelLines?: string[] }; curves?: object; scheduleKey?: string }
+- partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; showDefaultAsBlank?: boolean; formula?: string }[]; typeValues: object; instanceParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; showDefaultAsBlank?: boolean; formula?: string }[]; connectors: { id: string; label: string; domain: unknown; systemKind: unknown; position: unknown[]; direction: unknown[]; shape: "rect"|"round"|"none"; width?: number | {…} | {…}; height?: number | {…} | {…}; diameter?: number | {…} | {…}; flow?: number | {…} | {…}; voltage?: number | {…} | {…}; poles?: number; loadClass?: string; continuous?: boolean; motorHp?: number | {…} | {…}; flowDirection?: "in"|"out"|"bidirectional"; role?: "source"|"load"|"passthrough"; openAsDesigned?: boolean; widthAxis?: unknown[]; intake?: "hood"|"louver"|"screen"; values?: object; endType?: unknown }[]; geometry: { kind: "box"; center: unknown[]; size: unknown[]; material?: string } | { kind: "cylinder"; center: unknown[]; radius: number | {…} | {…}; height: number | {…} | {…}; axis: "x"|"y"|"z"; material?: string } | { kind: "extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; material?: string } | { kind: "oriented_extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; axis: unknown[]; material?: string }[]; symbol: { kind: "rect"; center: unknown[]; size: unknown[]; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "circle"; center: unknown[]; radius: number | {…} | {…}; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "arc"; center: unknown[]; radius: number | {…} | {…}; startDeg: number; sweepDeg: number; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "line"; from: unknown[]; to: unknown[]; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "polyline"; points: unknown[][]; closed: boolean; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "text"; at: unknown[]; text: string; heightMm: number; anchor?: "start"|"middle"|"end"; uprightOffset?: unknown[]; mask?: boolean; orientation?: "upright"|"with_part"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} }[]; tagFields: string[]; source: { kind: "builtin"; libraryVersion: string } | { kind: "revit"; familyName: string; typeName: string; revitCategory: string; origin?: string; boundingBoxGeometry: boolean } | { kind: "cut_sheet"; fileName: string; fileId?: string } | { kind: "script"; key?: string; version?: string } | { kind: "ifc"; entity: string; predefinedType?: string; exportClass?: {…}; typeName: string; boundingBoxGeometry: true }; model?: { schema: 3; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; bodies: {…}[]; joints: {…} | {…} | {…}[]; closures: {…} | {…}[] } | { schema: 2; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[] } | { id: string; referencePlanes: {…}[]; sketches: {…}[]; features: {…} | {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; schema?: unknown }; visualAsset?: { format: "glb"|"gltf"; uri: string; digest?: string; scale?: number; offsetMm?: unknown[]; rotationDeg?: unknown[] }; clearances?: { id: string; name: string; purpose: string; face: "front"|"back"|"left"|"right"|"top"|"bottom"; depth: number | {…} | {…}; width?: number | {…} | {…}; height?: number | {…} | {…}; offset?: number | {…} | {…}; fromFloor?: boolean; depthFromFace?: boolean; basis?: {…}; excludes?: "solid"|"foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string }[]; positions?: { id: string; name: string; role: string; envelopes: {…}[]; values?: object; sweep?: {…} }[]; sections?: { id: string; name: string; role: string; order?: number; partTypeId?: string; quantity?: number; connectorIds?: string[]; ports?: {…}[]; schematic?: {…}; classification?: string; params?: object; curves?: object; scheduleKey?: string }[]; sectionLinks?: { id: string; from: {…} | {…}; to: {…} | {…}; stream?: string; kind?: "flow"|"return"|"bypass"|"control"|"thermal_coupling"|"power"; label?: string }[]; schematic?: { mode?: "auto"|"custom"|"hybrid"; widthMm?: number; heightMm?: number; symbolId?: string; primitives?: {…} | {…} | {…} | {…} | {…} | {…}[]; ports?: {…}[]; labelLines?: string[] }; curves?: object; scheduleKey?: string }
 - levelId: string
 - discipline?: string
 - zone?: string
@@ -1167,7 +1240,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - rotationDeg?: number
 - mark?: string
 - values?: object
-- host?: { kind: "slab"; elementId: string } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number }
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number }
 - curbMm?: number
 - mount?: "turned_over"|"on_side"
 - intakes?: object
@@ -1182,7 +1255,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - offsetMm?: number
 - rotationDeg?: number
 - zone?: string
-- host?: { kind: "slab"; elementId: string } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number }
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number }
 - curbMm?: number
 - planeId?: string
 
@@ -1199,7 +1272,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - label: string
 - levelId: string
 - planOnly?: true
-- partTypes: { typeId: string; definition: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }[]
+- partTypes: { typeId: string; definition: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }[]
 - equipment: { partId: string; typeId: string; position: { x: number; y: number }; values: object }[]
 - feeders: { linkId: string; sourceId: string; fedId: string; ratingA?: number }[]
 
@@ -1245,7 +1318,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - partId: string
 - typeId: string
-- partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; formula?: string }[]; typeValues: object; instanceParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; formula?: string }[]; connectors: { id: string; label: string; domain: unknown; systemKind: unknown; position: unknown[]; direction: unknown[]; shape: "rect"|"round"|"none"; width?: number | {…} | {…}; height?: number | {…} | {…}; diameter?: number | {…} | {…}; flow?: number | {…} | {…}; voltage?: number | {…} | {…}; poles?: number; loadClass?: string; continuous?: boolean; motorHp?: number | {…} | {…}; flowDirection?: "in"|"out"|"bidirectional"; role?: "source"|"load"|"passthrough"; openAsDesigned?: boolean; widthAxis?: unknown[]; intake?: "hood"|"louver"|"screen"; values?: object; endType?: unknown }[]; geometry: { kind: "box"; center: unknown[]; size: unknown[]; material?: string } | { kind: "cylinder"; center: unknown[]; radius: number | {…} | {…}; height: number | {…} | {…}; axis: "x"|"y"|"z"; material?: string } | { kind: "extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; material?: string }[]; symbol: { kind: "rect"; center: unknown[]; size: unknown[]; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "circle"; center: unknown[]; radius: number | {…} | {…}; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "arc"; center: unknown[]; radius: number | {…} | {…}; startDeg: number; sweepDeg: number; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "line"; from: unknown[]; to: unknown[]; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "polyline"; points: unknown[][]; closed: boolean; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "text"; at: unknown[]; text: string; heightMm: number; anchor?: "start"|"middle"|"end"; uprightOffset?: unknown[]; mask?: boolean; orientation?: "upright"|"with_part"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} }[]; tagFields: string[]; source: { kind: "builtin"; libraryVersion: string } | { kind: "revit"; familyName: string; typeName: string; revitCategory: string; origin?: string; boundingBoxGeometry: boolean } | { kind: "cut_sheet"; fileName: string; fileId?: string } | { kind: "script"; key?: string; version?: string } | { kind: "ifc"; entity: string; typeName: string; boundingBoxGeometry: true }; model?: { schema: 3; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; bodies: {…}[]; joints: {…} | {…} | {…}[]; closures: {…} | {…}[] } | { schema: 2; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[] } | { id: string; referencePlanes: {…}[]; sketches: {…}[]; features: {…} | {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; schema?: unknown }; visualAsset?: { format: "glb"|"gltf"; uri: string; digest?: string; scale?: number; offsetMm?: unknown[]; rotationDeg?: unknown[] }; clearances?: { id: string; name: string; purpose: string; face: "front"|"back"|"left"|"right"|"top"|"bottom"; depth: number | {…} | {…}; width?: number | {…} | {…}; height?: number | {…} | {…}; offset?: number | {…} | {…}; fromFloor?: boolean; basis?: {…}; excludes?: "solid"|"foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string }[]; positions?: { id: string; name: string; role: string; envelopes: {…}[]; values?: object; sweep?: {…} }[]; sections?: { id: string; name: string; role: string; order?: number; partTypeId?: string; quantity?: number; connectorIds?: string[]; ports?: {…}[]; schematic?: {…}; classification?: string; params?: object; curves?: object; scheduleKey?: string }[]; sectionLinks?: { id: string; from: {…} | {…}; to: {…} | {…}; stream?: string; kind?: "flow"|"return"|"bypass"|"control"|"thermal_coupling"|"power"; label?: string }[]; schematic?: { mode?: "auto"|"custom"|"hybrid"; widthMm?: number; heightMm?: number; symbolId?: string; primitives?: {…} | {…} | {…} | {…} | {…} | {…}[]; ports?: {…}[]; labelLines?: string[] }; curves?: object; scheduleKey?: string }
+- partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; showDefaultAsBlank?: boolean; formula?: string }[]; typeValues: object; instanceParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; showDefaultAsBlank?: boolean; formula?: string }[]; connectors: { id: string; label: string; domain: unknown; systemKind: unknown; position: unknown[]; direction: unknown[]; shape: "rect"|"round"|"none"; width?: number | {…} | {…}; height?: number | {…} | {…}; diameter?: number | {…} | {…}; flow?: number | {…} | {…}; voltage?: number | {…} | {…}; poles?: number; loadClass?: string; continuous?: boolean; motorHp?: number | {…} | {…}; flowDirection?: "in"|"out"|"bidirectional"; role?: "source"|"load"|"passthrough"; openAsDesigned?: boolean; widthAxis?: unknown[]; intake?: "hood"|"louver"|"screen"; values?: object; endType?: unknown }[]; geometry: { kind: "box"; center: unknown[]; size: unknown[]; material?: string } | { kind: "cylinder"; center: unknown[]; radius: number | {…} | {…}; height: number | {…} | {…}; axis: "x"|"y"|"z"; material?: string } | { kind: "extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; material?: string } | { kind: "oriented_extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; axis: unknown[]; material?: string }[]; symbol: { kind: "rect"; center: unknown[]; size: unknown[]; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "circle"; center: unknown[]; radius: number | {…} | {…}; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "arc"; center: unknown[]; radius: number | {…} | {…}; startDeg: number; sweepDeg: number; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "line"; from: unknown[]; to: unknown[]; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "polyline"; points: unknown[][]; closed: boolean; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "text"; at: unknown[]; text: string; heightMm: number; anchor?: "start"|"middle"|"end"; uprightOffset?: unknown[]; mask?: boolean; orientation?: "upright"|"with_part"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} }[]; tagFields: string[]; source: { kind: "builtin"; libraryVersion: string } | { kind: "revit"; familyName: string; typeName: string; revitCategory: string; origin?: string; boundingBoxGeometry: boolean } | { kind: "cut_sheet"; fileName: string; fileId?: string } | { kind: "script"; key?: string; version?: string } | { kind: "ifc"; entity: string; predefinedType?: string; exportClass?: {…}; typeName: string; boundingBoxGeometry: true }; model?: { schema: 3; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; bodies: {…}[]; joints: {…} | {…} | {…}[]; closures: {…} | {…}[] } | { schema: 2; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[] } | { id: string; referencePlanes: {…}[]; sketches: {…}[]; features: {…} | {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; schema?: unknown }; visualAsset?: { format: "glb"|"gltf"; uri: string; digest?: string; scale?: number; offsetMm?: unknown[]; rotationDeg?: unknown[] }; clearances?: { id: string; name: string; purpose: string; face: "front"|"back"|"left"|"right"|"top"|"bottom"; depth: number | {…} | {…}; width?: number | {…} | {…}; height?: number | {…} | {…}; offset?: number | {…} | {…}; fromFloor?: boolean; depthFromFace?: boolean; basis?: {…}; excludes?: "solid"|"foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string }[]; positions?: { id: string; name: string; role: string; envelopes: {…}[]; values?: object; sweep?: {…} }[]; sections?: { id: string; name: string; role: string; order?: number; partTypeId?: string; quantity?: number; connectorIds?: string[]; ports?: {…}[]; schematic?: {…}; classification?: string; params?: object; curves?: object; scheduleKey?: string }[]; sectionLinks?: { id: string; from: {…} | {…}; to: {…} | {…}; stream?: string; kind?: "flow"|"return"|"bypass"|"control"|"thermal_coupling"|"power"; label?: string }[]; schematic?: { mode?: "auto"|"custom"|"hybrid"; widthMm?: number; heightMm?: number; symbolId?: string; primitives?: {…} | {…} | {…} | {…} | {…} | {…}[]; ports?: {…}[]; labelLines?: string[] }; curves?: object; scheduleKey?: string }
 - mark?: string
 - values?: object
 - zone?: string
@@ -1313,6 +1386,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - pageSize: { x: number; y: number }
 - points: { x: number; y: number }[]
 
+## redraw_spaces_in_region
+
+- modelId: string
+- baseRevision: number
+- levelId: string
+- region: { min: { x: number; y: number }; max: { x: number; y: number } }
+- keepSpaceIds: string[]
+- spaces: { spaceId: string; outline: { x: number; y: number }[] }[]
+
 ## remove_link_members
 
 - linkId: string
@@ -1340,6 +1422,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - questionId: string
 - text: string
+- exchange?: { expectedPacketDigest: string; packet: { schema: "mutiny-question-exchange/v1"; question: {…}; subject: {…}; pdf: {…}; publicTitle: string; publicQuestion: string; owner: string; discipline: string; digest: string }; response: { schema: "mutiny-question-exchange-response/v1"; packetDigest: string; question: {…}; claimedResponder: string; message: string; digest: string } }
 - at?: string
 
 ## reposition_service_links
@@ -1355,7 +1438,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## resize_run
 
 - segmentId: string
-- profile: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc" }
+- profile: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }
 
 ## resize_stretch
 
@@ -1363,8 +1446,10 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - segmentIds: string[]
 - fromMm?: number
 - toMm?: number
-- size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc" }
+- size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }
 - transition?: { family: string; params?: object }
+- slideHosted?: boolean
+- retypeEnd?: { partId: string; typeId: string; partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }
 
 ## resize_text_note
 
@@ -1413,7 +1498,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## route_into_flex
 
-- route: { idPrefix: string; levelId: string; zone?: string; domain: "duct"|"pipe"|"conduit"|"profile"; size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc" }; elevationMm?: number; system: { id: string; kind: unknown; name?: string }; points: { x: number; y: number; elevationMm?: number }[]; riseStyle?: "45"|"60"|"vertical"|"22.5"; from?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number }; turnAtStart?: boolean; fittings?: object; slopeInPerFt?: number; flow?: "with_points"|"against_points"; pumped?: boolean; insulation?: { kind: "wrap"|"liner"; thicknessMm: number; material?: string; rValue?: number; surface?: "faced"|"spray_coated" } | null }
+- route: { idPrefix: string; levelId: string; zone?: string; domain: "duct"|"pipe"|"conduit"|"profile"; size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }; elevationMm?: number; system: { id: string; kind: unknown; name?: string }; points: { x: number; y: number; elevationMm?: number }[]; riseStyle?: "45"|"60"|"vertical"|"22.5"; from?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number; angleDeg?: number }; turnAtStart?: boolean; fittings?: object; slopeInPerFt?: number; flow?: "with_points"|"against_points"; pumped?: boolean; insulation?: { kind: "wrap"|"liner"; thicknessMm: number; material?: string; rValue?: number; surface?: "faced"|"spray_coated" } | null }
 - to: { partId: string; connectorId: string }
 
 ## route_run
@@ -1422,13 +1507,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - levelId: string
 - zone?: string
 - domain: "duct"|"pipe"|"conduit"|"profile"
-- size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc" }
+- size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }
 - elevationMm?: number
 - system: { id: string; kind: unknown; name?: string }
 - points: { x: number; y: number; elevationMm?: number }[]
 - riseStyle?: "45"|"60"|"vertical"|"22.5"
-- from?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number }
-- to?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number }
+- from?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number; angleDeg?: number }
+- to?: { kind: "part"; partId: string; connectorId: string } | { kind: "run_end"; elementId: string; port: string } | { kind: "run_branch"; segmentId: string; face?: "top"|"bottom"; t?: number; angleDeg?: number }
 - turnAtStart?: boolean
 - capEnd?: boolean
 - fittings?: object
@@ -1452,7 +1537,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - label?: string
 - preserveInstanceParams?: boolean
 - allowDropInstanceParams?: boolean
-- types: { typeId: string; definition: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }[]
+- types: { typeId: string; definition: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }[]
 
 ## set_3d_crop_box
 
@@ -1471,6 +1556,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - viewId: string
 - camera: { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; up: { x: number; y: number; z: number }; fovDeg: number; orthoHeightMm: number }
 - projection?: "perspective"|"orthographic"
+- walkProfile?: { eyeHeightMm: number; bandsMm: number[]; maxStepMm: number } | null
 
 ## set_active_group
 
@@ -1479,6 +1565,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## set_active_phase
 
 - phaseId: string
+
+## set_branch_approvals
+
+- approvals: "each_step"|"none" (each_step: every agent result on a branch asks a person; none: allow unattended work on verified development branches)
+- expected: "each_step"|"none" (The rule in force now (each_step on a model that never set it))
 
 ## set_classification
 
@@ -1598,15 +1689,22 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 - id: string
 - scope: "instance"|"type"
-- zones?: { id: string; name: string; purpose: string; face: "front"|"back"|"left"|"right"|"top"|"bottom"; depth: number | { param: string; scale?: number; add?: number } | { formula: string }; width?: number | { param: string; scale?: number; add?: number } | { formula: string }; height?: number | { param: string; scale?: number; add?: number } | { formula: string }; offset?: number | { param: string; scale?: number; add?: number } | { formula: string }; fromFloor?: boolean; basis?: { code: "nec_110_26"; edition: "2020"|"2023"; voltageToGround: number; condition: 1 | 2 | 3; depthMultiplier?: number }; excludes?: "solid"|"foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string }[]
+- zones?: { id: string; name: string; purpose: string; face: "front"|"back"|"left"|"right"|"top"|"bottom"; depth: number | { param: string; scale?: number; add?: number } | { formula: string }; width?: number | { param: string; scale?: number; add?: number } | { formula: string }; height?: number | { param: string; scale?: number; add?: number } | { formula: string }; offset?: number | { param: string; scale?: number; add?: number } | { formula: string }; fromFloor?: boolean; depthFromFace?: boolean; basis?: { code: "nec_110_26"; edition: "2020"|"2023"; voltageToGround: number; condition: 1 | 2 | 3; depthMultiplier?: number }; excludes?: "solid"|"foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string }[]
 - overrides?: object
 
 ## set_part_host
 
 - ids: string[]
-- host: { kind: "slab"; elementId: string } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | null
+- host: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | null
 - curbMm?: number | null
 - seat?: boolean
+
+## set_part_level
+
+- ids: string[]
+- levelId: string
+- keep?: "offset"|"elevation"
+- host?: { kind: "slab"; elementId: string } | { kind: "linked_wall_face"; linkedModelId: string; globalId: string; start: { x: number; y: number }; end: { x: number; y: number }; wallAxis?: { start: {…}; end: {…} }; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | { kind: "linked"; referenceId: string; globalId?: string; localId?: number; name: string; surface?: "slab"|"roof"; topMm: number } | { kind: "element"; elementId: string; stationMm: number } | { kind: "wall_face"; elementId: string; stationMm: number; side: 1 | -1; faceOffsetMm?: number } | null
 
 ## set_part_position
 
@@ -1618,7 +1716,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - label?: string
 - partIds: string[]
 - typeId: string
-- partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; formula?: string }[]; typeValues: object; instanceParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; formula?: string }[]; connectors: { id: string; label: string; domain: unknown; systemKind: unknown; position: unknown[]; direction: unknown[]; shape: "rect"|"round"|"none"; width?: number | {…} | {…}; height?: number | {…} | {…}; diameter?: number | {…} | {…}; flow?: number | {…} | {…}; voltage?: number | {…} | {…}; poles?: number; loadClass?: string; continuous?: boolean; motorHp?: number | {…} | {…}; flowDirection?: "in"|"out"|"bidirectional"; role?: "source"|"load"|"passthrough"; openAsDesigned?: boolean; widthAxis?: unknown[]; intake?: "hood"|"louver"|"screen"; values?: object; endType?: unknown }[]; geometry: { kind: "box"; center: unknown[]; size: unknown[]; material?: string } | { kind: "cylinder"; center: unknown[]; radius: number | {…} | {…}; height: number | {…} | {…}; axis: "x"|"y"|"z"; material?: string } | { kind: "extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; material?: string }[]; symbol: { kind: "rect"; center: unknown[]; size: unknown[]; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "circle"; center: unknown[]; radius: number | {…} | {…}; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "arc"; center: unknown[]; radius: number | {…} | {…}; startDeg: number; sweepDeg: number; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "line"; from: unknown[]; to: unknown[]; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "polyline"; points: unknown[][]; closed: boolean; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "text"; at: unknown[]; text: string; heightMm: number; anchor?: "start"|"middle"|"end"; uprightOffset?: unknown[]; mask?: boolean; orientation?: "upright"|"with_part"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} }[]; tagFields: string[]; source: { kind: "builtin"; libraryVersion: string } | { kind: "revit"; familyName: string; typeName: string; revitCategory: string; origin?: string; boundingBoxGeometry: boolean } | { kind: "cut_sheet"; fileName: string; fileId?: string } | { kind: "script"; key?: string; version?: string } | { kind: "ifc"; entity: string; typeName: string; boundingBoxGeometry: true }; model?: { schema: 3; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; bodies: {…}[]; joints: {…} | {…} | {…}[]; closures: {…} | {…}[] } | { schema: 2; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[] } | { id: string; referencePlanes: {…}[]; sketches: {…}[]; features: {…} | {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; schema?: unknown }; visualAsset?: { format: "glb"|"gltf"; uri: string; digest?: string; scale?: number; offsetMm?: unknown[]; rotationDeg?: unknown[] }; clearances?: { id: string; name: string; purpose: string; face: "front"|"back"|"left"|"right"|"top"|"bottom"; depth: number | {…} | {…}; width?: number | {…} | {…}; height?: number | {…} | {…}; offset?: number | {…} | {…}; fromFloor?: boolean; basis?: {…}; excludes?: "solid"|"foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string }[]; positions?: { id: string; name: string; role: string; envelopes: {…}[]; values?: object; sweep?: {…} }[]; sections?: { id: string; name: string; role: string; order?: number; partTypeId?: string; quantity?: number; connectorIds?: string[]; ports?: {…}[]; schematic?: {…}; classification?: string; params?: object; curves?: object; scheduleKey?: string }[]; sectionLinks?: { id: string; from: {…} | {…}; to: {…} | {…}; stream?: string; kind?: "flow"|"return"|"bypass"|"control"|"thermal_coupling"|"power"; label?: string }[]; schematic?: { mode?: "auto"|"custom"|"hybrid"; widthMm?: number; heightMm?: number; symbolId?: string; primitives?: {…} | {…} | {…} | {…} | {…} | {…}[]; ports?: {…}[]; labelLines?: string[] }; curves?: object; scheduleKey?: string }
+- partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; showDefaultAsBlank?: boolean; formula?: string }[]; typeValues: object; instanceParams: { name: string; label: string; kind: "number"|"length"|"angle"|"text"|"boolean"|"choice"|"material"; unit?: string; min?: number; max?: number; maxLength?: number; choices?: string[]; required?: boolean; default?: number | string | boolean; showDefaultAsBlank?: boolean; formula?: string }[]; connectors: { id: string; label: string; domain: unknown; systemKind: unknown; position: unknown[]; direction: unknown[]; shape: "rect"|"round"|"none"; width?: number | {…} | {…}; height?: number | {…} | {…}; diameter?: number | {…} | {…}; flow?: number | {…} | {…}; voltage?: number | {…} | {…}; poles?: number; loadClass?: string; continuous?: boolean; motorHp?: number | {…} | {…}; flowDirection?: "in"|"out"|"bidirectional"; role?: "source"|"load"|"passthrough"; openAsDesigned?: boolean; widthAxis?: unknown[]; intake?: "hood"|"louver"|"screen"; values?: object; endType?: unknown }[]; geometry: { kind: "box"; center: unknown[]; size: unknown[]; material?: string } | { kind: "cylinder"; center: unknown[]; radius: number | {…} | {…}; height: number | {…} | {…}; axis: "x"|"y"|"z"; material?: string } | { kind: "extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; material?: string } | { kind: "oriented_extrusion"; profile: unknown[][]; z: number | {…} | {…}; height: number | {…} | {…}; axis: unknown[]; material?: string }[]; symbol: { kind: "rect"; center: unknown[]; size: unknown[]; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "circle"; center: unknown[]; radius: number | {…} | {…}; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "arc"; center: unknown[]; radius: number | {…} | {…}; startDeg: number; sweepDeg: number; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "line"; from: unknown[]; to: unknown[]; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "polyline"; points: unknown[][]; closed: boolean; fill?: "solid"|"mask"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} } | { kind: "text"; at: unknown[]; text: string; heightMm: number; anchor?: "start"|"middle"|"end"; uprightOffset?: unknown[]; mask?: boolean; orientation?: "upright"|"with_part"; units?: "model"|"paper"; minPaperMm?: number; pen?: "thin"|"medium"|"wide"|"heavy"; detailLevels?: "coarse"|"medium"|"fine"[]; upright?: boolean; when?: {…} }[]; tagFields: string[]; source: { kind: "builtin"; libraryVersion: string } | { kind: "revit"; familyName: string; typeName: string; revitCategory: string; origin?: string; boundingBoxGeometry: boolean } | { kind: "cut_sheet"; fileName: string; fileId?: string } | { kind: "script"; key?: string; version?: string } | { kind: "ifc"; entity: string; predefinedType?: string; exportClass?: {…}; typeName: string; boundingBoxGeometry: true }; model?: { schema: 3; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; bodies: {…}[]; joints: {…} | {…} | {…}[]; closures: {…} | {…}[] } | { schema: 2; id: string; referencePlanes: {…}[]; sketches: {…}[]; profiles: {…}[]; features: {…} | {…} | {…} | {…} | {…} | {…} | {…}[]; symbols: {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[] } | { id: string; referencePlanes: {…}[]; sketches: {…}[]; features: {…} | {…}[]; planDisplay: "model"|"symbol"|"both"; types: {…}[]; schema?: unknown }; visualAsset?: { format: "glb"|"gltf"; uri: string; digest?: string; scale?: number; offsetMm?: unknown[]; rotationDeg?: unknown[] }; clearances?: { id: string; name: string; purpose: string; face: "front"|"back"|"left"|"right"|"top"|"bottom"; depth: number | {…} | {…}; width?: number | {…} | {…}; height?: number | {…} | {…}; offset?: number | {…} | {…}; fromFloor?: boolean; depthFromFace?: boolean; basis?: {…}; excludes?: "solid"|"foreign_systems"; toStructure?: boolean; endsAtSuspendedCeiling?: boolean; cite?: string }[]; positions?: { id: string; name: string; role: string; envelopes: {…}[]; values?: object; sweep?: {…} }[]; sections?: { id: string; name: string; role: string; order?: number; partTypeId?: string; quantity?: number; connectorIds?: string[]; ports?: {…}[]; schematic?: {…}; classification?: string; params?: object; curves?: object; scheduleKey?: string }[]; sectionLinks?: { id: string; from: {…} | {…}; to: {…} | {…}; stream?: string; kind?: "flow"|"return"|"bypass"|"control"|"thermal_coupling"|"power"; label?: string }[]; schematic?: { mode?: "auto"|"custom"|"hybrid"; widthMm?: number; heightMm?: number; symbolId?: string; primitives?: {…} | {…} | {…} | {…} | {…} | {…}[]; ports?: {…}[]; labelLines?: string[] }; curves?: object; scheduleKey?: string }
 
 ## set_pipe_insulation
 
@@ -1648,6 +1746,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - values: object
 - define?: { key: string; label: string; valueType: "text"|"date"|"choice"; choices?: string[] }[]
 
+## set_project_publication
+
+- claims: { field: "client_address"|"site_location"|"official_contact"|"contract_id"|"drawing_project_code"; source: { documentId: string; revision: string; digest: string; locator: {…} | {…} }; state: "confirmed"; value: string; use: "registry-only"|"draft-paper"; reviewRef: string } | { field: "client_address"|"site_location"|"official_contact"|"contract_id"|"drawing_project_code"; source: { documentId: string; revision: string; digest: string; locator: {…} | {…} }; state: "unconfirmed"; aliasOf?: "client_address"|"site_location"|"official_contact"|"contract_id"|"drawing_project_code" } | { field: "client_address"|"site_location"|"official_contact"|"contract_id"|"drawing_project_code"; source: { documentId: string; revision: string; digest: string; locator: {…} | {…} }; state: "masked" }[]
+- draft?: { number: string; name: string }
+- expectedRevision: number
+- reviewDigest: string
+
 ## set_question_status
 
 - questionIds: string[]
@@ -1672,11 +1777,20 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - by: string
 - at?: string
 
+## set_routing_zone_rules
+
+- rules: { id: string; label: string; severity: "error"|"warning"|"info"; citation: { source: string; note?: string }; appliesTo: { domains?: "duct"|"pipe"|"conduit"|"profile"[]; discipline?: string; services?: string[]; systems?: string[]; materials?: string[]; elementClasses?: string[] }; allowedZones: "wall_cavity"|"service_chase"|"ceiling_plenum"|"under_slab"|"shaft"|"service_space"[]; disallowedWallTags?: string[]; exemptSpacePatterns?: string[]; plenumClearanceMm?: number; serviceChases?: { wallIds: unknown[]; maxGapMm: number; clearanceMm: number }[]; wallFaceClearanceMm?: number; wallCavityToleranceMm?: number; setBy?: { name: string; at: string } }[]
+
 ## set_run_insulation
 
 - elementId: string
 - insulation: { kind: "wrap"|"liner"; thicknessMm: number; material?: string; rValue?: number; surface?: "faced"|"spray_coated" } | null
 - scope: "piece"|"run"|"system"
+
+## set_run_support
+
+- partId: string
+- segmentId: string | null
 
 ## set_sheet_properties
 
@@ -1684,7 +1798,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - number?: string
 - name?: string
 - titleBlock?: "arch_d_mutinybim"|"ansi_b_mutinybim"|"iso_a0_mutinybim"|"iso_a1_mutinybim"|"iso_a2_mutinybim"|"iso_a3_mutinybim"|"iso_a4_mutinybim"
-- titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; paperName: string; paperMm: {…}; marginsMm: {…}; stripWidthMm: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } } | null
+- titleBlockRow?: { id: string; revision: number; name: string; definition: { schema: 1; paperName: string; paperMm: {…}; marginsMm: {…}; orientation?: "right"|"bottom"; stripWidthMm?: number; stripHeightMm?: number; colors: {…}; fonts: {…}; lines: {…}; slots: {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…} | {…}[] } } | null
 - fields?: object
 - fieldReplace?: object
 - revisions?: { number: string; date: string; description: string }[]
@@ -1712,7 +1826,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 
 ## set_site_visual_context
 
-- imageryDrape?: { uri: string; boundsMm: { minX: number; minY: number; maxX: number; maxY: number }; opacity?: number } | null
+- imageryDrape?: { uri: string; boundsMm: { minX: number; minY: number; maxX: number; maxY: number }; opacity?: number; rotationDeg?: number; attribution?: string; provider?: string; capturedOn?: string; license?: string } | null
 - surroundingMassing?: { id: string; label?: string; outline: { x: number; y: number }[]; baseElevationMm?: number; heightMm: number; materialId?: string }[] | null
 - scatterGroups?: { id: string; assetId: string; label?: string; instances: { x: number; y: number; z?: number; scale?: number; rotationDeg?: number }[] }[] | null
 - decals?: { id: string; label?: string; imageUri: string; positionMm: { x: number; y: number; z: number }; normal: { x: number; y: number; z: number }; widthMm: number; heightMm: number; rotationDeg?: number; opacity?: number; roughness?: number; kind?: "signage"|"artwork"|"marking"|"pavement"|"custom" }[] | null
@@ -1802,9 +1916,10 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## set_view_properties
 
 - viewId: string
-- props: { level?: string; levelElevationMm?: number; scale?: number; cutHeightMm?: number; viewDepthMm?: number; viewBottomMm?: number | null; viewTopMm?: number | null; viewTopRef?: "associated_level"|"level_above"|"unlimited" | null; showFloorUnderlay?: boolean; viewTemplateId?: string | null; browserGroup?: string | null; sortOrder?: number|null; discipline?: string|null; hiddenCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; hiddenElementIds?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean; hiddenDraftingCategories?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"[]; hiddenDrafting?: "run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"[]; hideDrafting?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"|"run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"|"pipe_labels"|"room_labels"[]; references?: object; linkedHiddenLines?: boolean; linkedMinObjectMm?: number; detailLevel?: "coarse"|"medium"|"fine"; showLineCodes?: boolean; offsetStackedRuns?: boolean; showReferenceDisciplines?: string[]; symbolScale?: number; visualStyle?: "wireframe"|"hidden_line"|"shaded"|"shaded_edges"|"realistic"; showHiddenLines?: boolean; hiddenLineCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; lineWeights?: object; categoryOverrides?: object; cutPattern?: "cross"|"solid"|"hatch"; section?: { start: {…}; end: {…}; direction: 1 | -1; depthMm: number; headExtMm?: number; tailExtMm?: number; splitGap?: boolean; referencingViewId?: string; showInDisciplines?: string[] }; profile?: { horizontalScale: number; verticalScale: number; startStationMm: number; endStationMm: number; minElevationMm: number; maxElevationMm: number; stationMajorStepMm?: number; elevationMajorStepMm?: number; stationStyle?: "us_feet"|"metric"; alignmentId?: string; series?: {…}[]; structures?: {…}[]; runs?: {…}[]; crossings?: {…}[]; bands?: {…}[] }; cropView?: boolean; cropPolygon?: { x: number; y: number }[] | null; showCropBox?: boolean; annotationCrop?: boolean; annotationCropOffsetMm?: number; levelLeftExtMm?: number; levelRightExtMm?: number; phaseId?: string; phaseFilterId?: string; groupDisplay?: object; orientation?: "plan_north"|"true_north"|"working_angle"; workingAngleDeg?: number | null; projection?: "perspective"|"orthographic"; schedule?: { category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"|"sheet_list"|"duct"|"pipe"; title?: string; columns: {…}[]; sort?: {…}[]; filters?: {…}[]; level?: string; itemize?: boolean; textSizeMm?: number; emptyText?: string; graphics?: {…} }; formSchedule?: { kind: string; elementId?: string; template: {…}; rules?: string; textSizeMm?: number; emptyText?: string; templateSource?: {…}; graphics?: {…} }; scheduleV2?: { name: string; source: {…} | {…} | {…}; columns: {…} | {…} | {…} | {…} | {…}[]; filters: {…}[]; sort: {…}[]; groups: {…}[]; grandTotals: boolean; itemize: boolean; presentation: {…} | {…}; display: {…}; pins?: {…}[]; footerNotes?: string[] }; diagram?: { kind: string; hints?: {…} }; diagramHints?: { orientation?: "vertical"|"horizontal"; style?: "flat"|"box3d"; detail?: "full"|"schematic"; order?: object; pins?: object; sections?: {…}[]; futureSpaces?: object; hidden?: string[]; roots?: string[]; utility?: boolean; showWarnings?: boolean; showLoads?: boolean; showLinkLoads?: boolean; labels?: object; title?: string; notes?: string[]; systemKinds?: string[]; pipeLabels?: "size"|"load"|"slope"|"invert"|"length"[]; showCapacity?: boolean; highlightCriticalPath?: boolean; textOffsets?: object; faultCurrent?: boolean; lengthMode?: "explicit"|"shortest"|"manhattan"; minLoadRatingA?: number; phaseScope?: "all"|"new"|"existing"|"demolition"; includeEquipmentIds?: string[]; excludeEquipmentIds?: string[]; maxWidthMm?: number; compact?: boolean; showInternalSections?: boolean; showControls?: boolean; systemScope?: string }; linkedElementIds?: string[] | null; linkedSystemIds?: string[] | null; lastReviewedRevision?: number | null; atmosphere?: { lightingPreset?: "morning"|"noon"|"afternoon"|"evening"|"dusk"|"night"|"night_blackout"|"overcast"; useSolarTime?: boolean; localTimeHours?: number; dayOfYear?: number; hdriMode?: "auto"|"overcast"|"golden_hour"|"studio"|"custom"; hdriUri?: string | null; hdriIntensity?: number; hdriRotationDeg?: number; hdriAsBackground?: boolean; exposureOffset?: number; emitterDimmer?: number; emitterColorTempK?: number | null; interiorSpotShadows?: boolean; siteContext?: {…} } | null }
+- props: { level?: string; levelElevationMm?: number; scale?: number; cutHeightMm?: number; viewDepthMm?: number; viewBottomMm?: number | null; viewTopMm?: number | null; viewTopRef?: "associated_level"|"level_above"|"unlimited" | null; showFloorUnderlay?: boolean; siteImagery?: { show: boolean; opacityPct?: number; halftone?: boolean } | null; viewTemplateId?: string | null; browserGroup?: string | null; sortOrder?: number|null; discipline?: string|null; hiddenCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; hiddenElementIds?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean; hiddenDraftingCategories?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"[]; hiddenDrafting?: "run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"[]; hideDrafting?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"|"run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"|"pipe_labels"|"room_labels"[]; references?: object; linkedHiddenLines?: boolean; linkedMinObjectMm?: number; detailLevel?: "coarse"|"medium"|"fine"; showLineCodes?: boolean; offsetStackedRuns?: boolean; stackedRunSpacingMm?: number; stackedRunCallout?: boolean; showReferenceDisciplines?: string[]; symbolScale?: number; visualStyle?: "wireframe"|"hidden_line"|"shaded"|"shaded_edges"|"realistic"; showHiddenLines?: boolean; hiddenLineCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; lineWeights?: object; categoryOverrides?: object; cutPattern?: "cross"|"solid"|"hatch"; section?: { start: {…}; end: {…}; direction: 1 | -1; depthMm: number; headExtMm?: number; tailExtMm?: number; splitGap?: boolean; referencingViewId?: string; showInDisciplines?: string[] }; profile?: { horizontalScale: number; verticalScale: number; startStationMm: number; endStationMm: number; minElevationMm: number; maxElevationMm: number; stationMajorStepMm?: number; elevationMajorStepMm?: number; stationStyle?: "us_feet"|"metric"; alignmentId?: string; series?: {…}[]; structures?: {…}[]; runs?: {…}[]; crossings?: {…}[]; bands?: {…}[] }; cropView?: boolean; cropPolygon?: { x: number; y: number }[] | null; showCropBox?: boolean; annotationCrop?: boolean; annotationCropOffsetMm?: number; levelLeftExtMm?: number; levelRightExtMm?: number; phaseId?: string; phaseFilterId?: string; groupDisplay?: object; orientation?: "plan_north"|"true_north"|"working_angle"; workingAngleDeg?: number | null; projection?: "perspective"|"orthographic"; schedule?: { category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"|"sheet_list"|"duct"|"pipe"; title?: string; columns: {…}[]; sort?: {…}[]; filters?: {…}[]; level?: string; itemize?: boolean; textSizeMm?: number; emptyText?: string; graphics?: {…} }; formSchedule?: { kind: string; elementId?: string; template: {…}; rules?: string; textSizeMm?: number; emptyText?: string; templateSource?: {…}; graphics?: {…} }; scheduleV2?: { name: string; source: {…} | {…} | {…} | {…}; columns: {…} | {…} | {…} | {…} | {…}[]; filters: {…}[]; sort: {…}[]; groups: {…}[]; grandTotals: boolean; itemize: boolean; presentation: {…} | {…}; display: {…}; pins?: {…}[]; footerNotes?: string[] }; diagram?: { kind: string; hints?: {…} }; diagramHints?: { orientation?: "vertical"|"horizontal"; style?: "flat"|"box3d"; detail?: "full"|"schematic"; order?: object; pins?: object; sections?: {…}[]; futureSpaces?: object; hidden?: string[]; roots?: string[]; utility?: boolean; showWarnings?: boolean; showLoads?: boolean; showLinkLoads?: boolean; labels?: object; title?: string; notes?: string[]; systemKinds?: string[]; pipeLabels?: "size"|"load"|"slope"|"invert"|"length"[]; showCapacity?: boolean; highlightCriticalPath?: boolean; textOffsets?: object; faultCurrent?: boolean; lengthMode?: "explicit"|"shortest"|"manhattan"; minLoadRatingA?: number; phaseScope?: "all"|"new"|"existing"|"demolition"; includeEquipmentIds?: string[]; excludeEquipmentIds?: string[]; maxWidthMm?: number; compact?: boolean; sheetIndex?: number; sheetCount?: number; sheetNumbers?: string[]; showInternalSections?: boolean; showControls?: boolean; systemScope?: string }; linkedElementIds?: string[] | null; linkedSystemIds?: string[] | null; lastReviewedRevision?: number | null; atmosphere?: { lightingPreset?: "morning"|"noon"|"afternoon"|"evening"|"dusk"|"night"|"night_blackout"|"overcast"; useSolarTime?: boolean; localTimeHours?: number; dayOfYear?: number; hdriMode?: "auto"|"overcast"|"golden_hour"|"studio"|"custom"; hdriUri?: string | null; hdriIntensity?: number; hdriRotationDeg?: number; hdriAsBackground?: boolean; exposureOffset?: number; emitterDimmer?: number; emitterColorTempK?: number | null; interiorSpotShadows?: boolean; siteContext?: {…} } | null; flythrough?: { fps: number; shots: {…}[]; titleCards?: {…}[]; soundtrack?: {…} } | null }
 - crop?: { min: { x: number; y: number }; max: { x: number; y: number } }
 - keepViewportCenter?: boolean
+- resetTemplateProps?: boolean
 
 ## set_viewport_north_arrow
 
@@ -1873,6 +1988,13 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - onto: string
 - idPrefix: string
 
+## struct.create_column_head_contact
+
+- id: string
+- columnId: string
+- targetId: string
+- clearanceMm?: number
+
 ## supersede_determination
 
 - determinationId: string
@@ -1910,6 +2032,20 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - note?: string
 - at?: string
 
+## trim_extend_runs
+
+- mode: "corner"|"single"|"multiple"|"axis"
+- primaryId: string
+- targetIds?: string[]
+- keepSide?: "auto"|"start"|"end"
+- idPrefix?: string
+- end?: "start"|"end"|"top"|"bottom"
+- toHeightMm?: number
+- byMm?: number
+- toFittingId?: string
+- closeWith?: "auto"|"elbow"|"cap"
+- cap?: boolean
+
 ## undemolish_elements
 
 - ids: string[]
@@ -1944,12 +2080,12 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - closed?: boolean
 - ccw?: boolean
 - fill?: { pattern: "solid"|"diagonal"|"diagonal_reverse"|"crosshatch"|"horizontal"|"vertical"|"dots"|"concrete"|"earth"|"insulation_rigid"|"masonry"|"steel_section"|"gravel"|"sand"|"gypsum"|"wood_grain"|"metal_deck"|"roofing_membrane"|"acoustic"; spacingMm?: number; grey?: number; tone?: "ink"|"halftone"|"screened"; masking?: boolean; boundary?: boolean }
-- component?: { symbolId: string; widthMm?: number; heightMm?: number; rotationDeg?: number; mirror?: boolean; spacingMm?: number }
+- component?: { symbolId: string; widthMm?: number; heightMm?: number; rotationDeg?: number; mirror?: boolean; spacingMm?: number; options?: object }
 - batt?: { thicknessMm: number }
 - category?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"
 - detailGroup?: string | null
 - pinned?: boolean
-- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId: string; name: string; mime: "image/png"|"image/jpeg" } }
+- figure?: { kind: "chart"; chart: string; params?: object; title?: string } | { kind: "image"; image: { fileId?: string; uri?: string; name: string; mime: "image/png"|"image/jpeg" } }
 
 ## update_group
 
@@ -1964,6 +2100,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - levelId: string
 - name?: string
 - elevationMm?: number
+- buildingStory?: boolean|null
 
 ## update_phase
 
@@ -2034,7 +2171,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - description?: string | null
 - viewTypes?: "floor_plan"|"ceiling_plan"|"section"|"elevation"|"three_d"|"detail"|"schedule"|"profile"[] | null
 - locks?: "view_range"|"category_overrides"|"detail_level"|"visual_style"|"discipline"|"annotations"|"pack_props"[]
-- props?: { level?: string; levelElevationMm?: number; scale?: number; cutHeightMm?: number; viewDepthMm?: number; viewBottomMm?: number | null; viewTopMm?: number | null; viewTopRef?: "associated_level"|"level_above"|"unlimited" | null; showFloorUnderlay?: boolean; viewTemplateId?: string | null; browserGroup?: string | null; sortOrder?: number|null; discipline?: string|null; hiddenCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; hiddenElementIds?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean; hiddenDraftingCategories?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"[]; hiddenDrafting?: "run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"[]; hideDrafting?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"|"run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"|"pipe_labels"|"room_labels"[]; references?: object; linkedHiddenLines?: boolean; linkedMinObjectMm?: number; detailLevel?: "coarse"|"medium"|"fine"; showLineCodes?: boolean; offsetStackedRuns?: boolean; showReferenceDisciplines?: string[]; symbolScale?: number; visualStyle?: "wireframe"|"hidden_line"|"shaded"|"shaded_edges"|"realistic"; showHiddenLines?: boolean; hiddenLineCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; lineWeights?: object; categoryOverrides?: object; cutPattern?: "cross"|"solid"|"hatch"; section?: { start: {…}; end: {…}; direction: 1 | -1; depthMm: number; headExtMm?: number; tailExtMm?: number; splitGap?: boolean; referencingViewId?: string; showInDisciplines?: string[] }; profile?: { horizontalScale: number; verticalScale: number; startStationMm: number; endStationMm: number; minElevationMm: number; maxElevationMm: number; stationMajorStepMm?: number; elevationMajorStepMm?: number; stationStyle?: "us_feet"|"metric"; alignmentId?: string; series?: {…}[]; structures?: {…}[]; runs?: {…}[]; crossings?: {…}[]; bands?: {…}[] }; cropView?: boolean; cropPolygon?: { x: number; y: number }[] | null; showCropBox?: boolean; annotationCrop?: boolean; annotationCropOffsetMm?: number; levelLeftExtMm?: number; levelRightExtMm?: number; phaseId?: string; phaseFilterId?: string; groupDisplay?: object; orientation?: "plan_north"|"true_north"|"working_angle"; workingAngleDeg?: number | null; projection?: "perspective"|"orthographic"; schedule?: { category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"|"sheet_list"|"duct"|"pipe"; title?: string; columns: {…}[]; sort?: {…}[]; filters?: {…}[]; level?: string; itemize?: boolean; textSizeMm?: number; emptyText?: string; graphics?: {…} }; formSchedule?: { kind: string; elementId?: string; template: {…}; rules?: string; textSizeMm?: number; emptyText?: string; templateSource?: {…}; graphics?: {…} }; scheduleV2?: { name: string; source: {…} | {…} | {…}; columns: {…} | {…} | {…} | {…} | {…}[]; filters: {…}[]; sort: {…}[]; groups: {…}[]; grandTotals: boolean; itemize: boolean; presentation: {…} | {…}; display: {…}; pins?: {…}[]; footerNotes?: string[] }; diagram?: { kind: string; hints?: {…} }; diagramHints?: { orientation?: "vertical"|"horizontal"; style?: "flat"|"box3d"; detail?: "full"|"schematic"; order?: object; pins?: object; sections?: {…}[]; futureSpaces?: object; hidden?: string[]; roots?: string[]; utility?: boolean; showWarnings?: boolean; showLoads?: boolean; showLinkLoads?: boolean; labels?: object; title?: string; notes?: string[]; systemKinds?: string[]; pipeLabels?: "size"|"load"|"slope"|"invert"|"length"[]; showCapacity?: boolean; highlightCriticalPath?: boolean; textOffsets?: object; faultCurrent?: boolean; lengthMode?: "explicit"|"shortest"|"manhattan"; minLoadRatingA?: number; phaseScope?: "all"|"new"|"existing"|"demolition"; includeEquipmentIds?: string[]; excludeEquipmentIds?: string[]; maxWidthMm?: number; compact?: boolean; showInternalSections?: boolean; showControls?: boolean; systemScope?: string }; linkedElementIds?: string[] | null; linkedSystemIds?: string[] | null; lastReviewedRevision?: number | null; atmosphere?: { lightingPreset?: "morning"|"noon"|"afternoon"|"evening"|"dusk"|"night"|"night_blackout"|"overcast"; useSolarTime?: boolean; localTimeHours?: number; dayOfYear?: number; hdriMode?: "auto"|"overcast"|"golden_hour"|"studio"|"custom"; hdriUri?: string | null; hdriIntensity?: number; hdriRotationDeg?: number; hdriAsBackground?: boolean; exposureOffset?: number; emitterDimmer?: number; emitterColorTempK?: number | null; interiorSpotShadows?: boolean; siteContext?: {…} } | null }
+- props?: { level?: string; levelElevationMm?: number; scale?: number; cutHeightMm?: number; viewDepthMm?: number; viewBottomMm?: number | null; viewTopMm?: number | null; viewTopRef?: "associated_level"|"level_above"|"unlimited" | null; showFloorUnderlay?: boolean; siteImagery?: { show: boolean; opacityPct?: number; halftone?: boolean } | null; viewTemplateId?: string | null; browserGroup?: string | null; sortOrder?: number|null; discipline?: string|null; hiddenCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; hiddenElementIds?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean; hiddenDraftingCategories?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"[]; hiddenDrafting?: "run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"[]; hideDrafting?: "detail_lines"|"hatching"|"masking"|"components"|"insulation"|"text"|"dimensions"|"tags"|"callouts"|"clouds"|"run_labels"|"run_insulation"|"part_marks"|"space_labels"|"explicit_tags"|"pipe_labels"|"room_labels"[]; references?: object; linkedHiddenLines?: boolean; linkedMinObjectMm?: number; detailLevel?: "coarse"|"medium"|"fine"; showLineCodes?: boolean; offsetStackedRuns?: boolean; stackedRunSpacingMm?: number; stackedRunCallout?: boolean; showReferenceDisciplines?: string[]; symbolScale?: number; visualStyle?: "wireframe"|"hidden_line"|"shaded"|"shaded_edges"|"realistic"; showHiddenLines?: boolean; hiddenLineCategories?: "duct"|"duct_fitting"|"pipe"|"air_terminal"|"equipment"|"walls"|"doors_windows"|"rooms"|"grids"|"structure"|"tags"|"dimensions"|"electrical_devices"|"lighting_fixtures"|"electrical_equipment"|"insulation"|"opening_tags"|"run_labels"|"part_marks"|"space_labels"|"explicit_tags"[]; lineWeights?: object; categoryOverrides?: object; cutPattern?: "cross"|"solid"|"hatch"; section?: { start: {…}; end: {…}; direction: 1 | -1; depthMm: number; headExtMm?: number; tailExtMm?: number; splitGap?: boolean; referencingViewId?: string; showInDisciplines?: string[] }; profile?: { horizontalScale: number; verticalScale: number; startStationMm: number; endStationMm: number; minElevationMm: number; maxElevationMm: number; stationMajorStepMm?: number; elevationMajorStepMm?: number; stationStyle?: "us_feet"|"metric"; alignmentId?: string; series?: {…}[]; structures?: {…}[]; runs?: {…}[]; crossings?: {…}[]; bands?: {…}[] }; cropView?: boolean; cropPolygon?: { x: number; y: number }[] | null; showCropBox?: boolean; annotationCrop?: boolean; annotationCropOffsetMm?: number; levelLeftExtMm?: number; levelRightExtMm?: number; phaseId?: string; phaseFilterId?: string; groupDisplay?: object; orientation?: "plan_north"|"true_north"|"working_angle"; workingAngleDeg?: number | null; projection?: "perspective"|"orthographic"; schedule?: { category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"|"sheet_list"|"duct"|"pipe"; title?: string; columns: {…}[]; sort?: {…}[]; filters?: {…}[]; level?: string; itemize?: boolean; textSizeMm?: number; emptyText?: string; graphics?: {…} }; formSchedule?: { kind: string; elementId?: string; template: {…}; rules?: string; textSizeMm?: number; emptyText?: string; templateSource?: {…}; graphics?: {…} }; scheduleV2?: { name: string; source: {…} | {…} | {…} | {…}; columns: {…} | {…} | {…} | {…} | {…}[]; filters: {…}[]; sort: {…}[]; groups: {…}[]; grandTotals: boolean; itemize: boolean; presentation: {…} | {…}; display: {…}; pins?: {…}[]; footerNotes?: string[] }; diagram?: { kind: string; hints?: {…} }; diagramHints?: { orientation?: "vertical"|"horizontal"; style?: "flat"|"box3d"; detail?: "full"|"schematic"; order?: object; pins?: object; sections?: {…}[]; futureSpaces?: object; hidden?: string[]; roots?: string[]; utility?: boolean; showWarnings?: boolean; showLoads?: boolean; showLinkLoads?: boolean; labels?: object; title?: string; notes?: string[]; systemKinds?: string[]; pipeLabels?: "size"|"load"|"slope"|"invert"|"length"[]; showCapacity?: boolean; highlightCriticalPath?: boolean; textOffsets?: object; faultCurrent?: boolean; lengthMode?: "explicit"|"shortest"|"manhattan"; minLoadRatingA?: number; phaseScope?: "all"|"new"|"existing"|"demolition"; includeEquipmentIds?: string[]; excludeEquipmentIds?: string[]; maxWidthMm?: number; compact?: boolean; sheetIndex?: number; sheetCount?: number; sheetNumbers?: string[]; showInternalSections?: boolean; showControls?: boolean; systemScope?: string }; linkedElementIds?: string[] | null; linkedSystemIds?: string[] | null; lastReviewedRevision?: number | null; atmosphere?: { lightingPreset?: "morning"|"noon"|"afternoon"|"evening"|"dusk"|"night"|"night_blackout"|"overcast"; useSolarTime?: boolean; localTimeHours?: number; dayOfYear?: number; hdriMode?: "auto"|"overcast"|"golden_hour"|"studio"|"custom"; hdriUri?: string | null; hdriIntensity?: number; hdriRotationDeg?: number; hdriAsBackground?: boolean; exposureOffset?: number; emitterDimmer?: number; emitterColorTempK?: number | null; interiorSpotShadows?: boolean; siteContext?: {…} } | null; flythrough?: { fps: number; shots: {…}[]; titleCards?: {…}[]; soundtrack?: {…} } | null }
 
 ## upsert_operating_schedule
 

@@ -14,6 +14,7 @@ import {
   readModelSettings,
   validationStateOf,
   buildPointReads,
+  managedRecordsChanged,
   VALIDATION_STATE_VERSION,
   type BimElement,
   type BranchState,
@@ -32,6 +33,7 @@ import {
   agentOnBehalfOf,
   authorizationModelId,
   keyReusedOutcome,
+  managerOnlyRefusal,
   mergeHistory,
   historyMissing,
   rememberAnswer,
@@ -177,10 +179,32 @@ export async function loadHeadTimed(sql: Sql | Tx, modelId: string, pageSize = B
   return { head, timings: { modelRowMs: t1 - t0, elementsMs: t2 - t1, connectionsMs: t3 - t2, buildMs: performance.now() - t3, elements: elements.length, pages } };
 }
 
+export interface PgPendingCommit {
+  readonly modelId: string;
+  /** Creation timestamp as database text, including sub-millisecond precision. */
+  readonly epoch: string;
+  readonly owner: string;
+  readonly generation: number;
+  readonly changeset: Changeset;
+  readonly outcome: CommitOutcome;
+}
+
 export interface PgStoreOptions {
   readonly modelId: string;
   /** Native membership and author decisions use the base authority row as their common lock. */
   readonly nativeSaveOrder?: boolean;
+  /**
+   * Trusted host only. Opts this store into serial, locked writes. After a
+   * successful decision, await host SQL against the locked predecessor before
+   * writing the model, changeset and outcome. Throw to roll back the transaction.
+   * Rejections and idempotent replays skip this callback. The host must check
+   * replay authorization separately.
+   *
+   * Use only the supplied transaction, with the writer's existing privileges.
+   * No external effects, transaction control or changes to model tables.
+   * The detached event cannot change the cached or published changeset.
+   */
+  readonly beforeCommitWrite?: (tx: Tx, event: PgPendingCommit) => Promise<void>;
   /** This process (config.owner): unique per start. */
   readonly owner: string;
   readonly ownerMachine: string | null;
@@ -253,7 +277,7 @@ const NO_STORAGE_FEATURES: StorageFeatures = {
 // The epoch (created_at) is compared as text: the driver turns a timestamptz
 // parameter into a JS Date, which drops the microseconds, and nothing matches.
 export class PostgresCommitStore implements PipelinedCommitStore {
-  get allowsGroupCommit(): boolean { return !this.opts.nativeSaveOrder; }
+  get allowsGroupCommit(): boolean { return !this.opts.nativeSaveOrder && !this.opts.beforeCommitWrite; }
   private cache: CachedHead | null = null;
   private headLoading: Promise<CachedHead> | null = null;
   private recent: Changeset[] = [];
@@ -471,6 +495,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
     commandDigest?: string,
   ): LocalDecision {
     if (this.opts.nativeSaveOrder) return { kind: "fallback", reason: "native_membership" };
+    if (this.opts.beforeCommitWrite) return { kind: "fallback", reason: "commit_participant" };
     const term = this.term;
     if (!term || term.generation !== generation) throw new StaleLeaseError(generation, term?.generation ?? -1);
     const prior = this.answered.get(idempotencyKey);
@@ -506,8 +531,10 @@ export class PostgresCommitStore implements PipelinedCommitStore {
    * batch is never written twice.
    */
   async flush(generation: number, commits: readonly DecidedCommit[]): Promise<void> {
-    if (this.opts.nativeSaveOrder) {
-      if (commits.length) throw new Error("Native saves must use the membership-ordered transaction.");
+    if (!this.allowsGroupCommit) {
+      if (commits.length) throw new Error(this.opts.nativeSaveOrder
+        ? "Native saves must use the membership-ordered transaction."
+        : "Commit participants require a locked transaction.");
       return;
     }
     const term = this.term;
@@ -645,7 +672,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
     const term = this.term;
     if (!term || term.generation !== generation) throw new StaleLeaseError(generation, term?.generation ?? -1);
     this.count("attempt");
-    if (this.opts.nativeSaveOrder) return this.lockedTransact(term, idempotencyKey, baseRevision, decide, actorId, commandDigest);
+    if (!this.allowsGroupCommit) return this.lockedTransact(term, idempotencyKey, baseRevision, decide, actorId, commandDigest);
     try {
       const fast = await this.fastCommit(term, idempotencyKey, baseRevision, decide, actorId, commandDigest);
       if (fast) return fast;
@@ -964,6 +991,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
       // Membership writers take this row FOR UPDATE. Read roles in a fresh statement after any lock wait.
       let authorizationRevision: string | undefined;
       let mayWrite = true;
+      let mayManage = true;
       if (this.opts.nativeSaveOrder) {
         const [authority] = await tx<{ revision: string }[]>`
           select authorization_revision::text as revision from bim.model_authority
@@ -975,6 +1003,7 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         }
         authorizationRevision = authority.revision;
         mayWrite = grant.canWrite;
+        mayManage = grant.canManage;
       }
       const stamp = (value: CommitOutcome): CommitOutcome => withCommandDigest(
         authorizationRevision === undefined ? value : { ...value, authorizationRevision }, commandDigest,
@@ -1031,9 +1060,14 @@ export class PostgresCommitStore implements PipelinedCommitStore {
         this.adopt(head);
       }
       const sinceBase = read.since.filter((c) => c.revision > baseRevision);
-      const decision: CommitDecision = mayWrite ? decide(head.model, sinceBase) : {
+      let decision: CommitDecision = mayWrite ? decide(head.model, sinceBase) : {
         ok: false, error: { code: "forbidden", message: "Your role allows viewing this copy. Your change was not saved.", elementIds: [] },
       };
+      // The role read in this transaction decides, so a manager role removed after the socket opened can't land a manager-only change.
+      if (decision.ok && !mayManage) {
+        const managed = managedRecordsChanged(decision.changeset);
+        if (managed.length > 0) decision = { ok: false, error: { code: "forbidden", message: managerOnlyRefusal(managed), elementIds: managed.map((r) => r.id) } };
+      }
 
       if (!decision.ok) {
         const outcome = stamp({ status: "rejected", error: decision.error, conflict: decision.conflict });
@@ -1052,6 +1086,13 @@ export class PostgresCommitStore implements PipelinedCommitStore {
       const cs = decision.changeset;
       const outcome = stamp({ status: "committed", revision: cs.revision, rebased: cs.rebased });
       const patch = this.patchFor(cs, head.model);
+      if (this.opts.beforeCommitWrite) {
+        await this.opts.beforeCommitWrite(tx, {
+          modelId: id, epoch: m.epoch, owner: term.owner, generation: term.generation,
+          changeset: structuredClone(cs), outcome: structuredClone(outcome),
+        });
+      }
+      // The SQL lease fence below also covers time spent in the host callback.
       // One statement: batch-upsert the changed elements, append the changeset,
       // advance the head and record the outcome, all behind the lease fence.
       const [written] = await tx<{ advanced: string }[]>`

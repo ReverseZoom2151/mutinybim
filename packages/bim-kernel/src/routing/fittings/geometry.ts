@@ -1,8 +1,10 @@
 import { asElementId, type BimElement } from "../../types";
-import { add3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
-import type { RunFitting, RunPoint, RunSegment, RunSize } from "../types";
-import { pipeFittingBody } from "../pipe/geometry";
-import { pipeDims } from "../pipe/specs";
+import { add3, dir3, dot3, hostedPoints, len3, p3, portInfo, scale3, segmentAxis, sub3, unit3 } from "../geometry";
+import { isBranchTakeoff } from "../topology";
+import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
+import { activePackSet } from "../../packs/scope";
+import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "../../packs/set";
+import { drawnWidth, pipeFittingBody } from "../pipe/geometry";
 import { resolveFitting, type FittingFamily, type ResolvedFitting } from "./library";
 
 /**
@@ -29,6 +31,8 @@ export interface Ring {
   readonly a: RunPoint;
   readonly b: RunPoint;
   readonly shape: RingShape;
+  /** Intersect the nominal opening with the host along the branch normal. */
+  readonly saddle?: { radius: number; normal: RunPoint; across: RunPoint; origin: RunPoint };
 }
 
 export interface Tube {
@@ -104,6 +108,10 @@ export const RISER_DEFAULT_WIDTH_AXIS: RunPoint = p3(0, 1, 0);
 export function riserWidthAxis(elements: Elements, seg: RunSegment, seen: Set<string> = new Set()): RunPoint | null {
   const u = unit3(sub3(seg.end, seg.start));
   if (!isPlumb(u)) return unit3(cross3(Z, u));
+  if (seg.widthAxis) {
+    const h = Math.hypot(seg.widthAxis.x, seg.widthAxis.y);
+    if (h > 1e-6) return dir3({ x: seg.widthAxis.x / h, y: seg.widthAxis.y / h, z: 0 });
+  }
   if (seen.has(seg.id)) return null;
   seen.add(seg.id);
   for (const port of ["start", "end"] as const) {
@@ -153,12 +161,12 @@ function linkedWidthAxisOf(elements: Elements, f: Pick<RunFitting, "id">, port: 
   return el?.kind === "run_segment" ? riserWidthAxis(elements, el, new Set([f.id])) : null;
 }
 
-/** Where a route being drawn would join a run: an open end, or a branch of `size` cut into a trunk's side at `s` from its start. */
+/** Where a route being drawn would join a run: an open end, or a branch of `size` cut into a trunk's face or side at `s` from its start. */
 export type RouteJoin =
   | { readonly kind: "run_end"; readonly elementId: string; readonly port: string }
-  | { readonly kind: "run_branch"; readonly segmentId: string; readonly s: number; readonly side: 1 | -1; readonly size: RunSize };
+  | { readonly kind: "run_branch"; readonly segmentId: string; readonly s: number; readonly side: 1 | -1; readonly size: RunSize; readonly face?: "top" | "bottom"; readonly t?: number };
 
-/** The face a route would meet (an open end's face, or the patch on a trunk's side a branch is cut into) and which way out of it the route leaves. */
+/** The face a route would meet (an open end's face, or the patch on a trunk's side/top/bottom a branch is cut into) and which way out of it the route leaves. */
 export function routeJoinFace(elements: Elements, join: RouteJoin): { ring: Ring; normal: RunPoint } | null {
   if (join.kind === "run_end") {
     const info = portInfo(elements, { elementId: asElementId(join.elementId), port: join.port });
@@ -168,7 +176,7 @@ export function routeJoinFace(elements: Elements, join: RouteJoin): { ring: Ring
   }
   const host = elements[join.segmentId];
   if (host?.kind !== "run_segment") return null;
-  const at = hostedPoints(host, join.s, join.side);
+  const at = hostedPoints(host, join.s, join.side, undefined, join.face, join.t ?? 0, segmentWidthAxis(elements, host));
   return { ring: ring(at.branch, at.outward, widthAxisFor(at.outward, segmentAxis(host)), join.size), normal: at.outward };
 }
 
@@ -187,12 +195,11 @@ function dims(size: RunSize): { w: number; h: number; shape: RingShape | null } 
       return { w: size.width, h: size.height, shape: size.shape };
     case "round":
       return { w: size.diameter, h: size.diameter, shape: "round" };
+    case "conduit":
     case "pipe": {
-      const od = pipeDims(size).odMm;
+      const od = drawnWidth(size);
       return { w: od, h: od, shape: null };
     }
-    case "conduit":
-      return { w: size.tradeSizeMm, h: size.tradeSizeMm, shape: null };
   }
 }
 
@@ -248,7 +255,8 @@ export function elbowFrame(f: Pick<RunFitting, "id" | "ports">, elements: Elemen
   const normal = unit3(n);
   const riser = isPlumb(tin) ? linkedWidthAxisOf(elements, f, pa) : null;
   const widthAxisIn = riser ?? widthAxisFor(tin, widthAxisFor(tout, p3(0, 1, 0)));
-  const d = dims(pa.size);
+  // Stored r_over_w is a ratio to the trade size. Only the ring grows with the outside diameter.
+  const d = "tradeSizeMm" in pa.size ? { w: pa.size.tradeSizeMm, h: pa.size.tradeSizeMm } : dims(pa.size);
   // Width square to the plane of the turn: the height is what bends.
   const widthOutOfPlane = Math.abs(dot3(widthAxisIn, normal)) > 0.5;
   return { turnDeg, tin, tout, normal, widthAxisIn, planeDim: widthOutOfPlane ? d.h : d.w, depthDim: widthOutOfPlane ? d.w : d.h };
@@ -330,6 +338,14 @@ function elbowBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fitt
   return { family: rf.family, tubes: [{ rings, faceted: false }], plates: [], faces, takeoffs, radiusMm: radius };
 }
 
+/** Both the fine plan and the mesh follow the sheet profile. For a double
+ * wall, close the arc with its chord as a schematic back. This assumes no
+ * fabrication thickness, second radius or additional vane stations. */
+function vaneSheet(points: RunPoint[], extrude: RunPoint, rf: ResolvedFitting): Plate {
+  if (rf.params.vanes === "double" && points[0]) points.push(points[0]);
+  return { kind: "sheet", points, extrude };
+}
+
 /** Turning vanes across the mitre diagonal, each an arc turning with the elbow, full duct depth. */
 function vanes(frame: ElbowFrame, rf: ResolvedFitting, C: RunPoint): Plate[] {
   const rv = num(rf.params, "vane_radius_mm", 50.8);
@@ -349,7 +365,7 @@ function vanes(frame: ElbowFrame, rf: ResolvedFitting, C: RunPoint): Plate[] {
     const points: RunPoint[] = [];
     const steps = 8;
     for (let s = 0; s <= steps; s++) points.push(sub3(add3(centre, scale3(rotate(startRadial, k, (turn * s) / steps), rv)), scale3(k, frame.depthDim / 2)));
-    plates.push({ kind: "sheet", points, extrude: scale3(k, frame.depthDim) });
+    plates.push(vaneSheet(points, scale3(k, frame.depthDim), rf));
   }
   return plates;
 }
@@ -398,6 +414,29 @@ function transitionSides(elements: Elements, f: RunFitting): { near: RunFitting[
   return { near: pb, far: pa };
 }
 
+/** Reach at the anchor of a transition. Adjacent transitions can share their
+ * zero-reach faces. Walk through any preceding far faces without recursively
+ * building their bodies, even on incomplete or cyclic imported runs. */
+function transitionReach(elements: Elements, link: PortRef | undefined): number {
+  let reach = 0;
+  let seen: Set<string> | undefined;
+  while (link) {
+    const other = elements[link.elementId];
+    if (other?.kind !== "run_fitting") break;
+    if (other.fittingType !== "transition") return reach + (fittingBody(elements, other).takeoffs[link.port] ?? 0);
+    const sides = transitionSides(elements, other);
+    if (!sides || sides.far.id !== link.port) break;
+    if (seen?.has(other.id)) return 0;
+    (seen ??= new Set()).add(other.id);
+    const rf = resolveFitting(systemOf(elements, other), other);
+    if (!rf) break;
+    if (rf.family.geometry === "pipe_fitting") return reach + (fittingBody(elements, other).takeoffs[link.port] ?? 0);
+    reach += transitionShape(sides.near.size, sides.far.size, rf).lengthMm;
+    link = sides.near.link;
+  }
+  return reach;
+}
+
 function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): FittingBody {
   const sides = transitionSides(elements, f);
   if (!sides) return emptyBody(f, rf.family);
@@ -406,7 +445,11 @@ function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting):
   const t = unit3(far.direction);
   const w = widthAxisFor(t, linkedWidthAxisOf(elements, f, far) ?? linkedWidthAxisOf(elements, f, near) ?? RISER_DEFAULT_WIDTH_AXIS);
   const h = unit3(cross3(t, w));
-  const start = near.position;
+  // What it joins may reach past the shared node: an elbow's take-off does. The body starts at
+  // that face, so neither body is drawn inside the other, and the far side carries the reach so
+  // the piece behind the transition is cut back by both.
+  const reach = transitionReach(elements, near.link);
+  const start = reach > 0 ? add3(near.position, scale3(t, reach)) : near.position;
   const end = add3(add3(add3(start, scale3(t, shape.lengthMm)), scale3(w, shape.shiftW)), scale3(h, shape.shiftH));
   const rings = [ring(start, t, w, near.size), ring(end, t, w, far.size)];
   return {
@@ -414,7 +457,7 @@ function transitionBody(elements: Elements, f: RunFitting, rf: ResolvedFitting):
     tubes: [{ rings, faceted: true }],
     plates: [],
     faces: { [near.id]: { center: start, normal: near.direction, size: near.size }, [far.id]: { center: end, normal: far.direction, size: far.size } },
-    takeoffs: { [near.id]: 0, [far.id]: shape.lengthMm },
+    takeoffs: { [near.id]: 0, [far.id]: shape.lengthMm + reach },
     lengthMm: shape.lengthMm,
   };
 }
@@ -466,6 +509,14 @@ export function takeoffDepth(rf: ResolvedFitting, branch: RunSize): number {
   switch (rf.family.geometry) {
     case "collar_tap":
       return num(rf.params, "collar_mm", 50.8);
+    case "tee_tap":
+      return num(rf.params, "collar_mm", 101.6);
+    case "vaned_tee_tap":
+      return Math.max(num(rf.params, "collar_mm", 101.6), d.w * 0.5);
+    case "bullhead_tee":
+      return Math.max(num(rf.params, "collar_mm", 101.6), d.w * 0.5);
+    case "pants_wye":
+      return Math.max(101.6, num(rf.params, "r_over_w", 1) * d.w * 0.75);
     case "shoe_tap":
       return Math.max(101.6, d.w / 4);
     case "conical_tap":
@@ -481,13 +532,103 @@ export function takeoffDepth(rf: ResolvedFitting, branch: RunSize): number {
   }
 }
 
+/** Curved internal turning vanes across a rectangular takeoff throat, guiding trunk flow into the branch. */
+function teeVanePlates(
+  face: RunPoint,
+  n: RunPoint,
+  trunk: RunPoint,
+  alongIsA: boolean,
+  L: number,
+  d: { readonly w: number; readonly h: number },
+  rf: ResolvedFitting,
+): Plate[] {
+  const kRaw = cross3(trunk, n);
+  if (len3(kRaw) < 1e-6) return [];
+  const k = unit3(kRaw);
+  const planeDim = alongIsA ? d.w : d.h;
+  const depthDim = alongIsA ? d.h : d.w;
+  const rv = Math.min(num(rf.params, "vane_radius_mm", 50.8), Math.max(25, L * 0.65));
+  const count = Math.max(2, Math.min(6, Math.floor(planeDim / (rv * 1.4))));
+  const turn = Math.PI / 2;
+  const startRadial = neg3(cross3(k, trunk));
+  const midRadial = rotate(startRadial, k, turn / 2);
+  const plates: Plate[] = [];
+  for (let i = 1; i <= count; i++) {
+    const frac = i / (count + 1);
+    const alongOffset = -planeDim / 2 + planeDim * frac;
+    const outOffset = L * (0.18 + 0.55 * frac);
+    const onDiag = add3(add3(face, scale3(trunk, alongOffset)), scale3(n, outOffset));
+    const centre = sub3(onDiag, scale3(midRadial, rv));
+    const points: RunPoint[] = [];
+    const steps = 6;
+    for (let s = 0; s <= steps; s++) {
+      points.push(sub3(add3(centre, scale3(rotate(startRadial, k, (turn * s) / steps), rv)), scale3(k, depthDim / 2)));
+    }
+    plates.push(vaneSheet(points, scale3(k, depthDim), rf));
+  }
+  return plates;
+}
+
+/** A symmetric throat turns toward both ends of the header. Keep each
+ * quarter bend inside its own half of the collar. Successive arcs step
+ * away from both axes so the double-wall chords stay apart too. As for
+ * other takeoffs, this is a fitted drawing profile, not a shop layout. */
+function bullheadVanes(
+  face: RunPoint,
+  n: RunPoint,
+  trunk: RunPoint,
+  half: number,
+  depth: number,
+  length: number,
+  rf: ResolvedFitting,
+): Plate[] {
+  const axis = cross3(trunk, n);
+  if (len3(axis) < 1e-6) return [];
+  const extrude = scale3(unit3(axis), depth);
+  const base = sub3(face, scale3(extrude, 0.5));
+  const radius = Math.min(num(rf.params, "vane_radius_mm", 50.8), Math.min(half, length) * 0.65);
+  const count = Math.max(1, Math.min(3, Math.floor(half / (radius * 1.4))));
+  const plates: Plate[] = [];
+  for (let i = 1; i <= count; i++) {
+    const t = i / (count + 1);
+    const left: RunPoint[] = [];
+    const right: RunPoint[] = [];
+    for (let j = 0; j <= 6; j++) {
+      const angle = j * Math.PI / 12;
+      const along = t * (half - radius) + radius * (1 - Math.sin(angle));
+      const out = t * (length - radius) + radius * (1 - Math.cos(angle));
+      const mid = add3(base, scale3(n, out));
+      const offset = scale3(trunk, along);
+      left.push(sub3(mid, offset));
+      right.push(add3(mid, offset));
+    }
+    plates.push(vaneSheet(left, extrude, rf), vaneSheet(right, extrude, rf));
+  }
+  return plates;
+}
+
+/** Keep the mouth at the tangent plane for a flared tap and extend its
+ * skirt to the cylinder. A straight collar needs only the curved edge.
+ * Never clamp a rim which overhangs the host into an apparently valid fit. */
+function seatedRim(host: RunSegment, rim: Ring, normal: RunPoint, flared: boolean): Ring[] {
+  if (host.size.shape !== "round" || rim.shape !== "round") return [rim];
+  const axis = segmentAxis(host);
+  if (Math.abs(dot3(axis, normal)) > 1e-7) return [rim];
+  const across = unit3(cross3(axis, normal));
+  const radius = host.size.diameter / 2;
+  const offset = dot3(sub3(rim.center, host.start), across);
+  if (Math.abs(offset) + len3(rim.a) > radius + 1e-7) return [rim];
+  const seat = { ...rim, saddle: { radius, normal, across, origin: host.start } };
+  return flared ? [seat, rim] : [seat];
+}
+
 function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): FittingBody {
   const port = f.ports[0];
   const host = f.host ? elements[f.host.segmentId] : undefined;
   if (!port || host?.kind !== "run_segment") return emptyBody(f, rf.family);
   const n = unit3(port.direction);
   const trunk = unit3(sub3(host.end, host.start));
-  const w = widthAxisFor(n, trunk);
+  const w = widthAxisFor(n, linkedWidthAxisOf(elements, f, port) ?? trunk);
   const L = takeoffDepth(rf, port.size);
   const face = port.position;
   const out = add3(face, scale3(n, L));
@@ -504,7 +645,53 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
     const withShape = shape ? { ...r, shape } : r;
     return alongIsA ? { ...withShape, a: grow(r.a, d.w) } : { ...withShape, b: grow(r.b, d.h) };
   };
+  const wantsVanes = rf.params.vanes === "single" || rf.params.vanes === "double";
   switch (rf.family.geometry) {
+    case "tee_tap": {
+      const flare = Math.min(50.8, (alongIsA ? d.w : d.h) * 0.16);
+      const plates = wantsVanes ? teeVanePlates(face, n, trunk, alongIsA, L, d, rf) : [];
+      return {
+        ...base,
+        plates,
+        tubes: [{ rings: [opening(flare, 0, port.size), ring(add3(face, scale3(n, L * 0.35)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }],
+      };
+    }
+    case "vaned_tee_tap": {
+      const e = Math.min(L * 0.6, (alongIsA ? d.w : d.h) * 0.35);
+      const plates = teeVanePlates(face, n, trunk, alongIsA, L, d, rf);
+      return {
+        ...base,
+        plates,
+        tubes: [{ rings: [opening(e, e / 2, port.size), ring(add3(face, scale3(n, L * 0.55)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }],
+      };
+    }
+    case "bullhead_tee": {
+      const span = alongIsA ? d.w : d.h;
+      const e = Math.min(L * 0.8, span * 0.45);
+      const plates = wantsVanes ? bullheadVanes(face, n, trunk, span / 2, alongIsA ? d.h : d.w, L, rf) : [];
+      return {
+        ...base,
+        plates,
+        tubes: [{ rings: [opening(e, 0, port.size), ring(add3(face, scale3(n, L * 0.5)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }],
+      };
+    }
+    case "pants_wye": {
+      const alongDim = alongIsA ? d.w : d.h;
+      const maxExtra = Math.min(L * 1.15, alongDim * 0.7);
+      const steps = 6;
+      const rings: Ring[] = [];
+      for (let i = 0; i <= steps; i++) {
+        const frac = i / steps;
+        const ease = 1 - Math.sin((Math.PI / 2) * frac);
+        const extra = maxExtra * ease;
+        const shift = extra * 0.5;
+        const c = add3(add3(face, scale3(n, L * frac)), scale3(upstream, shift));
+        const r = ring(c, n, w, port.size);
+        const grow = (v: RunPoint, base0: number) => scale3(unit3(v), base0 / 2 + extra / 2);
+        rings.push(alongIsA ? { ...r, a: grow(r.a, d.w) } : { ...r, b: grow(r.b, d.h) });
+      }
+      return { ...base, tubes: [{ rings, faceted: false }] };
+    }
     case "shoe_tap": {
       const e = L;
       return { ...base, tubes: [{ rings: [opening(e, e / 2, port.size), ring(out, n, w, port.size)], faceted: true }] };
@@ -518,9 +705,11 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
       const e = d.w * (1 / Math.sin(rad(45)) - 1);
       return { ...base, tubes: [{ rings: [opening(e, -e / 2, port.size), ring(out, n, w, port.size)], faceted: false }] };
     }
+    case "collar_tap":
+      return { ...base, tubes: [{ rings: [...seatedRim(host, ring(face, n, w, port.size), n, false), ring(out, n, w, port.size)], faceted: true }] };
     case "conical_tap": {
       const flare = 50.8;
-      return { ...base, tubes: [{ rings: [ring(face, n, w, grownRound(port.size, flare)), ring(add3(face, scale3(n, L * 0.7)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }] };
+      return { ...base, tubes: [{ rings: [...seatedRim(host, ring(face, n, w, grownRound(port.size, flare)), n, true), ring(add3(face, scale3(n, L * 0.7)), n, w, port.size), ring(out, n, w, port.size)], faceted: true }] };
     }
     case "bellmouth_tap": {
       const rb = L;
@@ -528,8 +717,9 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
       const steps = 5;
       for (let i = 0; i <= steps; i++) {
         const x = (rb * i) / steps;
-        const grow = rb - Math.sqrt(Math.max(0, rb * rb - (rb - x) * (rb - x)));
-        rings.push(ring(add3(face, scale3(n, x)), n, w, grownRound(port.size, 2 * (rb - grow))));
+        // The entry has one extra radius per side. The last ring must meet the branch face.
+        const flare = rb - Math.sqrt(Math.max(0, rb * rb - (rb - x) * (rb - x)));
+        rings.push(ring(add3(face, scale3(n, x)), n, w, grownRound(port.size, 2 * flare)));
       }
       return { ...base, tubes: [{ rings, faceted: false }] };
     }
@@ -576,6 +766,8 @@ function systemOf(elements: Elements, f: RunFitting) {
 }
 
 interface BodyMemo {
+  readonly set: PackSet;
+  readonly revision: number;
   /** Every element the body was built from, as it was then (undefined: it was absent). */
   readonly reads: ReadonlyArray<readonly [string, BimElement | undefined]>;
   readonly body: FittingBody;
@@ -590,7 +782,9 @@ const bodyMemo = new WeakMap<RunFitting, BodyMemo>();
  */
 export function fittingBody(elements: Elements, f: RunFitting): FittingBody {
   const memo = bodyMemo.get(f);
-  if (memo && memo.reads.every(([id, el]) => elements[id] === el)) return memo.body;
+  const set = activePackSet();
+  const revision = firstPartyBaseRevision();
+  if (memo && memo.set === set && memo.revision === revision && !packSetReadsRecorded() && memo.reads.every(([id, el]) => elements[id] === el)) return memo.body;
   const reads = new Map<string, BimElement | undefined>();
   const tracked = new Proxy(elements, {
     get(target, key, receiver) {
@@ -604,7 +798,7 @@ export function fittingBody(elements: Elements, f: RunFitting): FittingBody {
     },
   });
   const body = buildFittingBody(tracked, f);
-  bodyMemo.set(f, { reads: [...reads], body });
+  bodyMemo.set(f, { set, revision, reads: [...reads], body });
   return body;
 }
 
@@ -632,6 +826,37 @@ function buildFittingBody(elements: Elements, f: RunFitting): FittingBody {
     case "accessory":
       return emptyBody(f, rf.family);
   }
+}
+
+/** Support radius along a unit axis. A flat oval is a disc swept along its longer axis. */
+function ringReach(r: Ring, axis: RunPoint): number {
+  const a = Math.abs(dot3(r.a, axis));
+  const b = Math.abs(dot3(r.b, axis));
+  if (r.shape === "rect") return a + b;
+  if (r.shape === "round") return Math.hypot(a, b);
+  const ra = len3(r.a), rb = len3(r.b);
+  return Math.min(ra, rb) * Math.hypot(a / ra, b / rb) + Math.abs(ra - rb) * (ra > rb ? a / ra : b / rb);
+}
+
+/**
+ * Compare the actual first ring of a takeoff with its host across the face.
+ * Includes a flare and any transverse offset, unlike a nominal port check.
+ * A nonnegative margin alone says nothing about curvature or fastening room.
+ */
+export function takeoffRimFit(elements: Elements, f: RunFitting): { hostMm: number; rimMm: number; marginMm: number } | null {
+  const host = f.host && elements[f.host.segmentId];
+  const port = f.ports[0];
+  if (host?.kind !== "run_segment" || !port || !isBranchTakeoff(f)) return null;
+  const rim = fittingBody(elements, f).tubes[0]?.rings[0];
+  if (!rim) return null;
+  const axis = segmentAxis(host);
+  const across = unit3(cross3(axis, port.direction));
+  if (!len3(across)) return null;
+  const profile = ring(host.start, axis, segmentWidthAxis(elements, host), host.size);
+  const halfHost = ringReach(profile, across);
+  const halfRim = ringReach(rim, across);
+  const offset = Math.abs(dot3(sub3(rim.center, host.start), across));
+  return { hostMm: 2 * halfHost, rimMm: 2 * halfRim, marginMm: halfHost - halfRim - offset };
 }
 
 /** How far the fitting at the other end of `port`'s link reaches into `seg` there (0 when nothing is linked). */
@@ -709,7 +934,13 @@ export function ringPoint(r: Ring, phi: number): RunPoint {
     x = wide ? px / ha : py / ha;
     y = wide ? py / hb : px / hb;
   }
-  return add3(r.center, add3(scale3(r.a, x), scale3(r.b, y)));
+  const point = add3(r.center, add3(scale3(r.a, x), scale3(r.b, y)));
+  if (!r.saddle) return point;
+  const { normal, radius, origin, across } = r.saddle;
+  const delta = sub3(point, origin);
+  const lateral = dot3(delta, across);
+  const height = Math.sqrt(Math.max(0, radius * radius - lateral * lateral));
+  return add3(point, scale3(normal, height - dot3(delta, normal)));
 }
 
 const meshMemo = new WeakMap<FittingBody, FittingMesh>();
@@ -732,9 +963,18 @@ function triangulate(body: FittingBody): FittingMesh {
   };
   for (const tube of body.tubes) {
     let prev: number[] | null = null;
+    let previousRing: Ring | undefined;
     for (const r of tube.rings) {
       const row: number[] = [];
-      for (let i = 0; i < RING_SAMPLES; i++) row.push(push(ringPoint(r, (2 * Math.PI * i) / RING_SAMPLES)));
+      for (let i = 0; i < RING_SAMPLES; i++) {
+        const phi = (2 * Math.PI * i) / RING_SAMPLES;
+        const point = ringPoint(r, phi);
+        // The skirt meets the tangent rim at the crown. Weld coincident
+        // samples there instead of emitting collapsed triangles.
+        const prior = prev?.[i];
+        row.push(previousRing?.saddle && prior !== undefined && len3(sub3(point, ringPoint(previousRing, phi))) < 1e-7 ? prior : push(point));
+      }
+      previousRing = r;
       if (prev) {
         for (let i = 0; i < RING_SAMPLES; i++) {
           const j = (i + 1) % RING_SAMPLES;
@@ -744,7 +984,8 @@ function triangulate(body: FittingBody): FittingMesh {
           const d = row[j];
           if (a === undefined || b === undefined || c === undefined || d === undefined) continue;
           // Single outward winding so indexed computeVertexNormals() never cancels opposite faces to zero; viewer renders fitting materials DoubleSide.
-          indices.push(a, b, c, b, d, c);
+          if (a !== c) indices.push(a, b, c);
+          if (b !== d) indices.push(b, d, c);
         }
       }
       prev = row;

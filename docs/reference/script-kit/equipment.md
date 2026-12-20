@@ -7,9 +7,13 @@ Placing parts (equipment, fixtures, devices) by type, and their connectors.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`equipment.setPosition`](#equipmentsetposition): Moves placed parts into the parked position with this id in each part's type.
+- [`equipment.placeSubsystem`](#equipmentplacesubsystem): Places 2–100 authored native parts by exact type, level, service zone, measured coordinates, yaw and optional native mount.
+- [`equipment.reviewSubsystemAssembly`](#equipmentreviewsubsystemassembly): Review named service boundaries between separately defined native subsystem groups.
+- [`equipment.reviewSubsystem`](#equipmentreviewsubsystem): Reviews exact type, zone, mount, world connector pose and opening profile.
 - [`equipment.place`](#equipmentplace): Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`).
 - [`equipment.hostOnWall`](#equipmenthostonwall): Re-hosts existing placed parts flush onto a wall finish face (`wall_face` host), moving and orienting each part onto the finish face (`"nearest"` snaps each part to its closest wall) so wall-anchored symbols clear the wall thickness and follow future wall edits.
 - [`equipment.changeType`](#equipmentchangetype): Points placed equipment at another type.
+- [`equipment.changeLevel`](#equipmentchangelevel): Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`).
 - [`equipment.controlZone`](#equipmentcontrolzone): Binds switches (single-pole, 3-way/4-way travelers), 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924).
 
 ## equipment.setPosition
@@ -56,15 +60,413 @@ export default defineScript({
 
 </details>
 
-## equipment.place
+## equipment.placeSubsystem
 
-Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `"nearest"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits.
+Places 2–100 authored native parts by exact type, level, service zone, measured coordinates, yaw and optional native mount. It doesn't select, size, connect or route equipment.
 
 ```ts
-place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | "nearest"; zone?: string; id?: string }): PlacedPart
+placeSubsystem(ctx: ScriptContext, members: readonly SubsystemMemberPlacement[]): readonly PlacedPart[]
 ```
 
-Topics: place equipment, rooftop unit, rtu, water heater, panel, fixture, device, wall mount, wall host, onWall, receptacle, switch, connect equipment, library part, built-in part
+Topics: subsystem, native equipment, service zone, assembly
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Two deliberately synthetic layouts share one exact native interface contract.
+ * All dimensions, services, locations and pipe materials are fixture inputs,
+ * not equipment selections, manufacturer data or engineering recommendations.
+ */
+import { building, defineScript, equipment, parts, routes, units, type NativeSubsystemRecipe } from "@permitzip/bim-script";
+
+const { mm } = units;
+const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+const tolerances = { toleranceMm: 0.1, toleranceDeg: 2 };
+type Service = "heating_water_supply" | "storm" | "domestic_cold_water" | "supply_air" | "power";
+type PortDomain = "pipe" | "duct" | "electrical";
+type RecipeMember = NativeSubsystemRecipe["members"][number];
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["part_type", "part", "run_segment", "run_fitting", "mep_system"] },
+  run(ctx) {
+    ctx.note({ publicNote: "Placed and reviewed synthetic greenhouse services and a separate mechanical room with the same native interface contract." });
+    // Separate levels also prove that connector evidence uses the elevation datum.
+    const greenhouse = building.level(ctx, { id: "g58-greenhouse", name: "Synthetic greenhouse deck", elevation: mm(1200) });
+    const room = building.level(ctx, { id: "g58-room", name: "Synthetic mechanical floor", elevation: mm(4500) });
+    const fixture = (typeId: string, label: string, domain: PortDomain, service: Service, face: "front" | "back", size: number) => {
+      const part = parts.part(label, { category: "generic", type: "Synthetic geometry only" });
+      part.box({ length: mm(200), width: mm(150), height: mm(200) });
+      const local: [ReturnType<typeof mm>, ReturnType<typeof mm>, ReturnType<typeof mm>] = [mm(face === "front" ? 100 : -100), mm(0), mm(100)];
+      const common = { id: "interface", label: "Authored interface", domain, systemKind: service, at: local, facing: face };
+      if (domain === "electrical") part.connectorAt({ ...common, shape: "none" });
+      else part.connectorAt({ ...common, shape: "round", diameter: mm(size) });
+      return { typeId, definition: part.build() };
+    };
+    ctx.edit({
+      type: "save_part_types",
+      label: "Synthetic native subsystem fixture types",
+      types: [
+        fixture("g58.buffer", "Hydronic buffer", "pipe", "heating_water_supply", "front", 25.4),
+        fixture("g58.growpipe", "Growpipe inlet", "pipe", "heating_water_supply", "front", 25.4),
+        fixture("g58.gutter", "Gutter outlet", "pipe", "storm", "front", 76.2),
+        fixture("g58.drain", "Drain header inlet", "pipe", "storm", "back", 76.2),
+        fixture("g58.fertigation", "Fertigation cabinet", "pipe", "domestic_cold_water", "front", 25.4),
+        fixture("g58.manifold", "Fertigation manifold", "pipe", "domestic_cold_water", "back", 25.4),
+        fixture("g58.screen", "Screen track motor", "electrical", "power", "front", 0),
+        fixture("g58.climate", "Climate control disconnect", "electrical", "power", "front", 0),
+        fixture("g58.handler", "Air handler", "duct", "supply_air", "front", 150),
+        fixture("g58.terminal", "Supply terminal", "duct", "supply_air", "back", 150),
+      ],
+    });
+
+    const define = (name: string, role: string, levelId: string, zone: string, x: number, y: number, z: number, rotationDeg = 0): RecipeMember => ({
+      id: `g58-${name}`, role, typeId: `g58.${name}`, levelId, zone,
+      pose: { atMm: { x, y, z }, rotationDeg, ...tolerances },
+    });
+    const glass = [
+      define("buffer", "Hydronic buffer", greenhouse, "plant", 0, 0, 300),
+      define("growpipe", "Growpipe inlet", greenhouse, "beds", 1800, 0, 300, 180),
+      define("gutter", "Gutter outlet", greenhouse, "roof drainage", 0, 1800, 1700),
+      define("drain", "Drain header", greenhouse, "roof drainage", 1420, 1800, 1674.583),
+      define("fertigation", "Fertigation cabinet", greenhouse, "wet services", 0, 3600, 400),
+      define("manifold", "Fertigation manifold", greenhouse, "wet services", 1800, 3600, 400),
+      define("screen", "Screen motor", greenhouse, "canopy", 0, 5400, 2300, 90),
+      define("climate", "Climate control disconnect", greenhouse, "canopy", 0, 5600, 2300, -90),
+    ];
+    const mechanical = [
+      define("handler", "Air handler", room, "plant room", 0, 0, 1100),
+      define("terminal", "Supply terminal", room, "service bay", 1800, 1000, 1100, 90),
+    ];
+    equipment.placeSubsystem(ctx, [...glass, ...mechanical].map(({ id, typeId, levelId, zone, pose }) => ({
+      id, type: typeId, level: levelId, zone, at: point(pose.atMm.x, pose.atMm.y), height: mm(pose.atMm.z), rotationDeg: pose.rotationDeg,
+    })));
+
+    const end = (name: string) => ({ elementId: `g58-${name}`, port: "interface" });
+    const at = (name: string) => routes.atConnector(end(name).elementId, end(name).port);
+    const heat = routes.along(ctx, {
+      id: "g58-heat", level: greenhouse, domain: "pipe", size: routes.pipe(mm(25.4), "copper"),
+      system: { id: "g58-heat-system", name: "Fixture hydronic loop", kind: "heating_water_supply" },
+      from: at("buffer"), to: at("growpipe"), points: [point(100, 0), point(1700, 0)],
+    });
+    const drainage = routes.along(ctx, {
+      id: "g58-drainage", level: greenhouse, domain: "pipe", size: routes.pipe(mm(76.2), "pvc"),
+      system: { id: "g58-storm-system", name: "Fixture gutter drain", kind: "storm" },
+      from: at("gutter"), points: [point(100, 1800), point(1320, 1800)],
+      slope: { rise: mm(6.35), per: mm(304.8) },
+    });
+    ctx.edit({ type: "connect_runs", a: { elementId: drainage.segment(1), port: "end" }, b: end("drain") });
+    const air = routes.along(ctx, {
+      id: "g58-air", level: room, domain: "duct", size: routes.round(mm(150)),
+      system: { id: "g58-air-system", name: "Fixture supply air", kind: "supply_air" },
+      from: at("handler"), to: at("terminal"), points: [point(100, 0), point(1800, 0), point(1800, 900)],
+    });
+
+    const path = (elementId: string) => [{ elementId, enter: "start", exit: "end" }];
+    const greenhouseReview = equipment.reviewSubsystem(ctx, {
+      id: "g58-greenhouse-layout", members: glass,
+      interfaces: [
+        { id: "heat-to-growpipe", kind: "route", domain: "pipe", service: "heating_water_supply", systemId: "g58-heat-system", from: end("buffer"), to: end("growpipe"), path: path(heat.segment(1)), ...tolerances },
+        { id: "gutter-to-drain", kind: "route", domain: "pipe", service: "storm", systemId: "g58-storm-system", from: end("gutter"), to: end("drain"), path: path(drainage.segment(1)), ...tolerances },
+        { id: "fertigation-to-manifold", kind: "route", domain: "pipe", service: "domestic_cold_water", systemId: "g58-fertigation-system", from: end("fertigation"), to: end("manifold"), ...tolerances },
+        { id: "screen-climate-reference", kind: "attachment", connectorDomain: "electrical", service: "power", from: end("screen"), to: end("climate"), ...tolerances },
+      ],
+    });
+    const roomReview = equipment.reviewSubsystem(ctx, {
+      id: "g58-mechanical-layout", members: mechanical,
+      interfaces: [
+        { id: "mechanical-supply", kind: "route", domain: "duct", service: "supply_air", systemId: "g58-air-system", from: end("handler"), to: end("terminal"), path: [...path(air.segment(1)), { elementId: "g58-air-f1", enter: "a", exit: "b" }, ...path(air.segment(2))], ...tolerances },
+      ],
+    });
+    if (roomReview.status !== "layouts_verified" ||
+        greenhouseReview.interfaces.map((row) => row.status).join("/") !== "native_route_verified/native_route_verified/unresolved/references_aligned") {
+      const problems = [...greenhouseReview.interfaces, ...roomReview.interfaces].map((row) => `${row.id}: ${row.issues.map((issue) => `${issue.code} ${issue.subject}`).join(", ")}`);
+      throw new Error(`The synthetic subsystem witness changed: ${problems.join(" | ")}`);
+    }
+    const report = (receipt: typeof roomReview) => ({
+      status: receipt.status, digest: receipt.digest,
+      interfaces: receipt.interfaces.map(({ id, status, issues }) => ({ id, status, issues })),
+    });
+    const assemble = (assemblyId: string, fromSubsystem: string, left: RecipeMember, toSubsystem: string, right: RecipeMember,
+      boundary: NativeSubsystemRecipe["interfaces"][number]) =>
+      equipment.reviewSubsystemAssembly(ctx, { id: assemblyId,
+        subsystems: [{ id: fromSubsystem, members: [left] }, { id: toSubsystem, members: [right] }],
+        boundaries: [{ fromSubsystem, toSubsystem, interface: boundary }] });
+    const heatingAssembly = assemble("greenhouse-heat", "plant", glass[0]!, "growing-area", glass[1]!,
+      { id: "heating-connection", kind: "route", domain: "pipe", service: "heating_water_supply", systemId: "g58-heat-system",
+        from: end("buffer"), to: end("growpipe"), path: path(heat.segment(1)), ...tolerances });
+    const roomAssembly = assemble("room-air", "air-handler-plant", mechanical[0]!, "supply-terminal-zone", mechanical[1]!,
+      { id: "supply-boundary", kind: "route", domain: "duct", service: "supply_air", systemId: "g58-air-system", from: end("handler"),
+        to: end("terminal"), path: [...path(air.segment(1)), { elementId: "g58-air-f1", enter: "a", exit: "b" }, ...path(air.segment(2))], ...tolerances });
+    const screenAssembly = assemble("canopy-reference", "screen", glass[6]!, "climate", glass[7]!,
+      { id: "unjoined-canopy-reference", kind: "attachment", connectorDomain: "electrical", service: "power",
+        from: end("screen"), to: end("climate"), ...tolerances });
+    if (heatingAssembly.status !== "assembly_verified" || roomAssembly.status !== "assembly_verified" || screenAssembly.status !== "unresolved") {
+      throw new Error("The authored subsystem boundary evidence changed.");
+    }
+    const assemblies = [heatingAssembly, roomAssembly, screenAssembly].map(({ assemblyId, status, digest, boundaries }) =>
+      ({ assemblyId, status, digest, boundaries: boundaries.map(({ id, geometry, continuity }) => ({ id, geometry, continuity })) }));
+    ctx.report("Verified native subsystem boundaries", assemblies);
+    ctx.report("Greenhouse subsystem interface evidence", report(greenhouseReview));
+    ctx.report("Mechanical space subsystem interface evidence", report(roomReview));
+  },
+});
+```
+
+</details>
+
+## equipment.reviewSubsystemAssembly
+
+Review named service boundaries between separately defined native subsystem groups. A member belongs to one group and a connector can be assigned to only one boundary. Every declared boundary must have verified geometry and a reciprocal native connection for the assembly to pass. Reports its observed model revision; does not place, route or join anything.
+
+```ts
+reviewSubsystemAssembly(ctx: ScriptContext, input: NativeSubsystemAssembly): NativeSubsystemAssemblyReceipt
+```
+
+Topics: subsystem assembly, boundary, native connectors, reciprocal route, service
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Two deliberately synthetic layouts share one exact native interface contract.
+ * All dimensions, services, locations and pipe materials are fixture inputs,
+ * not equipment selections, manufacturer data or engineering recommendations.
+ */
+import { building, defineScript, equipment, parts, routes, units, type NativeSubsystemRecipe } from "@permitzip/bim-script";
+
+const { mm } = units;
+const point = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
+const tolerances = { toleranceMm: 0.1, toleranceDeg: 2 };
+type Service = "heating_water_supply" | "storm" | "domestic_cold_water" | "supply_air" | "power";
+type PortDomain = "pipe" | "duct" | "electrical";
+type RecipeMember = NativeSubsystemRecipe["members"][number];
+
+export default defineScript({
+  kind: "layout",
+  parameters: {},
+  reads: { levels: true, kinds: ["part_type", "part", "run_segment", "run_fitting", "mep_system"] },
+  run(ctx) {
+    ctx.note({ publicNote: "Placed and reviewed synthetic greenhouse services and a separate mechanical room with the same native interface contract." });
+    // Separate levels also prove that connector evidence uses the elevation datum.
+    const greenhouse = building.level(ctx, { id: "g58-greenhouse", name: "Synthetic greenhouse deck", elevation: mm(1200) });
+    const room = building.level(ctx, { id: "g58-room", name: "Synthetic mechanical floor", elevation: mm(4500) });
+    const fixture = (typeId: string, label: string, domain: PortDomain, service: Service, face: "front" | "back", size: number) => {
+      const part = parts.part(label, { category: "generic", type: "Synthetic geometry only" });
+      part.box({ length: mm(200), width: mm(150), height: mm(200) });
+      const local: [ReturnType<typeof mm>, ReturnType<typeof mm>, ReturnType<typeof mm>] = [mm(face === "front" ? 100 : -100), mm(0), mm(100)];
+      const common = { id: "interface", label: "Authored interface", domain, systemKind: service, at: local, facing: face };
+      if (domain === "electrical") part.connectorAt({ ...common, shape: "none" });
+      else part.connectorAt({ ...common, shape: "round", diameter: mm(size) });
+      return { typeId, definition: part.build() };
+    };
+    ctx.edit({
+      type: "save_part_types",
+      label: "Synthetic native subsystem fixture types",
+      types: [
+        fixture("g58.buffer", "Hydronic buffer", "pipe", "heating_water_supply", "front", 25.4),
+        fixture("g58.growpipe", "Growpipe inlet", "pipe", "heating_water_supply", "front", 25.4),
+        fixture("g58.gutter", "Gutter outlet", "pipe", "storm", "front", 76.2),
+        fixture("g58.drain", "Drain header inlet", "pipe", "storm", "back", 76.2),
+        fixture("g58.fertigation", "Fertigation cabinet", "pipe", "domestic_cold_water", "front", 25.4),
+        fixture("g58.manifold", "Fertigation manifold", "pipe", "domestic_cold_water", "back", 25.4),
+        fixture("g58.screen", "Screen track motor", "electrical", "power", "front", 0),
+        fixture("g58.climate", "Climate control disconnect", "electrical", "power", "front", 0),
+        fixture("g58.handler", "Air handler", "duct", "supply_air", "front", 150),
+        fixture("g58.terminal", "Supply terminal", "duct", "supply_air", "back", 150),
+      ],
+    });
+
+    const define = (name: string, role: string, levelId: string, zone: string, x: number, y: number, z: number, rotationDeg = 0): RecipeMember => ({
+      id: `g58-${name}`, role, typeId: `g58.${name}`, levelId, zone,
+      pose: { atMm: { x, y, z }, rotationDeg, ...tolerances },
+    });
+    const glass = [
+      define("buffer", "Hydronic buffer", greenhouse, "plant", 0, 0, 300),
+      define("growpipe", "Growpipe inlet", greenhouse, "beds", 1800, 0, 300, 180),
+      define("gutter", "Gutter outlet", greenhouse, "roof drainage", 0, 1800, 1700),
+      define("drain", "Drain header", greenhouse, "roof drainage", 1420, 1800, 1674.583),
+      define("fertigation", "Fertigation cabinet", greenhouse, "wet services", 0, 3600, 400),
+      define("manifold", "Fertigation manifold", greenhouse, "wet services", 1800, 3600, 400),
+      define("screen", "Screen motor", greenhouse, "canopy", 0, 5400, 2300, 90),
+      define("climate", "Climate control disconnect", greenhouse, "canopy", 0, 5600, 2300, -90),
+    ];
+    const mechanical = [
+      define("handler", "Air handler", room, "plant room", 0, 0, 1100),
+      define("terminal", "Supply terminal", room, "service bay", 1800, 1000, 1100, 90),
+    ];
+    equipment.placeSubsystem(ctx, [...glass, ...mechanical].map(({ id, typeId, levelId, zone, pose }) => ({
+      id, type: typeId, level: levelId, zone, at: point(pose.atMm.x, pose.atMm.y), height: mm(pose.atMm.z), rotationDeg: pose.rotationDeg,
+    })));
+
+    const end = (name: string) => ({ elementId: `g58-${name}`, port: "interface" });
+    const at = (name: string) => routes.atConnector(end(name).elementId, end(name).port);
+    const heat = routes.along(ctx, {
+      id: "g58-heat", level: greenhouse, domain: "pipe", size: routes.pipe(mm(25.4), "copper"),
+      system: { id: "g58-heat-system", name: "Fixture hydronic loop", kind: "heating_water_supply" },
+      from: at("buffer"), to: at("growpipe"), points: [point(100, 0), point(1700, 0)],
+    });
+    const drainage = routes.along(ctx, {
+      id: "g58-drainage", level: greenhouse, domain: "pipe", size: routes.pipe(mm(76.2), "pvc"),
+      system: { id: "g58-storm-system", name: "Fixture gutter drain", kind: "storm" },
+      from: at("gutter"), points: [point(100, 1800), point(1320, 1800)],
+      slope: { rise: mm(6.35), per: mm(304.8) },
+    });
+    ctx.edit({ type: "connect_runs", a: { elementId: drainage.segment(1), port: "end" }, b: end("drain") });
+    const air = routes.along(ctx, {
+      id: "g58-air", level: room, domain: "duct", size: routes.round(mm(150)),
+      system: { id: "g58-air-system", name: "Fixture supply air", kind: "supply_air" },
+      from: at("handler"), to: at("terminal"), points: [point(100, 0), point(1800, 0), point(1800, 900)],
+    });
+
+    const path = (elementId: string) => [{ elementId, enter: "start", exit: "end" }];
+    const greenhouseReview = equipment.reviewSubsystem(ctx, {
+      id: "g58-greenhouse-layout", members: glass,
+      interfaces: [
+        { id: "heat-to-growpipe", kind: "route", domain: "pipe", service: "heating_water_supply", systemId: "g58-heat-system", from: end("buffer"), to: end("growpipe"), path: path(heat.segment(1)), ...tolerances },
+        { id: "gutter-to-drain", kind: "route", domain: "pipe", service: "storm", systemId: "g58-storm-system", from: end("gutter"), to: end("drain"), path: path(drainage.segment(1)), ...tolerances },
+        { id: "fertigation-to-manifold", kind: "route", domain: "pipe", service: "domestic_cold_water", systemId: "g58-fertigation-system", from: end("fertigation"), to: end("manifold"), ...tolerances },
+        { id: "screen-climate-reference", kind: "attachment", connectorDomain: "electrical", service: "power", from: end("screen"), to: end("climate"), ...tolerances },
+      ],
+    });
+    const roomReview = equipment.reviewSubsystem(ctx, {
+      id: "g58-mechanical-layout", members: mechanical,
+      interfaces: [
+        { id: "mechanical-supply", kind: "route", domain: "duct", service: "supply_air", systemId: "g58-air-system", from: end("handler"), to: end("terminal"), path: [...path(air.segment(1)), { elementId: "g58-air-f1", enter: "a", exit: "b" }, ...path(air.segment(2))], ...tolerances },
+      ],
+    });
+    if (roomReview.status !== "layouts_verified" ||
+        greenhouseReview.interfaces.map((row) => row.status).join("/") !== "native_route_verified/native_route_verified/unresolved/references_aligned") {
+      const problems = [...greenhouseReview.interfaces, ...roomReview.interfaces].map((row) => `${row.id}: ${row.issues.map((issue) => `${issue.code} ${issue.subject}`).join(", ")}`);
+      throw new Error(`The synthetic subsystem witness changed: ${problems.join(" | ")}`);
+    }
+    const report = (receipt: typeof roomReview) => ({
+      status: receipt.status, digest: receipt.digest,
+      interfaces: receipt.interfaces.map(({ id, status, issues }) => ({ id, status, issues })),
+    });
+    const assemble = (assemblyId: string, fromSubsystem: string, left: RecipeMember, toSubsystem: string, right: RecipeMember,
+      boundary: NativeSubsystemRecipe["interfaces"][number]) =>
+      equipment.reviewSubsystemAssembly(ctx, { id: assemblyId,
+        subsystems: [{ id: fromSubsystem, members: [left] }, { id: toSubsystem, members: [right] }],
+        boundaries: [{ fromSubsystem, toSubsystem, interface: boundary }] });
+    const heatingAssembly = assemble("greenhouse-heat", "plant", glass[0]!, "growing-area", glass[1]!,
+      { id: "heating-connection", kind: "route", domain: "pipe", service: "heating_water_supply", systemId: "g58-heat-system",
+        from: end("buffer"), to: end("growpipe"), path: path(heat.segment(1)), ...tolerances });
+    const roomAssembly = assemble("room-air", "air-handler-plant", mechanical[0]!, "supply-terminal-zone", mechanical[1]!,
+      { id: "supply-boundary", kind: "route", domain: "duct", service: "supply_air", systemId: "g58-air-system", from: end("handler"),
+        to: end("terminal"), path: [...path(air.segment(1)), { elementId: "g58-air-f1", enter: "a", exit: "b" }, ...path(air.segment(2))], ...tolerances });
+    const screenAssembly = assemble("canopy-reference", "screen", glass[6]!, "climate", glass[7]!,
+      { id: "unjoined-canopy-reference", kind: "attachment", connectorDomain: "electrical", service: "power",
+        from: end("screen"), to: end("climate"), ...tolerances });
+    if (heatingAssembly.status !== "assembly_verified" || roomAssembly.status !== "assembly_verified" || screenAssembly.status !== "unresolved") {
+      throw new Error("The authored subsystem boundary evidence changed.");
+    }
+    const assemblies = [heatingAssembly, roomAssembly, screenAssembly].map(({ assemblyId, status, digest, boundaries }) =>
+      ({ assemblyId, status, digest, boundaries: boundaries.map(({ id, geometry, continuity }) => ({ id, geometry, continuity })) }));
+    ctx.report("Verified native subsystem boundaries", assemblies);
+    ctx.report("Greenhouse subsystem interface evidence", report(greenhouseReview));
+    ctx.report("Mechanical space subsystem interface evidence", report(roomReview));
+  },
+});
+```
+
+</details>
+
+## equipment.reviewSubsystem
+
+Reviews exact type, zone, mount, world connector pose and opening profile. Reports geometry separately from native continuity: alignment alone is unjoined, incompatible geometry never passes review, and an absent path is not a connection. Read levels and the part, part_type, run_segment, run_fitting and mep_system kinds or exact IDs.
+
+```ts
+reviewSubsystem(ctx: ScriptContext, recipe: NativeSubsystemRecipe): NativeSubsystemReceipt
+```
+
+Topics: subsystem, connector, route evidence, service zone
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Synthetic, stored equipment witness that uses the native mounting and join
+ * commands. The four devices describe test geometry, not selected equipment.
+ */
+import { building, defineScript, equipment, parts, units, type NativeSubsystemRecipe } from "@permitzip/bim-script";
+
+const { mm } = units;
+const tol = { toleranceMm: 0.05, toleranceDeg: 1 };
+const port = (id: string) => ({ elementId: id, port: "mate" });
+const zones = ["fixture lower service zone", "fixture upper service zone"] as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part_type", "part", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Synthetic evidence: compare mounted ports before and after a deliberate native join. Keep incompatible and missing paths distinct." });
+    const low = building.level(ctx, { id: "b04-low", name: "Synthetic lower equipment datum", elevation: mm(3200) });
+    const high = building.level(ctx, { id: "b04-high", name: "Synthetic upper equipment datum", elevation: mm(4500) });
+    const type = (typeId: string, rectangular: boolean) => {
+      const fixture = parts.part("Synthetic mounted adapter", { type: typeId, category: "generic" });
+      fixture.box({ length: mm(40), width: mm(60), height: mm(80) });
+      const common = { id: "mate", label: "Fixture opening", domain: "duct", systemKind: "supply_air", facing: "bottom",
+        at: [mm(20), mm(30), mm(40)] } as const;
+      if (rectangular) fixture.connectorAt({ ...common, at: [...common.at], shape: "rect", width: mm(100), height: mm(50), widthAxis: [1, 0, 0] });
+      else fixture.connectorAt({ ...common, at: [...common.at], shape: "round", diameter: mm(100) });
+      return { typeId, definition: fixture.build() };
+    };
+    ctx.edit({ type: "save_part_types", label: "Distinct synthetic mounted connector profiles",
+      types: [type("b04.adapter", true), type("b04.round", false)] });
+
+    const member = (id: string, typeId: string, x: number, y: number, upper: boolean): NativeSubsystemRecipe["members"][number] => ({
+      id, role: "Test adapter", typeId, levelId: upper ? high : low, zone: upper ? zones[1] : zones[0],
+      pose: { atMm: { x, y, z: upper ? 300 : 1600 }, rotationDeg: upper ? 210 : 30, mount: "on_side", ...tol },
+    });
+    const a = member("b04-a", "b04.adapter", 1000, 2000, false);
+    const b = member("b04-b", "b04.adapter", 900.718, 2011.962, true);
+    const c = member("b04-c", "b04.adapter", 3000, 2000, false);
+    const d = member("b04-d", "b04.round", 2900.718, 2011.962, true);
+    const members = [a, b, c, d];
+    equipment.placeSubsystem(ctx, members.map(({ id, typeId, levelId, zone, pose }) => ({
+      id, type: typeId, level: levelId, zone, at: { x: mm(pose.atMm.x), y: mm(pose.atMm.y) }, height: mm(pose.atMm.z),
+      rotationDeg: pose.rotationDeg, mount: "on_side",
+    })));
+    const recipe: NativeSubsystemRecipe = { id: "b04-mounted-equipment", members, interfaces: [
+      { id: "mounted-mates", kind: "attachment", connectorDomain: "duct", service: "supply_air", from: port(a.id), to: port(b.id), ...tol },
+      { id: "incompatible-opening", kind: "attachment", connectorDomain: "duct", service: "supply_air", from: port(c.id), to: port(d.id), ...tol },
+      { id: "missing-route", kind: "route", domain: "duct", service: "supply_air", systemId: "b04-not-routed", from: port(a.id), to: port(b.id), ...tol },
+    ] };
+    const before = equipment.reviewSubsystem(ctx, recipe);
+    if (before.interfaces[0]?.geometry !== "verified" || before.interfaces[0]?.continuity !== "unjoined"
+      || before.interfaces[1]?.geometry !== "incompatible" || before.interfaces[2]?.continuity !== "missing_route") {
+      throw new Error("The authored synthetic cases stopped separating alignment, incompatible geometry and a route not supplied.");
+    }
+
+    ctx.edit({ type: "join_parts", a: port(a.id), b: port(b.id) });
+    const after = equipment.reviewSubsystem(ctx, recipe);
+    const witness = after.interfaces[0];
+    if (witness?.status !== "native_attachment_verified" || witness.continuity !== "reciprocal" || witness.geometry !== "verified") {
+      throw new Error("The saved native join was not independently confirmed by the review.");
+    }
+    const report = (rows: typeof after.interfaces) => rows.map(({ id, status, geometry, continuity, joints }) => ({ id, status, geometry, continuity, joints }));
+    ctx.label("Review mounted native equipment ports and explicit join");
+    ctx.report("Native equipment before explicit join", report(before.interfaces));
+    ctx.report("Native equipment after explicit join", report(after.interfaces));
+  },
+});
+```
+
+</details>
+
+## equipment.place
+
+Places one part (equipment, a fixture, a device) on a level; its connectors are route ends (`placed.connector("supply")`). Pass `onWall` (`{ wall, along?, side?, toward?, offset? }` or `"nearest"`) to mount wall-hosted devices flush on the wall finish face with local `+Y` into the room so annotative symbols stay outside the wall thickness and follow wall edits. `height` is the part's base above the level; for the built-in panelboards and switchboards at version 3 (`builtin:panelboard-125-208-1ph@3`, `builtin:panelboard-225-480@3`, `builtin:panelboard-225-mcb@3`, `builtin:panelboard-225-480-mcb@3`, `builtin:switchboard-800-480@3`) that is the bottom of the enclosure, so a 30 in. load center with its top at 6'-6" takes `height: units.in(48)`. Version 1 of those types drew the enclosure 300 mm above `height` and had no NEC 110.26(E) dedicated space; it stays readable for models that placed it, and placing it reports which version is current. Version 2 uses the enclosure bottom and keeps its earlier overhead-only check ending at a suspended ceiling. Version 3 checks dedicated space in the equipment footprint (floor to 6 ft above the enclosure or to the lower structural ceiling, including the space above removable tiles), so checks.clashes types ['dedicated_space'] flags a duct or pipe in it. Their working space (NEC 110.26(A)) is in front of the door: the part's +Y side, which the clearance data names face "left" (part frame: x along the part, y to its left). `onSlab` (a slab id) makes the slab its host. Over an opening in that slab its footprint decides: a curb or base whose edge bears on the slab round the opening (an exhaust fan over a shaft, a roof hatch) stands on the slab, and checks.clashes types ['placement'] passes it (an info note when the opening runs out past the footprint); one with none of the slab under its footprint is a floating-equipment warning that it is over an opening in its host slab, told apart from a host that is gone (see the fan-over-shaft-opening example). `values` names the type's instance parameters: a name it lacks is refused before any edit, saying what the type takes and how to declare it (an air terminal drawn with `parts.part` gets `airflow` and `room` from `part.terminalParams()`). Wall caps and intake hoods (`builtin:wall-cap-4@1`, `builtin:intake-hood-6@1`) mount on the outside face of a wall with `onWall: { wall, along, side }`. A part on a wall face is held up by that wall, on either face: checks.clashes types ['placement'] never reads it as outside the building, and touching that face is no clash. So is a part placed free (with `at` and `rotationDeg`, no `onWall`) whose body touches the outside face of a wall within tolerance_in: an eave bracket row, a pergola's ledger, a sunshade (example `facade-bracket-placement`). For a sill pan or frame anchor, set the boolean type parameter `opening_accessory` to true with `PartBuilder.param` (example `window-trim-on-wall-face`). The part must fit the rough opening in its host wall. Other parts still clash with a window or door, even when wall-mounted.
+
+```ts
+place(ctx: ScriptContext, spec: { level: string; type: string; at?: PlanPoint; height?: Measure; rotationDeg?: number; mount?: Exclude<SubsystemMount, "as_drawn">; mark?: string; values?: Record<string, string | number | boolean>; onSlab?: string; onWall?: WallMountSpec | "nearest"; zone?: string; id?: string }): PlacedPart
+```
+
+Topics: place equipment, rooftop unit, rtu, water heater, panel, fixture, device, wall mount, wall face, window trim, window surround, sill pan, facade trim, wall host, onWall, onSlab, slab host, over an opening, receptacle, switch, connect equipment, library part, built-in part, panel mounting height, panelboard height, bottom of enclosure, dedicated space, NEC 110.26, values, has no parameter, wall cap, sidewall register
 
 <details><summary>Example script</summary>
 
@@ -113,7 +515,7 @@ export default defineScript({
 
 ## equipment.changeType
 
-Points placed equipment at another type. Each part stays where it is, with its mark and its connections. The new type supplies the geometry, the parameters and, for electrical equipment, the single-line symbol.
+Points placed equipment at another type. Each part stays where it is, with its mark and its connections. The new type supplies the geometry, the parameters and, for electrical equipment, the single-line symbol. A terminal whose new neck doesn't fit its run is refused; swap it with its run in one edit with `routes.resize({ retypeEnd })` (example `swap-terminal-neck-size`).
 
 ```ts
 changeType(ctx: ScriptContext, spec: { parts: string | readonly string[]; type: string }): void
@@ -132,7 +534,105 @@ export default defineScript({
   run(ctx) {
     const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
     const placed = equipment.place(ctx, { level, type: "builtin:disconnect-fused-60-480@1", at: { x: units.ft(8), y: units.ft(4) }, mark: "P2", values: { panel_name: "P2" } });
-    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@1" });
+    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@3" });
+  },
+});
+```
+
+</details>
+
+## equipment.changeLevel
+
+Moves placed parts (equipment, fans, heat pumps, terminals, fixtures, devices) to another level in one edit (`set_part_level`). Each keeps its id, type, mark, values, plan position, rotation, the service links it feeds or is served by, and the runs joined to it. `keep: "offset"` (default) keeps its height above the level, so it goes up or down with the level change and a plumb riser joined to it stretches or shrinks; `keep: "elevation"` keeps where it is in the building and works out its height above the new level. `onSlab` names the slab it stands on at the new level (null: none); left out, its host is kept, and a part that stood on its slab is refused if it wouldn't still stand on it. A level duct or pipe, or a fitting, joined to it that would have to move with it and stay on the old level is refused, naming the connector and the run. Returns each part's new height above the level and elevation, mm. Not delete-and-place: nothing is rebuilt (example `change-level`).
+
+```ts
+changeLevel(ctx: ScriptContext, spec: { parts: string | PlacedPart | readonly (string | PlacedPart)[]; level: string; keep?: "offset" | "elevation"; onSlab?: string | null }): { levelId: string; keep: "offset" | "elevation"; parts: readonly { id: string; fromLevelId: string; offsetMm: number; elevationMm: number }[] }
+```
+
+Topics: change level, changeLevel, set_part_level, move to another level, move to level, relevel, re-level, roof lowered, new roof level, move roof equipment, rooftop equipment, keep elevation, keep offset, onSlab, cap slab, service link kept, level revision, wrong level
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Move roof equipment down to a lowered roof, keeping every link.
+ *
+ * A design revision lowers the roof over a wing by 4'-0". The equipment on it
+ * has to go down to the new roof level:
+ * - EF-1, an exhaust fan standing on a cap slab, goes onto the new roof's cap
+ *   slab and still stands on it;
+ * - HP-1, a heat pump on a 2'-4" stand, is the source of the refrigerant line
+ *   set to AH-1 indoors (a service link); it keeps the link and its stand;
+ * - EF-2, an exhaust fan drawing up a duct riser from a ceiling grille on
+ *   Level 1, takes its riser with it: the riser shrinks 4'-0" and stays joined.
+ *
+ * Demonstrates `equipment.changeLevel` (`set_part_level`): each part keeps its
+ * id, type, mark, values, plan position, rotation, service links and joined
+ * runs; only its level and height change, in one undo step. `keep:
+ * "elevation"` instead keeps where a part is in the building and works out its
+ * height above the new level. A level duct joined to a part that would have to
+ * move with it (and stay on the old level) is refused, naming the connector and
+ * the run; so is a fan left buried in its old cap slab.
+ *
+ * Run it: `npm run example -- change-level`.
+ */
+import { building, defineScript, equipment, mechanical, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const IN = 25.4;
+// An isolated demonstration area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(1600 + x), y: ft(1400 + y) });
+const square = (x: number, y: number, half: number) => [at(x - half, y - half), at(x + half, y - half), at(x + half, y + half), at(x - half, y + half)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "slab", "service_link", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  notes: { publicNote: "Move EF-1, HP-1 and EF-2 from the roof as drawn down to the roof lowered 4'-0\", keeping their links." },
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const highRoof = building.level(ctx, { name: "High Roof", elevation: ft(30) });
+    const lowRoof = building.level(ctx, { name: "Low Roof", elevation: ft(26) });
+
+    // 1. Part types: a roof exhaust fan drawing up through its base, a ceiling grille, a heat pump and an air handler.
+    const box = (size: [number, number, number]) => ({ geometry: [{ kind: "box", center: [0, 0, size[2] / 2], size }], symbol: [{ kind: "rect", center: [0, 0], size: [size[0], size[1]] }] });
+    const duct = (id: string, label: string, z: number, dz: number) =>
+      ({ id, label, domain: "duct", systemKind: "exhaust_air", position: [0, 0, z], direction: [0, 0, dz], shape: "rect", width: 10 * IN, height: 10 * IN });
+    const type = (familyName: string, typeName: string, category: string, connectors: unknown[], size: [number, number, number]) =>
+      ({ familyName, typeName, category, typeParams: [], typeValues: {}, instanceParams: [], connectors, ...box(size), tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "example" } });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Roof equipment",
+      types: [
+        { typeId: "example.relevel.exhaust-fan", definition: type("Roof exhaust fan", "Downblast, 800 cfm", "mechanical_equipment", [duct("inlet", "Inlet", 0, -1)], [762, 762, 610]) },
+        { typeId: "example.relevel.grille", definition: type("Ceiling exhaust grille", "10\"x10\"", "air_terminal", [duct("neck", "Neck", 0, 1)], [305, 305, 76]) },
+        { typeId: "example.relevel.heat-pump", definition: type("Heat pump", "3 ton", "mechanical_equipment", [], [914, 381, 914]) },
+        { typeId: "example.relevel.air-handler", definition: type("Air handler", "3 ton", "mechanical_equipment", [], [559, 533, 1219]) },
+      ],
+    } as never);
+
+    // 2. A cap slab on each roof where EF-1 stands.
+    const capHigh = building.floor(ctx, { id: "relevel-cap-high", level: highRoof, points: square(0, 0, 2), thickness: inch(6) });
+    const capLow = building.floor(ctx, { id: "relevel-cap-low", level: lowRoof, points: square(0, 0, 2), thickness: inch(6) });
+
+    // 3. The equipment on the roof as drawn.
+    const ef1 = equipment.place(ctx, { id: "relevel-ef-1", type: "example.relevel.exhaust-fan", level: highRoof, at: at(0, 0), onSlab: capHigh, mark: "EF-1" });
+    const hp1 = equipment.place(ctx, { id: "relevel-hp-1", type: "example.relevel.heat-pump", level: highRoof, at: at(12, 0), height: units.mm(711), rotationDeg: 90, mark: "HP-1" });
+    const ah1 = equipment.place(ctx, { id: "relevel-ah-1", type: "example.relevel.air-handler", level: l1, at: at(12, 12), mark: "AH-1" });
+    const lineSet = mechanical.linkSystems(ctx, { id: "relevel-ls-1", sourceId: hp1, members: [{ elementId: ah1.id }], description: "Refrigerant line set HP-1 to AH-1" });
+    const ef2 = equipment.place(ctx, { id: "relevel-ef-2", type: "example.relevel.exhaust-fan", level: highRoof, at: at(24, 0), mark: "EF-2" });
+    const grille = equipment.place(ctx, { id: "relevel-eg-1", type: "example.relevel.grille", level: l1, at: at(24, 0), height: ft(9), mark: "EG-1" });
+    routes.along(ctx, { id: "relevel-ex", level: l1, domain: "duct", size: routes.rect(inch(10), inch(10)), system: { id: "relevel-exhaust", kind: "exhaust_air", name: "Toilet exhaust" }, from: grille.connector("neck"), to: ef2.connector("inlet"), points: [] });
+
+    // 4. The roof is lowered 4'-0": EF-1 onto the new cap slab, HP-1 and EF-2 at the same height above the new roof.
+    const fan = equipment.changeLevel(ctx, { parts: ef1, level: lowRoof, onSlab: capLow });
+    const rest = equipment.changeLevel(ctx, { parts: [hp1, ef2], level: lowRoof });
+
+    ctx.report("moved", [...fan.parts, ...rest.parts].map((p) => ({ id: p.id, offsetMm: p.offsetMm, elevationMm: p.elevationMm })));
+    ctx.report("line set kept", { link: lineSet.linkId, source: lineSet.sourceId });
+    ctx.label(`Moved EF-1, HP-1 and EF-2 down to Low Roof (${[...fan.parts, ...rest.parts].map((p) => `${p.id.replace("relevel-", "").toUpperCase()} at ${Math.round(p.elevationMm)} mm`).join(", ")}); the line set and EF-2's riser stay joined`);
   },
 });
 ```
@@ -141,7 +641,7 @@ export default defineScript({
 
 ## equipment.controlZone
 
-Binds switches (single-pole, 3-way/4-way travelers), 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924). Writes declared `instanceParams` and automatically falls back to `electrical.switch_leg` / `electrical.control_type` / `electrical.control_emergency_mode` pack parameters so custom or firm part types never lose control-zone metadata.
+Binds switches (single-pole, 3-way/4-way travelers), 0-10V dimmers, occupancy or daylight sensors to the lighting fixtures or controlled receptacles they govern under one lowercase switch-leg letter (`"a"`, `"b"`), control wiring protocol (`"line_voltage"`, `"0-10v"`, `"dali"`, `"low_voltage"`, `"wireless"`), and optional emergency lighting mode (`"none"`, `"unswitched"`, `"switched"` UL 924). Writes declared `instanceParams` and automatically falls back to `electrical.switch_leg` / `electrical.control_type` / `electrical.control_emergency_mode` pack parameters so custom or firm part types never lose control-zone metadata. Turning emergency on keeps a stated `electrical.emergency_mode` and never writes a guessed one: without a stated source the calc shows an inferred source (lighting inverter on the branch, else a battery pack) and gives no egress credit until a source is declared (the same rule as the editor). When enabling emergency power on a fixture with photometric settings, include its supply in reads.ids or read all parts so the source can be checked.
 
 ```ts
 controlZone(ctx: ScriptContext, spec: { leg: string; controllers: readonly (string | PlacedPart)[]; loads: readonly (string | PlacedPart)[]; protocol?: "line_voltage" | "0-10v" | "dali" | "low_voltage" | "wireless"; emergencyMode?: "none" | "unswitched" | "switched" }): void

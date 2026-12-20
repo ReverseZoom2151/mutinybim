@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { checks, defineScript, runScript, sliceModel, type ScriptContext } from "../src";
 
-const ctx = {} as ScriptContext;
+const ctx = { edit: () => undefined } as unknown as ScriptContext;
 const options = (n: number, missing: (i: number) => string[]) => Array.from({ length: n }, (_, i) => ({ id: `opt-${i + 1}`, missing: missing(i) }));
 
 describe("checks.blockingInputs (IDEA-432)", () => {

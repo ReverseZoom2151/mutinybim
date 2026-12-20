@@ -118,6 +118,12 @@ export const diagramHintsSchema = z
     maxWidthMm: z.number().finite().min(80).max(5000),
     /** Tighten horizontal column and stack spacing for dense multi-stack risers. Absent: standard spacing. */
     compact: z.boolean(),
+    /** 1-based sheet index when splitting a wide diagram across multiple sheets. Absent: single sheet. */
+    sheetIndex: z.number().int().min(1).max(20).optional(),
+    /** Total number of sheets across which a wide diagram is split. Absent: single sheet. */
+    sheetCount: z.number().int().min(1).max(20).optional(),
+    /** Optional display labels for each sheet in 1-based order, used on continuation callouts. */
+    sheetNumbers: z.array(z.string().trim().min(1).max(24)).max(20).optional(),
     /** Draw internal part sections inside composable schematic blocks. Absent: true for composable parts. */
     showInternalSections: z.boolean(),
     /** Draw logical control and signal links alongside physical flow paths on system schematics. Absent: true. */
@@ -145,12 +151,12 @@ export const diagramDefinitionSchema = z
 export const DEFAULT_DIAGRAM_LABELS: Readonly<Record<DiagramDetail, Readonly<Record<DiagramLabelKind, readonly string[]>>>> = {
   full: {
     bus: ["{name}", "{bus_rating}A BUS {mains_text}", "{voltage_system} {phases_wires}", "{enclosure} {kaic}"],
-    transformer: ["{name}", "{kva} KVA", "{primary_system} - {secondary_system}", "{enclosure}"],
+    transformer: ["{name}", "[{kva} KVA]", "{primary_system} - {secondary_system}", "{enclosure}"],
     equipment: ["{name}", "{voltage_system} {phases_wires}", "{enclosure}"],
   },
   schematic: {
     bus: ["{name}", "{bus_rating}A BUS", "{voltage_system}"],
-    transformer: ["{name}", "{kva} KVA"],
+    transformer: ["{name}", "[{kva} KVA]"],
     equipment: ["{name}"],
   },
 };
