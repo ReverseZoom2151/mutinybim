@@ -4,7 +4,8 @@
 // and `npm run example` run them: run only scripts you trust. Nothing here is a
 // sealed runner for other people's scripts.
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { openAsBlob } from "node:fs";
+import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { register } from "tsx/esm/api";
@@ -20,12 +21,23 @@ const packsFor = packs?.localToolPacks ? (host, dir) => [packs.localToolPacks(ho
 const io = {
   repoRoot,
   packsFor,
+  readBlob: openAsBlob,
   readFile: async (file) => new Uint8Array(await readFile(file)),
   readFileIfExists: async (file) => {
     try {
       return new Uint8Array(await readFile(file));
     } catch (err) {
       if (err && (err.code === "ENOENT" || err.code === "EISDIR")) return null;
+      throw err;
+    }
+  },
+  sameFile: async (source, target) => {
+    const input = await stat(source, { bigint: true });
+    try {
+      const output = await stat(target, { bigint: true });
+      return input.dev === output.dev && input.ino === output.ino;
+    } catch (err) {
+      if (err?.code === "ENOENT") return false;
       throw err;
     }
   },

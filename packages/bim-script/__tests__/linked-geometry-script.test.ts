@@ -1,4 +1,6 @@
-import { DEFAULT_SETTINGS, asRevision, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
+import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
+import linkedReceptacle from "../examples/linked-wall-receptacle";
+import { executeCommand, withUpgradePolicy, PARTS_LINKED_WALL_FACE_FEATURE, DEFAULT_SETTINGS, asRevision, type BimElement, type LinkedSurfaceSource, type ModelState } from "@permitzip/bim-kernel";
 import {
   building,
   defineScript,
@@ -7,6 +9,7 @@ import {
   runScript,
   searchReference,
   sliceModel,
+  sliceReader,
   units,
 } from "../src";
 
@@ -35,7 +38,8 @@ const LINKED_SOURCES: readonly LinkedSurfaceSource[] = [
         name: "North Corridor Wall",
         ifcClass: "IfcWallStandardCase",
         kind: "wall",
-        box: [0, 3900, 0, 8000, 4100, 3600],
+        box: [0, 3880, 0, 8000, 4120, 3600],
+        wallCuts: [{ zMm: 1200, segments: [0, 3900, 8000, 3900, 0, 4100, 8000, 4100] }],
       },
       {
         globalId: "w-2",
@@ -77,6 +81,17 @@ const LINKED_SOURCES: readonly LinkedSurfaceSource[] = [
 ];
 
 describe("bim-script linked architectural geometry & wall-face snapping", () => {
+  it("does not substitute a linked bounding box or another point for a missing mesh read", () => {
+    const model = baseModel();
+    const point = { xMm: 100, yMm: 200 };
+    const slice = sliceModel(model, { linkedPoints: [point] }, [], [], {}, { linkedSources: LINKED_SOURCES });
+    const reader = () => model;
+    expect(sliceReader(slice, reader).linkedPointSamples()).toEqual([{ ...point, status: "unavailable", hits: [] }]);
+    const mismatch = modelSliceSchema.parse({ ...slice, linkedSamples: [{ ...point, xMm: 300, status: "no_hit", hits: [] }] });
+    expect(sliceReader(mismatch, reader).linkedPointSamples()[0]?.status).toBe("unavailable");
+    expect(() => sliceReader(sliceModel(model, {}), reader).linkedPointSamples()).toThrow(/reads.linkedPoints/);
+  });
+
   it("exposes linkedWalls, linkedOpenings, linkedSpaces, linkedElements, snapToLinkedWall, and surfacesAt through the slice", async () => {
     const model = baseModel();
     const script = defineScript({
@@ -95,15 +110,18 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
         const surfaces = building.surfacesAt(ctx, { at: { x: units.mm(2000), y: units.mm(2000) }, level: "L1" });
 
         ctx.report("linked_summary", {
+          missingCut: ctx.model.snapToLinkedWall({ x: 3000, y: 3650 }, { cutZMm: 1300 }),
           l1WallIds: l1WallsById.map((w) => w.globalId),
           l1WallIdsByName: l1WallsByName.map((w) => w.globalId),
           l2WallIds: l2Walls.map((w) => w.globalId),
           doorIds: doors.map((d) => d.globalId),
           openingCount: allOpenings.length,
           spaceAreaM2: spaces[0]?.areaM2 ?? 0,
+          footprintSource: spaces[0]?.footprintSource,
           coveringCount: coverings.length,
           snap: snap
             ? {
+                host: snap.host,
                 wallId: snap.wall.globalId,
                 pointOnFace: snap.pointOnFace,
                 normal: snap.normal,
@@ -126,12 +144,14 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     if (output.kind !== "edits") return;
     const report = output.report?.find((r) => r.label === "linked_summary")?.value as Record<string, unknown>;
     expect(report).toBeDefined();
+    expect(report.missingCut).toBeNull();
     expect(report.l1WallIds).toEqual(["w-1"]);
     expect(report.l1WallIdsByName).toEqual(["w-1"]);
     expect(report.l2WallIds).toEqual(["w-2"]);
     expect(report.doorIds).toEqual(["d-1"]);
     expect(report.openingCount).toBe(2);
     expect(report.spaceAreaM2).toBeCloseTo(16, 3);
+    expect(report.footprintSource).toBe("bounding_box");
     expect(report.coveringCount).toBe(1);
     expect(report.linkedCeilingMm).toBe(2743);
 
@@ -143,6 +163,7 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
       distanceMm: number;
     };
     expect(snap).not.toBeNull();
+    expect(snap).toMatchObject({ host: { kind: "linked_wall_face", linkedModelId: "arch-ifc-1", globalId: "w-1", stationMm: 3000, side: -1 } });
     expect(snap.wallId).toBe("w-1");
     expect(snap.pointOnFace).toEqual({ x: 3000, y: 3900 });
     expect(snap.normal.x).toBeCloseTo(0, 5);
@@ -154,7 +175,53 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     expect(Math.cos(rad)).toBeCloseTo(-1, 5);
   });
 
+  it("keeps linked area and footprint source together through serialized BIMScript reads", async () => {
+    const script = defineScript({
+      kind: "layout",
+      reads: { levels: true, linked: true },
+      parameters: {},
+      run(ctx) {
+        const spaces = ctx.model.linkedSpaces({ modelId: "arch-ifc-1", levelId: "L1" });
+        ctx.report("rooms", spaces.map(({ globalId, footprintSource, areaM2 }) => ({ globalId, footprintSource, areaM2 })));
+      },
+    });
+    const room = { name: "Room", ifcClass: "IfcSpace", kind: "space", box: [0, 0, 0, 4000, 3000, 3000] as const };
+    const linkedSources = [{ ...LINKED_SOURCES[0]!, elements: [
+      { ...room, globalId: "triangular", hull: [0, 0, 0, 3000, 4000, 0] },
+      { ...room, globalId: "collapsed", hull: [0, 0, 2000, 0, 4000, 0] },
+    ] }];
+    const slice = sliceModel(baseModel(), script.manifest.reads, [], [], {}, { linkedSources });
+    const output = await runScript(script, {
+      slice: modelSliceSchema.parse(JSON.parse(JSON.stringify(slice))), values: {}, scriptHash: "linked-space-source",
+    });
+    expect(output).toMatchObject({ kind: "edits", report: [{ label: "rooms", value: [
+      { globalId: "triangular", footprintSource: "hull", areaM2: 6 },
+      { globalId: "collapsed", footprintSource: "bounding_box", areaM2: 12 },
+    ] }] });
+  });
+
+  it("commits the linked duplex example with a stable wall identity and exact cut placement", async () => {
+    installFirstPartyAddOns();
+    let model = baseModel();
+    const linkedSources = LINKED_SOURCES.map(source => ({ ...source, linkId: "architect" }));
+    const slice = sliceModel(model, linkedReceptacle.manifest.reads, [], [PARTS_LINKED_WALL_FACE_FEATURE], {}, { linkedSources });
+    const output = await runScript(linkedReceptacle, { slice: modelSliceSchema.parse(slice), values: {}, scriptHash: "linked-duplex" });
+    if (output.kind !== "edits") throw new Error("expected edits");
+    for (const batch of output.batches) {
+      const result = withUpgradePolicy(() => true, () => executeCommand(model, batch));
+      if (!result.ok) throw new Error(result.error.message);
+      model = result.model;
+    }
+    const part = Object.values(model.elements).find(e => e.kind === "part");
+    expect(part).toMatchObject({
+      typeId: "builtin:duplex-receptacle@1", position: { x: 2000, y: 4100 }, rotationDeg: 0,
+      host: { kind: "linked_wall_face", linkedModelId: "architect", globalId: "w-1", stationMm: 2000, side: 1 },
+    });
+  });
+
   it("documents ctx.model.linked* and snapToLinkedWall in reference search and kitDeclarations()", () => {
+    expect(searchReference("linkedPointSamples", 1)[0]?.name).toBe("ctx.model.linkedPointSamples");
+    expect(searchReference("roof slope", 5).map(hit => hit.name)).toContain("ctx.model.linkedPointSamples");
     const hits = searchReference("linked", 25);
     const names = hits.map((h) => h.name);
     expect(names).toEqual(
@@ -168,6 +235,9 @@ describe("bim-script linked architectural geometry & wall-face snapping", () => 
     );
 
     const dts = kitDeclarations();
+    expect(dts).toContain("linkedPointSamples(): readonly LinkedPointSample[]");
+    expect(dts).toContain('readonly footprintSource: "hull" | "bounding_box"');
+    expect(dts).toContain("linkedSpaces(filter?: LinkedSpacesFilter): readonly LinkedSpace[]");
     expect(dts).toContain("linkedWalls(filter?: LinkedWallsFilter): readonly LinkedWallSegment[]");
     expect(dts).toContain("snapToLinkedWall(point: { readonly x: number; readonly y: number }, opts?: LinkedWallSnapScriptOptions): LinkedWallSnap | null");
   });

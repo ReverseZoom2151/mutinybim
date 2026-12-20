@@ -5,37 +5,49 @@ import { withPackParameters } from "../fields/pack-parameters";
 import { MATERIAL_ID_KEY } from "../materials/contract";
 import { materialOf } from "../materials/registry";
 import { lengthText } from "../display-units";
+import { MIN_WALL_MM } from "../validate";
 import { GLOBAL_PARTITION } from "../partition";
 import type { Beam, BimElement, Column, Component, ElementId, Level, MepSystem, Opening, ParamValue, PartInstance, PartTypeElement, Room, RunDomain, RunFitting, RunSegment, RunSize, Slab, Vec2, Wall } from "../types";
 import { checkCeilingHole, checkCeilingOutline, type HoleFault } from "../ceilings/outline";
-import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, type Ceiling } from "../ceilings/types";
+import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, CEILING_THICKNESS_MAX_MM, type Ceiling } from "../ceilings/types";
 import { FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPoint, type RunPort } from "../routing/types";
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3 } from "../routing/geometry";
 import { hasSides, onItsSide } from "../routing/orientation";
+import { matchesBranchHeading, OPPOSITE_BRANCH_PORT, oppositeHostedOn } from "../routing/hosted-double";
 import { branchFitsTrunk, connectorDomainOf, fittingLabel, sameSize, sizeFitsDomain, systemRules, transitionReason } from "../routing/rules";
 import { convert, isUnitCode } from "@permitzip/bim-units";
 import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
+import { isPitchedOrLevel } from "../routing/pipe/gravity";
 import { isGravity, pipeDesignSchema } from "../routing/pipe/design";
 import { accessoryIssue, hostedPipeIssues } from "../routing/pipe/run-checks";
 import { pipeTurnAngles } from "../routing/pipe/turn-angles";
 import { PIPE_TURN_TOLERANCE_DEG, type RunIssue } from "../routing/validate";
 import { activeServiceRegistry } from "../services/registry";
 import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
-import { PART_CATEGORIES, connectorSchema, type ParamDef, type PartCategory, type PartConnector, type PartTypeDefinition } from "../parts";
+import { PART_CATEGORIES, connectorSchema, connectorValuesSchema, orientedExtrusionFrame, primitivePlanSymbol, type ParamDef, type PartCategory, type PartConnector, type PartPrimitive, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { elementSolid } from "../drawing/solids";
-import { OPENING_SILL_KEY, OPENING_VOID_ROW } from "../hosting/rows";
+import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
+import { OPENING_CUT_KEYS, OPENING_SILL_KEY, OPENING_VOID_ROW, type OpeningCutSide } from "../hosting/rows";
+import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
-import { areaHolesProblem } from "../placement/area-holes";
+import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
 import { elementClass } from "../categories/element";
 import { KERNEL_LINK_IMPORT_RULES } from "./links";
+import { drawnWidth } from "../routing/pipe/geometry";
 import { importedPipeSize } from "./pipe-size";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
-import { LINKED_HOST, NO_HOST_IN_FILE } from "./host-from-shape";
-import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, layerStack } from "./shape";
-import { cutTop, withoutTopCuts } from "./wall-top";
-import { OUTLINE_WITH_HOLES, TOP_CUTS, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
+import { boxFromEvidence, matchesPartBox } from "./box-evidence";
+import { DEPTH_FIELD_OPTION, footingBlock } from "./footing-block";
+import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT } from "./host-from-shape";
+import { holedPrism, type HoledPrism, lyingSweep, outlineArea, outlineCentre, rectangleAxis, roundPlan, shortPiece, straightPieceAxis, straightSweep, verticalPrism, pieceRun, type PieceRun, type PlanAxis, layerStack } from "./shape";
+import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
+import { solidFromPiece } from "./piece-evidence";
+import { unevenLayers } from "./uneven-layers";
+import { selfIntersects } from "../spaces/space-geometry";
+import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
+import { FOOT_CUTS, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
 /**
  * The kernel's import rules: one per generic kind, reading only geometry and
@@ -111,7 +123,14 @@ const ON_DATUM_MM = 1;
  */
 interface WallRead {
   readonly level: Level;
-  readonly angled?: { readonly label: string; readonly footprint: readonly Vec2[] };
+  readonly angled?: AngledWall;
+}
+
+/** A wall brought in with an end that isn't square: its name, the file's footprint, and whether an end is more than one cut (stepped). */
+export interface AngledWall {
+  readonly label: string;
+  readonly footprint: readonly Vec2[];
+  readonly stepped?: boolean;
 }
 
 /** Per plan (keyed on the plan's `joinedTo` closure, as the port maps are): source wall id -> what `kernel.wall` read of it. */
@@ -124,8 +143,8 @@ function rememberWall(scope: object, sourceId: string, read: WallRead): void {
 }
 
 /** The walls `kernel.wall` brought in with an end cut at an angle in the current plan: source id -> its name and the file's footprint. */
-export function importedAngledWalls(scope: object): ReadonlyMap<string, { readonly label: string; readonly footprint: readonly Vec2[] }> {
-  const out = new Map<string, { readonly label: string; readonly footprint: readonly Vec2[] }>();
+export function importedAngledWalls(scope: object): ReadonlyMap<string, AngledWall> {
+  const out = new Map<string, AngledWall>();
   for (const [sourceId, read] of wallReads.get(scope) ?? []) if (read.angled) out.set(sourceId, read.angled);
   return out;
 }
@@ -135,6 +154,112 @@ export const PIECES_GAP_NOT_FILLED = "it is in pieces, and a gap between them is
 
 const NOT_ONE_PIECE = "it isn't one straight, upright piece";
 
+/** What a wall may come in without, as a share of its volume: what the import counts as matching its original. */
+const FEATURES_LEFT_OUT = 0.02;
+
+/** The largest one opening or recess a wall may come in without, on its face, mm²: 0.1 m², however long the wall. */
+const BIGGEST_LEFT_OUT = 100_000;
+
+/**
+ * Whether a wall can come in without the openings with no door or window in them, recesses and projections the file
+ * gives it: a wall here can't hold them, so brought in it would be solid there. It can when they are small: together
+ * within 2% of the wall's volume (what the import counts as matching), and no one opening or recess larger than
+ * 0.1 m² on its face, so a long wall can't hide a big hole. Then `note` says what it came in without; otherwise
+ * `reason` says why it stays linked.
+ */
+function featuresNotHeld(p: ImportProduct, axis: PlanAxis, trimmedVolume?: number): { reason: string } | { note: string } | null {
+  const features = p.features ?? [];
+  if (features.length === 0) return null;
+  const count = (kind: ImportFeature["kind"], one: string, many: string) => {
+    const n = features.filter((f) => f.kind === kind).length;
+    return n === 0 ? null : `${n} ${n === 1 ? one : many}`;
+  };
+  const parts = [count("empty", "opening with nothing in it", "openings with nothing in them"), count("unplaced", "opening whose fill cannot be placed", "openings whose fills cannot be placed"), count("recess", "recess", "recesses"), count("projection", "projection", "projections")]
+    .filter((x): x is string => x !== null);
+  const list = parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  const own = Math.min(trimmedVolume ?? Infinity, p.geometry.extrusions.reduce((sum, x) => sum + extrusionVolume(x), 0));
+  const host = wallFeatureFrame(p, axis);
+  let changed = 0, biggest = 0;
+  for (const feature of features) {
+    const { volume, face } = featureSize(feature, host);
+    changed += volume;
+    if (feature.kind !== "projection") biggest = Math.max(biggest, face);
+  }
+  if (own > 0 && changed <= FEATURES_LEFT_OUT * own && biggest <= BIGGEST_LEFT_OUT) {
+    return { note: `${nameOf(p)}: came in without the file's ${list} (under 2% of its volume, none larger than 0.1 m²)` };
+  }
+  return { reason: `the file gives it ${list}, and a wall here only holds a hole a door or window fills, so it would come in solid there` };
+}
+
+/** The profile can turn inside the product placement. Bound every extrusion in
+ * the resolved wall frame once, including any ends that extend beyond its axis. */
+function wallFeatureFrame(p: ImportProduct, axis: PlanAxis): ImportProduct["placement"] {
+  if (!p.placement?.bounds) return null;
+  const dx = axis.end.x - axis.start.x, dy = axis.end.y - axis.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0)) return null;
+  const xAxis = { x: dx / length, y: dy / length, z: 0 };
+  const origin = { ...axis.start, z: 0 };
+  const min = { x: Infinity, y: Infinity, z: Infinity };
+  const max = { x: -Infinity, y: -Infinity, z: -Infinity };
+  const include = (x: number, y: number, z: number) => {
+    const along = (x - origin.x) * xAxis.x + (y - origin.y) * xAxis.y;
+    const across = (y - origin.y) * xAxis.x - (x - origin.x) * xAxis.y;
+    min.x = Math.min(min.x, along);
+    max.x = Math.max(max.x, along);
+    min.y = Math.min(min.y, across);
+    max.y = Math.max(max.y, across);
+    min.z = Math.min(min.z, z);
+    max.z = Math.max(max.z, z);
+  };
+  for (const { base, along } of p.geometry.extrusions) {
+    for (const q of base) {
+      include(q.x, q.y, q.z);
+      include(q.x + along.x, q.y + along.y, q.z + along.z);
+    }
+  }
+  if (!Number.isFinite(min.x)) return null;
+  return { origin, xAxis, zAxis: { x: 0, y: 0, z: 1 }, bounds: { min, max } };
+}
+
+/**
+ * At most how much a feature cuts from its host or adds to it, mm³, and how much of the host's face it covers, mm²
+ * (Infinity: can't be told). Measured on the box round its body along the host's axes, for a cut clipped to the
+ * host's own box (an opening deeper than the wall, or running on past its end, takes no more than the wall has
+ * there); the volume no more than its body's own. The face spans distance along the wall and height.
+ */
+function featureSize(f: ImportFeature, host: ImportProduct["placement"]): { volume: number; face: number } {
+  const unknown = { volume: Infinity, face: Infinity };
+  if (f.points.length === 0) return unknown;
+  const own = f.volume ?? Infinity;
+  if (!host?.bounds) return f.kind === "projection" ? { volume: own, face: Infinity } : unknown;
+  const x = host.xAxis, z = host.zAxis;
+  const y = { x: z.y * x.z - z.z * x.y, y: z.z * x.x - z.x * x.z, z: z.x * x.y - z.y * x.x };
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const q of f.points) {
+    const d = { x: q.x - host.origin.x, y: q.y - host.origin.y, z: q.z - host.origin.z };
+    [x, y, z].forEach((a, i) => {
+      const t = d.x * a.x + d.y * a.y + d.z * a.z;
+      lo[i] = Math.min(lo[i] as number, t);
+      hi[i] = Math.max(hi[i] as number, t);
+    });
+  }
+  const b = host.bounds;
+  const [bLo, bHi] = [[b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]];
+  const clip = f.kind !== "projection";
+  const spans = [0, 1, 2].map((i) => Math.max(0, Math.min(hi[i] as number, clip ? (bHi[i] as number) : Infinity) - Math.max(lo[i] as number, clip ? (bLo[i] as number) : -Infinity)));
+  const face = (spans[0] as number) * (spans[2] as number);
+  return { volume: Math.min(own, (spans[0] as number) * (spans[1] as number) * (spans[2] as number)), face };
+}
+
+/**
+ * Why a corner stub stays linked when it is also too short for the model's walls (`MIN_WALL_MM` long at least). A wall
+ * that otherwise converts isn't checked here: landing sets it aside with its own reason.
+ */
+function tooShort(length: number): string {
+  return `it is ${lengthText(length)} long, shorter than the ${lengthText(MIN_WALL_MM, undefined, { round: "up" })} shortest wall the model takes`;
+}
+
 const wall: ImportRuleDef = {
   id: "kernel.wall",
   label: "Straight walls",
@@ -142,34 +267,69 @@ const wall: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    // Planes cutting its top off: read as the solid without them, its top then taken from them.
-    const uncut = p.geometry.unread === TOP_CUTS ? withoutTopCuts(p.geometry) : null;
-    const cuts = uncut?.cuts ?? null;
-    const geometry = uncut?.geometry ?? p.geometry;
-    // One solid; or one solid per material layer, side by side, whose footprint together is the wall's.
-    const layers = layerStack(geometry);
-    const prism = layers ?? verticalPrism(geometry);
-    if (!prism) {
-      const run = cuts ? null : pieceRun(geometry);
-      if (!run) return fail(geometry.unread ? `its shape is ${geometry.unread}` : NOT_ONE_PIECE);
-      if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
-      rememberWall(ctx.joinedTo, p.sourceId, { level });
-      return { ok: true, records: [straightWall(ctx, p, level, run.start, run.end, run.thickness, run.bottom, run.top)] };
-    }
-    // A rectangle; or, read from its corners, a rectangle or a piece whose ends are cut at an angle (a mitred corner).
-    // An angled end isn't kept on the wall: the model draws it again where the wall meets its neighbour, and the plan
-    // says so when that doesn't come out as the file has it.
-    const piece = straightPieceAxis(prism.outline);
-    if (!piece) return fail(layers ? NOT_ONE_PIECE : "its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, or an end is cut sharper than 30 degrees)");
-    const { axis } = piece;
-    // Layers run along the wall: a piece shorter than its layers are thick would read across them.
-    if (layers && !alongLayers(axis, layers.along)) return fail(NOT_ONE_PIECE);
-    const top = cuts ? cutTop(axis, prism.bottom, prism.top, cuts) : null;
-    if (typeof top === "string") return fail(top);
-    rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline } } : {}) });
-    return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, prism.bottom, top?.top ?? prism.top, top?.stations ?? undefined)] };
+    return straightWallFrom(p, ctx, level);
   },
 };
+
+/** Resolve both edges before deciding how much material a wall can lose. */
+function straightWallFrom(p: ImportProduct, ctx: ImportRuleContext, level: Level): ImportRuleResult {
+  // Planes cutting its top or its foot off: read as the solid without them, its top and foot then taken from them.
+  const uncut = p.geometry.unread === TOP_CUTS || p.geometry.unread === FOOT_CUTS ? withoutTopCuts(p.geometry) : null;
+  const cuts = uncut && uncut.cuts.length > 0 ? uncut.cuts : null;
+  const footCuts = uncut && uncut.footCuts.length > 0 ? uncut.footCuts : null;
+  const geometry = uncut?.geometry ?? p.geometry;
+  // One solid; or one solid per material layer, side by side, whose footprint together is the wall's (or, when the
+  // layers don't all end in the same place, nearly is).
+  const layers = layerStack(geometry) ?? unevenLayers(geometry);
+  const prism = layers ?? verticalPrism(geometry);
+  if (!prism) {
+    const run = uncut ? null : pieceRun(geometry);
+    if (!run) {
+      if (geometry.unread) return fail(`its shape is ${geometry.unread}`);
+      // A wall written with only its axis line (or another representation that isn't a body) gives nothing to build.
+      return fail(geometry.extrusions.length === 0 ? "the file gives it no body to build it from, only other representations (such as its axis line)" : NOT_ONE_PIECE);
+    }
+    if (!gapsAreOpenings(run, ctx.openingsIn?.(p) ?? [])) return fail(PIECES_GAP_NOT_FILLED);
+    const unheld = featuresNotHeld(p, run);
+    if (unheld && "reason" in unheld) return fail(unheld.reason);
+    if (unheld) ctx.note(unheld.note);
+    rememberWall(ctx.joinedTo, p.sourceId, { level, ...(run.angledFootprint ? { angled: { label: nameOf(p), footprint: run.angledFootprint } } : {}) });
+    return { ok: true, records: [straightWall(ctx, p, level, run.start, run.end, run.thickness, run.bottom, run.top)] };
+  }
+  // A rectangle; or, read from its corners, a rectangle or a piece whose ends are cut at an angle (a mitred corner).
+  // An angled end isn't kept on the wall: the model draws it again where the wall meets its neighbour, and the plan
+  // says so when that doesn't come out as the file has it.
+  const piece = straightPieceAxis(prism.outline);
+  // Layers run along the wall: a piece shorter than its layers are thick would read across them.
+  if (!piece || (layers && !alongLayers(piece.axis, layers.along))) {
+    // One straight piece but for being shorter than it is thick: when it is also too short for a wall, say that.
+    const stub = shortPiece(prism.outline, layers?.along);
+    const stubLength = stub ? Math.hypot(stub.end.x - stub.start.x, stub.end.y - stub.start.y) : Infinity;
+    if (stubLength < MIN_WALL_MM) return fail(tooShort(stubLength));
+    return fail(layers && !stub ? NOT_ONE_PIECE : "its footprint isn't one straight piece of one thickness (it is curved, tapered or stepped, an end is cut sharper than 30 degrees, or it is shorter than it is thick)");
+  }
+  const { axis } = piece;
+  const top = cuts ? cutTop(axis, prism.bottom, prism.top, cuts) : null;
+  if (typeof top === "string") return fail(top);
+  const foot = footCuts ? cutFoot(axis, prism.bottom, prism.top, footCuts) : null;
+  if (typeof foot === "string") return fail(foot);
+  const length = Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y);
+  const body = cutBody(length, prism.bottom, prism.top, top, foot);
+  if (typeof body === "string") return fail(body);
+  if (footCuts) {
+    const conflict = footConflict(axis, body, ctx.openingsIn?.(p) ?? []);
+    if (conflict) return fail(conflict);
+  }
+  if (p.features?.length) {
+    // Compare with what is left after both cuts. An invalid profile gives no allowance.
+    const face = body.stations ? profileAreaMm2(body.stations, (s) => s.top - s.base) : length * (body.top - body.bottom);
+    const unheld = featuresNotHeld(p, axis, (face ?? 0) * axis.thickness);
+    if (unheld && "reason" in unheld) return fail(unheld.reason);
+    if (unheld) ctx.note(unheld.note);
+  }
+  rememberWall(ctx.joinedTo, p.sourceId, { level, ...(piece.angled ? { angled: { label: nameOf(p), footprint: piece.outline, ...(piece.stepped ? { stepped: true } : {}) } } : {}) });
+  return { ok: true, records: [straightWall(ctx, p, level, axis.start, axis.end, axis.thickness, body.bottom, body.top, body.stations ?? undefined)] };
+}
 
 /** Whether a wall's line runs the way its layers do (within about half a degree). */
 function alongLayers(axis: { readonly start: Vec2; readonly end: Vec2 }, along: Vec2): boolean {
@@ -178,30 +338,106 @@ function alongLayers(axis: { readonly start: Vec2; readonly end: Vec2 }, along: 
 }
 
 /**
- * A straight wall record from its line, thickness and bottom and top heights in the file; `stations`, its top along
- * its line where that isn't level (absolute heights), kept as its body profile.
+ * A straight wall record from its line, thickness and bottom and top heights in the file; `stations`, its foot and
+ * top along its line where either isn't level (absolute heights), kept as its body profile.
  */
-function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number, stations?: readonly { readonly atMm: number; readonly z: number }[]): Wall {
+function straightWall(ctx: ImportRuleContext, p: ImportProduct, level: Level, from: Vec2, to: Vec2, thickness: number, bottom: number, top: number, stations?: readonly { readonly atMm: number; readonly base: number; readonly top: number }[]): Wall {
   const start = roundPlan(from);
   const end = roundPlan(to);
   // Where its bottom is when that isn't on its level, kept as a native wall keeps it: its line placement's two end
-  // offsets. A wall standing on its level is written with no placement.
-  const offsetMm = steady(bottom - level.elevationMm);
-  const baseMm = Math.abs(offsetMm) >= ON_DATUM_MM ? offsetMm : 0;
+  // offsets (with a body profile, its foot at each end, as a wall bound to two slabs keeps it). A wall standing on
+  // its level is written with no placement.
+  const offsetOf = (z: number): number => {
+    const offset = steady(z - level.elevationMm);
+    return Math.abs(offset) >= ON_DATUM_MM ? offset : 0;
+  };
+  const startOffsetMm = offsetOf(stations?.[0]?.base ?? bottom);
+  const endOffsetMm = offsetOf(stations?.[stations.length - 1]?.base ?? bottom);
   return {
     ...base(ctx, p, level),
     kind: "wall",
     start,
     end,
     thickness: round(thickness),
-    height: round(top - bottom),
+    // With a body profile, its tallest stretch, as a bound wall's.
+    height: round(stations ? stations.reduce((m, s) => Math.max(m, s.top - s.base), 0) : top - bottom),
     wallType: typeNameOf(p, "Imported wall"),
     // Whole millimetres, as a bound wall's derived profile is kept.
-    ...(stations ? { bodyProfile: stations.map((s) => ({ atMm: Math.round(s.atMm), baseMm: Math.round(baseMm), topMm: Math.round(s.z - level.elevationMm) })) } : {}),
-    ...(Math.abs(offsetMm) >= ON_DATUM_MM
-      ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm: offsetMm, endOffsetMm: offsetMm, lateral: "center" as const, vertical: "bottom" as const } }
+    ...(stations ? { bodyProfile: stations.map((s) => ({ atMm: Math.round(s.atMm) || 0, baseMm: Math.round(offsetOf(s.base)) || 0, topMm: Math.round(s.top - level.elevationMm) || 0 })) } : {}),
+    ...(startOffsetMm !== 0 || endOffsetMm !== 0
+      ? { placement: { kind: "line" as const, levelId: level.id, start, end, startOffsetMm, endOffsetMm, lateral: "center" as const, vertical: "bottom" as const } }
       : {}),
   };
+}
+
+/**
+ * Project the body along the wall, both to check a gap and to size an opening with no stated width.
+ * Use the actual footprint when possible. On a turned wall one diagonal of the box can project to
+ * zero, and even the whole box can include some of the frame's depth in the width.
+ */
+function openingSpan(geometry: ImportProduct["geometry"], start: Vec2, ux: number, uy: number): { from: number; to: number; top: number } | null {
+  const b = geometry.bounds;
+  if (!b) return null;
+  let from = Infinity;
+  let to = -Infinity;
+  const include = (x: number, y: number) => {
+    const at = (x - start.x) * ux + (y - start.y) * uy;
+    from = Math.min(from, at);
+    to = Math.max(to, at);
+  };
+  // A frame or pair of leaves can have several solids. Project both ends of each extrusion.
+  if (!geometry.unread && geometry.extrusions.length && geometry.extrusions.every((s) => !s.outerBound && s.base.length >= 3)) {
+    for (const { base, along } of geometry.extrusions) {
+      for (const p of base) {
+        include(p.x, p.y);
+        include(p.x + along.x, p.y + along.y);
+      }
+    }
+  } else {
+    include(b.min.x, b.min.y);
+    include(b.max.x, b.max.y);
+    include(b.min.x, b.max.y);
+    include(b.max.x, b.min.y);
+  }
+  return { from, to, top: b.max.z };
+}
+
+/** The opening placed in a wall uses the stated width, centred on the drawn body. */
+function openingExtent(p: ImportProduct, span: { readonly from: number; readonly to: number }) {
+  return { offset: (span.from + span.to) / 2, width: p.overall.width ?? span.to - span.from };
+}
+
+/** Why a wall whose foot the file cuts above the bottom of a door or window in it stays linked. */
+export const FOOT_CUT_OVER_OPENING = "its foot is cut above the bottom of a door or window in it";
+
+/** Why a wall whose foot steps up or slopes where a door or window is in it stays linked. */
+export const FOOT_STEPS_AT_OPENING = "its foot steps up or slopes under a door or window in it";
+
+/**
+ * A raised stretch under an opening might already be the opening cut into the body.
+ * Keep that wall linked. Even a uniformly raised foot must not lift a door or window.
+ */
+function footConflict(axis: { readonly start: Vec2; readonly end: Vec2 }, body: CutBody, openings: readonly ImportProduct[]): string | null {
+  if (openings.length === 0) return null;
+  const length = Math.hypot(axis.end.x - axis.start.x, axis.end.y - axis.start.y);
+  const ux = (axis.end.x - axis.start.x) / length;
+  const uy = (axis.end.y - axis.start.y) / length;
+  for (const opening of openings) {
+    const span = openingSpan(opening.geometry, axis.start, ux, uy);
+    const bottom = opening.geometry.bounds?.min.z;
+    if (!span || bottom === undefined) return FOOT_CUT_OVER_OPENING;
+    // A leaf can be narrower than the opening we will cut. Check both extents.
+    const { offset, width } = openingExtent(opening, span);
+    const from = Math.max(0, Math.min(span.from, offset - width / 2));
+    const to = Math.min(length, Math.max(span.to, offset + width / 2));
+    // A door wholly outside the remaining wall is refused when the opening is placed.
+    if (!(to > from)) continue;
+    if (to - from > 2 * GAP_FILL_MM && highestFoot(body, from + GAP_FILL_MM, to - GAP_FILL_MM) > body.bottom + GAP_FILL_MM) {
+      return FOOT_STEPS_AT_OPENING;
+    }
+    if (highestFoot(body, from, to) > bottom + GAP_FILL_MM) return FOOT_CUT_OVER_OPENING;
+  }
+  return null;
 }
 
 /** A door's or window's box may stop this short of covering its gap, mm. */
@@ -209,7 +445,7 @@ const GAP_FILL_MM = 1;
 
 /**
  * Whether the gaps between a wall's pieces are its doors' and windows': as many of them in the wall as gaps, and in
- * each gap exactly one whose middle is in the gap, whose box spans the gap (a frame may lap onto the pieces) and
+ * each gap exactly one whose middle is in the gap, whose footprint (else its box) spans the gap (a frame may lap onto the pieces) and
  * whose top reaches the wall's top. The gap goes the wall's full height, so the door or window has to as well: else
  * converting would put wall above it that the file doesn't have.
  */
@@ -220,10 +456,9 @@ function gapsAreOpenings(run: PieceRun, openings: readonly ImportProduct[]): boo
   const uy = (run.end.y - run.start.y) / l;
   const spans: { from: number; to: number }[] = [];
   for (const o of openings) {
-    const b = o.geometry.bounds;
-    if (!b || b.max.z < run.top - GAP_FILL_MM) return false;
-    const ts = [[b.min.x, b.min.y], [b.max.x, b.max.y], [b.min.x, b.max.y], [b.max.x, b.min.y]].map(([x = 0, y = 0]) => (x - run.start.x) * ux + (y - run.start.y) * uy);
-    spans.push({ from: Math.min(...ts), to: Math.max(...ts) });
+    const span = openingSpan(o.geometry, run.start, ux, uy);
+    if (!span || span.top < run.top - GAP_FILL_MM) return false;
+    spans.push(span);
   }
   return run.gaps.every(([g0, g1]) => {
     const inGap = spans.filter((s) => (s.from + s.to) / 2 > g0 && (s.from + s.to) / 2 < g1);
@@ -284,6 +519,8 @@ const slab: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    // IfcRelVoidsElement can remove material even when the slab's own profile is complete.
+    if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so importing the slab outline alone would fill them in");
     const prism = slabPrism(p.geometry);
     if (typeof prism === "string") return fail(prism);
     const outline = prism.outline.map(roundPlan);
@@ -355,10 +592,19 @@ const ceiling: ImportRuleDef = {
     const heightMm = round(prism.bottom - level.elevationMm);
     if (!(heightMm > 0)) return fail("it sits at or below the floor of its level, and a ceiling here is above it");
     if (heightMm > CEILING_HEIGHT_MAX_MM) return fail(`it is more than ${CEILING_HEIGHT_MAX_MM / 1000} m above its level, higher than a ceiling here can be`);
-    const record: Ceiling = { ...base(ctx, p, level), kind: "ceiling", levelId: level.id, outline, ...(holes.length > 0 ? { holes } : {}), form: "flat", heightMm };
+    // Check the source before rounding. A thickness that vanishes at model precision must
+    // stay linked, since omitting the field would give a thin layer the legacy 20 mm body.
+    const sourceThickness = prism.top - prism.bottom;
+    if (sourceThickness > CEILING_THICKNESS_MAX_MM) return fail(`it is thicker than a ceiling may be (over ${CEILING_THICKNESS_MAX_MM / 1000} m)`);
+    const thicknessMm = steady(sourceThickness);
+    if (!(thicknessMm > 0)) return fail("its thickness rounds to zero at the model's precision");
+    const record: Ceiling = { ...base(ctx, p, level), kind: "ceiling", levelId: level.id, outline, ...(holes.length > 0 ? { holes } : {}), form: "flat", heightMm, thicknessMm };
     return { ok: true, records: [record] };
   },
 };
+
+/** A room whose floor is further than this from its level gets a report note, mm. */
+const ROOM_FLOOR_NOTE_MM = 10;
 
 const room: ImportRuleDef = {
   id: "kernel.room",
@@ -369,10 +615,23 @@ const room: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     // #61: a room's shafts come back with it, as the area placement's holes, so its floor area stays net.
     const prism = holedPrism(p.geometry);
-    if (!prism) return fail(p.geometry.unread ? `its outline is ${p.geometry.unread}` : "its outline couldn't be read as a floor plan");
+    if (!prism) {
+      const { unread } = p.geometry;
+      // Faces read but not one prism (a sloped or stepped ceiling, say): the importer says why in those words.
+      if (unread?.startsWith("faces ")) return fail(`its shape is ${unread}, and a room here is one floor outline with upright sides to a flat ceiling`);
+      return fail(unread ? `its outline is ${unread}` : "its outline couldn't be read as a floor plan");
+    }
     const outline = prism.outline.map(roundPlan);
+    // Validate the rounded placement as stored. Even a closed shell can describe intersecting shafts.
     const holes = prism.holes.map((h) => h.map(roundPlan));
+    const problem = areaRingsProblem(outline, holes);
+    if (problem) return fail(selfIntersects(outline) ? "its outline crosses itself" : `its floor outline can't be kept (${problem})`);
+    // As with slabs, IfcRelVoidsElement cuts are separate from the prism's own profile holes.
+    if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so the room's net floor area can't be verified");
     const net = outlineArea(outline) - holes.reduce((sum, h) => sum + outlineArea(h), 0);
+    // A room keeps its outline and area only: say what of the file it doesn't keep, where that matters.
+    const off = prism.bottom - level.elevationMm;
+    if (Math.abs(off) > ROOM_FLOOR_NOTE_MM) ctx.note(`${nameOf(p)}: its floor is ${lengthText(Math.abs(off))} ${off > 0 ? "above" : "below"} its level in the file, and a room here sits on its level`);
     const record: Room = {
       ...base(ctx, p, level),
       kind: "room",
@@ -415,6 +674,15 @@ function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly
   return { rotationDeg: ((deg % 360) + 360) % 360, size: firstIsX ? { x: first, y: second } : { x: second, y: first } };
 }
 
+/** Native members are solid. A rolled or hollow profile's outer dimensions cannot stand in for its section (#923). */
+function incompleteMemberSection(p: ImportProduct): boolean {
+  const [only] = p.geometry.extrusions;
+  return p.geometry.extrusions.length === 1 && !!(only?.outerBound || only?.holes?.length || only?.topCuts?.length);
+}
+
+/** A separate IfcRelVoidsElement cuts the member even if its own body is a complete prism. */
+const MEMBER_CUT = "the file cuts openings in it separately, and a beam or column here can't have those cuts";
+
 const column: ImportRuleDef = {
   id: "kernel.column",
   label: "Straight columns",
@@ -422,8 +690,10 @@ const column: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
     const prism = verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
+    if (incompleteMemberSection(p)) return fail("its section isn't a solid rectangle");
     const turn = rectangularTurn(p, prism.outline);
     if (!turn) return fail("its section isn't a rectangle");
     const material = p.material?.trim().slice(0, 80);
@@ -452,10 +722,13 @@ const beam: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
     // Pushed straight up, a beam is its plan footprint (a flat strip) when that is longer than the push: it lies along it.
     const along = straightSweep(p.geometry);
     const sweep = along && Math.abs(along.end.z - along.start.z) > 1 ? (lyingSweep(p.geometry) ?? along) : along;
-    if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
+    if (!sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
+    if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
+    if (!sweep) return fail("it isn't one straight piece with a constant section");
     if (Math.abs(sweep.end.z - sweep.start.z) > 1) return fail("it slopes");
     if (!sweep.upright) return fail("its section is turned about its own length");
     // The sweep runs along the middle of the section. The beam's line is the face the file says (the top when it
@@ -522,11 +795,14 @@ const opening: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     // A door or window the file doesn't link to a wall goes in the one wall it sits inside (`host-from-shape.ts`).
     const found = product.hostId ? null : ctx.hostFromShape?.(product);
-    if (found && "reason" in found) return fail(found.reason);
+    // One the file puts in a curtain wall that stays linked, and no wall here holds: say it is in that curtain wall.
+    const cw = product.curtainWallId && !ctx.converted(product.curtainWallId);
+    const unhosted = (reason: string) => fail(cw && (reason === NO_HOST_IN_FILE || reason === NO_WALL_HOLDS_IT) ? LINKED_CURTAIN_WALL : reason);
+    if (found && "reason" in found) return unhosted(found.reason);
     const p = found ? { ...product, hostId: found.sourceId } : product;
-    if (!p.hostId) return fail(NO_HOST_IN_FILE);
+    if (!p.hostId) return unhosted(NO_HOST_IN_FILE);
     const host = ctx.converted(p.hostId);
-    if (!host || host.kind !== "wall") return fail(LINKED_HOST);
+    if (!host || host.kind !== "wall") return fail(notWallHost(ctx.product?.(p.hostId) ?? null) ?? LINKED_HOST);
     const openingType = ctx.fields.openingType;
     if (typeof openingType !== "string") return fail(`${ctx.cls.label} doesn't say what kind of opening it is`);
     const b = p.geometry.bounds;
@@ -534,12 +810,22 @@ const opening: ImportRuleDef = {
     const dx = host.end.x - host.start.x;
     const dy = host.end.y - host.start.y;
     const length = Math.hypot(dx, dy);
-    const centre = { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 };
-    const offset = ((centre.x - host.start.x) * dx + (centre.y - host.start.y) * dy) / length;
-    const across = Math.abs(((b.max.x - b.min.x) * dx + (b.max.y - b.min.y) * dy) / length);
-    const width = p.overall.width ?? across;
+    // The world box centre can shift along a turned wall when the leaves have different depths.
+    // Place the opening at the midpoint of the same span that filled the gap.
+    const span = openingSpan(p.geometry, host.start, dx / length, dy / length);
+    if (!span) return fail("its size couldn't be read");
+    const extent = openingExtent(p, span);
+    const width = extent.width;
     const height = p.overall.height ?? b.max.z - b.min.z;
     if (!(width > 0) || !(height > 0)) return fail("its size couldn't be read");
+    // The hole the file cuts for it, when it draws one that can hold it; one whose body the file draws a little
+    // outside it goes in the hole (the hole is what the file cuts, and its stated size fits it). A hole smaller than
+    // the door or window is not one the model can cut: it comes in at its own size and place, as before.
+    const fileHole = holeInFile(p, ctx, host, extent.offset);
+    const into = fileHole ? intoHole(fileHole, extent.offset, width, b.min.z, height) : null;
+    const hole = into ? fileHole : null;
+    const offset = extent.offset + (into?.along ?? 0);
+    const bottom = b.min.z + (into?.up ?? 0);
     if (offset - width / 2 < -1 || offset + width / 2 > length + 1) return fail("it doesn't fit on the wall it is in");
     const plain: Opening = {
       ...base(ctx, p, level),
@@ -553,10 +839,168 @@ const opening: ImportRuleDef = {
       // Derived from the host and offset on the edit.
       position: roundPlan({ x: host.start.x + (dx / length) * offset, y: host.start.y + (dy / length) * offset }),
     };
-    const sill = sillFromFile(p, ctx, b.min.z, host, level, plain);
-    return { ok: true, records: [sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } }] };
+    const sill = sillFromFile(p, ctx, bottom, host, level, plain);
+    const placed = sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } };
+    // The hole the file cuts for it can be larger than it is (a frame, a fitting gap): cut that hole, not its own size.
+    const fromFile = hole ? cutFromFile(hole, p, ctx, host, level, placed) : null;
+    // The model keeps holes apart (`create_hosted` refuses one over another's), so a hole that would reach over a
+    // neighbour in the same wall, its body or the hole the file cuts for it, isn't cut: it cuts its own size, as before.
+    const cut = fromFile && reachesOverNeighbour(p, ctx, host, placed, fromFile.values, b.min.z + (into?.up ?? 0)) ? null : fromFile;
+    if (fromFile && !cut) ctx.note(`${nameOf(p)}: the hole the file cuts for it would run into the one around another door or window in its wall, so it cuts its own size`);
+    return { ok: true, records: [cut ? { ...placed, values: { ...placed.values, ...cut.values } } : placed] };
   },
 };
+
+/**
+ * Whether the hole a door or window would cut with `values` (`OPENING_CUT_KEYS`), from `bottom` (world mm), overlaps
+ * another door or window in the same wall: its body, or the hole the file cuts for it.
+ */
+function reachesOverNeighbour(p: ImportProduct, ctx: ImportRuleContext, host: Wall, opening: Opening, values: Readonly<Record<string, number>>, bottom: number): boolean {
+  const wall = p.hostId ? ctx.product?.(p.hostId) : null;
+  if (!wall) return false;
+  const length = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y);
+  if (!(length > 0)) return false;
+  const ux = (host.end.x - host.start.x) / length, uy = (host.end.y - host.start.y) / length;
+  const reach = (side: OpeningCutSide) => values[OPENING_CUT_KEYS[side]] ?? 0;
+  const ours = {
+    from: opening.offset - opening.width / 2 - reach("start"), to: opening.offset + opening.width / 2 + reach("end"),
+    lo: bottom - reach("below"), hi: bottom + opening.height + reach("above"),
+  };
+  const overlaps = (o: { from: number; to: number; lo: number; hi: number }) => ours.from < o.to && o.from < ours.to && ours.lo < o.hi && o.lo < ours.hi;
+  for (const other of ctx.openingsIn?.(wall) ?? []) {
+    if (other.sourceId === p.sourceId) continue;
+    const span = openingSpan(other.geometry, host.start, ux, uy);
+    const b = other.geometry.bounds;
+    if (span && b && overlaps({ from: span.from, to: span.to, lo: b.min.z, hi: b.max.z })) return true;
+    const theirs = span ? holeInFile(other, ctx, host, (span.from + span.to) / 2) : null;
+    if (theirs && overlaps(theirs)) return true;
+  }
+  return false;
+}
+
+/** A hole that reaches no further past the door or window than this, mm, on a side, is its own size there. */
+const CUT_MATCH_MM = 1;
+
+/** A door or window drawn further than this, mm, from the hole the file cuts for it isn't moved into it. */
+const INTO_HOLE_MM = 100;
+
+/** A hole the file cuts in a wall: `from..to` along the wall from its start, `lo..hi` world heights, mm. */
+interface FileHole {
+  readonly from: number;
+  readonly to: number;
+  readonly lo: number;
+  readonly hi: number;
+}
+
+/**
+ * How far to move a door or window, along its wall and up, to put it in the hole the file cuts for it: 0 when it is
+ * already inside, within `CUT_MATCH_MM`. Its body places it, and a file can draw the body a little off the hole (a
+ * window frame centred in a fitting gap, with the stated size the hole's); the hole is what the file cuts, so the
+ * door or window goes in it. Null for one larger than the hole (no move puts it inside), or drawn more than
+ * `INTO_HOLE_MM` from it.
+ */
+function intoHole(hole: FileHole, offset: number, width: number, bottom: number, height: number): { along: number; up: number } | null {
+  const axis = (from: number, to: number, a: number, b: number): number | null => {
+    if (to - from < b - a - CUT_MATCH_MM) return null;
+    if (a < from - CUT_MATCH_MM) return Math.min(from - a, to - b);
+    if (b > to + CUT_MATCH_MM) return Math.max(to - b, from - a);
+    return 0;
+  };
+  // Only a door or window drawn on or next to its hole goes in it; one drawn further away stays where its body is
+  // (the file's fill link may be wrong), as before.
+  const gap = (from: number, to: number, a: number, b: number) => Math.max(0, from - b, a - to);
+  if (gap(hole.from, hole.to, offset - width / 2, offset + width / 2) > INTO_HOLE_MM || gap(hole.lo, hole.hi, bottom, bottom + height) > INTO_HOLE_MM) return null;
+  const along = axis(hole.from, hole.to, offset - width / 2, offset + width / 2);
+  const up = axis(hole.lo, hole.hi, bottom, bottom + height);
+  return along === null || up === null ? null : { along, up };
+}
+
+/**
+ * The hole the file cuts in the wall for a door or window, along the host wall from its start and in world heights:
+ * the opening element it fills, when that is a box square to the wall; else, in a wall the file draws as pieces with a gap for each door, the gap it is in
+ * (full height, as the pieces stand). Null: the file draws neither.
+ */
+function holeInFile(p: ImportProduct, ctx: ImportRuleContext, host: Wall, offset: number): FileHole | null {
+  const dx = host.end.x - host.start.x;
+  const dy = host.end.y - host.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 0)) return null;
+  const ux = dx / length;
+  const uy = dy / length;
+  const along = (x: number, y: number) => (x - host.start.x) * ux + (y - host.start.y) * uy;
+  if (p.filledOpening) {
+    const across = (x: number, y: number) => -(x - host.start.x) * uy + (y - host.start.y) * ux;
+    const qs = p.filledOpening.points.map((q) => [along(q.x, q.y), across(q.x, q.y), q.z] as const);
+    const min = [0, 1, 2].map((i) => Math.min(...qs.map((q) => q[i]!)));
+    const max = [0, 1, 2].map((i) => Math.max(...qs.map((q) => q[i]!)));
+    // The model cuts through the full wall. A recess, even a rectangular
+    // one, cannot justify shifting the door or enlarging its through-hole.
+    if (min[1]! > -host.thickness / 2 + CUT_MATCH_MM || max[1]! < host.thickness / 2 - CUT_MATCH_MM) return null;
+    // Only a box square to the wall: every corner on its bounding box's, all eight there. A hole of another shape (a
+    // trapezoid, one turned in plan, a sloped extrusion) isn't one the model can cut: the door cuts its own size.
+    const corners = new Set<string>();
+    for (const q of qs) {
+      const code = [0, 1, 2].map((i) => (Math.abs(q[i]! - min[i]!) <= CUT_MATCH_MM ? "0" : Math.abs(q[i]! - max[i]!) <= CUT_MATCH_MM ? "1" : "x")).join("");
+      if (code.includes("x")) return null;
+      corners.add(code);
+    }
+    const [from, , lo] = min as [number, number, number];
+    const [to, , hi] = max as [number, number, number];
+    return corners.size === 8 && to > from && hi > lo ? { from, to, lo, hi } : null;
+  }
+  const wall = p.hostId ? ctx.product?.(p.hostId) : null;
+  const run = wall ? pieceRun(wall.geometry) : null;
+  if (!run) return null;
+  const rl = Math.hypot(run.end.x - run.start.x, run.end.y - run.start.y);
+  if (!(rl > 0)) return null;
+  const at = (d: number) => along(run.start.x + ((run.end.x - run.start.x) / rl) * d, run.start.y + ((run.end.y - run.start.y) / rl) * d);
+  for (const [g0, g1] of run.gaps) {
+    const from = Math.min(at(g0), at(g1));
+    const to = Math.max(at(g0), at(g1));
+    if (offset > from && offset < to) return { from, to, lo: run.bottom, hi: run.top };
+  }
+  return null;
+}
+
+/**
+ * How far the hole the file cuts for a door or window reaches past it on each side, as the values that make the
+ * model cut that hole (`OPENING_CUT_KEYS`). Null when the file draws no hole of its own, or one the opening's own size
+ * already matches within `CUT_MATCH_MM` on every side, or one that doesn't hold the whole door or window (the model's
+ * hole always does): the record is then as before.
+ */
+function cutFromFile(hole: FileHole, p: ImportProduct, ctx: ImportRuleContext, host: Wall, own: Level, opening: Opening): { values: Record<string, number> } | null {
+  const floor = p.hostId ? hostLevel(ctx, p.hostId, host, own) : null;
+  const profile = floor ? OPENING_VOID_ROW.voidOf(opening, host, { [host.id]: host })?.profile : null;
+  if (!floor || !profile) return null;
+  const base = floor.elevationMm + wallBaseAtMm(host, opening.offset);
+  const xs = profile.map((q) => q.x);
+  const ys = profile.map((q) => q.y);
+  const a = Math.min(...xs), b = Math.max(...xs), lo = Math.min(...ys), hi = Math.max(...ys);
+  const length = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y);
+  // What the file cuts past the wall's ends or below its base takes nothing from this wall.
+  const margins: Record<OpeningCutSide, number> = {
+    start: a - Math.max(hole.from, Math.min(0, a)),
+    end: Math.min(hole.to, Math.max(length, b)) - b,
+    below: lo - Math.max(hole.lo - base, Math.min(0, lo)),
+    above: hole.hi - base - hi,
+  };
+  if ((Object.keys(margins) as OpeningCutSide[]).some((side) => margins[side] < -CUT_MATCH_MM)) return null;
+  const values: Record<string, number> = {};
+  for (const side of Object.keys(margins) as OpeningCutSide[]) if (margins[side] > CUT_MATCH_MM) values[OPENING_CUT_KEYS[side]] = round(margins[side]);
+  return Object.keys(values).length > 0 ? { values } : null;
+}
+
+/**
+ * Why a door or window isn't in a wall when the file puts it in an element that isn't one (a window frame written as
+ * a building element proxy): "the file puts it in a building element proxy, not a wall". Null when it is a wall.
+ */
+function notWallHost(host: ImportProduct | null): string | null {
+  if (!host) return null;
+  const entities = [host.entity, ...(host.generalEntities ?? [])];
+  if (entities.some((e) => /^IfcWall/i.test(e))) return null;
+  const words = host.entity.replace(/^Ifc/i, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return `the file puts it in ${/^[aeiou]/.test(words) ? "an" : "a"} ${words}, not a wall`;
+}
 
 /**
  * The level a converted host wall stands on: the one `kernel.wall` read for it, else the opening's own when the wall
@@ -641,7 +1085,7 @@ function systemFor(ctx: ImportRuleContext, p: ImportProduct, domain: RunDomain):
       name: (group.name?.trim() || "Imported system").slice(0, 120),
       systemKind: best.id,
       domain,
-      provenance: { ifcGlobalId: groupId, source: ctx.provenance(p).source },
+      provenance: { ...ctx.provenance(p), ifcGlobalId: groupId },
       ...(stated ? { classId: stated.classId } : {}),
       ...(stated && Object.keys(stated.values).length > 0 ? { values: stated.values } : {}),
       ...(slopes?.success && slopes.data ? { design: { pipe: { slopes: slopes.data } } } : {}),
@@ -681,6 +1125,30 @@ function statedSystemClass(group: ImportGroup): { readonly classId: string; read
   return { classId, values };
 }
 
+/**
+ * A trade-sized straight's body and its IFC ports end at the bend face. The native run instead ends at
+ * the bend's centre-line intersection. Only follow a unique, coincident join to a named bend whose
+ * insertion point lies on the outward continuation of this run. Never snap to a nearby unjoined bend.
+ */
+function trimmedRunEnd(ctx: ImportRuleContext, p: ImportProduct, face: ImportPoint, other: ImportPoint): ImportPoint {
+  const ports = p.ports.filter((port) => port.position && dist3(port.position, face) <= MEET_MM);
+  if (ports.length !== 1) return face;
+  const joins = ctx.joinedTo(ports[0]!);
+  const far = joins[0];
+  if (joins.length !== 1 || !far?.port.position || dist3(far.port.position, face) > MEET_MM) return face;
+  const bend = far.product;
+  const bounds = bend.geometry.bounds;
+  if (bend.predefinedType !== "BEND" || !bend.fittingMake || !bend.placement || !bounds) return face;
+  const family = fittingFamily(bend.fittingMake.family);
+  if (!family || !p.runSizing?.tradeSize || !sizeFitsDomain(p.runSizing.tradeSize, family.domain)) return face;
+  const at = bend.placement.origin;
+  const axis = dir3(sub3(face, other));
+  const v = sub3(at, face);
+  const along = dot3(v, axis);
+  if (along <= 0 || along > dist3(bounds.min, bounds.max) + MEET_MM) return face;
+  return Math.hypot(v.x - along * axis.x, v.y - along * axis.y, v.z - along * axis.z) <= MEET_MM ? at : face;
+}
+
 /** A straight run segment of the class's run domain, in the system the file puts it in. */
 const runSegment: ImportRuleDef = {
   id: "kernel.run_segment",
@@ -690,12 +1158,18 @@ const runSegment: ImportRuleDef = {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     const pipeEntity = p.entity === "IfcPipeSegment" || p.generalEntities?.includes("IfcPipeSegment");
-    const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : undefined);
+    // A utility class can serve several run domains. Its explicit trade size disambiguates a round raceway.
+    const domain = ctx.fields.domain ?? (pipeEntity ? "pipe" : p.runSizing?.tradeSize?.shape);
     if (!isRunDomain(domain)) return fail(`${ctx.cls.label} doesn't say what kind of run it is`);
     const sweep = straightSweep(p.geometry);
     if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
+    const trade = p.runSizing?.tradeSize;
+    if (trade && (sweep.section.shape !== "round" || Math.abs(drawnWidth(trade) - sweep.section.diameter) > 0.1)) {
+      return fail("the run section doesn't match the envelope for its stated trade size and type");
+    }
     const size: RunSize | string = sweep.section.shape === "round"
-      ? domain === "pipe" ? importedPipeSize(p, sweep.section.diameter) : { shape: "round", diameter: round(sweep.section.diameter) }
+      ? domain === "pipe" ? importedPipeSize(p, sweep.section.diameter)
+        : trade ?? { shape: "round", diameter: round(sweep.section.diameter) }
       : { shape: "rect", width: round(sweep.section.width), height: round(sweep.section.height) };
     if (typeof size === "string") return fail(size);
     if (!sizeFitsDomain(size, domain)) return fail("its size needs the add-on that owns these runs' sizes (nominal size and material) to come in");
@@ -704,14 +1178,16 @@ const runSegment: ImportRuleDef = {
     const z = level.elevationMm;
     // Keep the slope of a short run near its required pitch; rounding both ends to tenths can change it.
     const coordinate = size.shape === "pipe" ? unitPart : round;
+    const start = trade ? trimmedRunEnd(ctx, p, sweep.start, sweep.end) : sweep.start;
+    const end = trade ? trimmedRunEnd(ctx, p, sweep.end, sweep.start) : sweep.end;
     const record: RunSegment = {
       ...base(ctx, p, level),
       kind: "run_segment",
       domain,
       systemId: system.id,
       levelId: level.id,
-      start: { x: coordinate(sweep.start.x), y: coordinate(sweep.start.y), z: coordinate(sweep.start.z - z) },
-      end: { x: coordinate(sweep.end.x), y: coordinate(sweep.end.y), z: coordinate(sweep.end.z - z) },
+      start: { x: coordinate(start.x), y: coordinate(start.y), z: coordinate(start.z - z) },
+      end: { x: coordinate(end.x), y: coordinate(end.y), z: coordinate(end.z - z) },
       size,
       links: {},
       branches: [],
@@ -752,8 +1228,13 @@ function runMeeting(ctx: ImportRuleContext, level: Level, port: ImportPort, far:
   if (!record) return "something it joins stays on the linked model";
   if (record.kind === "part") return "its branch joins a part directly, which isn't read from the file yet";
   if (record.kind !== "run_segment") return "it joins something other than a straight run, which isn't read from the file yet";
-  const here = far.port.position ?? port.position;
+  let here = far.port.position ?? port.position;
   if (!here) return "the file doesn't say where its openings are";
+  if (far.product.runSizing?.tradeSize) {
+    const sweep = straightSweep(far.product.geometry);
+    if (sweep && dist3(here, sweep.start) <= MEET_MM) here = trimmedRunEnd(ctx, far.product, sweep.start, sweep.end);
+    else if (sweep && dist3(here, sweep.end) <= MEET_MM) here = trimmedRunEnd(ctx, far.product, sweep.end, sweep.start);
+  }
   return { product: far.product, segment: record, floor: (ctx.level(far.product) ?? level).elevationMm, here, facing: far.port.direction ?? null };
 }
 
@@ -983,7 +1464,30 @@ function hostedOn(host: RunSegment, s: number, out: RunPoint, off: RunPoint): Ho
   if (Math.abs(leftward) < 1e-6) return "its branch runs along the run it leaves, not out of its side";
   const side = leftward > 0 ? 1 : -1;
   const t = round(-side * off.z);
-  return { segmentId: host.id, s: along, side, ...(t !== 0 ? { t } : {}) };
+  const placement = { segmentId: host.id, s: along, side, ...(t !== 0 ? { t } : {}) } as const;
+  if (host.domain !== "pipe") return placement;
+  // Invert hostedPoints in plan. Pitch changes the 3D angle, and the outward port leans upstream.
+  const forward = (out.x * axis.x + out.y * axis.y) / plan;
+  // Retain millidegrees through the one-degree family and square-branch checks.
+  const angleDeg = Math.round(((Math.atan2(Math.abs(leftward), Math.abs(forward)) * 180) / Math.PI) * 1000) / 1000;
+  if (angleDeg < 15) return "its branch leaves the pipe at less than 15 degrees";
+  if (90 - angleDeg <= 1) return placement;
+  return { ...placement, angleDeg, downstreamSign: forward < 0 ? 1 : -1 };
+}
+
+/** Where a double fitting's second opening sits: the same place on the run, turned to the other side (`hosted-double.ts`). */
+function oppositeAt(host: RunSegment, hosted: HostedOn, outward: RunPoint): { readonly branch: RunPoint; readonly outward: RunPoint } {
+  const stored = hosted.angleDeg === undefined ? hosted : { ...hosted, dir: { x: outward.x, y: outward.y } };
+  const o = oppositeHostedOn(host, stored);
+  const at = hostedPoints(host, o.s, o.side, o.dir, o.face, o.t, undefined, o);
+  return { branch: at.branch, outward: at.outward };
+}
+
+/** A round opening can lie on the axis itself. Match heading as well as position,
+ * measuring angles in plan so an allowed pipe pitch doesn't change the heading. */
+function leavesOpening(branch: JoinedEnd, direction: RunPoint): boolean {
+  if (branch.segment.domain !== "pipe") return angleBetween(branch.away, direction) <= 1;
+  return isPitchedOrLevel(branch.segment) && matchesBranchHeading(branch.away, direction);
 }
 
 /**
@@ -995,6 +1499,8 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   const sides: Array<{ readonly meeting: RunMeeting; readonly s: number }> = [];
   const ends: Array<{ readonly port: ImportPort; readonly meeting: RunMeeting }> = [];
   for (const port of p.ports) {
+    // Opposed pipes need separate openings, even when both meet at one point.
+    if (port.connectedTo.length > 1) return fail("one of its openings joins more than one thing");
     for (const far of ctx.joinedTo(port)) {
       const meeting = runMeeting(ctx, level, port, far);
       if (typeof meeting === "string") return fail(meeting);
@@ -1006,9 +1512,11 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   const [on] = sides;
   if (!on) return fail(ends.length > 1 ? RUN_SPLIT_AT_IT : NO_PLACE_ON_RUN);
   if (sides.length > 1) return fail("the file puts it on the side of more than one run");
-  const [out] = ends;
+  // One branch; or two from opposite sides at one point, a double fitting (`hosted-double.ts`), the second named `branch_2` when the file names it.
+  const ordered = ends.length === 2 && ends[0]?.port.name?.trim() === OPPOSITE_BRANCH_PORT ? [ends[1]!, ends[0]!] : ends;
+  const [out, out2] = ordered;
   if (!out) return fail("the file joins nothing to its branch");
-  if (ends.length > 1) return fail("it has more than one branch, and a branch fitting here has one");
+  if (ends.length > 2) return fail("it has more than two branches, and a branch fitting here has one, or two from opposite sides");
   const host = on.meeting.segment;
   // A branch fitting's place follows its host, so it is on the host's level and its heights are from that floor.
   const hostLevel = ctx.level(on.meeting.product) ?? level;
@@ -1029,25 +1537,42 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   const axis = segmentAxis(host);
   const { here, floor, facing } = on.meeting;
   const off = sub3({ x: here.x, y: here.y, z: here.z - floor }, { x: host.start.x + axis.x * on.s, y: host.start.y + axis.y * on.s, z: host.start.z + axis.z * on.s });
-  const hosted = hostedOn(host, on.s, facing ? dir3(facing) : branch.away, off);
+  // A double fitting's run connection point faces neither branch: its first branch says which way out.
+  const hosted = hostedOn(host, on.s, facing && !out2 ? dir3(facing) : branch.away, off);
   if (typeof hosted === "string") return fail(hosted);
-  if (!branchFitsTrunk(branch.segment.size, host.size, hosted.face, rules.branchMayEqualTrunk, hosted.t).ok) {
+  const fits = (leg: JoinedEnd) => branchFitsTrunk(leg.segment.size, host.size, hosted.face, rules.branchMayEqualTrunk, hosted.t).ok;
+  if (!fits(branch)) {
     return fail(rules.branchMayEqualTrunk ? "its branch is larger than the run it leaves" : "its branch does not fit on the face of the run it leaves");
   }
-  const at = hostedPoints(host, hosted.s, hosted.side, hosted.dir, hosted.face, hosted.t);
+  const at = hostedPoints(host, hosted.s, hosted.side, hosted.dir, hosted.face, hosted.t, undefined, hosted);
+  const angle = hosted.angleDeg === undefined ? {} : { angleDeg: hosted.angleDeg };
   if (dist3(at.branch, branch.at) > MEET_MM) return fail("its branch doesn't start on the face of the run it leaves");
+  const branch2 = out2 ? endAt(out2.meeting, hostLevel.elevationMm) : null;
+  const second = branch2 ? oppositeAt(host, hosted, at.outward) : null;
+  if (out2) {
+    if (!branch2 || !second) return fail("its second branch doesn't meet the end of the run joined to it");
+    if (branch2.segment.id === host.id || branch2.segment.systemId !== host.systemId) return fail("its second branch joins the run it sits on, or a run of another system");
+    if (hosted.face) return fail("it has two branches, and only branches from the sides of a run share one fitting");
+    if (!fits(branch2)) return fail(rules.branchMayEqualTrunk ? "its second branch is larger than the run it leaves" : "its second branch does not fit on the face of the run it leaves");
+    if (dist3(second.branch, branch2.at) > MEET_MM || !leavesOpening(branch, at.outward) || !leavesOpening(branch2, second.outward)) return fail("it has two branches that don't leave opposite sides of the run at one point");
+  }
   const name = p.name?.trim() ?? "";
   // The file has one type for every branch fitting: its name says which when it is one of this system's own words, else the system's usual one.
   const shape = BRANCH_SHAPES.find((type) => fittingLabel(type, rules, branch.segment.size).toLowerCase() === name.toLowerCase()) ?? rules.branch;
   const portName = out.port.name?.trim() ?? "";
-  const make = fileMake(p, { fittingType: shape, domain: host.domain, sizes: [branch.segment.size], main: host.size, systemKind: system.systemKind });
+  const sizes = branch2 ? [branch.segment.size, branch2.segment.size] : [branch.segment.size];
+  const make = fileMake(p, { fittingType: shape, domain: host.domain, sizes, main: host.size, systemKind: system.systemKind, ...angle });
   const record: RunFitting = {
     ...fittingBase(ctx, p, hostLevel, host, system),
     fittingType: shape,
     label: (name || fittingLabel(shape, rules, branch.segment.size)).slice(0, 120),
     position: at.onAxis,
-    ports: [{ id: ID_WORD.test(portName) ? portName : "branch", position: at.branch, direction: at.outward, size: branch.segment.size, link: { elementId: branch.segment.id, port: branch.end } }],
-    host: hosted,
+    ports: [
+      { id: branch2 ? "branch" : ID_WORD.test(portName) ? portName : "branch", position: at.branch, direction: at.outward, size: branch.segment.size, link: { elementId: branch.segment.id, port: branch.end } },
+      ...(branch2 && second ? [{ id: OPPOSITE_BRANCH_PORT, position: second.branch, direction: second.outward, size: branch2.segment.size, link: { elementId: branch2.segment.id, port: branch2.end } }] : []),
+    ],
+    ...angle,
+    host: hosted.angleDeg === undefined ? hosted : { ...hosted, dir: { x: at.outward.x, y: at.outward.y } },
     ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),
   };
   return { ok: true, records: [record] };
@@ -1154,7 +1679,11 @@ const runFitting: ImportRuleDef = {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
     const type = p.predefinedType ?? "";
-    const shape = POINT_FITTINGS[type];
+    // IFC has no OBSTRUCTION member for a cable carrier. Our exporter preserves that token as
+    // ObjectType. Only recognise this fallback with an explicit make that the library confirms.
+    const namedCap = p.entity === "IfcCableCarrierFitting" && type === "USERDEFINED" && p.objectType === "OBSTRUCTION"
+      && p.fittingMake && fittingFamily(p.fittingMake.family)?.fittingTypes.includes(CAP_SHAPE);
+    const shape = namedCap ? CAP_SHAPE : POINT_FITTINGS[type];
     if (!shape && type !== BRANCH_FITTING) return inlineItem(p, ctx, level) ?? fail(NOT_READ_KIND);
     if (p.ports.every((port) => ctx.joinedTo(port).length === 0)) return fail("the file doesn't say what its openings join");
     return shape ? pointFitting(p, ctx, level, shape) : branchFitting(p, ctx, level);
@@ -1190,7 +1719,7 @@ const SEAT_REACH_MM = 1;
  * roomed by its point). Otherwise the middle of the world box, not turned,
  * as the box around the product.
  */
-function partSeat(p: ImportProduct, world: { readonly min: ImportPoint; readonly max: ImportPoint }): PartSeat {
+function partSeat(p: ImportProduct, world: { readonly min: ImportPoint; readonly max: ImportPoint }, mode: "unclassed" | "generic" | "approximate"): PartSeat {
   const boxed = (why: string | null): PartSeat => {
     const origin = { x: (world.min.x + world.max.x) / 2, y: (world.min.y + world.max.y) / 2, z: world.min.z };
     return { origin, rotationDeg: 0, own: false, why, axes: HOST_AXES, box: { min: { x: world.min.x - origin.x, y: world.min.y - origin.y, z: 0 }, max: { x: world.max.x - origin.x, y: world.max.y - origin.y, z: world.max.z - origin.z } } };
@@ -1199,21 +1728,208 @@ function partSeat(p: ImportProduct, world: { readonly min: ImportPoint; readonly
   if (!own?.bounds) return boxed(null);
   if (own.zAxis.z < UPRIGHT_COS) return boxed("it is tilted in the file, so it came in upright, as the box around it");
   const { min, max } = own.bounds;
-  if (min.x > SEAT_REACH_MM || max.x < -SEAT_REACH_MM || min.y > SEAT_REACH_MM || max.y < -SEAT_REACH_MM) return boxed("its insertion point is away from its shape in the file, so it sits at the middle of its box, not turned");
-  const deg = Math.round(((Math.atan2(own.xAxis.y, own.xAxis.x) * 180) / Math.PI) * 1000) / 1000;
+  if (mode !== "unclassed" && (min.x > SEAT_REACH_MM || max.x < -SEAT_REACH_MM || min.y > SEAT_REACH_MM || max.y < -SEAT_REACH_MM)) return boxed("its insertion point is away from its shape in the file, so it sits at the middle of its box, not turned");
+  const angle = (Math.atan2(own.xAxis.y, own.xAxis.x) * 180) / Math.PI;
+  const deg = mode === "approximate" ? Math.round(angle * 1000) / 1000 : angle;
   const { xAxis: x, zAxis: z } = own;
   const y = { x: z.y * x.z - z.z * x.y, y: z.z * x.x - z.x * x.z, z: z.x * x.y - z.y * x.x };
   return { origin: own.origin, rotationDeg: ((deg % 360) + 360) % 360, box: own.bounds, own: true, why: null, axes: { x, y, z } };
 }
 
+/**
+ * A seat for a box of no class (`takesUnclassed`): at the middle of the bottom of its box, along the same axes, its
+ * size kept to the precision of the frame calculation. Boxes of one file type and size then share one part type wherever the file put their
+ * insertion points, and the box stands where it did.
+ */
+function boxSeat(seat: PartSeat): PartSeat {
+  const { min, max } = seat.box;
+  const [cx, cy] = [(min.x + max.x) / 2, (min.y + max.y) / 2];
+  const { x, y, z } = seat.axes;
+  const origin = { x: seat.origin.x + x.x * cx + y.x * cy + z.x * min.z, y: seat.origin.y + x.y * cx + y.y * cy + z.y * min.z, z: seat.origin.z + x.z * cx + y.z * cy + z.z * min.z };
+  const size = { x: max.x - min.x, y: max.y - min.y, z: max.z - min.z };
+  return { ...seat, origin, box: { min: { x: -size.x / 2, y: -size.y / 2, z: 0 }, max: { x: size.x / 2, y: size.y / 2, z: size.z } } };
+}
+
+/** The exact box read from a product's shape (`boxFromEvidence`), turned nearest the file's own turn (`fileTurnDeg`). */
+function productBox(p: ImportProduct) {
+  return boxFromEvidence(p.geometry, fileTurnDeg(p));
+}
+
+/**
+ * A seat for an exact box read from its shape (`productBox`): at the middle of its bottom, turned as its sides
+ * are, the turn nearest the file's own so copies placed alike share a type. "tilted": a box not level and plumb.
+ */
+function evidenceSeat(p: ImportProduct): PartSeat | "tilted" | null {
+  const found = productBox(p);
+  if (found === null || found === "tilted") return found;
+  const a = (found.rotationDeg * Math.PI) / 180;
+  const { x, y, z } = found.size;
+  return {
+    origin: found.origin,
+    rotationDeg: found.rotationDeg,
+    own: true,
+    why: null,
+    axes: { x: { x: Math.cos(a), y: Math.sin(a), z: 0 }, y: { x: -Math.sin(a), y: Math.cos(a), z: 0 }, z: { x: 0, y: 0, z: 1 } },
+    box: { min: { x: -x / 2, y: -y / 2, z: 0 }, max: { x: x / 2, y: y / 2, z } },
+  };
+}
+
+/** The file's turn for a product: its placement's x axis, or its z axis where the x axis stands upright (a bar placed along its length). */
+function fileTurnDeg(p: ImportProduct): number {
+  const own = p.placement;
+  const hint = [own?.xAxis, own?.zAxis].find((v) => v && Math.hypot(v.x, v.y) > 0.5);
+  return hint ? (Math.atan2(hint.y, hint.x) * 180) / Math.PI : 0;
+}
+
 const HOST_AXES: PartSeat["axes"] = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
 
-/** Whether a part type made here is this box with these connectors: the same centre and size from its own point, the same connection points. */
-function hasShape(type: PartTypeElement, centre: ImportPoint, size: ImportPoint, connectors: readonly PartConnector[]): boolean {
-  const box = type.definition.geometry[0];
-  if (box?.kind !== "box") return false;
-  const want = [centre.x, centre.y, centre.z, size.x, size.y, size.z];
-  return [...box.center, ...box.size].every((v, i) => v === want[i]) && connectorsKey(type.definition.connectors) === connectorsKey(connectors);
+/** Whether a part type made here is this solid with these connectors: the same shape from its own point, the same connection points. */
+function hasShape(type: PartTypeElement, solids: readonly PartPrimitive[], connectors: readonly PartConnector[]): boolean {
+  const own = type.definition.geometry;
+  return own.length === solids.length && own.every((g, i) => shapeKey(g) === shapeKey(solids[i]!)) && connectorsKey(type.definition.connectors) === connectorsKey(connectors);
+}
+
+/** A solid as text, every number as stored: two part types match only when theirs are the same. */
+function shapeKey(solid: PartPrimitive): string {
+  if (solid.kind === "box") return `box:${solid.center.join(",")}:${solid.size.join(",")}`;
+  if (solid.kind === "cylinder") return `cylinder:${solid.axis}:${solid.center.join(",")}:${solid.radius}:${solid.height}`;
+  const along = solid.kind === "oriented_extrusion" ? `@${solid.axis.join(",")}` : "";
+  return `extrusion${along}:${solid.z}:${solid.height}:${solid.profile.map((p) => p.join(",")).join(";")}`;
+}
+
+/** How near a piece's push must be to plumb, or to level along the part, to be stored as upright or along that axis (cosine). */
+const PIECE_AXIS_COS = 1 - 1e-12;
+/** A piece's direction is stored to this many places: a turn noise below it doesn't split copies into two part types. */
+const PIECE_AXIS_PLACES = 1e9;
+
+/**
+ * A part of several exact solids, from the product's pieces (`ImportGeometry.pieces`): at the middle of the bottom of
+ * the box around them, turned the file's own way, each piece an upright or directed prism or a cylinder from that
+ * point. Every piece must be one; a text says which isn't, and then none comes in (never part of a product).
+ */
+function piecesSeat(p: ImportProduct): { readonly seat: PartSeat; readonly size: ImportPoint; readonly solids: PartPrimitive[] } | string {
+  const pieces = p.geometry.pieces ?? [];
+  const which = () => (pieces.length > 1 ? `one of its ${pieces.length} pieces is ` : "it is drawn as ");
+  const rotationDeg = ((fileTurnDeg(p) % 360) + 360) % 360;
+  const a = (rotationDeg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const turned = (q: ImportPoint): ImportPoint => ({ x: c * q.x + s * q.y, y: c * q.y - s * q.x, z: q.z });
+  const b = p.geometry.bounds;
+  if (!b) return SIZE_UNREAD;
+  // Measure from a point near the shape, so survey coordinates don't swamp a thin piece.
+  const anchor = { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: b.min.z };
+  const near = (q: ImportPoint) => turned({ x: q.x - anchor.x, y: q.y - anchor.y, z: q.z - anchor.z });
+  const solids: { readonly found: Exclude<ReturnType<typeof solidFromPiece>, string> }[] = [];
+  for (const piece of pieces) {
+    const found = solidFromPiece(piece, near);
+    if (typeof found === "string") return `${which()}${found}`;
+    solids.push({ found });
+  }
+  // Every piece's own corners bound the part (`bounds` is the reader's box, which a sampled circle can overstate).
+  let lo = { x: Infinity, y: Infinity, z: Infinity }, hi = { x: -Infinity, y: -Infinity, z: -Infinity };
+  const grow = (q: ImportPoint) => {
+    lo = { x: Math.min(lo.x, q.x), y: Math.min(lo.y, q.y), z: Math.min(lo.z, q.z) };
+    hi = { x: Math.max(hi.x, q.x), y: Math.max(hi.y, q.y), z: Math.max(hi.z, q.z) };
+  };
+  for (const { found } of solids) for (const q of pieceCorners(found)) grow(q);
+  if (![lo.x, lo.y, lo.z, hi.x, hi.y, hi.z].every(Number.isFinite)) return SIZE_UNREAD;
+  const mid = { x: (lo.x + hi.x) / 2, y: (lo.y + hi.y) / 2, z: lo.z };
+  const out: PartPrimitive[] = [];
+  for (const { found } of solids) {
+    const o = { x: found.origin.x - mid.x, y: found.origin.y - mid.y, z: found.origin.z - mid.z };
+    const ax = found.axis;
+    if (found.kind === "cylinder") {
+      const centre = [unitPart(o.x + (ax.x * found.length) / 2), unitPart(o.y + (ax.y * found.length) / 2), unitPart(o.z + (ax.z * found.length) / 2)] as [number, number, number];
+      const axis = ax.z >= PIECE_AXIS_COS ? "z" : Math.abs(ax.x) >= PIECE_AXIS_COS ? "x" : Math.abs(ax.y) >= PIECE_AXIS_COS ? "y" : null;
+      if (!axis) return `${which()}a round bar at a slant to the part, and a part here keeps a round bar only upright, along or across it`;
+      out.push({ kind: "cylinder", center: centre, radius: found.radius, height: found.length, axis });
+      continue;
+    }
+    if (ax.z >= PIECE_AXIS_COS) {
+      // Upright: its outline in plan from the part's point, placed through the frame it was read in. For a plumb push
+      // that is across +x, up +y; a push a hair off plumb can be read with across +y, and is still stored upright.
+      const { across, up } = pieceFrame(ax);
+      out.push({ kind: "extrusion", profile: found.profile.map((q) => [unitPart(o.x + across.x * q.x + up.x * q.y), unitPart(o.y + across.y * q.x + up.y * q.y)]), z: unitPart(o.z), height: found.length });
+      continue;
+    }
+    const axis: [number, number, number] = [Math.round(ax.x * PIECE_AXIS_PLACES) / PIECE_AXIS_PLACES + 0, Math.round(ax.y * PIECE_AXIS_PLACES) / PIECE_AXIS_PLACES + 0, Math.round(ax.z * PIECE_AXIS_PLACES) / PIECE_AXIS_PLACES + 0];
+    const f = orientedExtrusionFrame(axis);
+    if (!f) return `${which()}${PIECE_SLANT}`;
+    // Its corners from the part's point, read back in the frame the stored direction gives.
+    const [across, up] = [{ x: f.y[0], y: f.y[1], z: f.y[2] }, { x: f.z[0], y: f.z[1], z: f.z[2] }];
+    const own = pieceFrame(ax);
+    const corner = (q: Vec2): ImportPoint => ({ x: o.x + own.across.x * q.x + own.up.x * q.y, y: o.y + own.across.y * q.x + own.up.y * q.y, z: o.z + own.across.z * q.x + own.up.z * q.y });
+    const profile = found.profile.map((q): [number, number] => {
+      const w = corner(q);
+      return [unitPart(along(w, across)), unitPart(along(w, up))];
+    });
+    out.push({ kind: "oriented_extrusion", profile, z: unitPart(along(o, { x: f.x[0], y: f.x[1], z: f.x[2] })), height: found.length, axis });
+  }
+  const origin = { x: anchor.x + c * mid.x - s * mid.y, y: anchor.y + s * mid.x + c * mid.y, z: anchor.z + mid.z };
+  const size = { x: unitPart(hi.x - lo.x), y: unitPart(hi.y - lo.y), z: unitPart(hi.z - lo.z) };
+  const seat: PartSeat = {
+    origin,
+    rotationDeg,
+    own: true,
+    why: null,
+    axes: { x: { x: c, y: s, z: 0 }, y: { x: -s, y: c, z: 0 }, z: { x: 0, y: 0, z: 1 } },
+    box: { min: { x: lo.x - mid.x, y: lo.y - mid.y, z: 0 }, max: { x: hi.x - mid.x, y: hi.y - mid.y, z: hi.z - mid.z } },
+  };
+  return { seat, size, solids: out };
+}
+
+const PIECE_SLANT = "a prism that couldn't be turned into the part's frame";
+
+/** The outline's own axes for a piece pushed along `axis`, as `solidFromPiece` reads them (`PieceSolid`). */
+function pieceFrame(ax: ImportPoint): { readonly across: ImportPoint; readonly up: ImportPoint } {
+  const plan = Math.hypot(ax.x, ax.y);
+  const across = plan > 1e-6 ? { x: -ax.y / plan, y: ax.x / plan, z: 0 } : { x: 1, y: 0, z: 0 };
+  return { across, up: { x: ax.y * across.z - ax.z * across.y, y: ax.z * across.x - ax.x * across.z, z: ax.x * across.y - ax.y * across.x } };
+}
+
+/** A proved piece's corners, in the frame it was read in. */
+function pieceCorners(found: Exclude<ReturnType<typeof solidFromPiece>, string>): ImportPoint[] {
+  const ax = found.axis;
+  const { across, up } = pieceFrame(ax);
+  const ring = found.kind === "prism" ? found.profile : Array.from({ length: 64 }, (_, k) => ({ x: found.radius * Math.cos((k * Math.PI) / 32), y: found.radius * Math.sin((k * Math.PI) / 32) }));
+  return [0, found.length].flatMap((t) => ring.map((q) => ({
+    x: found.origin.x + across.x * q.x + up.x * q.y + ax.x * t,
+    y: found.origin.y + across.y * q.x + up.y * q.y + ax.y * t,
+    z: found.origin.z + across.z * q.x + up.z * q.y + ax.z * t,
+  })));
+}
+
+/** Framing a generic model doesn't lay down: steel comes in as its own beams, columns and members. */
+const FRAMING = /^Ifc(Beam|Column|Member)(StandardCase)?$/i;
+
+/**
+ * A seat for an exact upright prism or cylinder read from its shape (`prismFromEvidence`): at the middle of the bottom
+ * of its plan box, at the file's own turn, so copies placed alike share a type. A prism lying level is its upright
+ * extrusion stood on its side (`mount`). A text: why it can't come in.
+ */
+function prismSeat(p: ImportProduct): { readonly seat: PartSeat; readonly size: ImportPoint; readonly solid: PartPrimitive; readonly mount?: "on_side" } | string | null {
+  const found = prismFromEvidence(p.geometry, fileTurnDeg(p));
+  if (found === null || typeof found === "string") return found;
+  if (found.lying && FRAMING.test(p.entity)) return LYING_FRAMING;
+  const a = (found.rotationDeg * Math.PI) / 180;
+  const { height, shape } = found;
+  const xs = shape.kind === "cylinder" ? [-shape.radius, shape.radius] : shape.profile.map((q) => q.x);
+  const ys = shape.kind === "cylinder" ? [-shape.radius, shape.radius] : shape.profile.map((q) => q.y);
+  const box = { min: { x: Math.min(...xs), y: Math.min(...ys), z: 0 }, max: { x: Math.max(...xs), y: Math.max(...ys), z: height } };
+  const [ex, ey] = [{ x: Math.cos(a), y: Math.sin(a), z: 0 }, { x: -Math.sin(a), y: Math.cos(a), z: 0 }];
+  const seat: PartSeat = {
+    origin: found.origin,
+    rotationDeg: found.rotationDeg,
+    own: true,
+    why: null,
+    // The type's own axes in the host: stood on its side, its x is up, its y across and its z back along the part's x.
+    axes: found.lying ? { x: { x: 0, y: 0, z: 1 }, y: ey, z: { x: -ex.x, y: -ex.y, z: 0 } } : { x: ex, y: ey, z: { x: 0, y: 0, z: 1 } },
+    box,
+  };
+  const size = { x: Math.round((box.max.x - box.min.x) * 1e6) / 1e6, y: Math.round((box.max.y - box.min.y) * 1e6) / 1e6, z: height };
+  const solid: PartPrimitive = shape.kind === "cylinder"
+    ? { kind: "cylinder", center: [0, 0, Math.round((height / 2) * 1e6) / 1e6], radius: shape.radius, height, axis: "z" }
+    : { kind: "extrusion", profile: shape.profile.map((q) => [q.x, q.y]), z: 0, height };
+  return { seat, size, solid, ...(found.lying ? { mount: "on_side" as const } : {}) };
 }
 
 /** A part type's connectors as one text, whatever order they are in: two products of one file type share a part type only while theirs match. */
@@ -1301,6 +2017,21 @@ function portKind(ctx: ImportRuleContext, p: ImportProduct, port: ImportPort): P
   const fits = (row: ServiceRow): boolean => row.asSystem && !row.routeProfile && row.connector !== "none" && (stated === null || row.connector === stated);
   // The system type the file gives the port; failing that, the systems the file puts the product in.
   let rows = port.systemType ? registry.rows.filter((row) => fits(row) && row.ifc.system === "IfcDistributionSystem" && row.ifc.predefinedType === port.systemType) : [];
+  // An explicit id must agree with both the domain and the classification.
+  // Never reinterpret conflicting or unavailable services from display text.
+  if (port.systemKind !== undefined) {
+    const row = rows.find((candidate) => candidate.id === port.systemKind);
+    if (row) return { domain: row.connector, systemKind: row.id };
+    return stated && ([...BUILTIN_CONNECTOR_IDS, ...registry.connectorIds] as readonly string[]).includes(stated)
+      ? { domain: stated, systemKind: UNKNOWN_SYSTEM_KIND } : NO_KIND;
+  }
+  // A shared IFC classification alone does not imply a specialized service.
+  // Prefer its explicit qualifiers over a generic word like "bus" or "power".
+  if (rows.length > 1 && rows.some(row => row.ifc.portKeywords?.length)) {
+    const words = new Set((port.name ?? "").toLowerCase().split(/[^a-z0-9]+/));
+    const qualified = rows.filter(row => row.ifc.portKeywords?.some(word => words.has(word.toLowerCase())));
+    rows = qualified.length ? qualified : rows.filter(row => !row.ifc.portKeywords?.length);
+  }
   const exact = rows.length > 0;
   const fromGroups = (): ServiceRow[] => {
     const found = new Set<ServiceRow>();
@@ -1393,7 +2124,10 @@ function partConnectors(ctx: ImportRuleContext, p: ImportProduct, seat: PartSeat
     const size = port.size;
     const across = size?.shape === "rect" ? seatDirection(seat, port.across) : null;
     const flowDirection = FLOW_DIRECTIONS[port.flow ?? ""];
+    // Bad optional metadata must not discard a port's independently valid size or ratings.
+    const values = port.values && connectorValuesSchema.safeParse(port.values);
     const own = {
+      ...(values?.success ? { values: values.data } : {}),
       id: ids.get(port),
       label: port.name?.trim().slice(0, 80) || `Connection ${byPlace.findIndex((r) => r.port === port) + 1}`,
       domain: kind.domain,
@@ -1498,6 +2232,19 @@ interface TypeParameters {
 /** Per plan (keyed on the plan's `joinedTo` closure, as the port maps are): the values the file names no parameter for, and how many types they are on. */
 const unnamedValueCounts = new WeakMap<object, { values: number; types: number }>();
 
+/** Boxes made in the current plan of products no class takes, by what the file says they are. */
+const unclassedBoxCounts = new WeakMap<object, Map<string, number>>();
+
+function countUnclassedBox(scope: object, kind: string): void {
+  const counted = unclassedBoxCounts.get(scope) ?? new Map<string, number>();
+  counted.set(kind, (counted.get(kind) ?? 0) + 1);
+  unclassedBoxCounts.set(scope, counted);
+}
+
+export function importedUnclassedBoxes(scope: object): ReadonlyMap<string, number> {
+  return unclassedBoxCounts.get(scope) ?? new Map();
+}
+
 /** What `kernel.part` counted in the current plan of values the file names no parameter for, for the plan's one note about them. */
 export function importedUnnamedValues(scope: object): { readonly values: number; readonly types: number } {
   return unnamedValueCounts.get(scope) ?? { values: 0, types: 0 };
@@ -1545,32 +2292,80 @@ const part: ImportRuleDef = {
     if (typeof level === "string") return fail(level);
     const category = ctx.cls.recognize?.partCategories?.[0] ?? ctx.options.category;
     if (!isPartCategory(category)) return fail(`${ctx.cls.label} doesn't say which part category it is`);
-    const b = p.geometry.bounds;
-    if (!b) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "its size couldn't be read");
-    const seat = partSeat(p, b);
+    const b = readableBounds(p);
+    if (!b) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : SIZE_UNREAD);
+    const unclassed = ctx.options[UNCLASSED_OPTION] === true;
+    // A box of no class is re-seated at its own middle, so it keeps the file's turn wherever its insertion point is.
+    const mode = unclassed ? "unclassed" : category === "generic" ? "generic" : "approximate";
+    const exact = mode !== "approximate";
+    const placed = partSeat(p, b, mode);
+    let seat = unclassed ? boxSeat(placed) : placed;
     // The box is what products of one file type are matched on, so it is rounded steadily: the same box must give the same numbers at any turn.
-    const size = { x: steady(seat.box.max.x - seat.box.min.x), y: steady(seat.box.max.y - seat.box.min.y), z: steady(seat.box.max.z - seat.box.min.z) };
+    const length = exact ? (n: number) => Math.round(n * 1e6) / 1e6 : steady;
+    const sizeOf = (s: PartSeat) => ({ x: length(s.box.max.x - s.box.min.x), y: length(s.box.max.y - s.box.min.y), z: length(s.box.max.z - s.box.min.z) });
+    let size = sizeOf(seat);
     if (size.x < 1 || size.y < 1 || size.z < 1) return fail("it has no size");
-    const centre = { x: steady((seat.box.min.x + seat.box.max.x) / 2), y: steady((seat.box.min.y + seat.box.max.y) / 2), z: steady((seat.box.min.z + seat.box.max.z) / 2) };
+    // Its solid when it isn't the box `size` gives (an upright prism or cylinder), from the part's own point.
+    let solid: PartPrimitive | null = null;
+    // Or its several solids, when the file draws it as separate pieces (`ImportGeometry.pieces`).
+    let solids: PartPrimitive[] | null = null;
+    let mount: "on_side" | undefined;
+    if (exact && p.geometry.pieces) {
+      if (p.openings || p.features?.length) return fail(unclassed ? BOX_UNSURE : "it has separate openings or projections a generic model cannot keep");
+      const many = piecesSeat(p);
+      if (typeof many === "string") return fail(many);
+      if (many.size.x < 1 || many.size.y < 1 || many.size.z < 1) return fail("it has no size");
+      ({ seat, size, solids } = many);
+    } else if (exact) {
+      const centred = unclassed ? seat : boxSeat(seat);
+      if (p.openings || p.features?.length) return fail(unclassed ? BOX_UNSURE : "it has separate openings or projections a generic model cannot keep");
+      if ((unclassed && !seat.own) || !matchesPartBox(p.geometry, centred.origin, centred.rotationDeg, size)) {
+        // The file's placement can't seat it (tilted, upside down, the box turned inside it): the box's own turn, read from its shape.
+        const own = evidenceSeat(p);
+        if (own === "tilted") return fail(TILTED_BOX);
+        const ownSize = own && sizeOf(own);
+        if (own && ownSize && ownSize.x >= 1 && ownSize.y >= 1 && ownSize.z >= 1 && matchesPartBox(p.geometry, own.origin, own.rotationDeg, ownSize)) {
+          seat = own;
+          size = ownSize;
+        } else {
+          // Not a box: an upright or level prism or an upright cylinder, every face checked, is stored as itself.
+          const prism = prismSeat(p);
+          if (typeof prism === "string") return fail(prism);
+          if (!prism || prism.size.x < 1 || prism.size.y < 1 || prism.size.z < 1) {
+            return fail(unclassed ? BOX_UNSURE : p.geometry.unread ? `its shape is ${p.geometry.unread}, and a generic model here can only be a box, upright prism or cylinder` : NOT_A_BOX);
+          }
+          ({ seat, size, solid, mount } = prism);
+        }
+      }
+    }
+    if (unclassed && (!p.partExportClass || ctx.cls.source !== "builtin" || category !== "generic")) {
+      return fail("a generic model cannot preserve its classification on export");
+    }
+    const centre = unclassed ? { x: 0, y: 0, z: size.z / 2 } : { x: length((seat.box.min.x + seat.box.max.x) / 2), y: length((seat.box.min.y + seat.box.max.y) / 2), z: length((seat.box.min.z + seat.box.max.z) / 2) };
     const typeName = typeNameOf(p, nameOf(p));
+    // No class is homed on it: it keeps what the file says it is on its type, and its material where this model has it.
+    const said = p.predefinedType && !/^(NOTDEFINED|USERDEFINED)?$/i.test(p.predefinedType) ? p.predefinedType.toUpperCase().slice(0, 80) : null;
+    const kept = unclassed && p.partExportClass ? { entity: p.entity, exportClass: p.partExportClass, ...(said ? { predefinedType: said } : {}) } : null;
     const ports = partConnectors(ctx, p, seat);
     const { connectors } = ports;
     // A part type's box and connectors hang off its own point, so products share one only while theirs sit the same way from theirs.
-    const boxKey = `${size.x}x${size.y}x${size.z}@${centre.x},${centre.y},${centre.z}${connectors.length > 0 ? `#${connectorsKey(connectors)}` : ""}`;
+    const geometry: PartPrimitive[] = solids ?? [solid ?? { kind: "box", center: [centre.x, centre.y, centre.z], size: [size.x, size.y, size.z] }];
+    const boxKey = `${size.x}x${size.y}x${size.z}@${centre.x},${centre.y},${centre.z}${solids ? `~${solids.map(shapeKey).join("~")}` : solid ? `~${shapeKey(solid)}` : ""}${connectors.length > 0 ? `#${connectorsKey(connectors)}` : ""}${kept ? `!${kept.entity}:${kept.exportClass.occurrence ?? ""}:${kept.exportClass.type}` : ""}`;
     const parameters = typeParameters(ctx, p, category, typeName);
     const typeOf = (source: string, suffix: string) => (): PartTypeElement => {
       const definition: PartTypeDefinition = {
-        familyName: typeName,
+        // A type name may give only a rating. Preserve the family for class recognition.
+        familyName: p.typeFamily?.trim().slice(0, 200) || typeName,
         typeName,
         category,
         typeParams: [...parameters.typeParams],
         typeValues: { ...parameters.typeValues },
         instanceParams: [...parameters.instanceParams],
         connectors,
-        geometry: [{ kind: "box", center: [centre.x, centre.y, centre.z], size: [size.x, size.y, size.z] }],
-        symbol: [{ kind: "rect", center: [centre.x, centre.y], size: [size.x, size.y] }],
+        geometry,
+        symbol: geometry.map(primitivePlanSymbol),
         tagFields: ["mark"],
-        source: { kind: "ifc", entity: p.entity, typeName, boundingBoxGeometry: true },
+        source: { kind: "ifc", ...(kept ?? { entity: p.entity }), typeName, boundingBoxGeometry: true },
       };
       return { id: ctx.idFor(source, suffix), kind: "part_type", version: 0, authoredRev: {}, definition };
     };
@@ -1578,10 +2373,17 @@ const part: ImportRuleDef = {
     if (p.typeId) {
       // The first met of a file type keeps the type's plain id; a product of that type whose box or connectors sit differently gets a variant of its own.
       type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}`, typeOf(p.typeId, "type"));
-      if (typeof type !== "string" && !hasShape(type, centre, size, connectors)) type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}:${boxKey}`, typeOf(p.typeId, `type-${shortHash(boxKey)}`));
+      if (typeof type !== "string") {
+        // A file type can leave PredefinedType to its occurrences. Equal boxes can still be different kinds.
+        const source = type.definition.source;
+        const differentKind = kept && (source.kind !== "ifc" || source.entity !== kept.entity
+          || source.exportClass?.occurrence !== kept.exportClass.occurrence || source.exportClass.type !== kept.exportClass.type);
+        if (differentKind || !hasShape(type, geometry, connectors)) type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}:${boxKey}`, typeOf(p.typeId, `type-${shortHash(boxKey)}`));
+      }
     } else type = ctx.shared<PartTypeElement>(`part_type:${category}:${typeName}:${boxKey}${parameters.key ? `:${parameters.key}` : ""}`, typeOf(p.sourceId, "type"));
     if (typeof type === "string") return fail(type);
-    if (seat.why) ctx.note(`${typeName}: ${seat.why}`);
+    if (kept) countUnclassedBox(ctx.joinedTo, said ? `${kept.entity} ${said}` : kept.entity);
+    else if (seat.why) ctx.note(`${typeName}: ${seat.why}`);
     for (const note of portNotes(p.ports.length, ports)) ctx.note(`${typeName}: ${note}`);
     if (parameters.note) ctx.note(`${typeName}: ${parameters.note}`);
     rememberPartPorts(ctx.joinedTo, p.sourceId, ports.byPort);
@@ -1590,15 +2392,51 @@ const part: ImportRuleDef = {
       kind: "part",
       typeId: type.id,
       levelId: level.id,
-      position: roundPlan(seat.origin),
-      offsetMm: round(seat.origin.z - level.elevationMm),
+      position: exact ? { x: seat.origin.x, y: seat.origin.y } : roundPlan(seat.origin),
+      offsetMm: exact ? seat.origin.z - level.elevationMm : round(seat.origin.z - level.elevationMm),
       rotationDeg: seat.rotationDeg,
+      ...(mount ? { mount } : {}),
       mark: importedMark(ctx, p),
-      values: { ...ctx.values(p), ...instanceValues(p, type.definition.instanceParams) },
+      values: { ...ctx.values(p), ...instanceValues(p, type.definition.instanceParams), ...(unclassed ? materialValue(p) : {}) },
     };
     return { ok: true, records: [record] };
   },
 };
+
+const SIZE_UNREAD = "its size couldn't be read";
+const NOT_A_BOX = "its shape isn't a box, upright prism or cylinder the importer can verify, so it could come in too big";
+/** A component (furniture, casework) can only be a box. */
+const COMPONENT_NOT_A_BOX = "its shape isn't a rectangular solid the importer can verify, so it could come in too big";
+
+/** The volume an extrusion sweeps, mm³: its section's area (less any holes) along its direction. */
+function extrusionVolume(x: ImportExtrusion): number {
+  const area = (loop: readonly ImportPoint[]) => {
+    let ax = 0, ay = 0, az = 0;
+    for (let i = 0; i < loop.length; i++) {
+      const a = loop[i] as ImportPoint, b = loop[(i + 1) % loop.length] as ImportPoint;
+      ax += a.y * b.z - a.z * b.y;
+      ay += a.z * b.x - a.x * b.z;
+      az += a.x * b.y - a.y * b.x;
+    }
+    return Math.abs(ax * x.along.x + ay * x.along.y + az * x.along.z) / 2;
+  };
+  return Math.max(0, area(x.base) - (x.holes ?? []).reduce((sum, hole) => sum + area(hole), 0));
+}
+const BOX_UNSURE = "the importer could not verify a matching box, upright prism or cylinder";
+const TILTED_BOX = "it is a box tilted out of level, and a generic model here only turns about the vertical";
+
+/** A product's box, when it is one: every corner a finite number. A box of NaN or infinite numbers is no size at all. */
+function readableBounds(p: ImportProduct): { readonly min: ImportPoint; readonly max: ImportPoint } | null {
+  const b = p.geometry.bounds;
+  if (!b) return null;
+  return [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].every(Number.isFinite) ? b : null;
+}
+
+/** A product's material as a record's value, where this model has the material the file names. */
+function materialValue(p: ImportProduct): Record<string, ParamValue> {
+  const materialId = p.materialId ?? materialOf(p.material)?.id;
+  return materialId ? { [MATERIAL_ID_KEY]: materialId } : {};
+}
 
 /** A component from the product's plan box; the class says which category. */
 const component: ImportRuleDef = {
@@ -1608,28 +2446,75 @@ const component: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
-    const category = ctx.fields.category ?? ctx.options.category;
+    const category = ctx.fields.category ?? standingCategoryNamed(p, ctx.options.category) ?? ctx.options.category;
     if (typeof category !== "string") return fail(`${ctx.cls.label} doesn't say which kind of component it is`);
-    const b = p.geometry.bounds;
-    if (!b) return fail("its size couldn't be read");
-    const position = roundPlan({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
-    const footing = category === "footing";
-    const prism = footing ? verticalPrism(p.geometry) : null;
-    const turn = (prism && rectangularTurn(p, prism.outline)) ?? uprightTurn(p);
-    const z = footing ? b.max.z : turn ? p.placement?.origin.z : undefined;
+    const b = readableBounds(p);
+    if (!b) return fail(SIZE_UNREAD);
+    if (category === "footing") return footingRecord(p, ctx, level, b);
+    // A standing component exports as a solid. The complete body must match that box,
+    // including any turn inside the product's own frame. A plan envelope is insufficient.
+    const standing = keepsOwnHeight(category);
+    const box = standing ? productBox(p) : null;
+    if (box === "tilted") return fail("the component is tilted out of level and can only turn about the vertical here");
+    if (standing && (!box || p.openings || p.features?.length || !matchesPartBox(p.geometry, box.origin, box.rotationDeg, box.size))) return fail(COMPONENT_NOT_A_BOX);
+    const height = box ? steady(box.size.z) : null;
+    if (height !== null && height > COMPONENT_HEIGHT_MAX_MM) return fail(`it is taller than a component may be (over ${lengthText(COMPONENT_HEIGHT_MAX_MM, "metric")})`);
+    const position = roundPlan(box?.origin ?? { x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2 });
+    const turn = box ? { size: { x: steady(box.size.x), y: steady(box.size.y) }, rotationDeg: box.rotationDeg } : uprightTurn(p);
+    const size = turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) };
+    if (height !== null && !(height > 0 && size.x > 0 && size.y > 0)) return fail("a component dimension rounds to zero");
+    const z = box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
-      ...(footing ? memberBase(ctx, p, level) : base(ctx, p, level)),
+      ...base(ctx, p, level),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
       position,
-      size: turn?.size ?? { x: round(b.max.x - b.min.x), y: round(b.max.y - b.min.y) },
+      size,
       rotationDeg: turn?.rotationDeg ?? 0,
+      ...(height !== null ? { height } : {}),
       ...(z !== undefined ? { placement: { kind: "point" as const, levelId: level.id, position, offsetMm: round(z - level.elevationMm), rotationDeg: turn?.rotationDeg ?? 0 } } : {}),
     };
     return { ok: true, records: [record] };
   },
 };
+
+/**
+ * A footing as the level block its shape proves to be (`footing-block.ts`), placed at its top; its depth goes to the
+ * field its class names (`depthField`), where its body, quantity and export read it.
+ */
+function footingRecord(p: ImportProduct, ctx: ImportRuleContext, level: Level, b: { readonly min: ImportPoint; readonly max: ImportPoint }): ImportRuleResult {
+  const found = footingBlock(p, b.max.z - b.min.z, (q) => (q.placement && q.placement.zAxis.z >= UPRIGHT_COS ? (Math.atan2(q.placement.xAxis.y, q.placement.xAxis.x) * 180) / Math.PI : null));
+  if ("reason" in found) return fail(found.reason);
+  const { origin, size } = found.block;
+  const position = roundPlan(origin);
+  const deg = Math.round(found.block.rotationDeg * 1000) / 1000;
+  const rotationDeg = ((deg % 360) + 360) % 360;
+  const depthField = ctx.options[DEPTH_FIELD_OPTION];
+  const record = memberBase(ctx, p, level);
+  const component: Component = {
+    ...record,
+    ...(typeof depthField === "string" ? { values: { ...record.values, [depthField]: steady(size.z) } } : {}),
+    kind: "component",
+    category: "footing",
+    typeName: typeNameOf(p, nameOf(p)),
+    position,
+    size: { x: steady(size.x), y: steady(size.y) },
+    rotationDeg,
+    placement: { kind: "point", levelId: level.id, position, offsetMm: round(origin.z + size.z - level.elevationMm), rotationDeg },
+  };
+  return { ok: true, records: [component] };
+}
+
+/**
+ * Furniture or casework the file names as a user-defined kind (IFC export writes casework as user-defined furniture
+ * named "casework"), where the class would take it as the other one.
+ */
+function standingCategoryNamed(p: ImportProduct, classCategory: unknown): string | undefined {
+  if (typeof classCategory !== "string" || !keepsOwnHeight(classCategory) || p.predefinedType?.toUpperCase() !== "USERDEFINED") return undefined;
+  const named = p.objectType?.trim().toLowerCase();
+  return named && keepsOwnHeight(named) ? named : undefined;
+}
 
 export const KERNEL_IMPORT_RULES: readonly ImportRuleDef[] = [wall, slab, ceiling, room, column, beam, opening, runSegment, runFitting, part, component, ...KERNEL_LINK_IMPORT_RULES];
 

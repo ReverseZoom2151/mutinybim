@@ -1,11 +1,31 @@
 import {
   extractLinkedOpenings,
+  linkedIfcKind,
+  summarizeLinkedModels,
+  linkedPlanFrame,
   extractLinkedSpaces,
   extractLinkedWalls,
   snapToLinkedWallFace,
   wallFaceFrame,
+  linkedWallFrame,
+  resolveLinkedWallHost,
+  partHostSchema,
   type LinkedSurfaceSource,
 } from "../src";
+
+test("IFC occurrence aliases match the walls and openings extracted from a class-only index", () => {
+  const classes = ["IfcWallElementedCase", "IfcDoorStandardCase", "IfcOpeningStandardCase", "IfcWindowStandardCase", "IfcWallType", "IfcSpaceHeater"];
+  expect(classes.map(linkedIfcKind)).toEqual(["wall", "door", "opening", "window", "other", "other"]);
+  const sources: LinkedSurfaceSource[] = [{
+    modelId: "shell", label: "Shell",
+    elements: classes.map(ifcClass => ({
+      ifcClass, globalId: ifcClass, name: ifcClass, kind: "other", box: [0, 0, 0, 2000, 100, 2100] as const,
+    })),
+  }];
+  expect(extractLinkedWalls(sources)).toHaveLength(1);
+  expect(extractLinkedOpenings(sources)).toHaveLength(3);
+  expect(summarizeLinkedModels(sources, {})).toMatchObject([{ wallCount: 1, openingCount: 3, spaceCount: 0 }]);
+});
 
 function rotatedRectHull(
   cx: number,
@@ -125,6 +145,21 @@ const ARCH_SOURCE: LinkedSurfaceSource = {
 };
 
 describe("linked architectural geometry extraction & wall-face snapping", () => {
+  it("uses the cut rather than the oversized hull and rebinds the same face after an IFC update", () => {
+    const walls = (y: number) => extractLinkedWalls([{ modelId: "link", label: "IFC", elements: [{
+      globalId: "a", name: "Wall", kind: "wall", ifcClass: "IFCWALL",
+      box: [0, y - 140, 0, 5000, y + 140, 3000],
+      wallCuts: [{ zMm: 1200, segments: [5000, y + 95.5, 0, y + 95.5, 0, y - 95, 5000, y - 95] }],
+    }] }], { cutZMm: 1200 });
+    const hit = snapToLinkedWallFace({ x: 1250, y: 130 }, walls(0))!;
+    expect(hit.pointOnFace).toEqual({ x: 1250, y: 95.5 });
+    const host = partHostSchema.parse(JSON.parse(JSON.stringify(hit.host)));
+    if (host.kind !== "linked_wall_face") throw new Error("lost host");
+    const next = resolveLinkedWallHost(host, walls(500))!;
+    expect(linkedWallFrame(next).position).toEqual({ x: 1250, y: 595.5 });
+    expect(resolveLinkedWallHost(host, [])).toBeNull();
+  });
+
   it("extracts walls by elevation, excluding lower-storey walls ending at the upper floor", () => {
     const l1Walls = extractLinkedWalls([ARCH_SOURCE], { elevationMm: 0 });
     expect(l1Walls.map((w) => w.globalId)).toEqual(["w-l1-south", "w-l1-east"]);
@@ -189,11 +224,77 @@ describe("linked architectural geometry extraction & wall-face snapping", () => 
     expect(l1Spaces[0]!.name).toBe("Office 101");
     expect(l1Spaces[0]!.areaM2).toBeCloseTo(24, 3);
     expect(l1Spaces[0]!.polygon).toHaveLength(4);
+    expect(l1Spaces[0]!.footprintSource).toBe("bounding_box");
 
     const l2Spaces = extractLinkedSpaces([ARCH_SOURCE], { elevationMm: 3600 });
     expect(l2Spaces).toHaveLength(1);
     expect(l2Spaces[0]!.name).toBe("Conference 201");
     expect(l2Spaces[0]!.areaM2).toBeCloseTo(12, 3);
+    expect(l2Spaces[0]!.footprintSource).toBe("hull");
+  });
+
+  it("reports which footprint produced the area when a linked space has too few hull points", () => {
+    const room = {
+      globalId: "room", name: "Room", ifcClass: "IfcSpace", kind: "space",
+      box: [0, 0, 0, 4000, 3000, 3000] as const,
+    };
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, hull: [0, 0, 4000, 0, 0, 3000] },
+      { ...room, globalId: "short", hull: [0, 0, 4000, 0] },
+    ] }]);
+    expect(spaces).toMatchObject([
+      { footprintSource: "hull", areaM2: 6 },
+      { footprintSource: "bounding_box", areaM2: 12 },
+    ]);
+  });
+
+  it("does not treat an incomplete, collapsed or self-crossing footprint as a measured hull", () => {
+    const invalid = [
+      [0, 0, 4000, 0, 0, 3000, 7],                   // odd coordinate
+      [0, 0, 4000, 0, NaN, 3000, 0, 3000],          // deleting a pair would invent a triangle
+      [0, 0, 2000, 0, 4000, 0],                    // collinear
+      [0, 0, 4000, 0, 0, 0],                       // two distinct points
+      [0, 0, 4000, 0, 4000, 0.0001],               // collapses at script precision
+      [0, 0, 4000, 3000, 0, 3000, 2000, 0],        // unequal lobes, nonzero signed area
+    ];
+    const elements = invalid.map((hull, i) => ({
+      globalId: String(i), name: "Linked room", ifcClass: "IfcSpace", kind: "space",
+      box: [0, 0, 0, 4000, 3000, 3000] as const, hull,
+    }));
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements }]);
+    expect(spaces).toHaveLength(invalid.length);
+    for (const room of spaces) {
+      expect(room).toMatchObject({ footprintSource: "bounding_box", areaM2: 12 });
+      expect(room.polygon).toEqual([{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }]);
+    }
+  });
+
+  it("preserves closed concave outlines and measures from a local origin at survey coordinates", () => {
+    const offset = 10_000_000_000;
+    const room = {
+      name: "Linked room", ifcClass: "IfcSpace", kind: "space",
+      box: [offset, offset, 0, offset + 4000, offset + 3000, 3000] as const,
+    };
+    const hull = [0, 0, 0, 3000, 1000, 3000, 1000, 1000, 4000, 1000, 4000, 0, 0, 0].map((v) => v + offset);
+    const spaces = extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, globalId: "notched", hull }, { ...room, globalId: "bounds" },
+    ] }]);
+    expect(spaces).toMatchObject([
+      { footprintSource: "hull", areaM2: 6 }, { footprintSource: "bounding_box", areaM2: 12 },
+    ]);
+    expect(spaces[0]?.polygon[1]).toEqual({ x: offset + 4000, y: offset });
+    expect(spaces[0]?.polygon).toContainEqual({ x: offset + 1000, y: offset + 1000 });
+  });
+
+  it("omits unusable bounds instead of returning non-finite or zero-area fallback spaces", () => {
+    const room = { name: "Room", ifcClass: "IfcSpace", kind: "space" };
+    expect(extractLinkedSpaces([{ ...ARCH_SOURCE, elements: [
+      { ...room, globalId: "flat", box: [0, 0, 0, 0, 3000, 3000] },
+      { ...room, globalId: "below-report-precision", box: [0, 0, 0, 2, 4, 3000] },
+      { ...room, globalId: "reversed", box: [4000, 3000, 0, 0, 0, 3000] },
+      { ...room, globalId: "missing", box: [0, 0, 0, Infinity, 3000, 3000] },
+      { ...room, globalId: "overflow", box: [0, 0, 0, 1e300, 1e300, 3000] },
+    ] }])).toEqual([]);
   });
 
   it("snaps points flush to linked wall finish faces with +Y outward rotation matching native wallFaceFrame", () => {
@@ -255,4 +356,81 @@ describe("linked architectural geometry extraction & wall-face snapping", () => 
     const snapFar = snapToLinkedWallFace({ x: 2500, y: 2000 }, walls, { maxDistanceMm: 300 });
     expect(snapFar).toBeNull();
   });
+});
+
+describe("linked finish stations across IFC revisions", () => {
+  function partitions(spans: number[][], shift = 0) {
+    const segments = spans.flatMap(([a, b]) => [a! + shift, 100, b! + shift, 100, b! + shift, -100, a! + shift, -100]);
+    return extractLinkedWalls([{ modelId: "arch", label: "Studio", elements: [{
+      globalId: "divider", name: "Partition", kind: "wall", ifcClass: "IFCWALL",
+      box: [shift, -150, 0, shift + 6000, 150, 3000], wallCuts: [{ zMm: 1200, segments }],
+    }] }], { cutZMm: 1200 });
+  }
+
+  it("keeps the wall station through split, resize, translation, reversal and merge", () => {
+    const full = partitions([[0, 6000]]);
+    const split = partitions([[0, 2000], [3000, 6000]]);
+    const original = snapToLinkedWallFace({ x: 4000, y: 110 }, full)!.host;
+    const next = resolveLinkedWallHost({ ...original, faceOffsetMm: 15 }, split)!;
+    expect(linkedWallFrame(next).position).toEqual({ x: 4000, y: 115 });
+    expect(next.stationMm).toBe(1000);
+    const resized = partitions([[0, 2000], [3500, 6000]], 500);
+    const revised = resolveLinkedWallHost(next, resized)!;
+    expect(linkedWallFrame(revised).position).toEqual({ x: 4500, y: 115 });
+    const wall = full[0]!;
+    const reversed = { ...wall, start: wall.end, end: wall.start, unitDir: { x: -1, y: 0 }, normalLeft: { x: 0, y: -1 } };
+    expect(linkedWallFrame(resolveLinkedWallHost(revised, [reversed])!).position).toEqual({ x: 4000, y: 115 });
+    expect(linkedWallFrame(resolveLinkedWallHost(next, full)!).position).toEqual({ x: 4000, y: 115 });
+  });
+
+  it("does not move the wall origin to a jamb when the opening starts at the wall end", () => {
+    const wall = partitions([[0, 6000]]);
+    const hit = snapToLinkedWallFace({ x: 4000, y: 100 }, wall)!;
+    const gap = snapToLinkedWallFace({ x: 500, y: 100 }, wall)!;
+    const revised = partitions([[1000, 6000]]);
+    expect(linkedWallFrame(resolveLinkedWallHost(hit.host, revised)!).position).toEqual({ x: 4000, y: 100 });
+    expect(resolveLinkedWallHost(gap.host, revised)).toBeNull();
+    const shifted = partitions([[1000, 6000]], 500);
+    expect(linkedWallFrame(resolveLinkedWallHost(hit.host, shifted)!).position).toEqual({ x: 4500, y: 100 });
+  });
+
+  it("uses the full rotated footprint for stations without offering a finish in the opening", () => {
+    // Unit axis (0.8, 0.6), with a 100 mm half thickness. The first metre is open.
+    const walls = extractLinkedWalls([{ modelId: "arch", label: "Studio", elements: [{
+      globalId: "rotated", name: "Partition", kind: "wall", ifcClass: "IFCWALL",
+      box: [-60, -80, 0, 4860, 3680, 3000], hull: [-60, 80, 4740, 3680, 4860, 3520, 60, -80],
+      wallCuts: [{ zMm: 1200, segments: [740, 680, 4740, 3680, 4860, 3520, 860, 520] }],
+    }] }], { cutZMm: 1200 });
+    expect(walls[0]?.lengthMm).toBeCloseTo(6000, 1);
+    expect(snapToLinkedWallFace({ x: 340, y: 380 }, walls, { maxDistanceMm: 100 })).toBeNull();
+  });
+
+  it("leaves a station in a new opening unresolved instead of moving to the jamb", () => {
+    const hit = snapToLinkedWallFace({ x: 2500, y: 100 }, partitions([[0, 6000]]))!;
+    expect(resolveLinkedWallHost(hit.host, partitions([[0, 2000], [3000, 6000]]))).toBeNull();
+  });
+
+  it("requires the requested mesh elevation even when the bounding box spans it", () => {
+    const source: LinkedSurfaceSource = { modelId: "a", label: "A", elements: [{
+      globalId: "wall", name: "Wall", kind: "wall", ifcClass: "IFCWALL", box: [0, -150, 0, 6000, 150, 3000],
+      wallCuts: [{ zMm: 1200, segments: [0, 100, 6000, 100, 0, -100, 6000, -100] }],
+    }] };
+    expect(extractLinkedWalls([source], { cutZMm: 1200 })).toHaveLength(1);
+    expect(extractLinkedWalls([source], { cutZMm: 1300 })).toEqual([]);
+    expect(extractLinkedWalls([source], { elevationMm: 0 })).toHaveLength(1);
+  });
+});
+
+it.each([0, 37, 90, 143])("preserves the shared footprint frame at %d degrees", (angle) => {
+  const shape = rotatedRectHull(6100, -1250, 915, 150, angle);
+  const el = { globalId: "window", ifcClass: "IfcWindow", name: "W-1", kind: "window", ...shape };
+  const frame = linkedPlanFrame(el)!;
+  const [opening] = extractLinkedOpenings([{ modelId: "link", label: "Link", elements: [el] }]);
+  expect(frame.center.x).toBeCloseTo(6100, 6);
+  expect(frame.center.y).toBeCloseTo(-1250, 6);
+  expect(frame.lengthMm).toBeCloseTo(915, 6);
+  expect(frame.thicknessMm).toBeCloseTo(150, 6);
+  const rad = angle * Math.PI / 180;
+  expect(Math.abs(Math.cos(rad) * frame.unitDir.x + Math.sin(rad) * frame.unitDir.y)).toBeCloseTo(1, 8);
+  expect(opening).toMatchObject({ center: { x: 6100, y: -1250 }, widthMm: 915 });
 });

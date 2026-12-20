@@ -2,6 +2,7 @@
 
 import {
   extractModelAnalyticalBoundaries,
+  planAzimuthToTrueAzimuthDeg,
   siteBarometricPressurePa,
   siteOf,
   type AnalyticalSubSurface,
@@ -16,6 +17,7 @@ import { DEFAULT_DESIGN_CONDITIONS, compileModelToEpJson, resolveSpaceInternalLo
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
   computeThermalInputFingerprint,
+  solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
   type ThermalSolveRequest,
@@ -213,8 +215,11 @@ function surfaceUValueSi(surface: AnalyticalSurface): number {
   if (surface.rValue?.parsedNumericSi !== undefined && surface.rValue.parsedNumericSi > 0) {
     return 1 / (surface.rValue.parsedNumericSi + 0.17);
   }
-  if (surface.assemblyThermal && surface.assemblyThermal.uValueWPerM2K > 0) {
-    return surface.assemblyThermal.uValueWPerM2K;
+  // A glass wall with no authored value conducts like the default window, not a default opaque wall.
+  if (surface.glazedWall) return DEFAULT_WINDOW_U_SI;
+  const layered = surface.assemblyThermal?.uValueWPerM2K;
+  if (layered !== null && layered !== undefined && layered > 0) {
+    return layered;
   }
   return DEFAULT_U_SI[surface.category] ?? 0.4;
 }
@@ -313,7 +318,7 @@ function evaluateSpaceCooling(
     for (const s of sp.surfaces) {
       if (s.adjacency.kind === "outside") {
         const u = surfaceUValueSi(s);
-        const trueAz = (((s.azimuthDeg + trueNorthDeg) % 360) + 360) % 360;
+        const trueAz = planAzimuthToTrueAzimuthDeg(s.azimuthDeg, trueNorthDeg);
         const irr = incidentSolarIrradianceWPerM2(latDeg, month, hour, trueAz, s.tiltDeg, clearness, 1.0);
         const solAirDelta = (SOLAR_ABSORPTANCE_OPAQUE * irr) / H_EXTERIOR_W_PER_M2K - (s.tiltDeg < 45 ? 3.5 : 0);
         const tSolAir = outdoorT + solAirDelta;
@@ -567,11 +572,11 @@ export function evaluateAnalyticalDesignDaySpaces(options: EvaluateAnalyticalDes
 export class AnalyticalDesignDaySolver implements ThermalSolver {
   readonly id = "thermal.ashrae_design_day_reference";
   readonly engine = "ashrae_design_day_reference";
-  readonly engineVersion = "1.0.0";
+  readonly engineVersion = "1.0.1";
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, request.compileOptions);
+    const compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       engineVersion: this.engineVersion,
@@ -580,7 +585,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
       indoorHeatingTempC: request.indoorHeatingTempC ?? 21.1,
       indoorRelativeHumidity: request.indoorRelativeHumidity ?? 0.5,
       supplyAirDeltaTC: request.supplyAirDeltaTC ?? 11.1,
-      infiltrationAch: request.infiltrationAch ?? 0.3,
+      infiltrationAch: compiled.infiltrationAch ?? 0.3,
     });
     const floorAreaBySpace = new Map<ElementId, number>(compiled.boundaries.spaces.map((s) => [s.spaceId, s.floorAreaM2]));
 
@@ -615,7 +620,7 @@ export class AnalyticalDesignDaySolver implements ThermalSolver {
       ...(request.indoorHeatingTempC !== undefined ? { indoorHeatingTempC: request.indoorHeatingTempC } : {}),
       ...(request.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: request.indoorRelativeHumidity } : {}),
       ...(request.supplyAirDeltaTC !== undefined ? { supplyAirDeltaTC: request.supplyAirDeltaTC } : {}),
-      ...(request.infiltrationAch !== undefined ? { infiltrationAch: request.infiltrationAch } : {}),
+      ...(compiled.infiltrationAch !== undefined ? { infiltrationAch: compiled.infiltrationAch } : {}),
     });
 
     const diagnostics: ThermalAnalysisDiagnostic[] = [

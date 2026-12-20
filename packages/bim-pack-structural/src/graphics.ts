@@ -1,8 +1,9 @@
-import { lengthText, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
+import { lengthText, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type PlanGraphicsContext, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { STRUCT_KEYS } from "./frame";
 import { liveLoadRate } from "./live-loads";
+import { drawnFootingThicknessMm, precastSectionOf } from "./bodies";
 import { sectionById } from "./sections";
 
 /**
@@ -13,8 +14,13 @@ import { sectionById } from "./sections";
  * - Steel beams (`struct.beam_steel`): NCS framing-plan heavy centerline with
  *   short end setbacks at columns, optional fine-detail flange lines, and an
  *   upright centered mark/section callout (with camber when set).
- * - Pad footings (`struct.footing_pad`): NCS dashed footing outline below
- *   grade, inner baseplate outline, and a footing mark + dimension callout.
+ * - Precast concrete beams (`struct.beam_precast`): the member's outline at
+ *   its widest (a double tee's flange, an inverted tee's ledges), web faces
+ *   thin, double-tee stems dashed below the flange the way precast framing
+ *   plans draw them, and a mark + designation tag along the member.
+ * - Footings (`struct.footing_pad`, and any other `struct.footing` with a
+ *   body): NCS dashed footing outline below grade at the footing's size and
+ *   turn, with a footing mark + dimension callout.
  * - One-way floor & roof decks (`struct.floor_deck`, `struct.roof_deck`):
  *   slab perimeter + holes with an NCS double-headed span-direction arrow and
  *   live-load designation at the deck centroid.
@@ -162,37 +168,100 @@ export const STEEL_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   },
 };
 
+export const PRECAST_BEAM_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
+  classId: "struct.beam_precast",
+  label: "Precast beam framing",
+  planGraphics(el, ctx) {
+    if (el.kind !== "beam") return null;
+    const sec = precastSectionOf(ctx.elements, el);
+    if (!sec || sec.member !== "beam") return null;
+    const dx = el.end.x - el.start.x;
+    const dy = el.end.y - el.start.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 10) return null;
+    const u = { x: dx / len, y: dy / len };
+    const n = { x: -u.y, y: u.x };
+    const across = (s: number, along: Vec2): Vec2 => add(along, mul(n, s));
+    const line = (s: number): readonly [Vec2, Vec2] => [across(s, el.start), across(s, el.end)];
+    const xs = sec.profile.map((p) => p.x);
+    const lo = Math.min(...xs);
+    const hi = Math.max(...xs);
+    const out: PlanGraphic[] = [{ form: "polyline", points: [across(lo, el.start), across(hi, el.start), across(hi, el.end), across(lo, el.end)], closed: true, pen: "medium" }];
+    if (sec.family === "double_tee" && sec.stemSpacing && sec.stemWidthBottom) {
+      // Stems hang below the flange: hidden lines at each stem's bottom faces (fine), or its centreline.
+      const c = to(sec.stemSpacing, "mm") / 2;
+      const hb = to(sec.stemWidthBottom, "mm") / 2;
+      for (const centre of [-c, c]) {
+        const faces = ctx.detail === "coarse" ? [centre] : [centre - hb, centre + hb];
+        for (const f of faces) {
+          const [a, b] = line(f);
+          out.push({ form: "line", a, b, pen: "thin", dash: "hidden" });
+        }
+      }
+    } else if ((sec.family === "inverted_tee" || sec.family === "l_beam") && sec.webWidth) {
+      // The web rises above the ledges: its faces are seen from above, the ledge tops between them and the outline.
+      const hw = to(sec.webWidth, "mm") / 2;
+      for (const f of [-hw, hw]) {
+        if (Math.abs(f - lo) < 1 || Math.abs(f - hi) < 1) continue;
+        const [a, b] = line(f);
+        out.push({ form: "line", a, b, pen: "thin" });
+      }
+    }
+    const mark = textVal(el, "mark");
+    const text = mark ? `${mark} ${sec.label}` : sec.label;
+    if (len > 1000) {
+      const mid = { x: (el.start.x + el.end.x) / 2, y: (el.start.y + el.end.y) / 2 };
+      out.push({ form: "tag_place", at: mid, rotationDeg: uprightDeg(Math.atan2(dy, dx)), ref: "centerline_mid", text, heightMm: 2.0, anchor: "middle", bold: true });
+    }
+    return out;
+  },
+};
+
+/** A footing's dashed below-grade outline at its plan size and turn, with its mark and size. */
+function footingPlanGraphics(el: BimElement, ctx: PlanGraphicsContext): PlanGraphic[] | null {
+  if (el.kind !== "component") return null;
+  const c = el.position;
+  const rad = (el.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hx = el.size.x / 2;
+  const hy = el.size.y / 2;
+  const out: PlanGraphic[] = [
+    // Below-grade spread footing perimeter in dashed medium linework.
+    { form: "polyline", points: rectPoly(c, -hx, hx, -hy, hy, cos, sin), closed: true, pen: "medium", dash: "hidden" },
+  ];
+  const mark = textVal(el, "mark");
+  const sizeText = ctx.unitSystem === "metric"
+    ? `${lengthText(el.size.x, "metric")} × ${lengthText(el.size.y, "metric")}`
+    : `${feetInchesCompact(el.size.x)}×${feetInchesCompact(el.size.y)}`;
+  const text = mark ? `${mark} (${sizeText})` : sizeText;
+  const labelOffY = -(hy + Math.max(180, 2.4 * ctx.scale));
+  out.push({
+    form: "tag_place",
+    at: { x: c.x, y: c.y + labelOffY },
+    rotationDeg: 0,
+    text,
+    heightMm: 1.9,
+    anchor: "middle",
+  });
+  return out;
+}
+
 export const PAD_FOOTING_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: "struct.footing_pad",
   label: "Pad footing",
-  planGraphics(el, ctx) {
-    if (el.kind !== "component") return null;
-    const c = el.position;
-    const rad = (el.rotationDeg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const hx = el.size.x / 2;
-    const hy = el.size.y / 2;
-    const out: PlanGraphic[] = [
-      // Below-grade spread footing perimeter in dashed medium linework.
-      { form: "polyline", points: rectPoly(c, -hx, hx, -hy, hy, cos, sin), closed: true, pen: "medium", dash: "hidden" },
-    ];
-    const mark = textVal(el, "mark");
-    const sizeText = ctx.unitSystem === "metric"
-      ? `${lengthText(el.size.x, "metric")} × ${lengthText(el.size.y, "metric")}`
-      : `${feetInchesCompact(el.size.x)}×${feetInchesCompact(el.size.y)}`;
-    const text = mark ? `${mark} (${sizeText})` : sizeText;
-    const labelOffY = -(hy + Math.max(180, 2.4 * ctx.scale));
-    out.push({
-      form: "tag_place",
-      at: { x: c.x, y: c.y + labelOffY },
-      rotationDeg: 0,
-      text,
-      heightMm: 1.9,
-      anchor: "middle",
-    });
-    return out;
-  },
+  planGraphics: footingPlanGraphics,
+};
+
+/**
+ * Every other footing (strip, combined, imported of any predefined type) that
+ * has a body draws the pad's outline. One with no stated thickness has no body,
+ * so it draws nothing in plan, as before.
+ */
+export const FOOTING_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
+  classId: "struct.footing",
+  label: "Footing",
+  planGraphics: (el, ctx) => (drawnFootingThicknessMm(ctx.elements, el) === null ? null : footingPlanGraphics(el, ctx)),
 };
 
 function deckPlanGraphics(el: BimElement, ctx: { readonly discipline?: string }, kindLabel: string): PlanGraphic[] | null {
@@ -273,7 +342,9 @@ export const ROOF_DECK_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
 export const STRUCTURAL_PLAN_GRAPHICS: readonly ClassPlanGraphicsRow[] = [
   STEEL_COLUMN_PLAN_GRAPHICS,
   STEEL_BEAM_PLAN_GRAPHICS,
+  PRECAST_BEAM_PLAN_GRAPHICS,
   PAD_FOOTING_PLAN_GRAPHICS,
+  FOOTING_PLAN_GRAPHICS,
   FLOOR_DECK_PLAN_GRAPHICS,
   ROOF_DECK_PLAN_GRAPHICS,
 ];

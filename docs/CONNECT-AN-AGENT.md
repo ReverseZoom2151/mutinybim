@@ -40,15 +40,53 @@ assistant learns the kit instead of a hundred tools.
 
 | Tool | What it does |
 | --- | --- |
-| `bim_script_reference` | Start here, once per conversation. A short index: the workflow, the kit's functions by name, whether scripts can run here. Then `search` a topic, `topic` for one function or recipe whole, `command` for one command's fields, `example` for a whole script. |
+| `bim_script_reference` | Start here, once per conversation. A short index: the workflow, the kit's functions by name, whether scripts can run here. Use `namespace` to browse one part of the kit. If you get `next_offset`, repeat the same lookup with that value as `offset`. Use `search` to narrow the list, `topic` for one function or recipe whole, `command` for one command's fields, `example` for a whole script. |
 | `bim_check_output` | Lint and syntax of a script with line numbers, kit functions and commands that don't exist, what its reads would send, or the kernel's checks on an output. Runs nothing. |
 | `bim_run_script` | Runs a script and checks its output: a preview. Saves nothing; returns what would change, `apply_with` and the script's `script_id`. |
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |
 | `bim_save_part_type` | Saves a part script's part types and the script to the library after you approve. |
 | `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions, and the revision read. |
-| `bim_query_elements` | Elements by kind, class, area and discipline, with the facts an edit needs. |
+| `bim_query_elements` | Elements by kind (the kernel's, like `wall`, or an add-on's, like `architecture.sweep`), class, area and discipline, with the facts an edit needs. |
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
+
+### Browse all runnable examples
+
+The opening index features a few examples. Call
+`bim_script_reference({ examples: "list" })` to get names in catalog order.
+If `next_offset` is a number, repeat the call with that number as `offset`
+until `next_offset` is null. Use `bim_script_reference({ example: "rooftop-unit" })`
+to read one script. Listing names works even when running scripts is disabled.
+
+### Continue a reference search
+
+For example, call `bim_script_reference({ namespace: "routes", search: "route a drain" })`.
+If the reply includes `next_offset`, keep the namespace, search and any
+`target_add_ons` unchanged and set `offset` to that number. Repeat until
+`next_offset` is absent.
+
+If a connector cannot send `offset`, refresh its tool definitions. Check
+`tools/list` on a fresh connection for an optional integer `offset` on
+`bim_script_reference`. A connector may still hold an older schema. When
+the complete list fits, `remaining_topics` gives the names beyond the
+current page in order. Pass one name as `topic` on its own, keeping any
+`target_add_ons`. If that list is absent on a partial page, narrow the
+search or refresh the connector before continuing.
+
+For sheet review, query `kinds: ["drawing_item"]`. Each row identifies its
+shape and `owner_id`. The first point is in paper mm on a sheet or model mm
+in a view, including plans, sections, elevations and details. For a computed
+table, `table_kind` identifies its source. Scoped tables also report
+`table_scope` and, for a level or zone, `table_scope_id`.
+
+The `text` preview contains up to 160 UTF-16 code units of authored text.
+For field blocks this is the template or table caption, before rendering.
+If `text_truncated` is true, use a script with
+`reads: { kinds: ["drawing_item"] }` on the same branch and revision.
+Find the item with `ctx.model.ofKind("drawing_item").find(item => item.id === id)`.
+Read `item.note.paragraphs` for rich text, `item.text` for plain text or
+`item.block.template` for field blocks. Report long text in slices to fit
+report limits.
 
 Add-on packs register more tools on the same server through the extension
 point (`BimToolPack` in `packages/bim-mcp/src/server.ts`), without touching
@@ -96,6 +134,11 @@ npm run mcp                          # stdio (normally your assistant starts it;
 | `--packs none\|all` | `none` | **Deprecated.** Adds legacy single-purpose tool families from `bim-mcp-packs`; use `@permitzip/bim-script` through the core server instead. |
 | `--files <dir>` | `./mutinybim-files` | Where printed sheets, issued sets and saved pictures go. |
 
+For cut sheets, the server reads from the `--files` directory. Sheet images
+come from its `images/` folder. Either root can point to another volume.
+If you use symbolic links or Windows junctions inside these folders, copy
+the files into place or link the root folder itself before upgrading.
+
 The in-memory model server keeps nothing after the server stops.
 
 When the OS-local tool server edits Main through a hosted MutinyBIM agent key,
@@ -104,6 +147,26 @@ and `committed_revision` only after saving that snapshot. Approval and an
 in-memory update alone do not produce it. If the save is unconfirmed, check
 the model before trying again. The in-memory demo and older authorities do
 not provide this snapshot receipt.
+
+### Try a linked wall on local Showcase
+
+Start `npm run demo` and wait for Showcase to connect. In another terminal
+at the repository root run `node --import tsx scripts/bim/showcase-ifc.mjs`.
+Connect to `http://127.0.0.1:3397/mcp`. This opt-in launcher cuts the synthetic
+studio IFC at 1219.2 mm and supplies the cut wall to the local Showcase script host.
+The launcher also supplies a synthetic ceiling at 2400 mm for the P-108 printed
+3D view. Compare `documents.renderSheet` with and without `linkedModels: false`.
+The ceiling is a demo fixture added separately from the wall cut.
+It uses loopback and asks for approval. Set `BIM_DEV_PORT` and `BIM_MCP_PORT`
+to change the default ports of 3095 and 3397.
+
+Find `linked-wall-receptacle` with `bim_script_reference`. Check and preview
+its source on a fresh demo. Expect one duplex at station 533.25 mm on the
+partition west of the building on E-101. The existing R-IFC sits at 1066 mm.
+A script calling `ctx.model.snapToLinkedWall` at R-IFC with `cutZMm: 1219.2`
+should return the same wall and station. Requesting 1300 mm should return
+`null`. This fixture supplies script geometry only. The editor's live link
+refresh requires a loaded reference.
 
 ### Approvals
 
@@ -263,6 +326,14 @@ the tools keep each script it sends and give it a short id:
 | `script: { id }` | Any later call about the same script: the preview after a check, a second preview with other values. |
 | `script: { id, replace: [{ old, new }] }` | A fix after an error. `old` is exact text that is in the script once (`all: true` changes every place). A replacement that isn't found, or is found more than once, changes nothing and says which one. The answer carries the changed script's own id. |
 | `script: { key, version }` | A script saved in the library. |
+
+If a reply contains `script_id` but your connector only offers `source` or
+`key`, refresh its tool definitions. Check `tools/list` on a fresh connection
+to the same server. The `script` input on the check, run, apply and save tools
+should accept `{ id }`. If the field is still missing, ask the connector
+owner to update the schema. Keep the preview pending until the connector
+can send `apply_with.args` unchanged, including its branch and any receipt.
+If the preview expires, run the script again and review the new result.
 
 What an id is tied to, so nothing can be swapped between the preview you saw
 and the change you approve:
