@@ -594,7 +594,7 @@ export class IndexState {
     for (const el of elementsOfKind(next, ...LEVEL_NAME_KINDS)) {
       if (changed.has(el.id)) continue;
       const name = el.partition?.level;
-      // A slab, column beam or component stands on its placement's level first, whatever its partition says.
+      // A slab, column, beam or component stands on its placement's level first, whatever its partition says.
       const placedOn = el.kind === "slab" || el.kind === "column" || el.kind === "beam" || el.kind === "component" ? el.placement?.levelId : undefined;
       if ((placedOn && movedIds.has(placedOn)) || (name && nameMoved(name))) out.push(el);
     }
