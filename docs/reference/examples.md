@@ -8278,8 +8278,9 @@ Run it: `npm run example -- non-nec-code`, or paste it to an assistant connected
  * A recorded electrical code MutinyBIM has no tables for.
  *
  * MutinyBIM's electrical tables are the NEC's. When a project records another
- * code (here CSA C22.1, the Canadian Electrical Code), nothing runs on NEC
- * tables unless the script asks for them by edition. This script draws a panel
+ * code (here CSA C22.1, the Canadian Electrical Code), the default is connected
+ * loads. A saved panel profile with a reason is an advisory comparison.
+ * A recorded UPC does not select IPC tables. This script draws a panel
  * with three receptacles, records the code, then shows what each answer says:
  *
  * 1. `ctx.calc` refuses, names the code as recorded and says there are no

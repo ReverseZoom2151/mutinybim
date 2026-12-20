@@ -6,7 +6,8 @@
  * say MutinyBIM has no tables for it, and keep connected loads only.
  */
 import { GLOBAL_PARTITION, asElementId, builtinFormTemplate, codeOfRecordDecision, evaluateFormSchedule, type DeterminationElement, type ModelState } from "@permitzip/bim-kernel";
-import { CONNECTED_LOAD_ONLY, ELECTRICAL_SCRIPT_READS, ElectricalLoadEngine, conduitFillReader } from "../src";
+import { ruleTable } from "../src/fields/rule-sets";
+import { electricalEngineFor, CONNECTED_LOAD_ONLY, ELECTRICAL_SCRIPT_READS, ElectricalLoadEngine, conduitFillReader } from "../src";
 import { referenceBuilding } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const base = referenceBuilding().head;
@@ -76,8 +77,11 @@ describe.each(CODES)("recorded electrical code %s %s", (instrument, edition, wor
     expect(asked.rules).toEqual(plain.rules);
     expect(asked.demand.demandVa).toBe(plain.demand.demandVa);
     expect(asked.demand.lines).toEqual(plain.demand.lines);
-    expect(asked.codeNote).toBe(`NEC 2020 was asked for. This project's electrical code is ${words}, not the NEC.`);
-    expect(footer(model, "nec-2020")).toBe(`${footer(base, "nec-2020")}. This project's electrical code is ${words}, not the NEC.`);
+    const note = instrument === "CEC"
+      ? `This project's recorded code is ${words}. Verify the NEC basis and local amendments before using these results.`
+      : `This project's electrical code is ${words}, not the NEC.`;
+    expect(asked.codeNote).toBe(`NEC 2020 was asked for. ${note}`);
+    expect(footer(model, "nec-2020")).toBe(`${footer(base, "nec-2020")}. ${note}`);
   });
 
   it("conduit fill names the recorded code", () => {
@@ -126,7 +130,7 @@ describe("what stays as it was", () => {
     expect(read<Loads>("electrical.loads", base, { panel: "L1" }).rules.label).toBe("Connected load only (no code edition chosen)");
   });
 
-  it.each([["NEC", "2020"], ["NEC", "2023"], ["NFPA 70 (NEC)", "2023"], ["Virginia Electrical Code", "2020"], ["Massachusetts Electrical Code", "2023"]])("%s %s runs under the NEC with no note", (instrument, edition) => {
+  it.each([["NEC", "2020"], ["NEC", "2023"], ["NFPA 70 (NEC)", "2023"], ["Virginia Electrical Code", "2020"]])("%s %s runs under the NEC with no note", (instrument, edition) => {
     const model = recorded(instrument, edition);
     expect(read<Loads>("electrical.loads", model, { panel: "L1" })).toEqual(read<Loads>("electrical.loads", base, { panel: "L1", nec_edition: edition }));
     expect(footer(model, `nec-${edition}`)).toBe(footer(base, `nec-${edition}`));
@@ -135,4 +139,38 @@ describe("what stays as it was", () => {
   it("an NEC edition with no tables is still refused", () => {
     expect(read<Loads>("electrical.loads", recorded("NEC", "2017"), { panel: "L1" }).refused).toMatch(/NEC 2017\); the NEC pack covers 2020 and 2023/);
   });
+});
+
+it.each(["CEC", "Massachusetts Electrical Code"])("keeps %s on connected loads until the NEC basis is given", (name) => {
+  const model = recorded(name, "2023");
+  expect(read<Loads>("electrical.loads", model, { panel: "L1" }).rules.id).toBe("connected-only");
+  expect(read<Loads>("electrical.loads", model, { panel: "L1", nec_edition: "2023" }).codeNote).toContain("Verify the NEC basis");
+});
+
+it("labels a reasoned demand override on a project whose code has no tables", () => {
+  const model = recorded("I.S. 10101", "2020");
+  const panel = model.elements["l1"];
+  if (panel?.kind !== "part") throw new Error("missing panel");
+  const values = { ...panel.values, "electrical.demand_profile": "nec-2023", "electrical.demand_profile_reason": "Compare the proposed fit-out" };
+  const changed = { ...model, elements: { ...model.elements, l1: { ...panel, values } } };
+  const loads = read<Loads>("electrical.loads", changed, { panel: "L1" });
+  expect(loads.connectedVa).toBe(12240);
+  expect(loads.demand.demandVa).toBe(11928);
+  expect(loads.codeNote).toMatch(/Advisory comparison.*NEC 2023.*I.S. 10101/);
+  const review = read<{ rules: { label: string }; items: { says: string }[] }>("electrical.check", changed, { panel: "L1" });
+  expect(review.rules.label).toMatch(/^Default/);
+  expect(review.items.some((item) => /Advisory comparison.*NEC 2023.*Compare the proposed fit-out.*I.S. 10101/.test(item.says))).toBe(true);
+  expect(footer(changed)).toMatch(/Advisory comparison.*NEC 2023.*Compare the proposed fit-out.*I.S. 10101/);
+});
+
+it("shares engines by rule identity without retaining project labels as permanent keys", () => {
+  const engine = electricalEngineFor("nec-2023");
+  for (let i = 0; i < 130; i++) {
+    const model = recorded("BS 7671", String(1800 + i));
+    const current = electricalEngineFor(null, model);
+    expect(current.rules.label).toContain(`BS 7671 ${1800 + i}`);
+    expect(electricalEngineFor(null, model)).toBe(current);
+    expect(ruleTable().engines.get(current.rules)).toBe(current);
+  }
+  expect(electricalEngineFor("nec-2023")).toBe(engine);
 });

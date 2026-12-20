@@ -142,7 +142,9 @@ function summaryOf(model: Pick<ModelState, "elements">, def: FormScheduleDefinit
   const footer = hold ? `${hold.message} ${report.rules.label}` : !report.rules.placeholder ? `Demand: ${report.rules.label}` : refused || outsideNec ? report.rules.label : "Connected loads only: no code edition chosen for demand factors";
   const sentence = (text: string, next: string) => `${text}${/[.!?]$/.test(text) ? "" : "."} ${next}`;
   const chosen = override ? sentence(footer, override.says) : footer;
-  const choice = outsideNec && report.rules.id.startsWith("nec-") ? sentence(chosen, notTheRecordedCode(outsideNec)) : chosen;
+  const choice = outsideNec && !report.rules.placeholder
+    ? sentence(override?.used ? `Advisory comparison. ${chosen}` : chosen, notTheRecordedCode(outsideNec))
+    : chosen;
   const warning = incomplete ? "INCOMPLETE LOADS. Verify circuits and feeders before sizing. " : "";
   const area = report.demand.areaBasis;
   return { summary, totals, footer: warning + (area ? `${choice} · ${area.review}` : choice) };

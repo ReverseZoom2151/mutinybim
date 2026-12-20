@@ -121,6 +121,8 @@ export interface ElectricalRules {
   readonly label: string;
   /** True when these are not a code calculation (no code pack chosen). Reports say so on every page. */
   readonly placeholder: boolean;
+  /** Project label when the base calculation has no verified NEC basis. */
+  readonly outsideNec?: string;
   /** A selected profile failed. Ordinary connected-only reports have no refusal. */
   readonly unavailableReason?: string;
   /** A floor-area profile belongs to one served area. Its supply gets its own calculation. */
@@ -186,6 +188,7 @@ export function connectedLoadsOnly(code: string | null): ElectricalRules {
   const says = noTablesForCode(code);
   const rules: ElectricalRules = {
     ...CONNECTED_LOAD_ONLY,
+    outsideNec: code,
     label: `Connected loads only. ${says}`,
     demand(input) {
       const result = CONNECTED_LOAD_ONLY.demand(input);

@@ -50,9 +50,27 @@ it('names the code the open model records when there is no Code Study, in the pa
   expect(screen.getByTestId('panel-view-code').textContent).not.toContain('no NEC edition is recorded')
 })
 
-it('uses the model jurisdiction for CEC after Code Study loads and after the place changes', async () => {
+it('labels a reasoned panel demand override as an advisory comparison', () => {
+  const original = recorded('I.S. 10101', '2020')
+  const panel = original.elements[asElementId('l1')]
+  if (panel?.kind !== 'part') throw new Error('missing panel')
+  const values = { ...panel.values, 'electrical.demand_profile': 'nec-2023', 'electrical.demand_profile_reason': 'Compare a fit-out' }
+  const model = { ...original, elements: { ...original.elements, [panel.id]: { ...panel, values } } }
+  function Docked() {
+    const nec = useNecRulesFrom(undefined, 'p1', modelElectricalCodeContext(model))
+    return (
+      <TooltipProvider>
+        <PanelView model={model} panelId="l1" canEdit editBlocked={null} submit={jest.fn()} nec={nec} onPanel={jest.fn()} onClose={jest.fn()} onEditCircuit={jest.fn()} onFeed={jest.fn()} />
+      </TooltipProvider>
+    )
+  }
+  render(<Docked />)
+  expect(screen.getByTestId('panel-view-code').textContent).toMatch(/NEC 2023.*Advisory comparison.*I.S. 10101/)
+})
+
+it('keeps CEC ambiguous after Code Study loads and after the place changes', async () => {
   const study = studyOf('CEC', '2023')
-  const model = recorded('CEC', '2023')
+  const model = recorded('NEC', '2023')
   const located = (value: string): ModelState => ({
     ...model,
     elements: {
@@ -65,17 +83,23 @@ it('uses the model jurisdiction for CEC after Code Study loads and after the pla
   })
   const { result, rerender } = renderHook((current: ModelState) => useNecRulesFrom(study, 'p1', modelElectricalCodeContext(current)), { initialProps: model })
   // Wait for the study, so the initial model-only fallback cannot satisfy the Canadian assertion.
-  await waitFor(() => expect(result.current).toMatchObject({ source: 'project', edition: '2023', outsideNec: null }))
+  await waitFor(() => expect(result.current).toMatchObject({ source: 'none', edition: null, outsideNec: 'CEC 2023' }))
   rerender(located('CA/CA-ON'))
   expect(result.current).toMatchObject({ source: 'none', edition: null, necEdition: null, outsideNec: 'CEC 2023' })
   expect(result.current.engine.rules.id).toBe('connected-only')
   expect(result.current.label).toContain("This project's electrical code is CEC 2023. MutinyBIM has no tables for it.")
   act(() => result.current.pick('2023'))
-  expect(result.current.label).toBe("NEC 2023 (picked here). This project's electrical code is CEC 2023, not the NEC.")
+  expect(result.current.label).toBe("NEC 2023 (picked here). This project's recorded code is CEC 2023. Verify the NEC basis and local amendments before using these results.")
   act(() => result.current.pick(null))
   expect(result.current.necEdition).toBeNull()
   rerender(located('US/US-CA'))
-  expect(result.current).toMatchObject({ source: 'project', edition: '2023', outsideNec: null })
+  expect(result.current).toMatchObject({ source: 'none', edition: null, outsideNec: 'CEC 2023' })
+
+  const state = studyOf('Virginia Electrical Code', '2020')
+  const local = renderHook((current: ModelState) => useNecRulesFrom(state, 'p1', modelElectricalCodeContext(current)), { initialProps: located('US/US-VA') })
+  await waitFor(() => expect(local.result.current).toMatchObject({ source: 'project', edition: '2020', outsideNec: null }))
+  local.rerender(located('CA/CA-ON'))
+  expect(local.result.current).toMatchObject({ source: 'none', edition: null, outsideNec: 'Virginia Electrical Code 2020' })
 })
 
 it('keeps the older words for the NEC and for no code at all', async () => {

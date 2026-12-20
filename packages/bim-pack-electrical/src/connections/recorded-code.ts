@@ -11,7 +11,7 @@ export interface ModelElectricalCodeRecord {
  * (ignoring superseded/rejected records), matching `ctx.calc`.
  */
 export function readModelElectricalCodeRecord(model: Pick<ModelState, "elements">): ModelElectricalCodeRecord {
-  const { jurisdiction, byDomain } = readActiveCodeAdoptions(model, { electrical: "NEC" });
+  const { jurisdiction, byDomain } = readActiveCodeAdoptions(model, { electrical: "Electrical" });
   const hit = byDomain.electrical;
   const adoption: ProjectElectricalAdoption | null = hit
     ? { codeName: hit.codeName, edition: hit.edition, status: hit.status, ...(hit.instrument ? { instrument: hit.instrument } : {}), ...(jurisdiction ? { jurisdiction } : {}) }
@@ -41,7 +41,7 @@ export function modelElectricalCodeContext(model: Pick<ModelState, "elements">):
   return context;
 }
 
-/** The model's recorded electrical code when it clearly isn't the NEC, else null. */
+/** The model's recorded electrical code when its NEC basis cannot be established, else null. */
 export function modelCodeOutsideNec(model: Pick<ModelState, "elements">): string | null {
   return modelElectricalCodeContext(model).outsideNec;
 }

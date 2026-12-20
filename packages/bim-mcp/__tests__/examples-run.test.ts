@@ -1578,7 +1578,7 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     const { model: m, label, report } = await run("non-nec-code");
     const says = "This project's electrical code is CSA C22.1:24. MutinyBIM has no tables for it.";
     const value = (name: string) => report?.find((r) => r.label === name)?.value;
-    expect(value("Feeder calc")).toBe(`${says} Give nec_edition (2020 or 2023) to run it under the NEC, knowing that isn't the recorded code.`);
+    expect(value("Feeder calc")).toBe(`${says} Verify the adopted base code and local amendments. Give nec_edition (2020 or 2023) for an explicit NEC comparison.`);
     expect(value("LP-1 loads")).toEqual({ rules: `Connected loads only. ${says}`, connectedVa: 540, demandVa: 540, notes: [`${says} These are connected loads, not a code calculation.`] });
     expect(value("LP-1 under an edition asked for")).toEqual({ rules: "NEC 2023 Article 220", note: "NEC 2023 was asked for. This project's electrical code is CSA C22.1:24, not the NEC." });
     expect(label).toBe(`LP-1: 540 VA connected. Connected loads only. ${says}`);

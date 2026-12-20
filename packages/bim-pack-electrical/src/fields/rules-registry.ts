@@ -101,12 +101,10 @@ export function electricalEngineFor(id: string | null | undefined, model?: Model
     if (project) return (project.engine ??= new ElectricalLoadEngine(project.rules));
   }
   const rules = registered ?? connectedLoadsOnly(model ? modelCodeOutsideNec(model) : null);
-  // Connected loads under each recorded code share an id and differ in words.
-  const key = registered || rules === CONNECTED_LOAD_ONLY ? rules.id : rules.label;
-  const known = table.engines.get(key);
-  if (known && known.rules === rules) return known;
+  const known = table.engines.get(rules);
+  if (known) return known;
   const engine = new ElectricalLoadEngine(rules);
-  table.engines.set(key, engine);
+  table.engines.set(rules, engine);
   return engine;
 }
 

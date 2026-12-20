@@ -10,6 +10,7 @@ export { NEC_EDITIONS }
 
 /** The project's adopted electrical code as Code Study records it (confirmed first). */
 interface Adoption {
+  readonly instrument?: string
   readonly codeName: string
   readonly edition: string
   readonly status: 'confirmed' | 'unconfirmed'
@@ -21,7 +22,7 @@ function adoptionFrom(body: unknown): Adoption | null {
     if (typeof r !== 'object' || r === null) return []
     const row = r as Record<string, unknown>
     if (row.discipline !== 'electrical' || typeof row.code_name !== 'string' || typeof row.edition !== 'string') return []
-    return row.status === 'confirmed' || row.status === 'unconfirmed' ? [{ codeName: row.code_name, edition: row.edition, status: row.status }] : []
+    return row.status === 'confirmed' || row.status === 'unconfirmed' ? [{ codeName: row.code_name, edition: row.edition, status: row.status, ...(typeof row.instrument === 'string' ? { instrument: row.instrument } : {}) }] : []
   })
   return rows.find((r) => r.status === 'confirmed') ?? rows[0] ?? null
 }
@@ -39,7 +40,7 @@ export interface NecRules {
   /** The edition the totals use (project or picked); null when connected loads only. */
   readonly edition: NecEditionYear | null
   readonly pick: (edition: NecEditionYear | null) => void
-  /** The recorded electrical code, when it clearly isn't the NEC and so has no tables here. */
+  /** The recorded electrical code, when its NEC basis cannot be established. */
   readonly outsideNec: string | null
   /** Code Study couldn't be read; said in the panel view. */
   readonly problem: string | null
@@ -49,7 +50,7 @@ export interface NecRules {
  * The NEC rules the panel view totals under: the project's Code Study edition,
  * else the edition the person picks in the panel view (this tab only: a view
  * choice, not project data), else connected loads only, labelled as such. A
- * recorded code that clearly isn't the NEC is named in the label: the Code
+ * recorded code without a verified NEC basis is named in the label: the Code
  * Study's, or the one the open model records when the Code Study has none.
  */
 export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId: string, modelCode: ModelElectricalCodeContext | null = null): NecRules {
@@ -81,7 +82,7 @@ export function useNecRulesFrom(port: EditorDataHost['codeAdoption'], projectId:
   const jurisdiction = modelCode?.jurisdiction
   const modelOutsideNec = modelCode?.outsideNec ?? null
   return useMemo(() => {
-    // Code Study rows omit the project's place. It disambiguates CEC but cannot choose an edition on its own here.
+    // Code Study rows omit the project's place. It can rule out a mismatched adoption but cannot choose an edition on its own here.
     const projectAdoption = adoption && jurisdiction ? { ...adoption, jurisdiction } : adoption
     const resolved = resolveNecEdition({ ...(picked ? { necEdition: picked } : {}), projectAdoption })
     const outsideNec = projectAdoption ? recordedCodeOutsideNec(projectAdoption) : modelOutsideNec

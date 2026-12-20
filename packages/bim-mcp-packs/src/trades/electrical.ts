@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { schemaOnce, schemaOnce2 } from "../support/edit-schemas";
-import { recordedCodeOutsideNec, resolveNecEdition, type NecEdition, type NecEditionYear } from "@permitzip/bim-calc";
+import { notTheRecordedCode, recordedCodeOutsideNec, resolveNecEdition, type NecEdition, type NecEditionYear } from "@permitzip/bim-calc";
 import { necElectricalRules, nextStandardRating, connectedLoadsOnly, ElectricalLoadEngine, PHASE_NAMES, describeCircuit, distributionEquipment, electricalNodeDisplayReport, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut } from "@permitzip/bim-pack-electrical";
 import { plannedPartGroups, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { tradeBaseRevision as baseRevision, explain, failure, runEdit, tradeTarget as target, text, withSession, type Extra, type ResolveBimCaller } from "../runtime";
@@ -149,12 +149,13 @@ export function describeElectrical(model: ModelState, rules: ElectricalRules, co
   });
   return {
     revision: model.revision,
-    code,
+    code: rules.outsideNec && shown.some(({ override }) => override?.used) ? `Default for panels without an advisory comparison. ${code}` : code,
     rules_placeholder: rules.placeholder,
     nodes: shown.map(({ report, override, refused }) => ({
       ...nodeOut(report, withCircuits ?? Boolean(panel)),
       ...(report.rules !== rules ? { rules: report.rules.label } : {}),
       ...(override ? { demand_profile: { profile: override.profile, reason: override.reason, used: override.used, says: override.says } } : {}),
+      ...(override?.used && rules.outsideNec ? { code_note: `Advisory comparison under ${report.rules.label}. ${notTheRecordedCode(rules.outsideNec)}` } : {}),
       ...(refused ? { demand_refused: refused } : {}),
       ...faultCurrentOut(model, report.nodeId),
     })),
