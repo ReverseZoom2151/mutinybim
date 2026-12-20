@@ -72,6 +72,7 @@ function buildPlant(ctx: ScriptContext): void {
   const f2 = equipment.place(ctx, { level, type: "builtin:troffer-2x4-led-em@1", at: at(32, 10), height: ft(9), mark: "F-2" });
   electrical.setLuminaireIes(ctx, f2, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });
 
+  ctx.note({ publicNote: "Model a small panel tree so the outage of one breaker can be traced." });
   ctx.edit({ type: "create_service_link", linkId: "fdr-hp1", sourceId: mdp.id, positions: [1, 3, 5], members: [{ elementId: hp.id }], electrical: { ratingA: 100 }, description: "Feeder to HP-1" });
   ctx.edit({ type: "create_service_link", linkId: "ckt-rtu1", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 40 }, description: "RTU-1" });
   ctx.edit({ type: "create_service_link", linkId: "ckt-ltg", sourceId: hp.id, positions: [7], members: [{ elementId: f1.id }, { elementId: f2.id }], electrical: { ratingA: 20 }, description: "Office lighting" });

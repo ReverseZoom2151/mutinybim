@@ -83,6 +83,7 @@ function buildTree(ctx: ScriptContext): void {
   const office = light(20, 16, "F-9");
   equipment.place(ctx, { level, type: "builtin:exit-sign-led@1", at: at(38, 4), height: ft(8), mark: "EX-1" });
 
+  ctx.note({ publicNote: "Model a small panel tree with a generator so emergency loads can be traced to a standby source." });
   ctx.edit({ type: "create_service_link", linkId: "fdr-h1", sourceId: mdp.id, positions: [1, 3, 5], members: [{ elementId: h1.id }], electrical: { ratingA: 100 }, description: "Feeder to H1" });
   ctx.edit({ type: "create_service_link", linkId: "fdr-ats-n", sourceId: mdp.id, positions: [2, 4, 6], members: [{ elementId: ats.id, connector: "normal" }], electrical: { ratingA: 100 }, description: "ATS-1 normal" });
   ctx.edit({ type: "create_service_link", linkId: "fdr-ats-e", sourceId: gen.id, members: [{ elementId: ats.id, connector: "emergency" }], electrical: { ratingA: 100 }, description: "ATS-1 emergency" });

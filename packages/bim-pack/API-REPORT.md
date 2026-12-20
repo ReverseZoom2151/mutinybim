@@ -30,6 +30,7 @@ Contract version: **1.14.0**
 | `kernel.clearance_purpose` | 1 | Clearance purposes |
 | `kernel.command` | 1 | Commands |
 | `kernel.command_builder` | 1 | Command builders |
+| `kernel.component_form` | 1 | Parametric detail components |
 | `kernel.connection_field` | 1 | Connection fields |
 | `kernel.connection_quantity_check` | 1 | Connection quantity checks |
 | `kernel.connector_end_type` | 1 | Connector end types |
@@ -39,11 +40,13 @@ Contract version: **1.14.0**
 | `kernel.derived_zone_rule` | 1 | Derived-zone rules |
 | `kernel.design_limit_default` | 1 | Design limit defaults |
 | `kernel.design_limit_measure` | 1 | Design limit measures |
+| `kernel.detail_assembly` | 1 | Detail assemblies |
 | `kernel.diagram_graph` | 1 | Diagram graphs |
 | `kernel.diagram_layout` | 1 | Diagram layouts |
 | `kernel.discipline` | 1 | Disciplines |
 | `kernel.drawn_source` | 1 | Drawn-source checks |
 | `kernel.element_kind` | 1 | Element kinds |
+| `kernel.existing_conditions` | 1 | Existing conditions |
 | `kernel.export_target` | 1 | Export formats |
 | `kernel.facet` | 1 | Parameter facets |
 | `kernel.field_provider` | 1 | Field providers |
@@ -87,6 +90,7 @@ Contract version: **1.14.0**
 | `kernel.schematic_role_glyph` | 1 | Schematic role glyphs |
 | `kernel.serves_rule` | 1 | Serves relationships |
 | `kernel.service` | 1 | Services |
+| `kernel.service_branch` | 1 | Services that branch off other services |
 | `kernel.service_line_code` | 1 | Service inline codes |
 | `kernel.stage_set` | 1 | Stage lists |
 | `kernel.starter_connection_type` | 1 | Starter connection types |
@@ -111,6 +115,7 @@ Contract version: **1.14.0**
 
 - `* from @permitzip/bim-kernel/elements`
 - `* from @permitzip/bim-kernel/placement`
+- `type Aabb`
 - `activePackSet`
 - `adapterForService`
 - `ADDON_TOOL_PACK_PREFIX`
@@ -151,6 +156,8 @@ Contract version: **1.14.0**
 - `type BlockDependencyDef`
 - `type BlockHopDef`
 - `type BlockTableDef`
+- `type BlockTableModel`
+- `type BodyRecord`
 - `BOUNDARY_QUANTITY_KEYS`
 - `type BoundaryFact`
 - `type BoundaryOpening`
@@ -241,6 +248,13 @@ Contract version: **1.14.0**
 - `type CommandBuilderDef`
 - `type CommandContext`
 - `compareLineages`
+- `COMPONENT_FORM_POINT`
+- `type ComponentDraft`
+- `type ComponentFormDef`
+- `type ComponentLabel`
+- `type ComponentOptionDef`
+- `type ComponentOptions`
+- `type ComponentSize`
 - `computeSolarPosition`
 - `type ConformanceOptions`
 - `type ConformanceResult`
@@ -276,6 +290,7 @@ Contract version: **1.14.0**
 - `connectToSource`
 - `contribute`
 - `type Contribution`
+- `type Convex`
 - `copyStageSet`
 - `type CouplingCarry`
 - `type CoverDepthOptions`
@@ -291,6 +306,7 @@ Contract version: **1.14.0**
 - `datumSnapLines`
 - `dayOfYearFromMonthDay`
 - `declaredPoint`
+- `deepestOverlap`
 - `DEFAULT_INTAKE_THRESHOLD`
 - `defineCalc`
 - `defineExtensionPoint`
@@ -339,12 +355,14 @@ Contract version: **1.14.0**
 - `disciplineLabel`
 - `DISCIPLINES_REGISTRY_FEATURE`
 - `dispositionFromLintAcceptance`
+- `distance`
 - `DOCUMENTS_SHEET_SETS_FEATURE`
 - `drawGraphicScaleBar`
 - `DRAWN_SOURCE_POINT`
 - `type DrawnSourceCheck`
 - `type DrawnSourceRow`
 - `dualScaleLabel`
+- `effectiveRuleParams`
 - `ELECTRICAL_MANIFEST`
 - `ELEMENT_KIND_POINT`
 - `type ElementFaceMaterials`
@@ -356,6 +374,8 @@ Contract version: **1.14.0**
 - `type EndCleanup`
 - `endCleanupsOf`
 - `type EndTypeJoin`
+- `engagedEdge`
+- `engagedInterval`
 - `ENGINEERING_SCALES`
 - `engineeringScaleLabel`
 - `type ErasedContribution`
@@ -365,6 +385,8 @@ Contract version: **1.14.0**
 - `evaluateParameterRates`
 - `evaluateRunCoverDepth`
 - `type ExecuteResult`
+- `EXISTING_CONDITIONS_POINT`
+- `type ExistingConditionsRow`
 - `type ExtensionPoint`
 - `faceOfSide`
 - `type FacePair`
@@ -399,6 +421,9 @@ Contract version: **1.14.0**
 - `type FormScheduleDef`
 - `type FormScheduleDefinition`
 - `type FormScheduleViewName`
+- `frameBox`
+- `framePoint`
+- `frameStations`
 - `type GateBody`
 - `type GateElement`
 - `type GateMoney`
@@ -414,6 +439,10 @@ Contract version: **1.14.0**
 - `gravityNetworkOf`
 - `type GravityOutfall`
 - `type GravityOutfallRow`
+- `growAabb`
+- `HARMON_PEAKING_MAX`
+- `HARMON_PEAKING_MIN`
+- `harmonPeakingFactor`
 - `hatchPolygonPrimitives`
 - `headingNumber`
 - `headlineKindValue`
@@ -572,7 +601,12 @@ Contract version: **1.14.0**
 - `type MaterialSurfaceHatch`
 - `type MaterialTextureMaps`
 - `MECHANICAL_MANIFEST`
+- `type MemberAxis`
 - `type MemberCandidate`
+- `memberFrame`
+- `type MemberFrame`
+- `type MemberRanges`
+- `type MissedWallOpening`
 - `modelIdsOf`
 - `modelPackSet`
 - `type ModelState`
@@ -601,6 +635,7 @@ Contract version: **1.14.0**
 - `OUTER_DIAMETER_KEY`
 - `outfallOf`
 - `outsideBand`
+- `type P3`
 - `type Pack`
 - `PACK_CONTRACT_VERSION`
 - `PACK_READ_POINT`
@@ -644,11 +679,13 @@ Contract version: **1.14.0**
 - `partModelSchema2`
 - `partModelSchemaVersion`
 - `type PartProfile`
+- `partRecognitionCondition`
 - `PARTS_CLASS_SOLIDS_FEATURE`
 - `PARTS_LINE_HOST_FEATURE`
 - `PARTS_PACK_VALUES_FEATURE`
 - `PARTS_UNIT_CODES_FEATURE`
 - `type PartSymbol`
+- `penetration`
 - `PIPE_MATERIAL_POINT`
 - `PIPE_PRODUCT_POINT`
 - `PIPE_RUN_CHECK_POINT`
@@ -747,8 +784,10 @@ Contract version: **1.14.0**
 - `separatorsOnLevel`
 - `SERVES_RULE_POINT`
 - `type ServesRuleDef`
+- `SERVICE_BRANCH_POINT`
 - `SERVICE_LINE_CODE_POINT`
 - `SERVICE_POINT`
+- `type ServiceBranchDef`
 - `type ServiceDef`
 - `type ServiceHandoff`
 - `type ServiceHandoffOptions`
@@ -776,6 +815,7 @@ Contract version: **1.14.0**
 - `solarPositionForSite`
 - `type SolarPositionInput`
 - `SOLID_LOOKS`
+- `solidInWallOpening`
 - `type SolidLook`
 - `solveNetwork`
 - `SOURCE_SUPPLY_POINT`
@@ -807,6 +847,7 @@ Contract version: **1.14.0**
 - `STARTER_CONNECTION_TYPE_POINT`
 - `STARTER_ELEMENT_TYPE_POINT`
 - `type StarterElementTypeRow`
+- `stationRange`
 - `sumMonoid`
 - `SURFACE_FACE_POINT`
 - `SURFACE_FACE_ROLES`
@@ -831,6 +872,7 @@ Contract version: **1.14.0**
 - `type TableReadInput`
 - `type TableReadPage`
 - `type TableReadResult`
+- `tableUnits`
 - `TAG_FIELD_ALIAS_POINT`
 - `TAG_STYLE_PRESET_POINT`
 - `type TagFieldAliasRow`
@@ -867,6 +909,7 @@ Contract version: **1.14.0**
 - `visualAssetOf`
 - `voidsOf`
 - `walkToOutfall`
+- `type WallOpeningMatch`
 - `WALLS_SURFACE_BINDING_FEATURE`
 - `WALLS_TOP_CONSTRAINT_FEATURE`
 - `WHOLE_MODEL_READ_SCOPE`
