@@ -23,6 +23,8 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "unit-terminal-flow", title: "Unit terminal flow", builds: "Read the supply and return shortfalls on Showcase RTU-1 (M-101), or build a heat pump's supply joined to four 500 CFM diffusers, with their summed flow printed beside its 2,000 CFM scheduled flow.",
+    topics: ["mechanical", "airflow", "cfm", "terminal flow", "schedule", "heat pump"] },
   { name: "inspect-decision", title: "Inspect successive decisions", fixture: "showcase",
     builds: "Reviews hard clashes against a fixed load envelope. Three edits clear the bollard, guide and duct. Each check records its revision, reconstructed focus and standard camera path.",
     topics: ["inspect decision", "decision review", "camera path", "receiving hall", "clash witness"] },
@@ -73,6 +75,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "change-height", title: "Lower a duct network with its riser stretching",
     builds: "Builds unit 1C's supply tree: an air handler with a riser up into a bullhead tee part, north and south trunks with a side tap each and four sidewall registers. routes.changeHeight lowers the trunks, elbows, taps, tee and registers 250 mm in one undo step while the riser, joined to the air handler that stays, shrinks at its top; building.copyToLevels copies the unit to Level 2 with linkTo and a per-target dzMm of -70 mm, so the copy sits lower and its riser stretches.",
     topics: ["change height", "changeHeight", "raise", "lower", "drop duct", "lower ductwork", "raise ductwork", "move up", "move down", "height offset", "elevation change", "dzMm", "bulkhead", "riser stretches", "plumb stretches", "move network", "duct network", "terminals", "registers", "bullhead tee", "taps", "copy to levels lower", "copyToLevels dzMm", "typical floor lower"] },
+  { name: "air-schematic-fit", title: "Fit a supply air schematic to its sheet",
+    builds: "Builds one supply system (a rooftop unit into a two-outlet fitting, a main stepping down with a round tap, a volume damper and a diffuser at each step, capped trunk ends, a 13 7/8\" wide trunk) and places its live air schematic three ways with documents.diagram({ kind: \"air_schematic\" }): as drawn, fitted with maxWidthMm (stations tighten to size over airflow, then the line wraps onto rows joined by lettered marks) with hints.title over it and hints.notes under it as a numbered block, and as sheet 2 of 2 with sheetCount / sheetIndex / sheetNumbers and CONT. ON SHEET / CONT. FROM SHEET marks. documents.printedSize reports the fitted size (the drawing plus an 8 mm margin each side) and places it. Each damper and the two-outlet fitting is one station with one mark; a capped end is a bar with no airflow and is never the critical end; a size the sheet font has no fraction for prints 13-7/8\".",
+    topics: ["air schematic", "air_schematic", "fit to sheet", "maxWidthMm", "compact", "sheetIndex", "sheetCount", "sheetNumbers", "multi-sheet", "continuation", "CONT. ON SHEET", "wrap", "diagram title", "diagram notes", "title", "notes", "printedSize", "printed size", "too wide", "wider than the sheet", "balancing damper", "volume damper", "inline part", "two-outlet fitting", "wye", "cap", "capped end", "0 CFM", "critical path", "fraction", "7/8", "vulgar fraction", "duct size label"] },
   { name: "change-level", title: "Move roof equipment to a lowered roof",
     builds: "Lowers the equipment on a roof by 4'-0\" to a new roof level with equipment.changeLevel: EF-1 goes from its cap slab onto the new roof's cap slab and still stands on it, HP-1 keeps its 2'-4\" stand and the refrigerant line set it is the source of to AH-1 indoors, and EF-2 takes the exhaust riser from a Level 1 ceiling grille with it (the riser shrinks 4'-0\" and stays joined). Each part keeps its id, type, mark, values, position and rotation, in one undo step; keep: \"elevation\" instead keeps where it is in the building.",
     topics: ["change level", "changeLevel", "set_part_level", "move to another level", "move to level", "relevel", "re-level", "different level", "roof lowered", "lower the roof", "roof level changed", "new roof level", "move roof equipment", "rooftop equipment", "exhaust fan", "heat pump", "cap slab", "rehost slab", "onSlab", "keep elevation", "keep offset", "service link kept", "line set", "riser shrinks", "level revision"] },
@@ -96,7 +101,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["linkedSpaces", "room schedule", "room names", "room numbers", "linked rooms", "IfcSpace", "LongName", "room area", "room outline", "footprintSource", "exterior walls", "isExternal", "U-value", "thermal transmittance", "SHGC", "window host wall", "envelope takeoff", "load calculation inputs", "architect's IFC"] },
   { name: "linked-wall-receptacle", title: "Linked wall receptacle",
     builds: "Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.",
-    topics: ["snapToLinkedWall", "linked wall", "IFC wall", "receptacle", "wall hosting"] },
+    topics: ["hostOnLinkedWall", "snapToLinkedWall", "linked wall", "IFC wall", "receptacle", "wall hosting"] },
   { name: "aav-trap-arm", title: "AAV trap arm",
     builds: "Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents. A second, 1½ in. valve sits straight above the open top of a 2 in. lavatory drain riser: one routes.along from the riser's open end to the valve's inlet, with no height or points, rises straight up through a reducer. A third sits over a riser whose top is an elbow into its trap arm: routes.branch face top on the riser makes that elbow a sanitary tee and rises straight into the valve.",
     topics: ["air admittance valve", "AAV", "trap arm", "vent riser", "riser top", "riser top elbow", "elbow to tee", "sanitary tee", "open top", "lavatory riser", "straight up", "vertically aligned", "reducer", "VPC 918", "give the run a height", "has to be below it", "vent", "island sink", "vent takeoff", "branch off sanitary", "vent_in", "open vent connector", "open vent_in connector", "vent off sanitary pipe", "connect AAV", "NO SOURCE CONNECTED", "branch it on that system", "IPC 918", "studor"] },
@@ -502,6 +507,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
   },
   {
+    name: "hosted-finish",
+    title: "Review a room-hosted finish under a saved slab",
+    builds: "Creates a synthetic space, upper slab and section on G-915. A second run reviews one independent rectangular finish, with exact headroom, slab gap and no support assumption, and a reviewed digest proposes the native ceiling.",
+    topics: ["ceiling", "finish", "room", "section", "upper slab", "clearance", "approval"],
+  },
+  {
     name: "phasing",
     title: "Phasing a renovation from demolition to new work",
     builds: "A parcel and an existing building in Existing (the parcel lands there on its own as site context), Phase 1 and Phase 2 after Existing with building.createPhase, a partition demolished in Phase 1, an addition built in Phase 2, a plan per phase, and building.phaseStatus reading what each plan draws.",
@@ -657,10 +668,22 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["electrical", "receptacles", "panel", "panel schedule", "circuits", "nec 210.52", "power plan"],
   },
   {
+    name: "school-lighting",
+    title: "School lighting minimum",
+    builds: "Checks a school or university general lighting minimum from 1,000 ft² using NEC 2020 Table 220.12. Reports 3,000 VA including continuous loading, separately from panel demand.",
+    topics: ["school lighting", "university", "general lighting minimum", "NEC 220.12", "VA/ft2"],
+  },
+  {
     name: "demand-profile",
     title: "Demand profile",
     builds: "One panel's load worked three ways: the code's standard method, a project profile derived from it with one line changed and the engineer's reason on that line, and a whole project profile whose formula rule reads the floor area as a fact. Then the derived profile is saved in the project as a demand_profile catalog record, read by name, and the panel schedule is printed under it. Last, the panel names the profile as its own with a reason, so its schedule and reads follow it.",
     topics: ["demand profile", "demand factors", "load calculation", "electrical.loads", "panel loads", "override", "formula", "facts", "diversity", "firm standard", "save demand profile", "demand_profile", "project profile"],
+  },
+  {
+    name: "cabinet-entries",
+    title: "High-density cabinet entries",
+    builds: "Three rows of conduit entries on a pull box. The 36 physical connectors have distinct IDs and offsets. The limit per type is 96 with updated peers, 24 otherwise.",
+    topics: ["panel entries", "conduit entries", "connector limit", "physical connectors", "high density panel", "multiple connectors", "more than 24 ports", "connector count", "pull box", "port grid", "cabinet entries", "PartBuilder.connector"],
   },
   {
     name: "non-nec-code",
@@ -688,10 +711,23 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["4d", "playback", "schedule", "construction stage", "planned progress", "phase", "showcase"],
   },
   {
+    name: "structural-load-path",
+    title: "Structural load path and beam deflection",
+    builds: "A two-beam steel frame (two W16x26 beams on four W10x33 columns and pad footings, under an office floor deck), then reads it back with ctx.read(\"struct.load_path\") and reports each beam's end reactions and deflection and each footing's load.",
+    topics: ["structural", "load path", "reactions", "beam", "column", "footing", "check beam deflection", "gravity load", "struct.load_path", "S-301", "column loads", "unsupported beam ends", "add-on read"],
+  },
+  {
     name: "swap-terminal-neck-size",
     title: "Swap terminal neck size",
     builds: "A kitchen exhaust grille E2 with a 4\"x4\" inlet on a 4\"x4\" branch, swapped for the 50 CFM grille whose inlet is 6\"x4\". routes.resize with retypeEnd resizes the branch and changes E2's type in one edit: E2 keeps its place, mark and connection, and no transition is placed.",
     topics: ["swap grille", "change terminal type", "neck size", "retypeEnd", "resize", "resize branch", "exhaust grille", "ERV", "balance", "transition", "profile_incompatible", "changeType"],
+  },
+  {
+    name: "conductor-path",
+    title: "Measure a conductor path",
+    builds: "Trace the centerline of duct bank DB-1 Way 1 on E-104, including its 45° bend and open ends.",
+    fixture: "showcase",
+    topics: ["physical wire path", "conductor path", "conduit centerline", "wire length", "bend allowance"],
   },
   {
     name: "run-support",
@@ -875,6 +911,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
   },
   {
+    name: "storey-wall-face-part-copy",
+    title: "Copy one selected wall-face part between storeys",
+    builds: "Review an exact native part and host remap without edits. Select a type-default isolated device, or set showcase=true for the E-101 dedicated circuit. A matching digest stages the exact remap for approval.",
+    topics: ["wall face", "storey", "part", "remap", "approval"],
+  },
+  {
     name: "thermal-design-day-receipt",
     title: "Thermal design day receipt",
     builds: "Authors one synthetic conditioned zone and two explicit typed Fahrenheit design days. Reports the EnergyPlus input digest, zone map, converted SI values and missing authored facts without running a solver.",
@@ -1027,6 +1069,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sleeve", "penetration", "wall opening", "floor opening", "core drill", "pipe", "slab", "coordination"],
   },
   {
+    name: "wall-symbol-under-run",
+    title: "Wall symbol below an overhead duct",
+    fixture: "showcase",
+    builds: "Two hidden-line plans of Showcase R-01 with the same wall symbol. Only the second includes the overhead duct in its view range.",
+    topics: ["wall symbol", "hidden receptacle", "overhead mask", "paper symbol", "wall-mounted symbol", "wall annotation", "missing outlet", "duct masking", "annotation visibility", "wall symbol under run"],
+  },
+  {
     name: "duct-through-wall-opening",
     title: "Ducts through wall openings",
     builds: "A 6 in. round outside-air duct ending in a 7 in. round wall opening and a 12 x 8 in. exhaust duct through a 13 x 9 in. louver opening, both listed as penetrations rather than hard clashes, and a 6 in. duct at a 5 in. opening that is still a hard clash because the opening is too small.",
@@ -1120,6 +1169,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["rooftop unit", "RTU", "supply drop", "duct drop", "riser", "plumb duct", "vertical duct", "rectangular duct", "flat oval", "roof curb", "curb", "framed opening", "slab opening", "clash", "clash-hard", "false clash", "section turned", "width axis"],
   },
   {
+    name: "wall-recess",
+    title: "Flush outlet in a one-sided wall recess",
+    builds: "A wall-face electrical device with a recessed back box and a larger proud plate. Three type lengths describe the recess for clash checks without cutting a hole through the wall.",
+    topics: ["wall recess", "recessed box", "flush outlet", "recessed device", "wall pocket", "back box", "flush receptacle", "wall_recess_depth"],
+  },
+  {
     name: "window-trim-on-wall-face",
     title: "Window trim on a facade's outside face",
     builds: "A stone surround standing proud of a facade's outside face round a window, and an install kit (sill pan, sealant joint, frame anchors) seated in its rough opening, both mounted with `equipment.place` and `onWall`. The coordination check finds neither outside the building nor a clash: a part on a wall face is held up by that wall, and a window cuts its opening through the wall for a part mounted on it. A kit 100 mm too wide for its window is still a hard clash that says the window is too small, and a bench in mid-air outside is still outside the building.",
@@ -1136,6 +1191,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check an opening against folded sheet faces",
     builds: "Tests a 20 mm box in the empty corner of two supplied faces, touching one face, and crossing it. Reports triangle indices and points without adding model elements.",
     topics: ["checks.surfaceContacts", "open face", "sheet thickness", "opening check", "folded sheet", "boundary contact"],
+  },
+  {
+    name: "linked-clearance",
+    title: "Review working and service clearances against linked slopes",
+    builds: "Lists clearance-intrusion findings and flags absent links. Closed roof and slab faces can rule out a false overlap with a static zone. Check remaining linked bounds in section.",
+    topics: ["linked clearance", "clearance-intrusion", "linked slab", "linked roof", "service access", "working space", "checks.clashes", "checks.clashReport"],
   },
   {
     name: "linked-roof-seats",
@@ -1184,6 +1245,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Jet fans in double tee troughs: clash by section",
     builds: "Draws two 12DT34 double tees side by side and four jet-fan-sized 24 x 18 in. boxes hung from them: one in a tee's trough between its stems, one in the joint trough between the two tees, one across a stem and one 3 in. below a stem. checks.clashes tests a precast tee by its real section (flange and tapered stems), so only the box across the stem is a hard clash, and the clear ones, 3 in. from the concrete, raise no clearance warning either. A plain rectangular beam is still tested as its box.",
     topics: ["double tee", "double tee clash", "tee section", "inverted tee", "stem", "stems", "trough", "between stems", "joint trough", "jet fan", "jet fans", "garage ventilation", "sprinkler main", "hung equipment", "headroom", "precast", "parking garage", "false clash", "hard clash", "clash", "clashes", "checks.clashes", "section", "12DT34"],
+  },
+  {
+    name: "double-tee-column-blockout",
+    title: "A column through a double tee joint: flange blockouts",
+    builds: "Draws two 12DT34 double tees side by side and a continuous 18 in. precast column on a footing that rises through the joint between them to the level above. The structure check reports the column against each whole tee as a member clash; building.setBeamBlockouts blocks out each tee's flange round the column (20 in. long, 10 in. deep: DT-A's right side, DT-B's left), and the same check reports nothing, since the blocked-out solids no longer overlap. Reads the blockouts back, reports the 0.93 ft3 of precast concrete they took out of the takeoff, and shows a blockout deep enough to cut a stem away refused in words.",
+    topics: ["blockout", "blockouts", "flange blockout", "block out", "double tee", "tee joint", "joint between tees", "column through deck", "column through a double tee", "continuous column", "column at tee joint", "pool over garage", "parking deck", "parking garage", "precast", "notch", "member clash", "struct.member_clash", "structure against structure", "12DT34", "PC18X18", "setBeamBlockouts", "beamBlockouts"],
   },
   {
     name: "stair-arrival",
