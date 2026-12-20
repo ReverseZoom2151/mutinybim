@@ -38,11 +38,51 @@ export function routeSnapHeadings(): number[] {
 }
 
 /**
+ * Plan heading of a direction, degrees counter-clockwise from east in [0, 360), or null when it points
+ * straight up or down (no plan heading to square a leg to).
+ */
+export function planHeadingDeg(d: { readonly x: number; readonly y: number }): number | null {
+  if (Math.hypot(d.x, d.y) < 1e-6) return null;
+  return (((Math.atan2(d.y, d.x) * 180) / Math.PI) + 360) % 360;
+}
+
+/**
+ * The plan frames a run's legs may also sit square to: the facings of what the run joins (a part's connector, the
+ * open end it continues, the opening of the fitting at its end), as plan headings. A facing that preserves every plan step
+ * measured from east-west or from the working angle adds nothing and is left out, so a model whose parts
+ * all face square to the building reads exactly as before. Pipe turns only at the angles its elbows make, so once
+ * a leg leaves a connector square to it every later leg is on that connector's frame too; this is how a run
+ * leaves a part set a fraction of a degree off the building's axes and runs on square to it.
+ */
+export function joinedFramesDeg(facings: readonly { readonly x: number; readonly y: number }[], angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, workFrameDeg = 0): readonly number[] {
+  const steps = planStepsFor(angles);
+  const frame = Number.isFinite(workFrameDeg) ? normalizeWorkingAngleDeg(workFrameDeg) : 0;
+  // A 45° grid covers 90°, but a 22.5° grid does not cover 30°. Dropping a facing just
+  // because it sits on one grid can remove a legal turn from another fitting family.
+  const grids = steps.filter((step) => !steps.some((other) => other < step && headingOnStep(step, other)));
+  const sameFrame = (delta: number) => grids.every((step) => headingOnStep(delta, step));
+  const out: number[] = [];
+  for (const f of facings) {
+    const h = planHeadingDeg(f);
+    if (h === null || sameFrame(h) || sameFrame(h - frame)) continue;
+    if (out.some((o) => sameFrame(h - o))) continue;
+    out.push(h);
+  }
+  return out;
+}
+
+/** True when `deg` sits on `steps` measured from one of `framesDeg`. */
+function onAnyFrame(deg: number, steps: readonly number[], framesDeg: readonly number[]): boolean {
+  return framesDeg.some((f) => Number.isFinite(f) && headingOnSteps((((deg - f) % 360) + 360) % 360, steps));
+}
+
+/**
  * Why leg `i` (vector `v`, not plumb) can't head that way in plan, or null. `angles`: the pipe's turns (45° and 90° when absent).
  * `workFrameDeg`: active working angle (0 when absent). `units`: how the sideways miss of a nearly-square leg and a suggested
  * offset's lengths are written. `minStraightMm`: the shortest straight piece, below which no offset is suggested.
+ * `joinedDeg`: plan headings of what the run joins (`joinedFramesDeg`); a leg square to one of them is legal too.
  */
-export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, workFrameDeg = 0, units: UnitSystem = DEFAULT_UNIT_SYSTEM, minStraightMm = 0): string | null {
+export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, workFrameDeg = 0, units: UnitSystem = DEFAULT_UNIT_SYSTEM, minStraightMm = 0, joinedDeg: readonly number[] = []): string | null {
   if (!pipe) return null;
   const deg = (((Math.atan2(v.y, v.x) * 180) / Math.PI) + 360) % 360;
   const steps = planStepsFor(angles);
@@ -50,6 +90,14 @@ export function ductLegPlanIssue(i: number, v: RunPoint, pipe: boolean, angles: 
   const relDeg = (((deg - frame) % 360) + 360) % 360;
   if (headingOnSteps(relDeg, steps)) return null;
   if (Math.abs(frame) > 1e-6 && headingOnSteps(deg, steps)) return null;
+  if (onAnyFrame(deg, steps, joinedDeg)) return null;
+  const joined = joinedFrameNear(deg, steps, joinedDeg, relDeg);
+  if (joined) {
+    const at = joined.off < 1 ? `${deg.toFixed(2)}°, ${joined.off.toFixed(2)}° off ${joined.label}` : `${deg.toFixed(0)}°`;
+    const fix = joined.off < 1 ? `; line its points up on ${joined.label}` : "";
+    const work = Math.abs(frame) > 1e-6 ? `, from the working angle (${Math.round(frame * 100) / 100}°)` : "";
+    return `Leg ${i + 1} runs at ${at}; this run's pipe elbows turn ${turnAnglesWords(angles)}, so draw it at a multiple of ${turnAnglesWords(steps)} from east-west${work}, or square to what the run joins (${joinedDeg.map((h) => `${Math.round(h * 100) / 100}°`).join(", ")})${fix}`;
+  }
   // Nearly on a legal heading (a point a hair off line): say how far off, since a rounded "180°" reads as legal.
   const nearRel = nearestStepHeading(relDeg, steps);
   const off = Math.abs(relDeg - nearRel);
@@ -105,6 +153,19 @@ function offsetWords(v: RunPoint, deg: number, steps: readonly number[], angles:
   return `. For this leg, try a ${turnAnglesWords([o.elbowDeg])} elbow with plan legs about ${piece(o.firstMm, o.fromDeg)} and ${piece(o.secondMm, o.toDeg)}; add a point at the turn and check the whole route`;
 }
 
+/** A joined frame `deg` sits nearer than east-west or the working frame (`relDeg`), with how far off and its nearest heading's label; null when none is nearer. */
+function joinedFrameNear(deg: number, steps: readonly number[], joinedDeg: readonly number[], relDeg: number): { readonly off: number; readonly label: string } | null {
+  const worldOff = Math.min(Math.abs(relDeg - nearestStepHeading(relDeg, steps)), Math.abs(deg - nearestStepHeading(deg, steps)));
+  let best: { off: number; label: string } | null = null;
+  for (const f of joinedDeg) {
+    const rel = (((deg - f) % 360) + 360) % 360;
+    const near = nearestStepHeading(rel, steps);
+    const off = Math.abs(rel - near);
+    if (off < worldOff - 1e-9 && (!best || off < best.off)) best = { off, label: `${Math.round(((((near + f) % 360) + 360) % 360) * 100) / 100}°` };
+  }
+  return best;
+}
+
 /** The heading on `steps` nearest `deg` (0 to 360°). */
 function nearestStepHeading(deg: number, steps: readonly number[]): number {
   let best = Number.NaN;
@@ -115,11 +176,13 @@ function nearestStepHeading(deg: number, steps: readonly number[]): number {
   return Number.isNaN(best) ? deg : best;
 }
 
+function headingOnStep(deg: number, step: number): boolean {
+  const off = ((deg % step) + step) % step;
+  return off < 0.01 || off > step - 0.01;
+}
+
 function headingOnSteps(deg: number, steps: readonly number[]): boolean {
-  return steps.some((step) => {
-    const off = ((deg % step) + step) % step;
-    return off < 0.01 || off > step - 0.01;
-  });
+  return steps.some((step) => headingOnStep(deg, step));
 }
 
 /**
@@ -140,15 +203,19 @@ export function anyAngleTurnLimit(domain: RunDomain): number | null {
   });
 }
 
-/** True when a routed segment's plan heading is one routing makes. `angles`: a pipe's turns (45° and 90° when absent). `workFrameDeg`: active working angle (0 when absent). */
-export function planHeadingOk(domain: RunDomain, d: RunPoint, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, workFrameDeg = 0): boolean {
+/**
+ * True when a routed segment's plan heading is one routing makes. `angles`: a pipe's turns (45° and 90° when absent).
+ * `workFrameDeg`: active working angle (0 when absent). `joinedDeg`: plan headings of what the segment joins
+ * (`joinedFramesDeg`): square to one of them is legal too.
+ */
+export function planHeadingOk(domain: RunDomain, d: RunPoint, angles: readonly number[] = DEFAULT_PIPE_TURN_ANGLES, workFrameDeg = 0, joinedDeg: readonly number[] = []): boolean {
   if (domain === "duct" || domain === "profile") return true;
   if (anyAngleTurnLimit(domain) !== null) return true;
   const deg = (((Math.atan2(d.y, d.x) * 180) / Math.PI) + 360) % 360;
   const steps = planStepsFor(angles);
   const frame = Number.isFinite(workFrameDeg) ? normalizeWorkingAngleDeg(workFrameDeg) : 0;
   const relDeg = (((deg - frame) % 360) + 360) % 360;
-  return headingOnSteps(relDeg, steps) || (Math.abs(frame) > 1e-6 && headingOnSteps(deg, steps));
+  return headingOnSteps(relDeg, steps) || (Math.abs(frame) > 1e-6 && headingOnSteps(deg, steps)) || (domain === "pipe" && onAnyFrame(deg, steps, joinedDeg));
 }
 
 /** The elbow angle for a turn of `turn` degrees at point `at`, or the reason no elbow makes it. `angles`: a pipe's turns (45° and 90° when absent). */
@@ -347,6 +414,15 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
   const v = input.endDir ? unitVec2(input.endDir) : null;
   const rPt = (p: Vec2): Vec2 => ({ x: round3Mm(p.x), y: round3Mm(p.y) });
 
+  const dedupe = (raw: readonly Vec2[]): Vec2[] => {
+    const out: Vec2[] = [];
+    for (const p of raw) {
+      const prev = out.length > 0 ? out[out.length - 1]! : from;
+      if (Math.hypot(p.x - prev.x, p.y - prev.y) > 1) out.push(p);
+    }
+    return out;
+  };
+
   if (u && v) {
     const dx = to.x - from.x;
     const dy = to.y - from.y;
@@ -354,9 +430,11 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
     if (Math.abs(det) > 0.1) {
       const a = (dx * v.y - dy * v.x) / det;
       const b = (dx * u.y - dy * u.x) / det;
-      if (a >= minLeg - 0.5 && b >= minLeg - 0.5) {
-        const corner = rPt({ x: from.x + u.x * a, y: from.y + u.y * a });
-        return [corner, rPt(to)];
+      // Converging rays ahead of both ends: prefer the direct single-corner intersection instead of overshooting into a hook/loop.
+      if (a >= -0.5 && b >= -0.5) {
+        const corner = rPt({ x: from.x + u.x * Math.max(0, a), y: from.y + u.y * Math.max(0, a) });
+        const pts = dedupe([corner, rPt(to)]);
+        return pts.length > 0 ? pts : null;
       }
       // Behind one of the connectors: leave straight out by minLeg, jog to clear, arrive along -v.
       const clearA = Math.max(minLeg, a);
@@ -365,26 +443,50 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
       const p2 = rPt({ x: to.x + v.x * clearB, y: to.y + v.y * clearB });
       const left = { x: -u.y, y: u.x };
       const corner = rPt({ x: p1.x + left.x * ((p2.x - p1.x) * left.x + (p2.y - p1.y) * left.y), y: p1.y + left.y * ((p2.x - p1.x) * left.x + (p2.y - p1.y) * left.y) });
-      const pts = [p1, corner, p2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+      const pts = dedupe([p1, corner, p2, rPt(to)]);
       return pts.length > 0 ? pts : null;
     }
-    // Parallel or opposite startDir and endDir: straight if colinear, else 3-leg Z-jog.
+    // Parallel or opposite startDir and endDir: straight if colinear, clean 45° offset or strictly orthogonal step (never a diagonal).
     const left = { x: -u.y, y: u.x };
     const along = dx * u.x + dy * u.y;
     const perp = dx * left.x + dy * left.y;
     const facing = u.x * v.x + u.y * v.y < -0.9;
-    if (facing && Math.abs(perp) < 1 && along >= minLeg - 0.5) return [rPt(to)];
-    if (facing && along >= 2 * minLeg && Math.abs(perp) >= minLeg) {
-      const mid = along / 2;
-      const c1 = rPt({ x: from.x + u.x * mid, y: from.y + u.y * mid });
-      const c2 = rPt({ x: c1.x + left.x * perp, y: c1.y + left.y * perp });
-      return [c1, c2, rPt(to)];
+    const allow45 = input.legal ? isLegalTurnAngle(input.legal, 45) : true;
+    const ptAt = (uu: number, ll: number): Vec2 => rPt({ x: from.x + u.x * uu + left.x * ll, y: from.y + u.y * uu + left.y * ll });
+    if (facing && Math.abs(perp) < 1 && along >= -0.5) return dedupe([rPt(to)]);
+    if (facing && allow45 && Math.abs(perp) >= 1 && Math.abs(perp) * Math.SQRT2 >= minLeg - 0.5 && along >= Math.abs(perp) + 2 * minLeg - 0.5) {
+      const lead = (along - Math.abs(perp)) / 2;
+      const c1 = ptAt(lead, 0);
+      const c2 = ptAt(lead + Math.abs(perp), perp);
+      return dedupe([c1, c2, rPt(to)]);
     }
-    const p1 = rPt({ x: from.x + u.x * minLeg, y: from.y + u.y * minLeg });
-    const p2 = rPt({ x: to.x + v.x * minLeg, y: to.y + v.y * minLeg });
-    const jogSide = Math.abs(perp) >= minLeg ? 0 : minLeg;
-    const c1 = rPt({ x: p1.x + left.x * (perp + jogSide), y: p1.y + left.y * (perp + jogSide) });
-    const pts = [p1, c1, p2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+    if (facing && along >= 2 * minLeg - 0.5 && Math.abs(perp) >= minLeg - 0.5) {
+      const mid = along / 2;
+      return dedupe([ptAt(mid, 0), ptAt(mid, perp), rPt(to)]);
+    }
+    const sideSign = perp >= 0 ? 1 : -1;
+    if (facing) {
+      const jogPerp = Math.abs(perp) >= minLeg - 0.5 ? perp : perp + sideSign * minLeg;
+      if (along >= 3 * minLeg - 0.5) {
+        const u1 = minLeg;
+        const u2 = along - minLeg;
+        const pts = dedupe([ptAt(u1, 0), ptAt(u1, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
+        return pts.length > 0 ? pts : null;
+      }
+      const u1 = Math.max(minLeg, along);
+      const u2 = Math.min(along - minLeg, u1 - minLeg);
+      const pts = dedupe([ptAt(u1, 0), ptAt(u1, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    // Same-direction parallel ends: clean orthogonal U-bend (never a diagonal).
+    const uOut = Math.max(minLeg, along + minLeg);
+    if (Math.abs(perp) >= minLeg - 0.5) {
+      const pts = dedupe([ptAt(uOut, 0), ptAt(uOut, perp), rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    const jogPerp = perp + sideSign * minLeg;
+    const u2 = uOut + minLeg;
+    const pts = dedupe([ptAt(uOut, 0), ptAt(uOut, jogPerp), ptAt(u2, jogPerp), ptAt(u2, perp), rPt(to)]);
     return pts.length > 0 ? pts : null;
   }
 
@@ -412,15 +514,24 @@ export function planOrthogonalLRoute(input: OrthogonalLRouteInput): readonly Vec
     const dy = from.y - to.y;
     const out = dx * v.x + dy * v.y;
     const side = dx * left.x + dy * left.y;
-    if (Math.abs(side) < 1 && out >= minLeg - 0.5) return [rPt(to)];
-    if (out >= minLeg - 0.5 && Math.abs(side) >= minLeg - 0.5) {
+    if (Math.abs(side) < 1 && out >= 1) return [rPt(to)];
+    // Ahead of target: take the direct single-corner elbow rather than backing up into a U-turn when out < minLeg.
+    if (out >= 1 && Math.abs(side) >= 1) {
       const corner = rPt({ x: to.x + v.x * out, y: to.y + v.y * out });
       return [corner, rPt(to)];
     }
-    const clearOut = Math.max(minLeg, out);
+    const clearOut = Math.max(minLeg, out + minLeg);
+    if (Math.abs(side) >= minLeg - 0.5) {
+      const c2 = rPt({ x: to.x + v.x * clearOut, y: to.y + v.y * clearOut });
+      const c1 = rPt({ x: from.x + v.x * (clearOut - out), y: from.y + v.y * (clearOut - out) });
+      const pts = dedupe([c1, c2, rPt(to)]);
+      return pts.length > 0 ? pts : null;
+    }
+    const jog = (side >= 0 ? 1 : -1) * minLeg;
+    const s1 = rPt({ x: from.x + left.x * jog, y: from.y + left.y * jog });
+    const c1 = rPt({ x: s1.x + v.x * (clearOut - out), y: s1.y + v.y * (clearOut - out) });
     const c2 = rPt({ x: to.x + v.x * clearOut, y: to.y + v.y * clearOut });
-    const c1 = rPt({ x: from.x + v.x * (clearOut - out), y: from.y + v.y * (clearOut - out) });
-    const pts = [c1, c2, rPt(to)].filter((p, i, arr) => i === 0 || Math.hypot(p.x - arr[i - 1]!.x, p.y - arr[i - 1]!.y) > 1);
+    const pts = dedupe([s1, c1, c2, rPt(to)]);
     return pts.length > 0 ? pts : null;
   }
 

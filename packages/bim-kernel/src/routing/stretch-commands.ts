@@ -3,16 +3,21 @@ import { lengthText, unitSystemOf } from "../display-units";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { KernelError, TrackedReader } from "../model";
 import { draftElements } from "../store";
-import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
+import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
+import { partTypeDefinitionSchema } from "../parts";
+import { partTypeFor, retypeParts } from "../part-retype";
 import { chooseFitting, roomForFittings } from "./commands";
 import { refitForSize } from "./fitting-follow";
 import { familyMismatch, fittingFamily, paramIssue, resolveParams } from "./fittings/library";
 import { straightPiece } from "./fittings/geometry";
-import { add3, angleBetween, connectorAccepts, dot3, len3, partConnector, p3, round3, scale3, segmentAxis, sub3, withLink } from "./geometry";
+import { add3, angleBetween, connectorRunFit, dot3, len3, partConnector, p3, round3, scale3, segmentAxis, sub3, withLink } from "./geometry";
+import { shortestStraightMm } from "./pipe/geometry";
 import { RunPropagator } from "./propagate";
 import { branchFitMessage, systemRules, domainWord, fittingLabel, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { branchClearance, partLabelOf, runLabel } from "./validate";
+import { hostedPipeLayout, hostedSlidePlan, hostedSlideWords, type HostedPipeSlide, type HostedSlidePlan } from "./pipe/run-checks";
 import { runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Splitting a run, and changing the size or shape of a stretch of it.
@@ -31,7 +36,7 @@ import { runSizeSchema, type MepSystem, type PortRef, type RunFitting, type RunP
  *   short for its fittings.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paramsSchema = z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)]));
 
 export const stretchCommandSchemas = [
@@ -55,6 +60,24 @@ export const stretchCommandSchemas = [
     size: runSizeSchema,
     /** The transition to place where a neighbour keeps its size; absent: each system's default. */
     transition: z.object({ family: z.string().min(1).max(80), params: paramsSchema.optional() }).optional(),
+    /**
+     * Pipe: when the new size leaves a hosted fitting (a branch tee or wye, a valve, a cleanout) too close to the
+     * fitting at the pipe's end or to its neighbour, slide it along the pipe the least distance that clears, with
+     * its branch following. Refused when the branch can't follow (it runs straight to a fixture). Absent: refuse and say how far to slide.
+     */
+    slideHosted: z.boolean().optional(),
+    /**
+     * Change the type of the part joined to an end of the stretch in the same edit: a terminal swapped for one
+     * whose connector takes the new size. Its connector then meets the new size directly and no transition is
+     * placed. Refused when the part isn't joined to a resized piece, or when the new type's connector still
+     * doesn't fit the new size (pick a type that does, or leave this out to get a transition).
+     */
+    retypeEnd: z.object({
+      partId: idSchema,
+      typeId: idSchema,
+      /** The type's definition, when the model does not have this type yet (it is pinned into the model). */
+      partType: partTypeDefinitionSchema.optional(),
+    }).optional(),
   }),
   z.object({
     type: z.literal("drag_run"),
@@ -62,7 +85,12 @@ export const stretchCommandSchemas = [
     elementId: idSchema,
     /** Model millimetres; z is up. */
     delta: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }),
-    /** Move only this end of a straight piece (the elbow there, or an open end), e.g. to make a rise taller. */
+    /**
+     * Move only this end of a straight piece (the elbow there, or an open end), e.g. to make a rise taller.
+     * Everything joined beyond that end moves with it, so a level piece held at both ends (a header
+     * between a stack and a riser) is refused. To put a grade on a level piece in place, use `set_slope`
+     * (`routes.slope`): one end holds and plumb runs beyond the other stretch.
+     */
     grip: z.enum(["start", "end"]).optional(),
     /** A leg pulled back past its elbow turns the other way: its 90° elbows flip, instead of refusing. */
     reroute: z.boolean().optional(),
@@ -125,6 +153,12 @@ function segment(ctx: Ctx, id: string): RunSegment {
   return el;
 }
 
+// Match route_run and segment validation at a pipe's rounded endpoints.
+// Preserve the existing strict edit limit for other shapes.
+function tooShort(lengthMm: number, minimumMm: number, size: RunSize): boolean {
+  return lengthMm < minimumMm - (size.shape === "pipe" ? 1e-3 : 0);
+}
+
 // ------------------------------------------------------------------ split
 
 /** Cut `seg` at `s` (mm from its start). The head keeps the id; returns both pieces. */
@@ -132,10 +166,10 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
   const { model, working } = ctx;
   const name = runLabel(working, seg);
   const total = len3(sub3(seg.end, seg.start));
-  const minStraight = model.settings.minStraightMm;
+  const minStraight = shortestStraightMm(model.settings, seg.size);
   const at = Math.round(s * 1000) / 1000;
   if (at <= 0 || at >= total) refuse("invalid_value", `The ${name} is ${lengthText(total, unitSystemOf(model))} long; split it somewhere along it, not at ${lengthText(at, unitSystemOf(model))}`, [seg.id]);
-  if (at < minStraight || total - at < minStraight) {
+  if (tooShort(Math.min(at, total - at), minStraight, seg.size)) {
     refuse("min_straight_length", `Splitting the ${name} at ${lengthText(at, unitSystemOf(model))} leaves a piece shorter than ${lengthText(minStraight, unitSystemOf(model), { round: "up" })}; split at least that far from each end`, [seg.id]);
   }
   const u = segmentAxis(seg);
@@ -173,6 +207,69 @@ function splitAt(ctx: Ctx, seg: RunSegment, s: number): { head: RunSegment; tail
     put(ctx, { ...b, host: { ...b.host, segmentId: tailId, s: Math.round((b.host.s - at) * 1000) / 1000 } });
   }
   return { head, tail };
+}
+
+/** Cross-section area (mm²) of a size, to tell the larger of two; null where sizes don't compare (pipe, conduit, cable tray). */
+function sizeArea(size: RunSize): number | null {
+  if (size.shape === "rect") return size.width * size.height;
+  if (size.shape === "round") return (Math.PI * size.diameter * size.diameter) / 4;
+  if (size.shape === "oval") return (Math.PI * size.height * size.height) / 4 + (size.width - size.height) * size.height;
+  if (size.shape === "pipe") return size.nominalMm * size.nominalMm;
+  return null;
+}
+
+/**
+ * A stretch end that lands on a tap (within the tap's end clearance) can't be
+ * cut there: the tap has to sit on one piece. Move that end just clear of the
+ * tap so the tap stays on the larger main, the way a main reduces just past a
+ * takeoff: past the tap, out of the stretch, when the new size is smaller;
+ * over the tap, into the stretch, when it is larger. Equal or unknown sizes
+ * keep the tap off the stretch. Each move is noted in the result's summary.
+ */
+function clearOfTakeoffs(
+  ctx: Ctx,
+  seg: RunSegment,
+  from: number,
+  to: number,
+  size: RunSize,
+  total: number,
+  tol: number,
+): { from: number; to: number; notes: string[] } {
+  const clear = branchClearance(seg.domain, ctx.model.settings).end;
+  const units = unitSystemOf(ctx.model);
+  const taps = seg.branches
+    .map((id) => current(ctx, id))
+    .filter((b): b is RunFitting => b.kind === "run_fitting" && !!b.host)
+    .sort((a, b) => (a.host?.s ?? 0) - (b.host?.s ?? 0));
+  const oldArea = sizeArea(seg.size);
+  const newArea = sizeArea(size);
+  const tapOnStretch = oldArea !== null && newArea !== null && newArea > oldArea * 1.0001;
+  const notes: string[] = [];
+  const snap = (at: number, end: "from" | "to"): number => {
+    // Away from the stretch keeps the tap on the unchanged piece; into it, on the resized one.
+    const outward = end === "from" ? -1 : 1;
+    const dir = tapOnStretch ? outward : -outward;
+    let x = at;
+    for (let guard = 0; guard <= taps.length; guard++) {
+      const hit = taps.find((t) => Math.abs((t.host?.s ?? 0) - x) < clear - 1e-6);
+      if (!hit || !hit.host) break;
+      x = Math.round((hit.host.s + dir * clear) * 1000) / 1000;
+      notes.push(
+        `The ${end === "from" ? "start" : "end"} of the stretch at ${lengthText(at, units)} was on the ${runLabel(ctx.working, hit)} at ${lengthText(hit.host.s, units)}; it moved to ${lengthText(x, units)}, ${tapOnStretch ? "taking the tap onto the new, larger size" : "leaving the tap on the larger main"}`,
+      );
+    }
+    return x;
+  };
+  const f = from > tol ? snap(from, "from") : from;
+  const t = to < total - tol ? snap(to, "to") : to;
+  if (t - f <= tol) {
+    refuse(
+      "outside_host",
+      `The stretch ${lengthText(from, units)} to ${lengthText(to, units)} of the ${runLabel(ctx.working, seg)} is all on a tap; resize from or to a point at least ${lengthText(clear, units, { round: "up" })} clear of it`,
+      [seg.id, ...taps.map((b) => b.id)],
+    );
+  }
+  return { from: Math.max(0, f), to: Math.min(total, t), notes };
 }
 
 function splitRun(model: ModelState, cmd: Extract<StretchCommand, { type: "split_run" }>): ExecuteResult {
@@ -264,6 +361,35 @@ function insertTransition(ctx: Ctx, seg: RunSegment, end: "start" | "end", outsi
   return f;
 }
 
+/**
+ * `retypeEnd`: the part must be joined to an end of a piece being resized.
+ * It takes the new type in the working copy (the shared `set_part_type`
+ * step), so the end check below sees its new connector.
+ */
+function retypeEndPart(ctx: Ctx, stretch: ReadonlySet<ElementId>, ask: NonNullable<Extract<StretchCommand, { type: "resize_stretch" }>["retypeEnd"]>): { part: PartInstance; note: string | null } {
+  const el = current(ctx, asElementId(ask.partId));
+  if (el.kind !== "part") refuse("wrong_kind", `${ask.partId} isn't a placed part; retypeEnd names the part at the end of the run`, [el.id]);
+  const joined = [...stretch].some((id) => {
+    const seg = ctx.working[id];
+    return seg?.kind === "run_segment" && (seg.links.start?.elementId === el.id || seg.links.end?.elementId === el.id);
+  });
+  if (!joined) refuse("invalid_value", `${partLabelOf(ctx.working, el)} isn't joined to a piece being resized; include the straight piece that ends on it`, [el.id, ...stretch]);
+  const touch = (id: ElementId) => void ctx.touched.add(id);
+  const type = partTypeFor(ctx.reader, ctx.working, touch, ask, "use");
+  const changed = retypeParts(ctx.reader, ctx.working, touch, [el], type);
+  const part = ctx.working[el.id];
+  if (part?.kind !== "part") refuse("element_not_found", `${ask.partId} does not exist`, [el.id]);
+  return { part, note: changed.length > 0 ? `Changed ${partLabelOf(ctx.working, part)} to ${type.definition.familyName}, ${type.definition.typeName}` : null };
+}
+
+/** A possible slide beats any shortfall. When neither layout fits, compare the missing straight pipe. */
+function noWorseThanBefore(before: HostedSlidePlan, plan: HostedSlidePlan): boolean {
+  if (!before.ok) return plan.ok || plan.needMm - plan.haveMm <= before.needMm - before.haveMm + 0.5;
+  if (!plan.ok || before.slides.length === 0) return false;
+  const travel = (slides: readonly HostedPipeSlide[]) => slides.reduce((sum, sl) => sum + Math.abs(sl.byMm), 0);
+  return travel(plan.slides) <= travel(before.slides) + 0.5;
+}
+
 function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "resize_stretch" }>): ExecuteResult {
   const ctx = newCtx(model, cmd.idPrefix);
   const size = cmd.size;
@@ -278,11 +404,14 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     const seg = segment(ctx, ids[0] ?? "");
     if (seg.links.end) ctx.reader.get(seg.links.end.elementId);
     const total = len3(sub3(seg.end, seg.start));
-    const from = cmd.fromMm ?? 0;
-    const to = cmd.toMm ?? total;
-    if (to <= from) refuse("invalid_value", `The stretch has to end after it starts (${lengthText(from, unitSystemOf(model))} to ${lengthText(to, unitSystemOf(model))})`, [seg.id]);
-    let stretch = seg;
+    const askedFrom = cmd.fromMm ?? 0;
+    const askedTo = cmd.toMm ?? total;
+    if (askedTo <= askedFrom) refuse("invalid_value", `The stretch has to end after it starts (${lengthText(askedFrom, unitSystemOf(model))} to ${lengthText(askedTo, unitSystemOf(model))})`, [seg.id]);
     const tol = model.settings.connectorToleranceMm;
+    const snapped = clearOfTakeoffs(ctx, seg, askedFrom, askedTo, size, total, tol);
+    const { from, to } = snapped;
+    summary.push(...snapped.notes);
+    let stretch = seg;
     if (from > tol) stretch = splitAt(ctx, stretch, from).tail;
     if (to < total - tol) stretch = splitAt(ctx, stretch, to - from).head;
     ids.splice(0, ids.length, stretch.id);
@@ -315,6 +444,9 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     authored.push({ elementId: seg.id, field: "size", value: size });
   }
   const inStretch = (id: ElementId | undefined) => id !== undefined && stretch.has(id);
+  // The part at the end takes its new type before the ends are judged, so its new connector meets the new size.
+  const retyped = cmd.retypeEnd ? retypeEndPart(ctx, stretch, cmd.retypeEnd) : undefined;
+  if (retyped?.note) summary.push(retyped.note);
 
   let added = 0;
   let dropped = 0;
@@ -344,7 +476,13 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
         const type = current(ctx, other.typeId);
         if (type.kind !== "part_type") continue;
         const conn = partConnector(other, type, link.port);
-        if (!conn || connectorAccepts(conn.connector, size)) continue;
+        if (!conn) continue;
+        const fit = connectorRunFit(conn.connector, size);
+        if (fit === "direct") continue;
+        if (typeof fit === "object") refuse("profile_incompatible", fit.refused, [seg.id, other.id]);
+        if (retyped?.part.id === other.id) {
+          refuse("profile_incompatible", `${partLabelOf(ctx.working, other)}'s ${conn.connector.label.toLowerCase()} on ${type.definition.typeName} doesn't fit ${sizeLabel(size)}; pick a type whose ${conn.connector.label.toLowerCase()} takes ${sizeLabel(size)}, or resize without retypeEnd to place a transition`, [seg.id, other.id]);
+        }
         const f = insertTransition(ctx, seg, end, old, size, cmd.transition);
         added += 1;
         if (f.family) transitionFamilies.add(f.family);
@@ -440,6 +578,67 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     if (fresh?.kind === "run_segment") prop.rehost(fresh);
   }
 
+  // Hosted pipe fittings that the new size leaves too close to an end fitting or to each other: say how far each has to slide, or slide them.
+  const slid: string[] = [];
+  const units = unitSystemOf(model);
+  for (const host of hosts) {
+    const fresh = ctx.working[host.id];
+    if (fresh?.kind !== "run_segment" || fresh.domain !== "pipe") continue;
+    const hostName = runLabel(ctx.working, fresh);
+    // Refusals name the pipe as the person still sees it, at its old size.
+    const was = model.elements[host.id];
+    const oldName = was?.kind === "run_segment" ? runLabel(model.elements, was) : hostName;
+    const layout = hostedPipeLayout(ctx.working, fresh);
+    const plan = hostedSlidePlan(layout);
+    // Leave an existing overlap that hasn't worsened to the final open-issue check.
+    const noWorse = !cmd.slideHosted && was?.kind === "run_segment" && noWorseThanBefore(hostedSlidePlan(hostedPipeLayout(model.elements, was)), plan);
+    if (!plan.ok) {
+      if (noWorse) continue;
+      refuse("outside_host", `The ${oldName} can't be ${sizeLabel(size)}: at that size its ${plural(fresh.branches.length, "hosted fitting")} need ${lengthText(plan.needMm, units, { round: "up" })} of straight pipe and it has ${lengthText(plan.haveMm, units)} between its end fittings. Make the pipe longer, or move a branch off it first`, [fresh.id, ...fresh.branches]);
+    }
+    if (plan.slides.length === 0) continue;
+    if (noWorse) continue;
+    // Let the same propagation used by slide_branch discover fixed branches.
+    // A refused trial leaves no edits. Each retry pins one more fitting, so
+    // advice and the opt-in edit both use the same feasible arrangement.
+    const fixed = new Set<ElementId>();
+    let slides = plan.slides;
+    retry: for (;;) {
+      const trial = draftElements(ctx.working);
+      const touched = new Set<ElementId>();
+      // Move outward first so no fitting passes through its neighbour.
+      const order = [...slides.filter((sl) => sl.byMm < 0), ...slides.filter((sl) => sl.byMm > 0).reverse()];
+      for (const sl of order) {
+        const f = trial[sl.id];
+        if (f?.kind !== "run_fitting") continue;
+        try {
+          new RunPropagator(ctx.reader, trial, touched).slide(f, sl.toS);
+        } catch (err) {
+          if (!(err instanceof KernelError)) throw err;
+          if (err.code === "anchored_would_move") {
+            fixed.add(sl.id);
+            const alternative = hostedSlidePlan(layout, fixed);
+            if (alternative.ok) {
+              slides = alternative.slides;
+              continue retry;
+            }
+          }
+          refuse(err.code, `The ${oldName} can't be ${sizeLabel(size)}: the ${sl.name} (${sl.id}) would have to slide ${hostedSlideWords(sl, units).replace(/^at least /, "")}, and its branch can't follow. ${err.message}. Reroute that branch, or resize a shorter stretch`, [fresh.id, sl.id, ...(err.elementIds ?? [])]);
+        }
+      }
+      if (!cmd.slideHosted) {
+        const each = slides.map((sl) => `the ${sl.name} (${sl.id}) ${hostedSlideWords(sl, units)}`);
+        refuse("outside_host", `The ${oldName} can't be ${sizeLabel(size)} with its fittings where they are: at that size ${slides.length === 1 ? "one runs" : "they run"} into the next fitting. Slide ${each.join("; ")}. Or resize with slideHosted: true to slide ${slides.length === 1 ? "it" : "them"} for you`, [fresh.id, ...slides.map((sl) => sl.id)]);
+      }
+      for (const id of touched) put(ctx, trial[id]!);
+      break;
+    }
+    for (const sl of slides) {
+      authored.push({ elementId: sl.id, field: "s", value: sl.toS });
+      slid.push(`Slid the ${sl.name} (${sl.id}) ${lengthText(Math.abs(sl.byMm), units)} toward the ${sl.byMm < 0 ? "start" : "end"} of the ${hostName}`);
+    }
+  }
+
   // Real fittings take real length: a new or changed transition that doesn't fit refuses, and nothing changes.
   const check = new Set<ElementId>(stretch);
   for (const id of ctx.touched) {
@@ -453,14 +652,14 @@ function resizeStretch(model: ModelState, cmd: Extract<StretchCommand, { type: "
     if (room) refuse("min_straight_length", `The new size doesn't fit: the ${runLabel(ctx.working, el)} ${room}. Resize a longer stretch, or pick a transition with a steeper wall angle`, [el.id]);
   }
 
-  const resized = authored.length;
+  const resized = authored.filter((a) => a.field === "size").length;
   summary.push(`${resized === 1 ? "One piece is" : `${resized} pieces are`} now ${sizeLabel(size)}`);
   if (added > 0) {
     const names = [...transitionFamilies].map((f) => fittingFamily(f)?.name.toLowerCase() ?? f);
     summary.push(`Added ${plural(added, "transition")}${names.length > 0 ? ` (${names.join(", ")})` : ""}`);
   }
   if (dropped > 0) summary.push(`Removed ${plural(dropped, "transition")} no longer needed`);
-  summary.push(...refits);
+  summary.push(...refits, ...slid);
   return finish(
     ctx.reader,
     ctx.working,
@@ -531,6 +730,14 @@ function runLabelOrPart(ctx: Ctx, el: BimElement): string {
   if (el.kind === "part") return partLabelOf(ctx.working, el);
   if (el.kind === "run_segment" || el.kind === "run_fitting") return runLabel(ctx.working, el);
   return el.id;
+}
+
+function checkDragLength(ctx: Ctx, piece: RunSegment, length: number): void {
+  const { model } = ctx;
+  const minimum = shortestStraightMm(model.settings, piece.size);
+  if (tooShort(length, minimum, piece.size)) {
+    refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, piece)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(minimum, unitSystemOf(model), { round: "up" })}`, [piece.id]);
+  }
 }
 
 /**
@@ -726,9 +933,7 @@ function tryAutoJogDrag(model: ModelState, cmd: DragCommand): ExecuteResult | nu
     const piece = ctx.working[id];
     if (piece?.kind !== "run_segment") continue;
     const length = len3(sub3(piece.end, piece.start));
-    if (length < model.settings.minStraightMm) {
-      refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, piece)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(model.settings.minStraightMm, unitSystemOf(model), { round: "up" })}`, [piece.id]);
-    }
+    checkDragLength(ctx, piece, length);
     const room = roomForFittings(ctx.working, piece, unitSystemOf(model));
     if (room) refuse("min_straight_length", `That would leave the ${runLabel(ctx.working, piece)} too short: it ${room}`, [piece.id]);
   }
@@ -773,7 +978,7 @@ function dragRun(model: ModelState, cmd: DragCommand): ExecuteResult {
     const wasLength = before?.kind === "run_segment" ? len3(sub3(before.end, before.start)) : 0;
     const length = len3(sub3(seg.end, seg.start));
     const wasFlipped = before?.kind === "run_segment" && signedLength(before, seg) <= tol;
-    if (length < model.settings.minStraightMm && (length < wasLength || wasFlipped)) refuse("min_straight_length", `That would shrink the ${runLabel(ctx.working, seg)} to ${lengthText(length, unitSystemOf(model))}; the shortest straight piece is ${lengthText(model.settings.minStraightMm, unitSystemOf(model), { round: "up" })}`, [seg.id]);
+    if (length < wasLength || wasFlipped) checkDragLength(ctx, seg, length);
     const room = roomForFittings(ctx.working, seg, unitSystemOf(model));
     if (room && before?.kind === "run_segment" && (wasFlipped || !roomForFittings(model.elements, before, unitSystemOf(model)))) refuse("min_straight_length", `That would leave the ${runLabel(ctx.working, seg)} too short: it ${room}`, [seg.id]);
   }
@@ -823,13 +1028,14 @@ export function dragLimit(model: ModelState, cmd: DragCommand): DragLimit {
     const zero = l0 / (l0 - l1);
     if (zero <= 1) flipsAt = Math.min(flipsAt ?? 1, zero);
     const fit = fittingsTakingLength(ctx.working, seg);
-    const need = Math.max(model.settings.minStraightMm, fit.needMm);
+    const minimum = shortestStraightMm(model.settings, seg.size);
+    const need = Math.max(minimum, fit.needMm);
     const t = Math.max(0, (l0 - need) / (l0 - l1));
     if (t >= stop) continue;
     stop = t;
     const name = runLabel(model.elements, before);
     const message =
-      fit.needMm >= model.settings.minStraightMm && fit.names.length > 0
+      fit.needMm >= minimum && fit.names.length > 0
         ? `the ${fit.names.join(" and ")} need${fit.names.length === 1 ? "s" : ""} ${lengthText(fit.needMm, unitSystemOf(model), { round: "up" })} of the ${name}`
         : `the ${name} can't be shorter than ${lengthText(need, unitSystemOf(model), { round: "up" })}`;
     binding = { code: "min_straight_length", message, elementIds: [seg.id] };

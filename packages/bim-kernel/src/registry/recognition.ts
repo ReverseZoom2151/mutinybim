@@ -1,6 +1,6 @@
 import type { PartCategory } from "../parts";
 import { readonlyElementValues, recordsOfKinds } from "../store";
-import type { BimElement, ElementId, ElementKind, ModelState, ParamValue, PartTypeElement } from "../types";
+import type { BimElement, ElementId, ElementKind, ModelState, ParamValue, PartInstance, PartTypeElement } from "../types";
 import { elementTypeValue } from "../elements/types";
 import type { ClassId, ClassIndex, ObjectClass, RecognitionCondition, Registry } from "./types";
 
@@ -280,7 +280,19 @@ function normScalar(v: Scalar): Scalar {
   return typeof v === "string" ? v.toLowerCase() : v;
 }
 
+// Only code can register a part test. A copied or serialized condition has
+// no executable behavior and cannot match by reproducing a test's name.
+const partTests = new WeakMap<RecognitionCondition, Test>();
+
+/** Refine a pack's part class using the same pure classifier as its other reads. */
+export function partRecognitionCondition(path: string, matches: (part: PartInstance, type: PartTypeElement) => boolean): RecognitionCondition {
+  const condition: RecognitionCondition = { path, op: "part_test" };
+  partTests.set(condition, (el, type) => el.kind === "part" && type !== undefined && matches(el, type));
+  return condition;
+}
+
 function compileCondition(cond: RecognitionCondition): Test {
+  if (cond.op === "part_test") return partTests.get(cond) ?? (() => false);
   const read = compileRead(cond.path);
   const wanted = cond.value;
   switch (cond.op) {
@@ -345,6 +357,12 @@ function compileRead(path: string): (el: BimElement, type: PartTypeElement | und
     }
     return (_el, _type, system) => (system ? asScalar(property(system, key)) : undefined);
   }
+  // A recognised id is the result of a previous pass. Treating it as an
+  // explicit choice would cause fallback rules to undo themselves on edit.
+  if (path === "explicitClassId") return (el) => {
+    if ("classSource" in el && el.classSource === "recognised") return undefined;
+    return "classId" in el ? asScalar(el.classId) : undefined;
+  };
   if (path === "family") return (el, type) => (type ? type.definition.familyName : asScalar((el as { readonly familyName?: unknown }).familyName));
   if (path === "type") return (el, type) => (type ? type.definition.typeName : asScalar((el as { readonly typeName?: unknown }).typeName));
   if (path.startsWith("type.param.")) {
