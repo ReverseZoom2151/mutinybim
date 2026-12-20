@@ -57,7 +57,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
 import { PACK_READ_POINT, PackSet, WHOLE_MODEL_READ_SCOPE, isPackRefusal, withModelStatePacks, type Pack } from "@permitzip/bim-kernel/packs";
-import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
+import { noTablesForCode, pinSpaceUse, pinnedUseForCommand, recordedCodeOutsideNec } from "@permitzip/bim-calc";
 import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-data-hall";
 import { activityMapShowcaseCommands } from "./activity-map-showcase";
 import { showcaseBudgetReview } from "./showcase-budget-review";
@@ -206,11 +206,22 @@ import { showcaseHeatingDutyNote } from "./showcase-heating-duty";
 import { showcaseHvacZonesSheet } from "./showcase-hvac-zones";
 import { NECK_SWAP_GROUP, NECK_SWAP_SYSTEM, showcaseTerminalNeckSwap, showcaseTerminalNeckSwapRuns, showcaseTerminalNeckSwapSheet } from "./showcase-terminal-neck-swap";
 import { AIRFLOW_GROUP, AIRFLOW_SYSTEM, showcaseAirTerminalAirflowRuns, showcaseAirTerminalAirflowSheet } from "./showcase-air-terminal-airflow";
+import {
+  DUCT_PRESSURE_GROUP,
+  DUCT_PRESSURE_SYSTEM,
+  showcaseDuctPressureAttenuator,
+  showcaseDuctPressureBranch,
+  showcaseDuctPressureDamper,
+  showcaseDuctPressureRuns,
+  showcaseDuctPressureSheet,
+  showcaseDuctPressureValues,
+} from "./showcase-duct-pressure-parts";
 import { SHORT_TAKEOFF_SYSTEM, showcaseShortTakeoffRuns, showcaseShortTakeoffSheet } from "./showcase-short-takeoff";
 import { showcaseCrossBusLineup } from "./showcase-cross-bus";
 import { showcaseDualRatedUnit } from "./showcase-dual-rated";
 import { TYPICAL_FLOOR_GROUP, TYPICAL_FLOOR_SYSTEM, showcaseTypicalFloorCopy, showcaseTypicalFloorSheet, showcaseTypicalFloorUnit } from "./showcase-typical-floors";
 import { showcaseWallOpeningRuns, showcaseWallOpeningSheet, WALL_OPENINGS_SYSTEM_EA, WALL_OPENINGS_SYSTEM_OA } from "./showcase-wall-openings";
+import { AIR_SCHEMATIC_FIT_GROUP, AIR_SCHEMATIC_FIT_STEPS, AIR_SCHEMATIC_FIT_SYSTEM, showcaseAirSchematicFitDamper, showcaseAirSchematicFitRuns, showcaseAirSchematicFitSheet } from "./showcase-air-schematic-fit";
 import { CHANGE_HEIGHT_GROUP, CHANGE_HEIGHT_SYSTEM, showcaseChangeHeight, showcaseChangeHeightRuns, showcaseChangeHeightSheet } from "./showcase-change-height";
 import { showcaseConnectorFrameReceptor, showcaseConnectorFrameRuns, showcaseConnectorFrameSheet, showcaseConnectorFrameUnits } from "./showcase-connector-frame";
 import { PART_LEVEL_GROUP, PART_LEVEL_SCHEMATIC_HIDDEN, showcasePartLevelEquipment, showcasePartLevelMove, showcasePartLevelSheet } from "./showcase-part-level";
@@ -219,9 +230,12 @@ import { showcasePrecastBay, showcasePrecastBeam, showcasePrecastSheet, showcase
 import { showcaseBeamConcreteSheet, showcaseConcreteTieBeams } from "./showcase-beam-concrete";
 import { showcaseFootingBodies, showcaseFootingBodiesSheet } from "./showcase-footing-bodies";
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
+import { showcaseColumnResection, showcaseColumnResectionMembers, showcaseColumnResectionSheet } from "./showcase-column-resection";
+import { POST_ON_BEAM_FOOTING_MARKS, showcasePostOnBeam } from "./showcase-post-on-beam";
 import { PARTS_ON_SIDE_SYSTEM, showcasePartsOnSide, showcasePartsOnSideSheet } from "./showcase-parts-on-side";
 import { showcaseRailingPieces, showcaseRailingPiecesSheet } from "./showcase-railing-pieces";
 import { showcaseTypeEditReach, showcaseTypeEditReachSheet } from "./showcase-type-edit-reach";
+import { landIfcLayers, showcaseIfcLayersSheet } from "./showcase-ifc-layers";
 import { showcaseSunkenBasin, showcaseSunkenBasinSheet } from "./showcase-sunken-basin";
 import { RISER_TAKEOFF_SYSTEM, showcaseDuctRiserTakeoffRuns, showcaseDuctRiserTakeoffSheet, showcaseRiserDamper } from "./showcase-duct-riser-takeoffs";
 import { RISER_CAP_SYSTEM, showcaseDuctRiserCap, showcaseDuctRiserCapRuns, showcaseDuctRiserCapSheet } from "./showcase-duct-riser-cap";
@@ -239,7 +253,7 @@ import { showcasePipeIsoSheet } from "./showcase-pipe-iso";
 import { DOOR_CLEARANCE_SYSTEM, showcaseDoorClearance, showcaseDoorClearanceSheet } from "./showcase-door-clearance";
 import { showcaseRooftopFootprint, showcaseRooftopFootprintSheet } from "./showcase-rooftop-footprint";
 import { showcaseWindowTrim, showcaseWindowTrimSheet } from "./showcase-window-trim";
-import { showcaseFanOverShaft, showcaseFanOverShaftSheet } from "./showcase-fan-over-shaft";
+import { CURB_DROP_SCHEMATIC_HIDDEN, FAN_OVER_SHAFT_GROUP, showcaseFanOverShaft, showcaseFanOverShaftSheet } from "./showcase-fan-over-shaft";
 import { showcasePrinted3dFloors, showcasePrinted3dFloorsSheet } from "./showcase-printed-3d-floors";
 import { showcaseSchematicFitSheet, showcaseSchematicFitViews } from "./showcase-schematic-fit";
 import { VENT_HEADER_DRAIN_SYSTEM, VENT_HEADER_GROUP, VENT_HEADER_SYSTEM, showcaseVentHeaderDrains, showcaseVentHeaderFixtures, showcaseVentHeaderHeader, showcaseVentHeaderNames, showcaseVentHeaderSheet, showcaseVentHeaderSize, showcaseVentHeaderSizing, showcaseVentHeaderStackVents } from "./showcase-vent-header";
@@ -288,12 +302,15 @@ const STANDALONE_AIR_SYSTEMS = [
   RISER_DATUM_SYSTEM,
   RISER_CAP_SYSTEM,
   AIRFLOW_SYSTEM,
+  DUCT_PRESSURE_SYSTEM,
   NECK_SWAP_SYSTEM,
   TYPICAL_FLOOR_SYSTEM,
   REJOIN_SYSTEM,
   WALL_OPENINGS_SYSTEM_OA,
   WALL_OPENINGS_SYSTEM_EA,
   CHANGE_HEIGHT_SYSTEM,
+  AIR_SCHEMATIC_FIT_SYSTEM,
+  ...CURB_DROP_SCHEMATIC_HIDDEN,
   SHORT_LEG_OA_SYSTEM,
   SHORT_LEG_SA_SYSTEM,
   ...PART_LEVEL_SCHEMATIC_HIDDEN,
@@ -922,7 +939,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_element_type", typeId: "type-col-w10x33", name: "Steel Column — W10×33 (ASTM A992)", forKinds: ["column"], values: { "struct.section": "W10x33", "struct.grade": "A992", "material.id": "architecture.bronze_mullion" } },
     { type: "create_element_type", typeId: "type-col-w8x31", name: "Steel Column — W8×31 (ASTM A992)", forKinds: ["column"], values: { "struct.section": "W8x31", "struct.grade": "A992", "material.id": "architecture.bronze_mullion" } },
     { type: "create_element_type", typeId: "type-bm-w18x35", name: "Steel Girder — W18×35 (ASTM A992)", forKinds: ["beam"], values: { "struct.section": "W18x35", "struct.grade": "A992", "struct.elastic_modulus": 29000, "material.id": "architecture.charcoal_metal" } },
-    { type: "create_element_type", typeId: "type-bm-w16x26", name: "Steel Beam — W16×26 (ASTM A992)", forKinds: ["beam"], values: { "struct.section": "W16x26", "struct.grade": "A992", "struct.elastic_modulus": 29000, "material.id": "architecture.charcoal_metal" } },
+    // A small illustrative settings example: the other design inputs stay unset, and no calculation consumes these two entries.
+    { type: "create_element_type", typeId: "type-bm-w16x26", name: "Steel Beam — W16×26 (ASTM A992)", forKinds: ["beam"], values: { "struct.section": "W16x26", "struct.grade": "A992", "struct.elastic_modulus": 29000, "struct.section_behavior": "Non-composite", "struct.boundary_condition": "Pinned–Pinned", "material.id": "architecture.charcoal_metal" } },
     { type: "create_element_type", typeId: "type-bm-w14x22", name: "Steel Roof Beam — W14×22 (ASTM A992)", forKinds: ["beam"], values: { "struct.section": "W14x22", "struct.grade": "A992", "struct.elastic_modulus": 29000, "material.id": "architecture.charcoal_metal" } },
     { type: "create_element_type", typeId: "type-bm-w12x26", name: "Steel Tie Beam — W12×26 (ASTM A992)", forKinds: ["beam"], values: { "struct.section": "W12x26", "struct.grade": "A992", "struct.elastic_modulus": 29000, "material.id": "architecture.charcoal_metal" } },
     { type: "create_element_type", typeId: "type-bm-conc-300x500", name: "Concrete Beam — 300 × 500", forKinds: ["beam"], size: { widthMm: 300, depthMm: 500 }, values: { "material.id": "architecture.concrete_slab" } },
@@ -2721,6 +2739,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "rec-102", typeId: gfci.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-wet", stationMm: Math.round(16.6 * FT), side: 1 }, offsetMm: Math.round(44 * IN), mark: "GFCI-R1" },
     { type: "place_part", partId: "rec-103", typeId: gfci.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(12.2 * FT), side: -1 }, offsetMm: Math.round(44 * IN), mark: "GFCI-K1" },
     { type: "place_part", partId: "rec-104", typeId: gfci.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(17.8 * FT), side: -1 }, offsetMm: Math.round(44 * IN), mark: "GFCI-K2" },
+    { type: "place_part", partId: "rec-remap", typeId: rec.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-studio-div", stationMm: 900, side: -1, faceOffsetMm: 20 }, offsetMm: Math.round(18 * IN), mark: "R-17" },
     { type: "place_part", partId: "rec-105", typeId: rec.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-core", stationMm: Math.round(3.0 * FT), side: -1 }, offsetMm: Math.round(18 * IN), mark: "R-01" },
     { type: "place_part", partId: "rec-106", typeId: rec.id, levelId: "L1", position: pt(0, 0), host: { kind: "wall_face", elementId: "w-l1-studio-div", stationMm: Math.round(5.5 * FT), side: 1 }, offsetMm: Math.round(18 * IN), mark: "R-02" },
     { type: "place_part", partId: "rec-ifc", typeId: rec.id, levelId: "L1", position: studioSnap.pointOnFace, host: studioSnap.host, offsetMm: Math.round(18 * IN), mark: "R-IFC" },
@@ -2912,6 +2931,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_service_link", linkId: "ckt-hp-ext", sourceId: "hp-1", positions: [11], electrical: { ratingA: 20 }, description: "Exterior Architectural Wall Sconces VIA TIME CLOCK", members: [{ elementId: "wp-1", connector: "power" }, { elementId: "wp-2", connector: "power" }, { elementId: "wp-3", connector: "power" }, { elementId: "wp-4", connector: "power" }] },
 
     // Panel LP-1 (208Y/120V) Branch Circuits — Receptacles, GFCIs, Studio Quads, Plotter, NEMA 240V/TL & Exhaust Fan EF-1!
+    { type: "create_service_link", linkId: "ckt-lp-remap", sourceId: "lp-1", positions: [17], description: "Dedicated receptacle R-17", members: [{ elementId: "rec-remap" }] },
     { type: "create_service_link", linkId: "ckt-lp-gfci", sourceId: "lp-1", positions: [1], electrical: { ratingA: 20 }, description: "Kitchenette, Restroom & MEP GFCI Receptacles", members: [{ elementId: "rec-101" }, { elementId: "rec-102" }, { elementId: "rec-103" }, { elementId: "rec-104" }] },
     { type: "create_service_link", linkId: "ckt-lp-rec", sourceId: "lp-1", positions: [3], electrical: { ratingA: 20 }, description: "Reception & Perimeter Convenience Receptacles", members: [{ elementId: "rec-105" }, { elementId: "rec-106" }, { elementId: "rec-107" }, { elementId: "rec-110" }, { elementId: "rec-111" }] },
     { type: "create_service_link", linkId: "ckt-lp-studio", sourceId: "lp-1", positions: [5], electrical: { ratingA: 20, conductors: { sets: 1, phaseSize: "10", neutralSize: "10", groundSize: "10", material: "cu" } }, description: "Design Studio Workstations, Floor Box & Plotter Quads", members: [{ elementId: "rec-108" }, { elementId: "rec-109" }, { elementId: "rec-112" }, { elementId: "fb-studio-1" }] },
@@ -3449,6 +3469,15 @@ function buildShowcase(modelId: string): ModelState {
     },
 
     { type: "create_sheet", sheetId: "sheet-a103", number: "A-103", name: "ARCHITECTURAL SCHEDULES", discipline: "architecture", group: "Architectural", sortOrder: 103 },
+    {
+      type: "create_text_note", itemId: "a103-passage-widths", ownerId: "sheet-a103",
+      at: { x: 125, y: 295 }, width: 215, textSize: 2.8,
+      paragraphs: [
+        { runs: [{ text: "SELECTED WIDTHS  /  PRINT ROOM 105", bold: true }] },
+        { runs: [{ text: "East-west section at Y = 7400 mm measures 2743 mm. Door D106 limits this comparison to 914 mm." }] },
+        { runs: [{ text: "Modeled dimensions only. Run passage-widths with Showcase enabled to check the current model." }] },
+      ],
+    },
     { type: "place_viewport", viewportId: "vp-sched-rooms", sheetId: "sheet-a103", viewId: "view-sched-rooms", center: { x: 225, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
@@ -3469,7 +3498,7 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     {
-      type: "create_text_note", itemId: "note-a103-rating-durations", ownerId: "sheet-a103", at: { x: 376, y: 339 }, width: 110, textSize: 2.5,
+      type: "create_text_note", itemId: "note-a103-rating-durations", ownerId: "sheet-a103", at: { x: 347, y: 400 }, width: 100, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "SHOWCASE EXERCISE: FIRE RATINGS AS DURATIONS", bold: true }] },
         { runs: [{ text: "Try the fire-rating-durations script. 60 min and 1 h read as the same 60 minutes, the text stays as written, and a bare 90 is reported as having no unit." }] },
@@ -3513,10 +3542,27 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-a106", number: "A-106", name: "ROOF PLAN", discipline: "architecture", group: "Architectural", sortOrder: 106 },
     { type: "place_viewport", viewportId: "vp-plan-roof", sheetId: "sheet-a106", viewId: "view-plan-roof", center: { x: 410, y: 305 } },
 
+    // A flat room-hosted finish inside Print 105. The cut crosses its 1800 mm width at y = 7300.
+    { type: "create_element_type", typeId: "type-print-cloud", name: "Print room finish", forKinds: ["ceiling"] },
+    { type: "create_ceiling", ceilings: [{
+      ceilingId: "clg-print-cloud", levelId: "L1", spaceId: "sp-105", form: "cloud", typeId: "type-print-cloud",
+      heightMm: 2700, outline: [pt(14800, 6750), pt(16600, 6750), pt(16600, 7850), pt(14800, 7850)],
+    }] },
+    { type: "create_view", viewId: "view-sec-print-cloud", name: "Print 105 finish", viewType: "section",
+      crop: { min: pt(0, 1700), max: pt(2400, 3900) },
+      props: { scale: 24, levelRightExtMm: 3, discipline: "architecture", section: { start: pt(14500, 7300), end: pt(17000, 7300), depthMm: 200, direction: 1 } } },
     { type: "create_sheet", sheetId: "sheet-a201", number: "A-201", name: "BUILDING SECTIONS", discipline: "architecture", group: "Architectural", sortOrder: 201 },
+    { type: "create_text_note", itemId: "note-print-cloud", ownerId: "sheet-a201", at: { x: 65, y: 245 }, width: 120, textSize: 2.8,
+      paragraphs: [
+        { runs: [{ text: "PRINT 105   |   HOSTED FINISH", bold: true }] },
+        { runs: [{ text: "1800 mm cut at 2700 mm above Level 1." }] },
+        { runs: [{ text: "Finish only. Supports require separate design." }] },
+        { runs: [{ text: "Run hosted-finish for an isolated review." }] },
+      ] },
     { type: "place_viewport", viewportId: "vp-sec-ew", sheetId: "sheet-a201", viewId: "view-sec-ew", center: { x: 390, y: 185 } },
     { type: "place_viewport", viewportId: "vp-sec-ns", sheetId: "sheet-a201", viewId: "view-sec-ns", center: { x: 390, y: 430 } },
     { type: "place_viewport", viewportId: "vp-sec-partial-west", sheetId: "sheet-a201", viewId: "view-sec-partial-west", center: { x: 660, y: 430 } },
+    { type: "place_viewport", viewportId: "vp-sec-print-cloud", sheetId: "sheet-a201", viewId: "view-sec-print-cloud", center: { x: 120, y: 170 } },
     {
       type: "create_text_note",
       itemId: "note-a201-west-wall-heads",
@@ -3596,7 +3642,8 @@ function buildShowcase(modelId: string): ModelState {
         section: { start: pt(W_MAIN, -7 * FT), end: pt(W_MAIN, D_ALL + 4 * FT), depthMm: Math.round(18 * FT), direction: 1, referencingViewId: "view-struct-fnd", showInDisciplines: ["structure"] },
       },
     },
-    { type: "create_view", viewId: "view-sched-footings", name: "Pad Footing Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: FOOTING_SCHEDULE } },
+    // S-508's demonstration footings (#1513) print on no schedule: their marks are left out here.
+    { type: "create_view", viewId: "view-sched-footings", name: "Pad Footing Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...FOOTING_SCHEDULE, filters: [...(FOOTING_SCHEDULE.filters ?? []), ...POST_ON_BEAM_FOOTING_MARKS.map((value) => ({ path: "mark", op: "not_equals" as const, value }))] } } },
     // Catalogue columns only (steel and S-501's precast): S-601's bearing-bay columns (#1226) are drawn as plain concrete envelopes with no section.
     { type: "create_view", viewId: "view-sched-columns", name: "Structural Column Schedule", viewType: "schedule", props: { discipline: "structure", scheduleV2: { ...COLUMN_SCHEDULE, filters: [...(COLUMN_SCHEDULE.filters ?? []), { path: "section", op: "present" }] } } },
     // Piece schedule by section (itemize off, grouped): QTY counts each section's pieces and TOTAL LENGTH,
@@ -3775,10 +3822,13 @@ function buildShowcase(modelId: string): ModelState {
             { path: "group_id", op: "not_equals", value: TYPICAL_FLOOR_GROUP },
             { path: "group_id", op: "not_equals", value: REJOIN_GROUP },
             { path: "group_id", op: "not_equals", value: CHANGE_HEIGHT_GROUP },
+            { path: "group_id", op: "not_equals", value: AIR_SCHEMATIC_FIT_GROUP },
             { path: "group_id", op: "not_equals", value: AIRFLOW_GROUP },
+            { path: "group_id", op: "not_equals", value: DUCT_PRESSURE_GROUP },
             { path: "group_id", op: "not_equals", value: NECK_SWAP_GROUP },
             { path: "group_id", op: "not_equals", value: REGISTER_DETAIL_GROUP },
             { path: "group_id", op: "not_equals", value: SMALL_AIR_TERMINALS_GROUP },
+            { path: "group_id", op: "not_equals", value: FAN_OVER_SHAFT_GROUP },
             EXCLUDE_PART_LEVEL_STUDY,
           ],
           itemize: false,
@@ -4451,6 +4501,11 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-e001", number: "E-001", name: "ELECTRICAL GENERAL NOTES & STANDARDS", discipline: "electrical", group: "Electrical", sortOrder: 500 },
 
     { type: "create_sheet", sheetId: "sheet-e101", number: "E-101", name: "POWER PLANS & PANEL SCHEDULES", discipline: "electrical", group: "Electrical", sortOrder: 501 },
+    { type: "create_text_note", itemId: "note-e101-remap", ownerId: "sheet-e101", at: { x: 486, y: 318 }, width: 250, textSize: 2.5,
+      paragraphs: [
+        { runs: [{ text: "R-17 / DEDICATED BRANCH REMAP", bold: true }] },
+        { runs: [{ text: "Run storey-wall-face-part-copy with showcase=true to review LP-1 position 17 to 19. Only the receptacle and its branch copy to Level 2." }] },
+      ] },
     { type: "place_viewport", viewportId: "vp-elec-power", sheetId: "sheet-e101", viewId: "view-elec-power", center: { x: 225, y: 175 } },
     { type: "place_viewport", viewportId: "vp-elec-power-l2", sheetId: "sheet-e101", viewId: "view-elec-power-l2", center: { x: 225, y: 425 } },
     { type: "place_viewport", viewportId: "vp-sched-feeders", sheetId: "sheet-e101", viewId: "view-sched-feeders", center: { x: 225, y: 300 }, title: "none" },
@@ -4563,6 +4618,22 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
 
+    // What a schedule prints on a project recorded under another wiring code (#1512), in the shared rule's own words.
+    // The Showcase's own code of record stays the NEC, so every schedule here keeps its NEC figures.
+    {
+      type: "create_text_note",
+      itemId: "note-e204-recorded-code",
+      ownerId: "sheet-e204",
+      at: { x: 60, y: 45 },
+      width: 700,
+      paragraphs: [
+        { runs: [{ text: "RECORDED CODES OTHER THAN THE NEC", bold: true }] },
+        { runs: [{ text: `The Showcase records the NEC, so its schedules print NEC demand. The same panel in a project recorded under another wiring code keeps its connected loads, and a schedule with no NEC method chosen prints: "Connected loads only. ${noTablesForCode(recordedCodeOutsideNec({ codeName: "I.S. 10101", edition: "2020", status: "confirmed" }) ?? "NEC")}"` }] },
+        { runs: [{ text: "SHOWCASE EXERCISE: A CODE WITH NO TABLES", bold: true }] },
+        { runs: [{ text: "Run the non-nec-code example in a new model. It records the Canadian Electrical Code, shows the calculation refused by that name, and prints a panel schedule with connected loads only." }] },
+      ],
+    },
+
     { type: "create_sheet", sheetId: "sheet-e202", number: "E-202", name: "LIGHTING CONTROLS & FIXTURE SCHEDULES", discipline: "electrical", group: "Electrical", sortOrder: 504 },
     { type: "place_viewport", viewportId: "vp-controls", sheetId: "sheet-e202", viewId: "view-controls", center: { x: 420, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-lctrl", sheetId: "sheet-e202", viewId: "view-sched-lctrl", center: { x: 225, y: 440 } },
@@ -4615,6 +4686,11 @@ function buildShowcase(modelId: string): ModelState {
       props: { discipline: "electrical", formSchedule: { kind: "egress_lighting_compliance", template: builtinFormTemplate("egress_lighting_compliance") } },
     },
     { type: "create_sheet", sheetId: "sheet-e203", number: "E-203", name: "PHOTOMETRICS & EGRESS COMPLIANCE", discipline: "electrical", group: "Electrical", sortOrder: 505 },
+    // The Print 105 finish hangs over troffer F2-9, so its height is tagged beside the fixture on every ceiling plan.
+    ...["view-rcp-l1", "view-elec-ltg", "view-elec-ctrl", "view-elec-photometrics"].map((ownerId): Command => ({
+      type: "add_drawing_item", itemId: `tag-print-cloud-${ownerId}`, ownerId, shape: "tag", points: [pt(15700, 8090)],
+      tag: { elementId: "clg-print-cloud", template: "mark", textSizeMm: 2.5, leader: false, mask: false },
+    })),
     { type: "place_viewport", viewportId: "vp-elec-photometrics", sheetId: "sheet-e203", viewId: "view-elec-photometrics", center: { x: 235, y: 175 } },
     { type: "place_viewport", viewportId: "vp-elec-egress", sheetId: "sheet-e203", viewId: "view-elec-egress", center: { x: 235, y: 445 } },
     { type: "place_viewport", viewportId: "vp-sched-photometrics", sheetId: "sheet-e203", viewId: "view-sched-photometrics", center: { x: 635, y: 185 } },
@@ -4993,7 +5069,7 @@ function buildShowcase(modelId: string): ModelState {
       at: pt(-11 * FT, 26.5 * FT), width: 30, textSize: 1.8,
       paragraphs: [
         { runs: [{ text: "IFC WALL MOUNT", bold: true }] },
-        { runs: [{ text: "Pin all IFC revisions." }] },
+        { runs: [{ text: "On Main or a branch." }] },
       ],
     },
     // ---- New-feature annotations & locks showcase ----
@@ -7762,6 +7838,12 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseFootingBodiesSheet(m));
   m = runCmds(m, showcaseSectionOutlines());
   m = runCmds(m, showcaseSectionOutlinesSheet(m));
+  // S-507: a precast column and tee re-sectioned in place (struct.section redraws the member; building.setSection).
+  m = runCmds(m, showcaseColumnResectionMembers());
+  m = runCmds(m, showcaseColumnResection());
+  m = runCmds(m, showcaseColumnResectionSheet(m));
+  // S-508 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
+  m = runCmds(m, showcasePostOnBeam());
   // G-909: a sloping bar clears the sleeper and the pipe clears the L. Check the two inner faces separately.
   // TR-1, a transition between two rectangles of different proportions, has four flat sides.
   m = runCmds(m, showcasePartsOnSide());
@@ -7772,6 +7854,9 @@ function buildShowcase(modelId: string): ModelState {
   // G-911: two pergola frames of one type and a cornice over one; a type edit's touched clash check reads both frames.
   m = runCmds(m, showcaseTypeEditReach());
   m = runCmds(m, showcaseTypeEditReachSheet(m));
+  // G-917: walls and a slab from a synthetic IFC file keep their material layers; a wall whose layers don't fit comes in without them.
+  const ifcLayers = landIfcLayers(m);
+  m = runCmds(ifcLayers.model, showcaseIfcLayersSheet(ifcLayers.model, ifcLayers.notes));
   m = runCmds(m, showcaseDuctRiserTakeoffRuns());
   m = runCmds(m, showcaseRiserDamper(m));
   m = runCmds(m, showcaseDuctRiserTakeoffSheet(m));
@@ -7791,6 +7876,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseChangeHeightRuns());
   m = runCmds(m, showcaseChangeHeight(m));
   m = runCmds(m, showcaseChangeHeightSheet(m));
+  // M-217: an air schematic fitted to its sheet (maxWidthMm, sheets, title, notes); one station per part, capped ends as caps.
+  m = runCmds(m, showcaseAirSchematicFitRuns());
+  for (let k = 1; k <= AIR_SCHEMATIC_FIT_STEPS; k++) m = runCmds(m, showcaseAirSchematicFitDamper(m, k));
   // M-215: a wing's roof equipment moved down to its lowered roof (set_part_level), keeping its cap slab host, line set and riser.
   m = runCmds(m, showcasePartLevelEquipment());
   m = runCmds(m, showcasePartLevelMove());
@@ -8432,12 +8520,23 @@ function buildShowcase(modelId: string): ModelState {
   // Sheet M-213: two typical-floor HVAC schematics placed from the size they print at (a live diagram takes no drawing scale).
   m = runCmds(m, showcaseSchematicFitViews());
   m = runCmds(m, showcaseSchematicFitSheet(m));
+  // Sheet M-217: its two schematics draw only the M-217 unit (hints.roots), so systems built before or after stay off them.
+  m = runCmds(m, showcaseAirSchematicFitSheet(m));
 
   // Sheet A-1096: a fountain basin and sump pit below Level 1 in a 3D view fitted to their floors, with the
   // model's default 3D box (a foot past its deepest body) printed from the model as it stands here.
   m = runCmds(m, showcaseSunkenBasin());
   m = runCmds(m, showcaseSunkenBasinSheet(m));
 
+  // M-404: a supply fan's external static pressure with the sound attenuator, balancing damper and diffuser on
+  // the path counted from the pressure drop entered for each, and the diffuser with nothing entered named instead.
+  // After every other duct system, so the sheet's own air schematic can leave them all out.
+  m = runCmds(m, showcaseDuctPressureRuns(m));
+  m = runCmds(m, showcaseDuctPressureBranch(m));
+  m = runCmds(m, showcaseDuctPressureAttenuator(m));
+  m = runCmds(m, showcaseDuctPressureDamper(m));
+  m = runCmds(m, showcaseDuctPressureValues());
+  m = runCmds(m, showcaseDuctPressureSheet(m));
   // Sheet A-1090: a line-of-sight study of the rooftop equipment from the street, computed last so every
   // screen, tree and building in the Showcase stands between the eye and the equipment.
   m = runCmds(m, showcaseSightlines(m));
