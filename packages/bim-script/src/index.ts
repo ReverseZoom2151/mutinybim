@@ -60,7 +60,7 @@ export * from "./kit-checks";
 export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
-export type { BlockedResultInput, BlockingInput, BlockingInputsReport } from "./blocking-inputs";
+export type { BlockedResultInput, BlockingInput, BlockingInputsReport } from "@permitzip/bim-kernel";
 export * from "./kit-cost";
 export * from "./kit-schedule";
 export * from "./kit-electrical";

@@ -3430,6 +3430,7 @@ export default defineScript({
     summary: "Count, per missing input, how many of a run's results it holds back, and name the one to ask for first. Each result is { id, missing: [input words] }, with missing: [] when complete; a result without a missing list is refused, never counted as ready. Inputs come most-blocking first (ties by name); top.blocksAll is true when every result waits on it, so ranking them would mean nothing yet. ask says what to enter.",
     signature: "blockingInputs(ctx: ScriptContext, results: readonly { readonly id: string; readonly missing: readonly string[] }[]): BlockingInputsReport",
     example: KIT_EXAMPLE_SOURCES["blocking-input"]!,
+    searchPhrases: ["rank incomplete results"],
     topics: ["missing inputs", "blocking input", "unknown", "ask first", "options", "ranking", "not assessed"],
   },
   {

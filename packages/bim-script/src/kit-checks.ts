@@ -47,6 +47,9 @@ import {
   type RoutingZoneKind,
   type RoutingZoneLayer,
   type RoutingZoneReport,
+  blockingInputs,
+  type BlockedResultInput,
+  type BlockingInputsReport,
   type RoutingZoneRule,
   type RoutingZoneSeverity,
   type RoutingZoneViolation,
@@ -62,7 +65,6 @@ import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from ".
 import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
-import { blockingInputs, type BlockedResultInput, type BlockingInputsReport } from "./blocking-inputs";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
@@ -1334,7 +1336,12 @@ export const checks = {
    * (`missing: []` when complete); one that doesn't is refused, never ready.
    */
   blockingInputs(_ctx: ScriptContext, results: readonly BlockedResultInput[]): BlockingInputsReport {
-    return blockingInputs(results);
+    try {
+      return blockingInputs(results);
+    } catch (error) {
+      if (error instanceof TypeError) throw new Error(`checks.blockingInputs: ${error.message}`);
+      throw error;
+    }
   },
   /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
   historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {

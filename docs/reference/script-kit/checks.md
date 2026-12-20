@@ -239,6 +239,8 @@ blockingInputs(ctx: ScriptContext, results: readonly { readonly id: string; read
 
 Topics: missing inputs, blocking input, unknown, ask first, options, ranking, not assessed
 
+Search phrases: rank incomplete results
+
 <details><summary>Example script</summary>
 
 ```ts

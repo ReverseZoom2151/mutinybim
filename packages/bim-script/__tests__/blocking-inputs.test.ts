@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
-import { checks, defineScript, runScript, sliceModel, type ScriptContext } from "../src";
+import { checks, defineScript, runScript, searchReference, sliceModel, type ScriptContext } from "../src";
 
 const ctx = { edit: () => undefined } as unknown as ScriptContext;
 const options = (n: number, missing: (i: number) => string[]) => Array.from({ length: n }, (_, i) => ({ id: `opt-${i + 1}`, missing: missing(i) }));
@@ -57,6 +57,10 @@ describe("checks.blockingInputs (IDEA-432)", () => {
       input: "height", blocks: 10_000, blocksAll: true,
       firstIds: results.slice(0, 10).map((r) => r.id),
     });
+  });
+
+  it("finds the missing input check before ranking incomplete results", () => {
+    expect(searchReference("rank incomplete results")[0]?.name).toBe("checks.blockingInputs");
   });
 
   it("runs inside a script", async () => {

@@ -1329,7 +1329,8 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Section drawing: candidate");
         expect(plainSvg).toContain("Supplier reactions: missing");
         expect(plainSvg).toContain("Unseen instructions were not reviewed.");
-        expect(plainSvg).toContain("ASK FOR THE INPUT EVERY OPTION WAITS ON");
+        expect(plainSvg).toContain("0 of 6 ready. Ask for the pad height. It blocks 6 of 6 options.");
+        expect(plainSvg).toContain("4 of 6 ready. Ask for the breaker rating. It blocks 2 of 6 options.");
         expect(plainSvg).toContain("Run the blocking-input script.");
       }
       if (sh.number === "G-704") {

@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-/**
- * `checks.blockingInputs`: which missing input holds back the most results in
- * one run, so a script asks for that input before it ranks anything.
- *
- * When every option carries the same unknown (no pad height, say), demoting
- * the flagged ones changes nothing and the "top three" mean nothing. Counting,
- * per input, how many results it blocks shows that at once and names what to
- * ask for. A result must say what it is missing, `missing: []` when nothing:
- * a result that doesn't say is refused, never counted as ready.
- */
+/** Rank missing information across a set of results. Each result must explicitly
+ * declare missing inputs, including an empty list when ready. Counts are per
+ * result, independent of the discipline that collected the inputs. */
 
 /** One result of a run and the inputs it couldn't be worked out without. */
 export interface BlockedResultInput {
   /** The result's id in the run (an option, a sheet line, a room). */
   readonly id: string;
-  /** The inputs it is waiting for, in words a person can enter ("pad height"). `[]` when it is complete. */
+  /** The inputs it is waiting for, in words a person can enter. `[]` when it is complete. */
   readonly missing: readonly string[];
 }
 
@@ -50,7 +43,7 @@ const MAX_RESULTS = 10_000;
 const FIRST_IDS = 10;
 
 function refuse(message: string): never {
-  throw new Error(`checks.blockingInputs: ${message}`);
+  throw new TypeError(message);
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -77,7 +70,7 @@ export function blockingInputs(results: readonly BlockedResultInput[]): Blocking
     const names = new Set<string>();
     for (const m of missing as unknown[]) {
       const name = typeof m === "string" ? m.trim() : "";
-      if (name === "") refuse(`result ${id} names an empty missing input; name each one in words ("pad height").`);
+      if (name === "") refuse(`result ${id} names an empty missing input; name each one in words.`);
       names.add(name);
     }
     if (names.size > 0) blocked++;
