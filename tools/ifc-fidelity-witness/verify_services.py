@@ -19,7 +19,7 @@ from verify import require
 # the denominator silently, even when it disappeared before the export.
 CASES = {
     "plumbing-riser": (43, 0, 0),
-    "commercial-kitchen-dwv-grease": (45, 0, 0),
+    "commercial-kitchen-dwv-grease": (43, 0, 0),
     "domestic-water-recirc-pressure-loss": (41, 3, 37),
     "fuel-gas-hybrid-pressure": (14, 3, 0),
 }

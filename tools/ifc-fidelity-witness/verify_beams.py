@@ -9,7 +9,7 @@ from ifcopenshell.util.unit import calculate_unit_scale
 from verify import close, corpus_case, require
 
 
-def project(product, origin, delta, width, section):
+def project(product, origin, delta, width, section, plumb=False):
     require(product.is_a("IfcBeam"), "Beam changed class")
     settings = ifcopenshell.geom.settings()
     settings.set("use-world-coords", True)
@@ -19,7 +19,11 @@ def project(product, origin, delta, width, section):
     x, y, z = axis = tuple(v / length for v in delta)
     normal = (-z * width[1], z * width[0], x * width[1] - y * width[0])
     sizes = []
-    for direction, center in [(axis, length / 2), (width, 0), (normal, 0)]:
+    # A native sloped beam has plumb ends, so its run is measured level; square ends are measured along the beam.
+    run = math.hypot(*delta[:2])
+    along = (delta[0] / run, delta[1] / run, 0) if plumb else axis
+    length = run if plumb else length
+    for direction, center in [(along, length / 2), (width, 0), (normal, 0)]:
         coords = [sum((v - o) * d for v, o, d in zip(pt, origin, direction))
                   for pt in zip(xyz[::3], xyz[1::3], xyz[2::3])]
         require(close([(min(coords) + max(coords)) / 2], [center]), "Moved beam axis")
@@ -51,7 +55,8 @@ def verify(directory):
             start = (1, 2 + i * 3, 5) if foreign else (0.8, 1.5, 0.75)
             delta = (3.6, 4.8, rise) if foreign else (5, 0, rise)
             width = (-0.8, 0.6, 0) if foreign else (0, 1, 0)
-            section = project(o["source"], start, delta, width, (0.2, 0.4) if foreign else None)
+            section = project(o["source"], start, delta, width, (0.2, 0.4) if foreign else None,
+                              plumb=bool(rise) and not foreign)
             if rise:
                 require(o["row"]["outcome"] == "linked" and o["row"]["reason"] == "it slopes",
                         "Sloped beam silently flattened or wrong linked reason")
