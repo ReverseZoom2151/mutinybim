@@ -613,6 +613,7 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
     if (other.elementId === null || other.elementId === el.id) continue;
     const them = ctx.model.elements[other.elementId];
     if (!them || body.layer !== other.layer || duplicateGroup(ctx, them) !== group) continue;
+    if (!ctx.coexists(el.id, them.id)) continue;
     // Stacked, not coincident: a pad on a floor slab, a unit on another's top.
     if (Math.min(body.box.max.z, other.box.max.z) - Math.max(body.box.min.z, other.box.min.z) <= 0) continue;
     const theirs = footprintOf(ctx, them, other.box);

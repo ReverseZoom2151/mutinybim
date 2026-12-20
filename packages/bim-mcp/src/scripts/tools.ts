@@ -29,6 +29,7 @@ import {
   commandFields,
   commandNamed,
   evaluateClashReport,
+  previewDuplicateReport,
   evaluateSelfClashes,
   formatKitNamespaceLine,
   jsonBytes,
@@ -1402,15 +1403,7 @@ async function checked(
     ...(clashOptions !== undefined && output.kind === "edits" && output.steps > 0
       ? {
           onAfterEdits: (after, touchedIds) => {
-            // The preview has the complete post-edit model. Include earlier steps
-            // as potential partners while restricting the report to edited subjects.
-            if (touchedIds.some((id) => {
-              const el = after.elements[id];
-              return el?.kind === "part" || el?.kind === "slab" || (el?.kind === "run_segment" && el.domain === "pipe");
-            })) {
-              duplicates = withModelStatePacks(after, () => evaluateClashReport(after,
-                { types: ["duplicates"], scope: "touched", maxFindings: 10 }, touchedIds));
-            }
+            duplicates = withModelStatePacks(after, () => previewDuplicateReport(run.head, after, touchedIds));
             if (!clashOptions) return;
             reportClashes = async () => {
               let model = after;

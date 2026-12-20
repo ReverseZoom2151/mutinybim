@@ -7194,8 +7194,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_text_note", itemId: "note-g023-duplicates", ownerId: "sheet-g023-audience",
       at: { x: 28, y: 145 }, width: 295, textSize: 3.9, paragraphs: [
         { runs: [{ text: "MODEL COORDINATION  /  DUPLICATE REVIEW", bold: true }] },
-        { runs: [{ text: "The seed model has twelve footprint candidates: site slabs under the asphalt and mulch islands, uplights at palm trunks and plants in one bed. Check each for an intended overlap." }] },
-        { runs: [{ text: "Four same-service pipe pairs run within 150 mm: hot water dhw-main-s5 and dhw-riser-s1 for 396 mm, and three sanitary stacks between levels for 2,438 mm. Verify each before counting both." }] },
+        { runs: [{ text: "The seed model has eleven footprint candidates, including site slabs under the asphalt and mulch islands, uplights at palm trunks and plants in one bed. Check each for an intended overlap." }] },
+        { runs: [{ text: "One same-service pipe pair runs within 150 mm. Hot water pipes dhw-main-s5 and dhw-riser-s1 overlap for 396 mm. Verify them before counting both." }] },
         { runs: [{ text: "Run the duplicate-review example to compare overlapping and separated placements." }] },
       ] },
     { type: "create_text_note", itemId: "note-g023-audience", ownerId: "sheet-g023-audience", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,

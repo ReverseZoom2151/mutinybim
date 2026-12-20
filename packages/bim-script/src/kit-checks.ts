@@ -61,6 +61,7 @@ import {
   type SettingsMergeResult,
   type ThreeWayMerge,
 } from "@permitzip/bim-kernel";
+import { previewDuplicateFindings } from "./duplicate-preview";
 import { touchedScopeOf, touchedScopeWarning } from "./touched-scope";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { Point3Spec } from "./kit-documents";
@@ -185,6 +186,10 @@ export function clashOptionsIssue(spec: { readonly scope?: unknown; readonly min
 
 // These checks require a named top/base surface or end join. Geometric checks can run independently.
 const WALL_ATTACHMENT_RULES = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-end-junction"];
+
+// These proximity reviews run only when requested by clash type or by the
+// rule ID returned in a finding. Keep them out of ordinary coordination runs.
+const PROXIMITY_REVIEWS = [DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE];
 
 const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   duplicates: ["duplicate-footprint", DUPLICATE_PIPE_RULE.id],
@@ -473,7 +478,7 @@ function sessionRuleParams(params: RawClashReportOptions["ruleParams"]): Record<
 function namedRules(model: ModelState, only: readonly string[] | undefined, ruleset: Ruleset, disabled: readonly string[]): readonly string[] | null {
   if (only === undefined) return null;
   if (only.length === 0) throw new ScriptBuildError("onlyRules is empty: name at least one rule (checks.rules(ctx) lists them), or leave onlyRules out to run the whole rule set.");
-  const all = activeLintRules();
+  const all = [...activeLintRules(), ...PROXIMITY_REVIEWS];
   const known = new Set(all.map((r) => r.id));
   const unknown = only.filter((id) => !known.has(id));
   if (unknown.length > 0) {
@@ -644,9 +649,9 @@ function evaluateScopedClashes(
       }
     }
   }
-  const reviews = [DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE].filter((rule) => rules?.has(rule.id));
-  const engine = reviews.length && rules
-    ? new LintEngine([...activeLintRules().filter((rule) => rules.has(rule.id)), ...reviews])
+  const reviews = PROXIMITY_REVIEWS.filter((rule) => rules ? rules.has(rule.id) : only?.includes(rule.id));
+  const engine = reviews.length
+    ? new LintEngine([...activeLintRules().filter((rule) => !rules || rules.has(rule.id)), ...reviews])
     : new LintEngine();
   if (effectiveIncludeLinked && linkedIndexes.length > 0) {
     engine.build(model, linkedIndexes);
@@ -788,6 +793,23 @@ export function evaluateClashReport(
   input?: ModelSlice | ModelState,
   linkedSources?: readonly LinkedSurfaceSource[],
 ): ClashReport {
+  const reach = touchedScopeOf(model, options, touchedIds);
+  const scoped = reach?.ids ?? touchedIds;
+  const all = evaluateScopedClashes(model, options, scoped, input, linkedSources);
+  return clashSummary(model, options, all, scoped, reach, input, linkedSources);
+}
+
+/** The automatic review uses a warm index and the same report shape as a requested check. */
+export function previewDuplicateReport(before: ModelState, after: ModelState, touched: readonly string[]): ClashReport | undefined {
+  const review = previewDuplicateFindings(before, after, touched);
+  if (!review) return;
+  return clashSummary(after, { types: ["duplicates"], scope: "touched", maxFindings: 10 }, review.findings, review.reach.ids, review.reach);
+}
+
+function clashSummary(
+  model: ModelState, options: RawClashReportOptions, all: readonly Finding[], scoped: readonly string[],
+  reach: ReturnType<typeof touchedScopeOf>, input?: ModelSlice | ModelState, linkedSources?: readonly LinkedSurfaceSource[],
+): ClashReport {
   const scope: ClashScope = options.scope ?? "all";
   const detail: ClashDetailLevel = options.detail ?? "compact";
   const maxFindings = clashFindingCap(options.maxFindings ?? 20);
@@ -795,9 +817,6 @@ export function evaluateClashReport(
   const resolvedLinked = linkedSources ?? slice?.linkedSources ?? [];
   const effectiveIncludeLinked = options.includeLinked !== false && resolvedLinked.length > 0;
   const linkedModels = effectiveIncludeLinked ? resolvedLinked.length : 0;
-  const reach = touchedScopeOf(model, options, touchedIds);
-  const scoped = reach?.ids ?? touchedIds;
-  const all = evaluateScopedClashes(model, options, scoped, input, linkedSources);
   const bySeverity = { error: 0, warning: 0, info: 0 };
   const byRule: Record<string, number> = {};
   for (const f of all) {

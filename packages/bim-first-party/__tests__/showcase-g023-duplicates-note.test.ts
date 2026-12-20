@@ -18,10 +18,10 @@ it("the G-023 note matches what the duplicate checks find", () => {
   const footprints = findings.filter((f) => f.rule === "duplicate-footprint");
   const pipes = findings.filter((f) => f.rule === DUPLICATE_PIPE_RULE.id);
   const text = JSON.stringify(model.elements["note-g023-duplicates"]);
-  expect(footprints).toHaveLength(12);
-  expect(text).toContain("twelve footprint candidates");
-  expect(pipes).toHaveLength(4);
-  expect(text).toContain("Four same-service pipe pairs");
+  expect(footprints).toHaveLength(11);
+  expect(text).toContain("eleven footprint candidates");
+  expect(pipes).toHaveLength(1);
+  expect(text).toContain("One same-service pipe pair");
   expect(pipes.map((f) => f.message).join(" ")).toContain("dhw-main-s5 and dhw-riser-s1 overlap for 396 mm");
 });
 

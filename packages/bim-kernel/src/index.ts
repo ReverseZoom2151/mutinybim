@@ -366,7 +366,7 @@ export * from "./sightline";
 export * from "./circulation";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
-export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
+export { areaConvexPieces, convexIntersectionArea, isConvexRing, signedPolygonArea, type PlanPoint } from "./placement/area-pieces";
 export { areaRingsProblem, roundBore } from "./placement/area-holes";
 export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-coverage";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.

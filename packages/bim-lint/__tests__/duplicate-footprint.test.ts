@@ -7,6 +7,7 @@
  */
 import { withUpgradePolicy } from "@permitzip/bim-kernel";
 import { DUPLICATE_PIPE_RULE, LintEngine, NEARBY_FAMILY_RULE } from "../src";
+import { footprintArea, sharedFootprintArea } from "../src/geometry/footprint-overlap";
 import { config, engineFor, FT, Model } from "./fixtures";
 
 const rule = "duplicate-footprint";
@@ -21,6 +22,37 @@ function slab(m: Model, id: string, outline: ReadonlyArray<readonly [number, num
 const hits = (m: Model) => engineFor(m.head).check({ config: config() }).filter((f) => f.rule === rule);
 
 describe("duplicate-footprint", () => {
+  it("keeps the same-phase pairs but excludes replacements built after demolition", () => {
+    const m = new Model();
+    m.placeDiffuser("old", { x: 0, y: 0 });
+    m.placeDiffuser("new", { x: 20, y: 0 });
+    const pipes = ["first", "second"].map((id, n) => m.ok({
+      type: "route_run", idPrefix: id, levelId: "lvl-1", domain: "pipe", elevationMm: 1800,
+      system: { id: id + "-sys", kind: "domestic_cold_water", name: "Test " + id },
+      size: { shape: "pipe", nominalMm: 25.4, material: "copper" },
+      points: [{ x: 0, y: n * 50 }, { x: 2000, y: n * 50 }],
+    }).find((key) => m.head.elements[key]?.kind === "run_segment")!);
+    const findings = () => {
+      const check = new LintEngine([DUPLICATE_PIPE_RULE, NEARBY_FAMILY_RULE]);
+      check.build(m.head);
+      return [...hits(m), ...check.check({ config: config() })].map(f => f.rule).sort();
+    };
+    expect(findings()).toEqual(["duplicate-footprint", "duplicate-run", "nearby-family"]);
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "set_element_phases", ids: ["old", pipes[0]!], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+    });
+    expect(findings()).toEqual([]);
+  });
+
+  it("preserves overlap near a survey origin and excludes holes in either winding", () => {
+    const ring = (start: number, end: number) => [[start, start], [end, start], [end, end], [start, end]]
+      .map(([x, y]) => ({ x: 1e9 + x!, y: 1e9 + y! }));
+    const pad = { outline: ring(0, 300), holes: [ring(50, 250).reverse()] };
+    expect(footprintArea(pad)).toBe(50000);
+    expect(sharedFootprintArea(pad, { outline: ring(60, 240) })).toBe(0);
+    expect(sharedFootprintArea(pad, { outline: ring(0, 300).reverse() })).toBe(50000);
+  });
+
   it("keeps the threshold strict at 90 percent of the smaller slab", () => {
     const m = new Model();
     slab(m, "a", [[0, 0], [10, 0], [10, 10], [0, 10]]);
@@ -60,6 +92,27 @@ describe("duplicate-footprint", () => {
     expect(compare(151, 1900)).toHaveLength(0);
     expect(compare(150, 1901)).toHaveLength(0);
     expect(compare(150, 1900, "domestic_hot_water")).toHaveLength(0);
+  });
+
+  it("compares vertical pipes at world heights across levels", () => {
+    const compare = (upperStart: number) => withUpgradePolicy(() => true, () => {
+      const m = new Model();
+      m.ok({ type: "create_level", levelId: "upper", name: "Upper", elevationMm: 3000 });
+      for (const levelId of ["lvl-1", "upper"]) {
+        const start = levelId === "upper" ? upperStart : 0;
+        m.ok({
+          type: "route_run", idPrefix: "pipe-" + levelId, levelId, domain: "pipe", elevationMm: start,
+          system: { id: levelId + "-sys", kind: "domestic_cold_water", name: "Test " + levelId },
+          size: { shape: "pipe", nominalMm: 25.4, material: "copper" },
+          points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: start + 3000 }],
+        });
+      }
+      const check = new LintEngine([DUPLICATE_PIPE_RULE]);
+      check.build(m.head);
+      return check.check({ config: config() });
+    });
+    expect(compare(0)).toEqual([]);
+    expect(compare(-3000)).toMatchObject([{ rule: "duplicate-run", message: expect.stringContaining("3000 mm") }]);
   });
 
   it("reports two diffusers built on one spot once, naming both", () => {
