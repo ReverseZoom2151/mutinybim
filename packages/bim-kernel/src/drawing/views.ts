@@ -7,8 +7,8 @@ import { disciplineCovers, disciplineDef } from "../disciplines/registry";
 import { memberCategoryOf } from "../annotation/members";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteImageryCorners, siteOf } from "../site";
-import { OVERHANG_TOLERANCE_MM, frameOverhang, type ViewportOverhang } from "../layout/sheet-layout";
-import { NORTH_ARROW_RADIUS_MM, drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
+import { OVERHANG_TOLERANCE_MM, frameOverhang, sheetDrawingArea, type ViewportOverhang } from "../layout/sheet-layout";
+import { drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
 import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord } from "./title-block-fit";
 import { withSheetFieldValues } from "../project-parameters";
@@ -117,6 +117,7 @@ import { renderFieldBlock } from "../blocks/render";
 import type { PartInstance } from "../types";
 import type { Ceiling } from "../ceilings/types";
 import { ceilingForm, ceilingGrid, ceilingHeightAtPoint, ceilingRole, ceilingSlope, TILE_2FT_MM, TILE_4FT_MM } from "../ceilings";
+import { openingSillMm } from "../hosting/rows";
 
 /**
  * Drawing views and sheets from the model's view, sheet, viewport and drawing
@@ -170,6 +171,8 @@ export interface ViewFrame {
   readonly rotationDeg?: number;
   /** Paper size of the unturned window, when it differs from `size` (a turned plan's frame is the turned window's bounds). */
   readonly windowSize?: Vec2;
+  /** Paper-mm adjustment for an unpositioned title when the frame overhangs the sheet. */
+  readonly defaultTitleOffsetMm?: Vec2;
 }
 
 function turn(v: Vec2, deg: number): Vec2 {
@@ -369,8 +372,8 @@ function textFits(p: Painter, at: Vec2, text: string, size: number, anchor: "sta
   return true;
 }
 
-/** Rotated centered text bounding-box check against the painter's annotation crop. */
-function rotatedTextFits(p: Painter, at: Vec2, text: string, size: number, modelAngleDeg: number): boolean {
+/** Inline codes own their gap in the run. Reserve their rotated footprint only when inside the annotation crop. */
+function reserveInlineCode(p: Painter, at: Vec2, text: string, size: number, modelAngleDeg: number, taken: PartLabelIndex): boolean {
   const halfW = (text.length * size * TEXT_WIDTH_PER_CHAR * p.scale) / 2;
   const halfH = (size * p.scale) / 2;
   const rad = (modelAngleDeg * Math.PI) / 180;
@@ -380,6 +383,8 @@ function rotatedTextFits(p: Painter, at: Vec2, text: string, size: number, model
   const hy = s * halfW + c * halfH;
   if (at.x - hx < p.noteMin.x || at.x + hx > p.noteMax.x || at.y - hy < p.noteMin.y || at.y + hy > p.noteMax.y) return false;
   if (p.clipPoly && !pointInPolygon(at, p.clipPoly, p.annotationCropReach > 0 ? p.annotationCropReach : 1e-3)) return false;
+  const pad = p.scale * 0.8;
+  taken.add({ min: { x: at.x - hx - pad, y: at.y - hy - pad }, max: { x: at.x + hx + pad, y: at.y + hy + pad } });
   return true;
 }
 
@@ -1218,6 +1223,8 @@ function drawPlan(
   if (assumeTagged) for (const id of assumeTagged) taggedHere.add(id);
   const pending: PendingLine[] = [];
   const pendingInline: { at: Vec2; text: string; size: number; tone: Tone; paperDeg: number; owner: string }[] = [];
+  const inlineCodes = new PartLabelIndex(frame.scale);
+  const placeRunLabels: ((codes: PartLabelIndex) => void)[] = [];
   const pendingRunLabels: { at: Vec2; text: string; size: number; anchor: "start" | "middle" | "end"; tone: Tone; style?: TextDrawStyle }[] = [];
   const bodies: BimElement[] = [];
   const floor = viewFloor(model, view);
@@ -1370,8 +1377,7 @@ function drawPlan(
     let excluded = !reached.has(el.id) && outsideRange?.(el) === true;
     let isUnderlayBelow = false;
     if (ceiling && !reached.has(el.id) && el.kind === "opening") {
-      const sillVal = el.values?.sill_height_mm;
-      const sill = typeof sillVal === "number" && Number.isFinite(sillVal) ? sillVal : (el.openingType === "window" ? 914.4 : 0);
+      const sill = openingSillMm(el, model.elements);
       const topZ = ownFloor(model, el, floor) + sill + el.height;
       if (rcpBottomZ !== null && topZ < rcpBottomZ - 1) {
         excluded = true;
@@ -1554,7 +1560,7 @@ function drawPlan(
         const frameRot = frame.rotationDeg ?? 0;
         const inlineText = showCodes && sys.lineCode
           ? (at: Vec2, text: string, size: number, rotationDeg: number): boolean => {
-              if (!rotatedTextFits(p, at, text, size, rotationDeg)) return false;
+              if (!reserveInlineCode(p, at, text, size, rotationDeg, inlineCodes)) return false;
               let paperDeg = rotationDeg + frameRot;
               while (paperDeg > 90) paperDeg -= 180;
               while (paperDeg <= -90) paperDeg += 180;
@@ -1593,6 +1599,7 @@ function drawPlan(
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
           showInsulation: !runInsulationHidden(view),
+          deferLabel: (place) => placeRunLabels.push(place),
           takenBoxes: takenPartBoxes,
           symbolScale: symScale,
         });
@@ -1630,6 +1637,8 @@ function drawPlan(
         break;
     }
   }
+  // Later segments can cross either candidate side of an earlier run.
+  for (const place of placeRunLabels) place(inlineCodes);
   p.dash = undefined;
   drawSpaceLabels(model, view, p, shownAs, taggedHere);
 
@@ -3404,6 +3413,11 @@ function frameOnPaper(model: ModelState, vp: Viewport, frame: ViewFrame): ViewFr
     return Math.min(Math.max(center, lo), hi);
   };
   const center = { x: axis(frame.center.x, frame.size.x, paper.x), y: axis(frame.center.y, frame.size.y, paper.y) };
+  // A fitted plan's blank margin can run off the left edge while all the
+  // geometry fits. Keep its title readable without moving the drawing or
+  // suppressing the frame overhang warning. Authored offsets take precedence.
+  const left = center.x - frame.size.x / 2;
+  if (left < 0) return { ...frame, center, defaultTitleOffsetMm: { x: sheetDrawingArea(sheet).min.x - left, y: 0 } };
   return center.x === frame.center.x && center.y === frame.center.y ? frame : { ...frame, center };
 }
 
@@ -3845,12 +3859,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       }
     }
     const arrow = viewportNorthArrow(model, viewport, view);
-    // Beside the title (plus any user drag offset), low enough that the N clears the frame whichever way it points.
-    if (arrow) {
-      const ax = tl.ruleEndX + NORTH_ARROW_RADIUS_MM + 8 + (viewport.northArrowOffsetMm?.x ?? 0);
-      const ay = tl.titleY + 7 + (viewport.northArrowOffsetMm?.y ?? 0);
-      drawNorthArrow(prims, { x: ax, y: ay }, arrow.deg);
-    }
+    if (arrow) drawNorthArrow(prims, tl.northArrowCenter, arrow.deg);
   }
 
   const itemBounds: Record<string, SheetItemBox> = {};
@@ -4612,6 +4621,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
           takenBoxes: taken,
+          clipBounds: { min: p.min, max: p.max },
           symbolScale: symScale,
         },
       );

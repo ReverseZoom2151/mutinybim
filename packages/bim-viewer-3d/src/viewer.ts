@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import CameraControls from "camera-controls";
 import { FragmentsModels, type FragmentsModel } from "@thatopen/fragments";
-import { asElementId, type BimElement, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
+import { asElementId, cameraPoseHeightMm, type BimElement, DEFAULT_SITE, elementEntries, isIdentityMaterialUvTransform, MATERIAL_ID_KEY, recordsOfKinds, partBaseMm, partClearances, partFloorMm, partSweep, placeClearance, resolveElementMaterialUvTransform, resolveElementPlanarReflection, siteOf, type Aabb3, type CameraPath, type CropBox3d, type CropFace, type Flythrough, type DisplayContext, type ElementId, type ModelState, type ParamValue, type PartInstance, type PartTypeElement, type PlacedClearance, type Point3, type RouteJoin, type SampledCameraPose, type StillRenderSpec, type View3dCamera, type ViewAtmosphere, findLevelByName, normalizeLevelName, samePoint } from "@permitzip/bim-kernel";
 import { atmosphereStateFromView, viewAtmosphereFromState } from "./view-atmosphere-sync";
 import { captureViewerStill, type StillCaptureProgress, type StillCaptureResult } from "./still-capture";
 import { recordCameraFlythrough, type FlythroughFrame, type FlythroughHost, type FlythroughProgress, type FlythroughResult } from "./camera-path";
@@ -33,7 +33,7 @@ import { buildVectorUnderlayBatches, mountVectorUnderlays } from "./vector-under
 import { buildScalarHeatmapGroup, type ScalarHeatmapOverlay } from "./scalar-heatmap";
 import { SceneLightingController, SCENE_LIGHTING_PRESETS, type SceneLightEmitter, type SceneLightingPreset } from "./scene-lighting";
 import { buildPbrMaterial } from "./pbr-textures";
-import { GameWalkController } from "./game-walk";
+import { bandedHorizontalResolver, GameWalkController, type BandedHorizontalOptions } from "./game-walk";
 import { renderBackendFactory, type RenderBackend, type RenderBackendProgress } from "./render-backend";
 import type { RenderStyleDef } from "./render-style-point";
 import type { VisualAssetDecoderConfig, VisualAssetManager } from "./visual-assets";
@@ -411,7 +411,7 @@ export class ModelViewer3D {
   private readonly lastRenderedCamQuat = new THREE.Quaternion();
   private renderDirty = true;
   /** Grounded first-person walkthrough controller (gravity, stair-stepping, wall collision, pointer lock). */
-  private readonly gameWalk = new GameWalkController();
+  private gameWalk = new GameWalkController();
   private gameWalkOn = false;
   private pendingTeleport: { readonly eye: THREE.Vector3; readonly target: THREE.Vector3 } | null = null;
   private releaseGameWalkMode: (() => void) | null = null;
@@ -476,6 +476,8 @@ export class ModelViewer3D {
   private readonly redlineAfterRoot = new THREE.Group();
   /** Hover pre-highlight and group selection, over the model; never picked. */
   private readonly highlightRoot = new THREE.Group();
+  private readonly xrayRoot = new THREE.Group();
+  private xrayId: string | null = null;
   private groundShadowPlane: THREE.Mesh | null = null;
   private walkDropMarker: THREE.Group | null = null;
   /** While routing: the face the route would join (an open end, a tap location). Over the model; never picked. */
@@ -710,7 +712,7 @@ export class ModelViewer3D {
     this.groundShadowPlane = groundShadow;
     this.scene.add(groundShadow);
     this.visualAssetRoot.name = "visual-asset-root";
-    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.siteContextRenderer.group, this.surfaceDecalRenderer.group, this.planarReflectionController.group, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.travelGhostRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.groupRoot, this.highlightRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.originAxes, this.origin);
+    this.scene.add(this.referenceRoot, this.nativeRoot, this.visualAssetRoot, this.siteContextRenderer.group, this.surfaceDecalRenderer.group, this.planarReflectionController.group, this.markerRoot, this.ghostRoot, this.positionPreviewRoot, this.travelGhostRoot, this.redlineBeforeRoot, this.redlineAfterRoot, this.groupRoot, this.highlightRoot, this.xrayRoot, this.joinRoot, this.planSymbolRoot, this.cadUnderlayRoot, this.scalarHeatmapRoot, this.lightEmitterRoot, this.selectedRoot, this.originAxes, this.origin);
 
     const { width, height } = this.size();
     this.perspective = new THREE.PerspectiveCamera(45, width / height, 0.15, 3000);
@@ -882,14 +884,16 @@ export class ModelViewer3D {
     }
     const frameDirty = this.renderDirty || camMoved;
     this.renderDirty = false;
+    const realisticFrame = this.mode === "3d" && this.visualStyle === "realistic" && this.activeBackend && this.realisticStyle;
+    // Before any pass draws the scene (reflections included): CSM re-suppresses the sun if a re-apply this frame lit it.
+    if (realisticFrame && this.sunCsm?.isActive()) {
+      this.sunCsm.update();
+    }
     if (this.mode === "3d" && cam instanceof THREE.PerspectiveCamera && this.planarReflectionController.activePlaneCount() > 0) {
       this.planarReflectionController.render(this.renderer, this.scene, cam);
     }
     let handled = false;
-    if (this.mode === "3d" && this.visualStyle === "realistic" && this.activeBackend && this.realisticStyle) {
-      if (this.sunCsm?.isActive()) {
-        this.sunCsm.update();
-      }
+    if (realisticFrame && this.activeBackend && this.realisticStyle) {
       handled = this.activeBackend.render({
         renderer: this.renderer,
         scene: this.scene,
@@ -1343,6 +1347,7 @@ export class ModelViewer3D {
     this.markPlanFootprintsStale();
     this.drawHighlight();
     this.drawOverlay(this.groupRoot, this.groupIds, this.palette.groupSelected);
+    if (this.xrayId) this.setXrayOverlay(this.xrayId);
     const provisional = new Set<ElementId>();
     for (const [id, el] of elementEntries(view.elements)) if (accepted.elements[id] !== el) provisional.add(el.id);
     const tones = this.resolveDisplay(view);
@@ -1793,6 +1798,13 @@ export class ModelViewer3D {
     }
   }
 
+  /** Reveal one visible object through occluders. Keep picking, selection, and model materials intact. */
+  setXrayOverlay(id: string | null): void {
+    this.xrayId = id;
+    this.drawOverlay(this.xrayRoot, id ? new Set([id]) : null, this.palette.xrayFill);
+    this.renderDirty = true;
+  }
+
   /** Show a selected group (a run, branch, system or box selection). null clears it. */
   setGroupSelection(ids: ReadonlySet<string> | null) {
     this.groupIds = ids && ids.size > 0 ? ids : null;
@@ -1888,7 +1900,12 @@ export class ModelViewer3D {
         const mesh = new THREE.Mesh(geometry, material);
         placeSolid(mesh, s);
         mesh.renderOrder = 2;
-        if (material === this.palette.groupSelected || material === this.palette.selected) {
+        if (material === this.palette.xrayFill) {
+          const edges = new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), this.palette.xrayEdge);
+          mesh.renderOrder = 22;
+          edges.renderOrder = 23;
+          mesh.add(edges);
+        } else if (material === this.palette.groupSelected || material === this.palette.selected) {
           mesh.add(new THREE.LineSegments(cleanEdgesGeometry(geometry, 30), this.palette.selectedEdge));
         }
         root.add(mesh);
@@ -2124,7 +2141,7 @@ export class ModelViewer3D {
       target: pose.targetMm,
       up: { x: 0, y: 0, z: 1 },
       fovDeg: pose.fovDeg,
-      orthoHeightMm: this.camera3dState()?.orthoHeightMm ?? 12_000,
+      orthoHeightMm: cameraPoseHeightMm(pose),
     };
     await this.setCamera3d(cam, false);
     if (pose.atmosphere) {
@@ -2386,6 +2403,17 @@ export class ModelViewer3D {
     return this.visualAssetModulePromise;
   }
 
+  /**
+   * The one place the viewer turns the single sun's shadow on or off. While
+   * cascaded shadow maps carry the sun, only the cascade lights may cast
+   * directional shadows (three's CSM shader sizes `CSM_cascades` by the
+   * cascade count), so the sun stays shadowless until CSM lets go of it.
+   */
+  private setSunCastShadow(on: boolean): void {
+    if (!this.sunLight) return;
+    this.sunLight.castShadow = on && !(this.sunCsm?.isActive() ?? false);
+  }
+
   private patchSceneMaterialsForCsm(): void {
     const csm = this.sunCsm;
     if (!csm || !csm.isActive()) return;
@@ -2453,6 +2481,7 @@ export class ModelViewer3D {
         this.sunCsm.dispose();
         this.sunCsm = null;
       }
+      this.lightingController?.setSunDrivenByCsm(false);
       if (this.physicalSky || hadCsm) {
         this.physicalSky?.setVisible(false);
         this.applyCurrentAtmosphereLighting();
@@ -2521,17 +2550,17 @@ export class ModelViewer3D {
           maxFarM: csmCfg.maxFarM,
           shadowMapSize: csmCfg.shadowMapSize,
           enabled: true,
+          replacesLights: this.sunLight ? [this.sunLight] : [],
         });
+        // The cascades carry the sun: no re-apply may give the single sun its shadow back.
+        this.lightingController?.setSunDrivenByCsm(csmActive);
         if (csmActive) {
-          if (this.sunLight) {
-            this.sunLight.castShadow = false;
-            this.sunLight.intensity = 0;
-          }
           this.patchSceneMaterialsForCsm();
         }
       } else if (this.sunCsm) {
         this.sunCsm.dispose();
         this.sunCsm = null;
+        this.lightingController?.setSunDrivenByCsm(false);
         if (this.sunLight) {
           this.sunLight.intensity = cfg.sunIntensity;
           this.sunLight.castShadow = this.shadowsEnabled && cfg.sunShadows && this.renderQuality !== "draft";
@@ -2762,7 +2791,7 @@ export class ModelViewer3D {
       const defaultCutM = this.defaultPlanCutM(work);
       const cutM = cutElevationMm !== undefined ? cutElevationMm * MM : defaultCutM;
       this.cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), cutM);
-      if (this.sunLight) this.sunLight.castShadow = false;
+      this.setSunCastShadow(false);
       if (this.groundShadowPlane) this.groundShadowPlane.visible = false;
       this.lightingController?.apply(this.lightingController.getPreset(), {
         is3d: false,
@@ -2786,7 +2815,7 @@ export class ModelViewer3D {
     } else {
       this.cutPlane = null;
       const shadowsActive = this.shadowsEnabled && this.renderQuality !== "draft";
-      if (this.sunLight) this.sunLight.castShadow = shadowsActive;
+      this.setSunCastShadow(shadowsActive);
       if (this.groundShadowPlane) this.groundShadowPlane.visible = shadowsActive;
       this.scene.background = this.palette.background;
       if (this.lightingController) {
@@ -3085,7 +3114,7 @@ export class ModelViewer3D {
   setShadows(enabled: boolean) {
     this.shadowsEnabled = enabled;
     const active = this.mode === "3d" && enabled && this.renderQuality !== "draft";
-    if (this.sunLight) this.sunLight.castShadow = active;
+    this.setSunCastShadow(active);
     if (this.groundShadowPlane) this.groundShadowPlane.visible = active;
     this.syncRealisticPipeline();
     this.invalidateShadows();
@@ -3100,7 +3129,7 @@ export class ModelViewer3D {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
       this.renderer.shadowMap.enabled = false;
       this.scene.environment = null;
-      if (this.sunLight) this.sunLight.castShadow = false;
+      this.setSunCastShadow(false);
       if (this.groundShadowPlane) this.groundShadowPlane.visible = false;
     } else if (quality === "high") {
       this.renderer.toneMappingExposure = 1.12;
@@ -3115,7 +3144,7 @@ export class ModelViewer3D {
         this.sunLight.shadow.mapSize.set(4096, 4096);
         this.sunLight.shadow.map?.dispose();
         this.sunLight.shadow.map = null;
-        this.sunLight.castShadow = shadowsActive;
+        this.setSunCastShadow(shadowsActive);
       }
       if (this.groundShadowPlane) this.groundShadowPlane.visible = shadowsActive;
     } else {
@@ -3132,7 +3161,7 @@ export class ModelViewer3D {
         this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
         this.sunLight.shadow.map?.dispose();
         this.sunLight.shadow.map = null;
-        this.sunLight.castShadow = shadowsActive;
+        this.setSunCastShadow(shadowsActive);
       }
       if (this.groundShadowPlane) this.groundShadowPlane.visible = shadowsActive;
     }
@@ -3538,6 +3567,17 @@ export class ModelViewer3D {
     this.controls.enabled = true;
     void this.controls.setLookAt(eye.x, eye.y, eye.z, target.x, target.y, target.z, false);
     for (const listener of this.gameWalkListeners) listener(false);
+  }
+
+  /** Change the body used on the next walk. Omit the profile to restore the standing controller. */
+  setGameWalkProfile(profile?: BandedHorizontalOptions & { readonly eyeHeightM: number }): void {
+    const next = new GameWalkController(profile && {
+      eyeHeightM: profile.eyeHeightM,
+      maxStepUpM: profile.maxStepMm / 1000,
+      resolveHorizontal: bandedHorizontalResolver(profile),
+    });
+    this.setGameWalk(false);
+    this.gameWalk = next;
   }
 
   /**
@@ -4800,6 +4840,7 @@ export class ModelViewer3D {
     disposeObject(this.scalarHeatmapRoot);
     this.lightingController?.dispose();
     disposeObject(this.selectedRoot);
+    disposeObject(this.xrayRoot);
     this.planSymbolMaterial?.dispose();
     for (const { texture } of this.planTextTextures.values()) texture.dispose();
     this.planTextTextures.clear();
