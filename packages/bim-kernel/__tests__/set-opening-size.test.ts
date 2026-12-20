@@ -7,7 +7,7 @@
  * draw it again, which resets its version and drops what points at it.
  * Fails before the change: the command doesn't exist.
  */
-import { asElementId, type Opening } from "../src";
+import { asElementId, hostVoidsOf, type Opening } from "../src";
 import { voidsOf } from "../src/hosting/void-point";
 import { element, twoLevels } from "./a13a-fixtures";
 
@@ -76,7 +76,7 @@ describe("set_opening_size resizes an opening in place", () => {
     const edit = m.ok({ ...change, heightMm: 1500 });
     for (const id of ["w", "w2", "high", "w1", "d1"]) expect(edit.readSet[id]).toBe(element(previous, id).version);
     expect(opening(m, "w2")).toMatchObject({ typeId: "high", height: 1500 });
-    expect(voidsOf(m.head, asElementId("w")).find((v) => v.elementId === "w2")?.profile.map((p) => p.y)).toEqual([1500, 1500, 3000, 3000]);
+    expect(hostVoidsOf(m.head.elements, "w").find((v) => v.elementId === "w2")?.profile.map((p) => p.y)).toEqual([1500, 1500, 3000, 3000]);
   });
 
   it("checks the final pair of openings and leaves both untouched on overlap or a lock", () => {
