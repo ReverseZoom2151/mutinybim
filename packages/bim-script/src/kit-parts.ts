@@ -785,7 +785,7 @@ type ClearanceSpec = Omit<Readonly<ClearanceZone>, "depth" | "width" | "height" 
 
 const PART_CLEARANCE_OPTIONS = knownOptionKeys<ClearanceSpec>({
   id: true, name: true, purpose: true, face: true, depth: true, width: true, height: true, offset: true,
-  fromFloor: true, basis: true, excludes: true, toStructure: true, endsAtSuspendedCeiling: true, cite: true,
+  fromFloor: true, depthFromFace: true, basis: true, excludes: true, toStructure: true, endsAtSuspendedCeiling: true, cite: true,
 });
 
 const CONNECTOR_OPTIONS = {
@@ -1260,7 +1260,13 @@ export class PartBuilder {
     return this;
   }
 
-  /** A solid through two or more sections (a rectangle-to-round transition, a hood, a cone): each section a profile on its own plane, in order. */
+  /**
+   * A solid through two or more sections (a rectangle-to-round transition, a
+   * hood, a cone): each section a profile on its own plane, in order.
+   * Neighbouring sections with the same number of corners are joined corner
+   * to corner, so a rectangle to a rectangle has four flat sides; others are
+   * matched by distance round each outline.
+   */
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
     assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
@@ -1335,7 +1341,7 @@ export class PartBuilder {
   /**
    * A taper along x between two rectangular openings (both width and height
    * change), centred on one axis unless `offset` moves the outlet (y, z): the
-   * body between two openings of different sizes.
+   * body between two openings of different sizes, its four sides flat.
    */
   transition(spec: { readonly length: Length; readonly fromWidth: Length; readonly toWidth: Length; readonly height?: Length; readonly fromHeight?: Length; readonly toHeight?: Length; readonly offset?: readonly [Length, Length] } & BodyOptions): this {
     assertKnownOptions(spec, PART_TRANSITION_OPTIONS, "PartBuilder.transition");
@@ -1503,6 +1509,7 @@ export class PartBuilder {
       ...(zone.height !== undefined ? { height: mm(zone.height, `${zone.name} height`) } : {}),
       ...(zone.offset !== undefined ? { offset: mm(zone.offset, `${zone.name} offset`) } : {}),
       ...(zone.fromFloor !== undefined ? { fromFloor: zone.fromFloor } : {}),
+      ...(zone.depthFromFace !== undefined ? { depthFromFace: zone.depthFromFace } : {}),
       ...(zone.basis ? { basis: { ...zone.basis } } : {}),
       ...(zone.excludes !== undefined ? { excludes: zone.excludes } : {}),
       ...(zone.toStructure !== undefined ? { toStructure: zone.toStructure } : {}),
