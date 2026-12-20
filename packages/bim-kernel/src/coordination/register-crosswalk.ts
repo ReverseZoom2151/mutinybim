@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Join two registers of the same documents by identity (a door mark, a panel and its pole positions, an
+ * Join two registers of the same documents by identity (a door mark, a room number, an
  * equipment tag) and sort every row into agree, differ and one-side-only. Equal totals prove nothing: two
  * registers can hold the same count and still disagree door by door, so the join goes down to the row.
  * Neither register is the authority; every difference goes back to the sheet.
