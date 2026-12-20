@@ -27,6 +27,16 @@ function wall() {
 }
 
 describe("set_opening_size resizes an opening in place", () => {
+  it("keeps a hole that reaches past its door clear of the next opening", () => {
+    const m = wall();
+    // D1 ends at 1950 and its hole at 2250; W1 starts at 2400, so a 1300 door fits but its 2450 hole does not.
+    m.ok({ type: "set_element_values", elementIds: ["d1"], values: { "opening.cut_end_mm": 300 } });
+    expect(m.refused({ type: "set_opening_size", elementIds: ["d1"], widthMm: 1300 })).toMatch(/would overlap window W1 in this wall/);
+    expect(opening(m, "d1").width).toBe(900);
+    m.ok({ type: "set_opening_size", elementIds: ["d1"], widthMm: 1000 });
+    expect(opening(m, "d1").width).toBe(1000);
+  });
+
   it("widens a door about its centre and keeps its id, host, mark and values; the wall's void follows", () => {
     const m = wall();
     const before = opening(m, "d1");

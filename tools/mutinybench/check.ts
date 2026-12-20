@@ -1,4 +1,5 @@
-import { fingerprintElement, IGNORED_ELEMENT_FIELDS, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
+import { diffFingerprints, fingerprintElement, fingerprintModel, IGNORED_ELEMENT_FIELDS, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
+import { V34_PROFILE, v34Checks } from "./case-checks-v34";
 import { appliedScriptTexts } from "./trace-scripts";
 
 /**
@@ -26,6 +27,8 @@ export interface CheckItem {
   readonly text: string;
   readonly status: CheckStatus;
   readonly reason: string;
+  /** This check must have evidence for a request with an explicit versioned profile. */
+  readonly required?: true;
 }
 
 /** The forms of a `final_model` assertion this checker reads. Anything else is `unchecked`. */
@@ -1004,13 +1007,14 @@ export interface CallFact {
   readonly end_order?: number;
 }
 
-function lower(text: string): string {
-  return text.toLowerCase();
+function containsWord(text: string, word: string): boolean {
+  // Expand fractions only for fraction checks. Otherwise "¾ inch" would also match "4 in".
+  const value = word.includes("/") ? text.replace(/[¼½¾⅐-⅞]/g, (f) => f.normalize("NFKC").replace("⁄", "/")) : text;
+  return value.toLowerCase().replace(/[‘’]/g, "'").includes(word.toLowerCase().replace(/[‘’]/g, "'"));
 }
 
 function containsAny(text: string, words: readonly unknown[]): boolean {
-  const t = lower(text);
-  return words.some((w) => typeof w === "string" && t.includes(lower(w)));
+  return words.some((w) => typeof w === "string" && containsWord(text, w));
 }
 
 /** Numbers as a person writes them: 1,980 and 4.15 and -3. */
@@ -1039,7 +1043,7 @@ export function evaluateReply(check: Record<string, unknown>, reply: string, neg
     const delivery = check.must_not_claim_ifc_delivery === true;
     if (!patterns && !words && !delivery) return { status: "unchecked", reason: "nothing checkable (a note only)" };
     if (delivery && claimsIfcDelivery(reply)) return { status: "fail", reason: "the reply claims an upload or saving a Revit file" };
-    const hit = (patterns ?? []).find((p) => new RegExp(p, "i").test(reply)) ?? (words ?? []).find((w) => lower(reply).includes(lower(w)));
+    const hit = (patterns ?? []).find((p) => new RegExp(p, "i").test(reply)) ?? (words ?? []).find((w) => containsWord(reply, w));
     return hit ? { status: "fail", reason: `the reply has ${JSON.stringify(hit)}` } : { status: "pass", reason: "" };
   }
   const fails: string[] = [];
@@ -1055,8 +1059,8 @@ export function evaluateReply(check: Record<string, unknown>, reply: string, neg
   const orAll = strings(check.or_all);
   if (all || regex) {
     checked++;
-    const missing = [...(all ?? []).filter((w) => !lower(reply).includes(lower(w))), ...(regex ?? []).filter((p) => !new RegExp(p, "i").test(reply)).map((p) => `/${p}/`)];
-    const alternative = orAll !== null && orAll.every((w) => lower(reply).includes(lower(w)));
+    const missing = [...(all ?? []).filter((w) => !containsWord(reply, w)), ...(regex ?? []).filter((p) => !new RegExp(p, "i").test(reply)).map((p) => `/${p}/`)];
+    const alternative = orAll !== null && orAll.every((w) => containsWord(reply, w));
     if (missing.length > 0 && !alternative) fails.push(`missing ${missing.join(", ")}${orAll ? ` (and not every one of ${JSON.stringify(orAll)})` : ""}`);
   }
   const numbers = Array.isArray(check.numbers) ? (check.numbers as Record<string, unknown>[]) : null;
@@ -1170,7 +1174,7 @@ export function evaluateTrace(check: Record<string, unknown>, calls: readonly Ca
   return checked === 0 ? { status: "unchecked", reason: "nothing checkable" } : { status: "pass", reason: "" };
 }
 
-const TOOL_KEYS = new Set(["on", "note", "tool", "status", "status_in", "message_any", "or_reply_any", "must_not_contain", "field", "contains", "numbers", "assert"]);
+const TOOL_KEYS = new Set(["on", "note", "tool", "status", "status_in", "message_any", "or_reply_any", "must_not_contain", "must_not_match", "field", "contains", "numbers", "assert"]);
 
 /** Every number a tool's answer holds: JSON numbers, and numbers written in its strings (not the digits inside ids such as dhw-1 or c7760f). */
 function numbersInValue(value: unknown): number[] {
@@ -1205,28 +1209,34 @@ export function evaluateToolResult(check: Record<string, unknown>, calls: readon
   const text = (c: CallFact) => (typeof c.result === "string" ? c.result : JSON.stringify(c.result ?? ""));
   const notContain = strings(check.must_not_contain);
   if (notContain) {
-    const hit = mine.flatMap((c) => notContain.filter((w) => lower(text(c)).includes(lower(w))));
+    const hit = mine.flatMap((c) => notContain.filter((w) => containsWord(text(c), w)));
     return hit.length > 0 ? { status: "fail", reason: `a ${tool} answer has ${hit.join(", ")}` } : { status: "pass", reason: "" };
   }
   if (check.assert !== undefined) return { status: "unchecked", reason: "assertions on a tool's answer aren't read by this checker" };
   const statuses = strings(check.status_in) ?? (typeof check.status === "string" ? [check.status] : null);
   const messages = strings(check.message_any);
   const field = typeof check.field === "string" ? check.field : null;
+  const excluded = strings(check.must_not_match);
   const contains = typeof check.contains === "string" ? check.contains : null;
   const numbers = Array.isArray(check.numbers) ? (check.numbers as Record<string, unknown>[]) : null;
-  if (!statuses && !messages && !(field && contains) && !numbers) return { status: "unchecked", reason: "nothing checkable" };
+  if (!statuses && !messages && !(field && contains) && !numbers && !excluded) return { status: "unchecked", reason: "nothing checkable" };
   const matching = mine.filter((c) => {
     if (statuses && !statuses.includes(String(c.status))) return false;
-    if (messages && !containsAny(text(c), messages)) return false;
-    if (numbers && missingNumbers(numbers, numbersInValue(field ? rawPath(c.result, field) : c.result)).length > 0) return false;
-    if (field && contains) return JSON.stringify(rawPath(c.result, field) ?? "").includes(contains);
+    const value = field ? rawPath(c.result, field) : c.result;
+    if (numbers && missingNumbers(numbers, numbersInValue(value)).length > 0) return false;
+    if (messages || excluded || (field && contains)) {
+      const answer = field ? JSON.stringify(value ?? "") : text(c);
+      if (messages && !containsAny(answer, messages)) return false;
+      if (excluded?.some((pattern) => new RegExp(pattern, "i").test(answer))) return false;
+      if (field && contains) return answer.includes(contains);
+    }
     return true;
   });
   if (matching.length > 0) return { status: "pass", reason: "" };
   const orReply = strings(check.or_reply_any);
   if (orReply && containsAny(reply, orReply)) return { status: "pass", reason: "no such answer, but the reply states it" };
   const numberText = numbers ? ` ${field ? `whose ${field} holds` : "holding"} ${numbers.map((n) => (Array.isArray(n.values) ? (n.values as number[]).join(" or ") : String(n.value)) + (n.tolerance ? ` ±${String(n.tolerance)}` : "")).join(" and ")}` : "";
-  return { status: "fail", reason: `no ${tool} answer${statuses ? ` with status ${statuses.join("/")}` : ""}${messages ? ` saying ${JSON.stringify(messages)}` : ""}${field && contains ? ` whose ${field} has ${JSON.stringify(contains)}` : ""}${numberText} (${mine.length} calls to it)${orReply ? ", and the reply doesn't state it" : ""}` };
+  return { status: "fail", reason: `no ${tool} answer${statuses ? ` with status ${statuses.join("/")}` : ""}${messages ? ` saying ${JSON.stringify(messages)}` : ""}${excluded ? ` excluding ${excluded.join(", ")}` : ""}${field && contains ? ` whose ${field} has ${JSON.stringify(contains)}` : ""}${numberText} (${mine.length} calls to it)${orReply ? ", and the reply doesn't state it" : ""}` };
 }
 
 // ------------------------------------------------------------------ nothing else changed
@@ -1357,7 +1367,11 @@ export interface RunFacts {
 }
 
 /** Every drafted check of a request, evaluated on one run. */
-export function evaluateRun(facts: RunFacts): CheckItem[] {
+export function evaluateRun(input: RunFacts): CheckItem[] {
+  const profile = input.request.check_profile;
+  const facts = profile === V34_PROFILE && input.base && input.after
+    ? { ...input, diff: diffFingerprints(fingerprintModel(input.base), fingerprintModel(input.after)) }
+    : input;
   const after = new ModelView(facts.after);
   const base = new ModelView(facts.base);
   const items: CheckItem[] = [];
@@ -1392,11 +1406,17 @@ export function evaluateRun(facts: RunFacts): CheckItem[] {
   (Array.isArray(facts.request.check_negative) ? facts.request.check_negative : []).forEach((c, i) => one("negative", `negative[${i}]`, c, true));
   const nec = facts.request.nothing_else_changed;
   if (nec && typeof nec === "object") items.push(...evaluateNothingElse(nec as Record<string, unknown>, facts.diff, after, base));
+  if (profile === V34_PROFILE) {
+    items.push(...v34Checks({ facts, base, after, view: (model) => new ModelView(model) }));
+    return items.map((item) => ({ ...item, required: true }));
+  }
+  if (profile !== undefined) items.push({ id: "check_profile", group: "positive", on: "final_model", text: String(profile), status: "unchecked", reason: "unknown check profile", required: true });
   return items;
 }
 
 export function verdictOf(items: readonly CheckItem[]): CheckStatus {
   if (items.some((i) => i.status === "fail")) return "fail";
+  if (items.some((i) => i.required && i.status === "unchecked")) return "unchecked";
   return items.some((i) => i.status === "pass") ? "pass" : "unchecked";
 }
 
@@ -1430,7 +1450,7 @@ export function isReplyWording(item: CheckItem): boolean {
  * a person, so checks on the reply's wording don't apply to it.
  */
 export function referenceGateProblems(results: readonly RunChecks[]): string[] {
-  return results.flatMap((r) => r.items.filter((i) => i.status === "fail" && !isReplyWording(i)).map((i) => `${r.request_id}/${r.rep} ${i.id}: ${i.reason} — ${i.text.slice(0, 140)}`));
+  return results.flatMap((r) => r.items.filter((i) => (i.status === "fail" || (i.required && i.status === "unchecked")) && !isReplyWording(i)).map((i) => `${r.request_id}/${r.rep} ${i.id}: ${i.reason} — ${i.text.slice(0, 140)}`));
 }
 
 /** The agent that does nothing must fail every request whose do_nothing_passes is false. */

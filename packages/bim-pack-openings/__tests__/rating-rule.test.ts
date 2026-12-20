@@ -119,6 +119,21 @@ describe("rating_not_checked", () => {
     expect(msgOf(m)[0]).toMatch(/rating table Test-only rating table: .+\.$/);
   });
 
+  it("reports conflicting matching rows in either order", () => {
+    const modelWithRows = (rows: number[][]) =>
+      oneDoor({ "arch.fire_resistance": 1 }, "45 min", [saveTable({ ...TEST_RATING_TABLE, rows })]);
+    const lower = [1, 0.6];
+    const higher = [1, 0.9];
+
+    expect(rulesOn(modelWithRows([lower]))).toEqual([]);
+    expect(rulesOn(modelWithRows([higher]))).toEqual([R.doorRatingMismatch]);
+    for (const rows of [[lower, higher], [higher, lower]]) {
+      const m = modelWithRows(rows);
+      expect(rulesOn(m)).toEqual([R.ratingNotChecked]);
+      expect(msgOf(m)[0]).toMatch(/disagree/i);
+    }
+  });
+
   it("a table missing its minimum column, or with a minimum that isn't a number", () => {
     // Batch 14 (Dot's batch 13 check, F8): a missing minimum column is refused at save; stored past that, the check stops.
     const noCol = { ...TEST_RATING_TABLE, columns: [{ key: "wall_rating_hr", label: "Wall" }, { key: "other", label: "Other" }] };
@@ -188,11 +203,18 @@ describe("reads: a wall edit re-checks its door per edit", () => {
           const res = executeCommand(m, commandSchema.parse(raw));
           if (!res.ok) throw new Error(res.error.message);
           const after = { ...res.model, revision: (m.revision + 1) as Revision };
-          const block = lintEdit(engine, { before: m, after, changedIds: [...res.changedIds, ...res.removedIds].map(String), options: { config: DEFAULT_LINT_CONFIG } });
+          const block = lintEdit(engine, {
+            before: m,
+            after,
+            changedIds: [...res.changedIds, ...res.removedIds].map(String),
+            options: { config: DEFAULT_LINT_CONFIG },
+            // Exercise both sides of the rating change. The lint block tests cover deadline deferral.
+            budgetMs: Number.POSITIVE_INFINITY,
+          });
+          expect(block.status).toBe("ok");
           return { after, block };
         };
         const a = step(before, setValues(["W-1"], { "arch.fire_resistance": 1 }));
-        expect(a.block.status).toBe("ok");
         expect(a.block.new.map((f) => f.rule)).toContain(R.doorRatingMismatch);
         const b = step(a.after, setValues(["W-1"], { "arch.fire_resistance": null }));
         expect(b.block.resolved.some((id) => id.startsWith(R.doorRatingMismatch))).toBe(true);

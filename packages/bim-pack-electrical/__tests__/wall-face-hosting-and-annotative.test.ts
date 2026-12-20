@@ -221,6 +221,14 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
       const graphics = deriveCircuitGraphics(m, v1, shown, 96, "medium");
       const ckt = graphics.find((g) => g.linkId === "ckt-1");
       expect(ckt).toBeDefined();
+      const linked = runCmds(m, ["r-n1", "r-n2"].map((id, i) => ({
+        type: "set_part_host", ids: [id],
+        host: { kind: "linked_wall_face", linkedModelId: "arch", globalId: "north", side: -1,
+          start: { x: 0, y: 3900 }, end: { x: 6000, y: 3900 }, stationMm: 1500 + 3000 * i },
+      })));
+      const linkedShown = new Map(shown);
+      for (const id of ["r-n1", "r-n2"]) linkedShown.set(id, linked.elements[id] as PartInstance);
+      expect(deriveCircuitGraphics(linked, v1, linkedShown, 96, "medium").find(g => g.linkId === "ckt-1")?.paths).toEqual(ckt!.paths);
       for (const path of ckt!.paths) {
         for (const pt of path) expect(pt.y).toBeLessThan(3900 - 10);
       }
@@ -288,10 +296,18 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     expect(buildViewScene(m, "v-big").scene.primitives.length).toBeGreaterThan(0);
   });
 
+  it.each(["duplex-receptacle", "gfci-receptacle", "countertop-receptacle", "quad-receptacle",
+    "equipment-connection-1p", "equipment-connection-2p", "equipment-connection-3p",
+    "switch-single-pole", "switch-three-way", "switch-four-way", "switch-dimmer"])("declares %s wall hosting", slug => {
+    expect(builtinPartType(`builtin:${slug}@1`)?.definition.hosting).toBe("wall_face");
+  });
+
   it("refreshBuiltinPartTypes upgrades stale baked built-in symbols without touching custom types or placed instances", () => {
     const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+    const { hosting, ...legacy } = duplex.definition;
+    expect(hosting).toBe("wall_face");
     const legacyDuplex = {
-      ...duplex.definition,
+      ...legacy,
       symbol: [{ kind: "circle" as const, center: [0, 0] as [number, number], radius: 40 }],
     };
     const m = runCmds(emptyModel(), [
@@ -307,6 +323,8 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     expect(refreshed.command).not.toBeNull();
 
     const upgraded = runCmds(m, [refreshed.command!]);
+    expect(upgraded.elements[duplex.id]).toMatchObject({ definition: { hosting: "wall_face" } });
+    expect(upgraded.elements["r1"]).toEqual(m.elements["r1"]);
     const upgradedCircle = partPlanOutline(upgraded, upgraded.elements["r1"] as PartInstance, { scale: 96 }).outline.find((o) => o.kind === "circle");
     expect(upgradedCircle?.kind === "circle" && upgradedCircle.r / 96).toBeCloseTo(1.5, 2);
     expect((upgraded.elements["r1"] as PartInstance).mark).toBe("R-OLD");
@@ -458,7 +476,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     const swD = builtinPartType("builtin:switch-dimmer@1")!;
     const ctrlRec = builtinPartType("builtin:controlled-receptacle@1")!;
     const troffer = builtinPartType("builtin:troffer-2x4-led@1")!;
-    const panel = builtinPartType("builtin:panelboard-225-mcb@1")!;
+    const panel = builtinPartType("builtin:panelboard-225-mcb@3")!;
 
     m = runCmds(m, [
       {
@@ -852,7 +870,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
         const forms = documents.formKinds(ctx).map((f) => f.kind);
         if (!forms.includes("lighting_controls")) throw new Error(`Missing lighting_controls in ${forms.join(", ")}`);
 
-        const pnl = equipment.place(ctx, { level: "Level 1", type: "builtin:panelboard-225-480@1", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
+        const pnl = equipment.place(ctx, { level: "Level 1", type: "builtin:panelboard-225-480@3", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
         const f1 = equipment.place(ctx, { level: "Level 1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(10), y: units.ft(8) }, mark: "F2-1" });
         ctx.edit({
           type: "create_service_link",
@@ -883,7 +901,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
 
     const diagView = after.elements["v-ctrl-diag"] as ViewElement;
     expect(diagView.props?.diagram?.kind).toBe("controls_diagram");
-    const diagEval = evaluateDiagram(after.elements, diagView);
+    const diagEval = evaluateDiagram(after.elements, diagView, "imperial");
     expect(diagEval?.items.length).toBeGreaterThan(10);
     expect(diagEval?.boxes.length).toBeGreaterThanOrEqual(2);
     expect(buildViewScene(after, "v-ctrl-diag").scene.primitives.length).toBeGreaterThan(0);
