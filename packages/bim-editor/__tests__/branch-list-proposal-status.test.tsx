@@ -10,7 +10,7 @@ import { proposalReview } from '../src/contracts/bim/merge/model'
 import { BranchBanner } from '../src/editor/branches/BranchBanner'
 import { BranchHeader } from '../src/editor/branches/BranchHeader'
 import { BranchPicker, branchStatusWords } from '../src/editor/branches/BranchPicker'
-import { MERGE_PROPOSED_WORDS, pendingProposalsByBranch } from '../src/editor/branches/useBranchProposals'
+import { MERGE_PROPOSED_WORDS, pendingProposalsByBranch, proposalWords, pullProposalsByBranch } from '../src/editor/branches/useBranchProposals'
 import { useBranches, type BranchChannel } from '../src/editor/branches/useBranches'
 
 /**
@@ -124,6 +124,30 @@ describe('Branch menu: every branch, with its status', () => {
     expect(screen.getByRole('button', { name: /Branch: West hall condensate, approved, pending merge/i })).toBeInTheDocument()
     expect(screen.getByTestId('branch-banner-proposal')).toHaveTextContent('Approved, pending merge')
     expect(screen.queryByText(/awaiting approval/i)).toBeNull()
+  })
+
+  it('drops the unchanged Main message when another session merges some or all of the branch', () => {
+    const { rerender } = render(<BranchBanner branch={PROPOSED} onBackToMain={() => {}} />)
+    const banner = screen.getByRole('status')
+    expect(banner).toHaveTextContent('Main is not changed.')
+
+    rerender(<BranchBanner branch={PROPOSED} onBackToMain={() => {}} proposal={{ id: 'p', status: 'partly_merged' }} />)
+    expect(banner).toHaveTextContent('Partly merged')
+    expect(banner).not.toHaveTextContent('Main is not changed.')
+
+    rerender(<BranchBanner branch={{ ...PROPOSED, state: 'merged' }} onBackToMain={() => {}} />)
+    expect(banner).toHaveTextContent('This branch was merged. Start a new branch to keep working.')
+    expect(banner).not.toHaveTextContent('Main is not changed.')
+    expect(within(banner).getByRole('button', { name: 'Back to Main' })).toBeInTheDocument()
+  })
+
+  it('keeps the branch origin separate from the merge destination and preserves closed branch guidance', () => {
+    const { rerender } = render(<BranchBanner branch={{ ...MERGED, parentBranchId: 'team' }} parentName="Coordination" onBackToMain={() => {}} />)
+    expect(screen.getByText('Branch: UPS feeders (from “Coordination” version 10).')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('This branch was merged.')
+    rerender(<BranchBanner branch={CLOSED} onBackToMain={() => {}} />)
+    expect(screen.getByRole('status')).toHaveTextContent('Main is not changed.')
+    expect(screen.getByRole('status')).toHaveTextContent('This branch was closed.')
   })
 
   it('the branch banner says the merge waits and opens the proposal', () => {
@@ -310,4 +334,19 @@ describe('branch list ownership and live state', () => {
       onOpen={() => {}} onNewBranch={() => {}} onRetry={() => {}} cantStartReason={null} />)
     expect(screen.getByRole('button', { name: /Branch: Single loop study/ })).not.toHaveAccessibleName(/awaiting approval/)
   })
+})
+
+test('the branch badge links to the stable discussion and never calls a blocked request ready', () => {
+  const open = { branchId: 'east', id: 'discussion', number: 7, status: 'open' as const, blockers: [], reviewers: [] }
+  const badges = pullProposalsByBranch([
+    open,
+    { ...open, branchId: 'west', number: 8, blockers: ['Review changed'] },
+    { ...open, branchId: 'study', number: 9, status: 'draft' },
+    { ...open, branchId: 'archived', status: 'closed' },
+  ])
+  expect(badges.get('east')?.id).toBe('discussion')
+  expect(proposalWords(badges.get('east'))).toBe('#7 · Ready to merge')
+  expect(proposalWords(badges.get('west'))).toBe('Open pull request #8')
+  expect(proposalWords(badges.get('study'))).toBe('Draft #9')
+  expect(badges.has('archived')).toBe(false)
 })

@@ -7,8 +7,8 @@ import { disciplineCovers, disciplineDef } from "../disciplines/registry";
 import { memberCategoryOf } from "../annotation/members";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteImageryCorners, siteOf } from "../site";
-import { OVERHANG_TOLERANCE_MM, frameOverhang, type ViewportOverhang } from "../layout/sheet-layout";
-import { NORTH_ARROW_RADIUS_MM, drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
+import { OVERHANG_TOLERANCE_MM, frameOverhang, sheetDrawingArea, type ViewportOverhang } from "../layout/sheet-layout";
+import { drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
 import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord } from "./title-block-fit";
 import { withSheetFieldValues } from "../project-parameters";
@@ -53,7 +53,7 @@ import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
 import { DEFAULT_PARTITION, type BimElement, type Level, type ModelState, type Sheet, type Vec2, type ViewElement } from "../types";
 import { FaceIndex, cellFor, isoProjector, planProjector, projectSolid, projectSolidFaces, sectionProjector, splitHidden, type Face, type ProjEdge, type ProjectedSolid, type Projector } from "./projection";
 import { dashOf, fillHexToGrey, graphicSegments, penOf, planGraphicsContext, planGraphicsOf } from "./plan-graphics";
-import { resolveElementMaterial } from "../materials";
+import { resolveElementFaceMaterials, resolveElementMaterial } from "../materials";
 import { kindRowOf, storedField } from "../kinds";
 import { elementKindTable } from "../registry/element-kind-point";
 import { isKernelElementKind } from "../registry/element-kinds";
@@ -101,8 +101,8 @@ import { elementCategoryChain, elementLook, elementViewCategory } from "../categ
 import { draftingCategoryId } from "../categories/registry";
 import { DEFAULT_LOOK, categoryLook, hasCategoryOverrides, lookTone, resolveChain, type CategoryLook } from "../categories/resolve";
 import { SYSTEM_LINE_PATTERNS, SYSTEM_PATTERN_DASH } from "../routing/system-graphics";
-import { BUILDING_ROLE, elementSolid, hull2, kindHasBody, planPointsOf, type ElementSolid, type SolidRole } from "./solids";
-import { slabSlopeGradient, slabTop } from "../placement/slab-top";
+import { BUILDING_ROLE, elementSolid, hull2, kindHasBody, planPointsOf, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
+import { slabSlopeGradient, slabTop, slabTopRange } from "../placement/slab-top";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { cameraProjector, projectSolidInBox } from "./view3d-drawing";
 import { boxAabb, boxKeepPlanes, boxOverRect, elementFloorMm, viewCropBox3d } from "../view3d";
@@ -117,6 +117,7 @@ import { renderFieldBlock } from "../blocks/render";
 import type { PartInstance } from "../types";
 import type { Ceiling } from "../ceilings/types";
 import { ceilingForm, ceilingGrid, ceilingHeightAtPoint, ceilingRole, ceilingSlope, TILE_2FT_MM, TILE_4FT_MM } from "../ceilings";
+import { openingSillMm } from "../hosting/rows";
 
 /**
  * Drawing views and sheets from the model's view, sheet, viewport and drawing
@@ -170,6 +171,8 @@ export interface ViewFrame {
   readonly rotationDeg?: number;
   /** Paper size of the unturned window, when it differs from `size` (a turned plan's frame is the turned window's bounds). */
   readonly windowSize?: Vec2;
+  /** Paper-mm adjustment for an unpositioned title when the frame overhangs the sheet. */
+  readonly defaultTitleOffsetMm?: Vec2;
 }
 
 function turn(v: Vec2, deg: number): Vec2 {
@@ -199,7 +202,7 @@ export function viewScale(view: ViewElement): number {
 /** What the view shows (crop box, or all content with crop off) and its window in the view's drawing frame. */
 export function viewCropAndWindow(model: ModelState, view: ViewElement): { crop: Rect; window: Rect } {
   const crop = effectiveCrop(model, view, viewContentItems(model, view));
-  return { crop, window: viewWindow(view, crop) };
+  return { crop, window: viewWindow(view, crop, model) };
 }
 
 /** The view's model window centre in its own drawing frame. */
@@ -369,8 +372,8 @@ function textFits(p: Painter, at: Vec2, text: string, size: number, anchor: "sta
   return true;
 }
 
-/** Rotated centered text bounding-box check against the painter's annotation crop. */
-function rotatedTextFits(p: Painter, at: Vec2, text: string, size: number, modelAngleDeg: number): boolean {
+/** Inline codes own their gap in the run. Reserve their rotated footprint only when inside the annotation crop. */
+function reserveInlineCode(p: Painter, at: Vec2, text: string, size: number, modelAngleDeg: number, taken: PartLabelIndex): boolean {
   const halfW = (text.length * size * TEXT_WIDTH_PER_CHAR * p.scale) / 2;
   const halfH = (size * p.scale) / 2;
   const rad = (modelAngleDeg * Math.PI) / 180;
@@ -380,6 +383,8 @@ function rotatedTextFits(p: Painter, at: Vec2, text: string, size: number, model
   const hy = s * halfW + c * halfH;
   if (at.x - hx < p.noteMin.x || at.x + hx > p.noteMax.x || at.y - hy < p.noteMin.y || at.y + hy > p.noteMax.y) return false;
   if (p.clipPoly && !pointInPolygon(at, p.clipPoly, p.annotationCropReach > 0 ? p.annotationCropReach : 1e-3)) return false;
+  const pad = p.scale * 0.8;
+  taken.add({ min: { x: at.x - hx - pad, y: at.y - hy - pad }, max: { x: at.x + hx + pad, y: at.y + hy + pad } });
   return true;
 }
 
@@ -1218,6 +1223,8 @@ function drawPlan(
   if (assumeTagged) for (const id of assumeTagged) taggedHere.add(id);
   const pending: PendingLine[] = [];
   const pendingInline: { at: Vec2; text: string; size: number; tone: Tone; paperDeg: number; owner: string }[] = [];
+  const inlineCodes = new PartLabelIndex(frame.scale);
+  const placeRunLabels: ((codes: PartLabelIndex) => void)[] = [];
   const pendingRunLabels: { at: Vec2; text: string; size: number; anchor: "start" | "middle" | "end"; tone: Tone; style?: TextDrawStyle }[] = [];
   const bodies: BimElement[] = [];
   const floor = viewFloor(model, view);
@@ -1370,8 +1377,7 @@ function drawPlan(
     let excluded = !reached.has(el.id) && outsideRange?.(el) === true;
     let isUnderlayBelow = false;
     if (ceiling && !reached.has(el.id) && el.kind === "opening") {
-      const sillVal = el.values?.sill_height_mm;
-      const sill = typeof sillVal === "number" && Number.isFinite(sillVal) ? sillVal : (el.openingType === "window" ? 914.4 : 0);
+      const sill = openingSillMm(el, model.elements);
       const topZ = ownFloor(model, el, floor) + sill + el.height;
       if (rcpBottomZ !== null && topZ < rcpBottomZ - 1) {
         excluded = true;
@@ -1468,6 +1474,10 @@ function drawPlan(
               if (hole.length >= 3) polygonIn(p, hole, "thin", tone, p.dash);
             }
           }
+          // A slab whose top face is water (a pool, pond or fountain basin at its water line) draws the water symbol inside its outline.
+          if (resolveElementFaceMaterials(model, el).top?.surfaceHatch === "water") {
+            drawWaterSurfaceHatch(p, el.outline, el.placement?.kind === "area" ? el.placement.holes : undefined, tone);
+          }
           const gradient = slabSlopeGradient(el);
           if (gradient) drawSlabSlopeArrow(p, el.outline, gradient, tone, el.placement?.kind === "area" ? el.placement.holes : undefined);
         }
@@ -1550,7 +1560,7 @@ function drawPlan(
         const frameRot = frame.rotationDeg ?? 0;
         const inlineText = showCodes && sys.lineCode
           ? (at: Vec2, text: string, size: number, rotationDeg: number): boolean => {
-              if (!rotatedTextFits(p, at, text, size, rotationDeg)) return false;
+              if (!reserveInlineCode(p, at, text, size, rotationDeg, inlineCodes)) return false;
               let paperDeg = rotationDeg + frameRot;
               while (paperDeg > 90) paperDeg -= 180;
               while (paperDeg <= -90) paperDeg += 180;
@@ -1589,6 +1599,7 @@ function drawPlan(
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
           showInsulation: !runInsulationHidden(view),
+          deferLabel: (place) => placeRunLabels.push(place),
           takenBoxes: takenPartBoxes,
           symbolScale: symScale,
         });
@@ -1626,6 +1637,8 @@ function drawPlan(
         break;
     }
   }
+  // Later segments can cross either candidate side of an earlier run.
+  for (const place of placeRunLabels) place(inlineCodes);
   p.dash = undefined;
   drawSpaceLabels(model, view, p, shownAs, taggedHere);
 
@@ -2039,6 +2052,82 @@ function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?:
   textIn(p, add(to, scale(dir, 2 * p.scale)), `${slope.pitch > 0 ? "UP" : "DOWN"} ${rise} IN 12`, 2, "middle", tone);
 }
 
+/** Paper spacing of the water symbol: rows 3 mm apart, 3 mm dashes every 9 mm, alternate rows offset half a step. */
+const WATER_HATCH_ROW_PAPER_MM = 3;
+const WATER_HATCH_DASH_PAPER_MM = 3;
+const WATER_HATCH_STEP_PAPER_MM = 9;
+/** A water surface larger than this many dashes on paper draws none (a site plan at small scale reads its outline alone). */
+const WATER_HATCH_MAX_DASHES = 1500;
+
+/**
+ * The drafting symbol for open water: staggered short horizontal dashes,
+ * screened, inside an outline and outside its holes. Spaced on paper so it
+ * reads the same at every scale.
+ */
+export function waterHatchSegments(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[] | undefined, modelMmPerPaperMm: number): Array<readonly [Vec2, Vec2]> {
+  const out: Array<readonly [Vec2, Vec2]> = [];
+  if (outline.length < 3 || !(modelMmPerPaperMm > 0)) return out;
+  const row = WATER_HATCH_ROW_PAPER_MM * modelMmPerPaperMm;
+  const dash = WATER_HATCH_DASH_PAPER_MM * modelMmPerPaperMm;
+  const step = WATER_HATCH_STEP_PAPER_MM * modelMmPerPaperMm;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const q of outline) {
+    if (q.x < minX) minX = q.x;
+    if (q.x > maxX) maxX = q.x;
+    if (q.y < minY) minY = q.y;
+    if (q.y > maxY) maxY = q.y;
+  }
+  if (((maxY - minY) / row) * ((maxX - minX) / step) > WATER_HATCH_MAX_DASHES * 2) return out;
+  // Bound scans as well as output, even for extremely narrow outlines.
+  if ((maxY - minY) / row > WATER_HATCH_MAX_DASHES * 2) return out;
+  for (let k = Math.ceil(minY / row); k * row < maxY - 1e-3; k++) {
+    const y = k * row;
+    const shift = (((k % 2) + 2) % 2) * (step / 2);
+    // Clip the entire row before placing dashes. Even a hole narrower than a dash stays clear.
+    for (const [start, end] of segmentSpansInOutline(outline, { x: minX, y }, { x: maxX, y }, holes)) {
+      const lo = minX + start;
+      const hi = minX + end;
+      for (let x = Math.floor((lo - shift) / step) * step + shift; x < hi; x += step) {
+        const a = Math.max(x, lo);
+        const b = Math.min(x + dash, hi);
+        if (b - a < dash * 0.25) continue;
+        if (out.length >= WATER_HATCH_MAX_DASHES) return [];
+        out.push([{ x: a, y }, { x: b, y }]);
+      }
+    }
+  }
+  return out;
+}
+
+function drawWaterSurfaceHatch(p: Painter, outline: readonly Vec2[], holes: readonly (readonly Vec2[])[] | undefined, tone: Tone): void {
+  const hatchTone: Tone = tone === "ink" ? "halftone" : "screened";
+  for (const [a, b] of waterHatchSegments(outline, holes, p.scale)) lineIn(p, a, b, "thin", hatchTone);
+}
+
+/**
+ * A body of water cut in section: its outline thin, its top (the water line)
+ * a medium line, and the water-level symbol on it: an open triangle pointing
+ * down to the line, with two short lines under it.
+ */
+function drawWaterSectionCut(p: Painter, poly: readonly Vec2[], tone: Tone): void {
+  if (poly.length < 4) return;
+  polygonIn(p, poly, "thin", tone === "ink" ? "halftone" : tone);
+  // segmentSpans cuts are [bottom-left, bottom-right, top-right, top-left].
+  const right = poly[2]!;
+  const left = poly[3]!;
+  lineIn(p, left, right, "medium", tone);
+  const width = Math.abs(right.x - left.x);
+  const k = p.scale;
+  if (width < 8 * k) return;
+  const at = { x: left.x + Math.min(width / 4, 20 * k), y: left.y + ((right.y - left.y) * Math.min(width / 4, 20 * k)) / width };
+  const h = 1.6 * k;
+  lineIn(p, { x: at.x - h * 0.7, y: at.y + h }, { x: at.x + h * 0.7, y: at.y + h }, "thin", tone);
+  lineIn(p, { x: at.x - h * 0.7, y: at.y + h }, at, "thin", tone);
+  lineIn(p, { x: at.x + h * 0.7, y: at.y + h }, at, "thin", tone);
+  lineIn(p, { x: at.x - 1.2 * k, y: at.y - 0.6 * k }, { x: at.x + 1.2 * k, y: at.y - 0.6 * k }, "thin", tone);
+  lineIn(p, { x: at.x - 0.6 * k, y: at.y - 1.2 * k }, { x: at.x + 0.6 * k, y: at.y - 1.2 * k }, "thin", tone);
+}
+
 function pointInPoly2D(pt: Vec2, poly: readonly Vec2[]): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -2222,6 +2311,8 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const tones = new Map<string, Tone>();
   const dashed = new Set<string>();
   const slabCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
+  // Water bodies (a slab of water at its water line) cut as water: no poché, a water line and its symbol.
+  const waterCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   const insulationCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   const customSections: Array<{ el: BimElement; items: readonly SectionGraphic[]; tone: Tone }> = [];
   const shownAs = organizationDisplay(model, view);
@@ -2235,10 +2326,11 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
       const plane = slabTop(el);
       const topAt = (s: number): number => slabFloor + tiltedZ(plane.topMm, plane.tilt, add(cut.start, scale(axis, s)));
       const holes = el.placement?.kind === "area" ? el.placement.holes : undefined;
+      const into = resolveElementMaterial(model, el)?.pattern === "water" ? waterCuts : slabCuts;
       for (const [s0, s1] of segmentSpansInOutline(el.outline, cut.start, cut.end, holes)) {
         const t0 = topAt(s0);
         const t1 = topAt(s1);
-        slabCuts.push({ poly: [{ x: s0, y: t0 - el.thickness }, { x: s1, y: t1 - el.thickness }, { x: s1, y: t1 }, { x: s0, y: t0 }], tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
+        into.push({ poly: [{ x: s0, y: t0 - el.thickness }, { x: s1, y: t1 - el.thickness }, { x: s1, y: t1 }, { x: s0, y: t0 }], tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
       }
       continue;
     }
@@ -2277,6 +2369,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   drawProjected(p, projected, tones, display, projector, slabCuts, dashed, true, (pa, occluderIndex) => {
     for (const cs of customSections) drawCustomSectionGraphics(pa, cs.el, cs.items, cs.tone, display, occluderIndex);
   });
+  for (const w of waterCuts) drawWaterSectionCut(p, w.poly, w.tone);
   for (const { poly, tone } of insulationCuts) poly.forEach((q, i) => lineIn(p, q, poly[(i + 1) % poly.length] ?? q, "thin", tone, INSULATION_DASH));
   drawVectorUnderlays(model, p, "foreground", matchesSectionUnderlay, sectionPt);
   // Keep the datum lines behind solids and their masked labels legible above them.
@@ -2708,7 +2801,8 @@ function drawIso(model: ModelState, view: ViewElement, p: Painter, display: Disp
     const shown = shownAs(el);
     if (!shown.visible) continue;
     if (!planPointsOf(el).some(inCrop)) continue;
-    const solid = elementSolid(model, el, ownFloor(model, el, floor));
+    // Floors and ceilings draw whole and hide what is under or over them.
+    const solid = viewSolid3d(model, el, ownFloor(model, el, floor));
     if (!solid) continue;
     projected.push(projectSolid(solid, lowered));
     display.note(el);
@@ -2731,11 +2825,24 @@ function camera3dElements(model: ModelState, view: ViewElement, bottomMm: number
   if (view.props?.level) return levelElements(model, view);
   const floors = new Map<string, number>();
   for (const l of modelLevels(model)) floors.set(l.name, l.elevationMm);
-  return partitionMembers(model, (p) => {
+  const members = partitionMembers(model, (p) => {
     if (p.zone === DOCUMENT_ZONE) return false;
     const floor = floors.get(p.level);
     return floor === undefined || (floor <= topMm && floor + STOREY_REACH_MM >= bottomMm);
   });
+  // A level just above the crop can still have a floor reaching into it.
+  // Consult only the slab index for excluded partitions, not entire storeys.
+  if ([...floors.values()].some((z) => z > topMm)) {
+    for (const slab of elementsOfKind(model.elements, "slab")) {
+      if (!slab.partition || slab.partition.zone === DOCUMENT_ZONE) continue;
+      const floor = floors.get(slab.partition.level);
+      if (floor === undefined || floor <= topMm) continue;
+      const z = elementFloorMm(model, slab);
+      const range = slabTopRange(slab);
+      if (z + range.lowMm - slab.thickness <= topMm && z + range.highMm >= bottomMm) members.push(slab);
+    }
+  }
+  return members;
 }
 
 /**
@@ -2779,7 +2886,9 @@ function drawCamera3d(model: ModelState, view: ViewElement, p: Painter, display:
     // (`elementsAabb`) resolves it. A partition can hold elements measured from
     // different levels (a run filed under the storey it sits in, with heights from
     // the level below), so the partition's name is not a key for the floor.
-    const solid = elementSolid(model, el, elementFloorMm(model, el));
+    // Floor slabs and ceilings are solids here too (`viewSolid3d`), so they
+    // draw and hide what is behind them.
+    const solid = viewSolid3d(model, el, elementFloorMm(model, el));
     if (!solid) continue;
     const proj = projectSolidInBox(solid, projector, planes);
     if (proj.faces.length === 0 && proj.edges.length === 0 && proj.centerline.length === 0) continue;
@@ -3277,6 +3386,11 @@ function frameOnPaper(model: ModelState, vp: Viewport, frame: ViewFrame): ViewFr
     return Math.min(Math.max(center, lo), hi);
   };
   const center = { x: axis(frame.center.x, frame.size.x, paper.x), y: axis(frame.center.y, frame.size.y, paper.y) };
+  // A fitted plan's blank margin can run off the left edge while all the
+  // geometry fits. Keep its title readable without moving the drawing or
+  // suppressing the frame overhang warning. Authored offsets take precedence.
+  const left = center.x - frame.size.x / 2;
+  if (left < 0) return { ...frame, center, defaultTitleOffsetMm: { x: sheetDrawingArea(sheet).min.x - left, y: 0 } };
   return center.x === frame.center.x && center.y === frame.center.y ? frame : { ...frame, center };
 }
 
@@ -3718,12 +3832,7 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       }
     }
     const arrow = viewportNorthArrow(model, viewport, view);
-    // Beside the title (plus any user drag offset), low enough that the N clears the frame whichever way it points.
-    if (arrow) {
-      const ax = tl.ruleEndX + NORTH_ARROW_RADIUS_MM + 8 + (viewport.northArrowOffsetMm?.x ?? 0);
-      const ay = tl.titleY + 7 + (viewport.northArrowOffsetMm?.y ?? 0);
-      drawNorthArrow(prims, { x: ax, y: ay }, arrow.deg);
-    }
+    if (arrow) drawNorthArrow(prims, tl.northArrowCenter, arrow.deg);
   }
 
   const itemBounds: Record<string, SheetItemBox> = {};
@@ -4485,6 +4594,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
           ...(endOffs?.end ? { endDisplayOffset: endOffs.end } : {}),
           ...(runLabelText ? { labelText: runLabelText } : {}),
           takenBoxes: taken,
+          clipBounds: { min: p.min, max: p.max },
           symbolScale: symScale,
         },
       );

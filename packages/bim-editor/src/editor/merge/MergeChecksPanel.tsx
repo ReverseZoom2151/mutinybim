@@ -11,8 +11,8 @@ import { Badge, Spinner } from '@permitzip/bim-ui'
  * tools attach to a proposal (a branch's `proposal` in `branches.list`), run here over the
  * branch head this dialog shows and what the merge preview says changed:
  * clashes around the changed elements, validation issues naming them, and
- * Print Proof on the sheets the branch changed. They inform the review and
- * never block the merge.
+ * Print Proof on the sheets the branch changed. Branch rules determine
+ * whether the merge requires passing checks.
  */
 
 const CHECK_LABEL: Readonly<Record<MergeCheckKind, string>> = {
@@ -57,6 +57,7 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
 
   const current = run && run.key === key ? run : null
   const checks = current?.checks ?? null
+  const onlyRemovals = checks && checks.removed > 0 && checks.checked === 0 && checks.complete && checks.total === 0
   return (
     <section aria-label="Automated checks" className="flex flex-col gap-2 rounded-(--mutiny-radius) border border-(--mutiny-border) p-3" data-testid="propose-merge-checks">
       <div className="flex flex-wrap items-center gap-2">
@@ -67,10 +68,11 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
             Checking what this branch changed
           </span>
         ) : checks ? (
-          checks.complete && checks.total === 0 ? (
+          checks.complete && checks.total === 0 && checks.removed === 0 ? (
             <Badge variant="secondary" data-testid="propose-merge-checks-clean">No findings</Badge>
           ) : (
             <>
+              {checks.removed > 0 && <Badge variant="outline">Review removals</Badge>}
               {!checks.complete && <Badge variant="outline">Incomplete</Badge>}
               {checks.counts.error > 0 && <Badge variant="destructive">{plural(checks.counts.error, 'error')}</Badge>}
               {checks.counts.warning > 0 && <Badge variant="outline">{plural(checks.counts.warning, 'warning')}</Badge>}
@@ -87,22 +89,24 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
       {checks ? (
         <>
           <p className="text-sm text-(--mutiny-muted)" data-testid="propose-merge-checks-words">{checks.words}</p>
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs" aria-label="Checks">
-            {MERGE_CHECK_KINDS.map((kind) => {
-              const s = checks.checks[kind]
-              const n = s.error + s.warning + s.info
-              return (
-                <li key={kind} data-testid={`propose-merge-check-${kind}`}>
-                  <span className="font-medium">{CHECK_LABEL[kind]}:</span>{' '}
-                  <span className="text-(--mutiny-muted)">
-                    {!s.ran ? s.note ?? 'Didn’t run' : n === 0 ? 'none' : plural(n, 'finding')}
-                    {s.ran && kind === 'sheet' && checks.sheets.length > 0 ? ` (${checks.sheets.join(', ')})` : ''}
-                    {s.ran && s.note ? ` ${s.note}` : ''}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
+          {!onlyRemovals && (
+            <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs" aria-label="Checks">
+              {MERGE_CHECK_KINDS.map((kind) => {
+                const s = checks.checks[kind]
+                const n = s.error + s.warning + s.info
+                return (
+                  <li key={kind} data-testid={`propose-merge-check-${kind}`}>
+                    <span className="font-medium">{CHECK_LABEL[kind]}:</span>{' '}
+                    <span className="text-(--mutiny-muted)">
+                      {!s.ran ? s.note ?? 'Didn’t run' : n === 0 ? 'none' : plural(n, 'finding')}
+                      {s.ran && kind === 'sheet' && checks.sheets.length > 0 ? ` (${checks.sheets.join(', ')})` : ''}
+                      {s.ran && s.note ? ` ${s.note}` : ''}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
           {checks.top.length > 0 ? (
             <ol className="flex flex-col gap-1" aria-label="Top findings">
               {checks.top.slice(0, SHOWN).map((f, i) => (
@@ -120,7 +124,7 @@ export function MergeChecksPanel({ model, changedIds, projectName }: MergeChecks
           ) : null}
         </>
       ) : null}
-      <p className="text-xs text-(--mutiny-muted)">Checks inform the review. They don’t block the merge.</p>
+      <p className="text-xs text-(--mutiny-muted)">Checks don’t prevent a proposal. If the target branch requires checks, fix errors and refresh the proposal before merging.</p>
     </section>
   )
 }

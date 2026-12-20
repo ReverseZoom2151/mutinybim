@@ -74,6 +74,7 @@ import {
   isBoundFormKind,
   issuedSheetDeliverableReceipt,
   isCalibrated,
+  underlayHostLevelId,
   fieldProviderRegistry,
   SCHEDULE_CATEGORIES,
   layoutOneLine,
@@ -120,6 +121,7 @@ import {
   titleBlockRowSchema,
   unifiedStorybook,
   unitSystemOf,
+  type StaticScheduleRow,
   type UnitSystem,
   recordValidityOf,
   viewCamera3d,
@@ -267,11 +269,11 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-import { sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
+import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, sheetProof as kernelSheetProof, sheetTitleBlock, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
-import type { ScriptExportRequest, ScriptRenderRequest } from "./output";
+import { editElementValues, type ScriptExportRequest, type ScriptRenderRequest } from "./output";
 import {
   formatStandardNoteSet,
   listStandardNoteSets,
@@ -920,6 +922,8 @@ export interface ProfileViewInputSpec {
 
 /** A saved 3D view with optional camera (`fovDeg`, `lookFrom`, `eye`/`target`), projection, and 3D crop box. */
 export interface View3dSpec extends Camera3dSpec {
+  /** Per-link display keyed by link or model ID. Explicit category visibility includes that category overhead in printed 3D views. */
+  readonly references?: Extract<Command, { type: "create_3d_view" }>["references"];
   readonly name: string;
   /** Fit the 3D crop box to these element ids (a slab counts down its thickness), grown out to nearby levels and grid lines. The camera (`lookFrom`, default south-west) aims at the fitted box. With no `fitElements`, `fitRegion` or `cropBox`, the box is the whole model, from a foot under its deepest body (or under its lowest level) to a storey above its top level. */
   readonly fitElements?: readonly string[];
@@ -1546,7 +1550,14 @@ export interface SheetSummary {
   readonly discipline: string | null;
   readonly group: string | null;
   readonly sortOrder: number | null;
+  /** The title block the sheet prints with: a library or custom title block's name when one is attached (`titleBlockRow`), else the built-in id (`arch_d_mutinybim`, ...). */
   readonly titleBlock: string | null;
+  /** `library` when a library or custom title block is attached, else `built_in`. */
+  readonly titleBlockSource: "library" | "built_in";
+  /** The attached library or custom title block's id and revision; null on a built-in title block. */
+  readonly titleBlockRow: { readonly id: string; readonly revision: number } | null;
+  /** The sheet's paper, mm (width, height), from the title block in use. */
+  readonly paperMm: { readonly x: number; readonly y: number };
   readonly fields: Readonly<Record<string, string>>;
   readonly viewportCount: number;
 }
@@ -1846,6 +1857,7 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
 }
 
 function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: CeilingViewSpec): string {
+  nameFits("View name", spec.name, VIEW_NAME_MAX_CHARS);
   const cropPolygon = spec.cropPolygon ? planPolyMm(spec.cropPolygon, "Crop polygon") : undefined;
   const viewTemplateId = spec.viewTemplate
     ? onWorking(ctx, "documents.planView", (m) => viewTemplateIn(m, spec.viewTemplate!).id)
@@ -1951,6 +1963,59 @@ function sheetIdIn(model: Pick<ModelState, "elements">, ref: string): string {
   return sheetIn(model, ref).id;
 }
 
+/** A name the kernel would refuse for its length, refused here in words that give the limit. */
+function nameFits(what: string, value: string, max: number): void {
+  const n = value.trim().length;
+  if (n > max) throw new ScriptRunError(`${what} "${value.trim().slice(0, 40)}…" is ${n} characters; the most is ${max}. Shorten it.`);
+}
+
+/** A column width the kernel would refuse, refused here in the model's paper units, with the `widthMm` it was given and the range it takes. */
+function checkStaticColumns(table: string, columns: StaticTableSpec["columns"], units: UnitSystem): void {
+  for (const c of columns) {
+    if (c.widthMm === undefined) continue;
+    if (!(c.widthMm >= STATIC_TABLE_COLUMN_MIN_MM && c.widthMm <= STATIC_TABLE_COLUMN_MAX_MM)) {
+      const min = paperLengthText(STATIC_TABLE_COLUMN_MIN_MM, units);
+      const max = paperLengthText(STATIC_TABLE_COLUMN_MAX_MM, units);
+      throw new ScriptRunError(`Static table "${table}" column "${c.key}" is ${paperLengthText(c.widthMm, units)} wide (widthMm: ${c.widthMm}); a column is ${min} to ${max} (widthMm ${STATIC_TABLE_COLUMN_MIN_MM} to ${STATIC_TABLE_COLUMN_MAX_MM}). For a wider column, split it in two or use a sheet note (drafting.note).`);
+    }
+  }
+}
+
+/** Stored rows can hold cells a script doesn't write (a length label); a target is matched on the cells it names. */
+function staticRowIndex(table: string, rows: readonly StaticScheduleRow[], ref: StaticTableRowRef, what: string): number {
+  if (typeof ref === "number") {
+    if (!Number.isInteger(ref) || ref < 0 || ref >= rows.length) throw new ScriptRunError(`${what}: static table "${table}" has rows 0 to ${rows.length - 1}, not row ${ref}.`);
+    return ref;
+  }
+  const want = Object.entries(ref);
+  if (want.length === 0) throw new ScriptRunError(`${what}: give a row index or at least one cell value to find the row by.`);
+  const hits = rows.flatMap((r, i) => (want.every(([k, v]) => r[k] === v) ? [i] : []));
+  if (hits.length !== 1) {
+    throw new ScriptRunError(`${what}: ${hits.length === 0 ? "no row" : `${hits.length} rows (${hits.join(", ")})`} of static table "${table}" ${hits.length === 0 ? "has" : "have"} ${want.map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(" and ")}. Pick exactly one row, by more cells or by its index.`);
+  }
+  return hits[0]!;
+}
+
+function staticCells(table: string, keys: ReadonlySet<string>, row: StaticTableRow, what: string): StaticTableRow {
+  for (const [k, v] of Object.entries(row)) {
+    if (!keys.has(k)) throw new ScriptRunError(`${what}: static table "${table}" has no column "${k}". Its columns: ${[...keys].join(", ")}.`);
+    if (!(v === null || typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)))) {
+      throw new ScriptRunError(`${what}: column "${k}" takes text, a number, true/false or null.`);
+    }
+  }
+  return { ...row };
+}
+
+function titleBlockOf(sheet: Sheet): Pick<SheetSummary, "titleBlock" | "titleBlockSource" | "titleBlockRow" | "paperMm"> {
+  const inUse = sheetTitleBlock(sheet);
+  return {
+    titleBlock: inUse.name,
+    titleBlockSource: inUse.source,
+    titleBlockRow: inUse.source === "library" ? { id: inUse.rowId, revision: inUse.revision } : null,
+    paperMm: { x: inUse.paperMm.x, y: inUse.paperMm.y },
+  };
+}
+
 function sheetSummaryOf(model: ModelState, sheet: Sheet): SheetSummary {
   return {
     id: sheet.id,
@@ -1959,7 +2024,8 @@ function sheetSummaryOf(model: ModelState, sheet: Sheet): SheetSummary {
     discipline: typeof sheet.props?.discipline === "string" ? sheet.props.discipline : null,
     group: typeof sheet.props?.group === "string" ? sheet.props.group : null,
     sortOrder: typeof sheet.props?.sortOrder === "number" ? sheet.props.sortOrder : null,
-    titleBlock: sheet.props?.titleBlock ?? sheet.props?.titleBlockRow?.name ?? null,
+    // A library title block prints in place of the built-in one every sheet still stores.
+    ...titleBlockOf(sheet),
     fields: { ...(sheet.props?.fields ?? {}) },
     viewportCount: sheetViewports(model, sheet).length,
   };
@@ -2213,6 +2279,38 @@ export interface StaticTableSpec {
   readonly graphics?: SheetTableGraphics;
 }
 
+/** One static table cell value. */
+export type StaticTableCell = string | number | boolean | null;
+/** A static table row: its cells by column key. */
+export type StaticTableRow = Readonly<Record<string, StaticTableCell>>;
+/** Which existing row: its 0-based index in the stored rows, or cell values that pick exactly one row (`{ item: "Energy Code" }`). */
+export type StaticTableRowRef = number | StaticTableRow;
+
+/** Changes to a static table's rows (`documents.editStaticTable`). Targets are found in the rows as they stand before the edit. */
+export interface EditStaticTableSpec {
+  /** Change cells in existing rows; keys left out keep their value, `null` blanks a cell. */
+  readonly update?: readonly { readonly row: StaticTableRowRef; readonly values: StaticTableRow }[];
+  /** Rows to take out. */
+  readonly remove?: readonly StaticTableRowRef[];
+  /** Rows to add, at `at` (0-based, in the rows after updates and removals; absent: the end). */
+  readonly add?: readonly StaticTableRow[];
+  readonly at?: number;
+  /** Every row, replacing the stored rows. Not with `update`, `remove` or `add`. */
+  readonly rows?: readonly StaticTableRow[];
+}
+
+/** What `documents.editStaticTable` changed. */
+export interface EditStaticTableResult {
+  readonly viewId: string;
+  readonly rows: number;
+  readonly updated: number;
+  readonly removed: number;
+  readonly added: number;
+}
+
+/** Where to move a placed viewport: its new centre, or how far to move it (paper mm from the sheet's top-left, x right, y down). */
+export type MoveViewportSpec = SheetPoint | { readonly by: { readonly x: Measure; readonly y: Measure } };
+
 /** Options for placing a multi-column CSI specification / general notes sheet block (`table: { kind: "spec_sheet" }`) onto a sheet. */
 export interface PlaceSpecSheetOptions {
   readonly id?: string;
@@ -2377,7 +2475,7 @@ export type StandardNoteSetSummary = ReturnType<typeof listStandardNoteSets>[num
 export interface ExportModelSpec {
   /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"`, `"dwg"` (AutoCAD DWG), `"dxf"` (AutoCAD DXF), or `"<pack>.<name>"`. */
   readonly format?: string;
-  /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (2D CAD DWG/DXF), or `{ sheet: "<id or number>" }` (paper-space CAD DWG/DXF). */
+  /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (2D CAD DWG/DXF), or `{ sheet: "<id or number>" }` (paper-space DWG/DXF or a review PDF). */
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string };
   /** Human-readable label shown in the tool response. */
   readonly label?: string;
@@ -2493,6 +2591,8 @@ export interface UnderlaySummary {
   /** Original file SHA-256, if recorded at intake. */
   readonly sourceFileDigest?: string;
   readonly hostKind: "level" | "reference_plane" | "view_plane" | "plane";
+  /** Level used for plan tracing. A custom or vertical plane has no host level. */
+  readonly hostLevelId: string | null;
   readonly hostLabel: string;
   readonly orientation: "horizontal" | "vertical" | "oblique" | null;
   readonly calibrated: boolean;
@@ -2704,6 +2804,8 @@ export const documents = {
   },
   /** A new sheet; returns its id. */
   sheet(ctx: ScriptContext, spec: SheetSpec): string {
+    nameFits("Sheet name", spec.name, SHEET_NAME_MAX_CHARS);
+    nameFits("Sheet number", spec.number, SHEET_NUMBER_MAX_CHARS);
     const sheetId = spec.id ?? ctx.id("sheet");
     const titleBlockRow = spec.titleBlockRow ? normalizeSheetTitleBlockRow(spec.titleBlockRow) : undefined;
     ctx.edit({
@@ -2927,6 +3029,7 @@ export const documents = {
       ...(spec.projection ? { projection: spec.projection } : {}),
       ...(resolved.cropBox ? { cropBox: resolved.cropBox } : {}),
       ...(resolved.fit ? { fit: resolved.fit } : {}),
+      ...(spec.references !== undefined ? { references: spec.references } : {}),
       ...(spec.cropView !== undefined ? { cropView: spec.cropView } : {}),
       ...(spec.showCropBox !== undefined ? { showCropBox: spec.showCropBox } : {}),
     });
@@ -3468,6 +3571,21 @@ export const documents = {
       ...(spec.offset !== undefined ? { offsetMm: spec.offset === null ? null : { x: mm(spec.offset.x, "North arrow offset x"), y: mm(spec.offset.y, "North arrow offset y") } } : {}),
     });
   },
+  /**
+   * Moves a placed viewport on its sheet: `{ x, y }` is its new centre, `{ by: { x, y } }` moves it by that much.
+   * Paper mm from the sheet's top-left corner, x right, y down (a positive `by.y` moves it down the sheet).
+   * Returns the new centre in mm.
+   */
+  moveViewport(ctx: ScriptContext, viewportId: string, to: MoveViewportSpec): { readonly x: number; readonly y: number } {
+    const center = onWorking(ctx, "documents.moveViewport", (m) => {
+      const vp = m.elements[viewportId];
+      if (vp?.kind !== "viewport") throw new ScriptRunError(`"${viewportId}" isn't a placed viewport: give the id documents.place returned, or one from documents.inspectSheetLayout.`);
+      if ("by" in to) return { x: vp.center.x + mm(to.by.x, "Move by x"), y: vp.center.y + mm(to.by.y, "Move by y") };
+      return { x: mm(to.x, "Viewport x"), y: mm(to.y, "Viewport y") };
+    });
+    ctx.edit({ type: "move_viewport", viewportId, center });
+    return center;
+  },
   /** Edits a schedule view, one undo step per call: add / move / remove columns, filter, sort, group, totals. */
   editSchedule(ctx: ScriptContext, viewId: string, steps: EditSchedule["steps"]): void {
     ctx.edit({ type: "edit_schedule", viewId, steps });
@@ -3538,6 +3656,9 @@ export const documents = {
     const planned = onWorking(ctx, "documents.editScheduleCells", (model) => {
       const view = viewIn(model, schedule, "schedule view");
       if (view.viewType !== "schedule") throw new ScriptRunError(`${view.name} is a ${view.viewType.replace("_", " ")}, not a schedule.`);
+      if (storedDefinition(view).source.kind === "static") {
+        throw new ScriptRunError(`${view.name} is a static table: its cells are typed in, not read from elements. Change them with documents.editStaticTable(ctx, "${view.id}", { update: [{ row: 0, values: { <column key>: <value> } }] }).`);
+      }
       const session = openRows(model, storedDefinition(view), view.id, sliceOf(ctx));
       const columns = session.rows().columns;
       const commands: Command[] = [];
@@ -4878,7 +4999,7 @@ export const documents = {
   },
   /** Gives elements a keynote (its key, "P1"): a keynote tag on a view prints it and the sheet's keynote list words it. */
   keynote(ctx: ScriptContext, elementIds: readonly string[], key: string): void {
-    ctx.edit({ type: "set_element_values", elementIds: [...elementIds], values: { [KEYNOTE_FIELD]: key } });
+    editElementValues(ctx, elementIds, { [KEYNOTE_FIELD]: key });
   },
   /** Places a keynote (Plan Reference Note) tag on an element in a view, optionally assigning `spec.key` first; returns the tag id. */
   keynoteTag(ctx: ScriptContext, spec: KeynoteTagSpec): string {
@@ -5049,6 +5170,8 @@ export const documents = {
   },
   /** Creates a static custom-rows schedule view (`source: { kind: "static" }`) that places on sheets, renders identically in SVG and PDF, and supports filtering/sorting/totals like any live schedule. */
   staticTable(ctx: ScriptContext, spec: StaticTableSpec): string {
+    nameFits("Static table name", spec.name, VIEW_NAME_MAX_CHARS);
+    checkStaticColumns(spec.name, spec.columns, onWorking(ctx, "documents.staticTable", (model) => unitSystemOf(model)));
     const viewId = spec.id ?? ctx.id("static-table");
     const columns = spec.columns.map((c) => ({
       id: c.key,
@@ -5085,6 +5208,51 @@ export const documents = {
     };
     ctx.edit({ type: "create_view", viewId, name: spec.name, viewType: "schedule", props: { scheduleV2: definition } });
     return viewId;
+  },
+  /**
+   * Changes a static table's rows in one undo step: `update` cells of rows picked by index or by cell values,
+   * `remove` rows, `add` rows (at `at`), or replace every row with `rows`. Row targets are found in the rows as they
+   * stand before the edit. Where the table is placed, its sheet shows the new rows.
+   */
+  editStaticTable(ctx: ScriptContext, table: string, spec: EditStaticTableSpec): EditStaticTableResult {
+    const planned = onWorking(ctx, "documents.editStaticTable", (model) => {
+      const view = viewIn(model, table, "static table");
+      const def = view.viewType === "schedule" ? storedDefinition(view) : null;
+      if (!def || def.source.kind !== "static") throw new ScriptRunError(`${view.name} isn't a static table (documents.staticTable makes one). A schedule of elements changes with documents.editScheduleCells.`);
+      const source = def.source;
+      const keys = new Set(source.columns.map((c) => c.key));
+      const patches = spec.update ?? [];
+      const removals = spec.remove ?? [];
+      const additions = spec.add ?? [];
+      if (spec.rows !== undefined && (patches.length > 0 || removals.length > 0 || additions.length > 0)) throw new ScriptRunError("Give either rows (every row) or update/remove/add, not both.");
+      if (spec.rows === undefined && patches.length === 0 && removals.length === 0 && additions.length === 0) throw new ScriptRunError("Nothing to change: give update, remove, add or rows.");
+      let rows: StaticScheduleRow[];
+      let removed = source.rows.length;
+      const updated = new Set<number>();
+      if (spec.rows !== undefined) {
+        rows = spec.rows.map((r, i) => staticCells(view.name, keys, r, `rows[${i}]`));
+      } else {
+        const before = source.rows;
+        const next: StaticScheduleRow[] = before.map((r) => ({ ...r }));
+        patches.forEach((p, i) => {
+          const at = staticRowIndex(view.name, before, p.row, `update[${i}]`);
+          updated.add(at);
+          next[at] = { ...next[at], ...staticCells(view.name, keys, p.values, `update[${i}]`) };
+        });
+        const gone = new Set(removals.map((r, i) => staticRowIndex(view.name, before, r, `remove[${i}]`)));
+        // Two selectors can identify the same original row. Count it once, as removed if it is gone.
+        removed = gone.size;
+        for (const i of gone) updated.delete(i);
+        rows = next.filter((_, i) => !gone.has(i));
+        const added = additions.map((r, i) => staticCells(view.name, keys, r, `add[${i}]`));
+        const at = spec.at ?? rows.length;
+        if (!Number.isInteger(at) || at < 0 || at > rows.length) throw new ScriptRunError(`at: rows can go at 0 to ${rows.length}, not ${at}.`);
+        rows.splice(at, 0, ...added);
+      }
+      return { viewId: view.id, definition: { ...def, source: { ...source, rows } }, result: { viewId: view.id, rows: rows.length, updated: updated.size, removed, added: spec.rows === undefined ? additions.length : rows.length } };
+    });
+    ctx.edit({ type: "set_view_properties", viewId: planned.viewId, props: { scheduleV2: planned.definition } });
+    return planned.result;
   },
   /** Places a multi-column CSI specification / general notes block (`table: { kind: "spec_sheet" }`) onto a sheet with deterministic auto-flow across 2–4 columns. `at` is paper millimetres from the sheet's top-left corner (y down). */
   placeSpecSheet(
@@ -5563,6 +5731,9 @@ export const documents = {
   exportModel(ctx: ScriptContext, spec: ExportModelSpec = {}): ScriptExportRequest {
     const target = (spec.format ?? "glb").trim().toLowerCase();
     if (!target) throw new ScriptRunError('documents.exportModel requires a non-empty format such as "glb", "obj", "stl", "ifc", "dwg", or "dxf".');
+    if (target === "pdf" && (!spec.scope || spec.scope === "model" || !("sheet" in spec.scope))) {
+      throw new ScriptRunError('PDF requires scope: { sheet: "M-101" } with a sheet id or number.');
+    }
     const req = onWorking(ctx, "documents.exportModel", (model): ScriptExportRequest => {
       let scope: ScriptExportRequest["scope"];
       let defaultLabel: string;
@@ -5669,6 +5840,7 @@ export const documents = {
           format: u.source.format,
           ...(u.source.sourceFileDigest !== undefined ? { sourceFileDigest: u.source.sourceFileDigest } : {}),
           hostKind: u.placement?.kind ?? "level",
+          hostLevelId: underlayHostLevelId(u) ?? null,
           hostLabel: frame?.hostLabel ?? u.levelId,
           orientation: frame?.orientation ?? null,
           calibrated: isCalibrated(u),

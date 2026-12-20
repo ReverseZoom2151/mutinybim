@@ -1,4 +1,4 @@
-import { DEDICATED_SPACE_RULE, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEDICATED_SPACE_RULE, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
 import type { BodyRecord } from "../../index-state";
@@ -15,7 +15,9 @@ import type { RuleContext, RuleDef } from "../registry";
  *   space). Zones are never bodies themselves, so two zones may overlap.
  * - hostFinding: the floating-equipment rule asks this first for a part that
  *   says what it stands on, so a stated host and curb win over a guess from
- *   the surfaces under it, and a host that is gone is said plainly.
+ *   the surfaces under it, and a host that is gone is said plainly. A part
+ *   over an opening in its host slab is told apart from a missing host: a
+ *   curb bearing on the slab round the opening (a fan over a shaft) stands.
  */
 
 const MM_PER_IN = 25.4;
@@ -284,7 +286,7 @@ export const clearanceRules: readonly RuleDef[] = [
     version: 1,
     pack: "clearance",
     severity: "error",
-    title: "A duct, pipe or other foreign system in the dedicated space above electrical equipment (NEC 110.26(E))",
+    title: "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))",
     scope: "element",
     kinds: ["part"],
     run: (ctx, el) => {
@@ -314,23 +316,26 @@ export const clearanceRules: readonly RuleDef[] = [
           if (m.kind !== "overlap") continue;
           reported.add(body.key);
           const other = body.linked ? `${body.linked.name} (linked)` : ctx.name(body.elementId ?? "");
-          const depth = lengthText(top.topMm - zone.bottomMm, units);
+          const depth = lengthText(depthOf(zone), units);
+          const space = zone.fromFloor ? `dedicated space for ${owner}` : `dedicated space above ${owner}`;
           const reach =
             top.endsAt === "suspended_ceiling"
               ? `below its suspended ceiling`
               : top.endsAt === "structure"
                 ? `below the structure`
-                : top.structureAssumed
-                  ? `within ${depth}; no structural ceiling known, so taken to ${depth}`
-                  : `within ${depth}`;
+                : zone.fromFloor
+                  ? `floor to ${depth} above ${zone.depthFromFace ? "equipment" : "floor"}${top.structureAssumed ? ", structural ceiling unknown" : ""}`
+                  : top.structureAssumed
+                    ? `within ${depth}; no structural ceiling known, so taken to ${depth}`
+                    : `within ${depth}`;
           ctx.emit({
             rule: "dedicated-space-intrusion",
             severity: relation === "surrounds" ? "warning" : "error",
             elementIds: body.elementId ? [el.id, body.elementId] : [el.id],
             ...(body.linked ? { linked: [body.linked] } : {}),
             at: { level: ctx.levelNameOf(el), x_ft: feet(cx), y_ft: feet(cy), z_ft: feet(zone.bottomMm) },
-            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is in the dedicated space above ${owner} (${reach}): ${cite}`),
-            fix: { tool: "bim_move_elements", hint: clip(`move ${other} out of the space above ${owner} or above a suspended ceiling, or move ${owner}`, 120) },
+            message: clip(`${relation === "surrounds" ? SURROUNDS_NOTE : ""}${other} is in the ${space} (${reach}): ${cite}`),
+            fix: { tool: "bim_move_elements", hint: clip(`move ${other} out of the ${space}, or move ${owner}`, 120) },
           });
         }
       }
@@ -372,13 +377,15 @@ function isForeign(ctx: RuleContext, body: BodyRecord, own: Discipline | null): 
   return d !== null && SYSTEM_DISCIPLINES.has(d) && d !== own;
 }
 
-/** The structure (lowest slab or roof underside above the zone's base) and a linked suspended ceiling over the zone's centre, as model elevations. */
+/** The structure (lowest slab or roof underside above the reference face) and a linked suspended ceiling over the zone's centre, as model elevations. */
 function buildingAbove(ctx: RuleContext, zone: PlacedClearance, x: number, y: number): { structureMm: number | null; suspendedCeilingMm: number | null } {
   let structureMm: number | null = null;
+  const face = clearanceFaceElevation(zone);
   for (const s of ctx.surfacesAt(x, y)) {
-    if ((s.kind !== "slab" && s.kind !== "roof") || s.bottom <= zone.bottomMm) continue;
+    if ((s.kind !== "slab" && s.kind !== "roof") || s.bottom <= face) continue;
     if (structureMm === null || s.bottom < structureMm) structureMm = s.bottom;
   }
+  if (!zone.endsAtSuspendedCeiling) return { structureMm, suspendedCeilingMm: null };
   let suspendedCeilingMm: number | null = null;
   const probe = { min: { x: x - 1, y: y - 1, z: zone.bottomMm }, max: { x: x + 1, y: y + 1, z: zone.topMm } };
   for (const b of ctx.bodiesNear(probe)) {
@@ -399,8 +406,15 @@ export function hostFinding(ctx: RuleContext, el: BimElement): Parameters<RuleCo
   const units = unitSystemOf(ctx.model);
   const name = ctx.name(el.id);
   const at = { level: ctx.levelNameOf(el), x_ft: feet(el.position.x), y_ft: feet(el.position.y), z_ft: feet(state.topMm ?? 0) };
+  if (state.status === "unsupported") {
+    return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at, message: clip(`${name}: ${state.label}`), fix: { tool: "bim_set_part_host", hint: `stand ${name} on another slab or roof, or remove_host` } };
+  }
   if (state.status === "missing") {
     return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at, message: clip(`${name} has nothing under it: its host ${hostName(ctx.model, el.host)} is gone`), fix: { tool: "bim_set_part_host", hint: `stand ${name} on another slab or roof, or remove_host` } };
+  }
+  // The host slab is there; the part is over an opening in it. A curb bearing on the slab round the opening (a fan over a shaft) stands.
+  if (state.status === "over_opening") {
+    return { rule: "floating-equipment", severity: "warning", elementIds: [el.id], at, message: clip(`${name} has nothing under it: it is over an opening in its host ${hostName(ctx.model, el.host)}, with none of the slab under its footprint`), fix: { tool: "bim_move_elements", hint: clip(`move ${name} so its curb bears on the slab round the opening, or stand it on another slab`, 120) } };
   }
   const host = el.host;
   if (host.kind === "linked" && ctx.config.include_linked) {
@@ -430,5 +444,9 @@ export function hostFinding(ctx: RuleContext, el: BimElement): Parameters<RuleCo
   }
   // Sunk below its host plus curb: the surface rules (buried-equipment) judge it against what is really there.
   if (state.status === "buried") return undefined;
+  // Seated with the opening running out past its footprint: a note to check the bearing, not a defect.
+  if (state.opening === "partly") {
+    return { rule: "floating-equipment", severity: "info", elementIds: [el.id], at, message: clip(`${name} stands partly over an opening in its host ${hostName(ctx.model, el.host)}: check its curb bears on the slab round it`), fix: { tool: "bim_move_elements", hint: clip(`move ${name} so the opening is within its curb`, 120) } };
+  }
   return null;
 }

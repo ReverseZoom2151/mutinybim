@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, evaluateRoutingZones, isLiveElement, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
+import { MODEL_SETTINGS_MERGE_ID, elementsOfKind, evaluateRoutingZones, isLiveElement, sheetProof, validateModel, type BimElement, type ModelState, type SheetProofKind } from "@permitzip/bim-kernel";
 import { LintEngine } from "./engine";
 import { readLintConfig, type Finding, type Severity } from "./types";
 
@@ -18,9 +18,9 @@ import { readLintConfig, type Finding, type Severity } from "./types";
  *   branch changed: the sheet itself, a view placed on it, or a note or
  *   drawing item it or one of its views owns.
  *
- * A read: it never edits, and it never blocks. A check that can't run says
- * why in its summary and the others still run. Checks inform the review; a
- * merge stays possible whatever they find.
+ * This read never edits the model or prevents recording a proposal. Each
+ * skipped check explains why in its summary. The target's branch rules
+ * determine whether the results allow a merge.
  */
 
 export const MERGE_CHECKS_VERSION = 1;
@@ -71,9 +71,9 @@ export interface MergeProposalChecks {
   readonly checks: Readonly<Record<MergeCheckKind, MergeCheckSummary>>;
   /** The most severe findings first, at most `top` of them. */
   readonly top: readonly MergeCheckFinding[];
-  /** Checks inform the reviewer; they never block a merge. */
+  /** Findings do not block recording a proposal. The target may require passing checks to merge. */
   readonly blocking: false;
-  /** One sentence for the proposal ("2 errors, 1 warning: 1 clash, 2 sheet findings."). */
+  /** Review summary, including any removals the checks could not inspect. */
   readonly words: string;
 }
 
@@ -216,7 +216,7 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
       blocking: false, words: `Checks didn't run. ${note}`,
     };
   }
-  const unique = [...new Set(changedIds)].sort();
+  const unique = [...new Set(changedIds)].filter(id => id !== MODEL_SETTINGS_MERGE_ID).sort();
   const present = unique.filter((id) => live(model, id) !== undefined);
   const changed = new Set(present);
   const maxClash = Math.max(1, Math.round(options.maxClashIds ?? 5000));
@@ -247,11 +247,17 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
 
   all.sort((a, b) => RANK[a.severity] - RANK[b.severity] || CHECK_ORDER[a.check] - CHECK_ORDER[b.check] || a.rule.localeCompare(b.rule));
   const counts = tally(all);
+  const removed = unique.length - present.length;
+  let words = wordsFor(counts, summary, present.length, numbers.length);
+  if (removed > 0) {
+    const note = `${plural(removed, "removed element")} ${removed === 1 ? "was" : "were"} not checked. Inspect the comparison before approving.`;
+    words = present.length ? `${words} ${note}` : note;
+  }
   return {
     version: MERGE_CHECKS_VERSION,
     revision: model.revision,
     checked: present.length,
-    removed: unique.length - present.length,
+    removed,
     sheets: numbers,
     counts,
     total: all.length,
@@ -259,6 +265,6 @@ export function mergeProposalChecks(model: ModelState, changedIds: readonly stri
     checks: summary,
     top: all.slice(0, topN),
     blocking: false,
-    words: wordsFor(counts, summary, present.length, numbers.length),
+    words,
   };
 }

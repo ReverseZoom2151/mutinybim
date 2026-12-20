@@ -3,12 +3,18 @@ import {
   beamDimensions,
   classSolidsOf,
   columnVerticalSpan,
+  kindRowOf,
   slabTop,
   wallBaseAtMm,
+  flexPoints,
+  flexRings,
+  hostVoidsOf,
+  ringPoint,
   runOuterSize,
   mountedGeometry,
   mountedPositions,
   mountPoint,
+  lyingConvexPieces,
   partConvexPieces,
   partGeometryReady,
   partClashPrisms,
@@ -35,7 +41,7 @@ import {
   type Vec3,
 } from "@permitzip/bim-kernel";
 import { areaConvexPieces, isConvexRing } from "./geometry/area-pieces";
-import { aabbOfPoints, boxConvex, hullConvex, loftConvex, p3, prismConvex, type Aabb, type Convex, type P3 } from "./geometry/convex";
+import { aabbOfPoints, boxConvex, growAabb, hullConvex, loftConvex, p3, prismConvex, type Aabb, type Convex, type P3 } from "./geometry/convex";
 
 type Elements = ModelState["elements"];
 
@@ -136,28 +142,11 @@ function lineBox(a: RunPoint, b: RunPoint, half: number): Aabb {
   };
 }
 
-/** A placed part's primitives as convex pieces. With `mount`, `drawn` is as the type draws it and each is mounted here, so an extrusion stood on its side stays a prism (`mountedGeometry` would make it its box). */
+/** A placed part's primitives as convex pieces. With `mount`, `drawn` is as the type draws it and each is mounted here. */
 function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: number, mount?: PartInstance["mount"]): Convex[] {
   const world = (x: number, y: number) => partToWorld(el, { x, y });
   const pieces: Convex[] = [];
-  const prims: ResolvedPrimitive[] = [];
-  for (const prim of drawn) {
-    if (prim.kind !== "extrusion" || mount !== "on_side") {
-      prims.push(...mountedGeometry([prim], mount));
-      continue;
-    }
-    if (prim.profile.length < 3 || !(prim.height > 0)) continue;
-    // The profile's hull, its two caps mounted point by point: a rigid turn keeps it the same prism, lying along x. A concave
-    // profile is hulled as it is upright: a notch reads filled, and a seam can never split solid material into thin pieces.
-    const hull = convexHull2(prim.profile);
-    const ring = (h: number): P3[] =>
-      hull.map((q) => {
-        const [x, y, zz] = mountPoint(mount, [q.x, q.y, h]);
-        const w = world(x, y);
-        return p3(w.x, w.y, z + zz);
-      });
-    pieces.push(loftConvex(ring(prim.z), ring(prim.z + prim.height)));
-  }
+  const prims = mountedGeometry(drawn, mount);
   for (const prim of prims) {
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
@@ -179,6 +168,13 @@ function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: nu
       const along = sub3(c1, c0);
       const round: RunSize = { shape: "round", diameter: prim.radius * 2 };
       pieces.push(loftConvex(ring(c0, along, round), ring(c1, along, round)));
+    } else if (prim.kind === "lying_extrusion") {
+      // Stood on its side: a notched cross-section (an L, a Z) is split into convex pieces too, never more than its box.
+      const at = (q: readonly [number, number, number]): P3 => {
+        const w = world(q[0], q[1]);
+        return p3(w.x, w.y, z + q[2]);
+      };
+      for (const [r0, r1] of lyingConvexPieces(prim)) pieces.push(loftConvex(r0.map(at), r1.map(at)));
     } else {
       if (prim.profile.length < 3 || !(prim.height > 0)) continue;
       const outline = prim.profile.map((q) => world(q.x, q.y));
@@ -519,16 +515,69 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
   return out;
 }
 
+/**
+ * The box an opening's void cuts through its host wall: the wall's thickness
+ * over the opening's extent along it, from its sill to its head. A plain
+ * opening (a sleeve, a beam pocket) has no solid of its own, yet cutting,
+ * moving or filling it changes what passes the wall there, so an edit to it
+ * must recheck what stands in this box. Null for a hosted void in no wall.
+ */
+export function openingVoidBox(elements: Elements, el: BimElement, levelElevationByName: (name: string) => number | null): Aabb | null {
+  if (el.kind !== "opening") return null;
+  const host = elements[el.hostId];
+  if (!host || host.kind !== "wall") return null;
+  const w = wallBody(elements, host, levelElevationByName);
+  const v = w && hostVoidsOf(elements, host.id).find((h) => h.elementId === el.id);
+  if (!w || !v || v.profile.length < 3) return null;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of v.profile) {
+    x0 = Math.min(x0, p.x);
+    x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y);
+    y1 = Math.max(y1, p.y);
+  }
+  const n = { x: -w.u.y * w.half, y: w.u.x * w.half };
+  const points: P3[] = [];
+  for (const x of [x0, x1]) {
+    const base = w.floor + wallBaseAtMm(host, x);
+    const at = { x: w.start.x + w.u.x * x, y: w.start.y + w.u.y * x };
+    for (const side of [-1, 1]) for (const z of [base + y0, base + y1]) points.push(p3(at.x + side * n.x, at.y + side * n.y, z));
+  }
+  return aabbOfPoints(points);
+}
+
 /** The element as a body, or null when it has no body the lint tests (annotations, documents, systems). */
 export function elementShape(elements: Elements, el: BimElement, levelElevationByName: (name: string) => number | null): ElementShape | null {
   switch (el.kind) {
     case "run_segment": {
       const z = levelElevation(elements, el.levelId);
+      const outer = runOuterSize(el.size, el.insulation);
+      if (el.flex) {
+        // The bend may leave the end-to-end box. Only sample the swept faces
+        // once the broad phase finds a candidate, using the same frames as 3D.
+        const pathBox = aabbOfPoints(flexPoints(el).map(p => p3(p.x, p.y, p.z + z)));
+        return {
+          role: "mep",
+          box: growAabb(pathBox, halfExtent(outer)),
+          pieces: () => {
+            const pieces: Convex[] = [];
+            let previous: P3[] | undefined;
+            for (const section of flexRings({ ...el, size: outer })) {
+              const current = Array.from({ length: ROUND_SIDES }, (_, i) => {
+                const p = ringPoint(section, (2 * Math.PI * i) / ROUND_SIDES);
+                return p3(p.x, p.y, p.z + z);
+              });
+              if (previous) pieces.push(loftConvex(previous, current));
+              previous = current;
+            }
+            return pieces;
+          },
+        };
+      }
       const a = { x: el.start.x, y: el.start.y, z: el.start.z + z };
       const b = { x: el.end.x, y: el.end.y, z: el.end.z + z };
       const along = sub3(b, a);
       if (len3(along) < 1e-6) return null;
-      const outer = runOuterSize(el.size, el.insulation);
       return {
         role: "mep",
         box: lineBox(a, b, halfExtent(outer)),
@@ -635,6 +684,16 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       if (pieces.length === 0) return null;
       return { role: "architecture", ...w.layer, box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
     }
+    case "component": {
+      // A class may supply structural material below its datum. Never use the
+      // generic display box when the class withholds a body from checks.
+      const { floorMm, layer } = placedFloor(elements, el, levelElevationByName);
+      const parts = classSolidsOf(el, { elements, floorMm }, activeClassRegistry(), "check");
+      if (!parts?.length) return null;
+      const pieces = classSolidConvexes(parts.filter(p => p.shape.category === "structure"));
+      if (!pieces.length) return null;
+      return { role: "structure", ...(layer === null ? {} : { layer }), box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces };
+    }
     case "column": {
       const named = levelElevationByName(el.partition?.level ?? "");
       const floor = named ?? 0;
@@ -732,8 +791,32 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       };
     }
     default:
-      return null;
+      return addOnKindShape(elements, el, levelElevationByName);
   }
+}
+
+/**
+ * An add-on kind's body (`kind row solid`) when it is a mesh that carries its convex pieces (a swept cornice: each
+ * convex part of its section along each leg). Those pieces are what the clash check tests, never the mesh's hull,
+ * which would fill the ring a cornice runs round. A kind whose body gives no pieces stays out of the check, as before.
+ */
+function addOnKindShape(elements: Elements, el: BimElement, levelElevationByName: (name: string) => number | null): ElementShape | null {
+  const face = kindRowOf(el.kind)?.solid;
+  if (!face) return null;
+  const at = placedFloor(elements, el as Parameters<typeof placedFloor>[1], levelElevationByName);
+  let shape: ReturnType<typeof face>;
+  try {
+    shape = face(el, { elements, floorMm: at.floorMm, whole: true });
+  } catch {
+    return null;
+  }
+  if (shape?.form !== "mesh" || !shape.convex?.length) return null;
+  const pieces: Convex[] = [];
+  for (const piece of shape.convex) {
+    if (piece.r0.length >= 3 && piece.r0.length === piece.r1.length) pieces.push(loftConvex(piece.r0.map((q) => p3(q.x, q.y, q.z)), piece.r1.map((q) => p3(q.x, q.y, q.z))));
+  }
+  if (pieces.length === 0) return null;
+  return { role: shape.role, ...(at.layer !== null ? { layer: at.layer } : {}), box: aabbOfPoints(pieces.flatMap((c) => c.points)), pieces: () => pieces };
 }
 
 /** What people call an element, short. */
