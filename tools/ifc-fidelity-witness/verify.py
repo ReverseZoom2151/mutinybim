@@ -190,8 +190,8 @@ def verify(directory):
             slab = observed["Level floor"]
             a = pset(slab["source"], "Pset_WitnessForeign", "ContractComment")
             b = pset(slab["after"], "Pset_WitnessForeign", "ContractComment")
-            require(a == "Synthetic external treatment" and b is None, "The expected unsupported property did not match.")
-            fact(name, "Level floor", "foreign property", "not-carried", a, b)
+            require(a == b == "Synthetic external treatment", "The source property was not carried through the import.")
+            fact(name, "Level floor", "foreign property", "preserved", a, b)
         elif name == "native-runs":
             require(len(observed) == 4, "Expected four rooftop duct segments.")
             before = sorted(port_edges(source))
