@@ -10,7 +10,7 @@
  * no such read.
  */
 import type { ModelState, PartTypeDefinition } from "@permitzip/bim-kernel";
-import { ELECTRICAL_SCRIPT_READS, standbyKindOf, standbyReport } from "@permitzip/bim-pack-electrical";
+import { ELECTRICAL_SCRIPT_READS, outageFrom, standbyKindOf, standbyReport } from "@permitzip/bim-pack-electrical";
 import { Building, distributionType, loadType } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const read = (id: string) => {
@@ -82,12 +82,39 @@ describe("electrical.standby: standby sources and traced life-safety loads (IDEA
     expect([kind("gen1"), kind("ats1"), kind("inv1"), kind("h1"), kind("mdp")]).toEqual(["generator", "transfer_switch", "inverter", null, null]);
   });
 
-  it("does not count inverter-driven mechanical equipment or a UPS battery cabinet as a standby source", () => {
+  it("checks a custom luminaire flagged by the control-zone pack parameter", () => {
+    const els = station().model().elements;
+    const fixture = els.ex9;
+    if (fixture?.kind !== "part") throw new Error("no fixture");
+    const elements = { ...els, ex9: { ...fixture, values: { "electrical.control_emergency_mode": "switched" } } };
+    expect(standbyReport(elements, null).lifeSafety.findings.map((f) => f.name)).toContain("EX-9");
+  });
+
+  it("opening a generator accessory branch leaves the generator feeders intact", () => {
+    const els = station().model().elements;
+    const branch = els["c-h1"];
+    const gen = els.gen1;
+    if (branch?.kind !== "service_link" || gen?.kind !== "part") throw new Error("missing circuit or generator");
+    const elements = {
+      ...els,
+      gen1: { ...gen, served: { ...gen.served, heater: branch.id } },
+      [branch.id]: { ...branch, members: [...branch.members, { elementId: gen.id, connector: "heater" }] },
+    };
+    for (const throughHeld of [false, true]) {
+      const r = outageFrom(elements, { linkId: branch.id }, { throughHeld });
+      expect(r?.linksDown.map((l) => l.id)).toEqual([branch.id]);
+      expect(r?.equipmentDown).toEqual([]);
+      expect(r?.held).toContainEqual(expect.objectContaining({ id: gen.id, via: "H1-13", note: expect.stringMatching(/accessor/) }));
+    }
+  });
+
+  it("excludes grid-tied PV inverters, mechanical equipment and UPS battery cabinets from standby sources", () => {
     const els = station().model().elements;
     const type = els["type-inv"];
     const part = els.inv1;
     if (type?.kind !== "part_type" || part?.kind !== "part") throw new Error("no inverter");
     for (const definition of [
+      { ...type.definition, familyName: "Grid-tied solar PV inverter", typeName: "20 kW" },
       { ...type.definition, category: "mechanical_equipment" as const, familyName: "Inverter heat pump" },
       { ...type.definition, familyName: "Power accessories", typeName: "UPS battery cabinet" },
     ]) {

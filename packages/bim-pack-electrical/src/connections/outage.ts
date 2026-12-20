@@ -1,5 +1,6 @@
 import { linkAdapterId, linkServing, linksFedFrom, paramValue, roomOf, serviceLinkName, type BimElement, type ElementId, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
-import { distributionOf, electricalConnectorIds, electricalName } from "./systems";
+import { readControlEmergencyMode } from "../controls/values";
+import { distributionOf, isGeneratorAccessory, electricalConnectorIds, electricalName } from "./systems";
 
 /**
  * What loses power when one breaker opens (IDEA-14): from the opened link,
@@ -55,7 +56,7 @@ export interface OutageReport {
 }
 
 const BASIS =
-  "Follows the model's electrical links from the opened one down. A part keeps power only when another of its electrical connectors is served by a link this outage does not reach, or its electrical.emergency_mode is battery_pack. Rooms are the rooms whose outline holds each part.";
+  "Follows the model's electrical links from the opened one down. A generator branch serves accessories without feeding the generator output. Other parts keep power only when another of its electrical connectors is served by a link this outage does not reach, or its electrical.emergency_mode is battery_pack. Rooms are the rooms whose outline holds each part.";
 
 function categoryOf(elements: Elements, part: PartInstance): string {
   const type = elements[part.typeId];
@@ -75,7 +76,7 @@ export function markedEmergency(elements: Elements, part: PartInstance): boolean
   if (type?.kind !== "part_type") return false;
   const flag = paramValue(type.definition, part.values, "emergency");
   const egress = paramValue(type.definition, part.values, "electrical.egress_fixture");
-  const mode = textValue(elements, part, "emergency_mode");
+  const mode = readControlEmergencyMode(part, type);
   const packMode = textValue(elements, part, "electrical.emergency_mode");
   return flag === true || egress === true || mode === "switched" || mode === "unswitched" || (packMode !== null && packMode !== "none");
 }
@@ -156,6 +157,11 @@ function walk(elements: Elements, first: readonly ServiceLink[], known: Readonly
       const part = elements[m.elementId];
       if (part?.kind !== "part") continue;
       seenParts.add(part.id);
+      const distribution = distributionOf(elements, part);
+      if (isGeneratorAccessory(link, distribution)) {
+        held.push(entry(part, link, "accessory branch lost, generator output independent of this branch"));
+        continue;
+      }
       // Another electrical connector served by a link this outage doesn't reach keeps the part on (a transfer switch's other input).
       const other = electricalConnectorIds(elements, part)
         .filter((c) => c !== m.connector)
@@ -167,7 +173,7 @@ function walk(elements: Elements, first: readonly ServiceLink[], known: Readonly
         held.push(entry(part, link, heldBy));
         if (!throughHeld) continue;
       } else {
-        const isEquipment = distributionOf(elements, part) !== null || downstream.length > 0;
+        const isEquipment = distribution !== null || downstream.length > 0;
         if (isEquipment) equipmentDown.push(entry(part, link));
         else lost.push(entry(part, link, markedEmergency(elements, part) ? "marked emergency, but no battery pack or second source is modelled" : undefined));
       }

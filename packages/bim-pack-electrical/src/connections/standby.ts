@@ -1,4 +1,5 @@
 import { elementsOfKind, linkAdapterId, linkServing, roomOf, serviceLinkName, type BimElement, type ElementId, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
+import { isLightingInverterType } from "../photometrics/parameters";
 import { emergencyModeOf, markedEmergency, outageFrom, type OutagePart } from "./outage";
 import { distributionOf, electricalConnectorIds, electricalName } from "./systems";
 
@@ -7,7 +8,7 @@ import { distributionOf, electricalConnectorIds, electricalName } from "./system
  * switch, UPS or inverter backs up, and whether every emergency or egress
  * load is traced to one. A source's kind comes from its part type: the
  * distribution kind for generators and transfer switches, the type's names
- * for a UPS ("UPS", "uninterruptible") or an inverter ("inverter"). A load is
+ * for a UPS ("UPS", "uninterruptible") or a lighting or emergency inverter. A load is
  * traced when, going up its own links (every power input, so both sides of a
  * transfer switch), it reaches a generator, UPS or inverter; a load on
  * its own battery pack (`electrical.emergency_mode` battery_pack) carries its
@@ -30,7 +31,7 @@ export function standbyKindOf(elements: Elements, part: PartInstance): StandbyKi
   // The Showcase stores battery cabinets separately from the UPS modules.
   if (/\bbattery\s+(cabinet|rack)\b/i.test(words)) return null;
   if (/\bups\b|uninterruptible/i.test(words)) return "ups";
-  if (/inverter/i.test(words)) return "inverter";
+  if (isLightingInverterType(type.definition)) return "inverter";
   return null;
 }
 
@@ -69,7 +70,7 @@ export interface StandbyReport {
 }
 
 const BASIS =
-  "A standby source is a generator or transfer switch (the part's distribution kind), or electrical equipment named UPS or inverter. A load is traced when its links reach a generator, UPS or inverter. A transfer switch alone does not establish a supply. This is a connectivity trace only. A load with electrical.emergency_mode battery_pack carries its own source. Emergency and egress loads are the parts marked emergency, egress or with an emergency mode.";
+  "A standby source is a generator or transfer switch (the part's distribution kind), or electrical equipment named UPS, uninterruptible supply, lighting inverter or emergency inverter. A load is traced when its links reach a generator, UPS or inverter. A transfer switch alone does not establish a supply. This is a connectivity trace only. A load with electrical.emergency_mode battery_pack carries its own source. Emergency and egress loads are the parts marked emergency, egress or with an emergency mode.";
 
 const isElectrical = (link: ServiceLink) => linkAdapterId(link) === "electrical";
 

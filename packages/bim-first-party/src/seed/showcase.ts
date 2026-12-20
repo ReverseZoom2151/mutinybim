@@ -4540,18 +4540,29 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-e201", number: "E-201", name: "ELECTRICAL ONE-LINE DIAGRAM", discipline: "electrical", group: "Electrical", sortOrder: 503 },
     { type: "place_viewport", viewportId: "vp-oneline", sheetId: "sheet-e201", viewId: "view-oneline", center: { x: 420, y: 295 } },
     {
-      type: "create_text_note",
-      itemId: "note-e201-outage",
-      ownerId: "sheet-e201",
-      at: { x: 40, y: 545 },
-      width: 300,
-      textSize: 2.3,
-      paragraphs: [
-        { runs: [{ text: "OUTAGE CHECK", bold: true }] },
-        { runs: [{ text: "RUN electrical-outage WITH showcase = true TO OPEN MDP-1,3,5 (FEEDER TO HP-1) AND LIST THE PANELS, LOADS AND ROOMS THAT LOSE POWER, AND WHAT STAYS ON AND WHY (ctx.read(\"electrical.outage\")). IT CHANGES NOTHING." }] },
-        { runs: [{ text: "STANDBY CHECK: RUN standby-sources WITH showcase = true TO TRACE EMERGENCY LOADS TO GENERATORS, UPS, INVERTERS OR RECORDED BATTERIES. SEE TOTALS AND UP TO FIVE UNTRACED LOADS (ctx.read(\"electrical.standby\"))." }] },
-      ],
+      type: "create_view",
+      viewId: "view-e201-outage",
+      name: "Breaker outage and project standby supply",
+      viewType: "schedule",
+      props: {
+        discipline: "electrical",
+        scheduleV2: {
+          name: "OUTAGE AND STANDBY CHECK",
+          source: { kind: "classes", classes: ["mep.service_link"], includeSubclasses: true },
+          filters: [{ path: "name", op: "equals", value: "MDP-1,3,5" }],
+          columns: [
+            { id: "name", kind: "field", path: "name", heading: "BREAKER OPEN", widthMm: 32 },
+            { id: "outage.summary", kind: "field", path: "outage.summary", heading: "OUTAGE IMPACT", widthMm: 100 },
+            { id: "standby.summary", kind: "field", path: "standby.summary", heading: "PROJECT STANDBY INVENTORY AND EMERGENCY LOADS", widthMm: 162 },
+          ],
+          sort: [], groups: [], itemize: true, grandTotals: false,
+          presentation: { kind: "list" },
+          display: { textSizeMm: 2.3, emptyText: "—" },
+          footerNotes: ["Connectivity only. For individual loads, run electrical-outage and standby-sources with showcase = true."],
+        },
+      },
     },
+    { type: "place_viewport", viewportId: "vp-e201-outage", sheetId: "sheet-e201", viewId: "view-e201-outage", center: { x: 190, y: 546 } },
 
     // ---- Sheet E-204: one panel under two registered demand rule sets (#1098) ----
     // The same panel, the same connected loads, two sets of rules a schedule can store by id. Each schedule prints the rules it used.
