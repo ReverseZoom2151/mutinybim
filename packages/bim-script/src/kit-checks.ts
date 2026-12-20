@@ -89,7 +89,7 @@ export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResul
  * are checked by default (`includeLinked: false` disables them).
  */
 
-export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure", "door_clearance", "duplicates", "nearby_family"] as const;
+export const CLASH_TYPES = ["hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure", "door_clearance", "drawings", "duplicates", "nearby_family"] as const;
 export type ClashType = (typeof CLASH_TYPES)[number];
 
 /** An absent stair has no marker. */
@@ -212,6 +212,7 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   // Contributed by the Architecture add-on (coordinationGroup "door_clearance"): MEP and components in a door's swing or landing
   // (architecture.door_clearance) or an exterior door's landing (architecture.exterior_door_landing).
   door_clearance: [],
+  drawings: ["off-linked-drawing"],
 };
 
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1, info: 2 };
@@ -219,7 +220,7 @@ const SEVERITY_RANK: Readonly<Record<Severity, number>> = { error: 0, warning: 1
 export interface ClashCheckSpec {
   /** "coordination" (default: hard and soft clashes, clearances), "default", "documents" or "issue". */
   readonly ruleset?: Ruleset;
-  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": MEP and components in a door's swing or landing; "duplicates": slabs or same-category parts on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
+  /** Filter findings to specific clash categories ("hard", "self", "soft", "clearance", "dedicated_space", "ceiling", "placement", "connectors", "junctions", "structure": member against member, precast bearing and beam ends on nothing; "door_clearance": MEP and components in a door's swing or landing; "drawings": walls and columns off a linked CAD or vector PDF drawing; "duplicates": slabs or same-category parts on one footprint and same-service pipes run twice; "nearby_family": same-level parts of one family under 1 m apart). */
   readonly types?: readonly ClashType[];
   /** Minimum severity to include ("error", "warning", or "info"). */
   readonly minSeverity?: Severity;
@@ -680,6 +681,7 @@ function evaluateScopedClashes(
     // A touched dependency can trigger a recheck without being named in its finding.
     if (involving) return f.elementIds.some(id => involving.has(id));
     const readers = affected.get(f.rule);
+    if (touched && f.dependencyIds?.some(id => touched.has(id))) return true;
     if (idSet && (touched || readers) && !f.elementIds.some(id => idSet.has(id) || readers?.has(id))) {
       return f.rule === STAIR_ARRIVAL_RULE && !!previous && f.elementIds.some(id => previous.has(id));
     }
