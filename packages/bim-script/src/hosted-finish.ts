@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  asElementId, axisRectangle, boxOf, canonicalBytes, ceilingStructureProblem, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, parseContentDigest, slabCutKinds, storedCeilingThicknessMm,
+  asElementId, axisRectangle, boxOf, canonicalBytes, ceilingStructureProblem, contentDigestOfSync, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, parseContentDigest, slabCutKinds, storedCeilingThicknessMm,
   type Box, type Command, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
-import { contentDigestOfSync } from "./content-digest";
 
 export interface HostedFinishSpec {
   readonly expectedRevision: number;

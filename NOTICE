@@ -11,7 +11,7 @@ TRADEMARKS.md and packages/bim-ui/assets/LICENSE.md.
 Third-party material included in this repository
 -------------------------------------------------------------------------------
 
-@noble/hashes (synchronous content digests for script receipts)
+@noble/hashes (synchronous content digests for review receipts)
   Copyright (c) 2022 Paul Miller. MIT License.
   https://github.com/paulmillr/noble-hashes (license included in the installed package).
 
