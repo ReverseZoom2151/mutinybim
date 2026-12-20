@@ -8,6 +8,7 @@ import {
   executeCommand,
   fittingFamilies,
   insertPartOnRun,
+  isPlumbLeg,
   len3,
   lengthText,
   levelElevationOf,
@@ -2810,9 +2811,11 @@ export const plumbing = {
       // Both ends share a floor datum and bore, so the invert difference is the centreline difference.
       const up = pipe[spec.upstream];
       const down = pipe[spec.downstream];
-      const planMm = Math.hypot(up.x - down.x, up.y - down.y);
-      const modelledDropMm = up.z - down.z;
-      const modelledRatio = planMm === 0 ? null : modelledDropMm / planMm;
+      const delta = sub3(up, down);
+      const planMm = Math.hypot(delta.x, delta.y);
+      const modelledDropMm = delta.z;
+      // Preserve the measured run but use the routing kernel's plumb classification.
+      const modelledRatio = planMm === 0 || isPlumbLeg(delta) ? null : modelledDropMm / planMm;
       if (!Number.isFinite(planMm) || !Number.isFinite(modelledDropMm) || (modelledRatio !== null && !Number.isFinite(modelledRatio))) {
         throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
       }

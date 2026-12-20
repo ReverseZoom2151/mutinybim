@@ -7,7 +7,7 @@ import { building, defineScript, plumbing, routes, runScript, sliceModel, units,
 installFirstPartyAddOns();
 
 const basis = (drop: number) => ({ drop: units.in(drop), per: units.ft(12), source: "Synthetic " + drop });
-async function review(options: Partial<DrainFallSpec> = {}, vertical = false): Promise<DrainFallReport> {
+async function review(options: Partial<DrainFallSpec> = {}, vertical = false, planResidualMm = 0): Promise<DrainFallReport> {
   const model: ModelState = { modelId: "fall", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const reports: DrainFallReport[] = [];
   const def = defineScript({
@@ -18,7 +18,7 @@ async function review(options: Partial<DrainFallSpec> = {}, vertical = false): P
         level, height: units.ft(0), domain: "pipe", size: routes.pipe(units.in(4), "pvc"),
         system: { id: "fall-test", kind: "sanitary", name: "Test drain" },
         ...(vertical ? {
-          points: [{ x: units.ft(700), y: units.ft(700) }, { x: units.ft(700), y: units.ft(700), height: units.ft(-3) }],
+          points: [{ x: units.ft(700), y: units.ft(700) }, { x: units.mm(700 * 304.8 + planResidualMm), y: units.ft(700), height: units.ft(-3) }],
         } : {
           points: [{ x: units.ft(700), y: units.ft(700) }, { x: units.ft(712), y: units.ft(700) }],
           slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points" as const,
@@ -60,6 +60,13 @@ it("matches equal ratios away from the origin without rounding a real shortage a
 
 it("reports a vertical drop without inventing a horizontal slope", async () => {
   expect(await review({ design: basis(1) }, true)).toMatchObject({ planMm: 0, modelledRatio: null, modelAgainstDesign: "unknown" });
+});
+
+it("keeps a kernel-plumb pipe with a small plan residual out of slope comparisons", async () => {
+  const report = await review({ design: basis(1), minimum: basis(2) }, true, 0.005);
+  expect(report.planMm).toBeCloseTo(0.005, 6);
+  expect(report.modelledDropMm).toBeCloseTo(914.4);
+  expect(report).toMatchObject({ modelledRatio: null, modelAgainstDesign: "unknown", designAgainstMinimum: "short" });
 });
 
 it("rejects ambiguous bindings, missing records and unsupported criteria", async () => {

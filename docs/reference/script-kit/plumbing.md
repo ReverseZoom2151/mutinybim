@@ -422,7 +422,7 @@ Read signed downstream pipe fall using explicit upstream and downstream ends. Co
 drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport
 ```
 
-Topics: signed fall, downstream, upstream, drain slope, pipe fall, design fall, reverse slope
+Topics: signed fall, downstream, upstream, drain slope, pipe fall, design fall, reverse slope, check pipe slope against minimum, minimum drain slope
 
 <details><summary>Example script</summary>
 
