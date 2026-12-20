@@ -391,7 +391,7 @@ How much of each part limit the part uses so far and what is left: sketches and 
 headroom(): { limits: readonly { limit: PartLimit; used: number; cap: number; left: number }[]; tightest: PartLimit; summary: string }
 ```
 
-Topics: headroom, part limits, sketch limit, corner limit, polygon corners, feature limit, how many sketches
+Topics: headroom, part limits, part size limit, close to a limit, sketch limit, corner limit, polygon corners, feature limit, how many sketches
 
 <details><summary>Example script</summary>
 
