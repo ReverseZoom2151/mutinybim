@@ -4675,7 +4675,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "create_text_note",
       itemId: "note-p001-fixture-count",
       ownerId: "sheet-p001",
-      at: { x: 420, y: 210 },
+      at: { x: 45, y: 108 },
       width: 340,
       paragraphs: [
         { runs: [{ text: "SHOWCASE EXERCISE: FIXTURE COUNTS", bold: true }] },
