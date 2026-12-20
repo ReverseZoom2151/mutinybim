@@ -5,7 +5,7 @@
  */
 import { checks, type ScriptContext } from "../src";
 
-const ctx = {} as ScriptContext;
+const ctx = { edit: () => undefined } as unknown as ScriptContext;
 const compare = (spec: Parameters<typeof checks.compareRegisters>[1]) => checks.compareRegisters(ctx, spec);
 
 describe("checks.compareRegisters", () => {

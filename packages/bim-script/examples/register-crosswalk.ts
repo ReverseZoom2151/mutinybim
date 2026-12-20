@@ -14,6 +14,7 @@ export default defineScript({
   run(ctx, { showcase }) {
     let schedule = "Door Schedule";
     if (!showcase) {
+      ctx.note({ publicNote: "Build three sample doors and their schedule to compare with a second reading." });
       const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
       const walls = building.walls(ctx, { level, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }],
         thickness: units.in(6), height: units.ft(9) });

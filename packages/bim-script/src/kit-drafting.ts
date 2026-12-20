@@ -10,9 +10,13 @@ import {
   arcStartEndRadius,
   chainLines,
   checkDetailView,
+  componentFormOf,
+  componentOptionProblems,
+  unitSystemOf,
   detailComponent,
   detailComponents,
   detailContentBounds,
+  dimensionChainLimitProblem,
   documentIndex,
   layoutNote,
   lineStyleFor,
@@ -22,6 +26,8 @@ import {
   rectangleLines,
   tangentEndArc,
   type Command,
+  type ComponentOptionDef,
+  type ComponentOptionValue,
   type DetailCheckReport,
   type DetailLineStyleId,
   type DraftingCategory,
@@ -171,6 +177,12 @@ export interface DraftRegionSpec extends DraftStyleSpec {
   readonly hatch?: HatchPattern;
   /** Ink tone for figure-ground hierarchy: `"ink"` (default black), `"halftone"` (mid-grey), or `"screened"` (light grey). */
   readonly tone?: RegionTone;
+  /**
+   * Shade of a solid fill (`hatch: "solid"`), 0 black to 1 white; default 0.8 (light grey). `0` is a
+   * solid black fill (a black band on a cover sheet, a poché), `0.5` a mid grey. A `tone` other than
+   * ink lightens it.
+   */
+  readonly grey?: number;
   /** Opaque white masking region hiding geometry behind it. */
   readonly masking?: boolean;
   /** Draw boundary outline around region (default true). */
@@ -189,7 +201,52 @@ export interface DraftComponentSpec extends DraftStyleSpec {
   readonly height?: Measure;
   readonly rotationDeg?: number;
   readonly mirror?: boolean;
+  /**
+   * A parametric component's options, from `drafting.catalog(ctx)` (e.g. `{ bar: "#5", hook: "180" }`,
+   * `{ studs: 3 }`, `{ wall: units.in(0.375) }`). A length option takes a `Measure`; a choice takes its
+   * value (a number is read as its text, so `hook: 180` is `"180"`). Unset options keep their defaults.
+   */
+  readonly options?: Readonly<Record<string, string | number | boolean | Measure>>;
   readonly id?: string;
+}
+
+/** One option of a parametric detail component, as `drafting.catalog` lists it. */
+export interface CatalogComponentOption {
+  readonly name: string;
+  readonly label: string;
+  readonly kind: "choice" | "count" | "length" | "flag" | "text";
+  readonly values?: readonly string[];
+  readonly min?: number;
+  readonly max?: number;
+  readonly minIn?: number;
+  readonly maxIn?: number;
+  readonly maxLength?: number;
+  readonly default: string | number | boolean;
+  readonly help?: string;
+}
+
+const inches = (mmValue: number): number => Math.round((mmValue / IN_MM) * 10000) / 10000;
+
+function catalogOptions(symbolId: string): { readonly options?: readonly CatalogComponentOption[] } {
+  const form = componentFormOf(symbolId);
+  if (!form || form.options.length === 0) return {};
+  return {
+    options: form.options.map((d): CatalogComponentOption => {
+      const base = { name: d.name, label: d.label, ...(d.help ? { help: d.help } : {}) };
+      switch (d.kind) {
+        case "choice":
+          return { ...base, kind: d.kind, values: [...d.values], default: d.default };
+        case "count":
+          return { ...base, kind: d.kind, min: d.min, max: d.max, default: d.default };
+        case "length":
+          return { ...base, kind: d.kind, minIn: inches(d.minMm), maxIn: inches(d.maxMm), default: inches(d.default) };
+        case "flag":
+          return { ...base, kind: d.kind, default: d.default };
+        case "text":
+          return { ...base, kind: d.kind, maxLength: d.maxLength, default: d.default };
+      }
+    }),
+  };
 }
 
 export interface DraftRepeatSpec extends DraftStyleSpec {
@@ -232,7 +289,7 @@ export interface DraftLeaderSpec {
 
 export interface DraftNoteSpec {
   readonly view: string;
-  /** Top-left corner of the note box (view coordinates, or paper coordinates on a sheet). */
+  /** Top-left corner of the note box: view coordinates in a view; on a sheet, paper millimetres from the sheet's top-left corner (y down). */
   readonly at: DraftPoint;
   /** Plain multi-line text (newlines become paragraphs). Provide either `text` or `paragraphs`. */
   readonly text?: string;
@@ -330,8 +387,14 @@ export interface DraftDimensionSpec {
   /** Start point (for a 2-point dimension). Provide either `from`/`to` or `points` (>= 2 points for a chain). */
   readonly from?: DraftPoint;
   readonly to?: DraftPoint;
-  /** Two or more points for a continuous chain dimension. */
+  /** Two or more points (at most 50): three or more draw one continuous chain, a dimension between each neighbouring pair. */
   readonly points?: readonly DraftPoint[];
+  /**
+   * How several `points` are measured: "continuous" (default for three or
+   * more: end to end) or "baseline" (each from the first, stacked). Two
+   * points draw one dimension unless a chain is named.
+   */
+  readonly chain?: "continuous" | "baseline";
   /** Paper-space offset from measured points to the dimension line (default `units.in(0.35)`). */
   readonly offset?: Measure;
   readonly kind?: "linear" | "aligned";
@@ -393,6 +456,29 @@ function mm(m: Measure, what: string): number {
 
 function ptMm(p: DraftPoint, what: string): Vec2 {
   return { x: mm(p.x, `${what}.x`), y: mm(p.y, `${what}.y`) };
+}
+
+const isMeasure = (v: unknown): v is Measure => typeof v === "object" && v !== null && "kind" in v && "value" in v;
+
+/** A script's component options as stored: lengths in mm, choices as text; refused in words when the component doesn't take them. */
+function componentOptionsOf(ctx: ScriptContext, symbol: string, given: Readonly<Record<string, string | number | boolean | Measure>>): Record<string, ComponentOptionValue> {
+  return onWorking(ctx, "drafting.component", (model) => {
+    const form = componentFormOf(symbol);
+    const byName = new Map<string, ComponentOptionDef>((form?.options ?? []).map((d) => [d.name, d]));
+    const out: Record<string, ComponentOptionValue> = {};
+    for (const [name, value] of Object.entries(given)) {
+      const def = byName.get(name);
+      if (def?.kind === "length") {
+        if (!isMeasure(value)) throw new ScriptRunError(`drafting.component: option "${name}" of "${symbol}" is a length; pass units.in(…) or units.mm(…), not ${JSON.stringify(value)}.`);
+        out[name] = mm(value, `component.options.${name}`);
+      } else if (isMeasure(value)) {
+        throw new ScriptRunError(`drafting.component: option "${name}" of "${symbol}" is not a length; pass ${def?.kind === "count" ? "a whole number" : def?.kind === "flag" ? "true or false" : "its value as text"}.`);
+      } else out[name] = def?.kind === "choice" && typeof value === "number" ? String(value) : value;
+    }
+    const problems = componentOptionProblems(symbol, form, out, unitSystemOf(model));
+    if (problems.length > 0) throw new ScriptRunError(`drafting.component: ${problems.join(" ")} (drafting.catalog(ctx) lists each component's options.)`);
+    return out;
+  });
 }
 
 function resolveOwner(model: ModelState, ref: string, caller: string): OwnerInfo {
@@ -754,7 +840,7 @@ export const drafting = {
     return itemId;
   },
 
-  /** Draws a CAD hatched/filled or opaque white masking region (accepts `points` or `rect`, plus `hatch` and `tone`). */
+  /** Draws a CAD hatched/filled or opaque white masking region (accepts `points` or `rect`, plus `hatch`, `tone` and, for a solid fill, `grey`: 0 black to 1 white). */
   region(ctx: ScriptContext, spec: DraftRegionSpec): string {
     const owner = ownerOf(ctx, spec.view, "drafting.region");
     let pts: Vec2[];
@@ -771,6 +857,11 @@ export const drafting = {
     } else {
       throw new ScriptRunError("drafting.region requires `points` (>= 3 vertices) or `rect`.");
     }
+    if (spec.grey !== undefined) {
+      if (typeof spec.grey !== "number" || !Number.isFinite(spec.grey) || spec.grey < 0 || spec.grey > 1) throw new ScriptRunError(`drafting.region: grey is a shade from 0 (black) to 1 (white); it is ${String(spec.grey)}.`);
+      if (spec.masking) throw new ScriptRunError("drafting.region: a masking region is always white; drop grey, or drop masking for a solid fill.");
+      if ((spec.hatch ?? "diagonal") !== "solid") throw new ScriptRunError(`drafting.region: grey shades a solid fill; set hatch: "solid" (the hatch is "${spec.hatch ?? "diagonal"}").`);
+    }
     const itemId = spec.id ?? ctx.id("reg");
     const spacingMm = spec.spacing ? mm(spec.spacing, "region.spacing") : undefined;
     ctx.edit({
@@ -783,6 +874,7 @@ export const drafting = {
         pattern: spec.masking ? "solid" : (spec.hatch ?? "diagonal"),
         ...(spec.masking ? { masking: true } : {}),
         ...(spec.tone ? { tone: spec.tone } : {}),
+        ...(spec.grey !== undefined ? { grey: spec.grey } : {}),
         ...(spec.boundary !== undefined ? { boundary: spec.boundary } : {}),
         ...(spacingMm !== undefined ? { spacingMm } : {}),
       },
@@ -799,6 +891,7 @@ export const drafting = {
       const available = onWorking(ctx, "drafting.component", () => detailComponents().map((c) => c.id));
       throw new ScriptRunError(`drafting.component: unknown symbol "${spec.symbol}". Available: ${available.slice(0, 20).join(", ")}${available.length > 20 ? "…" : ""} (call drafting.catalog(ctx) for all).`);
     }
+    const options = spec.options ? componentOptionsOf(ctx, spec.symbol, spec.options) : undefined;
     const itemId = spec.id ?? ctx.id("cmp");
     ctx.edit({
       type: "add_drawing_item",
@@ -812,6 +905,7 @@ export const drafting = {
         ...(spec.height ? { heightMm: mm(spec.height, "component.height") } : {}),
         ...(spec.rotationDeg !== undefined ? { rotationDeg: spec.rotationDeg } : {}),
         ...(spec.mirror ? { mirror: true } : {}),
+        ...(options && Object.keys(options).length > 0 ? { options } : {}),
       },
       ...styleProps(spec),
     });
@@ -1149,9 +1243,14 @@ export const drafting = {
     } else {
       throw new ScriptRunError("drafting.dimension requires `from` and `to`, or `points` (>= 2 points).");
     }
+    const limit = dimensionChainLimitProblem(pts.length);
+    if (limit) throw new ScriptRunError(`drafting.dimension: ${limit}`);
+    if (spec.chain !== undefined && spec.chain !== "continuous" && spec.chain !== "baseline") throw new ScriptRunError('drafting.dimension: chain is "continuous" or "baseline".');
+    const chain = spec.chain ?? (pts.length > 2 ? "continuous" : undefined);
     const itemId = spec.id ?? ctx.id("dim");
     const dim: DimOf = {
       kind: spec.kind ?? "aligned",
+      ...(chain ? { chain } : {}),
       offsetMm: spec.offset ? mm(spec.offset, "dimension.offset") : 0.35 * IN_MM,
       ...(spec.direction ? { direction: spec.direction } : {}),
       ...(spec.refs ? { refs: spec.refs } : {}),
@@ -1191,7 +1290,16 @@ export const drafting = {
 
   /** Lists all available 2D detail components (kernel + active discipline packs), hatch patterns, region tones, line styles, patterns, weights, and leader arrows. */
   catalog(ctx: ScriptContext): {
-    readonly components: readonly { readonly id: string; readonly name: string; readonly category: string; readonly widthIn: number; readonly heightIn: number; readonly linear: boolean }[];
+    readonly components: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly category: string;
+      readonly widthIn: number;
+      readonly heightIn: number;
+      readonly linear: boolean;
+      /** A parametric component's options (pass them as `drafting.component({ options })`); length bounds and defaults in inches. */
+      readonly options?: readonly CatalogComponentOption[];
+    }[];
     readonly hatchPatterns: readonly HatchPattern[];
     readonly regionTones: readonly RegionTone[];
     readonly lineStyles: readonly { readonly id: DetailLineStyleId; readonly name: string }[];
@@ -1207,6 +1315,7 @@ export const drafting = {
         widthIn: Math.round((c.widthMm / IN_MM) * 100) / 100,
         heightIn: Math.round((c.heightMm / IN_MM) * 100) / 100,
         linear: c.linear === true,
+        ...catalogOptions(c.id),
       })),
     );
     return {

@@ -4,12 +4,14 @@ import { finish, refuse, type ExecuteResult } from "../command-core";
 import { TrackedReader, requireKind } from "../model";
 import { draftElements } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
+import { drawnWidth } from "./pipe/geometry";
 import { widthAxisFor, type Ring } from "./fittings/geometry";
 import { add3, connectorSize, dot3, len3, p3, partConnector, portInfo, round3, scale3, sub3, unit3, withLink } from "./geometry";
 import { floorForPiece, frameShiftMm, levelsByHeight, partitionOnFloor } from "./levels-across";
 import { systemRules, sizeLabel } from "./rules";
 import type { RunPoint, RunSegment, RunSize } from "./types";
 import { partLabelOf, runLabel } from "./validate";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Flexible duct: the short, bendable round duct from a branch's open end
@@ -34,7 +36,7 @@ export const FLEX_LENGTH_WARNING_MM = 6 * MM_PER_FT;
 /** Hard limit: past this it isn't a flex connection any more; route duct. */
 export const FLEX_LENGTH_LIMIT_MM = 25 * MM_PER_FT;
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const flexCommandSchemas = [
   z.object({
@@ -117,7 +119,7 @@ export function flexLengthMm(seg: Pick<RunSegment, "start" | "end" | "flex">): n
 /** Cross-section rings along a flex segment (for the 3D mesh and the printed solid). */
 export function flexRings(seg: Pick<RunSegment, "start" | "end" | "flex" | "size">): Ring[] {
   const pts = flexPoints(seg);
-  const r = (seg.size.shape === "round" ? seg.size.diameter : seg.size.shape === "pipe" ? seg.size.nominalMm : seg.size.shape === "conduit" ? seg.size.tradeSizeMm : seg.size.width) / 2;
+  const r = (seg.size.shape === "pipe" ? seg.size.nominalMm : drawnWidth(seg.size)) / 2;
   let prevA = p3(0, 1, 0);
   return pts.map((c, i) => {
     const before = pts[Math.max(0, i - 1)] ?? c;
@@ -131,8 +133,8 @@ export function flexRings(seg: Pick<RunSegment, "start" | "end" | "flex" | "size
   });
 }
 
-/** Plan linework of a flex segment: both edges of the curve, with ticks across it every few inches (how flex is drawn). */
-export function flexPlanLines(seg: Pick<RunSegment, "start" | "end" | "flex" | "size">): Array<[Vec2, Vec2, "edge" | "tick"]> {
+/** Full plan centreline, including the connected ends and omitting coincident drops. */
+export function flexPlanPoints(seg: Pick<RunSegment, "start" | "end" | "flex">): Vec2[] {
   // Collapse coincident XY points where the flex turns straight down into a vertical neck so edges never pinch to a point.
   const raw = flexPoints(seg).map((q) => ({ x: q.x, y: q.y }));
   const pts: Vec2[] = [];
@@ -140,6 +142,12 @@ export function flexPlanLines(seg: Pick<RunSegment, "start" | "end" | "flex" | "
     const prev = pts[pts.length - 1];
     if (!prev || Math.hypot(q.x - prev.x, q.y - prev.y) >= 2) pts.push(q);
   }
+  return pts;
+}
+
+/** Plan linework of a flex segment: both edges of the curve, with ticks across it every few inches (how flex is drawn). */
+export function flexPlanLines(seg: Pick<RunSegment, "start" | "end" | "flex" | "size">): Array<[Vec2, Vec2, "edge" | "tick"]> {
+  const pts = flexPlanPoints(seg);
   if (pts.length < 2) return [];
   const half = (seg.size.shape === "round" ? seg.size.diameter : 200) / 2;
   const out: Array<[Vec2, Vec2, "edge" | "tick"]> = [];

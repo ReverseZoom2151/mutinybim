@@ -1,13 +1,15 @@
 import { z } from "zod";
+import { CONTENT_DIGEST_RE } from "../authorship/canonical";
 import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { documentIndex } from "../commands/views";
 import { TrackedReader } from "../model";
 import { draftElements, elementOrder, elementValues, isFrozenElements } from "../store";
 import { organizationMembersOf } from "./members";
-import { phaseName, phaseOrderProblem } from "./phase-order";
+import { laterPhaseWork, laterPhaseWorkWarning, phaseName, phaseOrderProblem } from "./phase-order";
 import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
 import { operatingScheduleIssues, operatingScheduleSchema, performanceCurveIssues, performanceCurveSchema } from "../performance";
+import { routingZoneRuleProblems, routingZoneRuleSchema } from "../policy/routing-zones";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import {
   ANNOTATION_TEXT_STYLES_FEATURE,
@@ -27,6 +29,7 @@ import {
   TEXT_STYLE_BACKGROUNDS,
   TEXT_STYLE_ROLES,
   ORGANIZATION_PARTITION,
+  ORGANIZATION_ROUTING_ZONES_ID,
   ORGANIZATION_SETTINGS_ID,
   PHASE_DISPLAYS,
   PHASE_STATUSES,
@@ -74,6 +77,15 @@ import {
   type ProjectParameterDef,
 } from "../project-parameters";
 import type { ProjectParameterEntry } from "./model";
+import {
+  PROJECT_PUBLICATION_FEATURE,
+  isPublicationRegistryKey,
+  preparePublicationReview,
+  projectPublicationClaimsSchema,
+  publicationDraftSchema,
+  publicationRegistryKey,
+} from "../project-publication";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Commands that edit groups, phases and phase filters, set the active group
@@ -83,7 +95,7 @@ import type { ProjectParameterEntry } from "./model";
  * `deleted` flag so undo brings it back with its id.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const name = z.string().trim().min(1).max(80);
 const color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colours are #rrggbb");
 const MAX_ORGANIZATION_IDS = 50000;
@@ -110,7 +122,7 @@ const tagStyleExtras = {
   /** Opaque paper-white background mask behind the tag head. */
   mask: z.boolean().optional(),
   /** Model Text Type id; "" clears on update. */
-  textStyleId: z.string().max(200).optional(),
+  textStyleId: z.string().max(ELEMENT_ID_MAX_LENGTH).optional(),
   /** Side-by-side compartment templates (e.g. `["{mark}", "{value}"]`); [] clears on update. */
   columns: z.array(z.string().trim().min(1).max(120)).max(6).readonly().optional(),
 };
@@ -308,6 +320,13 @@ export const organizationCommandSchemas = [
       .max(40)
       .optional(),
   }),
+  z.object({
+    type: z.literal("set_project_publication"),
+    claims: projectPublicationClaimsSchema,
+    draft: publicationDraftSchema.optional(),
+    expectedRevision: z.number().int().min(0),
+    reviewDigest: z.string().regex(CONTENT_DIGEST_RE),
+  }),
   /** Save or update a project-embedded operating schedule (`organization:performance_data_1`). */
   z.object({
     type: z.literal("upsert_operating_schedule"),
@@ -329,6 +348,11 @@ export const organizationCommandSchemas = [
   z.object({
     type: z.literal("delete_performance_curve"),
     key: z.string().trim().min(1).max(120),
+  }),
+  /** Set or replace the project's spatial containment and routing-zone policy rules (empty list clears them). */
+  z.object({
+    type: z.literal("set_routing_zone_rules"),
+    rules: z.array(routingZoneRuleSchema).max(200),
   }),
 ] as const;
 
@@ -462,7 +486,12 @@ function liveFilter(org: Organization, filterId: string): Resolved<PhaseFilterEn
 }
 
 function mustBeNewId(edit: Edit, elementId: string): void {
-  if (edit.model.elements[elementId] || [...DEFAULT_GROUPS, ...DEFAULT_PHASES, ...DEFAULT_PHASE_FILTERS, ...DEFAULT_TAG_STYLES].some((d) => d.id === elementId) || elementId === ORGANIZATION_SETTINGS_ID) {
+  if (
+    edit.model.elements[elementId] ||
+    [...DEFAULT_GROUPS, ...DEFAULT_PHASES, ...DEFAULT_PHASE_FILTERS, ...DEFAULT_TAG_STYLES].some((d) => d.id === elementId) ||
+    elementId === ORGANIZATION_SETTINGS_ID ||
+    elementId === ORGANIZATION_ROUTING_ZONES_ID
+  ) {
     refuse("already_exists", `${elementId} is already used; choose a new id`, [asElementId(elementId)]);
   }
 }
@@ -475,6 +504,13 @@ function phaseOrderAfter(org: Organization, after: string | null | undefined, se
   const i = others.findIndex((p) => p.id === after);
   if (i < 0) refuse("element_not_found", `There is no phase "${after}" to put it after.`, [asElementId(after)]);
   return orderBetween(others[i]?.entry.order, others[i + 1]?.entry.order);
+}
+
+/** The live phase right before `order`, skipping `self`. */
+function phaseJustBefore(org: Organization, order: number, self: string | null): { readonly id: string; readonly name: string } | undefined {
+  let best: Resolved<PhaseEntry> | undefined;
+  for (const p of org.phases) if (p.id !== self && p.entry.order < order) best = p;
+  return best ? { id: best.id, name: best.entry.name } : undefined;
 }
 
 /** Elements that would be demolished before (or without being) created; a plain refusal if any. */
@@ -666,8 +702,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
       case "create_phase": {
         mustBeNewId(edit, command.phaseId);
         uniqueName(org.phases, command.name, null, "phase");
-        edit.putEntry(command.phaseId, { type: "phase", name: command.name, order: phaseOrderAfter(org, command.after, null) });
-        return edit.done();
+        const order = phaseOrderAfter(org, command.after, null);
+        edit.putEntry(command.phaseId, { type: "phase", name: command.name, order });
+        // Saved either way (a later phase holding new work is normal); said, so nobody is surprised by a view that draws less.
+        const hidden = laterPhaseWorkWarning(command.name, laterPhaseWork(model, org, command.phaseId, order), phaseJustBefore(org, order, null));
+        return edit.done(hidden ? [hidden] : []);
       }
       case "update_phase": {
         const p = livePhase(org, command.phaseId);
@@ -675,7 +714,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         const order = command.after === undefined ? p.entry.order : phaseOrderAfter(org, command.after, p.id);
         if (order !== p.entry.order) checkReorder(model, org, p.id, order);
         edit.putEntry(p.id, { ...p.entry, ...(command.name !== undefined ? { name: command.name } : {}), order });
-        return edit.done();
+        if (order >= p.entry.order) return edit.done();
+        // Moved earlier: only the phases it now comes before are news.
+        const wasLater = new Set(org.phases.filter((q) => q.entry.order > p.entry.order).map((q) => q.id));
+        const hidden = laterPhaseWorkWarning(command.name ?? p.entry.name, laterPhaseWork(model, org, p.id, order, wasLater), phaseJustBefore(org, order, p.id));
+        return edit.done(hidden ? [hidden] : []);
       }
       case "delete_phase": {
         const p = livePhase(org, command.phaseId);
@@ -877,6 +920,8 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         return unpinFirmDiscipline(edit, command);
       case "set_project_parameters":
         return setProjectParameters(edit, command);
+      case "set_project_publication":
+        return setProjectPublication(edit, command);
       case "upsert_operating_schedule":
         return upsertOperatingSchedule(edit, command);
       case "delete_operating_schedule":
@@ -885,8 +930,23 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         return upsertPerformanceCurve(edit, command);
       case "delete_performance_curve":
         return deletePerformanceCurve(edit, command);
+      case "set_routing_zone_rules":
+        return setRoutingZoneRules(edit, command);
     }
   });
+}
+
+function setRoutingZoneRules(edit: Edit, command: Extract<OrganizationCommand, { type: "set_routing_zone_rules" }>): ExecuteResult {
+  const problems = routingZoneRuleProblems(command.rules);
+  if (problems.length > 0) refuse("invalid_value", problems[0] ?? "Invalid routing-zone rule", []);
+  const existing = edit.org.stored.get(ORGANIZATION_ROUTING_ZONES_ID);
+  if (command.rules.length === 0) {
+    if (!existing || existing.deleted) return edit.done(["No routing-zone rules configured"]);
+    edit.putEntry(ORGANIZATION_ROUTING_ZONES_ID, { type: "routing_zone_rules", rules: [] }, true);
+    return edit.done(["Project routing-zone rules cleared"]);
+  }
+  edit.putEntry(ORGANIZATION_ROUTING_ZONES_ID, { type: "routing_zone_rules", rules: [...command.rules] });
+  return edit.done([`${plural(command.rules.length, "routing-zone rule")} saved`]);
 }
 
 function fnv1aHex(raw: string): string {
@@ -963,6 +1023,7 @@ function setProjectParameters(edit: Edit, command: Extract<OrganizationCommand, 
   if (entries.length === 0) refuse("invalid_value", "Say which project facts to set", []);
   for (const [key, raw] of entries) {
     const recordId = projectParameterId(key);
+    if (isPublicationRegistryKey(key)) refuse("invalid_value", "Use the reviewed publication metadata command for this field", [asElementId(recordId)]);
     const own = defined.get(key);
     const standard = standardProjectParameter(key);
     if (own && standard) refuse("invalid_value", `${standard.label} is a standard project fact; it can't be redefined`, [asElementId(recordId)]);
@@ -986,6 +1047,34 @@ function setProjectParameters(edit: Edit, command: Extract<OrganizationCommand, 
     summary.push(`${def.label}: ${parsed.value}`);
   }
   return edit.done(summary);
+}
+
+function setProjectPublication(edit: Edit, command: Extract<OrganizationCommand, { type: "set_project_publication" }>): ExecuteResult {
+  if (!peerReads(PROJECT_PARAMETERS_FEATURE) || !peerReads(PROJECT_PUBLICATION_FEATURE)) {
+    refuse("invalid_value", "This model server does not keep publication evidence yet", []);
+  }
+  if (edit.model.revision !== command.expectedRevision) refuse("invalid_value", "The model changed after this publication review. Review it again", []);
+  const prepared = (() => {
+    try { return preparePublicationReview(edit.model, command); }
+    catch (error) { return refuse("invalid_value", error instanceof Error ? error.message : "The publication review could not be read", []); }
+  })();
+  if (prepared.report.digest !== command.reviewDigest) refuse("invalid_value", "The publication facts or target draft changed after review", []);
+  if (!prepared.claims.length && !prepared.report.draft) refuse("invalid_value", "Review at least one publication field or a new draft", []);
+  for (const claim of prepared.claims) {
+    const key = publicationRegistryKey(claim.field);
+    const recordId = projectParameterId(key);
+    const prior = edit.model.elements[recordId];
+    if (prior && (prior.kind !== "organization" || prior.entry.type !== "project_parameter" || prior.entry.key !== key || prior.entry.publication?.field !== claim.field)) {
+      refuse("already_exists", "Another project record already uses this publication field. Resolve the conflict before saving.", [asElementId(recordId)]);
+    }
+    const record = ((): ProjectParameterEntry => {
+      if (claim.state !== "confirmed") return { type: "project_parameter", key, value: "", publication: claim };
+      const { value, ...publication } = claim;
+      return { type: "project_parameter", key, value, publication };
+    })();
+    if (!prior || prior.deleted || canonicalJson(prior.entry) !== canonicalJson(record)) edit.putEntry(recordId, record);
+  }
+  return edit.done(["Recorded reviewed publication evidence"]);
 }
 
 /** Setup entries go only to peers that store them (mixed-version: tolerant readers, strict writers). */
