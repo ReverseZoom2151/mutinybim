@@ -3477,7 +3477,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
     {
       type: "create_text_note", itemId: "note-a103-registers", ownerId: "sheet-a103",
-      at: { x: 55, y: 545 }, width: 325, textSize: 2.5,
+      at: { x: 125, y: 335 }, width: 215, textSize: 2.5,
       paragraphs: [{ runs: [{ text: "Run register-crosswalk with showcase set to true. Compare D101 through D103 with the sample transcription and review discrepancies against the drawing." }] }],
     },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
