@@ -3823,7 +3823,36 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "Aligned references are not connections. This review does not select, size or approve equipment." }] },
       ],
     },
-    // The wall-device-trial kit example: a local trial on the working copy and a part type defined inline.
+    // Show only the retained placement from wall-device-trial, outside the campus and hidden on other views.
+    { type: "create_group", groupId: "group-g058-trial", name: "G-058 Wall device", defaultVisibility: "hide" },
+    {
+      type: "create_element", elementId: "g058-wall", kind: "wall", levelId: "L1",
+      placement: { kind: "line", start: pt(528000, -520000), end: pt(530000, -520000) },
+      size: { thicknessMm: 150, heightMm: 2600 },
+    },
+    {
+      type: "place_part", partId: "g058-station", typeId: "g058.sample.pull-station", levelId: "L1",
+      position: pt(529200, -519925), offsetMm: 1100, mark: "PS-1",
+      host: { kind: "wall_face", elementId: "g058-wall", stationMm: 1200, side: 1 },
+      partType: {
+        familyName: "Sample pull station", typeName: "Training box", category: "electrical_device", hosting: "wall_face",
+        typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+        geometry: [{ kind: "box", center: [0, 30, 0], size: [110, 60, 140] }],
+        symbol: [{ kind: "rect", center: [0, 30], size: [110, 60] }],
+        source: { kind: "builtin", libraryVersion: "showcase" },
+      },
+    },
+    { type: "assign_elements_to_group", groupId: "group-g058-trial", ids: ["g058-wall", "g058-station"] },
+    {
+      type: "create_view", viewId: "view-g058-trial", name: "G-058 Retained wall device", viewType: "floor_plan",
+      crop: { min: pt(527500, -520500), max: pt(530500, -519500) },
+      props: { level: "Level 1", scale: 6, discipline: "electrical", groupDisplay: { "group-g058-trial": "show" }, hiddenCategories: ["part_marks", "grids"] },
+    },
+    {
+      type: "add_drawing_item", itemId: "tag-g058-station", ownerId: "view-g058-trial", shape: "tag",
+      points: [pt(529510, -519670)], tag: { elementId: "g058-station", template: "mark", leader: true, textSizeMm: 4 },
+    },
+    { type: "place_viewport", viewportId: "vp-g058-trial", sheetId: "sheet-g058", viewId: "view-g058-trial", center: pt(370, 375) },
     {
       type: "create_text_note",
       itemId: "note-g058-wall-device-trial",
@@ -3833,7 +3862,7 @@ function buildShowcase(modelId: string): ModelState {
       textSize: 4,
       paragraphs: [
         { runs: [{ text: "WALL DEVICE TRIAL", bold: true }] },
-        { runs: [{ text: "Preview wall-device-trial on a disposable copy. It places a sample pull station, discards that trial with ctx.history.undo, and keeps one at 1,200 mm along a new sample wall." }] },
+        { runs: [{ text: "The wall-device-trial example uses ctx.history.undo to discard the 350 mm trial. The plan below shows PS-1 retained at 1,200 mm from the left end of the wall." }] },
         { runs: [{ text: "The pull station type is defined inline in equipment.place. The back of its box touches the wall finish face." }] },
         { runs: [{ text: "The trial never leaves the script run. To take back a saved revision of your own, use branches.undo." }] },
       ],

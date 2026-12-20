@@ -5,14 +5,23 @@
  * clear space, off the native subsystem review note above it and off everything
  * else on the sheet.
  */
-import { buildSheetSceneFor } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, sheetProof } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
 
 const GAP_MM = 2;
 
-it("the G-058 wall device trial note names the example and prints clear of the sheet's other notes", () => {
+it("G-058 shows only the retained wall device with a live mark and clear notes", () => {
   const model = createShowcaseDemoModel("showcase-g058-wall-device-trial");
   const scene = buildSheetSceneFor(model, "sheet-g058", { projectName: "Showcase" });
+  const devices = Object.values(model.elements).filter(e => e.kind === "part" && e.typeId === "g058.sample.pull-station");
+  expect(devices).toHaveLength(1);
+  expect(devices[0]).toMatchObject({
+    kind: "part", id: "g058-station", mark: "PS-1", offsetMm: 1100,
+    host: { kind: "wall_face", elementId: "g058-wall", side: 1, stationMm: 1200 },
+  });
+  expect(model.elements["g058-wall"]).toMatchObject({ kind: "wall", groupId: "group-g058-trial" });
+  expect(scene.primitives.filter(p => p.kind === "text" && p.text === "PS-1")).toHaveLength(1);
+  expect(sheetProof(model, "sheet-g058").findings).toEqual([]);
   const blocks = scene.textBlocks ?? [];
   const printed = blocks.find((b) => b.itemId === "note-g058-wall-device-trial");
   if (!printed) throw new Error("The wall device trial note does not print on G-058");
