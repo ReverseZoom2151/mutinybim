@@ -2984,7 +2984,7 @@ Review a strictly interior flat rectangular cloud finish in an exact saved nativ
 reviewHostedFinish(ctx: ScriptContext, spec: HostedFinishSpec): HostedFinishResult
 ```
 
-Topics: ceiling, room-hosted finish, section, upper slab, headroom, approval
+Topics: ceiling, room-hosted finish, room ceiling, ceiling under slab, ceiling gap, section, upper slab, headroom, approval
 
 <details><summary>Example script</summary>
 
