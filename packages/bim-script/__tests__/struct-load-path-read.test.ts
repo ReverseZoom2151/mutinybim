@@ -168,6 +168,8 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
       expect(to(support.load.total, "lbf")).toBeCloseTo(reactionLb + 12 * 33, 2);
     }
     expect(lp!.basis).toContain("Deck and footing self-weight are excluded");
+    expect(lp!.basis).toContain("Only equipment with a modeled weight and a load path contributes");
+    expect(lp!.basis).toContain("licensed structural engineer");
     expect(lp!.unsupportedBeamEnds).toEqual([]);
     // The same numbers the host computes on the whole model (detached: the report is plain data).
     expect(JSON.parse(JSON.stringify(lp))).toEqual(JSON.parse(JSON.stringify(structuralLoadPath(model))));
@@ -239,6 +241,6 @@ describe("struct.load_path: the load path read from a script (#79)", () => {
   });
 });
 
-it.each(["S-301", "unsupported beam ends", "check beam deflection"])("finds the load path example by %s", (query) => {
+it.each(["S-301", "unsupported beam ends", "check beam deflection", "beam deflection"])("finds the load path example by %s", (query) => {
   expect(searchReference(query, 3).map((hit) => hit.name)).toContain("structural-load-path");
 });

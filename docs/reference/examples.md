@@ -8403,7 +8403,7 @@ export default defineScript({
 });
 ```
 
-## Structural load path
+## Structural load path and beam deflection
 
 A two-beam steel frame (two W16x26 beams on four W10x33 columns and pad footings, under an office floor deck), then reads it back with ctx.read("struct.load_path") and reports each beam's end reactions and deflection and each footing's load.
 
