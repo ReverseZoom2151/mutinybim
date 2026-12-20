@@ -1,5 +1,5 @@
 // Idea 180: ratings written as durations read into minutes, keeping the text as written.
-import { readDurationText, sameDuration } from "@permitzip/bim-units";
+import { readDurationText } from "@permitzip/bim-units";
 
 describe("readDurationText (idea 180)", () => {
   it("reads minutes and hours, written the ways ratings are written, and keeps the text", () => {
@@ -27,12 +27,5 @@ describe("readDurationText (idea 180)", () => {
     for (const text of ["60-", "1.5 1/2 hr", "9".repeat(307) + " hours", "1/" + "9".repeat(310) + " min"]) {
       expect(readDurationText(text)).toEqual({ s: "unreadable", source: text });
     }
-  });
-
-  it("60 min and 1 h are the same duration; a bare number matches nothing", () => {
-    expect(sameDuration("60 min", "1 h")).toBe(true);
-    expect(sameDuration("1-hour", "60 minutes")).toBe(true);
-    expect(sameDuration("45 min", "1 h")).toBe(false);
-    expect(sameDuration("60", "60 min")).toBe(false);
   });
 });

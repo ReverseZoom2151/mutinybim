@@ -38,10 +38,3 @@ export function readDurationText(value: unknown): DurationReading {
   if (!Number.isFinite(minutes)) return { s: "unreadable", source };
   return { s: "minutes", minutes, source, unit: hours ? "h" : "min" };
 }
-
-/** True only when both read as durations and they are the same length of time ("60 min" and "1 h"). */
-export function sameDuration(a: unknown, b: unknown): boolean {
-  const x = readDurationText(a);
-  const y = readDurationText(b);
-  return x.s === "minutes" && y.s === "minutes" && Math.abs(x.minutes - y.minutes) < 1e-9;
-}

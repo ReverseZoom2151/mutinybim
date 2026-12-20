@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
-import { elementValues, payloadDigest, takeoffScheduleDefinition, utf8Bytes, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { elementValues, OPENING_SILL_KEY, payloadDigest, takeoffScheduleDefinition, utf8Bytes, type Command, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, UTILITY_MATERIAL, UTILITY_SERVICE } from "@permitzip/bim-pack-civil";
 import { ROOF_ORDINARY_USE } from "@permitzip/bim-pack-structural";
@@ -410,10 +410,17 @@ export function showcaseDataHall(): readonly Command[] {
   ];
 
   // =========================================================================
-  // Building B UPS-Backed LED Luminaires (passing IES normal + NFPA 101 egress across all 10 rooms)
+  // Building B Battery-Backed LED Luminaires (passing IES normal + NFPA 101 egress across all 10 rooms)
   // Every luminaire kept >= 750 mm (2.5') clear of all structural columns!
   // =========================================================================
-  const led = (id: string, xFt: number, yFt: number, mark: string): Command => ({
+  // Fictional ratings preserve the demonstration's initial output and 90-minute preview.
+  const demoBattery = {
+    "electrical.emergency_mode": "battery_pack",
+    "electrical.emergency_runtime_min": 90,
+    "electrical.emergency_end_factor": 0.6,
+  };
+  type Placement = Extract<Command, { type: "place_part" }>;
+  const led = (id: string, xFt: number, yFt: number, mark: string): Placement => ({
     type: "place_part",
     partId: id,
     typeId: SHOWCASE_TROFFER_2X4.id,
@@ -424,7 +431,7 @@ export function showcaseDataHall(): readonly Command[] {
     values: { control_type: "0-10v", emergency: true, emergency_mode: "unswitched", type_mark: "F2E" },
   });
 
-  const luminaires: Command[] = [
+  const luminaires: Placement[] = [
     // Data Hall 01 (x=112..160, y=-4..52): 5×5 grid centered squarely over the open aisles (passes IES normal + NFPA 101 egress)
     ...[115.5, 125.5, 136, 146.5, 156.5].flatMap((x, xi) =>
       [-0.5, 11, 20.5, 35, 48.5].map((y, yi) => led(`lt-dc-dh1-${xi}-${yi}`, x, y, `FD1-${xi * 5 + yi + 1}`)),
@@ -470,6 +477,8 @@ export function showcaseDataHall(): readonly Command[] {
     ...[217, 227].flatMap((x, xi) =>
       [0, 7, 14, 20].map((y, yi) => led(`lt-dc-off-${xi}-${yi}`, x, y, `FOF-${xi * 4 + yi + 1}`)),
     ),
+  ];
+  const sconces: Placement[] = [
     // Exterior emergency exit-discharge sconces above all 4 exterior doors (NFPA 101 §7.9.2.1; >= 20' inside parcel PL!)
     { type: "place_part", partId: "lt-dh-ext-1", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(168 * FT, DC_Y0 - 0.6 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 270, mark: "XFD-1", values: { emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
     { type: "place_part", partId: "lt-dh-ext-2", typeId: SHOWCASE_EXTERIOR_SCONCE.id, levelId: "L1", position: pt(DC_X0 - 0.6 * FT, 10 * FT), offsetMm: Math.round(9.0 * FT), rotationDeg: 180, mark: "XFD-2", values: { emergency: true, emergency_mode: "unswitched", type_mark: "F4E" } },
@@ -771,7 +780,7 @@ export function showcaseDataHall(): readonly Command[] {
     { type: "create_element_type", typeId: "type-wall-dc-corten", name: "Exterior Wall — Weathered Corten Architectural Steel", forKinds: ["wall"], values: { "material.id": "architecture.corten_steel", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
     { type: "create_element_type", typeId: "type-wall-dc-charcoal", name: "Exterior Wall — Charcoal Matte Metal Portal Cladding", forKinds: ["wall"], values: { "material.id": "architecture.charcoal_metal", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
     { type: "create_element_type", typeId: "type-slab-dc-canopy", name: "Architectural Entry Canopy — Dark Bronze Metal", forKinds: ["slab"], values: { "material.id": "architecture.bronze_mullion" } },
-    { type: "create_element_type", typeId: "type-slab-dc-sog", name: 'Data Hall Ground Slab — 10" Reinforced Concrete (R-10 Perim.)', forKinds: ["slab"], values: { "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.42, "architecture.r_value": 1.76 } },
+    { type: "create_element_type", typeId: "type-slab-dc-sog", name: 'Data Hall Ground Slab — Reinforced Concrete (R-10 Perim.)', forKinds: ["slab"], values: { "material.id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.42, "architecture.r_value": 1.76 } },
 
     // Building B Slabs, Honed Limestone Entry Plaza, Cantilevered Dark-Bronze Entry Canopy & Outdoor Yard Pad
     {
@@ -922,7 +931,9 @@ export function showcaseDataHall(): readonly Command[] {
     {
       type: "set_element_values",
       elementIds: ["win-dh-lobby-w", "win-dh-lobby-e", "win-dh-noc-s1", "win-dh-noc-s2", "win-dh-noc-e1", "win-dh-noc-e2"],
-      values: { "architecture.window_partitioning": "TRIPLE_PANEL_VERTICAL", "architecture.sill_height": Math.round(1.0 * FT), "material.id": "architecture.bronze_mullion" },
+      // The sill the model reads is opening.sill_mm (else 900 mm). At 1 ft the 9 ft
+      // glazing heads out at the NOC and office's 10 ft ceilings instead of above them.
+      values: { "architecture.window_partitioning": "TRIPLE_PANEL_VERTICAL", [OPENING_SILL_KEY]: Math.round(1.0 * FT), "material.id": "architecture.bronze_mullion" },
     },
 
     // 10 Real Mission-Critical Data Center Program Spaces
@@ -938,15 +949,33 @@ export function showcaseDataHall(): readonly Command[] {
         { spaceId: "sp-216", levelId: "L1", number: "216", name: "SECURITY MANTRAP", use: storageUse, ceilingHeightMm: 3353, outline: [pt(160 * FT, -4 * FT), pt(176 * FT, -4 * FT), pt(176 * FT, 24 * FT), pt(160 * FT, 24 * FT)] },
         { spaceId: "sp-217", levelId: "L1", number: "217", name: "DATA HALL 02 (EAST POD)", use: storageUse, ceilingHeightMm: 3353, outline: [pt(176 * FT, -4 * FT), pt(212 * FT, -4 * FT), pt(212 * FT, 52 * FT), pt(176 * FT, 52 * FT)] },
         { spaceId: "sp-218", levelId: "L1", number: "218", name: "NOC / OPERATIONS CENTER", use: officeUse, ceilingHeightMm: 3048, outline: [pt(212 * FT, 24 * FT), pt(232 * FT, 24 * FT), pt(232 * FT, 52 * FT), pt(212 * FT, 52 * FT)] },
-        { spaceId: "sp-219", levelId: "L1", number: "219", name: "OPS OFFICE & BREAK", use: officeUse, ceilingHeightMm: 3048, outline: [pt(212 * FT, -4 * FT), pt(232 * FT, -4 * FT), pt(232 * FT, 24 * FT), pt(212 * FT, 24 * FT)] },
       ],
     },
+
+    // A-103. Keep office 219's identity, use and ceiling height. Trace its
+    // inside faces and split the lit room without adding another enclosure.
+    { type: "place_space_in_walls", levelId: "L1", spaceId: "sp-219", number: "219", name: "OPS OFFICE & BREAK", use: officeUse, seed: pt(217 * FT, 8 * FT) },
+    { type: "edit_space", spaceId: "sp-219", ceilingHeightMm: 3048 },
+    { type: "split_space", spaceId: "sp-219", separatorId: "sp-219-line", childIds: ["sp-219a", "sp-219b"],
+      line: { start: pt(211 * FT, 10 * FT), end: pt(233 * FT, 10 * FT) } },
+    { type: "create_zone", zoneId: "dc-zone-219-lights", name: "219 office and break lights", purpose: "lighting_control", spaceIds: ["sp-219a", "sp-219b"] },
 
     // All 48 IT Racks + 2N Switchboards/UPS/Batteries + CRAHs/CDUs + NOC + Outdoor Generators/Transformers/Chillers
     ...equipmentCmds,
 
-    // UPS-Backed Interior + Exterior Egress Luminaires
+    // Keep wiring on the part and assign the electrical pack ratings after placement.
     ...luminaires,
+    ...sconces,
+    {
+      type: "set_element_values",
+      elementIds: luminaires.map((light) => light.partId),
+      values: { ...demoBattery, "electrical.emergency_lumens": 1400 },
+    },
+    {
+      type: "set_element_values",
+      elementIds: sconces.map((light) => light.partId),
+      values: { ...demoBattery, "electrical.emergency_lumens": 1200 },
+    },
 
     // Full Multi-Row Overhead Data Hall MEP Routes (Cable Tray Grid, 2N Busway A/B, Liquid Cooling Supply/Return)
     ...runs.map(({ prefix, elevationMm, points, ...spec }): Route => ({
@@ -1471,11 +1500,69 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
               { key: "instrument", value: "IBC" },
               { key: "edition", value: "2024" },
               { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
             ],
             reasoning: "Governs steel framing, equipment pads, and nonstructural seismic anchorage (Ip = 1.5) for critical MEP systems.",
             decidedBy: "K. Example, PE",
             decidedAt: "2026-09-01T12:00:00Z",
             edition: "2024",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-asce7",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.asce7",
+            title: "Structural Code of Record — ASCE 7-22",
+            value: "ASCE 7 2022",
+            inputs: [
+              { key: "instrument", value: "ASCE 7" },
+              { key: "edition", value: "2022" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active load standard setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2022",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-aisc360",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.aisc360",
+            title: "Structural Code of Record — AISC 360-22",
+            value: "AISC 360 2022",
+            inputs: [
+              { key: "instrument", value: "AISC 360" },
+              { key: "edition", value: "2022" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active design standard setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2022",
+            confidence: "high" as const,
+          },
+          {
+            type: "record_determination" as const,
+            determinationId: "det-code-structural-aci318",
+            subject: { kind: "model" as const },
+            key: "code_of_record.structural.aci318",
+            title: "Structural Code of Record — ACI 318-19",
+            value: "ACI 318 2019",
+            inputs: [
+              { key: "instrument", value: "ACI 318" },
+              { key: "edition", value: "2019" },
+              { key: "jurisdiction", value: "US-VA" },
+              { key: "source_reference", value: "Synthetic Showcase Data Hall Code Study record; illustrative only" },
+            ],
+            reasoning: "Illustrative Structural Code of Record fixture; not a verified adoption record or an active design standard setting.",
+            decidedBy: "K. Example, PE",
+            decidedAt: "2026-09-01T12:00:00Z",
+            edition: "2019",
             confidence: "high" as const,
           },
           {

@@ -20,6 +20,7 @@ export default defineScript({
     // A bare number ("90") has no unit, so it is reported as such, not guessed as minutes or hours.
     const rating = (mark: string) => ctx.model.get(doors[mark]!).values?.["arch.fire_rating"];
     ctx.report("Door ratings as durations", Object.keys(written).map((mark) => ({ mark, ...units.duration(rating(mark)) })));
-    ctx.report("R1 (60 min) and R2 (1 h) are the same rating", units.sameDuration(rating("R1"), rating("R2")));
+    const [r1, r2] = [units.duration(rating("R1")), units.duration(rating("R2"))];
+    ctx.report("R1 (60 min) and R2 (1 h) are the same rating", r1.s === "minutes" && r2.s === "minutes" && r1.minutes === r2.minutes);
   },
 });

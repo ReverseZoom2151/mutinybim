@@ -17,7 +17,6 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`units.of`](#unitsof): A quantity of any kind in any unit the unit library knows (an airflow, a load, a pressure).
 - [`units.parse`](#unitsparse): Read a displayed quantity as a measure.
 - [`units.duration`](#unitsduration): Reads a written duration ("60 min", "1 h", "1-hour", "1-1/2 hr") as minutes and keeps the text.
-- [`units.sameDuration`](#unitssameduration): True only when both values read as durations of the same length ("60 min" and "1 h"); a bare number matches nothing.
 - [`units.in_`](#unitsin_): A measure's value in a unit (`units.in_(width, "in")` is 24 for a 24 in width).
 
 ## units.mm
@@ -286,7 +285,7 @@ export default defineScript({
 
 ## units.duration
 
-Reads a written duration ("60 min", "1 h", "1-hour", "1-1/2 hr") as minutes and keeps the text. A bare number reads as no_unit, never guessed; blank and unreadable text say so.
+Reads a written duration ("60 min", "1 h", "1-hour", "1-1/2 hr") as minutes and keeps the text. A bare number reads as no_unit, never guessed; blank and unreadable text say so. Compare two ratings by their minutes, only when both read as minutes.
 
 ```ts
 duration(value: unknown): DurationReading
@@ -304,33 +303,6 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.report("Rating", units.duration("1-hour"));
-    ctx.report("Same rating", units.sameDuration("60 min", "1 h"));
-  },
-});
-```
-
-</details>
-
-## units.sameDuration
-
-True only when both values read as durations of the same length ("60 min" and "1 h"); a bare number matches nothing.
-
-```ts
-sameDuration(a: unknown, b: unknown): boolean
-```
-
-Topics: units, duration, fire rating, compare
-
-<details><summary>Example script</summary>
-
-```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
-export default defineScript({
-  kind: "layout",
-  reads: { levels: true },
-  parameters: {},
-  run(ctx) {
-    ctx.report("Same rating", units.sameDuration("60 min", "1 h"));
   },
 });
 ```
