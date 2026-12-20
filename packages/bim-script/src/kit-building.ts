@@ -1231,7 +1231,7 @@ const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
   values: true, id: true,
 });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
-  level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
+  level: true, type: true, definition: true, at: true, height: true, rotationDeg: true, mark: true,
   values: true, onSlab: true, onWall: true, mount: true, zone: true, id: true,
 });
 
@@ -3914,6 +3914,10 @@ export interface PlaceSpec {
    * definition with it.
    */
   readonly type: string;
+  /** Inline definition for this type ID. The kernel refuses a conflicting existing definition.
+   * For onWall the origin touches the finish face. Keep the body at local Y >= 0,
+   * for example a centred box with y equal to half its width. */
+  readonly definition?: PlacePart["partType"];
   /** Plan position. Required unless `onWall` names a wall with `along` or `toward`. */
   readonly at?: PlanPoint;
   /**
@@ -4061,7 +4065,7 @@ export const equipment = {
       type: "place_part",
       partId: spec.id ?? ctx.id("part"),
       typeId: spec.type,
-      ...(libraryDefinition ? { partType: libraryDefinition } : {}),
+      ...(spec.definition !== undefined ? { partType: spec.definition } : libraryDefinition ? { partType: libraryDefinition } : {}),
       levelId,
       position,
       ...(spec.height ? { offsetMm: mm(spec.height, "Height") } : {}),

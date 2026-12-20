@@ -3808,6 +3808,21 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "Aligned references are not connections. This review does not select, size or approve equipment." }] },
       ],
     },
+    // The wall-device-trial kit example: a local trial on the working copy and a part type defined inline.
+    {
+      type: "create_text_note",
+      itemId: "note-g058-wall-device-trial",
+      ownerId: "sheet-g058",
+      at: { x: 70, y: 200 },
+      width: 650,
+      textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "WALL DEVICE TRIAL", bold: true }] },
+        { runs: [{ text: "Preview wall-device-trial on a disposable copy. It places a sample pull station, discards that trial with ctx.history.undo, and keeps one at 1,200 mm along a new sample wall." }] },
+        { runs: [{ text: "The pull station type is defined inline in equipment.place. The back of its box touches the wall finish face." }] },
+        { runs: [{ text: "The trial never leaves the script run. To take back a saved revision of your own, use branches.undo." }] },
+      ],
+    },
     // ---- Mechanical Views & Sheets (M-101 + M-201) ----
     // The export-sheet-pdf example prints this live plan with its schedules at the original paper size.
     // Separate Rooftop Unit Schedule, Exhaust Fan Schedule (only relevant columns per equipment type!), and Type-Based Air Device Schedule!
