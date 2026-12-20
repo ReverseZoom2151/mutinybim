@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  asElementId, axisRectangle, boxOf, canonicalBytes, ceilingStructureProblem, CONTENT_DIGEST_RE, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, payloadDigest, slabCutKinds, storedCeilingThicknessMm,
+  asElementId, axisRectangle, boxOf, canonicalBytes, ceilingStructureProblem, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, parseContentDigest, slabCutKinds, storedCeilingThicknessMm,
   type Box, type Command, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
+import { contentDigestOfSync } from "./content-digest";
 
 export interface HostedFinishSpec {
   readonly expectedRevision: number;
@@ -72,7 +73,9 @@ export function prepareHostedFinish(model: ModelState, spec: HostedFinishSpec): 
     return withheld("Choose an unused finish id and the exact saved space, overhead slab and finish type ids.");
   if (spec.assumption !== "finish_only_support_not_designed")
     return withheld("This mode is for a finish plane only. It does not design fixings, verify loads or approve structural support.");
-  if (spec.confirm !== undefined && (typeof spec.confirm !== "string" || !CONTENT_DIGEST_RE.test(spec.confirm)))
+  const { confirm } = spec;
+  const pin = typeof confirm === "string" ? parseContentDigest(confirm) : null;
+  if (confirm !== undefined && !pin)
     return withheld("Use the exact reviewed receipt digest to confirm.");
   if (!Array.isArray(spec.outline) || spec.outline.length !== 4)
     return withheld("Draw exactly four corners of a single axis-aligned rectangle.");
@@ -143,8 +146,8 @@ export function prepareHostedFinish(model: ModelState, spec: HostedFinishSpec): 
     spaceId: space.id, levelId: level.id, overheadSlabId: slab.id, upperLevelId: upper.id, typeId: finishType.id, outlineMm: outline,
     planArea: measure("area", area, "mm2"), height: mm(height), undersideElevation: mm(underside), gapToUnderside: mm(actualGap),
     minimumHeightAboveDatum: mm(headroom), minimumGapBelowSlab: mm(gap), assumption: spec.assumption };
-  const receipt = { ...body, digest: payloadDigest(canonicalBytes({ ...body, spaceOutline: room, slabOutline: placedSlab })) };
-  if (spec.confirm !== undefined && receipt.digest !== spec.confirm) return withheld("The finish or its reviewed host basis changed. Review it again.");
-  return { result: { status: spec.confirm === undefined ? "reviewed" : "proposed", receipt },
-    ...(spec.confirm === undefined ? {} : { command }) };
+  const receipt = { ...body, digest: contentDigestOfSync(canonicalBytes({ ...body, spaceOutline: room, slabOutline: placedSlab }), pin?.alg) };
+  if (confirm !== undefined && receipt.digest !== confirm) return withheld("The finish or its reviewed host basis changed. Review it again.");
+  return { result: { status: confirm === undefined ? "reviewed" : "proposed", receipt },
+    ...(confirm === undefined ? {} : { command }) };
 }

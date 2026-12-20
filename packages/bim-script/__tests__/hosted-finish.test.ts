@@ -1,5 +1,6 @@
 /** @jest-environment node */
-import { asElementId, buildViewScene, ceilingsOnLevel, DEFAULT_SETTINGS, surfacesAt, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { createHash } from "node:crypto";
+import { asElementId, buildViewScene, canonicalBytes, ceilingsOnLevel, DEFAULT_SETTINGS, surfacesAt, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, documents, checkScriptOutput, defineScript, runScript, searchReference, sliceModel, units, type HostedFinishResult, type HostedFinishSpec, type ScriptDefinition } from "../src";
 
@@ -88,6 +89,37 @@ it("reviews exactly 6 m² and a 1 m slab gap, then creates one native ceiling wi
   expect(ceilingsOnLevel(result.after.elements, asElementId("upper"))).toEqual([]);
   expect(ceilingsOnLevel(result.after.elements, asElementId("lower")).map((e) => e.id)).toEqual(["new-finish"]);
   expect(await stage(result.after, { id: "second-finish", confirm: review.result.receipt.digest })).toMatchObject({ result: { status: "withheld" } });
+});
+
+it("issues SHA-512 receipts and verifies the exact reviewed bytes with the recorded algorithm", async () => {
+  const model = await fixture();
+  const { result } = await stage(model);
+  if (result.status !== "reviewed") throw new Error(JSON.stringify(result));
+  const { digest, ...body } = result.receipt;
+  const bytes = canonicalBytes({
+    ...body,
+    spaceOutline: { minX: 0, minY: 0, maxX: 8000, maxY: 6000 },
+    slabOutline: { minX: -1000, minY: -1000, maxX: 9000, maxY: 7000 },
+  });
+  expect(digest).toBe(`sha512:${createHash("sha512").update(bytes).digest("hex")}`);
+  for (const alg of ["sha256", "sha384", "sha512"]) {
+    const confirm = `${alg}:${createHash(alg).update(bytes).digest("hex")}`;
+    const accepted = await stage(model, { confirm });
+    expect(accepted.result).toMatchObject({ status: "proposed", receipt: { digest: confirm } });
+    expect(accepted.after.elements["new-finish"]?.kind).toBe("ceiling");
+    const changed = await stage(model, { confirm, height: units.m(2.81) });
+    expect(changed.result.status).toBe("withheld");
+    expect(changed.after).toBe(model);
+  }
+});
+
+it("rejects malformed or unsupported receipt algorithms without editing the model", async () => {
+  const model = await fixture();
+  for (const confirm of ["md5:" + "0".repeat(32), "sha1:" + "a".repeat(40), "sha512:" + "a".repeat(64), "sha384:" + "F".repeat(96)]) {
+    const rejected = await stage(model, { confirm });
+    expect(rejected.result.status).toBe("withheld");
+    expect(rejected.after).toBe(model);
+  }
 });
 
 it("withholds review and confirmation after a settings edit with no touched elements", async () => {

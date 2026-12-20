@@ -35,5 +35,8 @@
     "@permitzip/bim-pack-thermal": "*",
     "@permitzip/bim-units": "*",
     "zod": "^4.0.0"
+  },
+  "dependencies": {
+    "@noble/hashes": "1.8.2"
   }
 }

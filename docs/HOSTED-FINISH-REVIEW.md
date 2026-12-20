@@ -15,7 +15,9 @@ When the finish type states a thickness, the gap is measured from the top of
 the finish; its height stays the underside.
 
 Call `building.reviewHostedFinish` without a confirmation to read the exact
-plan area, underside elevation, and gap. Submit the reviewed digest to
+plan area, underside elevation, and gap. New receipts use SHA-512. Confirmation
+checks the exact reviewed content using the algorithm on the receipt, including
+SHA-384 and earlier SHA-256 receipts. Submit the reviewed digest to
 propose just the one native space-hosted cloud ceiling. Then approve through
 the ordinary script preview. No host, slab, opening, load or support is
 added or changed. The worked `hosted-finish` script includes a public note.
