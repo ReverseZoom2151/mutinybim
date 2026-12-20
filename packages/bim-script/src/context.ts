@@ -537,23 +537,21 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (kind === "part" || branchAction !== null) throw new ScriptRunError("A local edit trial needs a layout or route script without a branch action.");
       if (trial && trial.committedAt === undefined) throw new ScriptRunError("Commit or undo the open trial before starting another.");
       const model = working;
-      const queues = [steps, renders, refreshCrops, exportsList, analysesList];
-      const lengths = queues.map(items => items.length);
+      const queues = [steps, renders, refreshCrops, exportsList, analysesList].map(items => ({ items, length: items.length }));
       // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
       const savedReports = reports.slice();
-      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)];
-      const saved = sets.map(set => [...set]);
+      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)].map(set => ({ set, saved: [...set] }));
       const superseded = [...supersededInRun];
       const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
       trial = { restore() {
         working = model;
         calcKeys.clear();
-        queues.forEach((items, i) => { items.length = lengths[i]!; });
+        for (const { items, length } of queues) items.length = length;
         reports.splice(0, reports.length, ...savedReports);
-        sets.forEach((set, i) => {
+        for (const { set, saved } of sets) {
           set.clear();
-          for (const id of saved[i]!) set.add(id);
-        });
+          for (const id of saved) set.add(id);
+        }
         supersededInRun.clear();
         for (const [from, to] of superseded) supersededInRun.set(from, to);
         ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
