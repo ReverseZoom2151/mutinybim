@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Egress lighting sampled only at the doors designated as exits. Synthetic corridor; reads and reports, no code check.
+// Egress lighting sampled only at the doors designated as exits. Creates a synthetic corridor in a new model for review.
 import { building, defineScript, electrical, equipment, units } from "@permitzip/bim-script";
 
 export default defineScript({
@@ -18,11 +18,18 @@ export default defineScript({
     electrical.setLuminaireIes(ctx, em, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });
 
     // On a model with the Openings add-on, exitDoors: "designated" picks the doors whose Designated exit is Yes.
-    type Egress = { ok: boolean; run?: { detail: { paths: { name: string; kind: string }[]; coverage: { exitDoors: unknown; uncheckedRoutes: unknown } } } };
-    const pads = (r: Egress) => (r.run?.detail.paths ?? []).filter((p) => p.kind === "exit_discharge").map((p) => p.name);
-    const all = electrical.runEgressLightingCheck<Egress>(ctx, { gridSpacing: units.ft(2) });
-    const designated = electrical.runEgressLightingCheck<Egress>(ctx, { gridSpacing: units.ft(2), exitDoors: [exit] });
+    type Detail = { paths: { name: string; kind: string }[]; coverage: { exitDoors: unknown; uncheckedRoutes: unknown } };
+    const check = (exitDoors?: string[]) => {
+      const result = electrical.runEgressLightingCheck<{ ok: true; run: { detail: Detail } } | { ok: false; reason: string }>(
+        ctx, { gridSpacing: units.ft(2), ...(exitDoors ? { exitDoors } : {}) },
+      );
+      if (!result.ok) throw new Error(result.reason);
+      return result.run.detail;
+    };
+    const pads = (r: Detail) => r.paths.filter((p) => p.kind === "exit_discharge").map((p) => p.name);
+    const all = check();
+    const designated = check([exit]);
     ctx.report("Exit discharge sampled at every exterior door", pads(all));
-    ctx.report("Exit discharge sampled at the designated exit only", { pads: pads(designated), exitDoors: designated.run?.detail.coverage.exitDoors, unchecked: designated.run?.detail.coverage.uncheckedRoutes });
+    ctx.report("Exit discharge sampled at the designated exit only", { pads: pads(designated), exitDoors: designated.coverage.exitDoors, unchecked: designated.coverage.uncheckedRoutes });
   },
 });

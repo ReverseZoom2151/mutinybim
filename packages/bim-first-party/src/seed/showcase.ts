@@ -110,7 +110,7 @@ import {
   solveStormHydraulics,
   stormProfileHydraulicSeries,
 } from "@permitzip/bim-pack-civil";
-import { LIGHTING_FIXTURE_SCHEDULE, conduitInternalAreas, conduitOutsideDiameterMm } from "@permitzip/bim-pack-electrical";
+import { LIGHTING_FIXTURE_SCHEDULE, conduitInternalAreas, conduitOutsideDiameterMm, evaluateEgressPhotometrics } from "@permitzip/bim-pack-electrical";
 import { convert, parseQuantity, PROFILE_METRIC_MM, to } from "@permitzip/bim-units";
 import { spaceUseCatalog, spaceUseRateTargets, standardNoteParagraphs } from "@permitzip/bim-library";
 import {
@@ -4659,13 +4659,6 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_viewport", viewportId: "vp-elec-egress", sheetId: "sheet-e203", viewId: "view-elec-egress", center: { x: 235, y: 445 } },
     { type: "place_viewport", viewportId: "vp-sched-photometrics", sheetId: "sheet-e203", viewId: "view-sched-photometrics", center: { x: 635, y: 185 } },
     { type: "place_viewport", viewportId: "vp-sched-egress", sheetId: "sheet-e203", viewId: "view-sched-egress", center: { x: 635, y: 430 } },
-    {
-      type: "create_text_note", itemId: "note-e203-designated-exits", ownerId: "sheet-e203", at: { x: 380, y: 305 }, width: 110, textSize: 2.5,
-      paragraphs: [
-        { runs: [{ text: "SHOWCASE EXERCISE: EGRESS LIGHTING AT DESIGNATED EXITS", bold: true }] },
-        { runs: [{ text: "Try the egress-designated-exits script. Exit discharge is sampled at every exterior door, then only at the door named as an exit; a named exit it can't sample is reported, not dropped." }] },
-      ],
-    },
 
     // ---- Flagship 5-Sheet Commercial Plumbing Set (P-001 Notes & Legend; P-101 Water/DHWR/Calc/Schedules; P-102 DWV/Storm/Iso; P-103 Fuel Gas/Riser/IFGC Calc; P-501 Linked Details) ----
     { type: "create_sheet", sheetId: "sheet-p001", number: "P-001", name: "PLUMBING GENERAL NOTES, SYMBOLS & LEGEND", discipline: "plumbing", group: "Plumbing", sortOrder: 600 },
@@ -8520,6 +8513,22 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseLinkedRoomDataSheet());
   // Sheet A-1099: path of travel from each Level 1 room to its exterior doors, past every wall, desk and table placed above.
   m = runCmds(m, showcasePathOfTravel(m));
+  // E-203: compare a one-door scenario against the schedule without narrowing the building-wide check.
+  const egressGrid = { gridSpacingFt: 2, workplaneHeightIn: 0 };
+  const allDoors = evaluateEgressPhotometrics(m, egressGrid);
+  const selected = evaluateEgressPhotometrics(m, { ...egressGrid, exitDoorIds: ["d-101"] });
+  const pad = selected.paths.find((path) => path.pathId === "egress_discharge:d-101");
+  const reading = pad && pad.evidence.status !== "not_checked"
+    ? `D101 minimum across ${pad.gridPoints.length} points: ${pad.minFc} fc initially and ${pad.minFc90Min} fc after 90 minutes.`
+    : "D101 lighting was not checked. Review the door and emergency fixture data.";
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-e203-designated-exits", ownerId: "sheet-e203", at: { x: 380, y: 305 }, width: 166, textSize: 2.8,
+    paragraphs: [
+      { runs: [{ text: "DESIGNATED EXIT LIGHTING  /  SAMPLE AT MODEL CREATION", bold: true }] },
+      { runs: [{ text: `The schedule samples ${allDoors.coverage.exitDoors.sampled.length} exterior door pads. Selecting D101 alone samples ${selected.coverage.exitDoors.sampled.length}. ${reading}` }] },
+      { runs: [{ text: "Recheck after edits. Try egress-designated-exits in a new model." }] },
+    ],
+  }]);
   // M-301: 201 Conference's winter heating duty and heat pump input, worked last from the finished model.
   m = runCmds(m, [showcaseHeatingDutyNote(m)]);
   // M-304: the finished envelope checked against IECC 2021 C402 as a Group R building in climate zone 1A (an alternate).

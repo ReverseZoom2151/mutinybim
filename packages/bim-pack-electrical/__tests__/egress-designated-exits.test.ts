@@ -74,6 +74,52 @@ describe("egress lighting: designated exits (idea 68)", () => {
     expect(r.coverage.uncheckedRoutes).toEqual([]);
   });
 
+  it("places a 6 ft square outside the wall on the floor even if the wall direction reverses", () => {
+    const wall = m.elements["w-s"];
+    if (wall?.kind !== "wall") throw new Error("Missing south wall");
+    const reversed = { ...m, elements: { ...m.elements, [wall.id]: { ...wall, start: wall.end, end: wall.start } } };
+    for (const model of [m, reversed]) {
+      const r = evaluateEgressPhotometrics(model, { gridSpacingFt: 2, exitDoorIds: ["d1", "d1"] });
+      expect(r.coverage.exitDoors.sampled).toEqual(["d1"]);
+      const path = r.paths.find((p) => p.pathId === "egress_discharge:d1");
+      expect(path?.areaSqFt).toBe(36);
+      expect(path?.gridPoints).toHaveLength(9);
+      for (const point of path!.gridPoints) {
+        expect(point.yMm).toBeLessThan(-150 / 2);
+        expect(point.zMm).toBe(0);
+      }
+    }
+  });
+
+  it("reports a requested discharge suppressed by explicit-only sampling", () => {
+    const r = evaluateEgressPhotometrics(m, { explicitOnly: true, exitDoorIds: ["d1", "missing"] });
+    expect(r.coverage.exitDoors.sampled).toEqual([]);
+    expect(r.coverage.uncheckedRoutes).toEqual([
+      { pathId: "egress_discharge:d1", reason: "exit_discharge_disabled" },
+      { pathId: "egress_discharge:missing", reason: "exit_door_not_found" },
+    ]);
+  });
+
+  it("resolves a designated door's actual host level before applying the filter", () => {
+    const model = runCmds(m, [{ type: "create_level", levelId: "L2", name: "Upper", elevationMm: 4000 }]);
+    const wall = model.elements["w-s"];
+    if (wall?.kind !== "wall") throw new Error("Missing south wall");
+    const partition = wall.partition;
+    if (!partition) throw new Error("Missing south wall partition");
+    const onLevel = (level: string): ModelState => ({
+      ...model, elements: { ...model.elements, [wall.id]: { ...wall, partition: { ...partition, level } } },
+    });
+    const upper = onLevel("Upper");
+    const filtered = evaluateEgressPhotometrics(upper, { level: "L1", exitDoorIds: ["d1"] });
+    expect(filtered.coverage.ignoredByLevelFilter).toEqual(["egress_discharge:d1"]);
+    expect(filtered.coverage.uncheckedRoutes).toEqual([]);
+    const inScope = evaluateEgressPhotometrics(upper, { level: "Upper", exitDoorIds: ["d1"] });
+    expect(inScope.coverage.uncheckedRoutes).toEqual([{ pathId: "egress_discharge:d1", reason: "exit_door_not_exterior" }]);
+    const missing = evaluateEgressPhotometrics(onLevel("Missing"), { exitDoorIds: ["d1"] });
+    expect(missing.coverage.exitDoors.sampled).toEqual([]);
+    expect(missing.coverage.uncheckedRoutes).toEqual([{ pathId: "egress_discharge:d1", reason: "unresolved_level" }]);
+  });
+
   it("reports a designated exit it could not sample instead of dropping it", () => {
     const r = evaluateEgressPhotometrics(m, { gridSpacingFt: 2, exitDoorIds: ["d1", "d3", "gone"] });
     expect(discharge(r)).toEqual(["egress_discharge:d1"]);

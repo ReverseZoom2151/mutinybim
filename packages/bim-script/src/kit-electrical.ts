@@ -207,7 +207,13 @@ const DESIGNATED_EXIT_KEY = "openings.egress_door";
 function designatedExitDoors(ctx: ScriptContext): string[] {
   return ctx.model
     .ofKind("opening")
-    .filter((el) => el.kind === "opening" && el.openingType === "door" && el.values?.[DESIGNATED_EXIT_KEY] === true)
+    .filter((el) => {
+      if (el.kind !== "opening" || el.openingType !== "door") return false;
+      const value = el.values?.[DESIGNATED_EXIT_KEY];
+      if (value == null || (typeof value === "string" && !value.trim())) return false;
+      if (typeof value !== "boolean") throw new Error(`Door ${el.mark || el.id} has an unreadable Designated exit value. Set it to Yes or No before checking egress lighting.`);
+      return value;
+    })
     .map((el) => el.id)
     .sort();
 }
@@ -558,7 +564,7 @@ export const electrical = {
       ...(p.polyline ? { polyline: p.polyline.map((pt) => ({ x: asMm(pt.x), y: asMm(pt.y) })) } : {}),
       ...(p.widthFt !== undefined ? { widthFt: p.widthFt } : {}),
     }));
-    const exitDoorIds = spec.exitDoors === undefined ? undefined : spec.exitDoors === "designated" ? designatedExitDoors(ctx) : [...spec.exitDoors];
+    const exitDoorIds = spec.exitDoors === "designated" ? designatedExitDoors(ctx) : spec.exitDoors;
     const result = ctx.calc({
       calc: "electrical.photometrics_egress",
       inputs: {
