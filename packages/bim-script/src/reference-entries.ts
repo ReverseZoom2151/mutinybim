@@ -3442,7 +3442,7 @@ export default defineScript({
   },
   {
     name: "checks.exitWidth",
-    summary: "Compare assigned occupants per exit with supplied width factors, physical minima and a per-exit credit cap. Include architecture.stair in reads.kinds. Give each stair its native id and supply verified rise, run and clear width with sources. Missing evidence leaves credited width unknown. Factors are lengths per person. Supply the criteria source and maxCreditShare as a fraction of total demand. Needs licensed review.",
+    summary: "Compare assigned occupants per exit with supplied width factors, physical minima and a per-exit credit cap. Include architecture.stair in reads.kinds. Give each stair its native id and supply verified rise, run and clear width with sources. A verified width below the physical minimum gets zero credit. Otherwise missing evidence leaves credited width unknown. A proven shortfall still counts, including assignments above the permitted share. Factors are lengths per person. Supply the criteria source and maxCreditShare as a fraction of total demand. Needs licensed review.",
     signature: "exitWidth(ctx: ScriptContext, spec: ExitWidthSpec): ExitWidthReport",
     example: KIT_EXAMPLE_SOURCES["exit-width"]!,
     topics: ["exit width", "egress width", "stair factors", "occupant scenarios", "per exit cap", "credited width", "verified rise and run"],

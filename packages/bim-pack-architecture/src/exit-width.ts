@@ -66,6 +66,9 @@ function verified(input: ExitMeasurement | undefined, label: string): number | n
 }
 
 const mm = (value: number) => measure("length", value, "mm");
+// Allow round-off from unit conversion and multiplication at inclusive limits.
+// Scale with the operands, never with a fixed physical or occupant allowance.
+const below = (a: number, b: number) => b - a > 8 * Number.EPSILON * Math.max(a, b);
 const count = (value: number | undefined): value is number => Number.isSafeInteger(value) && (value ?? -1) >= 0;
 
 /**
@@ -97,7 +100,7 @@ export function evaluateExitWidth(spec: ExitWidthSpec): ExitWidthReport {
     const run = verified(exit.run, "tread run");
     const factor: ExitWidthRow["factor"] = exit.kind === "level" ? "level"
       : rise === null || run === null ? "unknown"
-      : rise <= maxRise && run >= minRun ? "qualifying stair" : "other stair";
+      : !below(maxRise, rise) && !below(run, minRun) ? "qualifying stair" : "other stair";
     const rate = factor === "level" ? level : factor === "qualifying stair" ? qualifying : factor === "other stair" ? other : null;
     return { exit, width, minimum, factor, rate };
   });
@@ -105,20 +108,28 @@ export function evaluateExitWidth(spec: ExitWidthSpec): ExitWidthReport {
     if (!name?.trim() || !count(occupants) || !occupants || !assigned || Object.keys(assigned).length !== ids.size) {
       throw new Error("Name the scenario, supply a positive whole occupant count and allocate every exit.");
     }
+    // Every factor is positive, so this limit also applies when the stair factor is unknown.
+    const occupantLimit = occupants * criteria.maxCreditShare;
     let total = 0;
     const rows = inputs.map(({ exit, width, minimum, factor, rate }): ExitWidthRow => {
       const n = assigned[exit.id];
       if (!Object.hasOwn(assigned, exit.id) || !count(n)) throw new Error(`Assign a whole number of occupants to ${exit.id}.`);
       total += n;
       const demand = rate === null ? null : rate * n;
-      const cap = rate === null ? null : rate * occupants * criteria.maxCreditShare;
+      const cap = rate === null ? null : rate * occupantLimit;
       const required = demand === null ? null : Math.max(demand, minimum);
-      const credited = width === null || cap === null ? null : width < minimum ? 0 : Math.min(width, cap);
-      const status = credited === null || demand === null ? "unknown"
-        : width! < minimum || credited < demand ? "shortfall" : "met";
-      const message = status === "unknown"
+      const belowMinimum = width !== null && below(width, minimum);
+      const credited = belowMinimum ? 0 : width === null || cap === null ? null : Math.min(width, cap);
+      // Missing evidence cannot erase an independently proven failure. If the stair
+      // factor is unknown, only reject on demand when both possible factors fail.
+      const failure = belowMinimum ? "Verified clear width is below the physical minimum."
+        : below(occupantLimit, n) ? "Assigned occupants exceed the permitted share of total demand."
+        : width !== null && below(width, demand ?? Math.min(qualifying, other) * n) ? "Verified clear width is below the assigned demand."
+        : null;
+      const status = failure ? "shortfall" : credited === null || demand === null ? "unknown" : "met";
+      const message = failure ?? (status === "unknown"
         ? "credited width unknown — " + (rate === null ? "verify rise and run" : "verify clear width")
-        : status === "shortfall" ? "Below the physical minimum or assigned demand after the cap." : "Meets the supplied width criteria.";
+        : "Meets the supplied width criteria.");
       return {
         id: exit.id, assigned: n, factor, perPerson: rate === null ? null : mm(rate), minimum: exit.minimum,
         demand: demand === null ? null : mm(demand), required: required === null ? null : mm(required),

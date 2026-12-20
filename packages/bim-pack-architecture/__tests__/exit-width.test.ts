@@ -49,3 +49,41 @@ it("refuses duplicate exits, bad allocations, units and unsupported criteria", (
   expect(() => evaluateExitWidth({ ...spec, criteria: { ...criteria, maxCreditShare: 1.1 } })).toThrow("maxCreditShare");
   expect(() => first({ ...stair, minimum: measure("area", 1, "m2") })).toThrow("length");
 });
+
+it("treats equal lengths and exact assignments at a fractional share as inclusive without forgiving real deficits", () => {
+  const clearWidth = { ...reading(1130), value: measure("length", 1.13, "m") };
+  expect(first({ ...stair, minimum: mm(1130), clearWidth })).toMatchObject({ status: "met", credited: mm(560) });
+  expect(first({ ...stair, minimum: mm(1130), clearWidth: reading(1129.99999) }).status).toBe("shortfall");
+  const atDemand = evaluateExitWidth({
+    criteria: { ...criteria, maxRise: measure("length", 0.175, "m"), minRun: mm(285), qualifyingStairPerPerson: mm(11.3) },
+    exits: [{ ...stair, run: { ...reading(285), value: measure("length", 0.285, "m") }, clearWidth }, level],
+    scenarios: [{ name: "Exact width", occupants: 200, assigned: { A: 100, B: 100 } }],
+  }).scenarios[0]!;
+  expect(atDemand.rows[0]).toMatchObject({ factor: "qualifying stair", status: "met" });
+  const atThird = evaluateExitWidth({
+    criteria: { ...criteria, qualifyingStairPerPerson: mm(7.62), maxCreditShare: 1 / 3 },
+    exits: [stair, level, { ...level, id: "C" }],
+    scenarios: [{ name: "Equal thirds", occupants: 360, assigned: { A: 120, B: 120, C: 120 } }],
+  }).scenarios[0]!;
+  expect(atThird.rows[0]?.status).toBe("met");
+  expect(atThird.status).toBe("met");
+});
+
+it("retains conclusive minimum and allocation shortfalls when another measurement is unverified", () => {
+  const unverifiedRise = { ...reading(175), verified: false };
+  const physical = evaluateExitWidth({ ...spec, exits: [{ ...stair, rise: unverifiedRise, clearWidth: reading(800) }, level] }).scenarios[0]!;
+  expect(physical.rows[0]).toMatchObject({ demand: null, cap: null, credited: mm(0), status: "shortfall", message: expect.stringContaining("minimum") });
+  expect(physical.status).toBe("shortfall");
+  const heavy = evaluateExitWidth({
+    ...spec, exits: [{ ...stair, rise: unverifiedRise }, level],
+    scenarios: [{ name: "Heavy", occupants: 400, assigned: { A: 200, B: 200 } }],
+  }).scenarios[0]!;
+  expect(heavy.rows[0]).toMatchObject({ demand: null, credited: null, status: "shortfall", message: expect.stringContaining("assigned demand") });
+  const clearWidth = { ...reading(1130), verified: false };
+  for (const rise of [stair.rise, unverifiedRise]) {
+    const [day, event] = evaluateExitWidth({ ...spec, exits: [{ ...stair, rise, clearWidth }, level] }).scenarios;
+    expect(day?.status).toBe("unknown");
+    expect(event?.rows[0]).toMatchObject({ credited: null, status: "shortfall", message: expect.stringContaining("share") });
+    expect(event?.status).toBe("shortfall");
+  }
+});
