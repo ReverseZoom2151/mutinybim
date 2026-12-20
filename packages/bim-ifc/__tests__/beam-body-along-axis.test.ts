@@ -123,15 +123,17 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("lands all 72 campus beams, two S-503 tie beams and four S-601 envelopes on their original axes", () => {
+  it("lands all 72 campus beams, two S-503 tie beams, two S-506 steel beams, four S-601 envelopes and four S-508 timber beams on their original axes", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
-    // S-501's seven, S-202's four, S-603's two and S-601's pocket girder IT-3 precast members go out as their real outline, a mesh, and come back linked: #1217.
+    // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
     const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
     const bay = level.filter((b) => b.id.startsWith("pc-"));
     expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
     // S-506 adds two steel beams with their own section outline: they go out and come back as that outline.
-    expect(level).toHaveLength(80);
+    // S-508's timber frame: a plain rectangular beam along each side (#1513).
+    expect(level.map((b) => b.id).filter((id) => id.startsWith("s508-")).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
+    expect(level).toHaveLength(84);
     const { back, of, out, file } = roundTrip(model);
     // Match by GlobalId. A tee that vanished or was replaced by a box must fail even if another mesh took its place.
     const meshes = beams(model).filter((b) => b.classId === "struct.beam_precast");
@@ -140,7 +142,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       "pc-bp-it-3", // S-601's IT42/24 through the beam pocket in CMU-1.
       "ramp-dt-1", "ramp-dt-2", "ramp-sp-n", "ramp-sp-s",
       "s501-dt1", "s501-dt2", "s501-dt3", "s501-it1", "s501-lb1", "s501-sp1", "s501-sp2",
-      "s603-dt-a", "s603-dt-b",
+      "s507-it1", "s603-dt-a", "s603-dt-b",
     ]);
     const products = new Map(ofType(file, "IFCBEAM").map((beam) => [text(beam, 0), beam]));
     for (const beam of meshes) {
@@ -151,7 +153,7 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     }
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 15 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
     for (const el of level) {
       const got = of(el);
       if (got?.kind !== "beam") throw new Error(`${el.id} did not come back as a beam`);

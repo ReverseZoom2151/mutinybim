@@ -160,7 +160,7 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
 
   it("lands every showcase beam with its section, its top and its bottom where they were", () => {
     const showcase = createShowcaseDemoModel("beam-height-showcase");
-    // S-501's seven, S-202's four, S-603's two, A-202's one and S-601's pocket girder IT-3 precast members go out as their real outline, a mesh, and come back linked: #1217.
+    // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
     const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
     // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
     // as precast beams, since the importer reads the catalogue section they name.
@@ -168,15 +168,22 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const bay = originals.filter((e) => e.id.startsWith("pc-"));
     expect(bay.map((e) => e.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
     // S-506 adds two steel beams with their own section outline, which go out and come back as that outline.
-    expect(originals).toHaveLength(80);
+    // S-508's timber frame adds a plain rectangular beam along each side (#1513).
+    const timber = originals.filter((e) => e.id.startsWith("s508-"));
+    expect(timber.map((e) => e.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
+    expect(originals).toHaveLength(84);
     const { back, after, of } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
-    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 15 }] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
     for (const before of originals) {
       const got = of(before.id);
       if (bay.includes(before)) {
         expect(got.widthMm).toBe(before.widthMm);
         expect(got.depthMm).toBe(before.depthMm);
+      }
+      if (timber.includes(before)) {
+        // 7 1/2 x 11 1/4 in. is 190.5 x 285.75 mm, and the importer keeps sizes to 0.1 mm.
+        expect([got.widthMm, got.depthMm]).toEqual([190.5, 285.8]);
       }
       if (before.id.startsWith("s501-tb")) {
         // Plain tie beams return as catalogue meshes. Verify placement as well as both body heights.
