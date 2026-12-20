@@ -3749,7 +3749,7 @@ export default defineScript({
   },
   {
     name: "documents.conflictTable",
-    summary: "Recorded document conflicts as a table.",
+    summary: "Recorded document conflicts as a table. Include question in reads.kinds and the affected kinds to show their names.",
     signature: "conflictTable(ctx: ScriptContext): ConflictTable",
     example: layout(`    // Every conflict recorded with documents.recordConflicts (other questions are left out), as rows and a text table:\n    // number, about, what each source says, which one the model follows, elements by mark, ask of, status.\n    const table = documents.conflictTable(ctx);\n    ctx.report("Open conflicts", table.rows.filter((r) => r.status === "open").length);\n    ctx.report("RFI list", table.text);`, '{ levels: true, kinds: ["opening", "question"] }'),
     topics: ["conflict", "document conflict", "discrepancy", "rfi log", "question table"],

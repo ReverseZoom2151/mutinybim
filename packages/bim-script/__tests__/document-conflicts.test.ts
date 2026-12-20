@@ -125,6 +125,37 @@ describe("documents.recordConflicts and documents.conflictTable (idea #246)", ()
     expect(read.report?.[0]?.value).toContain("door-104 (not in this read)");
   });
 
+  it("returns the stored question id and recognizes a retry after the kernel normalizes anchor ids", async () => {
+    const model = await seeded();
+    const conflict = { ...DOOR_WIDTHS[0]!, id: "  width-104 ", elementIds: [" door-104 ", "door-104"] };
+    const first = await preview(model, ctx => ctx.report("result", documents.recordConflicts(ctx, [conflict])));
+    if (first.kind !== "edits") throw new Error("Expected an edit");
+    expect(first.report?.[0]?.value).toMatchObject({ recorded: [{ questionId: "width-104", number: "Q-1" }] });
+    const saved = first.batches.reduce((m, b) => commit(m, b), model);
+    const retry = await preview(saved, ctx => ctx.report("result", documents.recordConflicts(ctx, [conflict])));
+    expect(retry.report?.[0]?.value).toEqual({ alreadyRecorded: ["width-104"], recorded: [] });
+    await expect(preview(model, ctx => { documents.recordConflicts(ctx, [conflict, { ...conflict, id: "width-104" }]); }))
+      .rejects.toThrow("Repeated conflict id");
+  });
+
+  it("does not report no conflicts or allocate a second Q-1 when the read omits questions", async () => {
+    const model = await seeded();
+    const first = await preview(model, ctx => { documents.recordConflicts(ctx, [DOOR_WIDTHS[0]!]); });
+    if (first.kind !== "edits") throw new Error("Expected an edit");
+    const saved = first.batches.reduce((m, b) => commit(m, b), model);
+    for (const write of [false, true]) {
+      const script = defineScript({
+        kind: "layout", reads: { kinds: ["opening", "wall"] }, parameters: {},
+        run(ctx) {
+          if (write) documents.recordConflicts(ctx, [{ ...DOOR_WIDTHS[0]!, id: "new-width" }]);
+          else ctx.report("table", documents.conflictTable(ctx));
+        },
+      });
+      await expect(runScript(script, { slice: sliceModel(saved, script.manifest.reads, [], FEATURES), values: {}, scriptHash: "limited" }))
+        .rejects.toThrow(/"question".*reads.kinds/);
+    }
+  });
+
   it("refuses a conflict pinned to nothing or with a side left empty", async () => {
     const model = await seeded();
     await expect(preview(model, (ctx) => { documents.recordConflicts(ctx, [{ ...DOOR_WIDTHS[0]!, id: "c-x", elementIds: [] }]); }))

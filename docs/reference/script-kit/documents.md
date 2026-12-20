@@ -4354,7 +4354,7 @@ export default defineScript({
 
 ## documents.conflictTable
 
-Recorded document conflicts as a table.
+Recorded document conflicts as a table. Include question in reads.kinds and the affected kinds to show their names.
 
 ```ts
 conflictTable(ctx: ScriptContext): ConflictTable

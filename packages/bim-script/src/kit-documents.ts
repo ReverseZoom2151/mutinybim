@@ -20,6 +20,7 @@ import {
   LINE_WEIGHTS_2D,
   ONE_LINE_TEXT_MM,
   QUESTION_ANSWER_KIND,
+  QUESTION_KIND,
   QUESTION_REPLY_KIND,
   TAG_FIELDS,
   allUnderlays,
@@ -2643,6 +2644,13 @@ function publicationReview(ctx: ScriptContext, input: PublicationMetadataInput) 
 
 export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
 
+function requireConflictQuestions(ctx: ScriptContext): void {
+  const slice = sliceOf(ctx);
+  if (!slice || !sliceHoldsAll(slice, QUESTION_KIND)) {
+    throw new ScriptReadError('Include "question" in reads.kinds to list existing conflicts, detect duplicates and assign question numbers.');
+  }
+}
+
 export const documents = {
   /** Measure the drawn plan outlines named in a typed brief on this script's authorized slice. */
   measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence {
@@ -3772,44 +3780,47 @@ export const documents = {
     if (conflicts.length > 200) throw new ScriptRunError(`documents.recordConflicts takes up to 200 conflicts at a time; ${conflicts.length} were given.`);
     const existing = new Set<string>();
     const seen = new Set<string>();
+    requireConflictQuestions(ctx);
     const elements = onWorking(ctx, "documents.recordConflicts", (m) => m.elements);
     const questions: Record<string, unknown>[] = [];
     const fresh: { questionId: string; about: string }[] = [];
     for (const c of conflicts) {
-      if (c.id !== undefined) {
-        if (seen.has(c.id)) throw new ScriptRunError("Repeated conflict id in this batch: " + c.id);
-        seen.add(c.id);
-      }
+      const questionId = c.id?.trim() ?? ctx.id("q");
+      if (seen.has(questionId)) throw new ScriptRunError("Repeated conflict id in this batch: " + questionId);
+      seen.add(questionId);
       if (c.elementIds.length === 0) throw new ScriptRunError(`Name the elements the conflict "${c.about}" affects (elementIds); a conflict pinned to nothing can't be found from the model.`);
       let text: string, externalRefs: { provider: string; ref: string }[];
       try { text = conflictQuestionText(c); externalRefs = conflictRefs(c); }
       catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
-      const questionId = c.id ?? ctx.id("q");
       const prior = elements[questionId];
       if (prior) {
+        // Match the kernel's trimmed IDs and first-occurrence order in anchorFrom.
+        const members = [...new Set(c.elementIds.map(id => id.trim()))];
         const row = prior.kind === "question" && !("deleted" in prior && prior.deleted) ? conflictOf(prior) : null;
         if (!row || row.about !== c.about.trim() || row.askOf !== c.askOf.trim() ||
           (c.number !== undefined && row.number !== c.number.trim()) || row.follows !== (c.follows ?? null) ||
           row.a.source !== c.a.source.trim() || row.a.says !== c.a.says.trim() ||
           row.b.source !== c.b.source.trim() || row.b.says !== c.b.says.trim() ||
-          row.elementIds.length !== c.elementIds.length || row.elementIds.some((id, i) => id !== c.elementIds[i])) {
+          row.elementIds.length !== members.length || row.elementIds.some((id, i) => id !== members[i])) {
           throw new ScriptRunError("Id " + questionId + " is already in use for a different record. Review it or use a new conflict id.");
         }
         existing.add(questionId);
         continue;
       }
-      questions.push({ questionId, type: "question", ...(c.number ? { number: c.number } : {}), text, askOf: c.askOf, anchor: { elementIds: [...c.elementIds] }, externalRefs });
+      questions.push({ questionId, type: "question", ...(c.number !== undefined ? { number: c.number } : {}), text, askOf: c.askOf, anchor: { elementIds: [...c.elementIds] }, externalRefs });
       fresh.push({ questionId, about: c.about.trim() });
     }
     if (questions.length > 0) ctx.edit({ type: "add_question", questions });
     const recorded = onWorking(ctx, "documents.recordConflicts", (m) => fresh.map((f) => {
       const q = m.elements[f.questionId];
-      return { ...f, number: q && q.kind === "question" ? (conflictOf(q)?.number ?? q.number) : "" };
+      if (q?.kind !== "question") throw new ScriptRunError(`The recorded conflict ${f.questionId} is missing from the working model.`);
+      return { ...f, number: q.number };
     }));
     return { recorded, alreadyRecorded: [...existing] };
   },
   /** Every document conflict recorded with `documents.recordConflicts`, as rows and as a plain-text table. */
   conflictTable(ctx: ScriptContext): ConflictTable {
+    requireConflictQuestions(ctx);
     return onWorking(ctx, "documents.conflictTable", (m) => conflictTable(m));
   },
   /** Record a vendor submittal package offered for specific model elements and specification/requirement references. */

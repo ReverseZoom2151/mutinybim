@@ -1,4 +1,4 @@
-import { elementsOfKind, type BimElement, type ModelState, type Question } from "@permitzip/bim-kernel";
+import { questionsIn, type BimElement, type ModelState, type Question } from "@permitzip/bim-kernel";
 
 /**
  * Document conflicts as questions (idea #246, first step): "source A says
@@ -133,8 +133,7 @@ const cell = (s: string) => s.replace(/\|/g, "/").replace(/\s+/g, " ").trim();
 /** Every conflict question in the model, as rows and as a plain-text table. */
 export function conflictTable(model: Pick<ModelState, "elements">): ConflictTable {
   const rows: ConflictRow[] = [];
-  for (const raw of elementsOfKind(model.elements, "question")) {
-    const q = raw as unknown as Question;
+  for (const q of questionsIn(model.elements)) {
     const c = conflictOf(q);
     if (!c) continue;
     rows.push({ ...c, elements: c.elementIds.map((id) => words(model.elements[id], id)) });
