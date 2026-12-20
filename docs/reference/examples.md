@@ -8135,6 +8135,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["opening"], calc: ["electrical.photometrics_egress"] },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Model a synthetic corridor to compare egress lighting sampled at every exterior door and at the designated exit only." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
     const walls = building.walls(ctx, { level, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }, { x: units.ft(40), y: units.ft(8) }, { x: units.ft(0), y: units.ft(8) }], closed: true, thickness: units.in(6), height: units.ft(10) });
     building.room(ctx, { level, number: "100", name: "Main Corridor", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }, { x: units.ft(40), y: units.ft(8) }, { x: units.ft(0), y: units.ft(8) }] });
