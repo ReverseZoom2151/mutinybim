@@ -10,6 +10,7 @@ import { coefficientTableSchema, entryIssue } from "./fittings/coefficients";
 import { ogeeLength, straightPiece } from "./fittings/geometry";
 import { familyMismatch, fittingFamily, missingFittingFamilyWords, paramIssue, resolveFitting, resolveParams } from "./fittings/library";
 import { add3, dir3, dot3, len3, p3, round3, scale3, segmentAxis, sub3, unit3, withLink } from "./geometry";
+import { lastResortFittingWords } from "./last-resort";
 import { RunPropagator } from "./propagate";
 import { branchClearance, runLabel } from "./validate";
 import { executePipeCommand, pipeCommandSchemas } from "./pipe/commands";
@@ -17,6 +18,7 @@ import { pipeDesignSchema, serviceOf } from "./pipe/design";
 import { jointIssue, pipeFittingLabel, pipeParams } from "./pipe/families";
 import { runInsulationSchema, runSizingCriteriaSchema } from "./run-insulation";
 import { DUCT_MATERIALS, FITTING_SLOTS, type CoefficientTable, type FittingChoice, type FittingSlot, type MepSystem, type RunFitting, type RunPoint, type RunPort, type RunSegment, type RunSize, type SystemDesign } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Fitting types, coefficients, system fitting choices, offsets and height changes.
@@ -33,7 +35,7 @@ import { DUCT_MATERIALS, FITTING_SLOTS, type CoefficientTable, type FittingChoic
  * - `change_elevation` is the same jog, given as a new height for a stretch.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paramsSchema = z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)]));
 const choiceSchema = z.object({ family: z.string().min(1).max(80), params: paramsSchema.optional() });
 
@@ -168,6 +170,7 @@ function swapFitting(model: ModelState, cmd: Extract<FittingCommand, { type: "sw
   requireRoom(model.elements, working, next, family.name, unitSystemOf(model));
   const summary = [`Now a ${family.name}; its connections are unchanged`];
   if (cleared) summary.push(`The engineer's coefficient (${cleared.c}) was for the old type and was cleared`);
+  summary.push(...lastResortFittingWords(model.elements, working, [f.id]));
   const authored: AuthoredWrite[] = [{ elementId: f.id, field: "family", value: family.id }];
   return finish(reader, working, [f.id], authored, () => [{ kind: "field_equals", elementId: f.id, field: "family", value: family.id }], { summary });
 }

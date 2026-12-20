@@ -50,7 +50,7 @@ import { activeClassRegistry, buildClassIndex } from "@permitzip/bim-kernel/regi
 import { serviceById } from "@permitzip/bim-kernel/services";
 import { derivedZonePlacements, derivedZoneRule, derivedZonesOfHost, resolveDerivedZone } from "@permitzip/bim-kernel/spaces";
 import { asElementId, type BimElement, type ModelState } from "@permitzip/bim-kernel/types";
-import { FOOTING_UNSUPPORTED_RULE, LIVE_LOAD_RATE_KEY, LOAD_KEYS, STRUCTURAL_CLASSES, STRUCTURAL_PACK, STRUCT_CLASSES, footingUnsupportedAll, liveLoadRate, structuralLoadPath, type CaseLoads } from "../src";
+import { FOOTING_UNSUPPORTED_RULE, LIVE_LOAD_RATE_KEY, LOAD_KEYS, STRUCTURAL_CLASSES, STRUCTURAL_PACK, STRUCT_CLASSES, STRUCT_PARAMETER_SET, footingUnsupportedAll, liveLoadRate, structuralLoadPath, type CaseLoads } from "../src";
 import { FT, twoBayFrame } from "./two-bay-frame";
 
 const SET = PackSet.create([...FIRST_PARTY_PACKS, STRUCTURAL_PACK]);
@@ -111,7 +111,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(addedBy(SPACE_USE_RATE_VALUE_POINT, (r) => r.useId)).toEqual(["office_space", "corridor", "retail_sales", "storage"]);
     expect(addedBy(NETWORK_ADAPTER_POINT, (r) => r.id)).toEqual(["struct.load_path"]);
     expect(addedBy(PARAMETER_SET_POINT, (r) => r.id)).toEqual(["struct.framing"]);
-    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"]);
+    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_head_contact"]);
     expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.prestressed_member", "struct.spread_footing", "struct.wall_footing", "struct.rc_column"]);
     expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member", "struct.spread_footing"]);
     // The beam class is the pack's own since round 14 (first-party, so built-in in a host that installs it); the electrical adapter is still there.
@@ -134,6 +134,21 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(section?.choices).toContain("W16X26");
     expect(packFieldRegistry(SET).field("struct.roof_deck", "struct.occupancy")?.label).toBe("Live load use");
     expect(packFieldRegistry(OTHERS).field("struct.beam", "struct.section")).toBeUndefined();
+  });
+
+  it("registers typed member design settings with explicit applicability, units and boundary choices", () => {
+    const byKey = Object.fromEntries(STRUCT_PARAMETER_SET.parameters.map((parameter) => [parameter.key, parameter]));
+    expect(byKey["struct.section_behavior"]).toMatchObject({ valueType: "choice", choices: ["Non-composite", "Composite"] });
+    expect(byKey["struct.boundary_condition"]).toMatchObject({ valueType: "choice", choices: ["Fixed–Fixed", "Pinned–Pinned", "Fixed–Pinned", "Pinned–Fixed", "Cantilever"] });
+    expect(byKey["struct.top_flange_continuously_restrained"]).toMatchObject({ valueType: "boolean", classes: ["struct.beam_steel"] });
+    expect(byKey["struct.bottom_flange_continuously_restrained"]).toMatchObject({ valueType: "boolean", classes: ["struct.beam_steel"] });
+    expect(byKey["struct.unbraced_length"]).toMatchObject({ valueType: "quantity", kind: "length", unit: "mm", classes: ["struct.beam_steel"] });
+    expect(byKey["struct.moment_gradient_factor"]).toMatchObject({ valueType: "quantity", kind: "dimensionless", unit: "1", classes: ["struct.beam_steel"] });
+    expect(byKey["struct.serviceability.relative_deflection_limit"]).toMatchObject({ valueType: "quantity", kind: "dimensionless", unit: "1", classes: ["struct.beam_steel", "struct.beam_precast"] });
+    expect(byKey["struct.serviceability.absolute_deflection_limit"]).toMatchObject({ valueType: "quantity", kind: "length", unit: "mm", classes: ["struct.beam_steel", "struct.beam_precast"] });
+    expect(byKey["struct.elastic_modulus"]).toBeDefined(); // backward-compatible legacy field, not newly surfaced in the settings panel
+    expect(byKey["struct.design_method"]).toBeUndefined();
+    expect(byKey["struct.design_code"]).toBeUndefined();
   });
 
   it("the kernel's class index puts each frame element in its pack class (what the IFC exporter and schedules read)", () => {
@@ -164,6 +179,23 @@ describe("c5x the Structural pack goes through the contract", () => {
 
 describe("c5x two-bay frame: the load path reaches the right footings (hand check in the header)", () => {
   const model = twoBayFrame();
+
+  it("withholds all four footing reactions without a bearing column and keeps a supported zero", () => {
+    const pad = el(model, "F2A");
+    if (pad.kind !== "component" || pad.placement?.kind !== "point") throw new Error("missing F2A");
+    const position = { x: -50 * FT, y: pad.position.y };
+    const moved = { ...pad, position, placement: { ...pad.placement, position } };
+    const detached = { ...model, elements: { ...model.elements, [pad.id]: moved } };
+    const registry = packFieldRegistry(SET);
+    const reactions = (m: ModelState, id: string) => inPack(() =>
+      ["gravity_dead", "gravity_live", "gravity_equipment", "gravity_total"].map((key) =>
+        registry.field("struct.footing_pad", key)?.read?.(el(m, id), { elements: m.elements }),
+      ),
+    );
+    expect(reactions(detached, "F2A")).toEqual([null, null, null, null]);
+    expect(reactions(detached, "F1A")[2]).toBe(0);
+    expect(reactions(model, "F2A")[2]).toBeCloseTo((2000 * 2 / 3) * N_PER_LBF, 2);
+  });
 
   it("tributary areas are derived zones the kernel resolves: 375, 750, 375 ft²", () => {
     const areaFt2 = (id: string) =>

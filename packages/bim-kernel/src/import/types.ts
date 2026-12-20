@@ -1,5 +1,5 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ParamValue, RunSize, Vec2 } from "../types";
+import type { BimElement, ElementId, IfcKeptSet, ParamValue, RunSize, Vec2 } from "../types";
 import type { PartExportClass } from "../parts";
 import type { VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
@@ -25,6 +25,11 @@ export interface ImportExtrusion {
   readonly along: ImportPoint;
   /** Set when the profile is a circle: its centre and radius. */
   readonly circle?: { readonly centre: ImportPoint; readonly radius: number };
+  /**
+   * A beam's or column's: the world point its solid is placed at, the origin of the profile's plane. Its section is
+   * drawn around it, maybe off-centre, so it is the member's line (a beam's) or point (a column's) in the file.
+   */
+  readonly origin?: ImportPoint;
   /** Set when the profile is a rectangle: its two side lengths (first along the profile's own x). */
   readonly rectangle?: { readonly x: number; readonly y: number };
   /** Holes cut through the profile, each an outline in world space on the profile's plane. Set only when every hole was read. */
@@ -97,7 +102,29 @@ export interface ImportGeometry {
    * one). "circle": a solid circle profile, given as `extrusions[0].circle`. The kernel still has to
    * match it to the box, prism or cylinder it would store.
    */
-  readonly boxEvidence?: "extrusion" | "circle" | { readonly faces: readonly (readonly ImportPoint[])[] };
+  readonly boxEvidence?: "extrusion" | "circle" | {
+    readonly faces: readonly (readonly ImportPoint[])[];
+    /**
+     * The precision the file states for its model (mm), when it states one. The kernel uses it only to tell which
+     * corners are on a shape's bottom or top level, capped (`MAX_LEVEL_TOLERANCE_MM`); never for sizes or places.
+     */
+    readonly precisionMm?: number;
+  };
+  /**
+   * Set when the reader traced the uncut product to several separate solids (a railing's posts, rails and balusters),
+   * each read on its own as `boxEvidence` reads one: its extrusion (`extrusions[0]`) or its faces, in world
+   * coordinates. A piece the reader couldn't trace that way says why in `unread`. The kernel still has to match every
+   * piece to a solid it stores; one that doesn't match leaves the whole product linked.
+   */
+  readonly pieces?: readonly ImportPiece[];
+}
+
+/** One solid of several in a product's shape (`ImportGeometry.pieces`). */
+export interface ImportPiece {
+  readonly extrusions: readonly ImportExtrusion[];
+  readonly boxEvidence?: ImportGeometry["boxEvidence"];
+  /** Why this piece couldn't be traced to one exact extrusion or mesh of simple faces, when it couldn't. */
+  readonly unread: string | null;
 }
 
 /** An opening without a usable fill, a recess or a projection the file gives a product (`ImportProduct.features`). */
@@ -241,6 +268,14 @@ export interface ImportProduct {
   readonly typeFamily?: string;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
+  /**
+   * The opening it fills, as the file draws it: its body's corners in world coordinates (mm). Set only when it fills
+   * exactly one opening, the file places that opening, and the reader could read its body. A door or window can be
+   * smaller than the hole it sits in (a frame, a fitting gap): the hole is this. Absent: the file draws no such hole.
+   */
+  readonly filledOpening?: { readonly points: readonly ImportPoint[] };
+  /** The curtain wall the file makes it part of (`IfcRelAggregates`), by `sourceId`: a door or window in it. Absent: none. */
+  readonly curtainWallId?: string;
   /** Object evidence only. A single explicit IFC fill-to-void-to-host chain, independently of the importer's host choice. */
   readonly verifiedOpeningHostId?: string;
   /** Object evidence only. The reader resolved the opening's local placement chain without substituting a frame. */
@@ -265,6 +300,10 @@ export interface ImportProduct {
    * exporter wrote says it for a beam). Absent: the file doesn't say.
    */
   readonly lineFace?: VerticalJustification;
+  /** The sender used a nominal profile. Verify the actual corners before restoring a catalogue member. */
+  readonly catalogueProfile?: boolean;
+  /** A verified reference line, with no solid and at most one stated section dimension. Null if claimed but unverified. */
+  readonly memberAxis?: { readonly ends: readonly [ImportPoint, ImportPoint]; readonly widthMm?: number; readonly depthMm?: number } | null;
   /** A beam's stated section, distinct from its instance name or tag. */
   readonly sectionName?: string;
   /**
@@ -274,6 +313,12 @@ export interface ImportProduct {
   readonly statedClassId?: string;
   /** Property and quantity sets, by set name then property name. */
   readonly properties: Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
+  /**
+   * Every property set and quantity set the file gives it, its type's first, with lists, ranges, choices, tables
+   * and quantities as the file writes them. A converted element keeps them (`provenance.ifcSets`); a set several
+   * converted elements carry alike is stored once. Absent: the file gives none.
+   */
+  readonly keptSets?: readonly IfcKeptSet[];
   /** Effective IFC enum attributes, separate from property sets. The reader resolves precedence between an occurrence and its type. */
   readonly enumAttributes?: Readonly<Record<string, { readonly value: string; readonly userDefined?: string }>>;
   /** Measured occurrence attributes, by schema name and in canonical SI. Separate from property sets. */
