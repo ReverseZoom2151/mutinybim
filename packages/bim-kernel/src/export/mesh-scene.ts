@@ -9,6 +9,7 @@ import { loadPointPosition } from "../load-points/model";
 import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import type { MaterialDef } from "../materials/contract";
 import { partGeometryReady, partMaterialMeshes, partMesh } from "../part-model/engine";
+import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
 import { lyingMesh } from "../part-lying";
@@ -33,6 +34,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
+import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
 import type { ExportScope } from "./target-point";
 
@@ -102,7 +104,7 @@ export interface ExportMeshNode {
   /** Contiguous, disjoint ranges when surfaces of one element have different finishes. */
   readonly materialGroups?: readonly ExportMaterialGroup[];
   /** Vertex positions in millimetres (Z-up, right-handed), length = vertexCount * 3. */
-  readonly positions: Float32Array;
+  readonly positions: Float32Array | Float64Array;
   /** Unit vertex normals matching `positions`, length = vertexCount * 3. */
   readonly normals: Float32Array;
   /** Triangle vertex indices (counter-clockwise outward winding), length = triangleCount * 3. */
@@ -216,6 +218,10 @@ function elementDisplayName(model: ModelState, el: BimElement): string {
   return `${el.kind}_${el.id}`;
 }
 
+// Grouped and ungrouped positions must retain world precision until the
+// scene origin is known. The target decides whether to narrow them.
+type WorldMeshNode = Omit<ExportMeshNode, "positions"> & { readonly positions: number[] | Float64Array };
+
 /** Mutable triangle soup accumulator in millimetres (Z-up) with explicit per-vertex normals. */
 class MeshBuilder {
   readonly pos: number[] = [];
@@ -298,31 +304,45 @@ class MeshBuilder {
     this.idx.push(i0, i1, i2, i0, i2, i3);
   }
 
-  build(material: (ref?: string) => number): Omit<ExportMeshNode, "id" | "name" | "kind"> | null {
+  build(material: (ref?: string) => number): Omit<WorldMeshNode, "id" | "name" | "kind"> | null {
     if (!this.surfaces?.size) {
       if (this.idx.length < 3 || this.pos.length < 9) return null;
       return {
         materialIndex: material(),
-        positions: Float32Array.from(this.pos),
+        positions: this.pos,
         normals: Float32Array.from(this.nrm),
         indices: Uint32Array.from(this.idx),
       };
     }
-    const parts = [[undefined, this] as const, ...this.surfaces].filter(([, part]) => part.idx.length > 0);
-    if (!parts.length) return null;
-    const positions = new Float32Array(parts.reduce((n, [, part]) => n + part.pos.length, 0));
-    const normals = new Float32Array(positions.length);
-    const indices = new Uint32Array(parts.reduce((n, [, part]) => n + part.idx.length, 0));
-    let vertexStart = 0, indexStart = 0;
-    const materialGroups = parts.map(([ref, part]) => {
-      positions.set(part.pos, vertexStart * 3);
-      normals.set(part.nrm, vertexStart * 3);
-      for (let i = 0; i < part.idx.length; i++) indices[indexStart + i] = vertexStart + part.idx[i]!;
-      const group = { materialIndex: material(ref), vertexStart, vertexCount: part.pos.length / 3, indexStart, indexCount: part.idx.length };
-      vertexStart += group.vertexCount;
-      indexStart += group.indexCount;
-      return group;
-    });
+    // Surfaces that resolve to one material (a lens naming its housing's own finish,
+    // or a material that doesn't resolve) share one group: one primitive per material.
+    const byMaterial = new Map<number, MeshBuilder[]>();
+    let positionCount = 0, totalIndices = 0;
+    for (const [ref, part] of [[undefined, this] as const, ...this.surfaces]) {
+      if (!part.idx.length) continue;
+      const key = material(ref);
+      const group = byMaterial.get(key);
+      if (group) group.push(part);
+      else byMaterial.set(key, [part]);
+      positionCount += part.pos.length;
+      totalIndices += part.idx.length;
+    }
+    if (!byMaterial.size) return null;
+    const positions = new Float64Array(positionCount);
+    const normals = new Float32Array(positionCount);
+    const indices = new Uint32Array(totalIndices);
+    let vertex = 0, index = 0;
+    const materialGroups: ExportMaterialGroup[] = [];
+    for (const [materialIndex, parts] of byMaterial) {
+      const vertexStart = vertex, indexStart = index;
+      for (const part of parts) {
+        positions.set(part.pos, vertex * 3);
+        normals.set(part.nrm, vertex * 3);
+        for (const i of part.idx) indices[index++] = vertex + i;
+        vertex += part.pos.length / 3;
+      }
+      materialGroups.push({ materialIndex, vertexStart, vertexCount: vertex - vertexStart, indexStart, indexCount: index - indexStart });
+    }
     return { positions, normals, indices, materialIndex: materialGroups[0]!.materialIndex,
       ...(materialGroups.length > 1 ? { materialGroups } : {}) };
   }
@@ -1067,11 +1087,22 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+interface SceneOptions extends ExportMeshOptions {
+  readonly separatePartMaterials?: boolean;
+  readonly doublePrecision?: boolean;
+  /** Unit of the serialized positions when the writer performs a second float32 conversion. */
+  readonly float32Unit?: ExportUnit;
+}
+
 /**
  * Extract a deterministic, high-detail 3D mesh scene for `scope` in `model`.
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
-export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean } = {}): CollectedExportMeshScene {
+export function extractExportScene(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
+  return withModelPacks(model.modelId, () => extractExportSceneInScope(model, scope, options));
+}
+
+function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;
@@ -1119,7 +1150,7 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
     return idx;
   };
 
-  const nodes: ExportMeshNode[] = [];
+  const nodes: WorldMeshNode[] = [];
   const included = meshIdSample();
   let typeDefinitions = 0;
   let skippedPlanned = 0;
@@ -1197,7 +1228,6 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
       ? options.centerAtOrigin
       : scope.kind === "elements" && (nodes.length === 1 || hasPartType);
 
-  let finalNodes = nodes;
   let boundsMm: ExportMeshScene["boundsMm"] =
     nodes.length > 0 && Number.isFinite(minX)
       ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
@@ -1209,20 +1239,32 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
     const cy = (boundsMm.min[1] + boundsMm.max[1]) / 2;
     const cz = boundsMm.min[2];
     originMm = [cx, cy, cz];
-    finalNodes = nodes.map((node) => {
-      const shifted = new Float32Array(node.positions.length);
-      for (let i = 0; i < node.positions.length; i += 3) {
-        shifted[i] = (node.positions[i] ?? 0) - cx;
-        shifted[i + 1] = (node.positions[i + 1] ?? 0) - cy;
-        shifted[i + 2] = (node.positions[i + 2] ?? 0) - cz;
-      }
-      return { ...node, positions: shifted };
-    });
     boundsMm = {
       min: [boundsMm.min[0] - cx, boundsMm.min[1] - cy, 0],
       max: [boundsMm.max[0] - cx, boundsMm.max[1] - cy, boundsMm.max[2] - cz],
     };
   }
+
+  // Float32 has 23 fraction bits. The first spacing greater than a millimetre
+  // occurs at 2^24 mm in the scene, but already at 2^14 m in a GLB.
+  const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];
+  const limitMm = Math.min(2 ** 24, 2 ** (24 + Math.floor(Math.log2(scale))) / scale);
+  if (!options.doublePrecision && boundsMm && [...boundsMm.min, ...boundsMm.max].some(n => Math.abs(n) >= limitMm)) {
+    warn("Large coordinates can lose millimetre detail in single-precision geometry. Set centerAtOrigin and retain the mesh origin for placement.");
+  }
+  const [ox, oy, oz] = originMm ?? [0, 0, 0];
+  const Positions = options.doublePrecision ? Float64Array : Float32Array;
+  const finalNodes: ExportMeshNode[] = nodes.map(node => {
+    const src = node.positions;
+    if (!shouldCenter) return { ...node, positions: new Positions(src) };
+    const positions = new Positions(src.length);
+    for (let i = 0; i < src.length; i += 3) {
+      positions[i] = src[i]! - ox;
+      positions[i + 1] = src[i + 1]! - oy;
+      positions[i + 2] = src[i + 2]! - oz;
+    }
+    return { ...node, positions };
+  });
 
   let triangleCount = 0;
   let vertexCount = 0;
