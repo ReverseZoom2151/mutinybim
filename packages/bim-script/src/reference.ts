@@ -3269,6 +3269,8 @@ export interface EgressLightingCheckSpec {
   interReflectance?: boolean; battery90MinDerate?: number;
   egressPaths?: readonly { id: string; name: string; levelId?: string; levelName?: string; outline?: readonly { x: Measure | number; y: Measure | number }[]; polyline?: readonly { x: Measure | number; y: Measure | number }[]; widthFt?: number }[];
   explicitOnly?: boolean;
+  /** "designated" reads Yes flags on doors. Include "opening" in reads.kinds. */
+  exitDoors?: "designated" | readonly string[];
 }
 export interface PhotometricOverlaySpec {
   mode: PhotometricOverlayMode; showContours?: boolean; showGridValues?: boolean; showFailingHighlights?: boolean;
@@ -5632,7 +5634,7 @@ export interface BidLevelingComparison {
   readonly modelId: string; readonly revision: number; readonly referenceSourceId: string;
   readonly sources: readonly Record<string, unknown>[];
   readonly lines: readonly Record<string, unknown>[];
-  readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[] }[];
+  readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[]; readonly partialInSources?: readonly string[] }[];
 }
 export interface PinnedCurrencyRate {
   readonly fromCurrency: string; readonly toCurrency: string; readonly rate: number;
