@@ -23,6 +23,8 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "unit-terminal-flow", title: "Unit terminal flow", builds: "Read the supply and return shortfalls on Showcase RTU-1 (M-101), or build a heat pump's supply joined to four 500 CFM diffusers, with their summed flow printed beside its 2,000 CFM scheduled flow.",
+    topics: ["mechanical", "airflow", "cfm", "terminal flow", "schedule", "heat pump"] },
   { name: "inspect-decision", title: "Inspect successive decisions", fixture: "showcase",
     builds: "Reviews hard clashes against a fixed load envelope. Three edits clear the bollard, guide and duct. Each check records its revision, reconstructed focus and standard camera path.",
     topics: ["inspect decision", "decision review", "camera path", "receiving hall", "clash witness"] },
@@ -67,6 +69,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "duct-tap-fit", title: "Check a duct tap for overhang",
     builds: "Find a conical tap rim wider than its host, change the fitting and check again.",
     topics: ["duct-tap-overhang", "duct tap fit", "tap rim", "branch too wide", "conical tap", "takeoff overhang", "tap overhang", "fitting clearance"] },
+  { name: "flat-top-reducers", title: "Supply trunk stepping down flat on top",
+    builds: "A 30x16 supply trunk that steps down to 24x14, 18x12 and 12x10 with the top of duct held at 10'-8\": three eccentric reducers, flat on top, asked for three ways (fittings.transition on routes.along, swap_fitting on a reducer drawn concentric, transition on routes.resize), with a 10x6 tap on one side of each of the first three sizes. The duct beyond each reducer sits on its shifted centreline, and a swap moves what is beyond it. Checks the top of duct and each joint.",
+    topics: ["eccentric reducer", "eccentric transition", "flat top", "flat on top", "flat bottom", "flat side", "flat left", "flat right", "top of duct", "TOD", "bottom of duct", "reducer", "transition", "step down", "trunk reduces", "swap_fitting", "swap fitting", "duct.transition.eccentric", "tight to structure", "under structure", "shifted centreline", "offset centreline", "mirror reducer", "reducer off the duct", "reducer misaligned"] },
   { name: "duct-riser-opposed-branches", title: "Duct riser with opposed branches",
     builds: "Routes an 8x8 exhaust riser in a shaft with unit 1 (north) and unit 2 (south) bath exhaust branches leaving opposite faces at the same 8'-6\" height, a third branch off its east face at that height (clears the corner), and opposed side takeoffs on a level main that the duct-opposed-takeoffs check flags as a warning.",
     topics: ["duct", "riser", "shaft", "exhaust", "bath exhaust", "opposed takeoff", "opposite faces", "same height", "tap spacing", "tap_spacing", "branch spacing", "takeoff spacing", "closer than", "face", "bullhead", "duct-opposed-takeoffs", "SMACNA", "branch"] },
@@ -712,6 +717,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["4d", "playback", "schedule", "construction stage", "planned progress", "phase", "showcase"],
   },
   {
+    name: "structural-load-path",
+    title: "Structural load path and beam deflection",
+    builds: "A two-beam steel frame (two W16x26 beams on four W10x33 columns and pad footings, under an office floor deck), then reads it back with ctx.read(\"struct.load_path\") and reports each beam's end reactions and deflection and each footing's load.",
+    topics: ["structural", "load path", "reactions", "beam", "column", "footing", "check beam deflection", "gravity load", "struct.load_path", "S-301", "column loads", "unsupported beam ends", "add-on read"],
+  },
+  {
     name: "swap-terminal-neck-size",
     title: "Swap terminal neck size",
     builds: "A kitchen exhaust grille E2 with a 4\"x4\" inlet on a 4\"x4\" branch, swapped for the 50 CFM grille whose inlet is 6\"x4\". routes.resize with retypeEnd resizes the branch and changes E2's type in one edit: E2 keeps its place, mark and connection, and no transition is placed.",
@@ -1234,6 +1245,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Jet fans in double tee troughs: clash by section",
     builds: "Draws two 12DT34 double tees side by side and four jet-fan-sized 24 x 18 in. boxes hung from them: one in a tee's trough between its stems, one in the joint trough between the two tees, one across a stem and one 3 in. below a stem. checks.clashes tests a precast tee by its real section (flange and tapered stems), so only the box across the stem is a hard clash, and the clear ones, 3 in. from the concrete, raise no clearance warning either. A plain rectangular beam is still tested as its box.",
     topics: ["double tee", "double tee clash", "tee section", "inverted tee", "stem", "stems", "trough", "between stems", "joint trough", "jet fan", "jet fans", "garage ventilation", "sprinkler main", "hung equipment", "headroom", "precast", "parking garage", "false clash", "hard clash", "clash", "clashes", "checks.clashes", "section", "12DT34"],
+  },
+  {
+    name: "double-tee-column-blockout",
+    title: "A column through a double tee joint: flange blockouts",
+    builds: "Draws two 12DT34 double tees side by side and a continuous 18 in. precast column on a footing that rises through the joint between them to the level above. The structure check reports the column against each whole tee as a member clash; building.setBeamBlockouts blocks out each tee's flange round the column (20 in. long, 10 in. deep: DT-A's right side, DT-B's left), and the same check reports nothing, since the blocked-out solids no longer overlap. Reads the blockouts back, reports the 0.93 ft3 of precast concrete they took out of the takeoff, and shows a blockout deep enough to cut a stem away refused in words.",
+    topics: ["blockout", "blockouts", "flange blockout", "block out", "double tee", "tee joint", "joint between tees", "column through deck", "column through a double tee", "continuous column", "column at tee joint", "pool over garage", "parking deck", "parking garage", "precast", "notch", "member clash", "struct.member_clash", "structure against structure", "12DT34", "PC18X18", "setBeamBlockouts", "beamBlockouts"],
   },
   {
     name: "stair-arrival",
