@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { elementsOfKind, type ModelState } from "@permitzip/bim-kernel";
+import { elementsOfKind, readDeterminationBody, type ModelState } from "@permitzip/bim-kernel";
 
 /** A declared project assumption. No geometry, field inspection or certificate is verified here. */
 export type SprinklerEvidenceState = "specified" | "drawn" | "modelled" | "tested";
@@ -60,7 +60,8 @@ export function sprinkleredEvidence(model: Pick<ModelState, "elements">, notes: 
   const active = elementsOfKind(model.elements, "determination").filter(({ determination: d }) =>
     d.subject.kind === "model" && d.key === KEY && d.status === "recorded");
   const current = active.length === 1 ? active[0] : undefined;
-  const decision = current?.determination;
+  const body = current && readDeterminationBody(current.determination);
+  const decision = body?.ok ? body.value : undefined;
   const input = (key: string) => {
     const matches = decision?.inputs.filter((entry) => entry.key === key);
     return matches?.length === 1 ? words(matches[0]?.value) || null : null;

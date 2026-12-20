@@ -9,9 +9,9 @@ installFirstPartyAddOns();
 const empty: ModelState = { modelId: "station-0", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 const spec = { sprinklered: true, state: "specified", source: "FP-01", decidedBy: "Sample reviewer", reasoning: "The design calls for sprinklers." } as const;
 
-async function run(body: (ctx: ScriptContext) => void, partial = false) {
+async function run(body: (ctx: ScriptContext) => void, partial = false, model = empty) {
   const script = defineScript({ kind: "layout", reads: partial ? { levels: true } : { kinds: ["determination"] }, parameters: {}, run: body });
-  const slice = sliceModel(empty, script.manifest.reads, [], SERVER_FEATURES);
+  const slice = sliceModel(model, script.manifest.reads, [], SERVER_FEATURES);
   // An empty model is complete even with a levels-only read. Simulate an omitted determination.
   return runScript(script, { slice: partial ? { ...slice, complete: undefined } : slice, values: {}, scriptHash: "sprinklered-evidence" });
 }
@@ -58,4 +58,25 @@ it("keeps unsupported, missing and conflicting evidence out of code notes", asyn
 it("refuses partial reads for both listing and recording evidence", async () => {
   await expect(run((ctx) => { checks.sprinklered(ctx); }, true)).rejects.toThrow("reads.kinds");
   await expect(run((ctx) => { building.setSprinklered(ctx, spec); }, true)).rejects.toThrow("reads.kinds");
+});
+
+it("warns on a stored determination without inputs and allows replacement by its current id", async () => {
+  const legacy = {
+    id: "old-sprinkler-decision", kind: "determination", version: 1, authoredRev: {},
+    determination: {
+      subject: { kind: "model" }, key: "sprinklered", value: true, status: "recorded",
+      confidence: "medium", decidedBy: spec.decidedBy, reasoning: spec.reasoning,
+    },
+  };
+  // A stored snapshot may omit inputs even though the normalized body always has them.
+  const model = { ...empty, elements: { [legacy.id]: legacy } as unknown as ModelState["elements"] };
+  await run((ctx) => {
+    const review = checks.sprinklered(ctx, ["Area"]);
+    expect(review).toMatchObject({
+      status: "incomplete", determinationId: legacy.id,
+      notes: [{ state: null, printed: "Area — Sprinkler evidence [incomplete]" }],
+    });
+    const id = building.setSprinklered(ctx, spec, legacy.id);
+    expect(checks.sprinklered(ctx)).toMatchObject({ status: "recorded", determinationId: id, source: "FP-01" });
+  }, false, model);
 });

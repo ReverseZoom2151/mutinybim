@@ -101,6 +101,26 @@ describe("examples: every showcase script runs through the core tools", () => {
       notes: [{ printed: "Area review assumption — Sprinklered [specified]" }, { printed: "Egress review assumption — Sprinklered [specified]" }],
     });
     expect(ofKind(result.model, "sheet").some((s) => field<string>(s, "number") === "G-165")).toBe(true);
+    const changed = await runExample(`
+      import { building, defineScript } from "@permitzip/bim-script";
+      export default defineScript({
+        kind: "layout", reads: { kinds: ["determination"] }, parameters: {},
+        run(ctx) {
+          building.setSprinklered(ctx, {
+            sprinklered: false, state: "drawn", source: "FP-02",
+            decidedBy: "Sample reviewer", reasoning: "The new drawings omit sprinklers."
+          }, "det-station-0-sprinklered");
+        }
+      });
+    `, { repoRoot: REPO_ROOT, start: result.model });
+    const refreshed = await runExample(KIT_EXAMPLE_SOURCES["sprinklered-evidence"]!, { repoRoot: REPO_ROOT, start: changed.model });
+    expect(ofKind(refreshed.model, "sheet").filter((s) => field<string>(s, "number") === "G-165")).toHaveLength(1);
+    const note = refreshed.model.elements["note-station-0-sprinkler-review"];
+    expect(note?.kind).toBe("drawing_item");
+    const printed = JSON.stringify(note);
+    expect(printed).toContain("FP-02");
+    expect(printed.match(/Not sprinklered \[drawn\]/g)).toHaveLength(2);
+    expect(printed).not.toContain("[specified]");
   }, 120_000);
 
   it("finds, calibrates and reopens the example plan on the starter level without duplicating it", async () => {
