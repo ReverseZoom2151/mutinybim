@@ -223,7 +223,8 @@ export interface ClashCheckSpec {
    * in its dedicated space), not every finding near them. Default false.
    */
   readonly involving?: boolean;
-  /** Include clashes and clearances against linked IFC/reference models attached to the run (default true when linked models are present). */
+  /** Include clashes and clearances against attached references (default true). Closed linked roof
+   * and slab faces can disprove a static clearance-intrusion bounds overlap. Review remaining linked depths in section. */
   readonly includeLinked?: boolean;
   /** Distance threshold for hard clashes and junction findings (default 1/2"). */
   readonly tolerance?: Measure;
@@ -1330,6 +1331,10 @@ export const checks = {
         )
       : onWorkingWithTouched(ctx, "checks.rebaseCommands", runRebase);
   },
+  /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
+  historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {
+    return buildHistoryGraph(spec);
+  },
   /**
    * Which group of elements changed a result: works `result(ctx)` out on the
    * model as it is, then with each group taken out in memory (nothing is
@@ -1338,10 +1343,6 @@ export const checks = {
    */
   whichChanged<T>(ctx: ScriptContext, spec: WhichChangedSpec<T>): WhichChangedReport<T> {
     return whichChanged(ctx, spec);
-  },
-  /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
-  historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {
-    return buildHistoryGraph(spec);
   },
   /** Bounded findings grouped by rule and level, with actual rule coverage on the native model the script read. */
   groupedClashReport(ctx: ScriptContext, spec: GroupedLintOptions = {}): GroupedLintReport {
