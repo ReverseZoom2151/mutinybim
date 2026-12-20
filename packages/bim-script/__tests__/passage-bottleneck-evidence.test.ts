@@ -114,6 +114,25 @@ describe("selected passage width evidence", () => {
     }
   });
 
+  it("accepts endpoints copied from an outline saved between whole micrometres, but not a micrometre off it", async () => {
+    const corridor = model.elements.corridor;
+    if (corridor?.kind !== "space" || corridor.bounds.kind !== "outline") throw new Error("No drawn corridor.");
+    // Centring a 1200 mm room in a 3000.001 mm region leaves edges like these.
+    const [low, high] = [900.0005, 2100.0005];
+    const outline = [{ x: 0, y: low }, { x: 6000, y: low }, { x: 6000, y: high }, { x: 0, y: high }];
+    const centred: ModelState = { ...model, elements: { ...model.elements, corridor: { ...corridor, bounds: { ...corridor.bounds, outline } } } };
+    const across = { kind: "space_section", space: "corridor", from: point(1800, low), to: point(1800, high) } as const;
+    expect(await compare(centred, [across, narrow])).toMatchObject({
+      status: "measured", limitingSectionIndexes: [1], sections: [{ modeledWidth: units.mm(1200) }, { modeledWidth: units.mm(914.4) }],
+    });
+    for (const off of [{ ...across, from: point(1800, low + 0.001) }, { ...across, to: point(1800, high - 0.001) }, { ...across, from: point(0, low), to: point(0, high) }]) {
+      expect(await compare(centred, [off])).toMatchObject({ status: "not_checked" });
+    }
+    for (const off of [{ ...section, from: point(1800, 0.001) }, { ...section, to: point(1800, 1199.999) }]) {
+      expect(await compare(model, [off])).toMatchObject({ status: "not_checked" });
+    }
+  });
+
   it("still reports a corridor one micrometre narrower as the only limit", async () => {
     const tighter = { kind: "space_section", space: "tighter", from: point(30000, 23000), to: point(30914.399, 23000) } as const;
     expect(await compare(model, [narrow, tighter])).toMatchObject({ status: "measured", limitingWidth: units.mm(914.399), limitingSectionIndexes: [1] });

@@ -35,11 +35,10 @@ export type PassageBottleneckEvidence = {
 
 const MAX_SECTIONS = 32;
 
-/** Match the kit's authored plan-point precision. Never move a point to the nearest side. */
 function pointMm(point: PlanPoint): Vec2 | null {
   if (point.x.kind !== "length" || point.y.kind !== "length") return null;
-  const x = Math.round(measureIn(point.x, "mm") * 1000) / 1000;
-  const y = Math.round(measureIn(point.y, "mm") * 1000) / 1000;
+  const x = measureIn(point.x, "mm");
+  const y = measureIn(point.y, "mm");
   return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
 }
 
@@ -62,6 +61,18 @@ function rectangle(outline: readonly Vec2[]): { x0: number; x1: number; y0: numb
 /** Whole micrometres, the precision plan points are kept to, so 10,914.4 - 10,000 equals an authored 914.4. */
 const micrometres = (mm: number): number => Math.round(mm * 1000);
 
+/** Equal apart from the noise of a unit conversion, which is far below a micrometre. */
+const sameMm = (a: number, b: number): boolean => Math.abs(a - b) < 0.0001;
+
+/**
+ * The point is the saved edge itself, or the point the kit would have saved there (whole micrometres).
+ * A saved edge can lie between whole micrometres, so rounding alone would miss it. Never move a point to the nearest side.
+ */
+const onEdge = (pointMm: number, edgeMm: number): boolean =>
+  sameMm(pointMm, edgeMm) || sameMm(micrometres(pointMm) / 1000, edgeMm);
+const between = (pointMm: number, low: number, high: number): boolean =>
+  pointMm > low && pointMm < high && !onEdge(pointMm, low) && !onEdge(pointMm, high);
+
 type Width = { readonly mm: number; readonly hostId?: string } | { readonly reason: string };
 
 function sectionWidth(model: ModelState, level: Level, section: Extract<PassageSection, { kind: "space_section" }>): Width {
@@ -76,10 +87,10 @@ function sectionWidth(model: ModelState, level: Level, section: Extract<PassageS
   const from = pointMm(section.from);
   const to = pointMm(section.to);
   if (!from || !to) return { reason: "Both plan points must be finite lengths." };
-  if (from.x === to.x && from.x > box.x0 && from.x < box.x1 && Math.min(from.y, to.y) === box.y0 && Math.max(from.y, to.y) === box.y1) {
+  if (sameMm(from.x, to.x) && between(from.x, box.x0, box.x1) && onEdge(Math.min(from.y, to.y), box.y0) && onEdge(Math.max(from.y, to.y), box.y1)) {
     return { mm: micrometres(box.y1 - box.y0) / 1000 };
   }
-  if (from.y === to.y && from.y > box.y0 && from.y < box.y1 && Math.min(from.x, to.x) === box.x0 && Math.max(from.x, to.x) === box.x1) {
+  if (sameMm(from.y, to.y) && between(from.y, box.y0, box.y1) && onEdge(Math.min(from.x, to.x), box.x0) && onEdge(Math.max(from.x, to.x), box.x1)) {
     return { mm: micrometres(box.x1 - box.x0) / 1000 };
   }
   return { reason: "The endpoints must run square across opposite sides inside the outline, not along its edge or through its corners." };
