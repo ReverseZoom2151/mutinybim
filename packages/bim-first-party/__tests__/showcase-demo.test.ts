@@ -12,11 +12,12 @@
  * - Renders all 12 Arch D construction sheets cleanly via `buildSheetSceneFor`
  * - Leaves the legacy `createDemoModel("f-a-demo")` mechanical fixture untouched
  */
+import { COLUMN_RESECTION_IDS } from "../src/seed/showcase-column-resection";
 import { buildSheetSceneFor, builtinFormTemplate, evaluateFormSchedule, hostedPipeLayout, hostedSlidePlan, straightPiece, openEndsOf, projectIssueVariant, sheetProof, buildViewScene, calloutHead, ceilingGridCellCenter, checkDetailView, clipSegment, columnVerticalSpan, documentIndex, elementValues, hostVoidsOf, evaluateDiagram, orphanedFittingReason, paperTextWidth, planAutoPartMarks, pointInPolygon, resolveElementMaterial, resolveSymbol, resolveViewProps, sceneToSvg, scheduleV2Paper, tagLines, TILE_2FT_MM, TILE_4FT_MM, unitSystemOf, validateModel, visiblePlanParts, visibleViewLevelElements } from "@permitzip/bim-kernel";
 import { asRailing, asStair, railingCompliance, railingSpec, stairGeometry, stairLayout } from "@permitzip/bim-pack-architecture";
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { decodeFeatureLineRecord } from "@permitzip/bim-pack-civil";
-import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, collectPlacedLuminaires, ELECTRICAL_SCRIPT_READS, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
+import { circuitHomeRunsOnPaper, circuitJoinsOnPaper, collectPlacedLuminaires, ELECTRICAL_SCRIPT_READS, evaluateEgressPhotometrics, evaluateNormalPhotometrics, modelCodeOutsideNec } from "@permitzip/bim-pack-electrical";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { plumbingDiagramGraph } from "@permitzip/bim-pack-plumbing";
 import { BEAM_SCHEDULE, COLUMN_SCHEDULE, beamStrips, footingUnsupportedAll, frameOf, structuralLoadPath } from "@permitzip/bim-pack-structural";
@@ -900,6 +901,9 @@ describe("createShowcaseDemoModel", () => {
       expect(line.at.y).toBeGreaterThan(0);
       expect(line.at.y).toBeLessThan(scene.paper.y);
     }
+    // The shared rule's words for a recorded code that isn't the NEC (#1512), while the Showcase itself stays on the NEC.
+    expect(JSON.stringify(model.elements["note-e204-recorded-code"])).toContain("This project's electrical code is I.S. 10101 2020. MutinyBIM has no tables for it.");
+    expect(modelCodeOutsideNec(model)).toBeNull();
     const note = model.elements["note-e204-demand-profiles"];
     const noteText = JSON.stringify(note);
     expect(noteText).toContain("All four schedules read panel HP-1");
@@ -998,6 +1002,7 @@ describe("createShowcaseDemoModel", () => {
       "G-911",
       "G-912",
       "G-913",
+      "G-917",
       "M-101",
       "M-152",
       "M-201",
@@ -1055,6 +1060,7 @@ describe("createShowcaseDemoModel", () => {
       "S-504",
       "S-505",
       "S-506",
+      "S-507",
       "S-601",
       "S-603",
       doorHoleSheet,
@@ -1126,7 +1132,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "M-214") {
         const drawing = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(drawing).toContain("ROOF EXHAUST FANS OVER SHAFT OPENINGS");
-        for (const mark of ["M214-1", "M214-2"]) expect(drawing).toContain(mark);
+        for (const mark of ["M214-1", "M214-2", "M214-3"]) expect(drawing).toContain(mark);
       } else if (sh.number === "M-213") {
         // Two small typical-floor HVAC schematics placed at the size they print, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
@@ -1251,6 +1257,10 @@ describe("createShowcaseDemoModel", () => {
         // One small facade in elevation and plan: two windows, their surrounds and install kits, plus the note.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("WINDOW TRIM ON WALL FACES");
+      } else if (sh.number === "G-917") {
+        // One small plan (three walls and a slab) beside the layers read from the model and the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("LAYERS KEPT FROM THE IFC FILE");
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);
@@ -1401,6 +1411,8 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Plumbing (condensate interface)");
         expect(plainSvg).toContain("A merge into Main is refused");
         expect(plainSvg).toContain("locked_on_target");
+        expect(plainSvg).toContain("the element's id, kind and name and each field");
+        expect(plainSvg).toContain("never three copies");
       }
       if (sh.number === "G-709") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -1408,6 +1420,8 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Review the merge proposal under it.");
         expect(plainSvg).toContain("Merged or closed, each with its state");
         expect(plainSvg).toContain("run the branch-proposals example");
+        expect(plainSvg).toContain("pullRequests.conflicts(ctx)");
+        expect(plainSvg).toContain("names them");
       }
       if (sh.number === "G-706") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
@@ -1650,7 +1664,7 @@ describe("createShowcaseDemoModel", () => {
     expect(lp.unsupportedBeamEnds.filter((u) => !bay.has(u.beamId)).map((u) => u.beamId).sort()).toEqual(unsupported.flatMap((id) => [id, id]).sort());
     expect([...lp.problems].sort()).toEqual([...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS].sort());
     expect(lp.beams.length).toBeGreaterThanOrEqual(68);
-    expect(lp.columns.filter((c) => !bay.has(c.id)).length).toBe(52); // 48 campus columns + S-501's four PC24X24s
+    expect(lp.columns.filter((c) => !bay.has(c.id)).length).toBe(54); // 48 campus columns, four on S-501 and two on S-507
     expect(lp.footings.filter((f) => !bay.has(f.id)).length).toBe(43); // 39 campus pads + S-501's four
     for (const f of lp.footings.filter((x) => !bay.has(x.id))) {
       expect(f.load.total).toBeGreaterThan(0);
@@ -1669,8 +1683,10 @@ describe("createShowcaseDemoModel", () => {
 
     // 4. Structural lint: zero unsupported columns (every L1 column bears on a pad footing)
     // S-506's two own-section columns stand on nothing: a section demonstration, not a frame (its beams rest on nothing too).
-    expect(footingUnsupportedAll(model).filter((f) => !f.elementIds.some((id) => id.startsWith("s506-")))).toEqual([]);
-    expect(footingUnsupportedAll(model).map((f) => f.elementIds).flat().sort()).toEqual([SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h]);
+    // S-507 likewise shows two columns without foundation pads.
+    expect(footingUnsupportedAll(model).flatMap((f) => f.elementIds).sort()).toEqual([
+      SECTION_OUTLINE_IDS.cross, SECTION_OUTLINE_IDS.h, COLUMN_RESECTION_IDS["RS-C1"], COLUMN_RESECTION_IDS["RS-C2"],
+    ].sort());
   });
 
   it("integrates vent trees onto sanitary risers only, never onto domestic water risers", () => {
