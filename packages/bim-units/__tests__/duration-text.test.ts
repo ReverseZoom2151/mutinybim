@@ -9,6 +9,10 @@ describe("readDurationText (idea 180)", () => {
     expect(readDurationText("1-1/2 hr")).toMatchObject({ s: "minutes", minutes: 90 });
     expect(readDurationText("1 1/2 hours")).toMatchObject({ s: "minutes", minutes: 90 });
     expect(readDurationText("90-minute")).toMatchObject({ s: "minutes", minutes: 90, unit: "min" });
+    expect(readDurationText(".5 hr")).toEqual({ s: "minutes", minutes: 30, source: ".5 hr", unit: "h" });
+    expect(readDurationText(".75-hour")).toMatchObject({ s: "minutes", minutes: 45 });
+    expect(readDurationText(".75")).toEqual({ s: "no_unit", number: 0.75, source: ".75" });
+    expect(readDurationText(". hr").s).toBe("unreadable");
     expect(readDurationText("2HR")).toMatchObject({ s: "minutes", minutes: 120 });
     expect(readDurationText("3/4 hr")).toMatchObject({ s: "minutes", minutes: 45 });
   });

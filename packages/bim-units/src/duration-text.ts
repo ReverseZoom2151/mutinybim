@@ -15,7 +15,7 @@ export type DurationReading =
   | { readonly s: "unreadable"; readonly source: string };
 
 // A whole or decimal number, then an optional fraction ("1-1/2", "1 1/2", "1/2"), then an optional unit.
-const DURATION = /^(?:(\d+(?:\.\d+)?)(?:(?:\s+|-)(\d+)\/(\d+))?|(\d+)\/(\d+))(?:\s*(?:-\s*)?(min|mins|minutes?|h|hr|hrs|hours?)\.?)?$/i;
+const DURATION = /^(?:(\d+(?:\.\d+)?|\.\d+)(?:(?:\s+|-)(\d+)\/(\d+))?|(\d+)\/(\d+))(?:\s*(?:-\s*)?(min|mins|minutes?|h|hr|hrs|hours?)\.?)?$/i;
 
 /** One written duration in minutes, with the text kept. */
 export function readDurationText(value: unknown): DurationReading {
