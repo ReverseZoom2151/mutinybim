@@ -323,12 +323,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(run.preview?.status).toBe("reported");
     expect(run.model.revision).toBe(start.revision);
     const report = run.preview?.report as { label: string; value: unknown }[];
-    const beams = report.find((r) => r.label === "Beam reactions (kips)")?.value as { beam: string; start: number; maxDeflectionIn: number | null }[];
+    const beams = report.find((r) => r.label === "Beam reactions (kips)")?.value as { beam: string; id: string; start: number; maxDeflectionIn: number | null }[];
+    // S-501 and S-601 both use IT-1. A reaction must identify the member even when the mark repeats.
+    expect(beams.filter((b) => b.beam === "IT-1").map((b) => b.id).sort()).toEqual(["pc-it-1", "s501-it1"]);
     const g2b4 = beams.find((b) => b.beam === "G2-B4");
     expect(g2b4?.start).toBeGreaterThan(0);
     expect(g2b4?.maxDeflectionIn).toBeGreaterThan(0);
     expect(beams.filter((b) => (b.maxDeflectionIn ?? 0) > 0).length).toBeGreaterThanOrEqual(12);
-    expect((report.find((r) => r.label === "Footing loads (kips)")?.value as unknown[]).length).toBeGreaterThan(0);
+    const footings = report.find((r) => r.label === "Footing loads (kips)")?.value as { id: string }[];
+    expect(footings.length).toBeGreaterThan(0);
+    for (const footing of footings) expect(start.elements[footing.id]?.kind).toBe("component");
   }, 120_000);
 
   it("service-runs distinguishes an assigned span from an unassigned feeder without claiming coverage", async () => {
