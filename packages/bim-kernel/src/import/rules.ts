@@ -97,7 +97,7 @@ function base(ctx: ImportRuleContext, p: ImportProduct, level: Level, suffix?: s
   };
 }
 
-/** A member's IFC tag and material key belong to its own editable values. */
+/** A member or component's IFC tag and material key belong to its own editable values. */
 function memberBase(ctx: ImportRuleContext, p: ImportProduct, level: Level) {
   const record = base(ctx, p, level);
   const mark = p.tag?.trim().slice(0, MARK_MAX_LENGTH);
@@ -588,6 +588,7 @@ const ceiling: ImportRuleDef = {
     const holes: Vec2[][] = [];
     for (const cut of prism.holes) {
       const hole = checkCeilingHole(cut.map(roundPlan), outline);
+      if (hole.fault === "too_small") return fail("one of its holes covers less than one square millimetre");
       if (hole.fault) return fail(`one of its holes ${OUTLINE_FAULTS[hole.fault]}`);
       holes.push(hole.outline);
     }
@@ -2517,7 +2518,7 @@ const component: ImportRuleDef = {
     if (height !== null && !(height > 0 && size.x > 0 && size.y > 0)) return fail("a component dimension rounds to zero");
     const z = box ? box.origin.z : turn ? p.placement?.origin.z : undefined;
     const record: Component = {
-      ...base(ctx, p, level),
+      ...memberBase(ctx, p, level),
       kind: "component",
       category,
       typeName: typeNameOf(p, nameOf(p)),
