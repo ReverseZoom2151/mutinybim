@@ -92,18 +92,6 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
-  it("which-elements-changed isolates the VAV box and keeps both added parts", async () => {
-    const result = await run("which-elements-changed");
-    const [before, now, groups] = result.report ?? [];
-    expect(before?.value).toEqual({ avgFc: expect.any(Number), minFc: expect.any(Number) });
-    expect(now?.value).not.toEqual(before?.value);
-    expect(groups?.value).toEqual([
-      { group: "mechanical", value: before?.value, changes: true, restores: true },
-      { group: "devices", value: now?.value, changes: false, restores: false },
-    ]);
-    expect(ofKind(result.model, "part")).toHaveLength(3);
-  }, 120_000);
-
   it("finds, calibrates and reopens the example plan on the starter level without duplicating it", async () => {
     const place = referenceTopic("Imports")!.example;
     const list = referenceTopic("documents.underlays")!.example;
@@ -210,6 +198,18 @@ describe("examples: every showcase script runs through the core tools", () => {
       { value: { liningId: "deck-roof-east", status: "fit", expectedGapMm: 102, minGapMm: 102, maxGapMm: 102 } },
       { value: { liningId: "deck-roof-east", status: "mismatch", expectedGapMm: 0, minGapMm: 102, maxGapMm: 102 } },
     ]);
+  }, 120_000);
+
+  it("which-elements-changed isolates the VAV box and keeps both added parts", async () => {
+    const result = await run("which-elements-changed");
+    const [before, now, groups] = result.report ?? [];
+    expect(before?.value).toEqual({ avgFc: expect.any(Number), minFc: expect.any(Number) });
+    expect(now?.value).not.toEqual(before?.value);
+    expect(groups?.value).toEqual([
+      { group: "mechanical", value: before?.value, changes: true, restores: true },
+      { group: "devices", value: now?.value, changes: false, restores: false },
+    ]);
+    expect(ofKind(result.model, "part")).toHaveLength(3);
   }, 120_000);
 
   it("sheet-values reads G-025 and reports the carried margin separately", async () => {
