@@ -4673,7 +4673,7 @@ function buildShowcase(modelId: string): ModelState {
 
     {
       type: "create_text_note", itemId: "note-p001-signed-fall", ownerId: "sheet-p001",
-      at: { x: 420, y: 230 }, width: 340,
+      at: { x: 45, y: 204 }, width: 340,
       paragraphs: [
         { runs: [{ text: "DRAIN FALL EXERCISE", bold: true }] },
         { runs: [{ text: "Run signed-drain-fall on a new model. The design calls for 4 in over 12 ft and meets the exercise minimum of 2 in. The model drops only 3 in. Swap the endpoints to check the sign." }] },
