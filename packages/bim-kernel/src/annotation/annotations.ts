@@ -14,17 +14,18 @@ import { modelToShared, siteOf, formatSharedFt } from "../site";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
-import { DEFAULT_UNIT_SYSTEM, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { DEFAULT_UNIT_SYSTEM, lengthText, quantityText, unitSystemOf, type UnitSystem } from "../display-units";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
 import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
 import { fillTemplate, parseFieldTemplate } from "../fields/template";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
+import { openingSillMm } from "../hosting/rows";
 import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
-import { addOnMarkedPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
+import { addOnAnnotationPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
 import { tagFieldAliases } from "./tag-types";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
@@ -35,6 +36,7 @@ import { partPlanOutline, type PlanOutline } from "../drawing/part-outline";
 import { verticalRunDirection } from "../routing/run-direction";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { linkedAnchorInSection, linkedAnchorItem, linkedAnchorPoint, missingLinkedAnchorWords } from "../reference-geometry/linked-anchors";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Associative annotation: dimensions, tags and leaders that live in a view (or
@@ -133,7 +135,7 @@ export interface TagSpec {
 export const LEADER_ARROWS = ["arrow", "filled_arrow", "dot", "filled_dot", "tick", "none"] as const;
 
 const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
-export const anchorRefSchema = z.object({ elementId: z.string().min(1).max(200), anchor: z.enum(ANCHORS), index: z.number().int().min(0).max(49).optional() }).strict();
+export const anchorRefSchema = z.object({ elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), anchor: z.enum(ANCHORS), index: z.number().int().min(0).max(49).optional() }).strict();
 export const dimensionStyleSchema = z
   .object({ units: z.enum(DIMENSION_UNITS), roundTo: z.number().positive().max(1000), terminator: z.enum(TERMINATORS), textSizeMm: z.number().min(1.5).max(10) })
   .partial()
@@ -162,19 +164,19 @@ export const dimSpecSchema = z
   .strict();
 export const tagSpecSchema = z
   .object({
-    elementId: z.string().min(1).max(200),
+    elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH),
     template: z.enum(TAG_TEMPLATES),
     fields: z.array(z.string().min(1).max(60)).max(6).readonly().optional(),
     leader: z.boolean(),
     leaderOverride: z.boolean().optional(),
     mask: z.boolean().optional(),
     textSizeMm: z.number().min(1.5).max(10).optional(),
-    styleId: z.string().min(1).max(200).optional(),
+    styleId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).optional(),
     elbow: z.union([z.literal("auto"), vec2]).optional(),
     anchorT: z.number().finite().min(0).max(1).optional(),
     anchorPoint: vec2.optional(),
     showDetailRef: z.boolean().optional(),
-    detailViewId: z.string().min(1).max(200).optional(),
+    detailViewId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).optional(),
   })
   .strict();
 
@@ -423,8 +425,7 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
           ? levelZ(model, host.placement.levelId)
           : (viewModelLevel(model, host?.partition?.level ?? el.partition?.level)?.elevationMm ?? 0);
       const hostBase = host ? wallBaseAtMm(host, el.offset) : 0;
-      const rawSill = (el as unknown as { readonly values?: Readonly<Record<string, unknown>> }).values?.["opening.sill_mm"];
-      const sillMm = typeof rawSill === "number" ? rawSill : el.openingType === "window" ? 915 : 0;
+      const sillMm = openingSillMm(el, model.elements);
       return { ...el.position, z: hostZ + hostBase + sillMm + el.height / 2 };
     }
     case "run_fitting":
@@ -450,7 +451,7 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
       return { ...at, z: levelZ(model, el.levelId) + ceilingHeightAtPoint(el, at) };
     }
     default: {
-      const at = addOnMarkedPoint(el);
+      const at = addOnAnnotationPoint(el);
       return at ? { ...at, z: UNELEVATED_Z_MM } : null;
     }
   }
@@ -1115,7 +1116,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
     if (name === "insulation") return el.insulation ? insulationLabel(el.insulation) : "";
   }
   if (name === "size" || name === "size_with_insulation") {
-    const own = addOnTagText(el, model.elements);
+    const own = addOnTagText(el, model.elements, system);
     if (own !== null) return own;
   }
   // The element's own value by its parameter key (a keynote, a firm field).
@@ -1307,6 +1308,11 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
     // If a mark-only style (e.g. `tst-mark-clean`) was attached to a space, room, ceiling, or run with no `mark`, fall back to the element's template text instead of printing "?".
   }
   const template = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
+  // An add-on kind with no tag category prints its row's tag text under `auto`, instead of a mark it may not carry.
+  if (spec.template === "auto" && template === "mark" && addOnTagCategory(el) === null && !elementMarkText(el)) {
+    const text = addOnTagText(el, model.elements, unitSystemOf(model));
+    if (text) return appendDetailRefLine(model, spec, [text]);
+  }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
   const mark = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
   const param = (name: string): string => tagFieldValue(model, el, name);
@@ -1320,7 +1326,7 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
           if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
           return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
-        return [addOnTagText(el, model.elements) ?? (mark || "?")];
+        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
@@ -1334,8 +1340,10 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
         if (el.kind === "run_fitting" && el.ports[0]) return [insulatedSizeLabel(el.ports[0].size, el.insulation)];
         return [mark || "?"];
       case "air_terminal": {
-        const cfm = param("cfm") || param("airflow");
-        return [mark || typeName || "?", ...(cfm ? [`${cfm} CFM`] : [])];
+        const rawFlow = param("cfm") || param("airflow");
+        const flow = Number(rawFlow);
+        const text = Number.isFinite(flow) && unitSystemOf(model) === "metric" ? quantityText(model, "flow_air", flow, "cfm") : `${rawFlow} CFM`;
+        return [mark || typeName || "?", ...(rawFlow ? [text] : [])];
       }
       case "equipment":
         return [mark || typeName || "?"];

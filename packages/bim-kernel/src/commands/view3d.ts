@@ -13,6 +13,7 @@ import {
   boxPlanRect,
   boxTurnedTo,
   camera3dSchema,
+  walkProfileSchema,
   cameraLookingFrom,
   cropBox3dSchema,
   LOOK_FROM,
@@ -27,6 +28,7 @@ import {
   type View3dCamera,
 } from "../view3d";
 import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Saved 3D view commands. They run inside the views/sheets executor (so they
@@ -35,7 +37,7 @@ import { workingAngleFromEdge, workingAngleOf } from "../work-frame";
  * delete are the ordinary view commands.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const name = z.string().trim().min(1).max(120);
 const elementIds = z.array(id).min(1).max(5000);
 const planPoint = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) });
@@ -47,6 +49,7 @@ export const view3dCommandSchemas = [
     name,
     /** Where it looks from; absent: from `lookFrom` (else the south-west and above), at its crop box. */
     camera: camera3dSchema.optional(),
+    walkProfile: walkProfileSchema.optional(),
     /**
      * Without `camera`: look at the view's own crop box (as fitted here) from
      * this side, so the camera frames exactly what the box keeps. A caller that
@@ -71,7 +74,11 @@ export const view3dCommandSchemas = [
     /** How each linked model draws in it, per linked model id (`reference-display.ts`). */
     references: z.record(id, referenceDisplaySchema).optional(),
   }),
-  z.object({ type: z.literal("set_3d_view_camera"), viewId: id, camera: camera3dSchema, projection: z.enum(VIEW_PROJECTIONS).optional() }),
+  z.object({
+    type: z.literal("set_3d_view_camera"), viewId: id, camera: camera3dSchema, projection: z.enum(VIEW_PROJECTIONS).optional(),
+    /** Leave the existing walk body unchanged when re-aiming. Null restores standing. */
+    walkProfile: walkProfileSchema.nullable().optional(),
+  }),
   z.object({
     type: z.literal("set_3d_crop_box"),
     viewId: id,
@@ -180,6 +187,7 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
         detailLevel: "medium",
         cropBox3d: box,
         camera3d: command.camera ? roundCamera(command.camera) : aimedCamera(box, command.lookFrom, command.fovDeg),
+        ...(command.walkProfile ? { walkProfile: command.walkProfile } : {}),
         ...(command.projection ? { projection: command.projection } : {}),
         ...(command.cropView === false ? { cropView: false } : {}),
         ...(command.showCropBox === false ? { showCropBox: false } : {}),
@@ -193,7 +201,10 @@ export function executeView3dCommand(ctx: View3dContext, command: View3dCommand)
     case "set_3d_view_camera": {
       const view = threeD(ctx, command.viewId);
       const camera = roundCamera(command.camera);
-      const props: ViewProps = { ...view.props, camera3d: camera, ...(command.projection ? { projection: command.projection } : {}) };
+      const { walkProfile: prior, ...rest } = view.props ?? {};
+      const walkProfile = command.walkProfile === undefined ? prior : command.walkProfile;
+      if (command.walkProfile !== undefined) authored.push({ elementId: view.id, field: prop("walkProfile"), value: canonicalJson(command.walkProfile) });
+      const props: ViewProps = { ...rest, ...(walkProfile ? { walkProfile } : {}), camera3d: camera, ...(command.projection ? { projection: command.projection } : {}) };
       const next: ViewElement = { ...view, props };
       write(next);
       authored.push({ elementId: view.id, field: prop("camera3d"), value: canonicalJson(camera) });
