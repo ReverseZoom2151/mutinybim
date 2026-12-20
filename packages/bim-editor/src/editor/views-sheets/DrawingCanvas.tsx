@@ -1,14 +1,15 @@
 'use client'
 
+import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { SheetTitle } from '../../contracts/building-model/sheet-title'
 import { toast } from 'sonner'
 import { escapeLeavesField, leftFieldHint } from '../escape-step'
-import { ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
-import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, STANDARD_SCALES, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
+import { CircleHelp, Scan, ChevronDown, Eye, EyeOff, KeyRound, Circle, Cloud, Minus, MousePointer2, MoveHorizontal, PaintBucket, PenTool, Printer, Puzzle, Rainbow, Repeat, Spline, Square, SquareDashed, TableProperties, Tag, Trash2, Type, Hexagon, Waves, Waypoints, ZoomIn, ZoomOut } from 'lucide-react'
+import { DEFAULT_ANNOTATION_CROP_OFFSET_MM, DEFAULT_NOTE_SIZE_MM, ELEV_RADIUS_MM, HEAD_RADIUS_MM, NORTH_ARROW_RADIUS_MM, boxToPaper, paperToBox, LEADER_ARROWS, NOTE_LIMITS, DEFAULT_PLAN_SCALE, paperSizeText, unitSystemOf, type UnitSystem, calloutBoundaryPolygon, calloutHead, calloutLeaderAnchor, calloutSyncCommands, canonicalJson, dimensionPoints, drawDimension, elementsOfKind, elevationMarkCenter, enlargedPlanCommands, gridBubbleEndpoints, layoutDraft, leaderPrimitives, leaderStart, noteAutoShoulderPaper, noteContentFingerprint, noteLabel, noteLeadersAfterMove, noteText, normalizeParagraphs, paragraphsForCommand, polygonBounds, referencingSheet, resolveBlockTableScheduleView, resolveNote, sectionMarkEndpoints,  tagLines,
   tagLinkedDetail,
-  formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
+  formatSeeDetailRef, textBlockToSvg, viewportHasTitle, viewportNorthArrow, viewportTitleLayout, viewportTitleShows, cropForWindow, detailItemBounds, documentIndex, orphanedMarkups, markupOwnerWarning, frameForViewport, modelToPaper, organizationOf, paperDeltaToModel, paperWorkingAngleDeg, paperToModel, planReferenceViews, rectangleLines, sceneToSvg, scaleLabel, sheetViewports, viewCrop, viewOnPaper, viewportOnPaper, LOAD_SUMMARY_TEMPLATE, asElementId, blockFieldChoices, cleanSheetTableGraphics, fieldBlockTemplateProblem, renderFieldBlock, type AutoPartMarkHit, type FieldBlockSpec, type DrawingItem, type DrawingShape, type ModelState, type NoteLeader, type NoteParagraph, type Primitive, type RunPoint, type TextBlock, type Rect, type Vec2, type ViewElement, type ViewOnPaper, type ViewProps, type ViewFrame, type Viewport, type ViewportTitle, type ViewBackgrounds, type ElementId, type TagSpec, scheduleViewColumns } from '@permitzip/bim-kernel'
 import { distributionEquipment } from '@permitzip/bim-pack-electrical'
 import type { Presence } from '@permitzip/bim-sync'
 import { NOTE_LOCK_REFRESH_MS, PresenceClock, editingNoteActivity, lockMessage, noteLocks, type NoteLock } from '@permitzip/bim-sync/note-locks'
@@ -82,10 +83,18 @@ import { isDraftShape, marqueeHits } from './draft/draft-input'
 import { cycleDraftTab, draftCreateSimilarFor, resolveDraftItemClick, type DraftTabState } from './draft/draft-tab-select'
 import { useDraftController, type DraftController } from './draft/useDraftController'
 import { useDraftInput } from './draft/useDraftInput'
+import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover'
+import { DrawingTools } from '../layout/Workspace'
 import { ToolHintBar } from '../ToolHintBar'
 import { CLOSES_AT_ONCE } from '../menu-close'
 import { CreateSimilarChord } from '../create-similar'
 import { ScheduleColumnGrips } from './ScheduleColumnGrips'
+import {
+  SheetScheduleInlineEditor,
+  hitTestSheetScheduleCell,
+  resolveSheetScheduleGrid,
+  type SheetScheduleGridLayout,
+} from './SheetScheduleInlineEditor'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { doubleClickOpensView } from './placed-view-actions'
 import { keyTakenByModelTool, planPointerFor, type PlanPointer } from '../view-input/plan-pointer'
@@ -99,7 +108,7 @@ import { useRedlineReview } from './use-redline-review'
 import { redlineReviewRequest, type RedlineReviewRequest } from './redline-review'
 import type { BranchChannel } from '../branches/useBranches'
 import { DEFAULT_MARKUP_BRUSH, SHEET_MARKUP_SHORTCUT, applyMarkupShortcut, hitTestMarkupStroke, recognizeSmartShape, simplifyMarkupStroke, type MarkupBrushState } from './markup-tools'
-import { printSheetPdf } from './print-sheet'
+import { printSheetPdf, type PrintBackgrounds } from './print-sheet'
 
 const NoteEditor = dynamic(() => import('./notes/NoteEditor').then((m) => m.NoteEditor), { ssr: false })
 const CalcBlockProperties = dynamic(() => import('../calc-sheets/CalcBlockProperties').then((m) => m.CalcBlockProperties), { ssr: false })
@@ -116,7 +125,7 @@ type Target = DrawingTarget
 type Selection = { readonly kind: 'viewport'; readonly id: string } | { readonly kind: 'item'; readonly id: string } | null
 
 type Drag =
-  | { readonly kind: 'move'; readonly id: string; readonly from: Vec2; readonly origin: Vec2; readonly to: Vec2; readonly extras?: readonly { readonly id: string; readonly origin: Vec2 }[] }
+  | { readonly kind: 'move'; readonly id: string; readonly from: Vec2; readonly origin: Vec2; readonly to: Vec2; readonly wasSelected?: boolean; readonly extras?: readonly { readonly id: string; readonly origin: Vec2 }[] }
   /** A viewport frame's edge or corner on a sheet: the view's crop follows. */
   | { readonly kind: 'frame'; readonly id: string; readonly handle: CropHandle; readonly from: Vec2; readonly start: Rect; readonly rect: Rect }
   /** The crop box of the open view's drawing. */
@@ -178,6 +187,7 @@ const NEW_NOTE_WIDTH_MM = 76
 interface Props {
   readonly target: Target
   readonly model: ModelState
+  readonly modelCoverage?: "whole-model" | "visible-slice"
   /** A local inspector pose used only to draw this sheet and its on-screen PDF preview. */
   readonly privatePartPositionPreview?: Pick<PrivatePartPositionPreview, 'partId' | 'preview'>
   /** Existing history channel, for named targets of this sheet's accepted redline. */
@@ -209,6 +219,8 @@ interface Props {
   readonly onActivity?: (activity: Presence['activity']) => void
   /** Linked-model linework per view id, drawn under each view as it prints. */
   readonly backgrounds?: ViewBackgrounds
+  readonly printBackgrounds?: PrintBackgrounds
+  readonly backgroundNotice?: string
   /** Show the printed PDF itself over the paper (same writer as Print PDF). */
   readonly printedPreview?: boolean
   /** Draft settings and the pending modify operation, shared with the ribbon; the canvas keeps its own when absent. */
@@ -346,7 +358,7 @@ interface PlacedFrame {
 }
 
 /** Sheet editor and detail-view drafting canvas: the printed drawing underneath, interaction on top. */
-export function DrawingCanvas({ target, model, privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
+export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', privatePartPositionPreview, historyChannel = null, onCompareRedline3D, sheetTitle, canEdit, blockedReason, submit, onOpenView, onOpenSheet, onEditSheet, linkedRecords, viewProperties, propertiesShortcut, tool: controlledTool, onToolChange, onToolsAvailable, backgrounds, printBackgrounds, backgroundNotice, printedPreview = false, people, selfActorId, onActivity, draft: sharedDraft, modelEdit, onActiveViewChange, onOpenTagStyles, viewportProperties, sheetImages = null, focusItem = null, placing = null, onPlaced, onPlacingCancel, spaces = null, ceilings = null, questions = null, blockFreshness, onCreateSimilar, onAutoMarkTagSimilarChange, onAddView, onPlanPointer, suppressHint = false, scalarHeatmap = null }: Props) {
   const [printStatus, setPrintStatus] = useState<HTMLDivElement | null>(null)
   const overlayRef = useRef<SVGSVGElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -514,6 +526,17 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
     setAlsoPicked([])
   }, [])
 
+  // The last marked sheet may be gone. Check the project on demand from any sheet.
+  const checkMarkupOwners = (printing: boolean) => {
+    if (modelCoverage !== 'whole-model') {
+      toast.warning('Sheet markup check incomplete. Load the whole model to check all markup owners.')
+      return
+    }
+    const warning = markupOwnerWarning(orphanedMarkups(model, modelCoverage)
+      .filter((m) => !printing || markupBrush.showResolved || m.status !== 'resolved'))
+    if (warning) toast.warning(warning)
+    else if (!printing) toast.success('All review markups have a sheet.')
+  }
   const openMarkupCount = useMemo(
     () => sheetMarkups.filter((m) => (m.markup?.status ?? 'open') === 'open').length,
     [sheetMarkups],
@@ -716,6 +739,32 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
   /** A schedule picked on the sheet shows grips on its column edges. */
   const selectedSchedule = selection?.kind === 'viewport' ? (placed.find((p) => p.viewport.id === selection.id && p.view.viewType === 'schedule') ?? null) : null
   const scheduleColumns = useMemo(() => (selectedSchedule ? scheduleViewColumns(model, selectedSchedule.view.props) : null), [model, selectedSchedule])
+  /** Active inline cell edit on a placed list schedule viewport (#838.2). */
+  const [scheduleCellEdit, setScheduleCellEdit] = useState<{ readonly viewportId: string; readonly rowIndex: number; readonly colIndex: number } | null>(null)
+  const scheduleInlineEntry = useMemo(
+    () => (scheduleCellEdit ? (placed.find((p) => p.viewport.id === scheduleCellEdit.viewportId && p.view.viewType === 'schedule') ?? null) : null),
+    [placed, scheduleCellEdit],
+  )
+  const scheduleInlineGrid = useMemo<SheetScheduleGridLayout | null>(
+    () => (scheduleInlineEntry ? resolveSheetScheduleGrid(model, scheduleInlineEntry.view, scheduleInlineEntry.rect) : null),
+    [model, scheduleInlineEntry],
+  )
+  const scheduleInlineActiveCell = useMemo(
+    () =>
+      scheduleInlineGrid && scheduleCellEdit
+        ? (scheduleInlineGrid.cells.find((c) => c.rowIndex === scheduleCellEdit.rowIndex && c.colIndex === scheduleCellEdit.colIndex) ??
+          scheduleInlineGrid.cells.find((c) => c.editable) ??
+          scheduleInlineGrid.cells[0] ??
+          null)
+        : null,
+    [scheduleInlineGrid, scheduleCellEdit],
+  )
+  useEffect(() => {
+    if (!scheduleCellEdit) return
+    if (tool !== 'select' || active !== null || selection?.kind !== 'viewport' || selection.id !== scheduleCellEdit.viewportId) {
+      setScheduleCellEdit(null)
+    }
+  }, [scheduleCellEdit, tool, active, selection])
   const { setSelectedIds, setPending, pending: draftPending } = draft
   useEffect(() => setSelectedIds(selectedIds), [selectedIds, setSelectedIds])
   // A modify or leader pick waits on Select; picking a drawing tool drops it, and so does leaving this drawing.
@@ -774,21 +823,42 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
     setNoteEdit(null)
   }, [setTool])
 
+  const openScheduleCellInline = useCallback(
+    (viewportId: string, at: Vec2 | null): boolean => {
+      const entry = placed.find((p) => p.viewport.id === viewportId && p.view.viewType === 'schedule')
+      if (!entry) return false
+      const grid = resolveSheetScheduleGrid(model, entry.view, entry.rect)
+      if (!grid) return false
+      const hit = hitTestSheetScheduleCell(grid, at)
+      if (!hit) return false
+      setSelection({ kind: 'viewport', id: entry.viewport.id })
+      setAlsoViewports([])
+      setNoteEdit(null)
+      setScheduleCellEdit({ viewportId: entry.viewport.id, rowIndex: hit.rowIndex, colIndex: hit.colIndex })
+      return true
+    },
+    [placed, model],
+  )
+
   /**
    * Double-click on a placed view: it opens for editing in place on the sheet,
    * the rest of the sheet dimmed. A plan or section takes the model tools there
    * (select, Tab, box, move; the ribbon's other tools open it by itself and
-   * come back); a detail view takes the drafting tools. A schedule has nothing
-   * to draw in place, so it opens as itself (its grid), as a sheet's schedule
-   * does in Revit.
+   * come back); a detail view takes the drafting tools. A placed list schedule
+   * opens an inline cell editor anchored over the clicked cell (with an "Open
+   * full schedule" fallback); form schedules open their view directly.
    */
   const openPlaced = useCallback(
-    (viewportId: string) => {
+    (viewportId: string, at?: Vec2 | null) => {
       const entry = placed.find((p) => p.viewport.id === viewportId)
-      if (entry && doubleClickOpensView(entry.view)) onOpenView(entry.view.id)
-      else activate(viewportId)
+      if (entry && doubleClickOpensView(entry.view)) {
+        if (openScheduleCellInline(viewportId, at ?? null)) return
+        onOpenView(entry.view.id)
+        return
+      }
+      activate(viewportId)
     },
-    [placed, activate, onOpenView],
+    [placed, openScheduleCellInline, activate, onOpenView],
   )
 
   const finishEditing = useCallback(() => {
@@ -2036,13 +2106,18 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
       if (!frame || !openView || rectMoved(d.start, d.rect) < 0.3) return
       const a = paperToModel(frame, { x: d.rect.min.x, y: d.rect.max.y })
       const b = paperToModel(frame, { x: d.rect.max.x, y: d.rect.min.y })
-      const crop = cropForWindow(openView, viewCrop(openView), { min: a, max: b })
+      const crop = cropForWindow(openView, viewCrop(openView), { min: a, max: b }, model)
       send({ type: 'set_view_crop', viewId: openView.id, crop }, `change the crop box of ${openView.name}`)
       return
     }
     const dx = d.to.x - d.from.x
     const dy = d.to.y - d.from.y
-    if (Math.hypot(dx, dy) < 0.3) return
+    if (Math.hypot(dx, dy) < 0.3) {
+      if (d.wasSelected && canEdit && tool === 'select') {
+        openScheduleCellInline(d.id, d.from)
+      }
+      return
+    }
     if (d.extras && d.extras.length > 0) {
       const commands = [
         { type: 'move_viewport' as const, viewportId: d.id, center: { x: d.origin.x + dx, y: d.origin.y + dy } },
@@ -2069,7 +2144,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
     const id = newId('vp')
     if (send({ type: 'place_viewport', viewportId: id, sheetId: target.sheetId, viewId, center: at }, `place ${view.name}`)) {
       setSelection({ kind: 'viewport', id })
-      toast.success(`${view.name} placed at ${scaleLabel(view.props?.scale ?? 48)}. Double-click it to edit the view on the sheet.`)
+      toast.success(`${view.name} placed at ${scaleLabel(view.props?.scale ?? DEFAULT_PLAN_SCALE, unitSystemOf(model))}. Double-click it to edit the view on the sheet.`)
     }
   }
 
@@ -2271,6 +2346,8 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
         ? 'Click where the note starts, or drag across to set its width. Type, then Esc or click outside to save.'
         : `Drag to draw a ${tool === 'cloud' ? 'revision cloud' : tool}. Esc to stop.`
 
+  const idleSheet = target.kind === 'sheet' && tool === 'select' && !active && !noteEdit && !draftInput.prompt
+
   /** The open view drawing's crop box on paper (the frame of its printed drawing). */
   const showOwnCrop = target.kind === 'detail' && frame && openView && openView.props?.cropView !== false && openView.props?.showCropBox !== false
   const ownCropRect = frame ? (drag?.kind === 'crop' ? drag.rect : rectFromCenter(frame.center, frame.size)) : null
@@ -2308,7 +2385,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
         e.stopPropagation()
         // Handle double-click directly on pointerdown before startDrag calls root.setPointerCapture(), which retargets dblclick to the parent <svg>.
         if (e.detail >= 2 && !e.shiftKey) {
-          openPlaced(entry.viewport.id)
+          openPlaced(entry.viewport.id, paperOf(e))
           return
         }
         if (e.shiftKey && selection?.kind === 'viewport') {
@@ -2322,6 +2399,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
           }
           return
         }
+        const wasSelected = selection?.kind === 'viewport' && selection.id === entry.viewport.id && alsoViewports.length === 0
         const keepMulti = selectedViewportIds.length > 1 && selectedViewportIds.includes(entry.viewport.id)
         if (!keepMulti) {
           setAlsoViewports([])
@@ -2337,9 +2415,9 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               .filter((p): p is PlacedFrame => p !== undefined)
               .map((p) => ({ id: p.viewport.id, origin: p.viewport.center }))
           : undefined
-        startDrag(e, { kind: 'move', id: entry.viewport.id, from: at, origin: entry.viewport.center, to: at, ...(extras && extras.length > 0 ? { extras } : {}) })
+        startDrag(e, { kind: 'move', id: entry.viewport.id, from: at, origin: entry.viewport.center, to: at, wasSelected, ...(extras && extras.length > 0 ? { extras } : {}) })
       }}
-      onActivate={() => openPlaced(entry.viewport.id)}
+      onActivate={(e) => openPlaced(entry.viewport.id, paperAt(e.clientX, e.clientY))}
       onGrab={(handle, e) => {
         if (e.button !== 0) return
         if (!canEdit) {
@@ -2361,7 +2439,12 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
   return (
     <div className="flex h-full min-h-0">
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-2 border-b bg-background/95 px-2 py-1.5">
+        {target.kind === 'sheet' && backgroundNotice && (
+          <div className="shrink-0 border-b border-warning-300 bg-warning-50 px-3 py-1.5 text-xs text-warning-800" role="alert" data-testid="sheet-background-notice">
+            {backgroundNotice}
+          </div>
+        )}
+        <DrawingTools>
           {!onToolChange && (
           <ToggleGroup type="single" size="sm" variant="outline" value={tool} onValueChange={(v) => v && setTool(tools.find((t) => t.tool === v)?.tool ?? 'select')} aria-label="Drawing tools">
             {tools.map((t) => (
@@ -2376,8 +2459,8 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
             ))}
           </ToggleGroup>
           )}
-          <div className="min-w-0 flex-1 pl-1" ref={setPrintStatus} />
-          <div className="ml-auto flex items-center gap-1">
+          <div className="max-w-56 pl-1 text-left" ref={setPrintStatus} />
+          <div className="flex items-center gap-1">
             {target.kind === 'sheet' && !active && (
               <>
                 <Tooltip>
@@ -2392,8 +2475,8 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                       onClick={() => setTool(tool === 'markup' ? 'select' : 'markup')}
                     >
                       <PenTool className="size-3.5" style={tool === 'markup' ? { color: markupBrush.color } : undefined} />
-                      Marker
-                      <kbd className="rounded border border-border/80 bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground">
+                      <span className="@max-[940px]/tray:sr-only">Marker</span>
+                      <kbd className="hidden @[1280px]/tray:inline rounded border border-border/80 bg-muted/60 px-1 font-mono text-[10px] text-muted-foreground">
                         {SHEET_MARKUP_SHORTCUT}
                       </kbd>
                       {openMarkupCount > 0 && (
@@ -2405,17 +2488,19 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                   </TooltipTrigger>
                   <TooltipContent>{!canEdit ? blockedReason : 'Felt-tip Marker for quick redlines on this sheet (M for Marker, H for Highlighter; non-printing by default)'}</TooltipContent>
                 </Tooltip>
-                {sheetMarkups.length > 0 && (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs" data-testid="sheet-markups-menu">
                         {markupBrush.showMarkups ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5 text-muted-foreground" />}
-                        Markups ({sheetMarkups.length})
+                        <span className="@max-[1160px]/tray:sr-only">Markups</span> ({sheetMarkups.length})
                         <ChevronDown className="size-3" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className={CLOSES_AT_ONCE}>
                       <DropdownMenuGroup>
+                        <DropdownMenuItem onSelect={() => checkMarkupOwners(false)}>
+                          Check markup owners on all sheets
+                        </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => setMarkupBrush((b) => ({ ...b, showMarkups: !b.showMarkups }))}>
                           {markupBrush.showMarkups ? <EyeOff className="mr-2 size-3.5" /> : <Eye className="mr-2 size-3.5" />}
                           {markupBrush.showMarkups ? 'Hide markups on screen' : 'Show markups on screen'}
@@ -2426,7 +2511,8 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                         <DropdownMenuItem
                           onSelect={() => {
                             if (target.kind !== 'sheet') return
-                            void printSheetPdf(model, target.sheetId, sheetTitle, backgrounds, sheetImages?.source ?? null, undefined, {
+                            checkMarkupOwners(true)
+                            void printSheetPdf(model, target.sheetId, sheetTitle, printBackgrounds ?? backgrounds, sheetImages?.source ?? null, undefined, {
                               includeMarkups: true,
                               includeResolvedMarkups: markupBrush.showResolved,
                             })
@@ -2451,7 +2537,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                           Clear yellow-lined markups
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          disabled={!canEdit}
+                          disabled={!canEdit || !sheetMarkups.length}
                           className="text-destructive focus:text-destructive"
                           onSelect={() => {
                             if (target.kind !== 'sheet') return
@@ -2465,7 +2551,6 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                       </DropdownMenuGroup>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                )}
                 <Separator orientation="vertical" className="mx-0.5 h-4" />
               </>
             )}
@@ -2510,9 +2595,26 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               </TooltipTrigger>
               <TooltipContent>Zoom in (+). Pan: middle-drag, Space + drag, or drag empty paper. Fit: F or double-click the middle button.</TooltipContent>
             </Tooltip>
+            <Button variant="ghost" size="icon-sm" title="Zoom to fit (F)" aria-label="Fit drawing" onClick={zoomControl.fit}>
+              <Scan />
+            </Button>
+            {idleSheet && !suppressHint && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label="Sheet tips" title="Sheet tips" data-testid="drawing-tool-hint">
+                    <CircleHelp />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="space-y-3 p-4 text-sm">
+                  <h3 className="font-semibold">Working on a sheet</h3>
+                  <p className="text-muted-foreground">{toolHint}</p>
+                  <p className="border-t pt-2 text-xs text-muted-foreground">Scroll to zoom. Hold Space and drag to pan. Press F to fit the sheet or F9 to toggle focus.</p>
+                </PopoverContent>
+              </Popover>
+            )}
           </div>
-        </div>
-        <div className="relative flex min-h-0 flex-1 flex-col" data-testid="drawing-canvas-area">
+        </DrawingTools>
+        <div className="relative flex min-h-0 flex-1 flex-col bg-(--mutiny-canvas) [background-image:radial-gradient(var(--mutiny-border)_1px,transparent_1px)] [background-size:16px_16px]" data-testid="drawing-canvas-area">
         {active && <EditingViewIndicator viewName={active.view.name} onDone={finishEditing} />}
         <div className={`pointer-events-none absolute inset-x-3 z-20 flex justify-center ${active ? 'top-12' : 'top-3'}`} data-testid="draft-options-slot">
           {tool === 'markup' && target.kind === 'sheet' && !active ? (
@@ -2613,7 +2715,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
           {drawingMenu.element}
           <SelectionContextMenu at={tagMenuAt} onClose={() => setTagMenuAt(null)} selectionLabel={selectedIds.length === 1 ? 'Tag' : `${selectedIds.length} items`} tags={tagElbows.menu} />
           <div
-            className={`bg-white shadow-sm ring-1 ${dropHint ? 'ring-2 ring-primary' : 'ring-border'}`}
+            className={`bg-white shadow-lg ring-1 ${dropHint ? 'ring-2 ring-primary' : 'ring-border'}`}
             ref={paperRef}
             style={zoomControl.paperStyle}
             data-testid="drawing-paper"
@@ -2636,6 +2738,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
             )}
             {target.kind === 'sheet' && (
               <SheetMarkupLayer
+                base={drawn.scene}
                 paper={paper}
                 markups={sheetMarkups}
                 showMarkups={markupBrush.showMarkups}
@@ -2667,7 +2770,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                 if (e.target !== e.currentTarget || tool !== 'select') return
                 const hit = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.hasAttribute('data-viewport-id'))
                 const id = hit?.getAttribute('data-viewport-id')
-                if (id && id !== active?.viewport.id) openPlaced(id)
+                if (id && id !== active?.viewport.id) openPlaced(id, paperAt(e.clientX, e.clientY))
               }}
               role="application"
               aria-label={active ? `Editing ${active.view.name} on the sheet` : target.kind === 'sheet' ? 'Sheet. Drop views here.' : 'Detail view drawing area'}
@@ -2712,6 +2815,20 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
                   onResize={({ columnId, widthMm }) => send({ type: 'edit_schedule', viewId: selectedSchedule.view.id, steps: [{ op: 'resize_column', columnId, widthMm }] }, 'change the column width')}
                 />
               )}
+              {scheduleInlineActiveCell && tool === 'select' && (
+                <rect
+                  x={scheduleInlineActiveCell.rect.min.x}
+                  y={scheduleInlineActiveCell.rect.min.y}
+                  width={Math.max(0.5, scheduleInlineActiveCell.rect.max.x - scheduleInlineActiveCell.rect.min.x)}
+                  height={Math.max(0.5, scheduleInlineActiveCell.rect.max.y - scheduleInlineActiveCell.rect.min.y)}
+                  fill="var(--mutiny-selection)"
+                  fillOpacity={0.12}
+                  stroke="var(--mutiny-selection)"
+                  strokeWidth={0.5}
+                  pointerEvents="none"
+                  data-testid="sheet-schedule-active-cell-highlight"
+                />
+              )}
               {!active && tool === 'select' && linkHotspots.length > 0 && (
                 <g data-testid="sheet-link-hotspots">
                   {linkHotspots.map((spot) => (
@@ -2750,6 +2867,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               {questions && floorPlanView && <QuestionPinsLayer model={model} view={floorPlanView} onOpen={questions.onOpen} focusedQuestionId={questions.focusedQuestionId ?? null} />}
               {modelEdit && modelView && placing && !tracing && (
                 <PlaceOnDrawingLayer
+                  backgrounds={backgrounds?.[modelView.view.id]}
                   model={model}
                   view={modelView}
                   spec={placing}
@@ -2762,6 +2880,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               )}
               {modelEdit && modelView && tool === 'select' && !noteEdit && !placing && !tracing && (
                 <ModelDrawingLayer
+                  backgrounds={backgrounds?.[modelView.view.id]}
                   model={model}
                   view={modelView}
                   bridge={modelEdit}
@@ -3621,10 +3740,32 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               />
             )}
           </div>
+          {scheduleInlineGrid && scheduleCellEdit && (
+            <SheetScheduleInlineEditor
+              model={model}
+              grid={scheduleInlineGrid}
+              activeCell={{ rowIndex: scheduleCellEdit.rowIndex, colIndex: scheduleCellEdit.colIndex }}
+              canEdit={canEdit}
+              blockedReason={blockedReason}
+              paper={paper}
+              paperElement={paperRef.current}
+              viewportElement={scrollRef.current}
+              zoom={zoom}
+              onActiveCellChange={(next) =>
+                setScheduleCellEdit((cur) => (cur ? { ...cur, rowIndex: next.rowIndex, colIndex: next.colIndex } : cur))
+              }
+              onSubmitCommand={submit}
+              onOpenFullSchedule={(viewId) => {
+                setScheduleCellEdit(null)
+                onOpenView(viewId)
+              }}
+              onClose={() => setScheduleCellEdit(null)}
+            />
+          )}
         </div>
         </div>
         {tool === 'keynote' ? <KeynotePicker value={keynoteKey} onChange={setKeynoteKey} /> : null}
-        {toolHint && !suppressHint && <ToolHintBar text={toolHint} testId="drawing-tool-hint" />}
+        {toolHint && !idleSheet && !suppressHint && <ToolHintBar text={toolHint} testId="drawing-tool-hint" />}
         {calloutDraft && (
           <CalloutViewDialog
             model={model}
@@ -3666,6 +3807,8 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
         side="right"
         surface={PROPERTIES_SURFACE}
         testId="drawing-properties-rail"
+        defaultCollapsed={target.kind === 'sheet'}
+        hasSelection={!!selection || !!active}
         keepMounted
         title="Properties"
         defaultWidthPx={PROPERTIES_DEFAULT_WIDTH_PX}
@@ -3678,6 +3821,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
           <ViewportProperties
             name={selectedViewport.view.name}
             scale={selectedViewport.viewport.scale}
+            units={unitSystemOf(model)}
             title={selectedViewport.viewport.title ?? 'with_line'}
             northArrow={viewportNorthArrow(model, selectedViewport.viewport, selectedViewport.view) !== null}
             size={selectedViewport.frame.size}
@@ -3826,7 +3970,7 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
           </div>
         ) : target.kind === 'sheet' && sheet?.kind === 'sheet' ? (
           <div className="flex flex-col gap-2">
-            <span className="text-xs font-medium text-muted-foreground">Sheet {sheet.number}</span>
+            <span className="text-xs font-bold tracking-wider text-(--mutiny-selection) uppercase">Sheet {sheet.number}</span>
             <h3 className="text-[15px] leading-snug font-semibold">{sheet.title}</h3>
             <span className="text-xs text-muted-foreground">
               {placed.length === 0 ? 'No views placed yet. Drag a view from the Browser onto this sheet.' : `${placed.length} view${placed.length === 1 ? '' : 's'} placed. Select a view to change scale or double-click to edit.`}
@@ -3835,7 +3979,8 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
               <Tooltip>
                 <TooltipTrigger asChild>
                   <span>
-                    <Button variant="outline" size="sm" className="w-full" disabled={!canEdit} onClick={onEditSheet}>
+                    <Button variant="outline" size="sm" className="w-full gap-2" disabled={!canEdit} onClick={onEditSheet}>
+                      <TableProperties className="size-4" />
                       Edit title block
                     </Button>
                   </span>
@@ -3880,7 +4025,7 @@ function ViewportFrame({
   canEdit: boolean
   blockedReason: string
   onSelect: (e: React.PointerEvent<SVGRectElement>) => void
-  onActivate: () => void
+  onActivate: (e: React.MouseEvent<SVGRectElement>) => void
   onGrab: (handle: CropHandle, e: React.PointerEvent<SVGRectElement>) => void
 }) {
   const { viewport, view } = entry
@@ -3924,7 +4069,7 @@ function ViewportFrame({
           data-viewport-id={viewport.id}
           data-testid={`viewport-hit-${view.name}`}
         >
-          <title>{doubleClickOpensView(view) ? `${view.name}. Double-click to open it; click it to drag its column edges.` : `${view.name}. Double-click to edit it on the sheet.`}</title>
+          <title>{doubleClickOpensView(view) ? `${view.name}. Double-click a cell to edit inline on the sheet; click to drag column edges.` : `${view.name}. Double-click to edit it on the sheet.`}</title>
         </rect>
       )}
       {isActive && <rect x={rect.min.x} y={rect.min.y} width={w} height={h} fill="none" stroke={PRIMARY} strokeWidth={0.6} pointerEvents="none" />}
@@ -4489,6 +4634,7 @@ const VIEWPORT_TITLE_OPTIONS: readonly { readonly value: ViewportTitle; readonly
 ]
 
 function ViewportProperties({
+  units,
   name,
   scale,
   title,
@@ -4508,6 +4654,7 @@ function ViewportProperties({
 }: {
   name: string
   scale: number
+  units: UnitSystem
   title: ViewportTitle
   northArrow: boolean
   size: Vec2
@@ -4528,7 +4675,7 @@ function ViewportProperties({
       <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Viewport</span>
       <span className="text-sm font-medium">{name}</span>
       <span className="text-xs text-muted-foreground">
-        {(size.x / 25.4).toFixed(2)}&quot; × {(size.y / 25.4).toFixed(2)}&quot; on paper: the view&apos;s crop box at this scale.
+        {paperSizeText(size.x, size.y, units)} on paper: the view&apos;s crop box at this scale.
       </span>
       <div className="flex gap-2">
         <Button variant="outline" size="sm" className="flex-1" onClick={onEditHere} disabled={editing} data-testid="open-view-on-sheet">
@@ -4540,20 +4687,7 @@ function ViewportProperties({
       </div>
       <Field>
         <FieldLabel htmlFor="vp-scale">Scale on this sheet</FieldLabel>
-        <Select value={String(scale)} onValueChange={(v) => onScale(Number(v))} disabled={!canEdit}>
-          <SelectTrigger id="vp-scale" size="sm">
-            <SelectValue placeholder={scaleLabel(scale)} />
-          </SelectTrigger>
-          <SelectContent className={CLOSES_AT_ONCE}>
-            <SelectGroup>
-              {STANDARD_SCALES.map((s) => (
-                <SelectItem key={s.scale} value={String(s.scale)}>
-                  {s.label}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
+        <DrawingScaleSelect id="vp-scale" units={units} value={scale} onChange={onScale} disabled={!canEdit} contentClassName={CLOSES_AT_ONCE} />
         <FieldDescription>{isometric ? '3D views print from their own camera, cropped to their 3D box; scale sets their size.' : canEdit ? 'The crop box stays; the frame grows or shrinks on paper.' : blockedReason}</FieldDescription>
       </Field>
       {!isSchedule && (
@@ -5022,12 +5156,7 @@ function SectionMarkerLinks({
       const srcView = backRef ? model.elements[backRef.sourceViewId] : undefined
       const srcName = srcView?.kind === 'view' ? ` — ${srcView.name}` : ''
       const arrow = viewportNorthArrow(model, viewport, view)
-      const northCenter = arrow
-        ? {
-            x: layout.ruleEndX + NORTH_ARROW_RADIUS_MM + 8 + (viewport.northArrowOffsetMm?.x ?? 0),
-            y: layout.titleY + 7 + (viewport.northArrowOffsetMm?.y ?? 0),
-          }
-        : null
+      const northCenter = arrow ? layout.northArrowCenter : null
       out.push({
         key: `vptitle:${viewport.id}`,
         viewport,
@@ -5539,7 +5668,7 @@ function SectionMarkerLinks({
                   const deltaY = drag.curPaper.y - drag.originPaper.y
                   setDrag(null)
                   if (!wasMoved) return
-                  const curOff = vt.viewport.titleOffsetMm ?? { x: 0, y: 0 }
+                  const curOff = vt.layout.titleOffsetMm
                   submit(
                     { type: 'set_viewport_title', viewportId: vt.viewport.id, titleOffsetMm: { x: Math.round((curOff.x + deltaX) * 10) / 10, y: Math.round((curOff.y + deltaY) * 10) / 10 } },
                     `Move ${vt.view.name} title`,
@@ -5591,7 +5720,7 @@ function SectionMarkerLinks({
                     else onOpenView(vt.backRef!.sourceViewId)
                     return
                   }
-                  const curOff = vt.viewport.titleOffsetMm ?? { x: 0, y: 0 }
+                  const curOff = vt.layout.titleOffsetMm
                   submit(
                     { type: 'set_viewport_title', viewportId: vt.viewport.id, titleOffsetMm: { x: Math.round((curOff.x + deltaX) * 10) / 10, y: Math.round((curOff.y + deltaY) * 10) / 10 } },
                     `Move ${vt.view.name} title`,

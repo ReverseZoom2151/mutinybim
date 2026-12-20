@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  appendDiagramTitleAndNotes,
   composePartSchematic,
   elementsOfKind,
   oneLineItemsExtent,
@@ -35,6 +36,7 @@ import {
   type RunSegment,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import type { DiagramBuildContext } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import {
   coilConnectorGpm,
@@ -483,7 +485,7 @@ function discoverRoutedHydronicEdges(
  * Build the live hydronic schematic graph from routed hydronic systems,
  * modular hydronic equipment parts, and mechanical `ServiceLink`s.
  */
-export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints = {}): DiagramGraph {
+export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints = {}, context: DiagramBuildContext = { units: "imperial" }): DiagramGraph {
   const hidden = new Set<string>(hints.hidden ?? []);
   const showControls = hints.showControls !== false;
   const reads = new Set<ElementId>();
@@ -535,9 +537,9 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
       const lastSeg = re.segments[re.segments.length - 1];
       const sizeStr =
         firstSeg && lastSeg
-          ? sizeLabel(firstSeg.size) === sizeLabel(lastSeg.size)
-            ? sizeLabel(firstSeg.size)
-            : `${sizeLabel(firstSeg.size)} to ${sizeLabel(lastSeg.size)}`
+          ? sizeLabel(firstSeg.size, context.units) === sizeLabel(lastSeg.size, context.units)
+            ? sizeLabel(firstSeg.size, context.units)
+            : `${sizeLabel(firstSeg.size, context.units)} to ${sizeLabel(lastSeg.size, context.units)}`
           : "";
       const code = hydronicCode(sys.systemKind);
       const label = sizeStr ? `${code} ${sizeStr}` : code;
@@ -1045,18 +1047,8 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
     }
   }
 
-  // Optional title banner above the schematic
-  if (hints.title) {
-    const baseExtent = oneLineItemsExtent(items);
-    items.push({
-      shape: "text",
-      at: pt(baseExtent.min.x, baseExtent.max.y + 10),
-      widthMm: Math.max(60, baseExtent.max.x - baseExtent.min.x),
-      lines: [{ text: hints.title.toUpperCase(), bold: true }],
-      nodeId: "title",
-      role: "note",
-    });
-  }
+  // The title prints where every diagram's does (the kernel's shared block).
+  if (hints.title) appendDiagramTitleAndNotes(items, { title: hints.title, titleMinWidthMm: 60 });
 
   return {
     items,
@@ -1081,7 +1073,7 @@ export const HYDRONIC_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
     ],
     emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
   },
-  build: (elements, hints) => hydronicSchematicGraph(elements, hints),
+  build: (elements, hints, context) => hydronicSchematicGraph(elements, hints, context),
 };
 
 export const HYDRONIC_SCHEMATIC_LAYOUT_ROW: DiagramLayoutRow = {

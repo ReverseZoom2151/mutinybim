@@ -6,6 +6,8 @@ export interface ActiveCodeAdoption {
   readonly domain: string;
   readonly codeName: string;
   readonly edition: string;
+  /** The model code the decision names in its `instrument` input ("CSA C22.1"), when it has one. */
+  readonly instrument?: string;
   readonly status: "confirmed";
 }
 
@@ -51,13 +53,33 @@ export function readActiveCodeAdoptions(
     const editionText = (typeof det.edition === "string" ? det.edition.trim() : "") || valueText;
     if (!editionText) continue;
 
+    const instrument = det.inputs?.find((i) => i.key === "instrument")?.value;
     byDomain[domain] = {
       domain,
       codeName: valueText || defaultCodeName?.[domain] || domain.toUpperCase(),
       edition: editionText,
+      ...(typeof instrument === "string" && instrument.trim() ? { instrument: instrument.trim() } : {}),
       status: "confirmed",
     };
   }
 
   return { jurisdiction, byDomain };
+}
+
+/**
+ * A project-wide code check needs one recorded project code. Local
+ * decisions and drafts cannot establish a model-wide basis. Competing records
+ * require resolution in the Code Study regardless of their iteration order.
+ * Leave the edition empty when only the title was supplied. Each code family
+ * decides whether that title is sufficient.
+ */
+export function recordedModelCode(model: Pick<ModelState, "elements">, domain: string): { readonly code: string; readonly edition: string } | null {
+  const key = CODE_OF_RECORD_PREFIX + domain;
+  let basis: { code: string; edition: string } | null = null;
+  for (const { determination: det } of elementsOfKind(model.elements, "determination")) {
+    if (det?.key !== key || det.status !== "recorded" || det.subject?.kind !== "model") continue;
+    if (basis || typeof det.value !== "string" || !det.value.trim()) return null;
+    basis = { code: det.value.trim(), edition: typeof det.edition === "string" ? det.edition.trim() : "" };
+  }
+  return basis;
 }
