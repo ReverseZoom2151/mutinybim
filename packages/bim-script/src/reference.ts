@@ -4359,6 +4359,8 @@ export interface RequiredFixturesSpec {
 /** modelled: null when no connection type is mapped to the group (unknown, not zero). */
 export interface RequiredFixtureGroup { readonly group: string; readonly required: number; readonly modelled: number | null; readonly designators: readonly string[]; readonly status: "meets" | "short" | "unknown" }
 export interface RequiredFixturesResult {
+  /** Existing and new work at completion of this active phase. */
+  readonly phaseId: string;
   readonly occupantLoad: number | null; readonly occupantLoadSource: string; readonly tableSource: string; readonly row: number | null;
   readonly groups: readonly RequiredFixtureGroup[]; readonly findings: readonly string[]; readonly status: "meets" | "short" | "unknown";
 }

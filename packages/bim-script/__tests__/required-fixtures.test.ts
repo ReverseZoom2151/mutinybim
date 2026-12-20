@@ -102,8 +102,34 @@ describe("plumbing.requiredFixtures (idea 52)", () => {
   });
 
   it("counts a fixture only once when its designator is repeated", async () => {
-    const result = await check(station(), { occupantLoad: 20, occupantLoadSource: "example", table: TABLE, groups: { wc: ["WC-FT", " WC-FT "] } });
-    expect(result.groups[0]).toMatchObject({ modelled: 1, status: "short" });
+    const result = await check(station(), { occupantLoad: 20, occupantLoadSource: "example", table: TABLE, groups: { wc: ["wc-ft", " WC-FT "] } });
+    expect(result.groups[0]).toMatchObject({ modelled: 1, designators: ["WC-FT"], status: "short" });
+  });
+
+  it("counts the replacement without its predecessor or future work in the active phase", async () => {
+    const model = station([
+      { type: "create_phase", phaseId: "later", name: "Later", after: "phase-new" },
+      { type: "create_space", spaces: [
+        { spaceId: "room", name: "Room", number: "101", occupants: 20 },
+        { spaceId: "future", name: "Expansion", number: "102", occupants: 30 },
+      ] },
+      { type: "set_element_phases", ids: ["future"], phaseCreated: "later" },
+    ]);
+    const def = defineScript({
+      kind: "layout", reads: { all: true }, parameters: {},
+      run(ctx) {
+        const ids = ["old", "new", "later"].map((mark, i) => equipment.place(ctx, {
+          level: "L1", type: "builtin:plumbing-wc-flush-tank@1", at: { x: units.ft(4 * i), y: units.ft(2) }, mark,
+        }).id);
+        ctx.edit({ type: "set_element_phases", ids: [ids[0]!], phaseCreated: "phase-existing", phaseDemolished: "phase-new" });
+        ctx.edit({ type: "set_element_phases", ids: [ids[2]!], phaseCreated: "later" });
+        const result = plumbing.requiredFixtures(ctx, { occupantLoad: "spaces", table: TABLE });
+        expect(result).toMatchObject({ phaseId: "phase-new", occupantLoad: 20, status: "short" });
+        expect(result.groups[0]).toMatchObject({ group: "wc", required: 2, modelled: 1, status: "short" });
+        ctx.label("fixture phases");
+      },
+    });
+    await runScript(def, { slice: sliceModel(model, def.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:fixture-phases" });
   });
 
   it("rejects empty or ambiguous table rows", async () => {
