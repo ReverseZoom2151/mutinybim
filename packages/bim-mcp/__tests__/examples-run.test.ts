@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, buildViewScene, builtinPartType, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, runNeighbours, sceneToSvg, withUpgradePolicy, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, type ClashReport } from "@permitzip/bim-script";
+import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, units, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
 import { starterModel } from "../src/cli";
@@ -41,6 +41,14 @@ const field = <T>(e: BimElement | undefined, key: string): T | undefined => (e &
 const run = (name: string): Promise<ExampleRun> => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, modelId: name });
 
 describe("examples: every showcase script runs through the core tools", () => {
+  it("passage-widths identifies the 900 mm door as the limiting modeled section", async () => {
+    const { report } = await run("passage-widths");
+    expect(report?.[0]?.value).toMatchObject({
+      status: "measured", limitingWidth: units.mm(900), limitingSectionIndexes: [1],
+      sections: [{ sourceId: "sample-passage", modeledWidth: units.mm(1200) }, { sourceId: "sample-narrow" }],
+    });
+  });
+
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);
@@ -584,6 +592,29 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(result.model, "component").map((c) => field<string>(c, "classId")).sort()).toEqual(["struct.footing", "struct.footing", "struct.footing_pad"]);
   }, 120_000);
 
+  it.each([false, true])("timber-post-and-beam-stages counts four upper posts on posts and one on a beam (on the Showcase: %s)", async (onShowcase) => {
+    const result = onShowcase
+      ? await runExample(KIT_EXAMPLE_SOURCES["timber-post-and-beam-stages"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() })
+      : await run("timber-post-and-beam-stages");
+    expect(result.report).toEqual([
+      // The Showcase holds more kinds than the script reads, and the kit says so.
+      ...(onShowcase ? [{ label: "Clash check scope", value: expect.stringContaining("omitted elements") }] : []),
+      {
+        label: "What each upper post stands on",
+        value: {
+          stages: [{ stage: "Timber footings", members: 4 }, { stage: "Timber ground posts", members: 4 }, { stage: "Timber floor beams", members: 4 }, { stage: "Timber upper posts", members: 5 }],
+          posts: [...["U-1", "U-2", "U-3", "U-4"].map((post) => ({ post, standsOn: "a post" })), { post: "U-5", standsOn: "beam B-S" }],
+          onPosts: 4,
+          onBeams: 1,
+          onNothing: 0,
+          findings: ["warning: U-5 stands on B-S, but the load path does not yet carry its load into that beam"],
+        },
+      },
+      // Four beams, two ends each, half a 105 mm post: short by the precast rule the example warns about.
+      { label: "Beam seats, by a precast concrete rule (not timber)", value: { findings: 8, messages: expect.arrayContaining([expect.stringContaining('B-S bears 2.063" on P-1')]) } },
+    ]);
+  }, 180_000);
+
   it("footing-concrete-volume runs on the Showcase, beside S-505's own footing takeoff", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["footing-concrete-volume"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     expect(result.report).toEqual([{
@@ -783,6 +814,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(saved.ids).toEqual({ given: 1, match: "near" });
     expect(saved.by_rule).toEqual({ [rule]: 2 });
     expect(report).toEqual([{ label: "Post edges", value: saved }]);
+  }, 120_000);
+
+  it("column-resection re-sections a column and a tee in place and reports the refusal in words", async () => {
+    const { model, report } = await run("column-resection");
+    const value = report?.[0]?.value as { columns: { mark: string; section: string; sizeIn: number[] }[]; beam: { section: string; sectionName: string; widthIn: number; depthIn: number }; refused: string };
+    expect(value.columns.map((c) => [c.mark, c.section, c.sizeIn])).toEqual([["C1", "PC24X24", [24, 24]], ["C2", "PC24X36", [24, 36]]]);
+    expect(value.beam).toMatchObject({ section: "IT42/24", sectionName: "IT42/24", widthIn: 36, depthIn: 42 });
+    expect(value.refused).toContain(`"PC99X99" isn't a section in the Structural catalogue`);
+    expect(value.refused).toContain("precast columns (PC18X18");
+    // The edit landed on the same element: one column carries mark C2, at its first id.
+    const c2 = Object.values(model.elements).filter((el) => el.kind === "column" && (el.values as Record<string, unknown> | undefined)?.["mark"] === "C2");
+    expect(c2).toHaveLength(1);
+    expect(c2[0]).toMatchObject({ size: { x: 609.6, y: 914.4 } });
   }, 120_000);
 
   it("civil-spot-elevations builds a TIN from three spots and prints them on C-111", async () => {
@@ -999,6 +1043,28 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(of(ducts.tooBig)).toEqual(["clash-hard"]);
     expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/opening OA-2 is too small for it/);
     expect(label).toBe("Ducts through wall openings: 2 penetration(s), 1 hard clash(es)");
+  }, 120_000);
+
+  it("rooftop-drop-through-curb: a plumb rectangular drop is checked in the section it is drawn with, not turned to plan X", async () => {
+    const { report, label } = await run("rooftop-drop-through-curb");
+    type Drop = { cap: string; unit: string; duct: string };
+    const drops = report?.find((r) => r.label === "Drops")?.value as { clear: Drop; tight: Drop };
+    const found = report?.find((r) => r.label === "Hard clashes")?.value as { rule: string; elements: string[]; message: string }[];
+    const of = (id: string) => found.filter((f) => f.elements.includes(id)).map((f) => [f.rule, [...f.elements].sort()]);
+    // 600 mm north to south in an opening 500 x 800 mm: 100 mm clear all round. Turned to X it read 50 mm into the slab.
+    expect(of(drops.clear.duct)).toEqual([]);
+    // The opening turned a quarter turn is too small for it. Turned to X the drop read clear.
+    expect(of(drops.tight.duct)).toEqual([["clash-hard", [drops.tight.duct, drops.tight.cap].sort()]]);
+    expect(label).toBe("Rooftop unit drops through framed openings: 1 hard clash(es)");
+  }, 120_000);
+
+  it("rooftop-drop-through-curb reads the same on the Showcase, where a new supply air duct gets a 2 in. wrap", async () => {
+    const { report, model } = await runExample(KIT_EXAMPLE_SOURCES["rooftop-drop-through-curb"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    type Drop = { cap: string; unit: string; duct: string };
+    const drops = report?.find((r) => r.label === "Drops")?.value as { clear: Drop; tight: Drop };
+    const found = report?.find((r) => r.label === "Hard clashes")?.value as { rule: string; elements: string[] }[];
+    expect(field<{ thicknessMm: number }>(model.elements[drops.clear.duct], "insulation")?.thicknessMm).toBeGreaterThan(0);
+    expect(found.map((f) => [f.rule, [...f.elements].sort()])).toEqual([["clash-hard", [drops.tight.duct, drops.tight.cap].sort()]]);
   }, 120_000);
 
   it("window-trim-on-wall-face: wall-face trim is in the building and clear of its wall; a kit too wide for its window still clashes", async () => {
@@ -1547,6 +1613,39 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(r.label).toBe("Lowered unit 1C 250 mm (15 pieces, 5 of them parts; sa-1c-riser-s1 stretched) and copied it to Level 2 70 mm lower (sa-2c-riser-s1 stretched)");
   }, 120_000);
 
+  it("air-schematic-fit: the supply air schematic fits the width asked, with its title and notes, one station per damper and caps with no airflow", async () => {
+    const r = await run("air-schematic-fit");
+    const els = r.model.elements;
+    // The system: six dampers cut into the branches, three capped ends, eight diffusers.
+    const dampers = ofKind(r.model, "part").filter((p) => /^fit-vd\d-part$/.test(p.id));
+    expect(dampers.map((p) => field<string>(p, "mark")).sort()).toEqual(["VD-F1", "VD-F2", "VD-F3", "VD-F4", "VD-F5", "VD-F6"]);
+    expect(ofKind(r.model, "run_fitting").filter((f) => f.id.startsWith("fit-sa-") && field<string>(f, "fittingType") === "cap")).toHaveLength(3);
+    expect(ofKind(r.model, "part").filter((p) => /^fit-sd-\d$/.test(p.id))).toHaveLength(8);
+    // Three live schematics of it; two placed, each on its own sheet.
+    const views = ofKind(r.model, "view").filter((v) => field<{ diagram?: { kind: string } }>(v, "props")?.diagram?.kind === "air_schematic");
+    expect(views.map((v) => field<string>(v, "name")).sort()).toEqual(["Supply air schematic, as drawn", "Supply air schematic, fitted", "Supply air schematic, sheet 2 of 2"]);
+    const size = (label: string) => r.report?.find((x) => x.label.startsWith(label))?.value as { widthMm: number; heightMm: number; scale: null; placed: { box: { xMm: number; widthMm: number } } | null };
+    // As drawn it is wider than the 400 mm asked; fitted it is inside 400 mm plus the 8 mm margin each side.
+    expect(size("As drawn").widthMm).toBeGreaterThan(416);
+    expect(size("Fitted to 400 mm").widthMm).toBeLessThanOrEqual(416);
+    expect(size("Fitted to 400 mm").placed?.box).toMatchObject({ xMm: 40, widthMm: size("Fitted to 400 mm").widthMm });
+    expect(size("Sheet 2 of 2").widthMm).toBeLessThan(size("As drawn").widthMm);
+    expect(r.report?.find((x) => x.label.startsWith("Sheet M-602"))?.label).toBe("Sheet M-602: 0 frame finding(s)");
+    // What the fitted sheet prints: the title, the notes, each mark once, the fraction in plain digits, and no "0 CFM".
+    const sheet = ofKind(r.model, "sheet").find((s) => field<string>(s, "number") === "M-602")!;
+    const svg = sceneToSvg(buildSheetSceneFor(r.model, sheet.id, { projectName: "Sample" }), { monochrome: true });
+    const text = svg.replace(/<[^>]+>/g, "\u0001");
+    const flat = svg.replace(/<[^>]+>/g, "").replace(/[\s\u00a0]+/g, " ");
+    expect(flat).toContain("SUPPLY AIR SCHEMATICNOTES:1. BALANCE EVERY VOLUME DAMPER TO THE AIRFLOW SHOWN AT ITS DIFFUSER.2. A CAPPED END CARRIES NO AIR.");
+    for (let k = 1; k <= 6; k++) expect(text.split(`\u0001VD-F${k}\u0001`).length - 1).toBe(1);
+    expect(text.split("\u0001Y-F\u0001").length - 1).toBe(1);
+    expect(flat).toContain("13-7/8&quot;x10&quot;");
+    expect(text).not.toMatch(/\u00010 CFM\u0001/);
+    expect(flat).not.toContain("?");
+    expect(els[sheet.id]).toBeDefined();
+    expect(r.label).toMatch(/^Air schematic fitted from \d+ mm to \d+ mm wide on M-602; sheet 2 of 2 on M-603$/);
+  }, 120_000);
+
   it("change-level: roof equipment moved down to the lowered roof keeps its ids, cap slab, line set and riser", async () => {
     const r = await run("change-level");
     const els = r.model.elements;
@@ -1596,6 +1695,29 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(r.report?.find((x) => x.label === "clashes")?.value).toEqual([]);
   }, 120_000);
 
+  it("duct-pressure-part-losses: the attenuator's type value, then the damper's and the diffuser's own, are counted in the fan's external static", async () => {
+    const r = await run("duct-pressure-part-losses");
+    interface Side { requiredEspInWc: number; partsCounted: { part: string; addsInWc: number }[]; partsLeftOut: string[] }
+    const value = r.report?.find((x) => x.label === "fanStaticPressure")?.value as { before: Side; after: Side; criticalPath: { step: string; kind: string; addsInWc: number; runningInWc: number }[] };
+    // Before: only the attenuator's type carries a drop. 0.12 in. w.g. at 1,000 CFM, carrying 800: 0.12 x 0.8² = 0.0768.
+    expect(value.before.partsCounted).toEqual([{ part: "SA-1 sound attenuator", addsInWc: 0.0768 }]);
+    expect([...value.before.partsLeftOut].sort()).toEqual(["S-101", "VD-1"]);
+    // After: the damper adds 0.05 x 0.8² = 0.032 and the diffuser 0.08 at its own airflow, in path order from the unit.
+    expect(value.after.partsCounted).toEqual([
+      { part: "SA-1 sound attenuator", addsInWc: 0.0768 },
+      { part: "VD-1 volume damper", addsInWc: 0.032 },
+      { part: "S-101 ceiling diffuser", addsInWc: 0.08 },
+    ]);
+    expect(value.after.partsLeftOut).toEqual([]);
+    expect(value.after.requiredEspInWc - value.before.requiredEspInWc).toBeCloseTo(0.032 + 0.08, 3);
+    // The running total ends at the fan's required external static.
+    expect(value.criticalPath[value.criticalPath.length - 1]?.runningInWc).toBeCloseTo(value.after.requiredEspInWc, 3);
+    // The values are on the model where a schedule or the Inspector reads them.
+    const byMark = (mark: string) => ofKind(r.model, "part").find((p) => field<string>(p, "mark") === mark);
+    expect(field<Record<string, unknown>>(byMark("VD-1"), "values")).toMatchObject({ "mechanical.pressure_drop": 0.05, "mechanical.pressure_drop_airflow": 1000 });
+    expect(field<Record<string, unknown>>(byMark("S-101"), "values")).toMatchObject({ "mechanical.pressure_drop": 0.08 });
+  }, 120_000);
+
   it("hvac-zone-map: the ducted split is one air loop with a terminal per room, the PTAC and the VPAK follow their stated heating, and the roof takes a roof type", async () => {
     const r = await run("hvac-zone-map");
     type Row = { unit: string; object: string; zones: string[]; controlZone?: string; controlZoneBasis?: string; heating?: string; capacity?: string; airflow?: string; efficiency?: string; terminals?: string[] };
@@ -1638,6 +1760,18 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(form?.rules).toBeTruthy();
     expect(ofKind(m, "sheet").map((s) => field<string>(s, "number")).sort()).toEqual(["E-101", "E-601"]);
     expect(label).toMatch(/^\d+ receptacles \(meets NEC 210\.52\), 2 circuits on 1 unit\. LP-1 \d+ VA connected$/);
+  }, 120_000);
+
+  it("non-nec-code: a project under CSA C22.1 gets a refusal and connected loads that name it, never NEC demand (#1512)", async () => {
+    const { model: m, label, report } = await run("non-nec-code");
+    const says = "This project's electrical code is CSA C22.1:24. MutinyBIM has no tables for it.";
+    const value = (name: string) => report?.find((r) => r.label === name)?.value;
+    expect(value("Feeder calc")).toBe(`${says} Verify the adopted base code and local amendments. Give nec_edition (2020 or 2023) for an explicit NEC comparison.`);
+    expect(value("LP-1 loads")).toEqual({ rules: `Connected loads only. ${says}`, connectedVa: 540, demandVa: 540, notes: [`${says} These are connected loads, not a code calculation.`] });
+    expect(value("LP-1 under an edition asked for")).toEqual({ rules: "NEC 2023 Article 220", note: "NEC 2023 was asked for. This project's electrical code is CSA C22.1:24, not the NEC." });
+    expect(label).toBe(`LP-1: 540 VA connected. Connected loads only. ${says}`);
+    const sheet = ofKind(m, "sheet").find((s) => field<string>(s, "number") === "E-601");
+    expect(sceneToSvg(buildSheetSceneFor(m, sheet?.id ?? "", { projectName: "Example" })).replace(/<[^>]+>/g, " ").replace(/&apos;|&#39;/g, "'").replace(/\s+/g, " ")).toContain("MutinyBIM has no tables for it.");
   }, 120_000);
 
   it("dual-rated-voltage: a 208/230 V air handler is circuited from a 120/208 V panel and loads at 208 V", async () => {
