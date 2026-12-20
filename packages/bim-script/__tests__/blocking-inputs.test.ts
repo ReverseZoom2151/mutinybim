@@ -44,6 +44,21 @@ describe("checks.blockingInputs (IDEA-432)", () => {
     expect(() => checks.blockingInputs(ctx, [{ missing: [] } as never])).toThrow("result 1 has no id");
   });
 
+  it("refuses an absent result instead of counting its empty slot as ready", () => {
+    const results = options(1, () => ["height"]);
+    results.length = 2;
+    expect(() => checks.blockingInputs(ctx, results)).toThrow("result 2 has no id");
+  });
+
+  it("counts every blocked result but keeps only the first ten IDs per input", () => {
+    const results = options(10_000, () => ["height", "height"]);
+    const report = checks.blockingInputs(ctx, results);
+    expect(report.top).toEqual({
+      input: "height", blocks: 10_000, blocksAll: true,
+      firstIds: results.slice(0, 10).map((r) => r.id),
+    });
+  });
+
   it("runs inside a script", async () => {
     const script = defineScript({
       kind: "layout", reads: {}, parameters: {},

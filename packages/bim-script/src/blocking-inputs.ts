@@ -62,9 +62,11 @@ export function blockingInputs(results: readonly BlockedResultInput[]): Blocking
   if (!Array.isArray(results)) refuse("give the run's results as a list of { id, missing }.");
   if (results.length > MAX_RESULTS) refuse(`a run has at most ${MAX_RESULTS.toLocaleString("en-US")} results here (got ${results.length.toLocaleString("en-US")}); count them in parts.`);
   const seen = new Set<string>();
-  const byInput = new Map<string, string[]>();
+  const byInput = new Map<string, { blocks: number; firstIds: string[] }>();
   let blocked = 0;
-  results.forEach((raw: unknown, i) => {
+  // Array.forEach skips empty slots, which would count absent results as ready.
+  for (let i = 0; i < results.length; i++) {
+    const raw: unknown = results[i];
     const r = raw as { id?: unknown; missing?: unknown } | null;
     const id = r && typeof r.id === "string" ? r.id.trim() : "";
     if (id === "") refuse(`result ${i + 1} has no id.`);
@@ -80,14 +82,18 @@ export function blockingInputs(results: readonly BlockedResultInput[]): Blocking
     }
     if (names.size > 0) blocked++;
     for (const name of names) {
-      const ids = byInput.get(name) ?? [];
-      ids.push(id);
-      byInput.set(name, ids);
+      let group = byInput.get(name);
+      if (!group) {
+        group = { blocks: 0, firstIds: [] };
+        byInput.set(name, group);
+      }
+      group.blocks++;
+      if (group.firstIds.length < FIRST_IDS) group.firstIds.push(id);
     }
-  });
+  }
   const total = results.length;
   const inputs: BlockingInput[] = [...byInput.entries()]
-    .map(([input, ids]) => ({ input, blocks: ids.length, blocksAll: ids.length === total, firstIds: ids.slice(0, FIRST_IDS) }))
+    .map(([input, { blocks, firstIds }]) => ({ input, blocks, blocksAll: blocks === total, firstIds }))
     .sort((a, b) => b.blocks - a.blocks || (a.input < b.input ? -1 : a.input > b.input ? 1 : 0));
   const top = inputs[0] ?? null;
   const tiedWithTop = top ? inputs.slice(1).filter((x) => x.blocks === top.blocks).map((x) => x.input) : [];
