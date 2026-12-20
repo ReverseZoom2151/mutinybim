@@ -167,6 +167,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]] : []);
     expect(cuts).toContainEqual([3000, 38800]);
     expect(cuts).toContainEqual([10000, 39750]);
+
+    // The ceiling height on the lower plan must clear both the room label and the section marker.
+    const sheet = buildSheetSceneFor(confirmed.model, "o38-sheet", { projectName: "Hosted finish" });
+    const height = sheet.primitives.find((p) => p.kind === "text" && p.text.startsWith("CLOUD "));
+    if (height?.kind !== "text") throw new Error("Missing the G-915 finish height");
+    const room = sheet.primitives.find((p) => p.kind === "text" && p.text === "F-38");
+    if (room?.kind !== "text") throw new Error("Missing the G-915 room number");
+    expect(Math.abs(room.at.y - height.at.y)).toBeGreaterThan(room.size + height.size);
+    expect(sheet.primitives.filter((p) => p.kind === "line" && p.a.y === p.b.y &&
+      Math.abs(p.a.y - height.at.y) < height.size && Math.min(p.a.x, p.b.x) <= height.at.x &&
+      Math.max(p.a.x, p.b.x) >= height.at.x)).toEqual([]);
   }, 120_000);
 
   it("insulation-fit measures the same Showcase gap against two expectations without an edit", async () => {
