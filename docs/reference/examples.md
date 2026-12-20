@@ -1655,7 +1655,7 @@ import { defineScript, equipment, units } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, linked: true, kinds: ["part_type"] },
+  reads: { levels: true, linked: true, kinds: ["part", "part_type"] },
   parameters: {},
   run(ctx) {
     const level = ctx.model.ofKind("level")[0];
@@ -1667,13 +1667,14 @@ export default defineScript({
     // The Showcase partition already has a receptacle at its midpoint.
     const at = { x: wall.start.x + (wall.end.x - wall.start.x) / 4, y: wall.start.y + (wall.end.y - wall.start.y) / 4 };
     const toward = { x: at.x + wall.normalLeft.x * 500, y: at.y + wall.normalLeft.y * 500 };
-    const snap = ctx.model.snapToLinkedWall(at, { levelId: level.id, modelId: wall.linkedModelId, preferRoomSidePoint: toward });
-    if (!snap) throw new Error("No finish face within reach.");
-    ctx.note({ publicNote: "Place a wall-mounted duplex on the first linked partition." });
+    ctx.note({ publicNote: "Seat the duplex on the room side of a linked partition." });
     const part = equipment.place(ctx, { level: level.id, type: "builtin:duplex-receptacle@1",
-      at: { x: units.mm(snap.pointOnFace.x), y: units.mm(snap.pointOnFace.y) }, height: units.in(18) });
-    ctx.edit({ type: "set_part_host", ids: [part.id], host: snap.host });
-    ctx.report("Linked wall", { partId: part.id, globalId: snap.host.globalId, stationMm: snap.stationMm });
+      at: { x: units.mm(at.x), y: units.mm(at.y) }, height: units.in(18) });
+    const seats = equipment.hostOnLinkedWall(ctx, part.id, {
+      linkedModelId: wall.linkedModelId, globalId: wall.globalId,
+      toward: { x: units.mm(toward.x), y: units.mm(toward.y) }, maxDistance: units.mm(500),
+    });
+    ctx.report("Linked wall", seats);
   },
 });
 ```
@@ -8884,6 +8885,31 @@ export default defineScript({
 });
 ```
 
+## School lighting minimum
+
+Checks a school or university general lighting minimum from 1,000 ft² using NEC 2020 Table 220.12. Reports 3,000 VA including continuous loading, separately from panel demand.
+
+Run it: `npm run example -- school-lighting`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/school-lighting.ts`](../../packages/bim-script/examples/school-lighting.ts).
+
+```ts
+/**
+ * Independent school lighting minimum at 3 VA/ft², NEC 2020 Table 220.12.
+ * Select only floor area served by this supply and subject to this row.
+ * Compare to the lighting subtotal used in sizing. Do not add both loads.
+ */
+import { defineScript, electrical, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const area = units.of("area", 1000, "ft2");
+    ctx.report("School general lighting", electrical.schoolLightingMinimum2020(area));
+  },
+});
+```
+
 ## Demand profile
 
 One panel's load worked three ways: the code's standard method, a project profile derived from it with one line changed and the engineer's reason on that line, and a whole project profile whose formula rule reads the floor area as a fact. Then the derived profile is saved in the project as a demand_profile catalog record, read by name, and the panel schedule is printed under it. Last, the panel names the profile as its own with a reason, so its schedule and reads follow it.
@@ -9017,6 +9043,43 @@ export default defineScript({
     const row = (r: Loads) => ({ rules: r.rules.label, connectedVa: Math.round(r.connectedVa), demandVa: Math.round(r.demand.demandVa), lines: r.demand.lines.map((l) => `${l.key}: ${Math.round(l.demandVa)} VA (${l.basis}) [${l.cite[0] ?? "no citation"}]`), notes: r.demand.notes });
     ctx.report("Panel LP-1 under three demand profiles", { standard: row(standard), derived: row(derived), byArea: row(byArea), savedByName: row(saved), setOnPanel: row(onPanel), loadClasses: classes.map((c) => `${c.id}: ${c.label}`) });
     ctx.label(`LP-1 ${Math.round(standard.connectedVa)} VA connected: ${Math.round(standard.demand.demandVa)} VA standard, ${Math.round(derived.demand.demandVa)} VA lab benches, ${Math.round(byArea.demand.demandVa)} VA by area`);
+  },
+});
+```
+
+## High-density cabinet entries
+
+Three rows of conduit entries on a pull box. The 36 physical connectors have distinct IDs and offsets. The limit per type is 96 with updated peers, 24 otherwise.
+
+Run it: `npm run example -- cabinet-entries`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/cabinet-entries.ts`](../../packages/bim-script/examples/cabinet-entries.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Model spare entries on a pull box. Each entry is a separate route end.
+ * In Showcase, inspect the two rows on panel HP-1 on sheet E-101.
+ * This example uses synthetic dimensions. Check actual enclosure and hub spacing.
+ */
+import { defineScript, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const mm = units.mm;
+    const box = parts.part("Pull box", { type: "Three rows of twelve", category: "electrical_equipment" });
+    box.box({ length: mm(600), width: mm(200), height: mm(300) });
+    for (let i = 0; i < 36; i++) {
+      const x = mm((i % 12 - 5.5) * 45);
+      const y = mm((Math.floor(i / 12) - 1) * 55);
+      box.cylinder({ diameter: mm(32), height: mm(12) }, { x, y, base: mm(300) });
+      box.connector("top", {
+        id: "entry" + (i + 1), label: "Spare entry " + (i + 1),
+        domain: "electrical", systemKind: "power", role: "passthrough", openAsDesigned: true,
+        shape: "round", diameter: units.in(0.75), offset: [x, y],
+      }, "body");
+    }
+    ctx.parts.define("demo.pull_box_36", box.build());
   },
 });
 ```
@@ -9316,6 +9379,28 @@ export default defineScript({
     const swapped = ctx.model.find(e2.id);
     ctx.report("swap", { part: e2.id, type: swapped?.kind === "part" ? swapped.typeId : null, segments });
     ctx.label("E2 swapped for the 50 CFM 6\"x4\" grille; its branch is 6\"x4\" with no transition");
+  },
+});
+```
+
+## Measure a conductor path
+
+Trace the centerline of duct bank DB-1 Way 1 on E-104, including its 45° bend and open ends.
+
+Run it: `npm run example -- conductor-path --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/conductor-path.ts`](../../packages/bim-script/examples/conductor-path.ts).
+
+```ts
+/** On Showcase E-104, measure one duct bank way and check its ends. */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "report", reads: { kinds: ["run_segment", "run_fitting", "part", "mep_system"] }, parameters: {},
+  run(ctx) {
+    const trace = routes.tracePath(ctx, ["db-1-r1c1-s1", "db-1-r1c1-s2"]);
+    ctx.report("Way 1 centerline, excluding conductor tails", {
+      status: trace.status, issues: trace.issues, lengthMm: trace.lengthMm, levelId: trace.levelId,
+      bends: trace.pieces.filter(piece => piece.radiusMm !== undefined),
+    });
   },
 });
 ```
@@ -14745,6 +14830,49 @@ export default defineScript({
 });
 ```
 
+## Wall symbol below an overhead duct
+
+Two hidden-line plans of Showcase R-01 with the same wall symbol. Only the second includes the overhead duct in its view range.
+
+Run it: `npm run example -- wall-symbol-under-run --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/wall-symbol-under-run.ts`](../../packages/bim-script/examples/wall-symbol-under-run.ts).
+
+```ts
+/** Preview on disposable Showcase. Compare the same duplex in both plans. */
+import { defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const device = ctx.model.find("rec-105");
+    if (device?.kind !== "part" || device.host?.kind !== "wall_face") {
+      ctx.report("Wall symbol", "Open Showcase with the R-01 wall device.");
+      return;
+    }
+    const mm = units.mm, level = device.levelId;
+    const p = (x: number, y: number) => ({ x: mm(device.position.x + x), y: mm(device.position.y + y) });
+    ctx.note({ publicNote: "Compare the paper symbol for R-01 below a temporary overhead duct on Showcase." });
+    routes.along(ctx, {
+      level, domain: "duct", size: routes.rect(mm(300), mm(175)), height: mm(2500),
+      system: { id: "symbol-test", kind: "supply_air", name: "Symbol test" },
+      points: [p(210, -550), p(210, 550)],
+    });
+    const sheet = documents.sheet(ctx, { number: "E-901", name: "Wall symbol review", discipline: "electrical" });
+    for (const high of [false, true]) {
+      const view = documents.planView(ctx, {
+        level, name: high ? "R-01 with overhead duct" : "R-01 below duct range", scale: 48,
+        viewTop: mm(high ? 2700 : 2000), detailLevel: "medium", visualStyle: "hidden_line",
+        crop: { from: p(-1800, -850), to: p(1800, 1450) },
+        hide: ["tags", "dimensions", "grids", "rooms", "space_labels", "run_labels", "opening_tags"],
+      });
+      documents.place(ctx, sheet, view, { x: mm(high ? 520 : 280), y: mm(255) }, 48);
+    }
+    ctx.report("Wall symbol", { id: device.id, mark: device.mark, sheet });
+  },
+});
+```
+
 ## Ducts through wall openings
 
 A 6 in. round outside-air duct ending in a 7 in. round wall opening and a 12 x 8 in. exhaust duct through a 13 x 9 in. louver opening, both listed as penetrations rather than hard clashes, and a 6 in. duct at a 5 in. opening that is still a hard clash because the opening is too small.
@@ -15743,6 +15871,51 @@ export default defineScript({
 });
 ```
 
+## Flush outlet in a one-sided wall recess
+
+A wall-face electrical device with a recessed back box and a larger proud plate. Three type lengths describe the recess for clash checks without cutting a hole through the wall.
+
+Run it: `npm run example -- wall-recess`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wall-recess.ts`](../../packages/bim-script/examples/wall-recess.ts).
+
+```ts
+/**
+ * Flush device with a one-sided back box. Run with npm run example -- wall-recess.
+ * Positive length type values centre the pocket on the wall station and
+ * mounting height. Local -Y is into the wall. Only proud trim can overhang.
+ * Coordination still checks the opposite face, other equipment and openings.
+ * This records fit intent only. It cuts no wall and approves no construction.
+ */
+import { building, checks, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Check a synthetic flush device and its one-sided wall recess." });
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    const wall = building.wall(ctx, {
+      level, from: { x: mm(820000), y: mm(0) }, to: { x: mm(824000), y: mm(0) },
+      thickness: mm(120), height: mm(2800),
+    });
+    const p = parts.part("Flush outlet", { type: "Single", category: "electrical_device", hosting: "wall_face" });
+    p.param("wall_recess_width", { label: "Recess width", value: mm(60) });
+    p.param("wall_recess_height", { label: "Recess height", value: mm(100) });
+    p.param("wall_recess_depth", { label: "Recess depth", value: mm(50) });
+    p.box({ length: mm(60), width: mm(50), height: mm(100) }, { x: mm(0), y: mm(-25), base: mm(-50) });
+    p.box({ length: mm(78), width: mm(4), height: mm(120) }, { x: mm(0), y: mm(2), base: mm(-60) });
+    const type = "example.flush-outlet";
+    ctx.edit({ type: "save_part_types", label: "Flush outlet", types: [{ typeId: type, definition: p.build() }] });
+    const onWall = { wall, along: mm(1000), toward: { x: mm(821000), y: mm(500) } };
+    const outlet = equipment.place(ctx, { type, level, onWall, height: mm(450), mark: "R1" });
+    // Reducing the declared depth to 40 mm here leaves a hard clash with the wall.
+    ctx.report("Hard clashes", checks.clashes(ctx, { ids: [outlet.id], involving: true, types: ["hard"] }));
+    ctx.label("Check recessed outlet fit");
+  },
+});
+```
+
 ## Window trim on a facade's outside face
 
 A stone surround standing proud of a facade's outside face round a window, and an install kit (sill pan, sealant joint, frame anchors) seated in its rough opening, both mounted with `equipment.place` and `onWall`. The coordination check finds neither outside the building nor a clash: a part on a wall face is held up by that wall, and a window cuts its opening through the wall for a part mounted on it. A kit 100 mm too wide for its window is still a hard clash that says the window is too small, and a bench in mid-air outside is still outside the building.
@@ -15977,6 +16150,39 @@ export default defineScript({
       min: p(190, y - 10, 40), max: p(210, y + 10, 60), triangles,
     });
     ctx.report("Open corner", { clear: at(50), touching: at(10), crossing: at(0) });
+  },
+});
+```
+
+## Review working and service clearances against linked slopes
+
+Lists clearance-intrusion findings and flags absent links. Closed roof and slab faces can rule out a false overlap with a static zone. Check remaining linked bounds in section.
+
+Run it: `npm run example -- linked-clearance`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-clearance.ts`](../../packages/bim-script/examples/linked-clearance.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Review static working and service spaces in section, including Showcase M-201.
+// A remaining linked depth is a bounds overlap, not measured material thickness.
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "report",
+  reads: { all: true, linked: true },
+  parameters: {},
+  run(ctx) {
+    const links = ctx.model.linkedModels().filter(m => m.source === "host" && m.elementCount > 0);
+    const report = checks.clashReport(ctx, {
+      scope: "all", onlyRules: ["clearance-intrusion"], includeLinked: true, detail: "compact", maxFindings: 12,
+    });
+    ctx.report("Clearance review", {
+      scope: links.length
+        ? "Check linked bounds in section. Only closed roof and slab faces can rule out static zone overlaps."
+        : "No linked geometry loaded. Linked clearances remain unverified.",
+      total: report.total, shown: report.shown, findings: report.findings,
+      notChecked: report.not_checked, turnedOff: report.turned_off, warning: report.warning,
+      partial: report.shown < report.total,
+    });
   },
 });
 ```
