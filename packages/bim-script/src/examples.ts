@@ -223,7 +223,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["pipe", "offset", "routing", "elbow", "refusal"] },
   { name: "ai-summary-check", title: "Check an Ask AI summary", fixture: "showcase",
     builds: "Read level names and the wall count on the same saved revision. Check the browser or CLI answer without a provider, a key or any model edits.",
-    topics: ["Ask AI", "AI summary", "agent", "level names", "wall count", "model summary"] },
+    topics: ["Ask AI", "AI summary", "agent", "level names", "wall count", "model summary", "check an AI answer", "compare the AI with the model", "verify an AI answer", "saved level names and wall count"] },
   { name: "door-schedule-category", title: "Door schedule category", builds: "Create a door schedule with the mark and fire rating fields. An optional control refuses the unsupported door category without staging an edit.",
     topics: ["door schedule", "schedule category", "fire rating", "classes", "refusal"] },
   { name: "piece-mark-schedule", title: "Precast piece-mark schedule",
