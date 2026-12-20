@@ -155,7 +155,11 @@ describe("an imported column or footing keeps its height, turn and height above 
       expect([el.id, drawn(after, got.id)]).toEqual([el.id, drawn(source, el.id)]);
       checked += 1;
     }
-    // 48 steel columns (24 Building A + 24 Building B) and 39 pad footings (15 Building A + 24 Building B).
-    expect(checked).toBe(87);
+    // 48 steel columns (24 Building A + 24 Building B) and 39 pad footings (15 Building A + 24 Building B),
+    // S-501's four precast columns on their four pads (#1209), the S-601 precast bearing bay's 4 columns and 4 pad footings (#1226)
+    // and its beam pocket's PC24X36 column on its pad,
+    // and S-505's pad, strip and turned footings.
+    // S-506 adds two steel columns with their own section outline.
+    expect(checked).toBe(110);
   }, 180_000);
 });

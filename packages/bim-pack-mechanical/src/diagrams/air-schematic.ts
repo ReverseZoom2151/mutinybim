@@ -1,5 +1,5 @@
 import { asRevision, DEFAULT_SETTINGS, elementsOfKind, isSourceNode, loadOf, oneLineItemsExtent, paramValue, partLabelOf, runLabel, runNeighbours, sizeLabel } from "@permitzip/bim-kernel";
-import type { BimElement, DiagramEdge, DiagramGraph, DiagramGraphDef, DiagramGraphLayoutInput, DiagramGraphLayoutResult, DiagramHints, DiagramLayoutNode, DiagramLayoutRow, DiagramNode, DiagramPieceRef, DiagramPipeRole, ElementId, MepSystem, ModelState, OneLineItem, RunGraphNode, RunSegment, Vec2 } from "@permitzip/bim-kernel";
+import type { BimElement, DiagramBuildContext, DiagramEdge, DiagramGraph, DiagramGraphDef, DiagramGraphLayoutInput, DiagramGraphLayoutResult, DiagramHints, DiagramLayoutNode, DiagramLayoutRow, DiagramNode, DiagramPieceRef, DiagramPipeRole, ElementId, MepSystem, ModelState, OneLineItem, RunGraphNode, RunSegment, UnitSystem, Vec2 } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import { systemPressure, type SystemPressureReport } from "../routing/pressure";
 import { AIR_SCHEMATIC_KIND } from "../ui";
@@ -32,7 +32,7 @@ export function airSystems(elements: Elements, kinds?: readonly string[]): MepSy
 }
 
 /** All disconnected routed components of a system (e.g., an exhaust fan's intake leg AND its roof discharge leg). */
-function systemComponents(elements: Elements, system: MepSystem): Walk[] {
+function systemComponents(elements: Elements, system: MepSystem, units: UnitSystem): Walk[] {
   const members: ElementId[] = [];
   if (system.entryId) {
     const entry = elements[system.entryId];
@@ -47,7 +47,7 @@ function systemComponents(elements: Elements, system: MepSystem): Walk[] {
   const walks: Walk[] = [];
   for (const m of members) {
     if (seen.has(m)) continue;
-    const w = walk(elements, m);
+    const w = walk(elements, m, units);
     for (const n of w.nodes) seen.add(n);
     walks.push(w);
   }
@@ -61,9 +61,11 @@ interface Walk {
   readonly children: ReadonlyMap<RunGraphNode, readonly RunGraphNode[]>;
   readonly load: ReadonlyMap<RunGraphNode, number>;
   readonly nodes: readonly RunGraphNode[];
+  /** The units the walk's labels print in (the model's). */
+  readonly units: UnitSystem;
 }
 
-function walk(elements: Elements, start: RunGraphNode): Walk {
+function walk(elements: Elements, start: RunGraphNode, units: UnitSystem): Walk {
   const seen = new Set<RunGraphNode>([start]);
   const stack = [start];
   const nodes: RunGraphNode[] = [];
@@ -104,7 +106,7 @@ function walk(elements: Elements, start: RunGraphNode): Walk {
     for (const c of children.get(n) ?? []) sum += load.get(c) ?? 0;
     load.set(n, sum);
   }
-  return { root, children, load, nodes };
+  return { root, children, load, nodes, units };
 }
 
 /** A node is a station (drawn on its own) when it is the root, a part, or where the duct splits or ends. */
@@ -177,7 +179,9 @@ function runToStation(elements: Elements, w: Walk, from: RunGraphNode): { readon
 function edgeFor(w: Walk, ids: readonly ElementId[], segments: readonly RunSegment[], end: RunGraphNode, fallbackCfm = 0): DiagramEdge {
   const first = segments[0];
   const last = segments[segments.length - 1];
-  const size = first && last ? (sizeLabel(first.size) === sizeLabel(last.size) ? sizeLabel(first.size) : `${sizeLabel(first.size)} to ${sizeLabel(last.size)}`) : "";
+  const a = first ? sizeLabel(first.size, w.units) : "";
+  const b = last ? sizeLabel(last.size, w.units) : "";
+  const size = first && last ? (a === b ? a : `${a} to ${b}`) : "";
   const selects = drawnRunSelects(segments);
   const cfm = w.load.get(end) ?? 0;
   return { linkId: null, device: "duct", label: size, elementIds: ids, ...(selects ? { selects } : {}), load: cfmText(cfm > 0 ? cfm : fallbackCfm) };
@@ -191,6 +195,17 @@ export function drawnRunSelects(segments: readonly Pick<RunSegment, "id" | "star
   return (segments.find((s) => Math.abs(s.start.z - s.end.z) < LEVEL_MM) ?? segments[0])?.id;
 }
 
+/**
+ * What leaves a station. An inline part (a damper, a sound attenuator) is one station, not one per connector:
+ * the air that enters one connector leaves by the part's others, so their runs are this station's.
+ */
+function downstreamOf(elements: Elements, w: Walk, at: RunGraphNode): readonly RunGraphNode[] {
+  const kids = w.children.get(at) ?? [];
+  if (at === w.root || !at.includes("#")) return kids;
+  const partId = elementOf(elements, at)?.id;
+  return kids.flatMap((c) => (c.includes("#") && elementOf(elements, c)?.id === partId ? w.children.get(c) ?? [] : [c]));
+}
+
 function treeOf(
   elements: Elements,
   system: MepSystem,
@@ -202,7 +217,7 @@ function treeOf(
   fallbackCfm = 0,
 ): DiagramNode {
   const kids: DiagramNode[] = [];
-  for (const c of w.children.get(at) ?? []) {
+  for (const c of downstreamOf(elements, w, at)) {
     const run = runToStation(elements, w, c);
     if (hidden.has(run.end)) continue;
     kids.push(treeOf(elements, system, w, run.end, edgeFor(w, run.ids, run.segments, run.end, fallbackCfm), hidden, dischargeBranch, fallbackCfm));
@@ -267,6 +282,8 @@ interface AirPressureSummary {
   readonly criticalEndIds: ReadonlySet<string>;
   readonly endLossInWcByElementId: ReadonlyMap<string, number>;
   readonly unitEspInWcByUnitId: ReadonlyMap<string, number>;
+  /** The pressure drop counted for each part that has one entered (in. w.g.). */
+  readonly partLossInWcByElementId: ReadonlyMap<string, number>;
 }
 
 function computeAirPressureSummary(elements: Elements, systems: readonly MepSystem[]): AirPressureSummary {
@@ -275,6 +292,7 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
   const criticalEndIds = new Set<string>();
   const endLossInWcByElementId = new Map<string, number>();
   const unitEspInWcByUnitId = new Map<string, number>();
+  const partLossInWcByElementId = new Map<string, number>();
 
   for (const sys of systems) {
     let report: SystemPressureReport | null = null;
@@ -287,6 +305,9 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
 
     for (const step of report.criticalPath) {
       criticalElementIds.add(step.elementId);
+    }
+    for (const [id, e] of Object.entries(report.elements)) {
+      if (e.kind === "part") partLossInWcByElementId.set(id, e.lossPa / PA_PER_IN_WC);
     }
     let maxEnd: { readonly elementId: ElementId; readonly pathPa: number } | null = null;
     for (const end of report.ends) {
@@ -304,11 +325,11 @@ function computeAirPressureSummary(elements: Elements, systems: readonly MepSyst
     }
   }
 
-  return { criticalElementIds, criticalEndIds, endLossInWcByElementId, unitEspInWcByUnitId };
+  return { criticalElementIds, criticalEndIds, endLossInWcByElementId, unitEspInWcByUnitId, partLossInWcByElementId };
 }
 
 /** The air schematic's graph: one tree per unit (combining Supply + Return trunks or Exhaust Intake + Roof Discharge off the same unit), or per duct system when no unit is attached yet. */
-export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}): DiagramGraph {
+export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}, context: DiagramBuildContext = { units: "imperial" }): DiagramGraph {
   const hidden = new Set<string>(hints.hidden ?? []);
   const reads = new Set<ElementId>();
   const roots: DiagramNode[] = [];
@@ -321,7 +342,7 @@ export function airSchematicGraph(elements: Elements, hints: DiagramHints = {}):
 
   for (const system of systems) {
     reads.add(system.id);
-    const comps = systemComponents(elements, system);
+    const comps = systemComponents(elements, system, context.units);
     for (const w of comps) {
       if (!explicitKinds && isCombustionVentComponent(elements, w)) continue;
       for (const n of w.nodes) {
@@ -723,15 +744,29 @@ export function layoutAirSchematic(roots: readonly DiagramNode[], opts: AirSchem
           isCritTerminal && lossInWc !== undefined
             ? [...n.lines, { text: `CRIT · ΔP ${lossInWc.toFixed(2)} in.w.g.`, bold: true }]
             : n.lines;
-        // Place terminal mark + CFM (+ CRIT ΔP when governing) cleanly to the RIGHT of the symbol
-        items.push({
-          shape: "text",
-          at: pt(at.x + sym.w / 2 + 2.8, at.y + 2.6),
-          widthMm: isCritTerminal ? 44 : 34,
-          lines: termLines,
-          nodeId: n.id,
-          role: "equipment",
-        });
+        if (n.children.length > 0) {
+          // An inline part (a damper, a sound attenuator): the next run's label sits to its right, so its mark,
+          // airflow and counted pressure drop go below the symbol.
+          const partLossInWc = pressure && n.elementId ? pressure.partLossInWcByElementId.get(n.elementId) : undefined;
+          items.push({
+            shape: "text",
+            at: pt(at.x - sym.w / 2, at.y - sym.h / 2 - 1.5),
+            widthMm: 34,
+            lines: partLossInWc !== undefined ? [...n.lines, { text: `ΔP ${partLossInWc.toFixed(2)} in.w.g.` }] : n.lines,
+            nodeId: n.id,
+            role: "equipment",
+          });
+        } else {
+          // Place terminal mark + CFM (+ CRIT ΔP when governing) cleanly to the RIGHT of the symbol
+          items.push({
+            shape: "text",
+            at: pt(at.x + sym.w / 2 + 2.8, at.y + 2.6),
+            widthMm: isCritTerminal ? 44 : 34,
+            lines: termLines,
+            nodeId: n.id,
+            role: "equipment",
+          });
+        }
       }
       nodes.push({ id: n.id, name: n.name, center: at, depth, kind: String(n.kind) });
       for (const c of n.children) {
@@ -761,7 +796,7 @@ export const AIR_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
     schematicHints: true,
     emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
   },
-  build: (elements, hints) => airSchematicGraph(elements, hints),
+  build: (elements, hints, context) => airSchematicGraph(elements, hints, context),
 };
 
 export const AIR_SCHEMATIC_LAYOUT_ROW: DiagramLayoutRow = {
