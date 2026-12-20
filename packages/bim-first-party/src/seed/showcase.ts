@@ -7391,6 +7391,13 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "Add M-999 to the @sheet-values line and check again to see an unread sheet flagged." }] },
     ],
   }]);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-ai-check", ownerId: "sheet-g025-title", at: { x: 28, y: 210 }, width: 290, textSize: 3.4,
+    paragraphs: [
+      { runs: [{ text: "CHECK AN AI SUMMARY", bold: true }] },
+      { runs: [{ text: "Run ai-summary-check for the saved level names and wall count. It needs no AI service or key. Compare the Ask AI or CLI agent answer at the same revision." }] },
+    ],
+  }]);
   const reviewedAtRev = m.revision;
   m = runCmds(m, [
     {
