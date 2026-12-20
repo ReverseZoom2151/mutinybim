@@ -57,7 +57,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { measure } from "@permitzip/bim-units";
 import { PACK_READ_POINT, PackSet, WHOLE_MODEL_READ_SCOPE, isPackRefusal, withModelStatePacks, type Pack } from "@permitzip/bim-kernel/packs";
-import { densityLoads, noTablesForCode, pinSpaceUse, pinnedUseForCommand, recordedCodeOutsideNec } from "@permitzip/bim-calc";
+import { requiredFixturesOf, densityLoads, noTablesForCode, pinSpaceUse, pinnedUseForCommand, recordedCodeOutsideNec } from "@permitzip/bim-calc";
 import { assignDataHallMepStageCommands, showcaseDataHall } from "./showcase-data-hall";
 import { activityMapShowcaseCommands } from "./activity-map-showcase";
 import { showcaseBudgetReview } from "./showcase-budget-review";
@@ -4729,11 +4729,14 @@ function buildShowcase(modelId: string): ModelState {
       props: { discipline: "electrical", formSchedule: { kind: "egress_lighting_compliance", template: builtinFormTemplate("egress_lighting_compliance") } },
     },
     { type: "create_sheet", sheetId: "sheet-e203", number: "E-203", name: "PHOTOMETRICS & EGRESS COMPLIANCE", discipline: "electrical", group: "Electrical", sortOrder: 505 },
-    // Keep the service room's open-to-structure tag clear of F2-11.
-    ...["view-rcp-l1", "view-elec-ltg", "view-elec-ctrl", "view-elec-photometrics"].map((ownerId): Command => ({
-      type: "add_drawing_item", itemId: `tag-open-service-${ownerId}`, ownerId, shape: "tag", points: [pt(2700, 4530)],
-      tag: { elementId: "clg-l1-service-open", template: "mark", textSizeMm: 2.5, leader: false, mask: false },
-    })),
+    // On E-203, mask the contours in the gap between F2-12 and the 15 ft reading row.
+    ...["view-rcp-l1", "view-elec-ltg", "view-elec-ctrl", "view-elec-photometrics"].map((ownerId): Command => {
+      const photometrics = ownerId === "view-elec-photometrics";
+      return {
+        type: "add_drawing_item", itemId: `tag-open-service-${ownerId}`, ownerId, shape: "tag", points: [pt(2700, photometrics ? 4825 : 4530)],
+        tag: { elementId: "clg-l1-service-open", template: "mark", textSizeMm: 2.5, leader: false, mask: photometrics },
+      };
+    }),
     // The Print 105 finish hangs over troffer F2-9, so its height is tagged beside the fixture on every ceiling plan.
     ...["view-rcp-l1", "view-elec-ltg", "view-elec-ctrl", "view-elec-photometrics"].map((ownerId): Command => ({
       type: "add_drawing_item", itemId: `tag-print-cloud-${ownerId}`, ownerId, shape: "tag", points: [pt(15700, 8090)],
@@ -8659,6 +8662,24 @@ function buildShowcase(modelId: string): ModelState {
   // G-029: path-traced stills a script asked the server for (rendering.renderStill), placed as sheet pictures:
   // the campus hero in sun, and the A-1102 amenity deck at dusk lit by its glowing lights.
   m = runCmds(m, showcasePresentationRenderSheet());
+  // Read the finished campus so all placed fixtures participate, including later studies.
+  const check = requiredFixturesOf(m, {
+    occupantLoad: 20, occupantLoadSource: "Synthetic exercise G-001",
+    table: { source: "Synthetic fixture table A", rows: [
+      { fromOccupants: 0, required: { wc: 1, lavatory: 1 } },
+      { fromOccupants: 16, required: { wc: 2, lavatory: 1 } },
+    ] },
+  });
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-p001-fixture-count", ownerId: "sheet-p001",
+    at: { x: 45, y: 108 }, width: 340,
+    paragraphs: [
+      { runs: [{ text: "SHOWCASE EXERCISE / FIXTURE COUNTS", bold: true }] },
+      { runs: [{ text: `${check.occupantLoadSource}, ${check.occupantLoad} occupants. ${check.tableSource}, row from ${check.row}. Campus at ${check.phaseId} — ${check.status}.` }] },
+      ...check.groups.map(g => ({ runs: [{ text: `${g.group.toUpperCase()} (${g.designators.join(", ")}). ${g.required} required, ${g.modelled ?? "unknown"} modelled — ${g.status}.` }] })),
+      { runs: [{ text: "For the shortfall case, run fixture-count-review on a new model. Verify the adopted table and fixture eligibility with a licensed reviewer." }] },
+    ],
+  }]);
   return m;
 }
 
