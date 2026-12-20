@@ -18,7 +18,9 @@ Call `building.reviewHostedFinish` without a confirmation to read the exact
 plan area, underside elevation, and gap. Submit the reviewed digest to
 propose just the one native space-hosted cloud ceiling. Then approve through
 the ordinary script preview. No host, slab, opening, load or support is
-added or changed. See the worked `hosted-finish` script.
+added or changed. The worked `hosted-finish` script includes a public note.
+On models that keep Storybook change notes, the preview therefore lists
+two creations, the ceiling and its change note.
 
 The worked example shows the patch on the lower reflected ceiling plan.
 G-915 also shows the upper plan and a section crossing the finish. After

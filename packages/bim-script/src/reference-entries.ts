@@ -1913,7 +1913,7 @@ export default defineScript({
     summary: "Review a strictly interior flat rectangular cloud finish in an exact saved native space, under one uncut native rectangular slab on the next story. Include reads.all and supply the clearance assumptions and revision. A reviewed receipt digest proposes one native ceiling with ordinary approval. No fixes, load path or structural capacity are designed. Save the worked example before running it with prepare=false. After approval, the section on G-915 cuts the finish at its level plus height.",
     signature: "reviewHostedFinish(ctx: ScriptContext, spec: HostedFinishSpec): HostedFinishResult",
     example: KIT_EXAMPLE_SOURCES["hosted-finish"]!,
-    topics: ["ceiling", "room-hosted finish", "section", "upper slab", "headroom", "approval"],
+    topics: ["ceiling", "room-hosted finish", "room ceiling", "ceiling under slab", "ceiling gap", "section", "upper slab", "headroom", "approval"],
   },
   {
     name: "building.ceiling",

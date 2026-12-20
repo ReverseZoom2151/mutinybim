@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { asElementId, buildViewScene, ceilingsOnLevel, DEFAULT_SETTINGS, surfacesAt, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
-import { building, documents, checkScriptOutput, defineScript, runScript, sliceModel, units, type HostedFinishResult, type HostedFinishSpec, type ScriptDefinition } from "../src";
+import { building, documents, checkScriptOutput, defineScript, runScript, searchReference, sliceModel, units, type HostedFinishResult, type HostedFinishSpec, type ScriptDefinition } from "../src";
 
 const EMPTY: ModelState = { modelId: "hosted-finish", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 const features = [...SERVER_FEATURES, "elements:ceilings"];
@@ -59,6 +59,12 @@ async function stage(model: ModelState, options: Partial<HostedFinishSpec> = {})
   if (output.kind !== "edits") throw new Error(JSON.stringify(output));
   return { after: land(model, output), output, result: output.report?.[0]?.value as HostedFinishResult };
 }
+
+it("finds the review by its ceiling and slab clearance", () => {
+  for (const query of ["ceiling under slab", "ceiling gap", "room ceiling"]) {
+    expect(searchReference(query, 3).map((hit) => hit.name)).toContain("building.reviewHostedFinish");
+  }
+});
 
 it("reviews exactly 6 m² and a 1 m slab gap, then creates one native ceiling with independent lower/upper readback", async () => {
   const model = await fixture();
@@ -133,6 +139,8 @@ it("measures the slab gap from the top of a finish whose type states a thickness
 
 it.each([
   ["edge-touching", () => ({ outline: rect(0, 2, 3, 2) })],
+  ["a missing corner", () => ({ outline: new Array<ReturnType<typeof point>>(4) })],
+  ["a repeated corner", () => ({ outline: [point(2, 2), point(5, 2), point(5, 4), point(5, 2)] })],
   ["crossed rectangle", () => ({ outline: [point(2, 2), point(5, 4), point(5, 2), point(2, 4)] })],
   ["wrong type", () => ({ typeId: "wall-only" })],
   ["absent host", () => ({ overheadSlabId: "not-a-slab" })],

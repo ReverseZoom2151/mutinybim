@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  asElementId, canonicalBytes, ceilingStructureProblem, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, payloadDigest, slabCutKinds, storedCeilingThicknessMm,
-  type Command, type ModelState, type Vec2,
+  asElementId, axisRectangle, boxOf, canonicalBytes, ceilingStructureProblem, CONTENT_DIGEST_RE, elementsOfKind, executeCommand, hostedIds, isBuildingStoryLevel, payloadDigest, slabCutKinds, storedCeilingThicknessMm,
+  type Box, type Command, type ModelState, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 
@@ -51,26 +51,14 @@ const id = (v: unknown): v is string => typeof v === "string" && v.length > 0 &&
 const lengthMm = (v: Measure | undefined) => v?.kind === "length" && Number.isFinite(v.value)
   ? Math.round(measureIn(v, "mm") * 1000) / 1000 : NaN;
 const sane = (v: number) => Number.isFinite(v) && Math.abs(v) <= 1e9;
-type Box = { minX: number; maxX: number; minY: number; maxY: number };
-function bounds(points: readonly Vec2[]): Box | undefined {
-  if (!points.length || points.some((p) => !p || !sane(p.x) || !sane(p.y))) return undefined;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of points) {
-    minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
-    minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
-  }
-  return { minX, minY, maxX, maxY };
+// Guard the review's coordinate range before using the same geometry as floor coverage.
+function readable(points: readonly Vec2[]): boolean {
+  if (!Array.isArray(points) || !points.length) return false;
+  for (const p of points) if (!p || !sane(p.x) || !sane(p.y)) return false;
+  return true;
 }
 function rectangle(points: readonly Vec2[]): Box | undefined {
-  if (points.length !== 4) return undefined;
-  const b = bounds(points);
-  if (!b || b.minX >= b.maxX || b.minY >= b.maxY || new Set(points.map((p) => JSON.stringify([p.x, p.y]))).size !== 4)
-    return undefined;
-  return points.every((p, i) => {
-    const next = points[(i + 1) % 4]!;
-    return (p.x === b.minX || p.x === b.maxX) && (p.y === b.minY || p.y === b.maxY) &&
-      ((p.x === next.x) !== (p.y === next.y));
-  }) ? b : undefined;
+  return readable(points) ? axisRectangle(points) : undefined;
 }
 const strictlyInside = (patch: Box, host: Box) => patch.minX > host.minX && patch.minY > host.minY &&
   patch.maxX < host.maxX && patch.maxY < host.maxY;
@@ -84,7 +72,7 @@ export function prepareHostedFinish(model: ModelState, spec: HostedFinishSpec): 
     return withheld("Choose an unused finish id and the exact saved space, overhead slab and finish type ids.");
   if (spec.assumption !== "finish_only_support_not_designed")
     return withheld("This mode is for a finish plane only. It does not design fixings, verify loads or approve structural support.");
-  if (spec.confirm !== undefined && !/^sha256:[a-f0-9]{64}$/u.test(spec.confirm))
+  if (spec.confirm !== undefined && (typeof spec.confirm !== "string" || !CONTENT_DIGEST_RE.test(spec.confirm)))
     return withheld("Use the exact reviewed receipt digest to confirm.");
   if (!Array.isArray(spec.outline) || spec.outline.length !== 4)
     return withheld("Draw exactly four corners of a single axis-aligned rectangle.");
@@ -132,8 +120,7 @@ export function prepareHostedFinish(model: ModelState, spec: HostedFinishSpec): 
     return withheld("The proposed finish is above the clear height already stated on the host space.");
   for (const other of elementsOfKind(model.elements, "ceiling")) {
     if (other.levelId !== space.levelId) continue;
-    const footprint = bounds(other.outline);
-    if (!footprint || intersects(footprint, patch))
+    if (!readable(other.outline) || intersects(boxOf(other.outline), patch))
       return withheld("An existing ceiling on this level overlaps or touches the finish, or its outline is not readable.");
   }
   const ceilingId = asElementId(spec.id), area = (patch.maxX - patch.minX) * (patch.maxY - patch.minY);
