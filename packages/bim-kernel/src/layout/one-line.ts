@@ -1,9 +1,12 @@
+import { emForCapHeight, layoutNote, textWidth } from "../annotation/text-layout";
 import type { ViewCommand } from "../commands/views";
 import type { Pen } from "../drawing/sheet";
 import { isPackRefusal } from "../packs/points";
 import { firstPartyPackName, firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { DEFAULT_SETTINGS, type ModelState, type Vec2 } from "../types";
 import { diagramLayoutRow } from "./diagram-layout-point";
+import { derivedId } from "../derived-id";
+import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
 
 /**
  * Generic diagram items: what a diagram layout draws into (components, lines,
@@ -45,6 +48,8 @@ export interface OneLineSpec {
 }
 
 export interface OneLineTextLine {
+  /** Additional rows needed for word wrap at the measured layout width. */
+  readonly minRows?: number;
   readonly text: string;
   readonly bold?: boolean;
 }
@@ -113,11 +118,24 @@ const LINE_PITCH = ONE_LINE_TEXT_MM * 1.75;
 const CHAR_MM = ONE_LINE_TEXT_MM * 0.8;
 const LABEL_WIDTH = 52;
 
+/** A label can opt into print measurement when word wrapping matters.
+ * Keep the extra rows with the line so placement, hit boxes and masks agree. */
+export function measureOneLineText(lines: readonly OneLineTextLine[], width: number): OneLineTextLine[] {
+  const em = emForCapHeight(ONE_LINE_TEXT_MM);
+  const perLine = Math.max(1, Math.floor(width / CHAR_MM));
+  return lines.map((line) => {
+    if (textWidth(line.bold ? "bold" : "regular", line.text, em) <= width) return line;
+    const printed = layoutNote([{ runs: [line] }], { width, height: null, size: ONE_LINE_TEXT_MM });
+    const rows = printed.lines.length;
+    return rows > Math.max(line.minRows ?? 1, Math.ceil(line.text.length / perLine)) ? { ...line, minRows: rows } : line;
+  });
+}
+
 /** Printed height of a note of these lines at this width, wrapping included. */
 export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LABEL_WIDTH): number {
   if (lines.length === 0) return 0;
   const perLine = Math.max(1, Math.floor(width / CHAR_MM));
-  const rows = lines.reduce((s, l) => s + Math.max(1, Math.ceil(l.text.length / perLine)), 0);
+  const rows = lines.reduce((s, l) => s + Math.max(l.minRows ?? 1, Math.ceil(l.text.length / perLine)), 0);
   return rows * LINE_PITCH + 1;
 }
 const textHeight = oneLineTextHeight;
@@ -271,8 +289,8 @@ function round2(r: { min: Vec2; max: Vec2 }): { min: Vec2; max: Vec2 } {
  */
 export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix: string, textSizeMm = ONE_LINE_TEXT_MM): ViewCommand[] {
   return layout.items.flatMap((item, i): ViewCommand[] => {
-    const itemId = `${idPrefix}-${i}`;
-    const detailGroup = `one-line ${item.nodeId}`;
+    const itemId = derivedId(`${idPrefix}-${i}`);
+    const detailGroup = derivedId(`one-line ${item.nodeId}`, DETAIL_GROUP_MAX_LENGTH);
     const pattern = "dashed" in item && item.dashed ? { pattern: "dashed" as const } : {};
     switch (item.shape) {
       case "component":
@@ -288,7 +306,7 @@ export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix
       case "oval":
         return [
           { type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: ovalOutline(item.center, item.widthMm, item.heightMm), closed: true, lineStyle: { weight: "thin" }, detailGroup },
-          { type: "create_text_note", itemId: `${itemId}-t`, ownerId, at: { x: item.center.x - item.widthMm / 2, y: item.center.y + textSizeMm * 0.75 }, width: item.widthMm, textSize: textSizeMm * 0.85, paragraphs: [{ runs: [{ text: item.text }], align: "center" }] },
+          { type: "create_text_note", itemId: derivedId(`${itemId}-t`), ownerId, at: { x: item.center.x - item.widthMm / 2, y: item.center.y + textSizeMm * 0.75 }, width: item.widthMm, textSize: textSizeMm * 0.85, paragraphs: [{ runs: [{ text: item.text }], align: "center" }] },
         ];
       case "text":
         return [

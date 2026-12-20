@@ -77,6 +77,8 @@ export interface MergeApprovalSource {
 /** Lands one part (or an atomic landing group) on Main as one ordinary revision attributed to the person (the store's commit path). */
 export interface MainLander {
   land(input: {
+    /** Exact reviewed parts in this group, for a host saving the receipt with the revision. */
+    readonly parts?: readonly Omit<LandedPart, "revision">[];
     readonly writes: readonly MergeWrite[];
     readonly add: readonly Connection[];
     readonly remove: readonly Connection[];
@@ -88,6 +90,8 @@ export interface MainLander {
     readonly settings?: ModelSettings;
     /** Main's head the merge was computed on: a later change on Main to what this part writes refuses it. */
     readonly mainHead?: number;
+    /** Branch-to-branch merges (#1339): the source's head this landing carries, recorded on the landing so the next merge starts from it. */
+    readonly sourceRevision?: number;
   }): Promise<{ readonly ok: true; readonly revision: number } | { readonly ok: false; readonly message: string }>;
 }
 
@@ -347,7 +351,11 @@ export async function applyMerge(
     const add = computed.connections.add.filter((c) => !landedAddedConnIds.has(c.id) && connectionEnds(c).some((id) => groupIds.has(id)));
     const remove = computed.connections.remove.filter((c) => !landedRemovedConnIds.has(c.id) && connectionEnds(c).some((id) => groupIds.has(id)));
     const label = `Merge ${sides.branch.name}: ${group.disciplines.map(labels).join(" + ")}`;
+    const groupParts = group.parts.map(part => ({
+      discipline: part.discipline, elementIds: part.elementIds, deltaDigest: computed.digestOf(part),
+    }));
     const result = await lander.land({
+      parts: groupParts,
       writes,
       add,
       remove,
@@ -366,9 +374,7 @@ export async function applyMerge(
     }
     for (const c of add) landedAddedConnIds.add(c.id);
     for (const c of remove) landedRemovedConnIds.add(c.id);
-    for (const part of group.parts) {
-      landed.push({ discipline: part.discipline, elementIds: part.elementIds, revision: result.revision, deltaDigest: computed.digestOf(part) });
-    }
+    for (const part of groupParts) landed.push({ ...part, revision: result.revision });
   }
   return { ok: true, landed, waiting, allLanded: waiting.length === 0 && landed.length === computed.parts.length };
 }

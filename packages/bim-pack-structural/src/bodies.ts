@@ -1,8 +1,10 @@
-import { columnVerticalSpan, type BimElement, type ClassSolidPart, type ClassSolidsRow, type Vec2 } from "@permitzip/bim-kernel";
+import { beamTopZ, columnVerticalSpan, convexSections as kernelConvexSections, extrudeSection, memberSectionOutline, sweptSectionPieces, type BimElement, type ClassSolidPart, type ClassSolidsRow, type ConvexLoft, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
-import { STRUCT_KEYS } from "./frame";
+import { sectionNameOf, STRUCT_KEYS } from "./frame";
+import { STRUCTURAL_MATERIAL } from "./materials";
 import { sectionById } from "./sections";
+import { precastSectionById, withFlangeWidth, type PrecastSection, type ProfilePoint } from "./sections-precast";
 
 /**
  * Structural 3D & section solids (`kernel.class_solids`):
@@ -11,14 +13,31 @@ import { sectionById } from "./sections";
  * - Steel columns (`struct.column_steel`): 3-part AISC wide-flange H-column
  *   spanning exact `columnVerticalSpan` (`topLevelId`/`topOffsetMm`/`height`)
  *   and rotated by `placement.rotationDeg`.
+ * - Precast concrete beams (`struct.beam_precast`): the catalogue profile
+ *   (`sections-precast.ts`: double tee, inverted tee, L-beam, rectangular
+ *   beam, spandrel) extruded from the beam's start to its end as one closed
+ *   triangle mesh, so 3D views shade it and sections cut its real outline.
+ *   The mesh carries the same profile as convex pieces (`convex`), so clash
+ *   checks test a double tee's flange and stems and leave its troughs open.
  * - Pad footings (`struct.footing_pad`): concrete pad footing prism extending
  *   below its top-of-footing elevation by `struct.footing_thickness_mm`
  *   (default 18" = 457.2 mm).
+ * - Every other footing (`struct.footing`): the same prism, only from a stated
+ *   `struct.footing_thickness_mm` (an imported footing states its file's depth).
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-const DEFAULT_FOOTING_THICKNESS_MM = 18 * 25.4;
+/** A footing's thickness from its own or its type's value, mm; null when neither states a positive one. */
+export function statedFootingThicknessMm(elements: Elements, el: BimElement): number | null {
+  const raw = elementTypeValue(elements, el, "struct.footing_thickness_mm");
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+/** Shared by the pad footing solid, its field and its quantity: the stated thickness, else 18 in. */
+export function footingThicknessMm(elements: Elements, el: BimElement): number {
+  return statedFootingThicknessMm(elements, el) ?? 18 * 25.4;
+}
 
 function rotPoint(c: Vec2, dx: number, dy: number, cos: number, sin: number): Vec2 {
   return { x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos };
@@ -29,20 +48,36 @@ function rectPoly(c: Vec2, x0: number, x1: number, y0: number, y1: number, cos: 
 }
 
 function sectionOf(elements: Elements, el: BimElement) {
-  const v = elementTypeValue(elements, el, STRUCT_KEYS.section);
-  if (typeof v === "string" && v.trim()) {
-    const found = sectionById(v);
-    if (found) return found;
-  }
-  if (el.kind === "beam" && el.sectionName.trim()) return sectionById(el.sectionName);
-  return null;
+  const name = sectionNameOf(elements, el);
+  return name ? sectionById(name) : null;
+}
+
+/** Physical catalogue dimensions, independent of the minimum thickness used for display. */
+function steelProfile(name: string, column = false) {
+  const sec = sectionById(name);
+  if (!sec) return null;
+  const b = to(sec.flangeWidth, "mm") / 2;
+  const w = to(sec.webThickness, "mm") / 2;
+  const d = to(sec.depth, "mm");
+  const t = to(sec.flangeThickness, "mm");
+  const outline = [
+    { x: -b, y: 0 }, { x: -b, y: -t }, { x: -w, y: -t }, { x: -w, y: t - d },
+    { x: -b, y: t - d }, { x: -b, y: -d }, { x: b, y: -d }, { x: b, y: t - d },
+    { x: w, y: t - d }, { x: w, y: -t }, { x: b, y: -t }, { x: b, y: 0 },
+  ];
+  return {
+    areaMm2: to(sec.area, "m2") * 1e6,
+    outline: column ? outline.map(({ x, y }) => ({ x, y: y + d / 2 })) : outline,
+  };
 }
 
 export const STEEL_BEAM_BODY: ClassSolidsRow = {
   classId: "struct.beam_steel",
+  sectionCatalogue: { kind: "beam", field: STRUCT_KEYS.section, lookup: steelProfile },
   label: "Wide-flange steel beam",
   solids(el, ctx) {
-    if (el.kind !== "beam") return null;
+    // A beam with its own outline (from an IFC file) is drawn by the kernel from it, whatever section it names.
+    if (el.kind !== "beam" || memberSectionOutline(el)) return null;
     const dx = el.end.x - el.start.x;
     const dy = el.end.y - el.start.y;
     const len = Math.hypot(dx, dy);
@@ -94,9 +129,10 @@ export const STEEL_BEAM_BODY: ClassSolidsRow = {
 
 export const STEEL_COLUMN_BODY: ClassSolidsRow = {
   classId: "struct.column_steel",
+  sectionCatalogue: { kind: "column", field: STRUCT_KEYS.section, lookup: (name) => steelProfile(name, true) },
   label: "Wide-flange steel column",
   solids(el, ctx) {
-    if (el.kind !== "column") return null;
+    if (el.kind !== "column" || memberSectionOutline(el)) return null;
     const span = columnVerticalSpan(ctx.elements, el, ctx.floorMm);
     if (span.heightMm <= 0) return null;
     const c = el.position;
@@ -106,8 +142,9 @@ export const STEEL_COLUMN_BODY: ClassSolidsRow = {
     const sec = sectionOf(ctx.elements, el);
     const dMm = sec ? to(sec.depth, "mm") : el.size.y;
     const bfMm = sec ? to(sec.flangeWidth, "mm") : el.size.x;
-    const tfMm = sec ? Math.max(12, to(sec.flangeThickness, "mm")) : Math.min(24, dMm * 0.15);
-    const twMm = sec ? Math.max(10, to(sec.webThickness, "mm")) : Math.min(18, bfMm * 0.12);
+    // These prisms also define the column head for contact checks. Keep display minima in plan graphics.
+    const tfMm = sec ? to(sec.flangeThickness, "mm") : Math.min(24, dMm * 0.15);
+    const twMm = sec ? to(sec.webThickness, "mm") : Math.min(18, bfMm * 0.12);
     const hx = bfMm / 2;
     const hy = dMm / 2;
     return [
@@ -127,35 +164,104 @@ export const STEEL_COLUMN_BODY: ClassSolidsRow = {
   },
 };
 
+/** The thickness a footing is drawn and measured at: a pad footing's (stated, else 18 in.), any other's stated one, else null. */
+export function drawnFootingThicknessMm(elements: Elements, el: BimElement): number | null {
+  return "classId" in el && el.classId === PAD_CLASS ? footingThicknessMm(elements, el) : statedFootingThicknessMm(elements, el);
+}
+
+const PAD_CLASS = "struct.footing_pad";
+
+/** A footing's block: its plan size and turn, from its top of footing down by `thickMm`. */
+function footingBlock(el: BimElement, floorMm: number, thickMm: number | null): readonly ClassSolidPart[] | null {
+  if (el.kind !== "component" || thickMm === null) return null;
+  const c = el.position;
+  const rad = (el.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hx = el.size.x / 2;
+  const hy = el.size.y / 2;
+  if (!(hx > 0) || !(hy > 0)) return null;
+  const offMm = el.placement?.kind === "point" ? el.placement.offsetMm : 0;
+  const topZ = floorMm + offMm;
+  return [
+    {
+      shape: {
+        form: "prism",
+        category: "structure",
+        role: "architecture",
+        outline: rectPoly(c, -hx, hx, -hy, hy, cos, sin),
+        z0: topZ - thickMm,
+        z1: topZ,
+      },
+    },
+  ];
+}
+
 export const PAD_FOOTING_BODY: ClassSolidsRow = {
   classId: "struct.footing_pad",
   label: "Concrete pad footing",
+  solids: (el, ctx) => footingBlock(el, ctx.floorMm, footingThicknessMm(ctx.elements, el)),
+};
+
+/**
+ * Every other footing (strip, combined, imported of any predefined type): the
+ * same block, from a stated thickness only. One that states none keeps no body,
+ * as before: the pad's 18 in. default is a pad's, not every footing's.
+ */
+export const FOOTING_BODY: ClassSolidsRow = {
+  classId: "struct.footing",
+  label: "Concrete footing",
+  solids: (el, ctx) => footingBlock(el, ctx.floorMm, statedFootingThicknessMm(ctx.elements, el)),
+};
+
+/**
+ * The precast section a member is (its own or its type's `struct.section`,
+ * else a beam's section name), or null. A double tee with a `struct.flange_width`
+ * is that tee at that width; a width the tee can't have reads as the catalogue
+ * row (the kit refuses one before it is stored).
+ */
+export function precastSectionOf(elements: Elements, el: BimElement): PrecastSection | null {
+  const name = sectionNameOf(elements, el);
+  const sec = name ? precastSectionById(name) : null;
+  return sec ? withFlangeWidth(sec, elementTypeValue(elements, el, STRUCT_KEYS.flangeWidth)) : null;
+}
+
+/** The kernel's section sweep, under the name this pack has always exported it by. */
+export const extrudeProfile = extrudeSection;
+
+/**
+ * A profile split into convex sections that fill it once (a double tee's flange and each stem, an inverted tee's web
+ * and ledge band), worked out once per profile: the kernel's split, the same one a member's own outline uses.
+ */
+export function convexSections(profile: readonly ProfilePoint[]): readonly (readonly ProfilePoint[])[] {
+  return kernelConvexSections(profile) ?? [];
+}
+
+/**
+ * The convex pieces of `extrudeProfile`'s body, for clash and clearance checks: each convex section of the profile,
+ * swept the same way (the kernel's `sweptSectionPieces`). Together they are the member exactly, so what hangs in a
+ * double tee's trough, between its stems, is clear of it, and what crosses a stem is not.
+ */
+export function sweptConvexPieces(profile: readonly ProfilePoint[], start: Vec2, end: Vec2, zStart: number, zEnd: number): readonly ConvexLoft[] {
+  return sweptSectionPieces(profile, start, end, zStart, zEnd);
+}
+
+export const PRECAST_BEAM_BODY: ClassSolidsRow = {
+  classId: "struct.beam_precast",
+  label: "Precast concrete beam",
   solids(el, ctx) {
-    if (el.kind !== "component") return null;
-    const c = el.position;
-    const rad = (el.rotationDeg * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    const hx = el.size.x / 2;
-    const hy = el.size.y / 2;
-    if (hx <= 0 || hy <= 0) return null;
-    const offMm = el.placement?.kind === "point" ? el.placement.offsetMm : 0;
-    const topZ = ctx.floorMm + offMm;
-    const rawThick = elementTypeValue(ctx.elements, el, "struct.footing_thickness_mm");
-    const thickMm = typeof rawThick === "number" && Number.isFinite(rawThick) && rawThick > 0 ? rawThick : DEFAULT_FOOTING_THICKNESS_MM;
-    return [
-      {
-        shape: {
-          form: "prism",
-          category: "structure",
-          role: "architecture",
-          outline: rectPoly(c, -hx, hx, -hy, hy, cos, sin),
-          z0: topZ - thickMm,
-          z1: topZ,
-        },
-      },
-    ];
+    if (el.kind !== "beam" || memberSectionOutline(el)) return null;
+    const sec = precastSectionOf(ctx.elements, el);
+    if (!sec || sec.member !== "beam") return null;
+    const z = beamTopZ(el, ctx.floorMm, to(sec.depth, "mm"));
+    const mesh = extrudeProfile(sec.profile, el.start, el.end, z.start, z.end);
+    if (!mesh) return null;
+    // The convex pieces are the same section: clash checks test the flange and the stems, never a box over the troughs.
+    const convex = sweptConvexPieces(sec.profile, el.start, el.end, z.start, z.end);
+    return [{ shape: { form: "mesh", positionsMm: mesh.positionsMm, indices: mesh.indices, materialId: STRUCTURAL_MATERIAL.precastConcrete, convex, category: "structure", role: "architecture" } }];
   },
 };
 
-export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PAD_FOOTING_BODY];
+export const STRUCTURAL_BODIES: readonly ClassSolidsRow[] = [STEEL_BEAM_BODY, STEEL_COLUMN_BODY, PRECAST_BEAM_BODY, PAD_FOOTING_BODY, FOOTING_BODY];
+
+export { beamTopZ };
