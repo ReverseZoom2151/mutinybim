@@ -1,10 +1,10 @@
-import { activePackSet, serviceNetworkTotals, type NetworkAdapter, type NetworkAdapterItem, type NetworkAggregation, type NetworkQuantities } from "@permitzip/bim-pack/runtime";
+import { activePackSet, elementPlacementOf, serviceNetworkTotals, type NetworkAdapter, type NetworkAdapterItem, type NetworkAggregation, type NetworkQuantities } from "@permitzip/bim-pack/runtime";
 import { derivedZoneRule, derivedZonesOfHost } from "@permitzip/bim-kernel/spaces";
 import { lengthText, unitSystemOf, type UnitSystem } from "@permitzip/bim-kernel";
 import type { ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, type Quantity } from "@permitzip/bim-units";
 import { GRAVITY_LOAD_SERVICE_ID, LOAD_KEYS, LOAD_PATH_ADAPTER_ID } from "./catalog";
-import { frameOf, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";
+import { frameOf, frameSupportsOf, type Frame, type FrameBeam, type FrameColumn, type FrameDeck, type FrameFooting, type FrameSupportColumn, type FrameSupports } from "./frame";
 import { liveLoadRate } from "./live-loads";
 import { simpleBeam, SimpleBeamInputError, type PointLoad } from "./simple-beam";
 import { carriesDeck, deckPointShares } from "./tributary";
@@ -108,7 +108,7 @@ export interface LoadPathResult {
 export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Load combinations are not applied.";
 
 /** A beam end this far beyond a column's half-size, in plan, still bears on it. */
-const BEARING_SLACK_MM = 50;
+export const BEARING_SLACK_MM = 50;
 /** Heights this close are the same bearing elevation (a beam's depth below its top, a base plate). */
 const BEARING_HEIGHT_MM = 600;
 
@@ -159,8 +159,8 @@ class Buckets<T extends { readonly position: Vec2 }> {
   }
 }
 
-function bearingColumn(columns: Buckets<FrameColumn>, beam: FrameBeam, at: Vec2, z: number): FrameColumn | null {
-  let best: FrameColumn | null = null;
+function bearingColumn<C extends FrameSupportColumn>(columns: Buckets<C>, beam: Pick<FrameBeam, "levelId">, at: Vec2, z: number): C | null {
+  let best: C | null = null;
   let bestD = Infinity;
   for (const c of columns.near(at)) {
     const reaches = c.topLevelId === beam.levelId || Math.abs(c.topZMm - z) <= BEARING_HEIGHT_MM || (c.baseZMm < z - 100 && z <= c.topZMm + BEARING_HEIGHT_MM);
@@ -174,6 +174,33 @@ function bearingColumn(columns: Buckets<FrameColumn>, beam: FrameBeam, at: Vec2,
 }
 
 export type Bearing = { readonly kind: "footing" | "column"; readonly id: string } | null;
+
+const supportBucketCache = new WeakMap<FrameSupports, Buckets<FrameSupportColumn>>();
+
+/**
+ * The column the load path finds a beam end bearing on (its plan point within
+ * the column's half-size + 50 mm, at a bearing height), from the columns alone
+ * (`frameSupportsOf`). The same test the gravity walk makes, so a check that
+ * reports a beam end bearing on nothing never disagrees with the load path.
+ * Null for an end no column carries, or an element that is not a placed beam.
+ */
+export function beamEndColumn(model: Pick<ModelState, "elements">, beamId: string, end: "start" | "end"): FrameSupportColumn | null {
+  const el = model.elements[beamId];
+  if (el?.kind !== "beam") return null;
+  const view = elementPlacementOf(model.elements, el);
+  const p = view?.placement;
+  const level = p ? model.elements[p.levelId] : undefined;
+  if (!view?.levelKnown || p?.kind !== "line" || level?.kind !== "level") return null;
+  const supports = frameSupportsOf(model);
+  let buckets = supportBucketCache.get(supports);
+  if (!buckets) {
+    buckets = new Buckets(supports.columns, 2000);
+    supportBucketCache.set(supports, buckets);
+  }
+  const at = end === "start" ? el.start : el.end;
+  const z = level.elevationMm + (end === "start" ? p.startOffsetMm : p.endOffsetMm);
+  return bearingColumn(buckets, { levelId: p.levelId }, at, z);
+}
 
 const columnBucketCache = new WeakMap<Frame, Buckets<FrameColumn>>();
 const bearingCache = new WeakMap<object, ReadonlyMap<string, Bearing>>();
