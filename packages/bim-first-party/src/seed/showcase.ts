@@ -3526,7 +3526,7 @@ function buildShowcase(modelId: string): ModelState {
     }] },
     { type: "create_view", viewId: "view-sec-print-cloud", name: "Print 105 finish", viewType: "section",
       crop: { min: pt(0, 1700), max: pt(2400, 3900) },
-      props: { scale: 24, levelRightExtMm: 3, discipline: "architecture", section: { start: pt(14500, 7300), end: pt(16900, 7300), depthMm: 200, direction: 1 } } },
+      props: { scale: 24, levelRightExtMm: 3, discipline: "architecture", section: { start: pt(14500, 7300), end: pt(17000, 7300), depthMm: 200, direction: 1 } } },
     { type: "create_sheet", sheetId: "sheet-a201", number: "A-201", name: "BUILDING SECTIONS", discipline: "architecture", group: "Architectural", sortOrder: 201 },
     { type: "create_text_note", itemId: "note-print-cloud", ownerId: "sheet-a201", at: { x: 65, y: 245 }, width: 120, textSize: 2.8,
       paragraphs: [
