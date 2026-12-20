@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
-import { finish, guard, refuse, type ExecuteResult } from "../command-core";
+import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { activeClassRegistry } from "../registry";
@@ -34,7 +34,8 @@ import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
+import { voidAboveWallTop } from "../hosting/voids";
+import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
@@ -597,7 +598,10 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
   if (own) {
     const why = openingHoleProblem(what, hole, len, units);
     if (why) refuse("invalid_value", why, [opening.id, host.id]);
-    if (resize && host.kind === "wall" && hole.hi > host.height + 0.5)
+  }
+  if (resize && host.kind === "wall") {
+    const cut = OPENING_VOID_ROW.voidOf(opening, host, working);
+    if (cut && voidAboveWallTop(host, cut))
       refuse("invalid_value", `The hole around the ${what} would reach above the top of ${elementName(host)}; shorten the opening or reduce the gap above it`, [opening.id, host.id]);
   }
   // Resizing cannot rehost an opening. Use the existing wall index, but read sizes from the completed draft.
@@ -1265,6 +1269,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         const units = unitSystemOf(model);
         const len = (mm: number): string => lengthText(mm, units);
         const targets = core();
+        const authored: AuthoredWrite[] = [];
         for (const el of targets) {
           const base = current(el);
           if (base.kind !== "opening") refuse("wrong_kind", `${coreElementName(el)} isn't a door, window or opening; set_opening_size only resizes those`, [el.id]);
@@ -1282,6 +1287,8 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           if (base.offset - width / 2 < -0.5 || base.offset + width / 2 > wallLength + 0.5) refuse("invalid_value", `The ${what} would be ${len(width)} wide, which runs past the end of ${hostName} (${len(wallLength)} long). Move it along the wall first or make it narrower`, [el.id]);
           const { problem } = openingWallFit(base, working, { what, heightMm: height, hostName, hostHeightMm: host.kind === "wall" ? host.height : null, units });
           if (problem) refuse("invalid_value", problem, [el.id]);
+          if (command.widthMm !== undefined) authored.push({ elementId: el.id, field: "width", value: width });
+          if (command.heightMm !== undefined) authored.push({ elementId: el.id, field: "height", value: height });
           write(el, { ...base, width, height });
         }
         for (const id of ids) {
@@ -1291,7 +1298,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         const first = targets[0];
         const size = [command.widthMm !== undefined ? `${len(command.widthMm)} wide` : "", command.heightMm !== undefined ? `${len(command.heightMm)} tall` : ""].filter(Boolean).join(" and ");
         summary = targets.length === 1 && first ? `${coreElementName(first)} is now ${size}` : `Made ${plural(targets.length, "opening")} ${size}`;
-        break;
+        return finish(reader, working, touched, authored, () => authored.map((edit) => ({ kind: "field_equals" as const, ...edit })), { summary: [summary] });
       }
       case "lock_elements":
       case "unlock_elements": {

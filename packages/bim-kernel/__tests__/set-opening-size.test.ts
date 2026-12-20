@@ -7,7 +7,7 @@
  * draw it again, which resets its version and drops what points at it.
  * Fails before the change: the command doesn't exist.
  */
-import { asElementId, hostVoidsOf, type Opening } from "../src";
+import { asElementId, commandSchema, hostedIds, hostVoidsOf, planCommit, withUpgradePolicy, type Opening } from "../src";
 import { voidsOf } from "../src/hosting/void-point";
 import { element, twoLevels } from "./a13a-fixtures";
 
@@ -98,6 +98,61 @@ describe("set_opening_size resizes an opening in place", () => {
     const resize = { type: "set_opening_size", elementIds: ["d1"] };
     expect(m.refused({ ...resize, heightMm: 2950 })).toMatch(/hole.*above the top/);
     m.ok({ ...resize, heightMm: 2900 });
+  });
+
+  it("conflicts on competing width changes and allows matching widths or independent height edits", () => {
+    const m = wall();
+    const baseRevision = m.head.revision;
+    const resize = { type: "set_opening_size", elementIds: ["d1"] };
+    const edit = m.ok({ ...resize, widthMm: 1000 });
+    const applyFromBase = (size: { widthMm?: number; heightMm?: number }) => withUpgradePolicy(() => true, () => planCommit(m.head, [edit], {
+      actor: { id: "another-user", kind: "human", name: "Another user" }, baseRevision, idempotencyKey: "resize-concurrent",
+      command: commandSchema.parse({ ...resize, ...size }),
+    }));
+    expect(applyFromBase({ widthMm: 1100 })).toMatchObject({ ok: false, error: { code: "conflict" }, conflict: { reason: "competing_authored_value" } });
+    expect(applyFromBase({ widthMm: 1000 })).toMatchObject({ ok: true });
+    const height = applyFromBase({ heightMm: 2400 });
+    expect(height).toMatchObject({ ok: true, model: { elements: { d1: { width: 1000, height: 2400 } } } });
+    const widthWrite = { elementId: "d1", field: "width", value: 1000 };
+    const heightWrite = { elementId: "d1", field: "height", value: 2400 };
+    expect(edit.authored).toEqual([widthWrite]);
+    expect(edit.intents).toEqual([{ kind: "field_equals", ...widthWrite }]);
+    if (height.ok) {
+      expect(height.changeset.authored).toEqual([heightWrite]);
+      expect(height.changeset.intents).toEqual([{ kind: "field_equals", ...heightWrite }]);
+    }
+  });
+
+  it("checks the whole cut against the local wall top, including a low point between jambs", () => {
+    const m = wall();
+    const host = element(m.head, "w");
+    if (host.kind !== "wall") throw new Error("Missing wall");
+    const bodyProfile = [
+      { atMm: 0, baseMm: 200, topMm: 4200 },
+      { atMm: 1200, baseMm: 200, topMm: 3000 },
+      { atMm: 2400, baseMm: 200, topMm: 4200 },
+      { atMm: 6000, baseMm: 200, topMm: 4200 },
+    ];
+    m.head = { ...m.head, elements: { ...m.head.elements, w: { ...host, bodyProfile, height: 4000 } } };
+    const resize = { type: "set_opening_size", elementIds: ["d1"] };
+    expect(m.refused({ ...resize, heightMm: 2900 })).toMatch(/above the top/);
+    m.ok({ ...resize, heightMm: 2800 });
+    // Narrowing the door puts both jambs on the rising stretch, its left jamb exactly at 2900.
+    m.ok({ ...resize, widthMm: 400, heightMm: 2900 });
+    expect(m.refused({ ...resize, widthMm: 500 })).toMatch(/above the top/);
+    expect(opening(m, "d1")).toMatchObject({ width: 400, height: 2900 });
+  });
+
+  it("reuses the warm hosted index for successive resizes", () => {
+    const m = wall();
+    // Count a full rebuild by observing an unrelated record's host lookup.
+    let reads = 0;
+    const unrelated = Object.defineProperty({ ...element(m.head, "L2") }, "hostId", { get: () => { reads++; return undefined; } });
+    m.head = { ...m.head, elements: { ...m.head.elements, L2: unrelated } };
+    expect(hostedIds(m.head.elements, "w")).toContain("d1");
+    expect(reads).toBe(1);
+    for (const widthMm of [1000, 1100, 900]) m.ok({ type: "set_opening_size", elementIds: ["d1"], widthMm });
+    expect(reads).toBe(1);
   });
 
   it("changes only the size it is given", () => {
