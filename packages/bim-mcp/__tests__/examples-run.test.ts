@@ -136,11 +136,25 @@ describe("examples: every showcase script runs through the core tools", () => {
     ["scale a scanned plan", "Imports"],
     ["trace an existing floor plan", "Imports"],
     ["list linked drawings", "documents.underlays"],
+    ["walls off the linked drawing", "drawing-offsets"],
     ["show existing underlays", "documents.underlays"],
     ["which PDF pages are linked", "documents.underlays"],
   ])("finds %s in the first three results", (query, expected) => {
     expect(searchReference(query, 3).map(hit => hit.name)).toContain(expected);
   });
+
+  it("drawing-offsets with showcase reports the same C2S offset as A-103 without editing", async () => {
+    const start = freshShowcase();
+    const result = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["drawing-offsets"]!, {
+      repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { showcase: true },
+    });
+    expect(result.preview?.status).toBe("reported");
+    expect(result.model.revision).toBe(start.revision);
+    const rows = (result.preview?.report as { value: unknown }[] | undefined)?.[0]?.value;
+    expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({
+      message: expect.stringContaining('17.642" off A-101_Arch_Floor_Plan.dwg (A-GRID)'),
+    })]));
+  }, 120_000);
 
   it("civil-swept-terrain replays grades and all four clearance cases without an edit", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["civil-swept-terrain"] ?? "", {

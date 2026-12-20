@@ -8,6 +8,7 @@ import {
   builtinFormTemplate,
   builtinPartType,
   buildSiteImageryDrapeFromGeoBounds,
+  checkUnderlayAlignment,
   commandIssueMessage,
   commandSchema,
   createTagStyleFromPreset,
@@ -22,6 +23,7 @@ import {
   evaluateRoutingZones,
   executeCommand,
   extractLinkedWalls,
+  fineLengthText,
   lineStyleFor,
   rectangleLines,
   snapToLinkedWallFace,
@@ -3514,11 +3516,6 @@ function buildShowcase(modelId: string): ModelState {
     },
     { type: "place_viewport", viewportId: "vp-sched-rooms", sheetId: "sheet-a103", viewId: "view-sched-rooms", center: { x: 225, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
-    {
-      type: "create_text_note", itemId: "note-a103-drawing-offsets", ownerId: "sheet-a103",
-      at: { x: 125, y: 318 }, width: 215, textSize: 2.5,
-      paragraphs: [{ runs: [{ text: "Run drawing-offsets with showcase set to true to check wall and column alignment against the linked architectural backgrounds. Review offsets before accepting a drawing revision." }] }],
-    },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 420 } },
     { type: "place_viewport", viewportId: "vp-type-swap", sheetId: "sheet-a103", viewId: "view-type-swap", center: { x: 431, y: 205 } },
@@ -7815,6 +7812,21 @@ function buildShowcase(modelId: string): ModelState {
       },
     },
   ]);
+
+  // Show one measured offset once the linked plan and its column are both in the model.
+  const planLink = m.elements["cad-arch-plan-l1"];
+  const columnC2S = m.elements["col-l1-2s"];
+  if (planLink?.kind !== "drawing_underlay" || columnC2S?.kind !== "column") throw new Error("A-103 needs the A-101 plan and column C2S");
+  const [sample] = checkUnderlayAlignment(m, planLink.id, { elementIds: [columnC2S.id] }).items;
+  if (sample?.status !== "shifted" || sample.offsetMm === null) throw new Error("A-103 needs a shifted column on the linked plan");
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-a103-drawing-offsets", ownerId: "sheet-a103",
+    at: { x: 125, y: 318 }, width: 215, textSize: 2.5,
+    paragraphs: [
+      { runs: [{ text: `A-101 linked plan. Column C2S is ${fineLengthText(sample.offsetMm, unitSystemOf(m))} off the nearest line on ${sample.nearestLayer}.` }] },
+      { runs: [{ text: "Review the grid before moving the column. Run drawing-offsets with showcase = true for the other findings." }] },
+    ],
+  }]);
 
   m = runCmds(m, showcaseInverseTrigAngleSheet());
   // G-061: sheet edits a script makes with the kit: a viewport moved down the sheet, a static table's rows edited, a sheet note on the frame, a custom title block.

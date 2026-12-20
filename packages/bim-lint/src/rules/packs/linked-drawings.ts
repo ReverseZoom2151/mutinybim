@@ -1,4 +1,4 @@
-import { canonicalBytes, payloadDigest, resolveUnderlayFrame, allUnderlays, checkUnderlayAlignment, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay, type UnderlayAlignmentItem, type UnderlayAlignmentReport } from "@permitzip/bim-kernel";
+import { canonicalBytes, elementLevel, payloadDigest, resolveUnderlayFrame, allUnderlays, checkUnderlayAlignment, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay, type UnderlayAlignmentItem, type UnderlayAlignmentReport } from "@permitzip/bim-kernel";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -39,7 +39,8 @@ function revisionOf(u: DrawingUnderlay): string {
   if (!vectors) return `${u.source.ref}${page}`;
   let hash = fingerprints.get(vectors);
   if (hash === undefined) {
-    hash = payloadDigest(canonicalBytes(vectors.segments));
+    // Alignment projects both 2D and 3D linework. Preserve the existing fingerprint for a 2D-only link.
+    hash = payloadDigest(canonicalBytes(vectors.segments3d?.length ? [vectors.segments, vectors.segments3d] : vectors.segments));
     fingerprints.set(vectors, hash);
   }
   return `${u.source.ref}${page}@${hash}`;
@@ -47,18 +48,12 @@ function revisionOf(u: DrawingUnderlay): string {
 
 interface DrawingCheck {
   readonly underlay: DrawingUnderlay;
-  /** A plan linked on a level: the level's name, whose elements alone it is compared with. Null for a section or elevation. */
-  readonly levelName: string | null;
   readonly subject: string;
   readonly shifted: ReadonlyMap<string, UnderlayAlignmentItem>;
 }
 
-const checks = new WeakMap<RuleContext, readonly DrawingCheck[]>();
-
 /** One alignment check per drawing per lint run, over the kinds this rule lints. */
 function drawingChecks(ctx: RuleContext): readonly DrawingCheck[] {
-  const known = checks.get(ctx);
-  if (known) return known;
   const out: DrawingCheck[] = [];
   for (const underlay of checkable(ctx.model.elements)) {
     let report: UnderlayAlignmentReport;
@@ -69,7 +64,13 @@ function drawingChecks(ctx: RuleContext): readonly DrawingCheck[] {
       continue;
     }
     const shifted = new Map<string, UnderlayAlignmentItem>();
-    for (const item of report.items) if (item.status === "shifted" && item.offsetMm !== null) shifted.set(item.elementId, item);
+    const levelId = underlay.placement?.kind === "level" ? underlay.placement.levelId : underlay.levelId;
+    for (const item of report.items) {
+      if (item.status !== "shifted" || item.offsetMm === null) continue;
+      const el = ctx.model.elements[item.elementId];
+      if (report.hostKind === "level" && (!el || elementLevel(ctx.model.elements, el)?.id !== levelId)) continue;
+      shifted.set(item.elementId, item);
+    }
     if (shifted.size === 0) continue;
     // Reviewing the source bytes does not cover a different alignment of those bytes.
     const frame = resolveUnderlayFrame(ctx.model.elements, underlay);
@@ -80,10 +81,8 @@ function drawingChecks(ctx: RuleContext): readonly DrawingCheck[] {
       layers: underlay.vectors?.layers.map(layer => [layer.name, layer.visible !== false]),
     }));
     const subject = `drawing:${revisionOf(underlay)}@frame:${basis}`;
-    const level = report.hostKind === "level" ? ctx.model.elements[underlay.levelId] : undefined;
-    out.push({ underlay, subject, levelName: level?.kind === "level" ? level.name : null, shifted });
+    out.push({ underlay, subject, shifted });
   }
-  checks.set(ctx, out);
   return out;
 }
 
@@ -96,14 +95,15 @@ export const linkedDrawingRules: readonly RuleDef[] = [
     title: "A wall or column off the line a linked CAD or PDF drawing shows for it",
     scope: "element",
     kinds: [...KINDS],
-    reads: ["drawing_underlay"],
+    // A section cut, reference plane or level can move a linked drawing without editing its record.
+    reads: ["drawing_underlay", "level", "view", "reference_plane"],
     available: (a) => (checkable(a.model.elements).length > 0 ? null : "No scaled CAD or vector PDF drawing is linked"),
     run: (ctx, el) => {
       const units = unitSystemOf(ctx.model);
-      for (const { underlay, levelName, subject, shifted } of drawingChecks(ctx)) {
+      const checks = ctx.once("off-linked-drawing", () => drawingChecks(ctx));
+      for (const { underlay, subject, shifted } of checks) {
         const item = shifted.get(el.id);
         if (!item || item.offsetMm === null) continue;
-        if (levelName !== null && ctx.levelNameOf(el) !== levelName) continue;
         const name = ctx.name(el.id);
         const box = ctx.body(el.id)?.box;
         const layer = item.nearestLayer ? ` (${item.nearestLayer})` : "";

@@ -49,7 +49,7 @@ function check(model: Model, accepted: readonly string[] = []) {
 
 describe("off-linked-drawing: walls off a linked CAD drawing are coordination findings", () => {
   it("is a built-in coordination rule", () => {
-    expect(activeLintRules().find((r) => r.id === RULE)).toMatchObject({ pack: "coordination", severity: "warning", reads: ["drawing_underlay"] });
+    expect(activeLintRules().find((r) => r.id === RULE)).toMatchObject({ pack: "coordination", severity: "warning", reads: ["drawing_underlay", "level", "view", "reference_plane"] });
   });
 
   it("flags a wall 120 mm off the drawing, naming the wall, the drawing and its layer", () => {
@@ -82,6 +82,16 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     ok(m, drawing([faceAt(120)]));
     ok(m, { ...wall(), levelId: "lvl-2" } as Command);
     expect(check(m)).toEqual([]);
+  });
+
+  it("uses the wall's placed level even if its legacy partition stores the level ID", () => {
+    const m = new Model();
+    ok(m, drawing([faceAt(120)]));
+    ok(m, wall());
+    const w = m.head.elements.w1;
+    if (w?.kind !== "wall") throw new Error("Fixture wall missing");
+    m.put({ ...w, partition: { ...w.partition, level: "lvl-1" } });
+    expect(check(m)).toHaveLength(1);
   });
 
   it("does not run on a hidden or unscaled drawing", () => {
@@ -144,6 +154,38 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     ok(b, drawing([faceAt(120), [5000, 0, 6000, 0, 0]]));
     ok(b, wall());
     expect(check(a)[0]?.id).not.toBe(check(b)[0]?.id);
+  });
+
+  it("reopens an accepted finding when only a 3D segment of the reference drawing changes", () => {
+    const shifted = (y: number) => {
+      const m = new Model();
+      ok(m, drawing([], {
+        vectors: {
+          cadUnit: "mm", layers: [{ name: "A-WALL" }], segments: [],
+          segments3d: [[-500, y, 0, 3500, y, 0, 0]],
+          bounds: { minX: -500, minY: -2000, maxX: 3500, maxY: 2000 },
+        },
+      }));
+      ok(m, wall());
+      return m;
+    };
+    const first = check(shifted(220))[0]!;
+    expect(first).toBeDefined();
+    expect(check(shifted(320), [first.id])).toHaveLength(1);
+  });
+
+  it("refreshes the finding after only its section host moves", () => {
+    const m = new Model();
+    const section = (y: number) => ({ start: { x: 0, y }, end: { x: 3000, y }, direction: 1 as const, depthMm: 3000 });
+    ok(m, { type: "create_view", viewId: "sec", name: "Section", viewType: "section", props: { scale: 48, section: section(3000) } });
+    ok(m, drawing([[-500, 1720, 3500, 1720, 0]], { placement: { kind: "view_plane", viewId: "sec" } }));
+    ok(m, wall());
+    expect(check(m)).toEqual([]);
+    const before = m.head;
+    const changedIds = ok(m, { type: "set_view_properties", viewId: "sec", props: { section: section(0) } });
+    expect(check(m)).toHaveLength(1);
+    const result = lintEdit(new LintEngine(), { before, after: m.head, changedIds, options, budgetMs: Infinity });
+    expect(result.new.filter(f => f.rule === RULE)).toHaveLength(1);
   });
 
   it("tells the agent after an edit moves a wall off the drawing, and clears when it moves back", () => {
