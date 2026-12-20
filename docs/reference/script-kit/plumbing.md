@@ -449,7 +449,7 @@ Required plumbing fixtures for an occupant load, from a table the person supplie
 requiredFixtures(ctx: ScriptContext, spec: RequiredFixturesSpec): RequiredFixturesResult
 ```
 
-Topics: plumbing, fixture count, required fixtures, occupant load, water closets, lavatories, restrooms, ipc 403
+Topics: plumbing, fixture count, required fixtures, occupant load, water closets, lavatories, restrooms, ipc 403, how many toilets are required, fixture shortfall
 
 <details><summary>Example script</summary>
 

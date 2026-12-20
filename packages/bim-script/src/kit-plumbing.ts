@@ -8,6 +8,7 @@ import {
   executeCommand,
   fittingFamilies,
   insertPartOnRun,
+  leafSpaces,
   len3,
   lengthText,
   levelElevationOf,
@@ -2919,7 +2920,7 @@ export interface FixtureTableRow {
 }
 
 export interface RequiredFixturesSpec {
-  /** The occupant load: a number the person states, or `"spaces"` to sum the occupants set on the model's spaces. */
+  /** The occupant load: a number the person states, or `"spaces"` to sum stated occupants, using the sub-rooms of a split space. */
   readonly occupantLoad: number | "spaces";
   /** Where a stated load comes from (a code analysis sheet, a calc). Required with a number. */
   readonly occupantLoadSource?: string;
@@ -2977,7 +2978,8 @@ function requiredFixturesOf(m: ModelState, spec: RequiredFixturesSpec): Required
   let loadSource: string;
   const findings: string[] = [];
   if (spec.occupantLoad === "spaces") {
-    const spaces = elementsOfKind(m.elements, "space").filter((s) => !s.parentId);
+    // A split room keeps its parent record. Loads use the sub-rooms, each exactly once.
+    const spaces = leafSpaces(m.elements);
     const unstated = spaces.filter((s) => typeof s.occupants !== "number" || !Number.isFinite(s.occupants));
     loadSource = `the occupants stated on ${spaces.length} space${spaces.length === 1 ? "" : "s"}`;
     if (spaces.length === 0) findings.push("The model has no spaces to read an occupant load from; state the load instead.");

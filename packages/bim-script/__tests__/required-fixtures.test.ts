@@ -9,6 +9,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { defineScript, equipment, plumbing, runScript, sliceModel, units, type RequiredFixturesResult, type RequiredFixturesSpec } from "@permitzip/bim-script";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import { LINE, officeWithLoads } from "../../bim-kernel/__tests__/a13b-split-fixtures";
 
 installFirstPartyAddOns();
 
@@ -87,6 +88,17 @@ describe("plumbing.requiredFixtures (idea 52)", () => {
     const r = await check(station(), { occupantLoad: "spaces", table: TABLE });
     expect(r.occupantLoad).toBeNull();
     expect(r.status).toBe("unknown");
+  });
+
+  it("uses the occupied sub-rooms of a split room and refuses a partial occupant load", async () => {
+    const m = officeWithLoads("fixture-count-split");
+    m.ok({ type: "edit_space", spaceId: "s-101", occupants: 1 });
+    m.ok({ type: "split_space", spaceId: "s-101", line: LINE, typedLoadsTo: "101A" });
+    m.ok({ type: "edit_space", spaceId: "s-101-A", occupants: 8 });
+    const spec = { occupantLoad: "spaces", table: TABLE } as const;
+    expect(await check(m.head, spec)).toMatchObject({ occupantLoad: null, status: "unknown" });
+    m.ok({ type: "edit_space", spaceId: "s-101-B", occupants: 8 });
+    expect(await check(m.head, spec)).toMatchObject({ occupantLoad: 16, row: 16, status: "short" });
   });
 
   it("counts a fixture only once when its designator is repeated", async () => {

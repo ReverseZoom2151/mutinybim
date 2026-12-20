@@ -1,5 +1,6 @@
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
 import { componentBaseMm, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
+import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -55,11 +56,16 @@ import {
   loadTemplates as readLoadTemplates,
   loadValueOf,
   layerSetIn,
+  layerSetOf,
+  layerToleranceMm,
+  MATERIAL_EXTERIOR_SIDE_KEY,
   materialIn,
   projectMaterials,
   modelSpaceLocator,
   nearestLockableCategory,
   nearestWallFace,
+  snapToLinkedWallFace,
+  type LinkedWallSegment,
   organizationOf,
   isOrganized,
   laterPhaseWork,
@@ -149,6 +155,7 @@ export type { CampusDisciplineHandoff, CampusDisciplineHandoffResult, CampusMemb
 import { readCampusFootprints, scaffoldCampus } from "./kit-campus";
 export type { CampusFootprint, CampusFootprintReview, CampusScaffold, CampusFootprintReviewResult, CampusScaffoldResult } from "./kit-campus";
 import { existingLevel, levelOf } from "./levels";
+import { passageBottleneckEvidence } from "./passage-evidence";
 import { materialFlow } from "./kit-material-flow";
 import { pathOfTravel } from "./kit-path-of-travel";
 import { compareMaterialFlowAlternatives } from "./kit-material-flow-alternatives";
@@ -162,11 +169,15 @@ export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDel
 import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
 import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
+import { prepareHostedFinish, type HostedFinishSpec, type HostedFinishResult } from "./hosted-finish";
+export type { HostedFinishReceipt, HostedFinishResult, HostedFinishSpec } from "./hosted-finish";
 import { placeValueRefusal } from "./place-values";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
 export type { NativeSubsystemRecipe, NativeSubsystemReceipt } from "@permitzip/bim-kernel";
 export type { GlazingDividers } from "@permitzip/bim-pack-architecture";
+
+export type { PassageBottleneckEvidence, PassageBottleneckSpec, PassageSection, PassageSectionEvidence } from "./passage-evidence";
 
 /**
  * `building` and `equipment`: the kit's helpers for the building and what
@@ -1291,6 +1302,8 @@ function assemblyThermal(
 }
 
 export const building = {
+  /** Review or stage one type-default mounted part on a different native storey wall. */
+  storeyWallFacePartCopy,
   /** Read the exact native delete outcome and known direct relationships without deleting anything. */
   previewSpaceDelete(ctx: ScriptContext, spaceId: string, expected?: SpaceRejoinSnapshot): SpaceDeletePreview {
     return previewSpaceDelete(ctx, spaceId, expected);
@@ -2260,6 +2273,32 @@ export const building = {
     ctx.edit(command);
     return command.elementId;
   },
+  /**
+   * Re-section columns or beams in place (`section`: `PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from
+   * the catalogue in the same edit (a precast member's box, a steel member's flange width by depth, a beam's section
+   * name) and keeps its id, placement, mark, phase and construction stage. An unknown section, a beam section on a
+   * column, or steel on a precast member (or precast on a steel one) is refused in words listing what it can take.
+   * A double tee keeps its flange width when given another tee, or takes `width`; any other section drops it.
+   */
+  setSection(ctx: ScriptContext, memberIds: string | readonly string[], section: string, opts: { readonly width?: Measure } = {}): void {
+    const ids = typeof memberIds === "string" ? [memberIds] : [...memberIds];
+    if (ids.length === 0) throw new ScriptRunError("building.setSection: name the columns or beams to re-section.");
+    for (const id of ids) {
+      const el = ctx.model.find(id);
+      if (el && el.kind !== "column" && el.kind !== "beam") throw new ScriptRunError(`building.setSection: ${id} is a ${el.kind.replace(/_/g, " ")}, not a column or beam.`);
+      const named = typeof section === "string" ? memberSectionById(section) : null;
+      const member = el?.kind === "beam" || el?.kind === "column" ? el.kind : isPrecastSection(named) ? named.member : "column";
+      const problem = typeof section === "string" ? sectionProblem(section, member) : `the section must be a designation such as "PC24X36" or "W16X26"`;
+      if (problem) throw new ScriptRunError(`building.setSection: ${id}: ${problem}`);
+    }
+    const sec = memberSectionById(section)!;
+    const tee = isPrecastSection(sec) && sec.family === "double_tee";
+    if (opts.width !== undefined && !tee) throw new ScriptRunError(`building.setSection: ${sec.id} isn't a double tee, so it takes no flange width; leave width out.`);
+    editElementValues(ctx, ids, {
+      "struct.section": sec.id,
+      ...(opts.width !== undefined ? { "struct.flange_width": mm(opts.width, "Flange width") } : tee ? {} : { "struct.flange_width": null }),
+    });
+  },
   /** A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` (plus optional `baseOffset`); returns its id. */
   footing(
     ctx: ScriptContext,
@@ -2649,6 +2688,39 @@ export const building = {
       };
     });
   },
+  /**
+   * A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, thickness and
+   * function, the face its first layer is on (a wall's `material.exterior_side`), and whether the layers add up to
+   * its thickness within the IFC import's tolerance (10 mm, or 2 % of a thicker element). `fits` is the check an IFC
+   * import makes before bringing a file's layers in, and an IFC export makes before saying where they lie. Its own
+   * layer set, else its type's. Null when it names none.
+   */
+  layers(ctx: ScriptContext, elementId: string): ElementLayers | null {
+    return onWorking(ctx, "building.layers", (model) => {
+      const el = model.elements[elementId];
+      if (!el || ("deleted" in el && el.deleted)) {
+        throw new ScriptRunError(`Element "${elementId}" not found in the script slice. Include its kind (and "element_type") in reads.kinds.`);
+      }
+      const set = layerSetOf(model.elements, el);
+      if (!set) return null;
+      const own = "thickness" in el && typeof el.thickness === "number" ? el.thickness : (el as { readonly thicknessMm?: unknown }).thicknessMm;
+      const thicknessMm = typeof own === "number" && Number.isFinite(own) && own > 0 ? own : null;
+      const sumMm = set.layers.reduce((t, l) => t + l.thicknessMm, 0);
+      const totalMm = Math.round(sumMm * 100) / 100;
+      const side = elementTypeValue(model.elements, el, MATERIAL_EXTERIOR_SIDE_KEY);
+      const toleranceMm = thicknessMm === null ? null : layerToleranceMm(thicknessMm);
+      return {
+        layerSet: set.id,
+        name: set.name ?? null,
+        layers: set.layers.map((l) => ({ materialId: l.materialId, material: materialIn(model.elements, l.materialId)?.name ?? null, thicknessMm: l.thicknessMm, function: l.function ?? null })),
+        exteriorSide: side === "left" || side === "right" ? side : null,
+        totalMm,
+        thicknessMm,
+        toleranceMm,
+        fits: thicknessMm === null || toleranceMm === null ? null : Math.abs(sumMm - thicknessMm) <= toleranceMm,
+      };
+    });
+  },
   /** Assign a registered material id (`building.materials()`) to one or more elements. */
   setMaterial(ctx: ScriptContext, elementIds: string | readonly string[], materialId: string): void {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
@@ -2869,6 +2941,8 @@ export const building = {
     ctx.edit({ type: "create_space", spaces: [space] });
     return spaceId;
   },
+  /** Compare modeled widths at explicitly selected sections. Does not find a route or check clear width. */
+  passageBottleneckEvidence,
   /** Review what rejoining a saved native split would do, without editing it. */
   previewSpaceRejoin(ctx: ScriptContext, spec: SpaceRejoinSpec): SpaceRejoinReview {
     return previewSpaceRejoin(ctx, spec);
@@ -2988,6 +3062,16 @@ export const building = {
       ...(changes.note !== undefined ? { note: changes.note } : {}),
     };
     ctx.edit(command);
+  },
+  /** Review or propose one nonstructural rectangular ceiling finish in an exact saved native space under a named slab. */
+  reviewHostedFinish(ctx: ScriptContext, spec: HostedFinishSpec): HostedFinishResult {
+    const planned = onCompleteWorking(ctx, "building.reviewHostedFinish", (model) => {
+      const saved = onUneditedInput(ctx, "building.reviewHostedFinish", (input) => input === model);
+      if (!saved) return { result: { status: "withheld" as const, reason: "Review a saved space and slab in a separate run before proposing a finish." }, command: undefined };
+      return prepareHostedFinish(model, spec);
+    });
+    if (planned.command) ctx.edit(planned.command);
+    return planned.result;
   },
   /** A ceiling at a height above its level, flat or sloped; returns its id. Pass `grid` for a real-scale configurable ACT tile grid (`2x4`, `2x2`, or custom pitch/origin/rotation). */
   ceiling(ctx: ScriptContext, spec: CeilingSpec): string {
@@ -3521,6 +3605,29 @@ export interface PlaceTemplateLoadsResult {
   readonly rolledUp: QuantityBag;
 }
 
+/** `building.layers`: an element's material layers, exterior (or top) layer first. */
+export interface ElementLayers {
+  /** The layer set's id (`project.…` or an add-on's). */
+  readonly layerSet: string;
+  readonly name: string | null;
+  readonly layers: readonly {
+    readonly materialId: string;
+    /** The material's name; null when this model doesn't have it. */
+    readonly material: string | null;
+    readonly thicknessMm: number;
+    readonly function: string | null;
+  }[];
+  /** Which face of a wall its first layer is on, seen from its start to its end. Null: not set (the model finds it from the rooms). */
+  readonly exteriorSide: "left" | "right" | null;
+  readonly totalMm: number;
+  /** The element's own thickness. Null: it states none (a type). */
+  readonly thicknessMm: number | null;
+  /** How far the layers may be from its thickness: 10 mm, or 2 % of it when that is more. */
+  readonly toleranceMm: number | null;
+  /** The layers add up to its thickness within `toleranceMm`. Null: it states no thickness. */
+  readonly fits: boolean | null;
+}
+
 export interface AssemblyThermalInspection {
   readonly elementId: string;
   readonly kind: string;
@@ -3808,6 +3915,9 @@ function resolveWallMount(
   });
 }
 
+interface LinkedMountOptions { readonly linkedModelId: string; readonly globalId?: string; readonly toward?: PlanPoint; readonly maxDistance?: Measure }
+const LINKED_MOUNT_OPTIONS = knownOptionKeys<LinkedMountOptions>({ linkedModelId: true, globalId: true, toward: true, maxDistance: true });
+
 export const equipment = {
   /** Put placed parts in a named position of their respective types. */
   setPosition(ctx: ScriptContext, partIds: string | readonly string[], position: string): void {
@@ -3961,6 +4071,49 @@ export const equipment = {
       mounted.push({ partId, wallId: resolved.host.elementId, side: resolved.host.side, stationMm: resolved.host.stationMm });
     }
     return mounted;
+  },
+
+  /**
+   * Seat existing parts on the closest IFC face in one named link instance.
+   * Resolve the batch first so a missed target never hosts an earlier part.
+   */
+  hostOnLinkedWall(
+    ctx: ScriptContext,
+    partIds: string | readonly string[],
+    opts: LinkedMountOptions,
+  ) {
+    assertKnownOptions(opts, LINKED_MOUNT_OPTIONS, "equipment.hostOnLinkedWall");
+    const ids = typeof partIds === "string" ? [partIds] : partIds;
+    if (!ids.length || new Set(ids).size !== ids.length) throw new ScriptRunError("Supply one or more distinct part IDs.");
+    if (!opts.linkedModelId?.trim() || (opts.globalId !== undefined && !opts.globalId.trim())) {
+      throw new ScriptRunError("Choose a linkedModelId and, optionally, a wall globalId from ctx.model.linkedWalls().");
+    }
+    const maxDistanceMm = opts.maxDistance === undefined ? 1500 : mm(opts.maxDistance, "Max snap distance");
+    if (!Number.isFinite(maxDistanceMm) || maxDistanceMm < 0) throw new ScriptRunError("Max snap distance must be finite and non-negative.");
+    const preferred = opts.toward && planMm(opts.toward, "Room side");
+    const perLevel = new Map<string, readonly LinkedWallSegment[]>();
+    const seats = ids.map(partId => {
+      const part = ctx.model.find(partId);
+      if (part?.kind !== "part") throw new ScriptRunError(`Read placed part "${partId}" with reads.kinds including "part".`);
+      const level = ctx.model.find(part.levelId);
+      if (level?.kind !== "level") throw new ScriptRunError(`Read the level of "${partId}" with reads.levels: true.`);
+      let walls = perLevel.get(level.id);
+      if (!walls) {
+        walls = ctx.model.linkedWalls({ levelId: level.id, modelId: opts.linkedModelId }).filter(w =>
+          w.linkedModelId === opts.linkedModelId && (opts.globalId === undefined || w.globalId === opts.globalId));
+        perLevel.set(level.id, walls);
+      }
+      const z = level.elevationMm + part.offsetMm;
+      const snap = snapToLinkedWallFace(part.position, walls.filter(w => w.baseMm <= z && z < w.topMm),
+        { maxDistanceMm, ...(preferred ? { preferRoomSidePoint: preferred } : {}) });
+      if (!snap) throw new ScriptRunError(`No linked wall face in "${opts.linkedModelId}" within ${maxDistanceMm} mm of "${partId}" at its mounting height. Check the link instance, wall and room side.`);
+      return { partId, host: snap.host, distanceMm: snap.distanceMm };
+    });
+    return seats.map(({ partId, host, distanceMm }) => {
+      ctx.edit({ type: "set_part_host", ids: [partId], host, seat: true });
+      const { linkedModelId, globalId, side, stationMm } = host;
+      return { partId, linkedModelId, globalId, side, stationMm, distanceMm };
+    });
   },
 
   /**

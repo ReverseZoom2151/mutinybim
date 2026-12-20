@@ -160,6 +160,8 @@ describe("an imported column or footing keeps its height, turn and height above 
     // and its beam pocket's PC24X36 column on its pad,
     // and S-505's pad, strip and turned footings.
     // S-506 adds two steel columns with their own section outline.
-    expect(checked).toBe(110);
+    // The two precast columns on S-507 keep their placement after re-sectioning.
+    // S-508 adds nine timber posts on four pad footings (#1513).
+    expect(checked).toBe(125);
   }, 180_000);
 });
