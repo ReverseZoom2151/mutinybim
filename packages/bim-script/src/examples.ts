@@ -86,8 +86,11 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["level area", "mezzanine", "setback", "basement", "floor coverage"],
   },
   { name: "branch-ifc-revisions", title: "Read IFC revisions on Main",
-    builds: "Reports every hosted IFC revision for a read-only clash report, sheet proof or sheet PDF on an open direct proposal. Refresh on Main after any replacement or placement change.",
+    builds: "Reports every hosted IFC revision, to pin an edit, clash report, sheet proof or sheet PDF on an open proposal with reads.linkedRevisions. Refresh on Main after any replacement or placement change.",
     topics: ["linkedRevisions", "branch", "linked IFC", "registration", "clashes", "branch sheet PDF", "IFC sheet background"] },
+  { name: "branch-linked-register", title: "Linked wall register on a branch",
+    builds: "Hosts a sidewall register on the first linked wall of the first level, on Main or an open proposal, and reports the branch and the linked revisions the preview is bound to.",
+    topics: ["branch linked edit", "linked_revisions", "proposal", "stacked branch", "branch of a branch", "linked IFC", "linked wall", "sidewall register", "reads.linked"] },
   { name: "linked-room-schedule", title: "Room schedule from the architect's IFC",
     builds: "Lists the linked IFC's rooms by number and name with the area of each room's own outline (flagging any measured from a hull or box), then its exterior walls with their stated U-values and its windows with U-value, solar heat gain and the wall each sits in. Read only.",
     topics: ["linkedSpaces", "room schedule", "room names", "room numbers", "linked rooms", "IfcSpace", "LongName", "room area", "room outline", "footprintSource", "exterior walls", "isExternal", "U-value", "thermal transmittance", "SHGC", "window host wall", "envelope takeoff", "load calculation inputs", "architect's IFC"] },
@@ -567,8 +570,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "model-pull-requests",
     title: "Review a hosted model pull request",
-    builds: "List visible requests, inspect checks and discussion, or preview a comment, reply, finding or request for human review. The host records the assistant alongside the account holder after confirmation.",
-    topics: ["model PR", "pull requests", "review discussion", "comment", "thread", "request review", "finding"],
+    builds: "List visible requests, inspect checks and discussion, list which elements and fields conflict with the target, or preview a comment, reply, finding or request for human review. The host records the assistant alongside the account holder after confirmation.",
+    topics: ["model PR", "pull requests", "review discussion", "merge conflicts", "conflicting fields", "comment", "thread", "request review", "finding"],
   },
   {
     name: "merge-proposal-checks",
@@ -658,6 +661,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Demand profile",
     builds: "One panel's load worked three ways: the code's standard method, a project profile derived from it with one line changed and the engineer's reason on that line, and a whole project profile whose formula rule reads the floor area as a fact. Then the derived profile is saved in the project as a demand_profile catalog record, read by name, and the panel schedule is printed under it. Last, the panel names the profile as its own with a reason, so its schedule and reads follow it.",
     topics: ["demand profile", "demand factors", "load calculation", "electrical.loads", "panel loads", "override", "formula", "facts", "diversity", "firm standard", "save demand profile", "demand_profile", "project profile"],
+  },
+  {
+    name: "non-nec-code",
+    title: "Recorded electrical code with no tables",
+    builds: "A panel with three receptacles on a project that records CSA C22.1 as its electrical code. ctx.calc refuses and names that code, electrical.loads and the printed panel schedule keep the connected loads and say there are no tables for it, and an NEC edition asked for by name still runs with a note that it isn't the recorded code.",
+    topics: ["code_of_record.electrical", "recorded code", "Canadian Electrical Code", "CSA C22.1", "CEC", "I.S. 10101", "BS 7671", "IEC 60364", "not the NEC", "no tables", "connected loads only", "electrical.loads", "nec_edition", "panel schedule"],
   },
   {
     name: "dual-rated-voltage",
@@ -872,6 +881,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["EnergyPlus", "thermal", "engineering", "design days", "native solver receipt", "SI units", "zero ACH trial"],
   },
   {
+    name: "energyplus-coil-loads",
+    title: "EnergyPlus loads with outdoor air",
+    builds: "Changes nothing. Reads each zone's design outdoor air in the EnergyPlus model (the governing ventilation result, Voz, with its source), checks it against the design-day calculation, reports what a native run returns (summary.nativeLoadBasis: coil loads with outdoor air and a solved latent load, or the room's own load with the latent load unknown) and queues a design-day run. On Showcase it lists the rooms of sheet M-305.",
+    topics: ["EnergyPlus", "thermal", "outdoor air", "ventilation", "Voz", "DesignSpecification:OutdoorAir", "latent load", "loadBasis", "coil load", "zone load", "native loads", "runEnergyPlus", "writeback", "M-305"],
+  },
+  {
     name: "split-room-energy-zones",
     title: "A split room in the energy model",
     builds: "Splits a 30 x 20 ft office into two sub-rooms with a window across the line, compiles epJSON and checks the sub-rooms are the zones and the office is not one beside them: summary.splitRooms names the zones that hold it and the window is written once. On Showcase it also lists room 219, held by 219A and 219B (M-305).",
@@ -963,6 +978,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["table graphics", "keynotes", "plan reference notes", "keynote badge", "schedule", "legend", "borders", "zebra stripe", "sheets"],
   },
   {
+    name: "passage-widths",
+    title: "Compare a passage section with a door opening",
+    builds: "Report the limiting modeled width of a 1200 mm corridor and a 900 mm door. The Showcase option reads the existing print room on A-103.",
+    topics: ["passage", "bottleneck", "corridor width", "modeled width", "door opening", "plan section", "limiting width", "passage widths"],
+  },
+  {
     name: "furniture-heights",
     title: "Furniture and casework heights",
     builds: "Places a table, a base cabinet and an upper cabinet 1,400 mm up with their own heights, a desk at the usual height, then raises the table to counter height.",
@@ -973,6 +994,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Ceiling thickness",
     builds: "Draws an acoustic tile ceiling 52 mm thick and a gypsum ceiling at the usual thickness, then gives the gypsum ceiling its own 32 mm thickness with its underside kept in place.",
     topics: ["ceiling", "ceiling thickness", "underside", "acoustic tile", "gypsum ceiling", "ifc import"],
+  },
+  {
+    name: "ifc-layers",
+    title: "Layers kept from an IFC file",
+    builds: "Reads the material layers imported walls and slabs kept from their IFC file with building.layers: each layer's material, thickness and function, the face a wall's first layer is on, and whether the layers add up to the element's thickness.",
+    fixture: "showcase",
+    topics: ["ifc import", "material layers", "layer set", "IfcMaterialLayerSetUsage", "wall layers", "slab layers", "building.layers", "exterior side"],
   },
   {
     name: "raise-walls-to-slab",
@@ -1066,6 +1094,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Precast bearing and member clashes",
     builds: "Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: [\"structure\"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, girders on columns and topping over the tees are not. Then fixes both, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).",
     topics: ["structural", "precast", "double tee", "inverted tee", "ledge", "bearing length", "bearing", "seat", "corbel", "girder", "column", "member clash", "beam through column", "structure against structure", "hard clash", "unsupported beam end", "beam end on nothing", "cantilever", "ACI 318 16.2.6.2", "coordination", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"],
+  },
+  {
+    name: "timber-post-and-beam-stages",
+    title: "Staged timber frame: posts on posts and posts on beams",
+    builds: "A small two-storey timber frame in four construction stages (footings, ground posts, floor beams, upper posts), then a list of what each of its five upper posts stands on: four on posts, one on a beam. struct.column_on_beam warns and names that beam, since the load path doesn't carry the post's load into it yet. Also lists the beams' seats under struct.bearing_length, a precast concrete rule that doesn't check timber.",
+    topics: ["timber", "wood frame", "timber frame", "post and beam", "post on beam", "post standing on a beam", "column on beam", "transfer beam", "what a post stands on", "no footing below", "unsupported column", "upper floor post", "two-storey", "construction stages", "4D", "schedule.addStage", "load path", "struct.column_on_beam", "struct.footing_unsupported", "struct.bearing_length", "structure", "S-508"],
   },
   {
     name: "beam-pocket-check",
