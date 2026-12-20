@@ -5,7 +5,7 @@
  * one model, one thing gets built twice. Two slabs, or two parts of one
  * category, on more than 90% of the same footprint are reported once.
  */
-import { withUpgradePolicy } from "@permitzip/bim-kernel";
+import { ANALYTICAL_STAND_IN_KEY, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { DUPLICATE_PIPE_RULE, LintEngine, NEARBY_FAMILY_RULE } from "../src";
 import { footprintArea, sharedFootprintArea } from "../src/geometry/footprint-overlap";
 import { config, engineFor, FT, Model } from "./fixtures";
@@ -51,6 +51,20 @@ describe("duplicate-footprint", () => {
     expect(footprintArea(pad)).toBe(50000);
     expect(sharedFootprintArea(pad, { outline: ring(60, 240) })).toBe(0);
     expect(sharedFootprintArea(pad, { outline: ring(0, 300).reverse() })).toBe(50000);
+  });
+
+  it("excludes an analytical copy on either side of a duplicate slab pair", () => {
+    const m = new Model();
+    const outline = [[0, 0], [10, 0], [10, 10], [0, 10]] as const;
+    slab(m, "built", outline);
+    slab(m, "copy", outline);
+    expect(hits(m)).toHaveLength(1);
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "set_element_values", elementIds: ["copy"], values: { [ANALYTICAL_STAND_IN_KEY]: true } });
+      expect(hits(m)).toEqual([]);
+      m.ok({ type: "set_element_values", elementIds: ["copy"], values: { [ANALYTICAL_STAND_IN_KEY]: null } });
+      expect(hits(m)).toHaveLength(1);
+    });
   });
 
   it("keeps the threshold strict at 90 percent of the smaller slab", () => {
