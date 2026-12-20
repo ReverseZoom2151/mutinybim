@@ -5,7 +5,7 @@
  * limit that is hit refuses with the number used and the cap.
  */
 import { partModelSchema2, profileLoopSchema } from "@permitzip/bim-kernel";
-import { PART_LIMITS, PartBuildError, parts, units } from "../src";
+import { PART_LIMITS, PartBuildError, parts, searchReference, units } from "../src";
 
 const { mm } = units;
 
@@ -20,6 +20,10 @@ function gear(teeth: number, perTooth: number): [ReturnType<typeof mm>, ReturnTy
 }
 
 describe("PartBuilder.headroom", () => {
+  it("finds the builder by a plain question about approaching its size limit", () => {
+    expect(searchReference("how close is a part to its size limit", 1)[0]?.name).toBe("PartBuilder.headroom");
+  });
+
   it("reports each limit's use, cap and room left, through check()", () => {
     const b = parts.part("Gear", { type: "12T", category: "generic" });
     b.extrude(parts.polygon(gear(12, 10)), { on: "plan", to: mm(20) });
