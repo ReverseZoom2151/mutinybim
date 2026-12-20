@@ -19,7 +19,12 @@ export default defineScript({
     }
     // Read each door's rating back from the model: the text stays as written, the minutes are read from it.
     // A bare number ("90") has no unit, so it is reported as such, not guessed as minutes or hours.
-    const rating = (mark: string) => ctx.model.get(doors[mark]!).values?.["arch.fire_rating"];
+    const rating = (mark: string) => {
+      const door = ctx.model.get(doors[mark]!);
+      if (door.kind !== "opening") throw new Error("Expected door " + mark);
+      const values = door.values;
+      return values && typeof values === "object" && "arch.fire_rating" in values ? values["arch.fire_rating"] : undefined;
+    };
     ctx.report("Door ratings as durations", Object.keys(written).map((mark) => ({ mark, ...units.duration(rating(mark)) })));
     const [r1, r2] = [units.duration(rating("R1")), units.duration(rating("R2"))];
     ctx.report("R1 (60 min) and R2 (1 h) are the same rating", r1.s === "minutes" && r2.s === "minutes" && r1.minutes === r2.minutes);
