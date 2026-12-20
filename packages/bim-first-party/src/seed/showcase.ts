@@ -10,6 +10,7 @@ import {
   buildSiteImageryDrapeFromGeoBounds,
   commandIssueMessage,
   commandSchema,
+  compareRegisters,
   createTagStyleFromPreset,
   DEFAULT_SETTINGS,
   detailAssemblyById,
@@ -55,6 +56,7 @@ import {
   flythroughSchema,
   viewCamera3d,
 } from "@permitzip/bim-kernel";
+import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { measure } from "@permitzip/bim-units";
 import { PACK_READ_POINT, PackSet, WHOLE_MODEL_READ_SCOPE, isPackRefusal, withModelStatePacks, type Pack } from "@permitzip/bim-kernel/packs";
 import { noTablesForCode, pinSpaceUse, pinnedUseForCommand, recordedCodeOutsideNec } from "@permitzip/bim-calc";
@@ -3480,11 +3482,6 @@ function buildShowcase(modelId: string): ModelState {
     },
     { type: "place_viewport", viewportId: "vp-sched-rooms", sheetId: "sheet-a103", viewId: "view-sched-rooms", center: { x: 225, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-doors", sheetId: "sheet-a103", viewId: "view-sched-doors", center: { x: 225, y: 420 } },
-    {
-      type: "create_text_note", itemId: "note-a103-registers", ownerId: "sheet-a103",
-      at: { x: 125, y: 335 }, width: 215, textSize: 2.5,
-      paragraphs: [{ runs: [{ text: "Run register-crosswalk with showcase set to true. Compare D101 through D103 with the sample transcription and review discrepancies against the drawing." }] }],
-    },
     { type: "place_viewport", viewportId: "vp-sched-windows", sheetId: "sheet-a103", viewId: "view-sched-windows", center: { x: 605, y: 175 } },
     { type: "place_viewport", viewportId: "vp-sched-walls", sheetId: "sheet-a103", viewId: "view-sched-walls", center: { x: 605, y: 420 } },
     { type: "place_viewport", viewportId: "vp-type-swap", sheetId: "sheet-a103", viewId: "view-type-swap", center: { x: 431, y: 205 } },
@@ -5167,6 +5164,30 @@ function buildShowcase(modelId: string): ModelState {
     // Seeded human review markups (non-printing on permit PDFs; vivid colour on screen & agent renders)
     ...SHOWCASE_SHEET_MARKUPS,
   ]);
+
+  // A-103 captures a second reading against the door schedule at seed time.
+  // The register-crosswalk script repeats this check against the current model.
+  const doorRegister = withModelStatePacks(m, () => {
+    const view = m.elements["view-sched-doors"];
+    if (view?.kind !== "view" || !view.props?.scheduleV2) throw new Error("Missing Showcase door schedule");
+    const rows = openScheduleWithFallback(m, view.props.scheduleV2, { viewId: view.id, revision: m.revision }).rows();
+    const marks = rows.values.get("mark")?.values;
+    const handing = rows.values.get("handing")?.values;
+    const doors = rows.rowKeys.map((_, i) => ({ mark: marks?.[i], handing: handing?.[i] }))
+      .filter((row) => ["D101", "D102", "D103"].includes(String(row.mark)));
+    const second = [{ mark: "D102", handing: "LHR" }, { mark: "D101", handing: "RHR" }, { mark: "D999", handing: "RH" }];
+    return compareRegisters({ a: { rows: doors }, b: { rows: second }, key: "mark", fields: ["handing"] });
+  });
+  const handingDiffs = doorRegister.differences.map((d) => `${d.key} (${d.a ?? "blank"} vs ${d.b ?? "blank"})`);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-a103-registers", ownerId: "sheet-a103",
+    at: { x: 125, y: 335 }, width: 215, textSize: 2.5,
+    paragraphs: [
+      { runs: [{ text: "DOOR HANDING CHECK  /  SAMPLE SECOND READING AT SETUP", bold: true }] },
+      { runs: [{ text: `Agrees ${doorRegister.agree.join(", ")}. Differs ${handingDiffs.join(", ")}. Schedule only ${doorRegister.onlyA.join(", ")}. Second reading only ${doorRegister.onlyB.join(", ")}.` }] },
+      { runs: [{ text: "Recheck the current schedule with register-crosswalk (showcase=true)." }] },
+    ],
+  }]);
 
   // Append CAD-standard Mechanical & Plumbing Drafting Details sheets (M-501 & P-501 + live P-001 Plumbing Legend)
   // P-501 details include the projected indirect discharge gap at RPZ-1.

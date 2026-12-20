@@ -3455,6 +3455,42 @@ export interface StairArrivalCheck {
   readonly uncoveredWidthMm?: number;
   readonly gapMm?: number;
 }
+export type RegisterCell = string | number | boolean | null | undefined;
+export type RegisterRow = Readonly<Record<string, RegisterCell>>;
+
+export interface RegisterSide {
+  readonly name?: string;
+  readonly rows: readonly RegisterRow[];
+}
+
+export interface CompareRegistersSpec {
+  readonly a: RegisterSide;
+  readonly b: RegisterSide;
+  readonly key: string | readonly string[];
+  readonly fields?: readonly string[];
+}
+
+export interface RegisterDifference {
+  readonly key: string;
+  readonly field: string;
+  readonly a: string | number | boolean | null;
+  readonly b: string | number | boolean | null;
+}
+
+export interface RegisterComparison {
+  readonly agree: readonly string[];
+  readonly differ: readonly string[];
+  readonly differences: readonly RegisterDifference[];
+  readonly onlyA: readonly string[];
+  readonly onlyB: readonly string[];
+  readonly duplicatesA: readonly string[];
+  readonly duplicatesB: readonly string[];
+  readonly unkeyedA: number;
+  readonly unkeyedB: number;
+  readonly fields: readonly string[];
+  readonly summary: string;
+}
+
 /** checks.buildingCode: which rules (ids from checks.rules), which stairs and slabs, which results, how many items. */
 export interface BuildingCodeSpec { readonly rules?: readonly string[]; readonly ids?: readonly string[]; readonly status?: readonly ("fail" | "pass" | "unverified")[]; readonly maxItems?: number; }
 /** One measured subject: a flight, a stair, a slab edge, a garage deck or tier. fail and pass carry measured and required; unverified says what could not be measured. at is a marker in feet. */

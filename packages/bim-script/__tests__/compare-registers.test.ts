@@ -3,7 +3,11 @@
  * Idea 237, first step: take two registers and a join key and print agree, differ and one-side-only. The
  * fixture plants one row of each kind, as the idea asks, plus the cases a join has to be honest about.
  */
-import { checks, type ScriptContext } from "../src";
+import { checks, runScript, searchReference, sliceModel, type ScriptContext } from "../src";
+import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { buildSheetSceneFor, sceneToSvg } from "@permitzip/bim-kernel";
+import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import example from "../examples/register-crosswalk";
 
 const ctx = { edit: () => undefined } as unknown as ScriptContext;
 const compare = (spec: Parameters<typeof checks.compareRegisters>[1]) => checks.compareRegisters(ctx, spec);
@@ -84,3 +88,44 @@ it("refuses false agreement on absent or inherited columns", () => {
   expect(() => compare({ ...spec, fields: ["constructor"] })).toThrow(/No comparable cells/);
   expect(() => compare({ ...spec, fields: ["mark"] })).toThrow(/non-key/);
 });
+
+it("rejects sparse rows and columns, non-scalar cells and non-finite numbers", () => {
+  const side = { rows: [{ mark: "A", rating: 45 }] };
+  const spec = { a: side, b: side, key: "mark" };
+  expect(() => compare({ ...spec, a: { rows: Array(1) } })).toThrow(/row 1/i);
+  expect(() => compare({ ...spec, key: Array(1) })).toThrow(/key/);
+  expect(() => compare({ ...spec, fields: Array(1) })).toThrow(/fields/);
+  for (const bad of [NaN, Infinity, [45], { toString: () => "45" }]) {
+    expect(() => compare({ ...spec, a: { rows: [{ mark: "A", rating: bad as never }] } })).toThrow(/rating.*finite/i);
+  }
+});
+
+it("treats explicitly undefined and blank cells as unwritten", () => {
+  const a = { rows: [{ mark: "A", rating: undefined }] };
+  expect(compare({ a, b: a, key: "mark" }).agree).toEqual(["A"]);
+});
+
+it("can be found from a schedule comparison or a one-sided row query", () => {
+  for (const query of ["compare a door schedule with a second reading", "rows only in one list"]) {
+    expect(searchReference(query, 5).map((hit) => hit.name)).toContain("checks.compareRegisters");
+  }
+});
+
+it("prints the read-only door schedule crosswalk on Showcase A-103", async () => {
+  const model = createShowcaseDemoModel("showcase-crosswalk");
+  const output = await runScript(example, {
+    slice: sliceModel(model, example.manifest.reads, [], SERVER_FEATURES),
+    values: { showcase: true }, scriptHash: "sha256:register-crosswalk",
+  });
+  if (output.kind !== "edits") throw new Error("Expected a read-only report");
+  expect(output.batches).toHaveLength(0);
+  const result = output.report?.find((r) => r.label === "Door register crosswalk")?.value;
+  expect(result).toMatchObject({
+    agree: ["D102"], differ: ["D101"], onlyA: ["D103"], onlyB: ["D999"],
+    differences: [{ key: "D101", field: "handing", b: "RHR" }],
+  });
+  const svg = sceneToSvg(buildSheetSceneFor(model, "sheet-a103", { projectName: "Door register" }));
+  const text = svg.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  expect(text).toContain("Agrees D102. Differs D101");
+  expect(text).toContain("vs RHR). Schedule only D103. Second reading only D999.");
+}, 120_000);

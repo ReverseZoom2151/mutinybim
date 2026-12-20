@@ -1,12 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Join two registers of the same documents by identity (a door mark, a panel and its pole positions, an
  * equipment tag) and sort every row into agree, differ and one-side-only. Equal totals prove nothing: two
  * registers can hold the same count and still disagree door by door, so the join goes down to the row.
  * Neither register is the authority; every difference goes back to the sheet.
  *
- * Pure: it reads only the rows it is given. `checks.compareRegisters` is the kit's name for it.
+ * Reads only the rows supplied by the caller.
  */
-import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 
 /** One cell of a register row. Absent, null and blank text all mean "nothing written". */
 export type RegisterCell = string | number | boolean | null | undefined;
@@ -58,9 +58,6 @@ export interface RegisterComparison {
   readonly summary: string;
 }
 
-const SPEC_OPTIONS = knownOptionKeys<CompareRegistersSpec>({ a: true, b: true, key: true, fields: true });
-const SIDE_OPTIONS = knownOptionKeys<RegisterSide>({ name: true, rows: true });
-
 /** A cell as written, or null when nothing is: text is trimmed, so " D221 " and "D221" agree. */
 function written(v: RegisterCell): string | number | boolean | null {
   if (v === undefined || v === null) return null;
@@ -91,7 +88,7 @@ function keyOf(row: RegisterRow, keys: readonly string[]): string | null {
   return parts.join(" / ");
 }
 
-function index(rows: readonly RegisterRow[], keys: readonly string[]): { byKey: Map<string, RegisterRow>; duplicates: string[]; unkeyed: number } {
+function index(rows: readonly RegisterRow[], keys: readonly string[]): { byKey: Map<string, RegisterRow>; duplicates: Set<string>; unkeyed: number } {
   const byKey = new Map<string, RegisterRow>();
   const dup = new Set<string>();
   let unkeyed = 0;
@@ -102,7 +99,7 @@ function index(rows: readonly RegisterRow[], keys: readonly string[]): { byKey: 
     else byKey.set(k, row);
   }
   for (const k of dup) byKey.delete(k);
-  return { byKey, duplicates: [...dup].sort(), unkeyed };
+  return { byKey, duplicates: dup, unkeyed };
 }
 
 function columns(rows: readonly RegisterRow[]): Set<string> {
@@ -114,23 +111,29 @@ function columns(rows: readonly RegisterRow[]): Set<string> {
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export function compareRegisters(spec: CompareRegistersSpec): RegisterComparison {
-  assertKnownOptions(spec, SPEC_OPTIONS, "checks.compareRegisters");
-  for (const side of [spec.a, spec.b]) {
-    if (!side || !Array.isArray(side.rows)) throw new Error("checks.compareRegisters needs a and b, each with rows: an array of objects, one per register row.");
-    assertKnownOptions(side, SIDE_OPTIONS, "checks.compareRegisters register");
+  for (const label of ["a", "b"] as const) {
+    const side = spec?.[label];
+    if (!side || !Array.isArray(side.rows)) throw new TypeError("Each register needs an array of rows.");
+    if (side.name !== undefined && typeof side.name !== "string") throw new TypeError("A register name must be text.");
+    for (const [i, row] of side.rows.entries()) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) throw new TypeError(`Register ${label} row ${i + 1} must be a record.`);
+      for (const [field, value] of Object.entries(row)) {
+        if (value == null || typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) continue;
+        throw new TypeError(`Register ${label} row ${i + 1}, ${field} must be text, a finite number, a boolean or blank.`);
+      }
+    }
   }
-  const keys = typeof spec.key === "string" ? [spec.key] : [...spec.key];
-  if (keys.length === 0 || keys.some((k) => typeof k !== "string" || k.trim() === "")) throw new Error("checks.compareRegisters needs key: the column that names a row in both registers (a door mark, an equipment tag).");
+  const keys = typeof spec.key === "string" ? [spec.key] : Array.isArray(spec.key) ? [...spec.key] : [];
+  if (keys.length === 0 || keys.some((k) => typeof k !== "string" || k.trim() === "")) throw new TypeError("A comparison needs key columns that name a row in both registers.");
   const a = index(spec.a.rows, keys);
   const b = index(spec.b.rows, keys);
   let fields: string[];
-  if (spec.fields) {
-    if (!Array.isArray(spec.fields) || spec.fields.some((f) => typeof f !== "string" || !f.trim() || keys.includes(f))) {
-      throw new Error("Compare non-key columns in fields.");
+  if (spec.fields !== undefined) {
+    if (!Array.isArray(spec.fields) || [...spec.fields].some((f) => typeof f !== "string" || !f.trim() || keys.includes(f))) {
+      throw new TypeError("Compare non-key columns in fields.");
     }
     fields = [...new Set(spec.fields)];
-  }
-  else {
+  } else {
     const inB = columns(spec.b.rows);
     fields = [...columns(spec.a.rows)].filter((c) => inB.has(c) && !keys.includes(c)).sort();
   }
@@ -141,13 +144,13 @@ export function compareRegisters(spec: CompareRegistersSpec): RegisterComparison
   for (const k of [...a.byKey.keys()].sort()) {
     const rowB = b.byKey.get(k);
     if (rowB === undefined) {
-      if (!b.duplicates.includes(k)) onlyA.push(k);
+      if (!b.duplicates.has(k)) onlyA.push(k);
       continue;
     }
     const rowA = a.byKey.get(k)!;
     let differs = false;
-    if (fields.length === 0 || !fields.some((f) => cell(rowA, f) !== undefined || cell(rowB, f) !== undefined)) {
-      throw new Error("No comparable cells for " + k + ". Supply a non-key column from the registers.");
+    if (fields.length === 0 || !fields.some((f) => Object.hasOwn(rowA, f) || Object.hasOwn(rowB, f))) {
+      throw new TypeError("No comparable cells for " + k + ". Supply a non-key column from the registers.");
     }
     for (const f of fields) {
       const x = written(cell(rowA, f));
@@ -159,14 +162,14 @@ export function compareRegisters(spec: CompareRegistersSpec): RegisterComparison
     }
     (differs ? differ : agree).push(k);
   }
-  const onlyB = [...b.byKey.keys()].filter((k) => !a.byKey.has(k) && !a.duplicates.includes(k)).sort();
+  const onlyB = [...b.byKey.keys()].filter((k) => !a.byKey.has(k) && !a.duplicates.has(k)).sort();
   const nameA = spec.a.name?.trim() || "a";
   const nameB = spec.b.name?.trim() || "b";
   const parts = [`${agree.length} agree`, `${differ.length} differ`, `${onlyA.length} only in ${nameA}`, `${onlyB.length} only in ${nameB}`];
-  const dupCount = a.duplicates.length + b.duplicates.length;
+  const dupCount = a.duplicates.size + b.duplicates.size;
   if (dupCount > 0) parts.push(`${plural(dupCount, "key")} repeated in one register, not joined`);
   const unkeyed = a.unkeyed + b.unkeyed;
   if (unkeyed > 0) parts.push(`${plural(unkeyed, "row")} with no ${keys.join(" / ")}, not joined`);
   const summary = `${nameA} against ${nameB} by ${keys.join(" / ")}: ${parts.join(", ")}.${differ.length + onlyA.length + onlyB.length + dupCount + unkeyed > 0 ? " Check each against the sheet: neither register is the authority." : ""}`;
-  return { agree, differ, differences, onlyA, onlyB, duplicatesA: a.duplicates, duplicatesB: b.duplicates, unkeyedA: a.unkeyed, unkeyedB: b.unkeyed, fields, summary };
+  return { agree, differ, differences, onlyA, onlyB, duplicatesA: [...a.duplicates].sort(), duplicatesB: [...b.duplicates].sort(), unkeyedA: a.unkeyed, unkeyedB: b.unkeyed, fields, summary };
 }
