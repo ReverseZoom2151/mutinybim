@@ -89,7 +89,7 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     ok(m, drawing([faceAt(120)]));
     ok(m, wall());
     const w = m.head.elements.w1;
-    if (w?.kind !== "wall") throw new Error("Fixture wall missing");
+    if (w?.kind !== "wall" || !w.partition) throw new Error("Fixture wall missing");
     m.put({ ...w, partition: { ...w.partition, level: "lvl-1" } });
     expect(check(m)).toHaveLength(1);
   });
