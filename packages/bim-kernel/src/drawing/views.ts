@@ -10,6 +10,7 @@ import { siteImageryCorners, siteOf } from "../site";
 import { OVERHANG_TOLERANCE_MM, frameOverhang, sheetDrawingArea, type ViewportOverhang } from "../layout/sheet-layout";
 import { drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
+import { columnSectionPlan } from "../elements/member-section";
 import { TITLE_BLOCK_MIN_CAP_MM, fitTitleBlockText, type TitleBlockFitRecord } from "./title-block-fit";
 import { withSheetFieldValues } from "../project-parameters";
 import { DOCUMENT_ZONE, documentIndex, viewContentItems, viewportAnchorSize } from "../commands/views";
@@ -1530,7 +1531,8 @@ function drawPlan(
         const cos = Math.cos(rad);
         const sin = Math.sin(rad);
         const corner = (dx: number, dy: number): Vec2 => ({ x: c.x + dx * cos - dy * sin, y: c.y + dx * sin + dy * cos });
-        polygonIn(p, [corner(-hx, -hy), corner(hx, -hy), corner(hx, hy), corner(-hx, hy)], look.lineWeights.cut ?? "heavy", tone);
+        // A column with its own section (an imported I or H) is cut as that outline.
+        polygonIn(p, columnSectionPlan(el) ?? [corner(-hx, -hy), corner(hx, -hy), corner(hx, hy), corner(-hx, hy)], look.lineWeights.cut ?? "heavy", tone);
         break;
       }
       case "beam": {
@@ -2577,6 +2579,20 @@ function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone:
 
 // ── Sections ─────────────────────────────────────────────────────────────────
 
+/** A hosted cloud draws and picks only where the section crosses its interior, with no invented thickness. */
+export function ceilingSectionCuts(model: ModelState, view: ViewElement, el: Ceiling, look: Vec2 | null): { a: Vec2; b: Vec2 }[] {
+  const cut = view.props?.section;
+  if (view.viewType !== "section" || !cut || !look || !el.spaceId || el.form !== "cloud" ||
+      el.slope || el.holes?.length || el.outline.length !== 4) return [];
+  const host = model.elements[el.spaceId];
+  const level = model.elements[el.levelId];
+  if (host?.kind !== "space" || host.levelId !== el.levelId || level?.kind !== "level") return [];
+  const sides = el.outline.map((q) => (q.x - cut.start.x) * look.x + (q.y - cut.start.y) * look.y);
+  if (!sides.some((s) => s < -1e-6) || !sides.some((s) => s > 1e-6)) return [];
+  const y = level.elevationMm + el.heightMm;
+  return segmentSpansInOutline(el.outline, cut.start, cut.end).map(([s0, s1]) => ({ a: { x: s0, y }, b: { x: s1, y } }));
+}
+
 /**
  * A section: an orthographic view square to the cut line, kept from the cut
  * plane to the far clip depth. Frame: u = distance along the cut from its
@@ -2624,19 +2640,10 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     if (hidden(model, view, el)) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
-    // A hosted cloud is a finish plane. Only a section through its interior
-    // has a cut line. Do not invent thickness, suspension or a projected face.
-    if (view.viewType === "section" && el.kind === "ceiling" && el.spaceId && el.form === "cloud" &&
-        !el.slope && !el.holes?.length && el.outline.length === 4) {
-      const host = model.elements[el.spaceId];
-      const level = model.elements[el.levelId];
-      if (host?.kind !== "space" || host.levelId !== el.levelId || level?.kind !== "level") continue;
-      const sides = el.outline.map((q) => (q.x - cut.start.x) * look.x + (q.y - cut.start.y) * look.y);
-      if (!sides.some((s) => s < -1e-6) || !sides.some((s) => s > 1e-6)) continue;
-      const y = level.elevationMm + el.heightMm;
-      for (const [s0, s1] of segmentSpansInOutline(el.outline, cut.start, cut.end)) {
+    if (el.kind === "ceiling") {
+      for (const { a, b } of ceilingSectionCuts(model, view, el, look)) {
         display.note(el);
-        finishCuts.push({ el, a: { x: s0, y }, b: { x: s1, y }, tone: shown.halftone ? "halftone" : toneFor(model, view, el), dashed: shown.dashed });
+        finishCuts.push({ el, a, b, tone: shown.halftone ? "halftone" : toneFor(model, view, el), dashed: shown.dashed });
       }
       continue;
     }
