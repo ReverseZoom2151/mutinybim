@@ -7,6 +7,7 @@ export default defineScript({
   reads: { levels: true, kinds: ["wall", "opening"] },
   parameters: {},
   run(ctx) {
+    ctx.note({ publicNote: "Place sample doors with written fire ratings to show how each one reads as a duration." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
     const walls = building.walls(ctx, { level, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }, { x: units.ft(40), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const written: Record<string, string> = { R1: "60 min", R2: "1 h", R3: "1-hour", R4: "90" };
