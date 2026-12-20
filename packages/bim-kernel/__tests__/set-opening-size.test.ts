@@ -56,6 +56,50 @@ describe("set_opening_size resizes an opening in place", () => {
     );
   });
 
+  it("refuses a missing host or a negative stored sill instead of using a default fit", () => {
+    const m = wall();
+    const door = opening(m, "d1");
+    const resize = { type: "set_opening_size", elementIds: ["d1"], widthMm: 1000 };
+    m.head = { ...m.head, elements: { ...m.head.elements, d1: { ...door, hostId: asElementId("missing") } } };
+    expect(m.refused(resize)).toMatch(/wall/);
+    m.head = { ...m.head, elements: { ...m.head.elements, d1: { ...door, values: { "opening.sill_mm": -100 } } } };
+    expect(m.refused(resize)).toMatch(/sill height can't be below/);
+  });
+
+  it("keeps the inherited sill and tracks the type, host and other openings that determine clearance", () => {
+    const m = wall();
+    m.ok({ type: "create_element_type", typeId: "high", forKinds: ["opening"], name: "High sill", values: { "opening.sill_mm": 1500 } });
+    m.ok({ type: "create_hosted", elementId: "w2", kind: "opening", openingType: "window", typeId: "high", hostId: "w", s: 5000, side: 1, size: { widthMm: 900, heightMm: 1100 } });
+    const change = { type: "set_opening_size", elementIds: ["w2"] };
+    expect(m.refused({ ...change, heightMm: 1600 })).toMatch(/above the top/);
+    const previous = m.head;
+    const edit = m.ok({ ...change, heightMm: 1500 });
+    for (const id of ["w", "w2", "high", "w1", "d1"]) expect(edit.readSet[id]).toBe(element(previous, id).version);
+    expect(opening(m, "w2")).toMatchObject({ typeId: "high", height: 1500 });
+    expect(voidsOf(m.head, asElementId("w")).find((v) => v.elementId === "w2")?.profile.map((p) => p.y)).toEqual([1500, 1500, 3000, 3000]);
+  });
+
+  it("checks the final pair of openings and leaves both untouched on overlap or a lock", () => {
+    const m = wall();
+    const resize = { type: "set_opening_size", elementIds: ["d1", "w1"] };
+    // Each fits beside the original neighbour. Resized together the pair overlaps by 100 mm.
+    const before = m.head;
+    expect(m.refused({ ...resize, widthMm: 1600 })).toMatch(/overlap/);
+    expect(m.head).toBe(before);
+    m.ok({ type: "lock_elements", elementIds: ["w1"], state: "existing", reason: "Field survey" });
+    const locked = m.head;
+    expect(m.refused({ ...resize, widthMm: 1000 })).toMatch(/Field survey/);
+    expect(m.head).toBe(locked);
+  });
+
+  it("checks the top of the entire hole when a frame extends above the door", () => {
+    const m = wall();
+    m.ok({ type: "set_element_values", elementIds: ["d1"], values: { "opening.cut_above_mm": 100 } });
+    const resize = { type: "set_opening_size", elementIds: ["d1"] };
+    expect(m.refused({ ...resize, heightMm: 2950 })).toMatch(/hole.*above the top/);
+    m.ok({ ...resize, heightMm: 2900 });
+  });
+
   it("changes only the size it is given", () => {
     const m = wall();
     m.ok({ type: "set_opening_size", elementIds: ["w1"], heightMm: 1500 });
@@ -84,6 +128,7 @@ describe("set_opening_size resizes an opening in place", () => {
   it("keeps a round penetration circular and rejects a partial diameter edit", () => {
     const m = wall();
     m.ok({ type: "create_hosted", elementId: "bore", kind: "opening", openingType: "opening", hostId: "w", s: 4500, side: 1, size: { widthMm: 200, heightMm: 200 }, values: { "opening.shape": "round" } });
+    expect(m.refused({ type: "set_opening_size", elementIds: ["bore"], widthMm: 200 })).toMatch(/diameter/);
     expect(m.refused({ type: "set_opening_size", elementIds: ["bore"], widthMm: 300 })).toMatch(/diameter/);
     expect(opening(m, "bore")).toMatchObject({ width: 200, height: 200 });
     m.ok({ type: "set_opening_size", elementIds: ["bore"], widthMm: 300, heightMm: 300 });
