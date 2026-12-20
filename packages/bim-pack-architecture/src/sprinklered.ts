@@ -33,7 +33,7 @@ const SOURCE = "sprinklered.source";
 const LOCATIONS = "sprinklered.record_locations";
 const words = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
-/** Keep the boolean that existing rules consume. Its evidence travels in the same decision. */
+/** Store the plain yes or no as the decision value. Its evidence travels in the same decision. */
 export function sprinkleredDecision(spec: SprinkleredSpec) {
   if (typeof spec.sprinklered !== "boolean" || !states.includes(spec.state)) {
     throw new Error("Provide a sprinklered boolean and an evidence state of specified, drawn, modelled or tested.");

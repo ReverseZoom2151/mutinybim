@@ -129,12 +129,12 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
   });
 
   it("keeps a beam whose section this model's library doesn't know on the linked model, and says why", () => {
-    // A W12x26 (310 mm deep) named as a section no add-on here has: its body here would be the 400 mm fallback.
+    // Keep the actual W12x26 corners but change the catalogue label to a section no add-on has.
     const text = exported(model).replace(/IFCLABEL\('W12x26'\)/g, "IFCLABEL('X12x99')");
     const back = importIfc(text, { model: emptyModel(), referenceId: "ref", sourceKey: "rt", ...READ });
     const line = back.report.classes.find((c) => c.label === "Steel beams");
     expect(line?.converted).toBe(3);
-    expect(line?.linked).toEqual([{ reason: `its section isn't one this model's library knows, so it would come in 1'-3 3/4" deep instead of 1'-0 3/16"`, count: 1 }]);
+    expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
   });
 
   it("keeps a beam whose section is turned about its own length on the linked model, and says why", () => {
@@ -155,20 +155,69 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     const plan = planIfcImport({ ...source, products: turned } satisfies ImportSource, { model: emptyModel(), referenceId: "ref", sourceKey: "rt" });
     const line = plan.report.classes.find((c) => c.label === "Steel beams");
     expect(line?.converted).toBe(3);
-    expect(line?.linked).toEqual([{ reason: "its section is turned about its own length", count: 1 }]);
+    expect(line?.linked).toEqual([{ reason: "its drawn section does not match the stated catalogue profile", count: 1 }]);
   });
 
   it("lands every showcase beam with its section, its top and its bottom where they were", () => {
     const showcase = createShowcaseDemoModel("beam-height-showcase");
-    const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam");
-    expect(originals).toHaveLength(72);
+    // Sixteen precast beams keep their profiles as linked meshes (#1217), including the S-507 tee and S-601 pocket girder.
+    const originals = Object.values(showcase.elements).filter((e): e is Beam => e.kind === "beam" && e.classId !== "struct.beam_precast");
+    // S-503's two RB24/16 tie beams are plain beams whose type names the section; they go out as boxes and come back
+    // as precast beams, since the importer reads the catalogue section they name.
+    // S-601 adds two girder and two double-tee envelopes, each a plain rectangular sweep.
+    const bay = originals.filter((e) => e.id.startsWith("pc-"));
+    expect(bay.map((e) => e.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
+    // S-506 adds two steel beams with their own section outline, which go out and come back as that outline.
+    // S-508's timber frame adds a plain rectangular beam along each side (#1513).
+    const timber = originals.filter((e) => e.id.startsWith("s508-"));
+    expect(timber.map((e) => e.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
+    expect(originals).toHaveLength(84);
     const { back, after, of } = landed(showcase, exported(showcase));
-    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
+    expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 74, linked: [] });
+    expect(back.report.classes.find((c) => c.label === "Precast concrete beams")).toMatchObject({ converted: 2, linked: [{ reason: "its shape is a mesh", count: 16 }] });
     for (const before of originals) {
       const got = of(before.id);
+      if (bay.includes(before)) {
+        expect(got.widthMm).toBe(before.widthMm);
+        expect(got.depthMm).toBe(before.depthMm);
+      }
+      if (timber.includes(before)) {
+        // 7 1/2 x 11 1/4 in. is 190.5 x 285.75 mm, and the importer keeps sizes to 0.1 mm.
+        expect([got.widthMm, got.depthMm]).toEqual([190.5, 285.8]);
+      }
+      if (before.id.startsWith("s501-tb")) {
+        // Plain tie beams return as catalogue meshes. Verify placement as well as both body heights.
+        expect(got.placement).toMatchObject({ kind: "line", startOffsetMm: expect.closeTo(3 * 304.8, 3), endOffsetMm: expect.closeTo(3 * 304.8, 3) });
+        expect(elementTypeValue(after.elements, got, "struct.section")).toBe("RB24/16");
+      }
       expect(elementTypeValue(after.elements, got, "struct.section")).toBe(elementTypeValue(showcase.elements, before, "struct.section"));
       expect(Math.abs(bodyHeights(after, got).top - bodyHeights(showcase, before).top)).toBeLessThan(1);
       expect(Math.abs(bodyHeights(after, got).bottom - bodyHeights(showcase, before).bottom)).toBeLessThan(1);
     }
   }, 120_000);
+});
+
+describe("sloped beam IFC geometry", () => {
+  it.each([900, -900, 0])("keeps both ends plumb and the full vertical depth with a rise of %i mm", rise => {
+    const m = twoLevels("plumb-beam");
+    m.ok({
+      type: "create_element", elementId: "ramp", levelId: "L2", kind: "beam",
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 18000, y: 0 } },
+      size: { widthMm: 300, depthMm: 760 }, baseOffsetMm: 100, endOffsetMm: 100 + rise,
+    });
+    const source = readIfcSource(exported(m.head), READ);
+    const beam = source.products.find(p => p.entity === "IfcBeam")!;
+    const extrusion = beam.geometry.extrusions[0]!;
+    expect(extrusion.base).toHaveLength(4);
+    for (const q of extrusion.base) {
+      expect(q.x).toBeCloseTo(0, 3);
+      expect(q.x + extrusion.along.x).toBeCloseTo(18000, 3);
+      expect(Math.abs(q.y)).toBeCloseTo(150, 3);
+    }
+    // Level 2 is at 4000 mm. The 760 mm plumb section hangs below the 4100 mm top.
+    const z = extrusion.base.map(q => q.z);
+    expect(Math.min(...z)).toBeCloseTo(3340, 3);
+    expect(Math.max(...z)).toBeCloseTo(4100, 3);
+    expect(extrusion.along.z).toBeCloseTo(rise, 3);
+  });
 });

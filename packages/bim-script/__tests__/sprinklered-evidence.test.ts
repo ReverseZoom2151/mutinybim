@@ -13,7 +13,7 @@ async function run(body: (ctx: ScriptContext) => void, partial = false) {
   const script = defineScript({ kind: "layout", reads: partial ? { levels: true } : { kinds: ["determination"] }, parameters: {}, run: body });
   const slice = sliceModel(empty, script.manifest.reads, [], SERVER_FEATURES);
   // An empty model is complete even with a levels-only read. Simulate an omitted determination.
-  return runScript(script, { slice: partial ? { ...slice, complete: false } : slice, values: {}, scriptHash: "sprinklered-evidence" });
+  return runScript(script, { slice: partial ? { ...slice, complete: undefined } : slice, values: {}, scriptHash: "sprinklered-evidence" });
 }
 
 it("inherits the same evidence on each note and requires the current id before replacing it", async () => {
