@@ -167,7 +167,7 @@ import { previewSpaceDelete, type SpaceDeletePreview } from "./space-delete-prev
 export type { SpaceImpact } from "./space-impact";
 export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDeleteReference, SpaceDeleteRelationship } from "./space-delete-preview";
 import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
-import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, reportKeys, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 import { prepareHostedFinish, type HostedFinishSpec, type HostedFinishResult } from "./hosted-finish";
 export type { HostedFinishReceipt, HostedFinishResult, HostedFinishSpec } from "./hosted-finish";
@@ -3918,15 +3918,13 @@ export interface WallMountSpec {
   readonly offset?: Measure;
 }
 
-const supersededNoted = new WeakMap<ScriptContext, Set<string>>();
-
 /** A script placing an earlier built-in version (kept readable for models that have it) is told, once, which version the library offers now. */
 function noteSupersededType(ctx: ScriptContext, typeId: string): void {
   if (!supersededBuiltinPartTypes().some((t) => t.id === typeId)) return;
-  const seen = supersededNoted.get(ctx) ?? new Set<string>();
-  if (seen.has(typeId)) return;
-  seen.add(typeId);
-  supersededNoted.set(ctx, seen);
+  const seen = reportKeys(ctx);
+  const key = `superseded:${typeId}`;
+  if (seen.has(key)) return;
+  seen.add(key);
   const base = typeId.replace(/@\d+$/, "@");
   const current = builtinPartTypes().find((t) => t.id.startsWith(base));
   ctx.report("Earlier part type version", current

@@ -73,7 +73,7 @@ import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
 import { presentationRenderSchema, renderExportIssue } from "./render-job";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
-import { ScriptBuildError, bindWorking } from "./working";
+import { ScriptBuildError, bindWorking, reportKeys } from "./working";
 
 export { ScriptBuildError };
 
@@ -537,22 +537,26 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (kind === "part" || branchAction !== null) throw new ScriptRunError("A local edit trial needs a layout or route script without a branch action.");
       if (trial && trial.committedAt === undefined) throw new ScriptRunError("Commit or undo the open trial before starting another.");
       const model = working;
-      const lengths = [steps, reports, renders, exportsList, analysesList].map(items => items.length);
-      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun];
+      const queues = [steps, renders, refreshCrops, exportsList, analysesList];
+      const lengths = queues.map(items => items.length);
+      // Overflow can replace earlier entries with a notice, so length alone cannot restore reports.
+      const savedReports = reports.slice();
+      const sets = [touched, modifiedOrDeleted, deletedModelIds, recordedInRun, reportKeys(ctx)];
       const saved = sets.map(set => [...set]);
       const superseded = [...supersededInRun];
-      const metadata = { label, publicNote, privateNote, reportBytes, reportsCut };
+      const metadata = { label, publicNote, privateNote, reportBytes, reportsCut, reviewActions };
       trial = { restore() {
         working = model;
         calcKeys.clear();
-        [steps, reports, renders, exportsList, analysesList].forEach((items, i) => { items.length = lengths[i]!; });
+        queues.forEach((items, i) => { items.length = lengths[i]!; });
+        reports.splice(0, reports.length, ...savedReports);
         sets.forEach((set, i) => {
           set.clear();
           for (const id of saved[i]!) set.add(id);
         });
         supersededInRun.clear();
         for (const [from, to] of superseded) supersededInRun.set(from, to);
-        ({ label, publicNote, privateNote, reportBytes, reportsCut } = metadata);
+        ({ label, publicNote, privateNote, reportBytes, reportsCut, reviewActions } = metadata);
       } };
     },
     commit() {

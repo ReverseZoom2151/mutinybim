@@ -1,9 +1,11 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, asRevision, partMesh, setPartMeshProvider, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, executeCommand, partMesh, setPartMeshProvider, type ModelState } from "@permitzip/bim-kernel";
 import { MeshCache } from "@permitzip/bim-geometry";
 import { InMemoryCommitStore, SERVER_FEATURES, Sequencer } from "@permitzip/bim-sync";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
-import { defineScript, equipment, parts, runScript, sliceModel, units, type ScriptContext } from "../src";
+import { checks, defineScript, equipment, parts, runScript, sliceModel, units, type ScriptContext } from "../src";
+import { MAX_SCRIPT_REPORTS } from "../src/output";
+import { queueWorkingRender } from "../src/working";
 
 const initial: ModelState = { modelId: "trial", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 const run = (fn: (ctx: ScriptContext) => void) => runScript(defineScript({ kind: "layout", reads: { all: true }, parameters: {}, run: fn }),
@@ -60,4 +62,59 @@ it("places an inline type, reuses it and refuses a conflicting definition", asyn
     expect(() => place(1000, device(80))).toThrow("different part type");
   });
   expect(output).toMatchObject({ kind: "edits", steps: 3 });
+});
+
+it("restores the last retained report when a trial overflows the report limit", async () => {
+  const output = await run(ctx => {
+    for (let i = 0; i < MAX_SCRIPT_REPORTS; i++) ctx.report("Keep", i);
+    ctx.history.begin();
+    ctx.report("Discard", true);
+    ctx.history.undo();
+  });
+  expect(output.report).toHaveLength(MAX_SCRIPT_REPORTS);
+  expect(output.report?.at(-1)).toEqual({ label: "Keep", value: MAX_SCRIPT_REPORTS - 1 });
+});
+
+it("does not request action review for discarded edits", async () => {
+  const output = await run(ctx => {
+    ctx.history.begin();
+    ctx.reviewActions();
+    ctx.history.commit();
+    ctx.history.undo();
+    level(ctx, "A");
+  });
+  expect(output).not.toHaveProperty("reviewActions");
+});
+
+it("discards a trial's automatic crop before another render reuses its slot", async () => {
+  const retained = { kind: "sheet" as const, targetId: "kept", label: "Kept sheet" };
+  const output = await run(ctx => {
+    ctx.history.begin();
+    const regionMm = { min: { x: 0, y: 0 }, max: { x: 10, y: 10 } };
+    queueWorkingRender(ctx, { ...retained, targetId: "discarded", regionMm }, () => regionMm);
+    ctx.history.undo();
+    level(ctx, "A");
+    ctx.render(retained);
+  });
+  if (output.kind !== "edits") throw new Error("Missing edit output");
+  expect(output.renders).toEqual([retained]);
+});
+
+it("reports limited clash coverage once for retained checks even if the trial checked first", async () => {
+  const script = defineScript({
+    kind: "layout", reads: { kinds: ["part"] }, parameters: {},
+    run(ctx) {
+      ctx.history.begin();
+      checks.clashes(ctx);
+      ctx.history.undo();
+      checks.clashes(ctx);
+      ctx.report("Count", checks.clashes(ctx).length);
+    },
+  });
+  const seeded = executeCommand(initial, { type: "create_level", levelId: "A", name: "A", elevationMm: 0 });
+  if (!seeded.ok) throw new Error(seeded.error.message);
+  const slice = sliceModel(seeded.model, script.manifest.reads, [], SERVER_FEATURES);
+  expect(slice.complete).toBeUndefined();
+  const result = await runScript(script, { slice, values: {}, scriptHash: "sha256:checks" });
+  expect(result.report?.filter(r => r.label === "Clash check scope")).toHaveLength(1);
 });
