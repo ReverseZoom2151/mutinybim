@@ -659,6 +659,7 @@ function evaluateScopedClashes(
     // A touched dependency can trigger a recheck without being named in its finding.
     if (involving) return f.elementIds.some(id => involving.has(id));
     const readers = affected.get(f.rule);
+    if (touched && f.dependencyIds?.some(id => touched.has(id))) return true;
     if (idSet && (touched || readers) && !f.elementIds.some(id => idSet.has(id) || readers?.has(id))) {
       return f.rule === STAIR_ARRIVAL_RULE && !!previous && f.elementIds.some(id => previous.has(id));
     }

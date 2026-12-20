@@ -1,4 +1,4 @@
-import { canonicalBytes, elementLevel, payloadDigest, resolveUnderlayFrame, allUnderlays, checkUnderlayAlignment, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay, type UnderlayAlignmentItem, type UnderlayAlignmentReport } from "@permitzip/bim-kernel";
+import { canonicalBytes, elementLevel, payloadDigest, elementsOfKind, prepareUnderlayAlignment, underlayHostLevelId, fineLengthText, isCalibrated, unitSystemOf, type DrawingUnderlay } from "@permitzip/bim-kernel";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
 
@@ -24,7 +24,7 @@ const KINDS = ["wall", "column"] as const;
 
 /** Underlays the check can read: calibrated, visible, with linework. */
 function checkable(elements: RuleContext["model"]["elements"]): DrawingUnderlay[] {
-  return allUnderlays(elements).filter((u) => isCalibrated(u) && u.vectors !== undefined && u.hidden !== true);
+  return elementsOfKind(elements, "drawing_underlay").filter((u) => isCalibrated(u) && u.vectors !== undefined && u.hidden !== true);
 }
 
 const fingerprints = new WeakMap<object, string>();
@@ -46,42 +46,45 @@ function revisionOf(u: DrawingUnderlay): string {
   return `${u.source.ref}${page}@${hash}`;
 }
 
-interface DrawingCheck {
-  readonly underlay: DrawingUnderlay;
-  readonly subject: string;
-  readonly shifted: ReadonlyMap<string, UnderlayAlignmentItem>;
+/** The host is part of edit scope, independent of the drawing's own revision. */
+function frameInputs(ctx: RuleContext, underlay: DrawingUnderlay): readonly string[] {
+  const placement = underlay.placement;
+  if (placement?.kind === "view_plane") return [placement.viewId];
+  if (placement?.kind === "reference_plane") {
+    const plane = ctx.model.elements[placement.referencePlaneId];
+    return plane?.kind === "reference_plane" && placement.baseElevationMm === undefined
+      ? [plane.id, plane.levelId] : [placement.referencePlaneId];
+  }
+  const levelId = underlayHostLevelId(underlay);
+  return levelId ? [levelId] : [];
 }
 
-/** One alignment check per drawing per lint run, over the kinds this rule lints. */
-function drawingChecks(ctx: RuleContext): readonly DrawingCheck[] {
-  const out: DrawingCheck[] = [];
+/** Prepare once per run. The lint engine chooses the candidate walls and columns. */
+function drawingChecks(ctx: RuleContext) {
+  const out = [];
   for (const underlay of checkable(ctx.model.elements)) {
-    let report: UnderlayAlignmentReport;
+    let query: ReturnType<typeof prepareUnderlayAlignment>;
     try {
-      report = checkUnderlayAlignment(ctx.model, underlay.id, { kinds: KINDS });
+      query = prepareUnderlayAlignment(ctx.model, underlay.id);
     } catch {
       // Its host plane is gone or no layer is visible: nothing to compare against.
       continue;
     }
-    const shifted = new Map<string, UnderlayAlignmentItem>();
-    const levelId = underlay.placement?.kind === "level" ? underlay.placement.levelId : underlay.levelId;
-    for (const item of report.items) {
-      if (item.status !== "shifted" || item.offsetMm === null) continue;
-      const el = ctx.model.elements[item.elementId];
-      if (report.hostKind === "level" && (!el || elementLevel(ctx.model.elements, el)?.id !== levelId)) continue;
-      shifted.set(item.elementId, item);
-    }
-    if (shifted.size === 0) continue;
+    const { frame, measure } = query;
     // Reviewing the source bytes does not cover a different alignment of those bytes.
-    const frame = resolveUnderlayFrame(ctx.model.elements, underlay);
-    if (!frame) continue;
-    const basis = payloadDigest(canonicalBytes({
-      origin: frame.origin, u: frame.uAxis, v: frame.vAxis, calibration: underlay.calibration,
-      hidden: [...(underlay.hiddenLayers ?? [])].sort(),
-      layers: underlay.vectors?.layers.map(layer => [layer.name, layer.visible !== false]),
-    }));
-    const subject = `drawing:${revisionOf(underlay)}@frame:${basis}`;
-    out.push({ underlay, subject, shifted });
+    // Delay hashing a large file until there is a finding to identify.
+    let subject: string | undefined;
+    const subjectOf = () => {
+      if (subject !== undefined) return subject;
+      const basis = payloadDigest(canonicalBytes({
+        origin: frame.origin, u: frame.uAxis, v: frame.vAxis, calibration: underlay.calibration,
+        hidden: [...(underlay.hiddenLayers ?? [])].sort(),
+        layers: underlay.vectors?.layers.map(layer => [layer.name, layer.visible !== false]),
+      }));
+      subject = `drawing:${revisionOf(underlay)}@frame:${basis}`;
+      return subject;
+    };
+    out.push({ underlay, measure, subjectOf, levelId: underlayHostLevelId(underlay), dependencyIds: frameInputs(ctx, underlay) });
   }
   return out;
 }
@@ -99,11 +102,13 @@ export const linkedDrawingRules: readonly RuleDef[] = [
     reads: ["drawing_underlay", "level", "view", "reference_plane"],
     available: (a) => (checkable(a.model.elements).length > 0 ? null : "No scaled CAD or vector PDF drawing is linked"),
     run: (ctx, el) => {
-      const units = unitSystemOf(ctx.model);
       const checks = ctx.once("off-linked-drawing", () => drawingChecks(ctx));
-      for (const { underlay, subject, shifted } of checks) {
-        const item = shifted.get(el.id);
-        if (!item || item.offsetMm === null) continue;
+      const level = elementLevel(ctx.model.elements, el);
+      for (const { underlay, measure, subjectOf, levelId, dependencyIds } of checks) {
+        if (levelId !== undefined && level?.id !== levelId) continue;
+        const item = measure(el);
+        if (item?.status !== "shifted" || item.offsetMm === null) continue;
+        const units = unitSystemOf(ctx.model);
         const name = ctx.name(el.id);
         const box = ctx.body(el.id)?.box;
         const layer = item.nearestLayer ? ` (${item.nearestLayer})` : "";
@@ -111,10 +116,11 @@ export const linkedDrawingRules: readonly RuleDef[] = [
           rule: "off-linked-drawing",
           severity: "warning",
           elementIds: [el.id, underlay.id],
-          subject,
+          dependencyIds,
+          subject: subjectOf(),
           at: box
-            ? { level: ctx.levelNameOf(el), x_ft: feet((box.min.x + box.max.x) / 2), y_ft: feet((box.min.y + box.max.y) / 2), z_ft: feet((box.min.z + box.max.z) / 2) }
-            : { level: ctx.levelNameOf(el), x_ft: 0, y_ft: 0, z_ft: 0 },
+            ? { level: level?.name ?? ctx.levelNameOf(el), x_ft: feet((box.min.x + box.max.x) / 2), y_ft: feet((box.min.y + box.max.y) / 2), z_ft: feet((box.min.z + box.max.z) / 2) }
+            : { level: level?.name ?? ctx.levelNameOf(el), x_ft: 0, y_ft: 0, z_ft: 0 },
           message: clip(`${name} is ${fineLengthText(item.offsetMm, units)} off ${underlay.source.name}${layer}`),
           fix: {
             tool: "bim_move_elements",

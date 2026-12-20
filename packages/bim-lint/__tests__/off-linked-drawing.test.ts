@@ -94,6 +94,40 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     expect(check(m)).toHaveLength(1);
   });
 
+  it("follows a rehosted plan's placement instead of its original level", () => {
+    const m = new Model();
+    ok(m, { type: "create_level", levelId: "lvl-2", name: "Level 2", elevationMm: 2000 });
+    ok(m, drawing([faceAt(120)]));
+    ok(m, { ...wall(), levelId: "lvl-2" } as Command);
+    expect(check(m)).toEqual([]);
+    ok(m, { type: "edit_underlay", underlayId: "cad", placement: { kind: "level", levelId: "lvl-2" } });
+    expect(check(m)).toMatchObject([{ at: { level: "Level 2" } }]);
+  });
+
+  it("measures only nearby walls and reuses the drawing grid across scoped checks", () => {
+    const m = new Model();
+    ok(m, drawing([faceAt(120)]));
+    ok(m, wall());
+    ok(m, { ...wall(50000), elementId: "distant" } as Command);
+    const far = m.head.elements.distant;
+    const cad = m.head.elements.cad;
+    if (far?.kind !== "wall" || cad?.kind !== "drawing_underlay" || !cad.vectors) throw new Error("Fixture missing");
+    let distantReads = 0, segmentReads = 0;
+    const vectors = cad.vectors;
+    m.put({ ...far, get start() { distantReads++; return far.start; } },
+      { ...cad, vectors: { ...vectors, get segments() { segmentReads++; return vectors.segments; } } });
+    const engine = new LintEngine();
+    engine.build(m.head);
+    distantReads = 0;
+    const scoped = () => engine.check({ ...options, onlyRules: [RULE], ids: ["w1"] });
+    expect(scoped()).toHaveLength(1);
+    const initial = segmentReads;
+    expect(initial).toBeGreaterThan(0);
+    expect(scoped()).toHaveLength(1);
+    expect(segmentReads).toBe(initial);
+    expect(distantReads).toBe(0);
+  });
+
   it("does not run on a hidden or unscaled drawing", () => {
     const hidden = new Model();
     ok(hidden, drawing([faceAt(120)]));
@@ -183,7 +217,7 @@ describe("off-linked-drawing: walls off a linked CAD drawing are coordination fi
     expect(check(m)).toEqual([]);
     const before = m.head;
     const changedIds = ok(m, { type: "set_view_properties", viewId: "sec", props: { section: section(0) } });
-    expect(check(m)).toHaveLength(1);
+    expect(check(m)).toMatchObject([{ dependencyIds: ["sec"] }]);
     const result = lintEdit(new LintEngine(), { before, after: m.head, changedIds, options, budgetMs: Infinity });
     expect(result.new.filter(f => f.rule === RULE)).toHaveLength(1);
   });
