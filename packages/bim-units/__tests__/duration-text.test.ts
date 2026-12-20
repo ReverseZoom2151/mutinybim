@@ -23,6 +23,13 @@ describe("readDurationText (idea 180)", () => {
     expect(readDurationText("1/0 h")).toEqual({ s: "unreadable", source: "1/0 h" });
   });
 
+  it("rejects structured cells and underflow without inventing a zero-minute rating", () => {
+    expect(readDurationText({ toString: "1 hour" }).s).toBe("unreadable");
+    expect(readDurationText(Object.create(null)).s).toBe("unreadable");
+    expect(readDurationText("0." + "0".repeat(350) + "1 h").s).toBe("unreadable");
+    expect(readDurationText("0 min")).toMatchObject({ s: "minutes", minutes: 0 });
+  });
+
   it("rejects incomplete or overflowing durations", () => {
     for (const text of ["60-", "1.5 1/2 hr", "9".repeat(307) + " hours", "1/" + "9".repeat(310) + " min"]) {
       expect(readDurationText(text)).toEqual({ s: "unreadable", source: text });

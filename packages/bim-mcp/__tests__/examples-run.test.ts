@@ -1247,6 +1247,20 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     }
   }, 120_000);
 
+  it("fire-rating-durations preserves the written door ratings and leaves a bare 90 unitless", async () => {
+    const { model, report } = await run("fire-rating-durations");
+    const doors = ofKind(model, "opening");
+    const written = ["60 min", "1 h", "1-hour", "90"];
+    for (const [index, source] of written.entries()) {
+      expect(doors.find(door => field(door, "mark") === "R" + (index + 1))).toMatchObject({ values: { "arch.fire_rating": source } });
+    }
+    expect(report?.[0]?.value).toMatchObject([
+      ...written.slice(0, 3).map(source => ({ source, s: "minutes", minutes: 60 })),
+      { source: "90", s: "no_unit", number: 90 },
+    ]);
+    expect(report?.[1]?.value).toBe(true);
+  }, 120_000);
+
   it("door-schedule-handing: flips the saved door and puts its editable add-on field on A-103", async () => {
     const { model, label } = await run("door-schedule-handing");
     const door = ofKind(model, "opening").find((e) => field(e, "mark") === "DEMO-1");

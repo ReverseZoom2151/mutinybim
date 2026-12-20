@@ -21,7 +21,8 @@ const DURATION = /^(?:(\d+(?:\.\d+)?)(?:(?:\s+|-)(\d+)\/(\d+))?|(\d+)\/(\d+))(?:
 export function readDurationText(value: unknown): DurationReading {
   if (value === undefined || value === null) return { s: "blank" };
   if (typeof value === "number") return Number.isFinite(value) ? { s: "no_unit", number: value, source: String(value) } : { s: "unreadable", source: String(value) };
-  if (typeof value !== "string") return { s: "unreadable", source: String(value) };
+  // A structured cell may have no string conversion or even a field named toString.
+  if (typeof value !== "string") return { s: "unreadable", source: typeof value === "object" ? "[object]" : String(value) };
   const source = value;
   const text = value.trim();
   if (text === "") return { s: "blank" };
@@ -30,7 +31,8 @@ export function readDurationText(value: unknown): DurationReading {
   const den = Number(m[3] ?? m[5] ?? 1);
   if (!Number.isFinite(den) || den === 0 || (m[2] !== undefined && m[1]?.includes("."))) return { s: "unreadable", source };
   const number = m[4] !== undefined ? Number(m[4]) / den : Number(m[1]) + (m[2] !== undefined ? Number(m[2]) / den : 0);
-  if (!Number.isFinite(number)) return { s: "unreadable", source };
+  // A nonzero decimal too small to represent must not read as a zero-minute rating.
+  if (!Number.isFinite(number) || (number === 0 && /[1-9]/.test(m[1] ?? ""))) return { s: "unreadable", source };
   const unit = m[6]?.toLowerCase();
   if (unit === undefined) return { s: "no_unit", number, source };
   const hours = unit.startsWith("h");
