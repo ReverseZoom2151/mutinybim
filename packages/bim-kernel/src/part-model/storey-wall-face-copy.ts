@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
-import { payloadDigest, utf8Bytes } from "../authorship/canonical";
+import { CONTENT_DIGEST_RE, payloadDigest, utf8Bytes } from "../authorship/canonical";
 import { canonicalJson } from "../canonical";
 import type { CommandError } from "../command-core";
 import { elementClass } from "../categories/element";
@@ -14,7 +14,7 @@ import type { PartCommand } from "../part-commands";
 import { devicePartOf } from "../requirements/anchor";
 import { linksOf } from "../routing/geometry";
 import { PARTS_WALL_FACE_HOST_FEATURE, wallFaceFrame } from "../spatial";
-import { elementValues } from "../store";
+import { readonlyElementValues } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance, type Wall } from "../types";
 
 const id = z.string().min(1).max(160).refine((value) => value === value.trim());
@@ -34,7 +34,7 @@ export const copyWallFacePartCommandSchema = z.object({
   type: z.literal("copy_wall_face_part_to_storey"),
   selection: wallFacePartCopyInputSchema,
   expected: z.object({ modelId: id, revision: z.number().int().nonnegative() }).strict(),
-  reviewDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  reviewDigest: z.string().regex(CONTENT_DIGEST_RE),
 });
 
 export type WallFacePartCopyInput = z.infer<typeof wallFacePartCopyInputSchema>;
@@ -120,7 +120,7 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
   }
   if (source.host?.kind !== "wall_face" || source.host.elementId !== oldWall.id || source.planned ||
     scoped(source) || source.planeId || source.curbMm !== undefined || source.positionId || source.clearances || source.mount || source.intakes ||
-    Object.keys(source.values).length) {
+    Object.keys(source.connectorDispositions ?? {}).length || Object.keys(source.values).length) {
     return fail("unsupported_geometry", "Copy one placed native wall-face part at its type defaults, on the exact source wall. Hosted alterations, instance values and phased or grouped parts are not copied.", [source.id]);
   }
   if (scoped(oldWall) || scoped(newWall)) return fail("unsupported_geometry", "Choose native walls without a phase, group or linked copy.", [oldWall.id, newWall.id]);
@@ -132,7 +132,7 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
   const type = own(model, source.typeId);
   if (type?.kind !== "part_type") return fail("element_not_found", "The model must already contain the selected part's exact type.", [source.id, source.typeId]);
 
-  const all = elementValues(model.elements);
+  const all = readonlyElementValues(model.elements);
   const net = networkOf(model);
   const carried = options.carriedLinkId;
   if (carried !== undefined) {
@@ -144,7 +144,7 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
       return fail("invalid_value", "The service link copied with this part must serve only this part, and nothing else may depend on it or annotate it.", [source.id]);
     }
   }
-  const dependent = net.dependents(source.id).length > 0 || net.connectionsOf(source.id).length > 0 ||
+  const dependent = source.supportedRunId !== undefined || net.dependents(source.id).length > 0 || net.connectionsOf(source.id).length > 0 ||
     (documentIndex(model).tagsByElement.get(source.id)?.length ?? 0) > 0 ||
     Object.keys(source.links ?? {}).length > 0 || Object.values(source.served ?? {}).some((linkId) => linkId !== carried) || (source.feeds?.length ?? 0) > 0 ||
     all.some((el) => (el.kind === "service_link" && el.id !== carried && (el.source.elementId === source.id || el.members.some((end) => end.elementId === source.id))) ||
@@ -170,6 +170,9 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
   const fits = (wall: Wall) => height + bounds.min[2] >= 0 && top <= wall.height && (wall.bodyProfile ?? []).every(point => top <= point.topMm - point.baseMm);
   if (source.host.stationMm <= 0 || source.host.stationMm >= sourceFrame.wallLengthMm ||
       canonicalJson(source.position) !== canonicalJson(sourceFrame.position) || source.rotationDeg !== sourceFrame.rotationDeg ||
+      // The wall frame clamps a station to the wall for drawing. An offset body's
+      // bounds can fit even when its requested insertion point is past the end.
+      targetStationMm <= 0 || targetStationMm >= frame.wallLengthMm ||
       target.low <= 0 || target.high >= frame.wallLengthMm ||
       !Number.isFinite(height) || height < 0 || !fits(oldWall) || !fits(newWall) || Math.abs(offsetMm) > 100_000) {
     return fail("unsupported_geometry", "The part must sit exactly on its source face and the same mounting height must fit inside the destination wall.", [source.id, oldWall.id, newWall.id]);

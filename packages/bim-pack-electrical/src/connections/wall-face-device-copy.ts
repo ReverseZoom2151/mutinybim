@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import {
-  asElementId, canonicalJson, draftElements, executeServiceLinkCommand, executeSteps, guard, payloadDigest,
+  asElementId, canonicalJson, CONTENT_DIGEST_RE, draftElements, executeServiceLinkCommand, executeSteps, guard, payloadDigest,
   placeWallFacePartCopy, plannedServiceLink, planWallFacePartCopy, serviceLinkCommandSchema, utf8Bytes, wallFacePartCopyInputSchema,
   type CommandError, type ElementId, type ExecuteResult, type ModelState, type PartInstance, type ServiceLinkCommand, type WallFacePartCopyBasis, type WallFacePartCopyPlan,
 } from "@permitzip/bim-kernel";
@@ -23,7 +23,7 @@ export const copyWallFaceDeviceCommandSchema = z.object({
   type: z.literal("copy_wall_face_device_with_branch"),
   selection: wallFaceDeviceCopyInputSchema,
   expected: z.object({ modelId: id, revision: z.number().int().nonnegative() }).strict(),
-  reviewDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+  reviewDigest: z.string().regex(CONTENT_DIGEST_RE),
 }).strict();
 
 export type WallFaceDeviceCopyInput = z.infer<typeof wallFaceDeviceCopyInputSchema>;

@@ -104,6 +104,48 @@ it("refuses a missing required host or type, opened or occupied station, wrong l
   expect(JSON.stringify(nonoverlap)).not.toContain("private test token");
 });
 
+it("rejects a clamped station even if the offset body fits, and refuses a part supporting a run", () => {
+  const fixture = setup();
+  const definition = builtinPartType("builtin:duplex-receptacle@1")!.definition;
+  fixture.save({
+    type: "place_part", partId: "support", typeId: "offset-support", levelId: "L1",
+    partType: { ...definition, connectors: [], geometry: [{ kind: "box", center: [200, 10, 0], size: [100, 20, 100] }] },
+    position: { x: 0, y: 0 }, offsetMm: 600,
+    host: { kind: "wall_face", elementId: "lower-wall", stationMm: 2500, side: 1 },
+  });
+  const review = (targetStationMm: number) => withUpgradePolicy(() => true, () =>
+    planWallFacePartCopy(fixture.read(), { ...selection, sourcePartId: "support", targetStationMm }));
+  expect(review(3900)).toMatchObject({ ok: true });
+  // On the right face, the box spans 3850..3950 but the insertion would clamp to 4000.
+  expect(review(4100)).toMatchObject({ ok: false, error: { code: "unsupported_geometry" } });
+  fixture.save({ type: "route_run", idPrefix: "run", levelId: "L1", domain: "duct", size: { shape: "rect", width: 300, height: 200 },
+    elevationMm: 600, system: { id: "sa", kind: "supply_air", name: "Supply" }, points: [{ x: 0, y: 260 }, { x: 4000, y: 260 }] });
+  fixture.save({ type: "set_run_support", partId: "support", segmentId: "run-s1" });
+  expect(review(3900)).toMatchObject({ ok: false, error: { code: "invalid_value" } });
+});
+
+it("does not silently discard a connector disposition", () => {
+  const fixture = setup();
+  const connector = builtinPartType("builtin:duplex-receptacle@1")!.definition.connectors[0]!.id;
+  fixture.save({ type: "set_parameters", scope: "instance", id: selection.sourcePartId, connectorDispositions: { [connector]: { status: "future" } } });
+  expect(withUpgradePolicy(() => true, () => planWallFacePartCopy(fixture.read(), selection))).toMatchObject({ ok: false });
+});
+
+it("accepts shared digest formats on both command envelopes but refuses unmatched reviews", () => {
+  const model = setup().read();
+  const expected = { modelId: model.modelId, revision: model.revision };
+  const part = { type: "copy_wall_face_part_to_storey", selection, expected };
+  const device = { type: "copy_wall_face_device_with_branch", selection: onShowcase, expected };
+  for (const reviewDigest of ["sha384:" + "0".repeat(96), "sha512:" + "0".repeat(128)]) {
+    const command = commandSchema.parse({ ...part, reviewDigest });
+    expect(commandSchema.safeParse({ ...device, reviewDigest }).success).toBe(true);
+    expect(withUpgradePolicy(() => true, () => executeCommand(model, command))).toMatchObject({ ok: false, error: { code: "conflict" } });
+  }
+  for (const command of [part, device]) {
+    expect(commandSchema.safeParse({ ...command, reviewDigest: "sha384:00" }).success).toBe(false);
+  }
+});
+
 it("the core recipe reports a full saved remap, withholds partial or stale requests, and applies only after approval", async () => {
   const model = setup().read();
   const source = KIT_EXAMPLE_SOURCES["storey-wall-face-part-copy"]!;

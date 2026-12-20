@@ -12,7 +12,7 @@ export default defineScript({
     copyId: { type: "text", label: "Unused part ID for the copy", default: "upper-receptacle", maxLength: 160 },
     stationMm: { type: "number", label: "Station from the target wall's drawn start (mm)", default: 900, min: 0, max: 10000000 },
     leftFace: { type: "boolean", label: "Left face looking down the destination wall", default: false },
-    digest: { type: "text", label: "Exact remap digest (blank to review only)", default: "", maxLength: 71 },
+    digest: { type: "text", label: "Exact remap digest (blank to review only)", default: "", maxLength: 135 },
   },
   run(ctx, values) {
     const result = building.storeyWallFacePartCopy(ctx, values.showcase ? {
