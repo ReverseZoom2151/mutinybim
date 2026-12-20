@@ -17,6 +17,7 @@ import { DOCUMENT_ZONE, documentIndex, viewContentItems, viewportAnchorSize } fr
 import { TEXT_WIDTH_PER_CHAR, effectiveCrop, rectCenter, viewWindow, windowPaperSize, type Rect } from "../crop";
 import {
   DEFAULT_ANNOTATION_CROP_OFFSET_MM,
+  DEFAULT_CUT_HEIGHT_MM,
   DEFAULT_DETAIL_SCALE,
   DEFAULT_PLAN_SCALE,
   dualScaleLabel,
@@ -91,6 +92,7 @@ import { paperTextWidth, defaultTagStyleFor, drawDimension, drawTag, tagColumns,
 import { PATTERN_DASH, categoryOf, drawDetailItem } from "../annotation/detailing";
 import type { SheetRevision } from "../documents";
 import type { RunFitting } from "../routing/types";
+import { resolvePartPlan } from "./part-outline";
 import { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type TextDrawStyle } from "./runs";
 import { partClearances } from "../spatial";
 import { clearanceLabel } from "../part-model/clearance";
@@ -971,6 +973,18 @@ function fillIn(p: Painter, poly: readonly Vec2[], grey: number, tone: Tone): vo
   }
 }
 
+/** The point of a solid nearest the viewer, as the projector's `near`; minus infinity for a solid with no points. */
+function solidNearest(solid: ElementSolid, proj: Projector): number {
+  let nearest = -Infinity;
+  for (const piece of solid.pieces) {
+    for (const q of piece.r0) nearest = Math.max(nearest, proj.project(q).near);
+    for (const q of piece.r1) nearest = Math.max(nearest, proj.project(q).near);
+  }
+  const positions = solid.mesh?.positions;
+  if (positions) for (let i = 0; i + 2 < positions.length; i += 3) nearest = Math.max(nearest, proj.project({ x: positions[i] ?? 0, y: positions[i + 1] ?? 0, z: positions[i + 2] ?? 0 }).near);
+  return nearest;
+}
+
 /** Front faces filled farthest first, so nearer surfaces cover farther ones. */
 function fillFaces(p: Painter, faces: readonly Face[], roleOf: (owner: string) => SolidRole, toneOf: (owner: string) => Tone): void {
   const sorted = [...faces].sort((a, b) => a.meanNear - b.meanNear);
@@ -1259,16 +1273,22 @@ function drawPlan(
   const coveringRuns = marksShown ? cover?.coveringRuns() : undefined;
   const roomNames = runLabelsShown(view) ? cover?.names() : undefined;
   const symScale = view.props?.symbolScale ?? 1;
-  const deferredParts: { readonly el: PartInstance; readonly tone: Tone; readonly planSymbol: boolean | null; readonly detail: DetailLevel; readonly projectionPen: (pen: Pen) => Pen; readonly elementDash: readonly number[] | undefined }[] = [];
-  const isBackgroundPart = (el: PartInstance, topZ: number | undefined, maxRunNear: number): boolean => {
-    // In a floor plan looking down (higher z = closer to eye), ANY part physically below overhead
-    // double-line runs (including ceiling-mounted devices below overhead runs AND floor devices)
-    // draws behind those runs and clips cleanly via splitHidden.
+  const deferredParts: { resolved?: ReturnType<typeof resolvePartPlan>; readonly el: PartInstance; readonly tone: Tone; readonly planSymbol: boolean | null; readonly detail: DetailLevel; readonly projectionPen: (pen: Pen) => Pen; readonly elementDash: readonly number[] | undefined }[] = [];
+  const isBackgroundPart = (dp: (typeof deferredParts)[number], topZ: number | undefined, maxRunNear: number): boolean => {
+    const { el } = dp;
+    const wallHost = el.host?.kind === "wall_face" || el.host?.kind === "linked_wall_face";
     if (topZ !== undefined && Number.isFinite(maxRunNear)) {
-      return topZ < maxRunNear - 1;
+      if (topZ >= maxRunNear - 1) return false;
+      // A wall device's paper symbol is an annotation at the finish face.
+      // Paint it above the run masks, even when its physical box is below
+      // the run. Projected bodies still obey physical depth.
+      if (wallHost) {
+        dp.resolved = resolvePartPlan(model, el, dp.planSymbol, dp.detail, frame.scale, symScale);
+        if (dp.resolved?.planDisplay === "symbol" && dp.resolved.symbols.some(s => s.units === "paper" || s.minPaperMm)) return false;
+      }
+      return true;
     }
-    if (el.host?.kind === "wall_face" || el.host?.kind === "linked_wall_face") return false;
-    return (el.offsetMm ?? 0) < 2000 && (topZ === undefined || topZ < floor + 2200);
+    return !wallHost && (el.offsetMm ?? 0) < 2000 && (topZ === undefined || topZ < floor + 2200);
   };
   const drawPartList = (list: typeof deferredParts, occlude?: { readonly index: FaceIndex; readonly top: ReadonlyMap<string, number> }): number => {
     const startIdx = list.length > 0 ? p.prims.length : -1;
@@ -1315,6 +1335,7 @@ function drawPlan(
         {
           scale: frame.scale,
           symbolScale: symScale,
+          resolvedPlan: dp.resolved,
           showMark: showPartMark,
           fill: (pts, grey) => {
             for (const piece of clipFillToPainter(p, pts)) {
@@ -1723,7 +1744,13 @@ function drawPlan(
     drawPlanForegroundUnderlays();
     return idx;
   }
+  // The view range's rule for what hides what. A plan cuts the building at its cut plane and looks one way
+  // from it: down for a floor plan, up for a ceiling plan. A body of the building itself (a roof, a stair,
+  // any kind whose solid has the building role) hides only with what it has on the seen side of that plane:
+  // wholly beyond the cut it hides nothing, and cut by it, it hides with what is left and its section there.
+  // Services and equipment are never cut by a plan: it shows them whole through its range, so they hide whole.
   const projector = planProjector(ceiling);
+  const cutProjector = planProjector(ceiling, ceiling ? rcpCutZ : floor + (view.props?.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM));
   const index = new FaceIndex(cellFor(p.min.x, p.min.y, p.max.x, p.max.y));
   const top = new Map<string, number>();
   const roles = new Map<string, SolidRole>();
@@ -1732,8 +1759,14 @@ function drawPlan(
   for (const el of bodies) {
     const solid = elementSolid(model, el, reached.get(el.id) ?? floor);
     if (!solid) continue;
-    const projectedFaces = projectSolidFaces(solid, projector);
-    if (projectedFaces.length === 0) continue;
+    const cutAway = solid.role === BUILDING_ROLE;
+    const projectedFaces = projectSolidFaces(solid, cutAway ? cutProjector : projector);
+    if (projectedFaces.length === 0) {
+      // Wholly beyond the cut: it hides nothing. Its own linework keeps its own height, so services above it still hide it.
+      const own = cutAway ? solidNearest(solid, projector) : -Infinity;
+      if (Number.isFinite(own)) top.set(el.id, own);
+      continue;
+    }
     let nearest = -Infinity;
     for (const f of projectedFaces) {
       index.add(f);
@@ -1759,8 +1792,13 @@ function drawPlan(
     const rn = top.get(id);
     if (rn !== undefined && rn > maxRunNear) maxRunNear = rn;
   }
-  const bgParts = maskedRunOwners.size > 0 ? deferredParts.filter((dp) => isBackgroundPart(dp.el, top.get(dp.el.id), maxRunNear)) : [];
-  const fgParts = maskedRunOwners.size > 0 ? deferredParts.filter((dp) => !isBackgroundPart(dp.el, top.get(dp.el.id), maxRunNear)) : deferredParts;
+  const bgParts: typeof deferredParts = [];
+  const fgParts = maskedRunOwners.size > 0 ? [] : deferredParts;
+  if (maskedRunOwners.size > 0) {
+    for (const dp of deferredParts) {
+      (isBackgroundPart(dp, top.get(dp.el.id), maxRunNear) ? bgParts : fgParts).push(dp);
+    }
+  }
   const bgStart = bgParts.length > 0 ? drawPartList(bgParts, { index, top }) : -1;
   // In hidden-line floor plans, opaque white interior masks for double-line overhead runs & fittings
   // paint inline over walls, cut poché, room labels, grids, and lower furniture before the run's own ink outlines draw on top.
@@ -2015,7 +2053,6 @@ function drawPlanConnections(
  */
 function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?: ModelState, showLabel = true): void {
   if (c.outline.length < 3) return;
-  const role = ceilingRole(c);
   const form = ceilingForm(c);
   const dash = form === "cloud" || form === "open_to_structure" ? [3, 1.5] : undefined;
   polygonIn(p, c.outline, pen, tone, dash ?? p.dash);
@@ -2074,9 +2111,7 @@ function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?:
     }
   }
   const mid = centroidOf(c.outline);
-  const height = ceilingHeightAtPoint(c, mid);
-  const words = form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftInPlan(height)}`;
-  if (showLabel) textIn(p, mid, words, 2.5, "middle", tone, { mask: true });
+  if (showLabel) textIn(p, mid, ceilingPlanLabel(c, mid, model ? unitSystemOf(model) : "imperial"), 2.5, "middle", tone, { mask: true });
   const slope = ceilingSlope(c);
   if (!slope) return;
   const a = (slope.directionDeg * Math.PI) / 180;
@@ -2195,6 +2230,14 @@ function polyScanIntersections(poly: readonly Vec2[], axis: "x" | "y", coord: nu
   }
   hits.sort((a, b) => a - b);
   return hits;
+}
+
+/** A ceiling's words on a ceiling plan, its height in the model's units. The drawing and its pick target must agree. */
+function ceilingPlanLabel(c: Ceiling, at: Vec2, units: UnitSystem): string {
+  if (ceilingForm(c) === "open_to_structure") return "OPEN TO STRUCTURE";
+  const role = ceilingRole(c);
+  const height = ceilingHeightAtPoint(c, at);
+  return `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${units === "metric" ? lengthText(height, units) : ftInPlan(height)}`;
 }
 
 function ftInPlan(mm: number): string {
@@ -2574,6 +2617,20 @@ function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone:
 
 // ── Sections ─────────────────────────────────────────────────────────────────
 
+/** A hosted cloud draws and picks only where the section crosses its interior, with no invented thickness. */
+export function ceilingSectionCuts(model: ModelState, view: ViewElement, el: Ceiling, look: Vec2 | null): { a: Vec2; b: Vec2 }[] {
+  const cut = view.props?.section;
+  if (view.viewType !== "section" || !cut || !look || !el.spaceId || el.form !== "cloud" ||
+      el.slope || el.holes?.length || el.outline.length !== 4) return [];
+  const host = model.elements[el.spaceId];
+  const level = model.elements[el.levelId];
+  if (host?.kind !== "space" || host.levelId !== el.levelId || level?.kind !== "level") return [];
+  const sides = el.outline.map((q) => (q.x - cut.start.x) * look.x + (q.y - cut.start.y) * look.y);
+  if (!sides.some((s) => s < -1e-6) || !sides.some((s) => s > 1e-6)) return [];
+  const y = level.elevationMm + el.heightMm;
+  return segmentSpansInOutline(el.outline, cut.start, cut.end).map(([s0, s1]) => ({ a: { x: s0, y }, b: { x: s1, y } }));
+}
+
 /**
  * A section: an orthographic view square to the cut line, kept from the cut
  * plane to the far clip depth. Frame: u = distance along the cut from its
@@ -2610,6 +2667,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const projected: ProjectedSolid[] = [];
   const tones = new Map<string, Tone>();
   const dashed = new Set<string>();
+  const finishCuts: Array<{ el: Ceiling; a: Vec2; b: Vec2; tone: Tone; dashed: boolean }> = [];
   const slabCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   // Water bodies (a slab of water at its water line) cut as water: no poché, a water line and its symbol.
   const waterCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
@@ -2620,6 +2678,13 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     if (hidden(model, view, el)) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
+    if (el.kind === "ceiling") {
+      for (const { a, b } of ceilingSectionCuts(model, view, el, look)) {
+        display.note(el);
+        finishCuts.push({ el, a, b, tone: shown.halftone ? "halftone" : toneFor(model, view, el), dashed: shown.dashed });
+      }
+      continue;
+    }
     if (el.kind === "slab") {
       // A sloped floor (a ramp) cuts as a sloped band: its top is read from the one plane at each end of the cut.
       const slabFloor = ownFloor(model, el, floor);
@@ -2670,6 +2735,11 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     for (const cs of customSections) drawCustomSectionGraphics(pa, cs.el, cs.items, cs.tone, display, occluderIndex);
   });
   for (const w of waterCuts) drawWaterSectionCut(p, w.poly, w.tone);
+  // After the water, so a finish's wide cut line is never crossed by water linework.
+  for (const { el, a, b, tone, dashed } of finishCuts) {
+    const category = elementViewCategory(model.elements, el);
+    lineIn(p, a, b, display.pen(category, "cut", "wide", el.id), tone, dashed ? PHASE_DASH : patternDash(display.lookOf(el.id, category)));
+  }
   for (const { poly, tone } of insulationCuts) poly.forEach((q, i) => lineIn(p, q, poly[(i + 1) % poly.length] ?? q, "thin", tone, INSULATION_DASH));
   drawVectorUnderlays(model, p, "foreground", matchesSectionUnderlay, sectionPt);
   // Keep the datum lines behind solids and their masked labels legible above them.
@@ -4961,11 +5031,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
       pushHit(el.id, text, centroidOf(el.outline), rs?.textSizeMm ?? 2.5, "auto", false);
     } else if (el.kind === "ceiling" && ceilingView && el.outline.length >= 3) {
       const mid = centroidOf(el.outline);
-      const role = ceilingRole(el);
-      const form = ceilingForm(el);
-      const height = ceilingHeightAtPoint(el, mid);
-      const text = form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftInPlan(height)}`;
-      pushHit(el.id, text, mid, 2.5, "mark", false);
+      pushHit(el.id, ceilingPlanLabel(el, mid, unitSystemOf(model)), mid, 2.5, "mark", false);
     }
   }
   return hits;
