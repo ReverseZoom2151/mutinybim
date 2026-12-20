@@ -1053,6 +1053,7 @@ describe("createShowcaseDemoModel", () => {
       "G-911",
       "G-912",
       "G-913",
+      "G-914",
       "G-917",
       "M-101",
       "M-152",
@@ -1314,6 +1315,10 @@ describe("createShowcaseDemoModel", () => {
         expect(text).toContain("AREA OF ITS OUTLINE (M2)");
         expect(text).toContain("Classroom");
         expect(text).toContain("WALL FROM");
+      } else if (sh.number === "G-914") {
+        // One small wall elevation and a plan of the wall and a slab, plus the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("OPENINGS NOTHING FILLS, FROM AN IFC FILE (mm)");
       } else if (sh.number === "M-305") {
         // A text sheet: the energy export's HVAC systems (object, zones, terminals, control zone, sizing source), no views.
         expect(scene.primitives.length).toBeGreaterThan(10);
