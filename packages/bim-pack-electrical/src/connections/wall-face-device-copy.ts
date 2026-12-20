@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import {
-  asElementId, canonicalJson, CONTENT_DIGEST_RE, draftElements, executeServiceLinkCommand, executeSteps, guard, payloadDigest,
+  asElementId, canonicalJson, CONTENT_DIGEST_RE, draftElements, executeServiceLinkCommand, executeSteps, guard, contentDigestOfSync, parseContentDigest,
   placeWallFacePartCopy, plannedServiceLink, planWallFacePartCopy, serviceLinkCommandSchema, utf8Bytes, wallFacePartCopyInputSchema,
-  type CommandError, type ElementId, type ExecuteResult, type ModelState, type PartInstance, type ServiceLinkCommand, type WallFacePartCopyBasis, type WallFacePartCopyPlan,
+  type CommandError, type ContentDigestAlgorithm, type ElementId, type ExecuteResult, type ModelState, type PartInstance, type ServiceLinkCommand, type WallFacePartCopyBasis, type WallFacePartCopyPlan,
 } from "@permitzip/bim-kernel";
 
 /**
@@ -70,11 +70,11 @@ const scoped = (part: PartInstance) => part.groupId !== undefined || part.phaseC
   part.phaseDemolished !== undefined || Boolean(part.provenance?.linkedCopy);
 
 /** Plan a wall-face device copy with its dedicated branch against the complete saved model. */
-export function planWallFaceDeviceCopy(model: ModelState, input: WallFaceDeviceCopyInput): WallFaceDeviceCopyResult {
+export function planWallFaceDeviceCopy(model: ModelState, input: WallFaceDeviceCopyInput, algorithm?: ContentDigestAlgorithm): WallFaceDeviceCopyResult {
   const parsedInput = wallFaceDeviceCopyInputSchema.safeParse(input);
   if (!parsedInput.success) return fail("invalid_value", "Choose the exact device, walls, panel and source branch, unused copy IDs, a destination station and a free panel position.");
   const { circuit, ...selection } = parsedInput.data;
-  const part = planWallFacePartCopy(model, selection, { carriedLinkId: circuit.sourceLinkId });
+  const part = planWallFacePartCopy(model, selection, { carriedLinkId: circuit.sourceLinkId, algorithm });
   if (!part.ok) return part;
 
   const own = (elementId: string) => Object.hasOwn(model.elements, elementId) ? model.elements[elementId] : undefined;
@@ -112,7 +112,7 @@ export function planWallFaceDeviceCopy(model: ModelState, input: WallFaceDeviceC
     ...part.basis,
     circuit: Object.freeze({ ...circuit, panelTypeId: panel.typeId, sourcePosition: link.source.positions[0]!, connector, port: link.source.port, startsUndescribed: true as const }),
   });
-  return { ok: true, basis, part, branch, reviewDigest: payloadDigest(utf8Bytes(canonicalJson({ part: part.reviewDigest, circuit: basis.circuit, branch }))) };
+  return { ok: true, basis, part, branch, reviewDigest: contentDigestOfSync(utf8Bytes(canonicalJson({ part: part.reviewDigest, circuit: basis.circuit, branch })), algorithm) };
 }
 
 /** Place the reviewed device and its branch together, or change nothing. */
@@ -120,7 +120,7 @@ export function executeCopyWallFaceDeviceCommand(model: ModelState, command: Cop
   if (model.modelId !== command.expected.modelId || model.revision !== command.expected.revision) {
     return fail("stale_base", "The saved model or revision changed. Review the mounted-part copy again.");
   }
-  const plan = planWallFaceDeviceCopy(model, command.selection);
+  const plan = planWallFaceDeviceCopy(model, command.selection, parseContentDigest(command.reviewDigest)?.alg);
   if (!plan.ok) return plan;
   if (plan.reviewDigest !== command.reviewDigest) return fail("conflict", "The selected part, branch, destination or copy IDs no longer match the reviewed remap.");
   const { part, branch } = plan;

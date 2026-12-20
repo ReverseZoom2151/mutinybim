@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { planWallFacePartCopy, type WallFacePartCopyBasis } from "@permitzip/bim-kernel";
+import { parseContentDigest, planWallFacePartCopy, type WallFacePartCopyBasis } from "@permitzip/bim-kernel";
 import { planWallFaceDeviceCopy, type WallFaceDeviceCircuitBasis } from "@permitzip/bim-pack-electrical";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
@@ -34,7 +34,8 @@ export function storeyWallFacePartCopy(ctx: ScriptContext, spec: StoreyWallFaceP
     const selection = { sourcePartId: spec.sourcePartId, sourceWallId: spec.sourceWallId, targetWallId: spec.targetWallId,
       copyId: spec.copyId, targetSide: spec.targetSide, targetStationMm: measureIn(spec.targetStation, "mm") };
     const withBranch = spec.circuit ? { ...selection, circuit: spec.circuit } : null;
-    const plan = withBranch ? planWallFaceDeviceCopy(model, withBranch) : planWallFacePartCopy(model, selection);
+    const algorithm = spec.reviewDigest === undefined ? undefined : parseContentDigest(spec.reviewDigest)?.alg;
+    const plan = withBranch ? planWallFaceDeviceCopy(model, withBranch, algorithm) : planWallFacePartCopy(model, selection, { algorithm });
     if (!plan.ok) return { state: "refused", reason: plan.error.message };
     if (spec.reviewDigest === undefined) return { state: "reviewed", basis: plan.basis, reviewDigest: plan.reviewDigest };
     if (spec.reviewDigest !== plan.reviewDigest) return { state: "refused", reason: "This saved model, selected part or destination no longer matches the reviewed remap. Review it again." };

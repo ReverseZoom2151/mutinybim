@@ -74,6 +74,7 @@ import { hostedIds } from "./qto/hosted";
 import { partTypeFor, retypeParts } from "./part-retype";
 import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
+import { parseContentDigest } from "./authorship/canonical";
 import { copyWallFacePartCommandSchema, planWallFacePartCopy, type WallFacePartCopyPlan } from "./part-model/storey-wall-face-copy";
 import { elementClass } from "./categories/element";
 
@@ -672,7 +673,7 @@ function copyWallFacePart(model: ModelState, command: Extract<PartCommand, { typ
   if (model.modelId !== command.expected.modelId || model.revision !== command.expected.revision) {
     return { ok: false, error: { code: "stale_base", message: "The saved model or revision changed. Review the mounted-part copy again.", elementIds: [] } };
   }
-  const plan = planWallFacePartCopy(model, command.selection);
+  const plan = planWallFacePartCopy(model, command.selection, { algorithm: parseContentDigest(command.reviewDigest)?.alg });
   if (!plan.ok) return plan;
   if (plan.reviewDigest !== command.reviewDigest) return { ok: false, error: { code: "conflict",
     message: "The selected part, destination or copy ID no longer matches the reviewed remap.", elementIds: [] } };

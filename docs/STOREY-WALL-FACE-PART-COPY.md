@@ -10,6 +10,9 @@ exact read-only review. Inspect the part and host ID map, shared type, and
 destination position and rotation. Run it again with the same digest and
 selection to stage the change, then use the normal approval. The authority
 rechecks the model, saved revision and mapping at apply.
+New reviews use SHA-512. The script and the authority also verify existing
+SHA-256 and SHA-384 receipts using the recorded algorithm for both the part
+and its optional branch.
 
 An isolated copy gets a recalculated insertion on the destination finish face,
 the same height above the wall base and a blank mark. No connection, circuit,

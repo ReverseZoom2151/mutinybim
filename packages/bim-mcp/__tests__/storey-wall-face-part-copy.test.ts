@@ -1,9 +1,10 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
-  applyChangeset, asRevision, builtinPartType, commandSchema, DEFAULT_SETTINGS, executeCommand, planCommit, planWallFacePartCopy, withUpgradePolicy,
+  applyChangeset, asRevision, builtinPartType, canonicalJson, commandSchema, DEFAULT_SETTINGS, elementClass, executeCommand, planCommit, planWallFacePartCopy, withUpgradePolicy,
   type Changeset, type ModelState,
 } from "@permitzip/bim-kernel";
 import { planWallFaceDeviceCopy } from "@permitzip/bim-pack-electrical";
@@ -131,6 +132,23 @@ it("does not silently discard a connector disposition", () => {
   expect(withUpgradePolicy(() => true, () => planWallFacePartCopy(fixture.read(), selection))).toMatchObject({ ok: false });
 });
 
+const digestFor = (algorithm: "sha256" | "sha384" | "sha512", data: unknown) =>
+  `${algorithm}:${createHash(algorithm).update(canonicalJson(data)).digest("hex")}`;
+
+it("checks independent receipts for the original part payload and uses the archival default for new reviews", () => {
+  const model = setup().read();
+  const { basis, place, reviewDigest } = planned(model);
+  const source = model.elements[selection.sourcePartId];
+  if (source?.kind !== "part") throw new Error("Missing source part");
+  const payload = { basis, place, expectedClass: elementClass(model.elements, source) };
+  expect(reviewDigest).toBe(digestFor("sha512", payload));
+  for (const alg of ["sha256", "sha384", "sha512"] as const) {
+    const command = commandSchema.parse({ type: "copy_wall_face_part_to_storey", selection,
+      expected: { modelId: model.modelId, revision: model.revision }, reviewDigest: digestFor(alg, payload) });
+    expect(withUpgradePolicy(() => true, () => executeCommand(model, command)).ok).toBe(true);
+  }
+});
+
 it("accepts shared digest formats on both command envelopes but refuses unmatched reviews", () => {
   const model = setup().read();
   const expected = { modelId: model.modelId, revision: model.revision };
@@ -156,6 +174,11 @@ it("the core recipe reports a full saved remap, withholds partial or stale reque
   expect(previewOnly.preview).toMatchObject({ status: "reported", report: [{ value: { state: "reviewed" } }] });
   expect(previewOnly.model).toEqual(model);
   const review = (previewOnly.preview?.report as { value: { reviewDigest: string } }[])[0]!.value;
+  expect(review.reviewDigest).toMatch(/^sha512:/);
+  const legacy = withUpgradePolicy(() => true, () => planWallFacePartCopy(model, selection, { algorithm: "sha256" }));
+  if (!legacy.ok) throw new Error(legacy.error.message);
+  const legacyPreview = await run(source, { digest: legacy.reviewDigest }, false);
+  expect(legacyPreview.preview).toMatchObject({ status: "previewed", report: [{ value: { state: "staged", reviewDigest: legacy.reviewDigest } }] });
   const changed = await run(source, { digest: review.reviewDigest, copyId: "not-reviewed" }, true);
   expect(changed.preview).toMatchObject({ status: "reported", report: [{ value: { state: "refused" } }] });
   const partial = await run(source.replace("all: true", "levels: true"), {}, true);
@@ -207,6 +230,15 @@ it("copies one selected native branch with exact host, shared type, member, pane
     .toMatchObject({ ok: false, error: { code: "stale_base" } });
   expect(withUpgradePolicy(() => true, () => executeCommand(model, { ...command, selection: { ...onShowcase, circuit: { ...circuit, position: 21 } } })))
     .toMatchObject({ ok: false, error: { code: "conflict" } });
+  const source = model.elements[onShowcase.sourcePartId];
+  if (source?.kind !== "part") throw new Error("Missing source device");
+  const expectedClass = elementClass(model.elements, source);
+  for (const alg of ["sha256", "sha384", "sha512"] as const) {
+    const part = digestFor(alg, { basis: result.part.basis, place: result.part.place, expectedClass });
+    const reviewDigest = digestFor(alg, { part, circuit: result.basis.circuit, branch: result.branch });
+    if (alg === "sha512") expect(result.reviewDigest).toBe(reviewDigest);
+    expect(withUpgradePolicy(() => true, () => executeCommand(model, { ...command, reviewDigest })).ok).toBe(true);
+  }
   const apply = withUpgradePolicy(() => true, () => executeCommand(model, command));
   if (!apply.ok) throw new Error(apply.error.message);
   expect([...apply.changedIds].sort()).toEqual([circuit.copyLinkId, circuit.panelId, onShowcase.copyId]);

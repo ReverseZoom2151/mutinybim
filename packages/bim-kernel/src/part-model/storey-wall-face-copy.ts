@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
-import { CONTENT_DIGEST_RE, payloadDigest, utf8Bytes } from "../authorship/canonical";
+import { CONTENT_DIGEST_RE, utf8Bytes, type ContentDigestAlgorithm } from "../authorship/canonical";
+import { contentDigestOfSync } from "../authorship/content-digest";
 import { canonicalJson } from "../canonical";
 import type { CommandError } from "../command-core";
 import { elementClass } from "../categories/element";
@@ -99,6 +100,8 @@ export interface WallFacePartCopyOptions {
    * of the link. The kernel's own copy command never carries one.
    */
   readonly carriedLinkId?: string;
+  /** Match the supplied receipt for verification. Omit for new reviews. */
+  readonly algorithm?: ContentDigestAlgorithm;
 }
 
 function fail(code: CommandError["code"], message: string, ids: readonly ElementId[] = []): Plan {
@@ -210,5 +213,5 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
       ...(source.host.faceOffsetMm !== undefined ? { faceOffsetMm: sourceFaceOffset } : {}) },
   };
   const expectedClass = elementClass(model.elements, source);
-  return { ok: true, basis, place, reviewDigest: payloadDigest(utf8Bytes(canonicalJson({ basis, place, expectedClass }))) };
+  return { ok: true, basis, place, reviewDigest: contentDigestOfSync(utf8Bytes(canonicalJson({ basis, place, expectedClass })), options.algorithm) };
 }
