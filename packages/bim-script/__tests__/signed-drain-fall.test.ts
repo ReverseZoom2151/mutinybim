@@ -7,7 +7,7 @@ import { building, defineScript, plumbing, routes, runScript, sliceModel, units,
 installFirstPartyAddOns();
 
 const basis = (drop: number) => ({ drop: units.in(drop), per: units.ft(12), source: "Synthetic " + drop });
-async function review(options: Partial<DrainFallSpec> = {}, vertical = false, planResidualMm = 0): Promise<DrainFallReport> {
+async function review(options: Partial<DrainFallSpec> = {}, vertical = false, planResidualMm = 0, raised = false): Promise<DrainFallReport> {
   const model: ModelState = { modelId: "fall", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const reports: DrainFallReport[] = [];
   const def = defineScript({
@@ -15,12 +15,12 @@ async function review(options: Partial<DrainFallSpec> = {}, vertical = false, pl
     run(ctx) {
       const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
       const pipe = routes.along(ctx, {
-        level, height: units.ft(0), domain: "pipe", size: routes.pipe(units.in(4), "pvc"),
+        level, height: units.ft(raised ? 10 : 0), domain: "pipe", size: routes.pipe(units.in(4), "pvc"),
         system: { id: "fall-test", kind: "sanitary", name: "Test drain" },
         ...(vertical ? {
           points: [{ x: units.ft(700), y: units.ft(700) }, { x: units.mm(700 * 304.8 + planResidualMm), y: units.ft(700), height: units.ft(-3) }],
         } : {
-          points: [{ x: units.ft(700), y: units.ft(700) }, { x: units.ft(712), y: units.ft(700) }],
+          points: [{ x: units.ft(700), y: units.ft(700) }, { x: units.ft(raised ? 701 : 712), y: units.ft(700) }],
           slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points" as const,
         }),
       });
@@ -56,6 +56,12 @@ it("never substitutes a passing model slope for a missing or insufficient design
 it("matches equal ratios away from the origin without rounding a real shortage away", async () => {
   expect((await review({ design: basis(3) })).modelAgainstDesign).toBe("meets");
   expect((await review({ design: basis(3.00001) })).modelAgainstDesign).toBe("short");
+});
+
+it("preserves an exact quarter-inch fall over one foot at ten feet elevation", async () => {
+  const result = await review({ design: basis(3) }, false, 0, true);
+  expect(result).toMatchObject({ planMm: 304.8, modelledDropMm: 6.35, modelAgainstDesign: "meets" });
+  expect((await review({ design: basis(3.00001) }, false, 0, true)).modelAgainstDesign).toBe("short");
 });
 
 it("reports a vertical drop without inventing a horizontal slope", async () => {

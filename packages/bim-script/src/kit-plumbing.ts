@@ -8,7 +8,6 @@ import {
   executeCommand,
   fittingFamilies,
   insertPartOnRun,
-  isPlumbLeg,
   len3,
   lengthText,
   levelElevationOf,
@@ -41,6 +40,7 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { compareDrainFall } from "@permitzip/bim-calc";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
@@ -1347,11 +1347,6 @@ export interface DrainFallReport {
   readonly minimum: { readonly ratio: number; readonly source: string } | null;
   readonly designAgainstMinimum: "meets" | "short" | "unknown";
   readonly modelAgainstDesign: "meets" | "short" | "unknown";
-}
-
-// Allow only floating point roundoff in the dimensionless ratio, never a design tolerance.
-function fallMeets(actual: number, target: number): boolean {
-  return actual >= target || target - actual <= 32 * Number.EPSILON * Math.max(Math.abs(actual), Math.abs(target));
 }
 
 function readFallBasis(basis: FallBasis | undefined, field: string) {
@@ -2808,23 +2803,9 @@ export const plumbing = {
       if (pipe?.kind !== "run_segment" || pipe.domain !== "pipe" || pipe.size.shape !== "pipe") {
         throw new ScriptRunError(`Read a pipe segment for plumbing.drainFall. Check ${spec.segment} and include run_segment in reads.kinds.`);
       }
-      // Both ends share a floor datum and bore, so the invert difference is the centreline difference.
-      const up = pipe[spec.upstream];
-      const down = pipe[spec.downstream];
-      const delta = sub3(up, down);
-      const planMm = Math.hypot(delta.x, delta.y);
-      const modelledDropMm = delta.z;
-      // Preserve the measured run but use the routing kernel's plumb classification.
-      const modelledRatio = planMm === 0 || isPlumbLeg(delta) ? null : modelledDropMm / planMm;
-      if (!Number.isFinite(planMm) || !Number.isFinite(modelledDropMm) || (modelledRatio !== null && !Number.isFinite(modelledRatio))) {
-        throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
-      }
-      return {
-        segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, planMm, modelledDropMm, modelledRatio,
-        design, minimum,
-        designAgainstMinimum: !design || !minimum ? "unknown" : fallMeets(design.ratio, minimum.ratio) ? "meets" : "short",
-        modelAgainstDesign: !design || modelledRatio === null ? "unknown" : fallMeets(modelledRatio, design.ratio) ? "meets" : "short",
-      };
+      const fall = compareDrainFall(pipe[spec.upstream], pipe[spec.downstream], design, minimum);
+      if (!fall) throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
+      return { segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, ...fall };
     });
   },
 
