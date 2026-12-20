@@ -14,7 +14,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.placeDamper`](#mechanicalplacedamper): Inserts an inline volume, fire, smoke, combination fire/smoke, or backdraft damper on a straight duct segment (`at`, `fromEnd`, or `fraction`), auto-sized to the duct and tagged with `damper_kind` for rated-wall checks.
 - [`mechanical.placeAccessory`](#mechanicalplaceaccessory): Inserts an inline mechanical accessory part (`typeId`, e.g. inline fan, VAV box, silencer) on a straight duct/pipe run via `insertPartOnRun`, or a hosted pipe accessory (`family`) via `place_run_accessory`.
 - [`mechanical.connectDiffusers`](#mechanicalconnectdiffusers): Connects supply diffusers and return/exhaust grilles into a duct trunk (`connect_into`), optionally setting per-terminal design `cfm` before connecting so airflow propagates upstream.
-- [`mechanical.unitFlows`](#mechanicalunitflows): Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums the terminals' design flows and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value.
+- [`mechanical.unitFlows`](#mechanicalunitflows): Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums design flows from terminals and load points (counting an attached point only once) and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value.
 - [`mechanical.psychrometrics`](#mechanicalpsychrometrics): Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
 - [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days.
@@ -410,7 +410,7 @@ export default defineScript({
 
 ## mechanical.unitFlows
 
-Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums the terminals' design flows and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value. Read part, part_type, run_segment, run_fitting, load_point and service_catalog. Missing flows, incomplete joins and shared sources withhold the comparison. Each row has a printable `line`. See supply.terminal_flow on Showcase M-101.
+Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums design flows from terminals and load points (counting an attached point only once) and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value. Read part, part_type, run_segment, run_fitting, mep_system, load_point and service_catalog. Missing flows, incomplete joins and shared sources withhold the comparison. Each row has a printable `line`. See supply.terminal_flow on Showcase M-101.
 
 ```ts
 unitFlows(ctx: ScriptContext, options?: { units?: string[]; scheduled?: Record<string, number>; tolerance?: number }): UnitFlowsReport
@@ -445,7 +445,7 @@ const SCHEDULED_CFM = 2000;
 
 export default defineScript({
   kind: "route",
-  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "service_catalog", "load_point"] },
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_catalog", "load_point"] },
   parameters: {},
   run(ctx) {
     if (ctx.model.find("rtu-1")?.kind === "part") {

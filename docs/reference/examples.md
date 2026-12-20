@@ -35,7 +35,7 @@ const SCHEDULED_CFM = 2000;
 
 export default defineScript({
   kind: "route",
-  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "service_catalog", "load_point"] },
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_catalog", "load_point"] },
   parameters: {},
   run(ctx) {
     if (ctx.model.find("rtu-1")?.kind === "part") {

@@ -4262,7 +4262,7 @@ export default defineScript({
   },
   {
     name: "mechanical.unitFlows",
-    summary: "Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums the terminals' design flows and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value. Read part, part_type, run_segment, run_fitting, load_point and service_catalog. Missing flows, incomplete joins and shared sources withhold the comparison. Each row has a printable `line`. See supply.terminal_flow on Showcase M-101.",
+    summary: "Each unit's connected terminal flow beside its scheduled flow: walks the runs joined to each unit's source connector (the engine's joins), sums design flows from terminals and load points (counting an attached point only once) and compares with `scheduled` (by part id or mark), else the unit connector's flow, else a part value. Read part, part_type, run_segment, run_fitting, mep_system, load_point and service_catalog. Missing flows, incomplete joins and shared sources withhold the comparison. Each row has a printable `line`. See supply.terminal_flow on Showcase M-101.",
     signature: "unitFlows(ctx: ScriptContext, options?: { units?: string[]; scheduled?: Record<string, number>; tolerance?: number }): UnitFlowsReport",
     example: KIT_EXAMPLE_SOURCES["unit-terminal-flow"]!,
     topics: ["mechanical", "hvac", "airflow", "cfm", "terminal flow", "unit", "schedule", "air balance", "heat pump", "diffuser"],

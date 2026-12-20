@@ -35,7 +35,7 @@ async function reports(script: ScriptDefinition): Promise<Record<string, unknown
 }
 
 /** HP-1 (2,000 CFM on its outlet) with a trunk, three 500 CFM diffusers and, when `grille`, a fourth terminal with no flow set. */
-function heatPump(options: { readonly scheduled?: Record<string, number>; readonly grille?: boolean }): ScriptDefinition {
+function heatPump(options: { readonly scheduled?: Record<string, number>; readonly grille?: boolean; readonly point?: number | null; readonly fallback?: boolean; readonly shared?: boolean }): ScriptDefinition {
   return defineScript({
     kind: "route",
     reads: { levels: true },
@@ -43,18 +43,23 @@ function heatPump(options: { readonly scheduled?: Record<string, number>; readon
     run(ctx) {
       const hp = parts.part("Heat pump", { type: "2,000 CFM", category: "mechanical_equipment" });
       hp.box({ length: units.in(48), width: units.in(30), height: units.in(24) });
-      hp.connector("front", { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(16), height: units.in(12), role: "source", flow: 2000 });
+      if (options.fallback) hp.param("cfm", { label: "Design airflow", value: 1800, unit: "cfm" });
+      hp.connector("front", { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(16), height: units.in(12), role: "source", ...(options.fallback ? {} : { flow: 2000 }) });
       const grille = parts.part("Sidewall grille", { type: "no flow set", category: "air_terminal" });
       grille.box({ length: units.in(12), width: units.in(12), height: units.in(6) });
       grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "supply_air", shape: "round", diameter: units.in(8), role: "load" });
       ctx.edit({ type: "save_part_types", label: "Test types", types: [{ typeId: "test.hp", definition: hp.build() }, { typeId: "test.grille", definition: grille.build() }] });
       const unit = equipment.place(ctx, { level: "L1", type: "test.hp", at: at(2, 10), height: ft(10), mark: "HP-1" });
-      const trunk = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(16), units.in(12)), system: { id: "sa-hp1", kind: "supply_air", name: "HP-1 supply" }, from: unit.connector("supply"), points: [at(44, 10)] });
+      const second = options.shared ? equipment.place(ctx, { level: "L1", type: "test.hp", at: at(46, 10), height: ft(10), rotationDeg: 180, mark: "HP-2" }) : null;
+      const trunk = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(16), units.in(12)), system: { id: "sa-hp1", kind: "supply_air", name: "HP-1 supply" }, from: unit.connector("supply"), ...(second ? { to: second.connector("supply"), points: [] } : { points: [at(44, 10)] }) });
       const from = [12, 20, 28].map((x, i) => ({ part: equipment.place(ctx, { level: "L1", type: "builtin:supply-diffuser-24@1", at: at(x, 10), height: ft(9), mark: `SD-${i + 1}` }), cfm: 500 }));
       const fourth = options.grille
         ? { part: equipment.place(ctx, { level: "L1", type: "test.grille", at: at(36, 10), height: ft(9), mark: "SG-1" }) }
         : { part: equipment.place(ctx, { level: "L1", type: "builtin:supply-diffuser-24@1", at: at(36, 10), height: ft(9), mark: "SD-4" }), cfm: 500 };
       mechanical.connectDiffusers(ctx, { from: [...from, fourth], into: trunk.segment(1) });
+      if (options.point !== undefined) {
+        ctx.edit({ type: "create_load_point", points: [{ hostId: trunk.segment(1), port: "end", mark: "Future diffuser", values: options.point === null ? { gpm_fixed: 20 } : { cfm: options.point } }] });
+      }
       const flows = mechanical.unitFlows(ctx, { units: ["HP-1"], ...(options.scheduled ? { scheduled: options.scheduled } : {}) });
       ctx.report("row", flows.units[0]);
       ctx.report("summary", flows.summary);
@@ -67,6 +72,15 @@ describe("mechanical.unitFlows", () => {
     const model = createShowcaseDemoModel("unit-flow-showcase");
     const sheet = (m: ModelState) => buildSheetSceneFor(m, "sheet-m101", { projectName: "Flow check" })
       .primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
+    const partialRead = defineScript({
+      kind: "route",
+      reads: { kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_catalog"] },
+      parameters: {},
+      run(ctx) { mechanical.unitFlows(ctx, { units: ["rtu-1"] }); },
+    });
+    await expect(runScript(partialRead, {
+      slice: sliceModel(model, partialRead.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:partial-flows",
+    })).rejects.toThrow(/load_point.*reads.kinds/);
     const output = await runScript(example, {
       slice: sliceModel(model, example.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:terminal-flow-showcase",
     });
@@ -92,6 +106,28 @@ describe("mechanical.unitFlows", () => {
     expect(row).toMatchObject({ state: "unknown", difference: null, connectedFlow: 1250 });
     expect(row?.line).toContain("incomplete network");
   }, 120_000);
+
+  it("uses the part demand when the source connector has no flow", async () => {
+    const r = await reports(heatPump({ fallback: true }));
+    expect(r.row).toMatchObject({ scheduledFlow: 1800, scheduledFrom: "part_value", difference: 200, state: "over" });
+  });
+
+  it("withholds comparison on a duct shared by two sources", async () => {
+    const r = await reports(heatPump({ shared: true }));
+    expect(r.row).toMatchObject({ connectedFlow: 2000, sharedWith: ["HP-2"], state: "unknown", difference: null });
+  });
+
+  it("adds a load point on a duct end to the terminal demand", async () => {
+    const r = await reports(heatPump({ point: 150 }));
+    expect(r.row).toMatchObject({ connectedFlow: 2150, loadPoints: [{ flow: 150 }], difference: 150, state: "over" });
+  });
+
+  it("distinguishes zero CFM from a point without airflow", async () => {
+    const zero = await reports(heatPump({ point: 0, scheduled: { "HP-1": 0 } }));
+    expect(zero.row).toMatchObject({ connectedFlow: 2000, scheduledFlow: 0, loadPoints: [{ flow: 0 }], difference: 2000, state: "over" });
+    const missing = await reports(heatPump({ point: null }));
+    expect(missing.row).toMatchObject({ connectedFlow: 2000, loadPoints: [{ flow: null }], difference: null, state: "unknown" });
+  });
 
   it("rejects malformed tolerance and schedule values before comparing", () => {
     const model = emptyModel();

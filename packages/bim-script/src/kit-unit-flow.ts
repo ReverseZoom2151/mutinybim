@@ -2,6 +2,7 @@ import {
   terminalFlowOf,
   type ScheduledFlowSource,
   type UnitFlowTerminal,
+  type UnitFlowLoadPoint,
   elementsOfKind,
   isSourceConnector,
   partLabelOf,
@@ -24,7 +25,7 @@ import { ScriptRunError } from "./context";
  * and the total is then only a lower bound.
  */
 
-export type { ScheduledFlowSource, UnitFlowTerminal } from "@permitzip/bim-kernel";
+export type { ScheduledFlowSource, UnitFlowLoadPoint, UnitFlowTerminal } from "@permitzip/bim-kernel";
 
 export interface UnitFlowRow {
   readonly unitId: string;
@@ -34,9 +35,11 @@ export interface UnitFlowRow {
   /** "CFM", "GPM"…, as the system's routing rules print flow; "" when they print none. */
   readonly flowUnit: string;
   readonly terminals: readonly UnitFlowTerminal[];
-  /** The sum of the terminals' known flows. */
+  /** Load points are separate from parts. A point replaces its attached part's demand. */
+  readonly loadPoints: readonly UnitFlowLoadPoint[];
+  /** The sum of the terminals’ and load points’ known flows. */
   readonly connectedFlow: number;
-  /** Terminals reached with no flow: while any are, `connectedFlow` is a lower bound. */
+  /** Terminals or load points reached with no flow: while any are, `connectedFlow` is a lower bound. */
   readonly unknownTerminals: number;
   /** Other units' source connectors on the same joined runs (the engine roots the system at only one of them). */
   readonly sharedWith: readonly string[];
@@ -63,16 +66,19 @@ export interface UnitFlowsReport {
   readonly summary: string;
 }
 
-const fmt = (n: number): string => String(Math.round(n * 100) / 100);
+const fmt = (n: number): string => String(Math.round(n * 1000) / 1000);
 
 function unitRow(model: ModelState, unit: PartInstance, connector: string, connectorLabel: string | null, systemKind: string, options: UnitFlowsOptions): UnitFlowRow {
   const elements = model.elements;
-  const given = options.scheduled?.[unit.id] ?? (unit.mark ? options.scheduled?.[unit.mark] : undefined);
-  const { terminals, connectedFlow, unknownTerminals, sharedWith, scheduledFlow, scheduledFrom, difference, state, incomplete } = terminalFlowOf(elements, unit, connector, given, options.tolerance);
+  const schedule = options.scheduled;
+  const given = schedule && Object.hasOwn(schedule, unit.id) ? schedule[unit.id]
+    : schedule && unit.mark && Object.hasOwn(schedule, unit.mark) ? schedule[unit.mark] : undefined;
+  const { terminals, loadPoints, connectedFlow, unknownTerminals, sharedWith, scheduledFlow, scheduledFrom, difference, state, incomplete } = terminalFlowOf(elements, unit, connector, given, options.tolerance);
   const rules = systemRules(systemKind);
   const unitWord = rules.flowUnit ? ` ${rules.flowUnit}` : "";
   const unitName = partLabelOf(elements, unit);
-  const count = `${terminals.length} terminal${terminals.length === 1 ? "" : "s"}`;
+  const pointCount = loadPoints.length ? ` and ${loadPoints.length} load point${loadPoints.length === 1 ? "" : "s"}` : "";
+  const count = `${terminals.length} terminal${terminals.length === 1 ? "" : "s"}${pointCount}`;
   const connectedText = incomplete ? `incomplete network, at least ${fmt(connectedFlow)}${unitWord} from ${count}` : unknownTerminals > 0 ? `at least ${fmt(connectedFlow)}${unitWord} from ${count} (${unknownTerminals} with no flow set)` : `${fmt(connectedFlow)}${unitWord} from ${count}`;
   const scheduledText = scheduledFlow === null ? "no scheduled flow (pass it in scheduled, or set the unit connector's flow)" : `scheduled ${fmt(scheduledFlow)}${unitWord} (${scheduledFrom.replace("_", " ")})`;
   const verdict = state === "matches" ? "matches" : state === "over" ? `${fmt(difference ?? 0)}${unitWord} over` : state === "under" ? `${fmt(-(difference ?? 0))}${unitWord} short` : "not compared";
@@ -80,10 +86,10 @@ function unitRow(model: ModelState, unit: PartInstance, connector: string, conne
   // A unit with more than one joined outlet names which one the line is about.
   const which = connectorLabel ? ` (${connectorLabel.toLowerCase()})` : "";
   const line = `${unitName}${which} ${rules.label.toLowerCase()}: ${connectedText}, ${scheduledText}: ${verdict}${shared}`;
-  return { unitId: unit.id, unitName, connector, systemKind, flowUnit: rules.flowUnit, terminals, connectedFlow, unknownTerminals, sharedWith, scheduledFlow, scheduledFrom, difference, state, line };
+  return { unitId: unit.id, unitName, connector, systemKind, flowUnit: rules.flowUnit, terminals, loadPoints, connectedFlow, unknownTerminals, sharedWith, scheduledFlow, scheduledFrom, difference, state, line };
 }
 
-/** Every unit's connected terminal flow beside its scheduled flow. Reads: `part`, `part_type`, `run_segment`, `run_fitting`. */
+/** Every unit's connected terminal flow beside its scheduled flow. Reads: `part`, `part_type`, `run_segment`, `run_fitting`, `mep_system`, `load_point`, `service_catalog`. */
 export function unitFlows(model: ModelState, options: UnitFlowsOptions = {}): UnitFlowsReport {
   for (const value of [options.tolerance ?? 0.5, ...Object.values(options.scheduled ?? {})]) {
     if (!Number.isFinite(value) || value < 0) throw new ScriptRunError("Scheduled flows and tolerance must be finite nonnegative numbers.");
@@ -103,7 +109,7 @@ export function unitFlows(model: ModelState, options: UnitFlowsOptions = {}): Un
     const found = new Set(rows.flatMap((r) => [r.unitId, ...(elements[r.unitId]?.kind === "part" ? [(elements[r.unitId] as PartInstance).mark ?? ""] : [])]));
     const missing = [...wanted].filter((w) => !found.has(w));
     if (missing.length > 0) {
-      throw new ScriptRunError(`mechanical.unitFlows found no unit with a joined source connector for ${missing.join(", ")}. Check the part id or mark, that a run is joined to the unit's outlet, and that part, part_type, run_segment and run_fitting are in reads.kinds.`);
+      throw new ScriptRunError(`mechanical.unitFlows found no unit with a joined source connector for ${missing.join(", ")}. Check the part id or mark, that a run is joined to the unit's outlet, and that part, part_type, run_segment, run_fitting, mep_system, load_point and service_catalog are in reads.kinds.`);
     }
   }
   const compared = rows.filter((r) => r.state !== "unknown");

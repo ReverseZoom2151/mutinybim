@@ -81,7 +81,7 @@ export const MECHANICAL_FIELD_PROVIDER: FieldProvider = {
       valueType: "text",
       group: "Airflow",
       writer: locked("Calculated from the unit outlet and joined supply terminals."),
-      deps: { elementKinds: ["part", "part_type", "run_segment", "run_fitting", "service_catalog", "load_point"] },
+      deps: { elementKinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_catalog", "load_point"] },
       read: (el, { elements }) => {
         if (el.kind !== "part") return null;
         const type = elements[el.typeId];

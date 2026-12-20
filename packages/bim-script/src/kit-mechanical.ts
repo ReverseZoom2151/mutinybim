@@ -41,6 +41,7 @@ import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
 import { airLinkMembers } from "./link-members";
 import { onWorking, sliceOf } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
 
 /**
@@ -1122,9 +1123,15 @@ export const mechanical = {
    * does), adds up the terminals' design flows and compares the sum with the
    * scheduled flow (`scheduled`, else the unit connector's flow, else a part
    * value). A terminal with no flow is counted as unknown, never as zero.
-   * Reads: `part`, `part_type`, `run_segment`, `run_fitting`.
+   * Reads: `part`, `part_type`, `run_segment`, `run_fitting`, `mep_system`, `load_point`, `service_catalog`.
    */
   unitFlows(ctx: ScriptContext, options: UnitFlowsOptions = {}): UnitFlowsReport {
+    // A hosted load point has no reciprocal link on the duct. A filtered read
+    // that omits points would otherwise make a loaded run look complete.
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "load_point") && Object.values(slice.elements).some((e) => e.kind === "run_segment" || e.kind === "run_fitting")) {
+      throw new ScriptReadError('mechanical.unitFlows needs all load points on existing runs. Include "load_point" in reads.kinds and run the script again.');
+    }
     return onWorking(ctx, "mechanical.unitFlows", (model) => unitFlows(model, options));
   },
 

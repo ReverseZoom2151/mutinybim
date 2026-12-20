@@ -4637,6 +4637,7 @@ export interface ConnectDiffusersResult {
 export interface UnitFlowRow {
   readonly unitId: string; readonly unitName: string; readonly connector: string; readonly systemKind: string; readonly flowUnit: string;
   readonly terminals: readonly { readonly partId: string; readonly name: string; readonly connector: string; readonly flow: number | null }[];
+  readonly loadPoints: readonly { readonly id: string; readonly name: string; readonly flow: number | null }[];
   readonly connectedFlow: number; readonly unknownTerminals: number; readonly sharedWith: readonly string[];
   readonly scheduledFlow: number | null; readonly scheduledFrom: "given" | "connector" | "part_value" | "not_set";
   readonly difference: number | null; readonly state: "matches" | "over" | "under" | "unknown"; readonly line: string;
