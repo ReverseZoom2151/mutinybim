@@ -1348,7 +1348,8 @@ describe("createShowcaseDemoModel", () => {
         expect(lighting).toContain("11.81 fc before and 2.94 fc with both additions.");
         expect(lighting).toContain("Without VAV-1 the average is 11.81 fc. Without R-1 the average is 2.94 fc.");
         expect(lighting).toContain("Removing VAV-1 restores the earlier reading");
-        expect(lighting).toContain("which-elements-changed");
+        expect(lighting).toContain("no modeled walls");
+        expect(lighting).toContain("which-elements-changed for a walled room");
       }
       if (sh.number === "Q-005") {
         const plainSvg = svg.replace(/\u00a0/g, " ");

@@ -389,12 +389,12 @@ function landingLightingStudy() {
   const comparison = compareElementRemovals(average(added), trials, 0.01, before);
   const fc = (value: number) => value.toFixed(2) + " fc";
   return [
-    "On a 16 by 8 ft landing, VAV-1 hangs below the light and receptacle R-1 sits near the wall.",
+    "This 16 by 8 ft landing has no modeled walls. VAV-1 hangs below the light and receptacle R-1 sits near the edge.",
     `Average lighting on a 2 ft floor grid was ${fc(before)} before and ${fc(comparison.now)} with both additions.`,
     trials.map(t => `Without ${t.group} the average is ${fc(t.value)}.`).join(" "),
     comparison.restoredBy.length
-      ? `Removing ${comparison.restoredBy.join(" or ")} restores the earlier reading within 0.01 fc. Try which-elements-changed.`
-      : "Neither removal restores the earlier reading within 0.01 fc. Try which-elements-changed.",
+      ? `Removing ${comparison.restoredBy.join(" or ")} restores the earlier reading within 0.01 fc. Try which-elements-changed for a walled room.`
+      : "Neither removal restores the earlier reading within 0.01 fc. Try which-elements-changed for a walled room.",
   ];
 }
 
