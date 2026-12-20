@@ -6,6 +6,7 @@
  * else on the sheet.
  */
 import { buildSheetSceneFor, sheetProof } from "@permitzip/bim-kernel";
+import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { createShowcaseDemoModel } from "../src/seed";
 
 const GAP_MM = 2;
@@ -22,6 +23,12 @@ it("G-058 shows only the retained wall device with a live mark and clear notes",
   expect(model.elements["g058-wall"]).toMatchObject({ kind: "wall", groupId: "group-g058-trial" });
   expect(scene.primitives.filter(p => p.kind === "text" && p.text === "PS-1")).toHaveLength(1);
   expect(sheetProof(model, "sheet-g058").findings).toEqual([]);
+  const schedule = model.elements["view-sched-walls"];
+  if (schedule?.kind !== "view" || !schedule.props?.scheduleV2) throw new Error("A-103 wall schedule missing");
+  const rows = openScheduleWithFallback(model, schedule.props.scheduleV2, { viewId: schedule.id, revision: model.revision }).rows();
+  expect(rows.rowElementIds?.flat().length).toBeGreaterThan(0);
+  expect(rows.rowElementIds?.flat()).not.toContain("g058-wall");
+  expect(sheetProof(model, "sheet-a103").counts.viewport_overhang).toBe(0);
   const blocks = scene.textBlocks ?? [];
   const printed = blocks.find((b) => b.itemId === "note-g058-wall-device-trial");
   if (!printed) throw new Error("The wall device trial note does not print on G-058");

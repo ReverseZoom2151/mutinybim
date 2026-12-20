@@ -295,6 +295,7 @@ import { RISER_DATUM_SYSTEM, showcaseRiserDatumRuns, showcaseRiserDatumSheet } f
  */
 
 const FT = 304.8;
+const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
 const IN = 25.4;
 const pvc4: RunSize = { shape: "conduit", tradeSizeMm: 4 * IN, conduitType: "pvc" };
 const dbOutsideMm = conduitOutsideDiameterMm(pvc4);
@@ -3518,7 +3519,11 @@ function buildShowcase(modelId: string): ModelState {
       ],
     } } },
     { type: "create_view", viewId: "view-sched-windows", name: "Window Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: WINDOW_SCHEDULE } },
-    { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: WALL_TYPES_SCHEDULE } },
+    { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
+      ...WALL_TYPES_SCHEDULE,
+      // The G-058 demonstration wall is a device host, outside the building inventory.
+      filters: [...WALL_TYPES_SCHEDULE.filters, { path: "group_id", op: "not_equals", value: WALL_DEVICE_TRIAL_GROUP }],
+    } } },
 
     { type: "create_sheet", sheetId: "sheet-a101", number: "A-101", name: "LEVEL 1 ARCHITECTURAL FLOOR PLAN", discipline: "architecture", group: "Architectural", sortOrder: 101 },
     { type: "place_viewport", viewportId: "vp-plan-l1", sheetId: "sheet-a101", viewId: "view-plan-l1", center: { x: 410, y: 305 } },
@@ -3881,7 +3886,7 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     // Show only the retained placement from wall-device-trial, outside the campus and hidden on other views.
-    { type: "create_group", groupId: "group-g058-trial", name: "G-058 Wall device", defaultVisibility: "hide" },
+    { type: "create_group", groupId: WALL_DEVICE_TRIAL_GROUP, name: "G-058 Wall device", defaultVisibility: "hide" },
     {
       type: "create_element", elementId: "g058-wall", kind: "wall", levelId: "L1",
       placement: { kind: "line", start: pt(528000, -520000), end: pt(530000, -520000) },
@@ -3899,11 +3904,11 @@ function buildShowcase(modelId: string): ModelState {
         source: { kind: "builtin", libraryVersion: "showcase" },
       },
     },
-    { type: "assign_elements_to_group", groupId: "group-g058-trial", ids: ["g058-wall", "g058-station"] },
+    { type: "assign_elements_to_group", groupId: WALL_DEVICE_TRIAL_GROUP, ids: ["g058-wall", "g058-station"] },
     {
       type: "create_view", viewId: "view-g058-trial", name: "G-058 Retained wall device", viewType: "floor_plan",
       crop: { min: pt(527500, -520500), max: pt(530500, -519500) },
-      props: { level: "Level 1", scale: 6, discipline: "electrical", groupDisplay: { "group-g058-trial": "show" }, hiddenCategories: ["part_marks", "grids"] },
+      props: { level: "Level 1", scale: 6, discipline: "electrical", groupDisplay: { [WALL_DEVICE_TRIAL_GROUP]: "show" }, hiddenCategories: ["part_marks", "grids"] },
     },
     {
       type: "add_drawing_item", itemId: "tag-g058-station", ownerId: "view-g058-trial", shape: "tag",
