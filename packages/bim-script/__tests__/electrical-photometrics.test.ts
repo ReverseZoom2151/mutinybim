@@ -191,7 +191,7 @@ describe("@permitzip/bim-script electrical photometrics & egress kit", () => {
     expect(dts).toContain('export type RadiosityMethod = "patch_radiosity" | "cavity";');
     expect(dts).toContain('export type DaylightSkyModel = "cie_overcast" | "cie_clear" | "cie_intermediate";');
     expect(dts.includes('exitDoors?: "designated" | readonly string[]')).toBe(true);
-    const egress = searchReference("electrical.runEgressLightingCheck").find((hit) => hit.name === "electrical.runEgressLightingCheck");
+    const egress = searchReference("exitDoors").find((hit) => hit.name === "electrical.runEgressLightingCheck");
     expect(egress && "options" in egress ? egress.options : []).toContain("exitDoors");
     expect(dts).toContain("runDaylightAnalysis<T = unknown>(");
     expect(dts).toContain("exportRadiance<T = unknown>(");

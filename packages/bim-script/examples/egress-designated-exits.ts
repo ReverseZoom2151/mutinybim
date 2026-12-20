@@ -9,12 +9,15 @@ export default defineScript({
   run(ctx) {
     ctx.note({ publicNote: "Model a synthetic corridor to compare egress lighting sampled at every exterior door and at the designated exit only." });
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
-    const walls = building.walls(ctx, { level, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }, { x: units.ft(40), y: units.ft(8) }, { x: units.ft(0), y: units.ft(8) }], closed: true, thickness: units.in(6), height: units.ft(10) });
-    building.room(ctx, { level, number: "100", name: "Main Corridor", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }, { x: units.ft(40), y: units.ft(8) }, { x: units.ft(0), y: units.ft(8) }] });
+    // Put the example clear of the Showcase building so its rooms cannot mask the outdoor side of either door.
+    const at = (x: number, y: number) => ({ x: units.ft(730 + x), y: units.ft(730 + y) });
+    const outline = [at(0, 0), at(40, 0), at(40, 8), at(0, 8)];
+    const walls = building.walls(ctx, { level, points: outline, closed: true, thickness: units.in(6), height: units.ft(10) });
+    building.room(ctx, { level, number: "EX-68", name: "Main Corridor", outline });
     // Two exterior doors in the south wall: D1 is the designated exit, D2 is an ordinary door.
     const exit = building.door(ctx, { wall: walls.element(1), along: units.ft(8), width: units.in(36), mark: "D1" });
     building.door(ctx, { wall: walls.element(1), along: units.ft(30), width: units.in(36), mark: "D2" });
-    const em = equipment.place(ctx, { level, type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(8), y: units.ft(4) }, height: units.ft(9), mark: "EM1" });
+    const em = equipment.place(ctx, { level, type: "builtin:troffer-2x4-led-em@1", at: at(8, 4), height: units.ft(9), mark: "EM1" });
     electrical.setLuminaireIes(ctx, em, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });
 
     // On a model with the Openings add-on, exitDoors: "designated" picks the doors whose Designated exit is Yes.
