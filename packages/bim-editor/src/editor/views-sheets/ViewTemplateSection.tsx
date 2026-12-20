@@ -1,11 +1,12 @@
 'use client'
 
+import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { TooltipHint } from '../../ui/tooltip'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronRight, Lock, Plus, RefreshCw, Settings2, Trash2, Unlink } from 'lucide-react'
 import {
   KNOWN_VIEW_TEMPLATE_KERNEL_KEYS,
-  STANDARD_SCALES,
+  type UnitSystem,
   VIEW_TEMPLATE_LOCK_GROUP_KEYS,
   VIEW_TEMPLATE_LOCK_KEYS,
   disciplineLabel,
@@ -229,12 +230,12 @@ function buildTemplatePropsPatch(before: ViewProps, after: ViewProps): ViewProps
   return patch as ViewPropsPatch
 }
 
-function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey): string {
+function summarizeGroupProps(props: ViewProps, group: ViewTemplateLockKey, units: UnitSystem): string {
   switch (group) {
     case 'detail_level': {
       const parts: string[] = []
       if (props.detailLevel) parts.push(props.detailLevel.charAt(0).toUpperCase() + props.detailLevel.slice(1))
-      if (props.scale !== undefined) parts.push(scaleLabel(props.scale))
+      if (props.scale !== undefined) parts.push(scaleLabel(props.scale, units))
       return parts.length > 0 ? parts.join(' · ') : 'Default'
     }
     case 'visual_style': {
@@ -365,6 +366,7 @@ export interface ManageTemplateRequest {
 }
 
 interface ViewTemplateSectionProps {
+  readonly units: UnitSystem
   readonly view: ViewElement
   readonly resolvedProps: ViewProps
   readonly boundTemplate: ViewTemplateElement | null
@@ -385,6 +387,7 @@ interface ViewTemplateSectionProps {
  * - Manage existing templates (rename, edit locked groups and properties directly, sync settings from view, delete)
  */
 export function ViewTemplateSection({
+  units,
   view,
   resolvedProps,
   boundTemplate,
@@ -580,6 +583,7 @@ export function ViewTemplateSection({
 
       {manageOpen && (
         <ManageViewTemplatesDialog
+          units={units}
           view={view}
           resolvedProps={resolvedProps}
           boundTemplate={boundTemplate}
@@ -801,6 +805,7 @@ function CreateViewTemplateDialog({ view, resolvedProps, existingTemplates, subm
 }
 
 interface ManageDialogProps {
+  readonly units: UnitSystem
   readonly view: ViewElement
   readonly resolvedProps: ViewProps
   readonly boundTemplate: ViewTemplateElement | null
@@ -817,6 +822,7 @@ interface ManageDialogProps {
 }
 
 function ManageViewTemplatesDialog({
+  units,
   view,
   resolvedProps,
   boundTemplate,
@@ -1015,30 +1021,13 @@ function ManageViewTemplatesDialog({
           <div className="flex flex-col gap-3">
             <Field>
               <FieldLabel htmlFor="vt-prop-scale">Scale</FieldLabel>
-              <Select
-                value={draftProps.scale !== undefined ? String(draftProps.scale) : '__default__'}
+              <DrawingScaleSelect
+                id="vt-prop-scale"
+                units={units}
+                value={draftProps.scale}
                 disabled={!canEdit}
-                onValueChange={(v) => {
-                  const n = Number(v)
-                  if (Number.isFinite(n) && n > 0) patchDraft({ scale: n })
-                }}
-              >
-                <SelectTrigger id="vt-prop-scale" size="sm" data-testid="vt-prop-scale">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {draftProps.scale === undefined && (
-                      <SelectItem value="__default__">Keep view default</SelectItem>
-                    )}
-                    {STANDARD_SCALES.map((s) => (
-                      <SelectItem key={s.scale} value={String(s.scale)}>
-                        {s.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+                onChange={(scale) => patchDraft({ scale })}
+              />
             </Field>
             <LinesFields
               view={templateView}
@@ -1182,14 +1171,15 @@ function ManageViewTemplatesDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-3xl max-h-[85vh] overflow-y-auto" data-testid="manage-view-templates-dialog">
-        <DialogHeader>
+      <DialogContent className="flex flex-col sm:max-w-3xl max-h-[85vh] overflow-hidden" data-testid="manage-view-templates-dialog">
+        <DialogHeader className="shrink-0">
           <DialogTitle>Manage view templates</DialogTitle>
           <DialogDescription>
             Edit template properties directly across all bound views, adjust locked property groups, capture updates from the active view, or remove unused templates.
           </DialogDescription>
         </DialogHeader>
 
+        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         {templates.length === 0 ? (
           <div className="flex flex-col items-start gap-3 rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground" data-testid="vt-manage-empty">
             <p>This model has no view templates yet.</p>
@@ -1333,24 +1323,26 @@ function ManageViewTemplatesDialog({
                             isFocused ? 'border-foreground/40 bg-muted/20' : 'border-border/70 bg-background'
                           }`}
                         >
-                          <button
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="sm"
                             data-testid={`vt-prop-group-toggle-${key}`}
                             aria-expanded={isOpen}
                             onClick={() => toggleGroupOpen(key)}
-                            className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs hover:bg-muted/40"
+                            className="flex h-auto w-full items-center justify-between gap-2 rounded-none px-2.5 py-2 text-left text-xs hover:bg-muted/40"
                           >
                             <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
                               {isOpen ? (
-                                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                                <ChevronDown data-icon="inline-start" className="shrink-0 text-muted-foreground" aria-hidden />
                               ) : (
-                                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                                <ChevronRight data-icon="inline-start" className="shrink-0 text-muted-foreground" aria-hidden />
                               )}
                               <span className="truncate">{TEMPLATE_LOCK_LABELS[key]}</span>
                             </span>
                             <span className="flex shrink-0 items-center gap-1.5">
                               <span className="max-w-[11rem] truncate text-[11px] font-normal text-muted-foreground">
-                                {summarizeGroupProps(draftProps, key)}
+                                {summarizeGroupProps(draftProps, key, units)}
                               </span>
                               <Badge
                                 variant={isLocked ? 'secondary' : 'outline'}
@@ -1359,7 +1351,7 @@ function ManageViewTemplatesDialog({
                                 {isLocked ? 'Locked' : 'Unlocked'}
                               </Badge>
                             </span>
-                          </button>
+                          </Button>
                           {isOpen && (
                             <div
                               className="flex flex-col gap-2.5 border-t border-border/60 px-3 py-2.5"
@@ -1516,8 +1508,9 @@ function ManageViewTemplatesDialog({
             )}
           </div>
         )}
+        </div>
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 border-t border-border pt-3">
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
             Done
           </Button>

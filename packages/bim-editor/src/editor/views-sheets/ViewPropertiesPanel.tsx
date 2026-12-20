@@ -1,10 +1,13 @@
 'use client'
 
+import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeftRight, Box, ChevronsDownUp, ChevronsUpDown, Eye, FileText, Pencil, Scan, Undo2 } from 'lucide-react'
 import {
   elementsOfKind,
-  STANDARD_SCALES,
+  DEFAULT_PLAN_SCALE,
+  DEFAULT_UNIT_SYSTEM,
+  type UnitSystem,
   firstPartyServiceRegistry,
   VIEW_PROJECTIONS,
   type BimElement,
@@ -65,6 +68,7 @@ const SMALL_OBJECT_CHOICES_IN = [0, 3, 6, 12, 18] as const
 export type ViewDisplay = 'model' | 'drawing'
 
 interface Props {
+  readonly units?: UnitSystem
   readonly view: ViewElement
   readonly canEdit: boolean
   readonly blockedReason: string
@@ -163,7 +167,7 @@ function hiddenElementLabel(elements: ModelState['elements'] | undefined, id: st
   return id
 }
 
-export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, onSelectElement }: Props) {
+export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, onSelectElement }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [manageTemplateReq, setManageTemplateReq] = useState<ManageTemplateRequest | null>(null)
   const quick = useQuickViewProps(saved, setError)
@@ -182,7 +186,8 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
   const disabledHint = canEdit ? undefined : blockedReason
   const lockHint = (group: ViewTemplateLockKey) =>
     locked.has(group) && boundTemplate ? `Controlled by view template "${boundTemplate.name}". Edit template or detach to change here.` : disabledHint
-  const send = (patch: ViewPropsPatch, label: string): string | null => submit({ type: 'set_view_properties', viewId: view.id, props: patch }, label)
+  const send = (patch: ViewPropsPatch, label: string): string | null =>
+    submit({ type: 'set_view_properties', viewId: view.id, props: patch, ...(view.viewType === 'schedule' ? { keepViewportCenter: true } : {}) }, label)
   const set = (patch: ViewPropsPatch, label: string) => setError(send(patch, label))
   const applyTemplate = (templateId: string | null) =>
     set({ viewTemplateId: templateId }, templateId === null ? 'detach view template' : 'apply view template')
@@ -379,6 +384,7 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
       <LayoutSection surface={PROPERTIES_SURFACE} id="vp-general" title="General & scale">
         {!props.diagram && (
           <ViewTemplateSection
+            units={units}
             view={view}
             resolvedProps={props}
             boundTemplate={boundTemplate}
@@ -394,20 +400,13 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
         {view.viewType !== 'three_d' && !props.diagram && (
           <Field className={PROPERTY_ROW}>
             <FieldLabel className="text-xs" htmlFor="vp-view-scale">Scale</FieldLabel>
-            <Select value={String(props.scale ?? 48)} onValueChange={(v) => set({ scale: Number(v) }, 'change the scale')} disabled={!canEdit || locked.has('detail_level')}>
-              <SelectTrigger id="vp-view-scale" size="sm" data-testid="vp-view-scale">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {STANDARD_SCALES.map((s) => (
-                    <SelectItem key={s.scale} value={String(s.scale)}>
-                      {s.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+            <DrawingScaleSelect
+              id="vp-view-scale"
+              units={units}
+              value={props.scale ?? DEFAULT_PLAN_SCALE}
+              onChange={(scale) => set({ scale }, 'change the scale')}
+              disabled={!canEdit || locked.has('detail_level')}
+            />
             {lockHint('detail_level') && <FieldDescription className="col-span-full text-xs">{lockHint('detail_level')}</FieldDescription>}
           </Field>
         )}

@@ -8,7 +8,7 @@
  * for tests, JSON file for local disk-backed servers, or Postgres/Supabase in
  * hosted deployments).
  *
- * Exposes `handleNodeRequest(req, res, opts?)` so both the hosted web app and
+ * Exposes `handleNodeRequest(req, res, opts)` so both the hosted web app and
  * local development servers can mount identical `/api/library/*` endpoints.
  */
 import { createHash, randomUUID } from "node:crypto";
@@ -127,18 +127,19 @@ export interface LibraryMaterialFilter {
 }
 
 export interface LibraryAssetRepository {
+  blobUsage(userId: string | null): Promise<{ account: number; total: number }>;
   getBlob(sha256: string): Promise<StoredLibraryBlob | null>;
   getBlobByStorageKey(storageKey: string): Promise<StoredLibraryBlob | null>;
   saveBlob(blob: StoredLibraryBlob): Promise<StoredLibraryBlob>;
 
   getVisualAsset(id: string): Promise<StoredLibraryVisualAsset | null>;
   listVisualAssets(filter?: LibraryVisualAssetFilter): Promise<readonly StoredLibraryVisualAsset[]>;
-  saveVisualAsset(asset: StoredLibraryVisualAsset): Promise<StoredLibraryVisualAsset>;
+  saveVisualAsset(asset: StoredLibraryVisualAsset, previous: StoredLibraryVisualAsset | null): Promise<StoredLibraryVisualAsset>;
   incrementVisualAssetDownload(id: string): Promise<number | null>;
 
   getMaterial(id: string): Promise<StoredLibraryMaterial | null>;
   listMaterials(filter?: LibraryMaterialFilter): Promise<readonly StoredLibraryMaterial[]>;
-  saveMaterial(material: StoredLibraryMaterial): Promise<StoredLibraryMaterial>;
+  saveMaterial(material: StoredLibraryMaterial, previous: StoredLibraryMaterial | null): Promise<StoredLibraryMaterial>;
   incrementMaterialDownload(id: string): Promise<number | null>;
 }
 
@@ -199,20 +200,35 @@ export interface SaveLibraryMaterialInput {
 }
 
 export interface LibraryNodeRequestOptions {
-  readonly actorUserId?: string | null;
+  readonly actorUserId: string;
   readonly actorTeamId?: string | null;
-  readonly authorizeWrite?: (
+  readonly authorizeWrite: (
     req: IncomingMessage,
     scope?: LibraryScope,
   ) => Promise<{ readonly ok: true } | { readonly ok: false; readonly status: number; readonly error: string }>;
   readonly basePath?: string;
 }
 
-export interface LibraryAssetStoreOptions {
-  readonly store: ObjectStore;
-  readonly repo: LibraryAssetRepository;
-  readonly publicBlobUrlPrefix?: string;
+/** A durable repository can require one transaction for usage and blob publication. */
+export type LibraryCatalog = Omit<LibraryAssetRepository, "blobUsage" | "saveBlob">;
+export interface LibraryBlobClaims {
+  claimBlob(user: string, blob: StoredLibraryBlob, put: () => Promise<void>): Promise<boolean>;
+  ownsBlob(user: string, hash: string): Promise<boolean>;
 }
+export interface LibraryBlobStore {
+  get: ObjectStore["get"];
+  put(key: string, bytes: Uint8Array, options: { contentType: string; ifAbsent: true }): ReturnType<ObjectStore["put"]>;
+}
+export type LibraryAssetStoreOptions = {
+  readonly store: ObjectStore | { readonly blobs: LibraryBlobStore };
+  readonly publicBlobUrlPrefix?: string;
+  readonly blobLimits?: { readonly account: number; readonly total: number };
+  /** Additional check for a volume shared with other services. */
+  readonly hasSpace?: (bytes: number) => Promise<boolean>;
+} & (
+  | { readonly repo: LibraryAssetRepository; readonly claims?: undefined }
+  | { readonly repo: LibraryCatalog; readonly claims: LibraryBlobClaims }
+);
 
 export interface LibraryAssetStore {
   uploadBlob(input: LibraryBlobUploadInput): Promise<LibraryBlobUploadResult>;
@@ -223,14 +239,14 @@ export interface LibraryAssetStore {
   listMaterials(filter?: LibraryMaterialFilter): Promise<readonly StoredLibraryMaterial[]>;
   saveMaterial(input: SaveLibraryMaterialInput): Promise<StoredLibraryMaterial>;
   recordMaterialDownload(id: string): Promise<number | null>;
-  handleNodeRequest(req: IncomingMessage, res: ServerResponse, opts?: LibraryNodeRequestOptions): Promise<boolean>;
+  handleNodeRequest(req: IncomingMessage, res: ServerResponse, opts: LibraryNodeRequestOptions): Promise<boolean>;
 }
 
 export type LibraryBlobValidationResult =
   | { readonly ok: true; readonly normalizedContentType: string }
   | { readonly ok: false; readonly error: string };
 
-/** Validation failure carrying an HTTP status code (400 or 413). */
+/** Request refusal carrying an HTTP status code. */
 export class LibraryValidationError extends Error {
   readonly statusCode: number;
 
@@ -469,6 +485,8 @@ export function toMaterialDef(material: StoredLibraryMaterial): MaterialDef {
     ...(num("specificHeatJPerKgK") !== undefined ? { specificHeatJPerKgK: num("specificHeatJPerKgK") } : {}),
     ...(num("shgc") !== undefined ? { shgc: num("shgc") } : {}),
     ...(num("reflectance") !== undefined ? { reflectance: num("reflectance") } : {}),
+    ...(num("solarReflectance") !== undefined ? { solarReflectance: num("solarReflectance") } : {}),
+    ...(num("thermalEmittance") !== undefined ? { thermalEmittance: num("thermalEmittance") } : {}),
     ...(num("visibleTransmittance") !== undefined ? { visibleTransmittance: num("visibleTransmittance") } : {}),
     ...(num("clearcoat") !== undefined ? { clearcoat: num("clearcoat") } : {}),
     ...(num("clearcoatRoughness") !== undefined ? { clearcoatRoughness: num("clearcoatRoughness") } : {}),
@@ -514,13 +532,12 @@ function matchesViewer(
   if (!viewer) return true;
   if (item.scope === "community") return true;
   if (item.scope === "firm") {
-    if (item.teamId === null) return true;
-    return viewer.teamId != null && item.teamId === viewer.teamId;
+    return !!viewer.teamId && item.teamId === viewer.teamId;
   }
   return viewer.userId != null && item.ownerUserId === viewer.userId;
 }
 
-function filterVisualAssets(
+export function filterVisualAssets(
   items: Iterable<StoredLibraryVisualAsset>,
   filter?: LibraryVisualAssetFilter,
 ): readonly StoredLibraryVisualAsset[] {
@@ -552,7 +569,7 @@ function filterVisualAssets(
   return out;
 }
 
-function filterMaterials(
+export function filterMaterials(
   items: Iterable<StoredLibraryMaterial>,
   filter?: LibraryMaterialFilter,
 ): readonly StoredLibraryMaterial[] {
@@ -590,20 +607,54 @@ interface RepositorySnapshot {
   readonly materials: readonly StoredLibraryMaterial[];
 }
 
+// Compare the exact immutable snapshot read by the caller, including a
+// missing row for creates. No await between comparison and replacement.
+function replaceRow<T extends StoredLibraryVisualAsset | StoredLibraryMaterial>(
+  rows: Map<string, T>, row: T, previous: T | null,
+): void {
+  if ((rows.get(row.id) ?? null) !== previous) {
+    throw new LibraryValidationError("Library entry changed. Reload and try again.", 409);
+  }
+  if (previous && (row.ownerUserId !== previous.ownerUserId || row.scope !== previous.scope ||
+      (row.scope === "firm" && row.teamId !== previous.teamId))) {
+    throw new LibraryValidationError("Cannot change library ownership or scope.", 403);
+  }
+  rows.set(row.id, row);
+}
+
+// Include a minimum charge for small files, their inodes and index entries.
+const blobCharge = (bytes: number) => Math.max(bytes, 64 * 1024);
+
 class MemoryState {
+  private totalBytes = 0;
+  private readonly userBytes = new Map<string | null, number>();
+
+  blobUsage(userId: string | null) {
+    return { account: this.userBytes.get(userId) ?? 0, total: this.totalBytes };
+  }
+
+  indexBlob(blob: StoredLibraryBlob): void {
+    const charge = blobCharge(blob.sizeBytes);
+    this.userBytes.set(blob.uploadedBy, this.blobUsage(blob.uploadedBy).account + charge);
+    this.totalBytes += charge;
+    this.blobs.set(blob.sha256, blob);
+    this.blobsByKey.set(blob.storageKey, blob);
+  }
+
   readonly blobs = new Map<string, StoredLibraryBlob>();
   readonly blobsByKey = new Map<string, StoredLibraryBlob>();
   readonly visualAssets = new Map<string, StoredLibraryVisualAsset>();
   readonly materials = new Map<string, StoredLibraryMaterial>();
 
   load(snapshot: RepositorySnapshot): void {
+    this.totalBytes = 0;
+    this.userBytes.clear();
     this.blobs.clear();
     this.blobsByKey.clear();
     this.visualAssets.clear();
     this.materials.clear();
     for (const blob of snapshot.blobs) {
-      this.blobs.set(blob.sha256, blob);
-      this.blobsByKey.set(blob.storageKey, blob);
+      this.indexBlob(blob);
     }
     for (const asset of snapshot.visualAssets) {
       this.visualAssets.set(asset.id, asset);
@@ -627,6 +678,9 @@ class MemoryState {
 export function createInMemoryLibraryAssetRepository(): LibraryAssetRepository {
   const state = new MemoryState();
   return {
+    async blobUsage(userId) {
+      return state.blobUsage(userId);
+    },
     async getBlob(sha256) {
       return state.blobs.get(sha256.toLowerCase()) ?? null;
     },
@@ -636,8 +690,7 @@ export function createInMemoryLibraryAssetRepository(): LibraryAssetRepository {
     async saveBlob(blob) {
       const existing = state.blobs.get(blob.sha256);
       if (existing) return existing;
-      state.blobs.set(blob.sha256, blob);
-      state.blobsByKey.set(blob.storageKey, blob);
+      state.indexBlob(blob);
       return blob;
     },
     async getVisualAsset(id) {
@@ -646,8 +699,8 @@ export function createInMemoryLibraryAssetRepository(): LibraryAssetRepository {
     async listVisualAssets(filter) {
       return filterVisualAssets(state.visualAssets.values(), filter);
     },
-    async saveVisualAsset(asset) {
-      state.visualAssets.set(asset.id, asset);
+    async saveVisualAsset(asset, previous) {
+      replaceRow(state.visualAssets, asset, previous);
       return asset;
     },
     async incrementVisualAssetDownload(id) {
@@ -667,8 +720,8 @@ export function createInMemoryLibraryAssetRepository(): LibraryAssetRepository {
     async listMaterials(filter) {
       return filterMaterials(state.materials.values(), filter);
     },
-    async saveMaterial(material) {
-      state.materials.set(material.id, material);
+    async saveMaterial(material, previous) {
+      replaceRow(state.materials, material, previous);
       return material;
     },
     async incrementMaterialDownload(id) {
@@ -739,6 +792,10 @@ export function createJsonFileLibraryAssetRepository(filePath: string): LibraryA
   }
 
   return {
+    async blobUsage(userId) {
+      await ensureLoaded();
+      return state.blobUsage(userId);
+    },
     async getBlob(sha256) {
       await ensureLoaded();
       return state.blobs.get(sha256.toLowerCase()) ?? null;
@@ -751,8 +808,7 @@ export function createJsonFileLibraryAssetRepository(filePath: string): LibraryA
       await ensureLoaded();
       const existing = state.blobs.get(blob.sha256);
       if (existing) return existing;
-      state.blobs.set(blob.sha256, blob);
-      state.blobsByKey.set(blob.storageKey, blob);
+      state.indexBlob(blob);
       await persist();
       return blob;
     },
@@ -764,9 +820,9 @@ export function createJsonFileLibraryAssetRepository(filePath: string): LibraryA
       await ensureLoaded();
       return filterVisualAssets(state.visualAssets.values(), filter);
     },
-    async saveVisualAsset(asset) {
+    async saveVisualAsset(asset, previous) {
       await ensureLoaded();
-      state.visualAssets.set(asset.id, asset);
+      replaceRow(state.visualAssets, asset, previous);
       await persist();
       return asset;
     },
@@ -791,9 +847,9 @@ export function createJsonFileLibraryAssetRepository(filePath: string): LibraryA
       await ensureLoaded();
       return filterMaterials(state.materials.values(), filter);
     },
-    async saveMaterial(material) {
+    async saveMaterial(material, previous) {
       await ensureLoaded();
-      state.materials.set(material.id, material);
+      replaceRow(state.materials, material, previous);
       await persist();
       return material;
     },
@@ -902,7 +958,7 @@ function parseLimitParam(raw: string | null): number | undefined {
  */
 export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): LibraryAssetStore {
   const blobFolderKey = valueOrThrow(parseObjectKey(BLOB_FOLDER_PREFIX));
-  const blobStore = scopedObjectStore(opts.store, blobFolderKey);
+  const blobStore: LibraryBlobStore = "blobs" in opts.store ? opts.store.blobs : scopedObjectStore(opts.store, blobFolderKey);
   const blobUrlPrefix = (opts.publicBlobUrlPrefix ?? "/api/library/blobs").replace(/\/+$/, "");
 
   const urlForStorageKey = (storageKey: string): string => {
@@ -912,7 +968,18 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
     return `${blobUrlPrefix}/${fileName}`;
   };
 
-  async function uploadBlob(input: LibraryBlobUploadInput): Promise<LibraryBlobUploadResult> {
+  // The JSON store has a single writer. Serialize admission through persistence
+  // so competing uploads cannot both spend the last available bytes.
+  const limits = opts.blobLimits ?? { account: 128 * 1024 ** 2, total: 1024 ** 3 };
+  let uploads = Promise.resolve();
+  let receiving = 0;
+  function uploadBlob(input: LibraryBlobUploadInput): Promise<LibraryBlobUploadResult> {
+    const result = uploads.then(() => storeBlob(input));
+    uploads = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  async function storeBlob(input: LibraryBlobUploadInput): Promise<LibraryBlobUploadResult> {
     const rawContentType = input.contentType?.trim() || inferContentTypeFromFilename(input.filename) || "";
     const validation = validateLibraryBlobUpload(input.bytes, rawContentType);
     if (!validation.ok) {
@@ -925,13 +992,18 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
     const relativeKey = `${sha256}.${ext}`;
     const storageKey = `${BLOB_FOLDER_PREFIX}/${relativeKey}`;
 
-    const putResult = valueOrThrow(
-      await blobStore.put(relativeKey, input.bytes, {
-        contentType: validation.normalizedContentType,
-        ifAbsent: true,
-      }),
-    );
-
+    if (opts.claims) {
+      const uploadedBy = input.uploadedBy;
+      if (!uploadedBy) throw new LibraryValidationError("Sign in to upload.", 403);
+      const blob = { sha256, storageKey, uploadedBy, sizeBytes: input.bytes.byteLength,
+        createdAt: new Date().toISOString(), contentType: validation.normalizedContentType };
+      const accepted = await opts.claims.claimBlob(uploadedBy, blob, async () => {
+        valueOrThrow(await blobStore.put(relativeKey, input.bytes, { contentType: blob.contentType, ifAbsent: true }));
+      });
+      if (!accepted) throw new LibraryValidationError("Not enough space or this upload is still pending.", 409);
+      // Never return another uploader's identity, timestamp or deduplication status.
+      return { blob, url: urlForStorageKey(storageKey), deduplicated: false };
+    }
     const existing = await opts.repo.getBlob(sha256);
     if (existing) {
       return {
@@ -940,6 +1012,22 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
         deduplicated: true,
       };
     }
+
+    const charge = blobCharge(input.bytes.byteLength);
+    const usage = await opts.repo.blobUsage(input.uploadedBy ?? null);
+    if (usage.account + charge > limits.account) {
+      throw new LibraryValidationError("Account library storage limit reached.", 413);
+    }
+    if (usage.total + charge > limits.total || (opts.hasSpace && !await opts.hasSpace(charge))) {
+      throw new LibraryValidationError("Library storage is full.", 507);
+    }
+
+    const putResult = valueOrThrow(
+      await blobStore.put(relativeKey, input.bytes, {
+        contentType: validation.normalizedContentType,
+        ifAbsent: true,
+      }),
+    );
 
     const saved = await opts.repo.saveBlob({
       sha256,
@@ -1029,7 +1117,22 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
     return opts.repo.listVisualAssets(filter);
   }
 
-  async function saveVisualAsset(input: SaveLibraryVisualAssetInput): Promise<StoredLibraryVisualAsset> {
+  // Trusted imports may assign stable IDs. HTTP creates always generate one.
+  type SaveMode = "internal" | "create" | "update";
+  function checkSave(
+    mode: SaveMode,
+    existing: StoredLibraryVisualAsset | StoredLibraryMaterial | null,
+    input: SaveLibraryVisualAssetInput | SaveLibraryMaterialInput,
+  ): void {
+    if (mode === "create" && existing) throw new LibraryValidationError("Library ID conflict.", 409);
+    if (mode === "update" && (!existing || existing.ownerUserId !== input.ownerUserId ||
+      existing.scope !== input.scope || (existing.scope === "firm" && existing.teamId !== input.teamId))) {
+      // Missing and inaccessible IDs are indistinguishable.
+      throw new LibraryValidationError("Library entry not found.", 404);
+    }
+  }
+
+  async function saveVisualAsset(input: SaveLibraryVisualAssetInput, mode: SaveMode = "internal"): Promise<StoredLibraryVisualAsset> {
     const scope = input.scope ?? "personal";
     if (!isLibraryScope(scope)) {
       throw new LibraryValidationError(`Invalid scope "${String(input.scope)}". Expected personal, firm, or community.`);
@@ -1041,6 +1144,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
 
     const id = input.id?.trim() || `asset-${randomUUID()}`;
     const existing = await opts.repo.getVisualAsset(id);
+    checkSave(mode, existing, input);
     const domain = input.domain?.trim() || "general";
     const category = input.category?.trim() || "general";
     const license = input.license?.trim() || "Apache-2.0";
@@ -1050,6 +1154,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       throw new LibraryValidationError("blobSha256 must be a 64-character lowercase hex SHA-256 digest.");
     }
 
+    if (blobSha256 && opts.claims && (!input.ownerUserId || !await opts.claims.ownsBlob(input.ownerUserId, blobSha256))) {
+      throw new LibraryValidationError("Blob not found.", 404);
+    }
     let uri = input.uri?.trim() ?? "";
     if (!uri && blobSha256) {
       const blob = await opts.repo.getBlob(blobSha256);
@@ -1064,7 +1171,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       id,
       scope,
       ownerUserId: input.ownerUserId ?? existing?.ownerUserId ?? null,
-      teamId: input.teamId ?? existing?.teamId ?? null,
+      teamId: scope === "firm" ? input.teamId ?? existing?.teamId ?? null : null,
       name,
       domain,
       category,
@@ -1084,7 +1191,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       throw new LibraryValidationError(problems[0]!);
     }
 
-    return opts.repo.saveVisualAsset(record);
+    return opts.repo.saveVisualAsset(record, existing);
   }
 
   async function recordVisualAssetDownload(id: string): Promise<number | null> {
@@ -1097,7 +1204,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
     return opts.repo.listMaterials(filter);
   }
 
-  async function saveMaterial(input: SaveLibraryMaterialInput): Promise<StoredLibraryMaterial> {
+  async function saveMaterial(input: SaveLibraryMaterialInput, mode: SaveMode = "internal"): Promise<StoredLibraryMaterial> {
     const scope = input.scope ?? "personal";
     if (!isLibraryScope(scope)) {
       throw new LibraryValidationError(`Invalid scope "${String(input.scope)}". Expected personal, firm, or community.`);
@@ -1117,6 +1224,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
 
     const id = input.id?.trim() || `mat-${randomUUID()}`;
     const existing = await opts.repo.getMaterial(id);
+    checkSave(mode, existing, input);
     const category = input.category?.trim() || "general";
     const license = input.license?.trim() || "Apache-2.0";
     const author = input.author?.trim() ? input.author.trim() : null;
@@ -1126,7 +1234,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       id,
       scope,
       ownerUserId: input.ownerUserId ?? existing?.ownerUserId ?? null,
-      teamId: input.teamId ?? existing?.teamId ?? null,
+      teamId: scope === "firm" ? input.teamId ?? existing?.teamId ?? null : null,
       name,
       category,
       baseColor,
@@ -1147,7 +1255,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       throw new LibraryValidationError(problems[0]!);
     }
 
-    return opts.repo.saveMaterial(record);
+    return opts.repo.saveMaterial(record, existing);
   }
 
   async function recordMaterialDownload(id: string): Promise<number | null> {
@@ -1159,7 +1267,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
   async function handleNodeRequest(
     req: IncomingMessage,
     res: ServerResponse,
-    reqOpts?: LibraryNodeRequestOptions,
+    reqOpts: LibraryNodeRequestOptions,
   ): Promise<boolean> {
     const basePath = (reqOpts?.basePath ?? "/api/library").replace(/\/+$/, "");
     const rawUrl = req.url ?? "/";
@@ -1177,10 +1285,36 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
 
     const subPath = pathname.slice(basePath.length);
     const method = (req.method ?? "GET").toUpperCase();
-    const viewer: LibraryViewerContext | undefined =
-      reqOpts && (reqOpts.actorUserId !== undefined || reqOpts.actorTeamId !== undefined)
-        ? { userId: reqOpts.actorUserId ?? null, teamId: reqOpts.actorTeamId ?? null }
-        : undefined;
+    if (!reqOpts?.actorUserId?.trim()) {
+      sendJson(res, 401, { error: "Sign in to use the library." });
+      return true;
+    }
+    const actor = reqOpts.actorUserId;
+    const viewer = { userId: actor, teamId: reqOpts.actorTeamId ?? null };
+
+    async function authorize(scope?: LibraryScope): Promise<void> {
+      if (!reqOpts.authorizeWrite) throw new LibraryValidationError("Library writes are disabled.", 403);
+      const auth = await reqOpts.authorizeWrite(req, scope);
+      if (!auth.ok) throw new LibraryValidationError(auth.error, auth.status);
+    }
+
+    async function catalogWrite(body: Record<string, unknown>): Promise<{
+      id?: string; scope: LibraryScope; ownerUserId: string; teamId: string | null;
+    }> {
+      const scope = body.scope === undefined ? "personal" : body.scope;
+      if (!isLibraryScope(scope)) throw new LibraryValidationError("Invalid library scope.");
+      await authorize(scope);
+      const teamId = scope === "firm" ? viewer.teamId : null;
+      if ((scope === "firm" && !teamId?.trim()) ||
+          (body.teamId !== undefined && body.teamId !== teamId) ||
+          (body.ownerUserId !== undefined && body.ownerUserId !== actor)) {
+        throw new LibraryValidationError("Invalid library owner or team.", 403);
+      }
+      if (body.id !== undefined && (typeof body.id !== "string" || !body.id.trim())) {
+        throw new LibraryValidationError("Invalid library ID.");
+      }
+      return { id: body.id?.trim(), scope, ownerUserId: actor, teamId };
+    }
 
     try {
       // POST /api/library/blobs
@@ -1189,44 +1323,45 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
           sendJson(res, 405, { error: "Method not allowed." });
           return true;
         }
-        if (reqOpts?.authorizeWrite) {
-          const auth = await reqOpts.authorizeWrite(req);
-          if (!auth.ok) {
-            sendJson(res, auth.status, { error: auth.error });
-            return true;
-          }
-        }
-        const headerType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : "";
-        const normalizedHeader = normalizeMimeType(headerType);
-        let bytes: Uint8Array;
-        let contentType: string;
-        let filename: string | undefined;
+        await authorize();
+        // Bound simultaneous request buffers, including base64 bodies.
+        if (receiving >= 4) throw new LibraryValidationError("Library uploads are busy.", 429);
+        receiving++;
+        try {
+          const headerType = typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : "";
+          const normalizedHeader = normalizeMimeType(headerType);
+          let bytes: Uint8Array;
+          let contentType: string;
+          let filename: string | undefined;
 
-        if (normalizedHeader === "application/json") {
-          const body = await readJsonBody(req, MAX_BASE64_BLOB_JSON_BYTES);
-          if (typeof body.dataBase64 !== "string" || body.dataBase64.trim() === "") {
-            throw new LibraryValidationError("JSON blob upload requires a non-empty dataBase64 string.");
+          if (normalizedHeader === "application/json") {
+            const body = await readJsonBody(req, MAX_BASE64_BLOB_JSON_BYTES);
+            if (typeof body.dataBase64 !== "string" || body.dataBase64.trim() === "") {
+              throw new LibraryValidationError("JSON blob upload requires a non-empty dataBase64 string.");
+            }
+            bytes = new Uint8Array(Buffer.from(body.dataBase64, "base64"));
+            contentType = typeof body.contentType === "string" ? body.contentType : "";
+            filename = typeof body.filename === "string" ? body.filename : undefined;
+          } else {
+            bytes = await readRequestBytes(req, MAX_GLB_UPLOAD_BYTES + 1);
+            contentType = headerType;
+            const xFile = req.headers["x-filename"];
+            filename =
+              typeof xFile === "string" && xFile.trim() !== ""
+                ? xFile.trim()
+                : parsedUrl.searchParams.get("filename") ?? undefined;
           }
-          bytes = new Uint8Array(Buffer.from(body.dataBase64, "base64"));
-          contentType = typeof body.contentType === "string" ? body.contentType : "";
-          filename = typeof body.filename === "string" ? body.filename : undefined;
-        } else {
-          bytes = await readRequestBytes(req, MAX_GLB_UPLOAD_BYTES + 1);
-          contentType = headerType;
-          const xFile = req.headers["x-filename"];
-          filename =
-            typeof xFile === "string" && xFile.trim() !== ""
-              ? xFile.trim()
-              : parsedUrl.searchParams.get("filename") ?? undefined;
-        }
 
-        const uploaded = await uploadBlob({
-          bytes,
-          contentType,
-          filename,
-          uploadedBy: reqOpts?.actorUserId ?? null,
-        });
-        sendJson(res, uploaded.deduplicated ? 200 : 201, uploaded);
+          const uploaded = await uploadBlob({
+            bytes,
+            contentType,
+            filename,
+            uploadedBy: actor,
+          });
+          sendJson(res, uploaded.deduplicated ? 200 : 201, uploaded);
+        } finally {
+          receiving--;
+        }
         return true;
       }
 
@@ -1246,6 +1381,13 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
           sendJson(res, 400, { error: "Invalid blob key." });
           return true;
         }
+        if (opts.claims) {
+          const hash = SHA256_RE.test(decoded) ? decoded : BLOB_FILENAME_RE.exec(decoded)?.[1];
+          if (!hash || !await opts.claims.ownsBlob(actor, hash)) {
+            sendJson(res, 404, { error: "Blob not found." });
+            return true;
+          }
+        }
         const blob = await readBlob(decoded);
         if (!blob) {
           sendJson(res, 404, { error: "Blob not found." });
@@ -1254,7 +1396,7 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
         res.writeHead(200, {
           "content-type": blob.contentType,
           "content-length": String(blob.sizeBytes),
-          "cache-control": "public, max-age=31536000, immutable",
+          "cache-control": opts.claims ? "private, no-store" : "public, max-age=31536000, immutable",
           etag: `"${blob.sha256}"`,
           "x-content-type-options": "nosniff",
         });
@@ -1279,39 +1421,16 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
             ownerUserId: sp.get("ownerUserId") ?? undefined,
             teamId: sp.get("teamId") ?? undefined,
             limit: parseLimitParam(sp.get("limit")),
-            ...(viewer ? { viewer } : {}),
+            viewer,
           });
           sendJson(res, 200, { assets });
           return true;
         }
         if (method === "POST") {
           const body = await readJsonBody(req);
-          const requestedScope = body.scope === undefined ? "personal" : body.scope;
-          if (!isLibraryScope(requestedScope)) {
-            throw new LibraryValidationError(`Invalid scope "${String(requestedScope)}".`);
-          }
-          if (reqOpts?.authorizeWrite) {
-            const auth = await reqOpts.authorizeWrite(req, requestedScope);
-            if (!auth.ok) {
-              sendJson(res, auth.status, { error: auth.error });
-              return true;
-            }
-          }
+          const identity = await catalogWrite(body);
           const asset = await saveVisualAsset({
-            id: typeof body.id === "string" ? body.id : undefined,
-            scope: requestedScope,
-            ownerUserId:
-              reqOpts?.actorUserId !== undefined
-                ? reqOpts.actorUserId
-                : typeof body.ownerUserId === "string"
-                  ? body.ownerUserId
-                  : null,
-            teamId:
-              reqOpts?.actorTeamId !== undefined
-                ? reqOpts.actorTeamId
-                : typeof body.teamId === "string"
-                  ? body.teamId
-                  : null,
+            ...identity,
             name: typeof body.name === "string" ? body.name : "",
             domain: typeof body.domain === "string" ? body.domain : undefined,
             category: typeof body.category === "string" ? body.category : undefined,
@@ -1321,8 +1440,8 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
             blobSha256: typeof body.blobSha256 === "string" ? body.blobSha256 : null,
             uri: typeof body.uri === "string" ? body.uri : undefined,
             metadata: isRecord(body.metadata) ? body.metadata : undefined,
-          });
-          sendJson(res, 201, { asset });
+          }, identity.id ? "update" : "create");
+          sendJson(res, identity.id ? 200 : 201, { asset });
           return true;
         }
         sendJson(res, 405, { error: "Method not allowed." });
@@ -1341,7 +1460,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
           sendJson(res, 400, { error: "Invalid asset id." });
           return true;
         }
-        const downloadCount = await recordVisualAssetDownload(id);
+        await authorize();
+        const entry = await opts.repo.getVisualAsset(id.trim());
+        const downloadCount = entry && matchesViewer(entry, viewer) ? await recordVisualAssetDownload(entry.id) : null;
         if (downloadCount === null) {
           sendJson(res, 404, { error: "Visual asset not found." });
           return true;
@@ -1371,39 +1492,16 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
             ownerUserId: sp.get("ownerUserId") ?? undefined,
             teamId: sp.get("teamId") ?? undefined,
             limit: parseLimitParam(sp.get("limit")),
-            ...(viewer ? { viewer } : {}),
+            viewer,
           });
           sendJson(res, 200, { materials });
           return true;
         }
         if (method === "POST") {
           const body = await readJsonBody(req);
-          const requestedScope = body.scope === undefined ? "personal" : body.scope;
-          if (!isLibraryScope(requestedScope)) {
-            throw new LibraryValidationError(`Invalid scope "${String(requestedScope)}".`);
-          }
-          if (reqOpts?.authorizeWrite) {
-            const auth = await reqOpts.authorizeWrite(req, requestedScope);
-            if (!auth.ok) {
-              sendJson(res, auth.status, { error: auth.error });
-              return true;
-            }
-          }
+          const identity = await catalogWrite(body);
           const material = await saveMaterial({
-            id: typeof body.id === "string" ? body.id : undefined,
-            scope: requestedScope,
-            ownerUserId:
-              reqOpts?.actorUserId !== undefined
-                ? reqOpts.actorUserId
-                : typeof body.ownerUserId === "string"
-                  ? body.ownerUserId
-                  : null,
-            teamId:
-              reqOpts?.actorTeamId !== undefined
-                ? reqOpts.actorTeamId
-                : typeof body.teamId === "string"
-                  ? body.teamId
-                  : null,
+            ...identity,
             name: typeof body.name === "string" ? body.name : "",
             category: typeof body.category === "string" ? body.category : undefined,
             baseColor: typeof body.baseColor === "string" ? body.baseColor : undefined,
@@ -1415,8 +1513,8 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
             license: typeof body.license === "string" ? body.license : undefined,
             author: typeof body.author === "string" ? body.author : null,
             metadata: isRecord(body.metadata) ? body.metadata : undefined,
-          });
-          sendJson(res, 201, { material });
+          }, identity.id ? "update" : "create");
+          sendJson(res, identity.id ? 200 : 201, { material });
           return true;
         }
         sendJson(res, 405, { error: "Method not allowed." });
@@ -1435,7 +1533,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
           sendJson(res, 400, { error: "Invalid material id." });
           return true;
         }
-        const downloadCount = await recordMaterialDownload(id);
+        await authorize();
+        const entry = await opts.repo.getMaterial(id.trim());
+        const downloadCount = entry && matchesViewer(entry, viewer) ? await recordMaterialDownload(entry.id) : null;
         if (downloadCount === null) {
           sendJson(res, 404, { error: "Material not found." });
           return true;
