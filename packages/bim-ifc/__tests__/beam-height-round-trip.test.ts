@@ -167,9 +167,9 @@ describe("a level beam keeps its height through an IFC round trip (#258)", () =>
     // S-601 adds two girder and two double-tee envelopes, each a plain rectangular sweep.
     const bay = originals.filter((e) => e.id.startsWith("pc-"));
     expect(bay.map((e) => e.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
-    // S-507's timber frame adds a plain rectangular beam along each side (#1513).
-    const timber = originals.filter((e) => e.id.startsWith("s507-"));
-    expect(timber.map((e) => e.id).sort()).toEqual(["s507-beam-1", "s507-beam-2", "s507-beam-3", "s507-beam-4"]);
+    // S-508's timber frame adds a plain rectangular beam along each side (#1513).
+    const timber = originals.filter((e) => e.id.startsWith("s508-"));
+    expect(timber.map((e) => e.id).sort()).toEqual(["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"]);
     expect(originals).toHaveLength(82);
     const { back, after, of } = landed(showcase, exported(showcase));
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });

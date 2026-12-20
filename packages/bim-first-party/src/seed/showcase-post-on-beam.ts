@@ -2,7 +2,7 @@
 import type { Command } from "@permitzip/bim-kernel";
 
 /**
- * S-507 (#1513): what a post stands on. A 12 ft square timber frame: a post on
+ * S-508 (#1513): what a post stands on. A 12 ft square timber frame: a post on
  * a footing at each corner, a beam along each side with its top at Level 2,
  * and five posts on Level 2. TP-5 to TP-8 stand over the corner posts. TP-9
  * stands in the middle of beam TB-1.
@@ -17,7 +17,7 @@ import type { Command } from "@permitzip/bim-kernel";
  * `struct.bearing_length` has nothing to report here. That rule is for precast
  * concrete: it doesn't check a timber seat.
  *
- * Synthetic, in its own group, shown only on S-507.
+ * Synthetic, in its own group, shown only on S-508.
  */
 
 const FT = 304.8;
@@ -31,17 +31,17 @@ const at = (x: number, y: number) => ({ x: Math.round(X0 + x * FT), y: Math.roun
 
 /** The frame's member ids (the load-path test counts the campus without them). */
 export const POST_ON_BEAM_IDS = {
-  footings: ["s507-ftg-1", "s507-ftg-2", "s507-ftg-3", "s507-ftg-4"],
-  groundPosts: ["s507-post-1", "s507-post-2", "s507-post-3", "s507-post-4"],
-  beams: ["s507-beam-1", "s507-beam-2", "s507-beam-3", "s507-beam-4"],
-  upperPosts: ["s507-post-5", "s507-post-6", "s507-post-7", "s507-post-8", "s507-post-9"],
+  footings: ["s508-ftg-1", "s508-ftg-2", "s508-ftg-3", "s508-ftg-4"],
+  groundPosts: ["s508-post-1", "s508-post-2", "s508-post-3", "s508-post-4"],
+  beams: ["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"],
+  upperPosts: ["s508-post-5", "s508-post-6", "s508-post-7", "s508-post-8", "s508-post-9"],
 } as const;
 /** Left out of S-101's footing schedule: it lists the campus's footings. */
 export const POST_ON_BEAM_FOOTING_MARKS = ["TF-1", "TF-2", "TF-3", "TF-4"] as const;
-export const POST_ON_BEAM_SHEET = "sheet-s507-post-on-beam";
-export const POST_ON_BEAM_PLAN_VIEW = "view-s507-plan";
-export const POST_ON_BEAM_SECTION_VIEW = "view-s507-section";
-const GROUP = "group-s507-post-on-beam";
+export const POST_ON_BEAM_SHEET = "sheet-s508-post-on-beam";
+export const POST_ON_BEAM_PLAN_VIEW = "view-s508-plan";
+export const POST_ON_BEAM_SECTION_VIEW = "view-s508-section";
+const GROUP = "group-s508-post-on-beam";
 
 export function showcasePostOnBeam(): readonly Command[] {
   const ids = POST_ON_BEAM_IDS;
@@ -56,7 +56,7 @@ export function showcasePostOnBeam(): readonly Command[] {
   const cutTag = (elementId: string, x: number, z: number) => tag(POST_ON_BEAM_SECTION_VIEW, elementId, (x + 3) * FT, z * FT);
   const upper = [...corners, [BAY_FT / 2, 0] as const];
   return [
-    { type: "create_group", groupId: GROUP, name: "S-507 Posts on Beams", description: "A timber frame with one post standing on a beam, shown only on S-507.", defaultVisibility: "hide" },
+    { type: "create_group", groupId: GROUP, name: "S-508 Posts on Beams", description: "A timber frame with one post standing on a beam, shown only on S-508.", defaultVisibility: "hide" },
     ...corners.flatMap(([x, y], i): Command[] => {
       const [x2, y2] = corners[(i + 1) % corners.length]!;
       return [
@@ -96,11 +96,11 @@ export function showcasePostOnBeam(): readonly Command[] {
     planTag(ids.upperPosts[4], BAY_FT / 2, 0.9), planTag(ids.beams[0], BAY_FT / 4, 0.9),
     cutTag(ids.groundPosts[0], 1.5, 5), cutTag(ids.groundPosts[1], BAY_FT - 1.5, 5), cutTag(ids.beams[0], BAY_FT / 2, 10.2),
     cutTag(ids.upperPosts[0], 1.5, 17), cutTag(ids.upperPosts[4], BAY_FT / 2 + 1.5, 17), cutTag(ids.upperPosts[1], BAY_FT - 1.5, 15),
-    { type: "create_sheet", sheetId: POST_ON_BEAM_SHEET, number: "S-507", name: "POSTS ON BEAMS", discipline: "structure", group: "Structural", sortOrder: 363 },
-    { type: "place_viewport", viewportId: "vp-s507-plan", sheetId: POST_ON_BEAM_SHEET, viewId: POST_ON_BEAM_PLAN_VIEW, center: { x: 170, y: 390 } },
-    { type: "place_viewport", viewportId: "vp-s507-section", sheetId: POST_ON_BEAM_SHEET, viewId: POST_ON_BEAM_SECTION_VIEW, center: { x: 170, y: 160 } },
+    { type: "create_sheet", sheetId: POST_ON_BEAM_SHEET, number: "S-508", name: "POSTS ON BEAMS", discipline: "structure", group: "Structural", sortOrder: 361.75 },
+    { type: "place_viewport", viewportId: "vp-s508-plan", sheetId: POST_ON_BEAM_SHEET, viewId: POST_ON_BEAM_PLAN_VIEW, center: { x: 170, y: 390 } },
+    { type: "place_viewport", viewportId: "vp-s508-section", sheetId: POST_ON_BEAM_SHEET, viewId: POST_ON_BEAM_SECTION_VIEW, center: { x: 170, y: 160 } },
     {
-      type: "create_text_note", itemId: "note-s507-posts", ownerId: POST_ON_BEAM_SHEET, at: { x: 340, y: 120 }, width: 300, textSize: 3,
+      type: "create_text_note", itemId: "note-s508-posts", ownerId: POST_ON_BEAM_SHEET, at: { x: 340, y: 120 }, width: 300, textSize: 3,
       paragraphs: [
         { runs: [{ text: "WHAT EACH POST STANDS ON (struct.column_on_beam)", bold: true }] },
         { runs: [{ text: "1. TP-1 TO TP-4 STAND ON FOOTINGS. TP-5 TO TP-8 STAND ON TP-1 TO TP-4. NOTHING IS REPORTED FOR THEM." }] },

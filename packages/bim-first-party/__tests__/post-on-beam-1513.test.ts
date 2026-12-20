@@ -185,6 +185,33 @@ describe("struct.column_on_beam names the beam a post stands on", () => {
     expect(at(36, 45)).toEqual([standsOn(["BC"])]);
   });
 
+  it("measures the gap at a sloped beam's actual end, not an extension through the post centre", () => {
+    // The beam drops 1 in 4 to the west. Only the last 3.5 mm lie under the post, all at or below the end.
+    const end = { x: 10_000, y: 0 };
+    const west = beam("BC", end, { x: end.x - 3000, y: 0 }, { endOffsetMm: -750 });
+    const model = edited(timberFrame(), [west]);
+    const at = (offsetMm: number) => said(check(edited(model, [post("U5", end.x + 49, 101.5, { offsetMm })])));
+    expect(at(25)).toEqual([standsOn(["BC"])]);
+    expect(at(26)).toEqual([noSupport()]);
+    expect(at(50)).toEqual([noSupport()]);
+  });
+
+  it("does not extend an inverted tee's top over its lower ledges", () => {
+    // IT42/24 has a 24 in. web and a 36 in. bottom flange. At y=400 the post clears the web by 42.7 mm.
+    const girder: Beam = {
+      ...beam("IT", { x: 10_000, y: 0 }, { x: 13_000, y: 0 }),
+      classId: "struct.beam_precast", sectionName: "IT42/24", widthMm: 914.4, depthMm: 1066.8,
+      values: { "struct.section": "IT42/24", mark: "IT" },
+    };
+    const model = edited(timberFrame(), [girder]);
+    const at = (y: number, size = POST) => said(check(edited(model, [post("U5", 11_500, y, { size })])));
+    expect(at(300)).toEqual([standsOn(["IT"])]);
+    expect(at(400)).toEqual([noSupport()]);
+    // A wider post overlaps the web in both cases, but its centre must stay within 50 mm of the web.
+    expect(at(354, 190)).toEqual([standsOn(["IT"])]);
+    expect(at(356, 190)).toEqual([noSupport()]);
+  });
+
   it("finds the same contact for a frame turned in plan", () => {
     const model = timberFrame();
     const u = { x: Math.SQRT1_2, y: Math.SQRT1_2 };

@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Showcase S-507 (#1513): nine timber posts, counted by hand. Four stand on
+ * Showcase S-508 (#1513): nine timber posts, counted by hand. Four stand on
  * footings, four on posts and one on a beam. Only that one is reported, as
  * struct.column_on_beam's warning naming the beam. Deleting the beam in a
  * saved edit resolves it and raises struct.footing_unsupported's error.
@@ -13,7 +13,7 @@ import { structuralLoadPath } from "@permitzip/bim-pack-structural";
 import { createShowcaseDemoModel } from "../src/seed";
 import { POST_ON_BEAM_FOOTING_MARKS, POST_ON_BEAM_IDS, POST_ON_BEAM_SHEET } from "../src/seed/showcase-post-on-beam";
 
-const model: ModelState = createShowcaseDemoModel("showcase-s507");
+const model: ModelState = createShowcaseDemoModel("showcase-s508");
 const options = { config: DEFAULT_LINT_CONFIG, onlyRules: ["struct.footing_unsupported", "struct.column_on_beam"] };
 const [, , , , onBeam] = POST_ON_BEAM_IDS.upperPosts;
 const [beam] = POST_ON_BEAM_IDS.beams;
@@ -49,7 +49,7 @@ it("carries none of the post's load into the beam, as the note says", () => {
   for (const id of POST_ON_BEAM_IDS.groundPosts) expect(lp.columns.find((c) => c.id === id)?.bearsOn?.kind).toBe("footing");
 });
 
-it("draws and tags the frame on S-507 with no crowded label, and stays off S-101's footing schedule", () => {
+it("draws and tags the frame on S-508 with no crowded label, and stays off S-101's footing schedule", () => {
   const page = sceneToSvg(buildSheetSceneFor(model, POST_ON_BEAM_SHEET, { projectName: "Showcase" }));
   for (const text of ["TP-5", "TP-9", "TB-1", "SECTION ALONG TB-1 UNDER TP-9"]) expect(page).toContain(text);
   expect(sheetProof(model, POST_ON_BEAM_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
