@@ -10,6 +10,10 @@ import {
 import { planWallFaceDeviceCopy } from "@permitzip/bim-pack-electrical";
 import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import { runScriptThroughCoreTools } from "../src/examples";
+import { withSuiteRunner } from "../testing/local-runner";
+
+const repoRoot = resolve(__dirname, "../../..");
+const runner = withSuiteRunner(repoRoot);
 
 const setup = () => {
   installFirstPartyAddOns();
@@ -167,9 +171,8 @@ it("accepts shared digest formats on both command envelopes but refuses unmatche
 it("the core recipe reports a full saved remap, withholds partial or stale requests, and applies only after approval", async () => {
   const model = setup().read();
   const source = KIT_EXAMPLE_SOURCES["storey-wall-face-part-copy"]!;
-  const repoRoot = resolve(__dirname, "../../..");
   const run = (script: string, values: Record<string, string>, apply: boolean) =>
-    runScriptThroughCoreTools(model, script, { repoRoot, values, apply, acceptReports: true });
+    runScriptThroughCoreTools(model, script, { repoRoot, runner, values, apply, acceptReports: true });
   const previewOnly = await run(source, {}, true);
   expect(previewOnly.preview).toMatchObject({ status: "reported", report: [{ value: { state: "reviewed" } }] });
   expect(previewOnly.model).toEqual(model);
