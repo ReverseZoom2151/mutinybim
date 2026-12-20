@@ -4,6 +4,7 @@ import {
   approvalEvaluator,
   coveringResponsibilities,
   disciplineLabel,
+  elementsOfKind,
   mergeDependencies,
   mergeElementName,
   mergeParts,
@@ -76,6 +77,8 @@ export interface MergeApprovalSource {
 /** Lands one part (or an atomic landing group) on Main as one ordinary revision attributed to the person (the store's commit path). */
 export interface MainLander {
   land(input: {
+    /** Exact reviewed parts in this group, for a host saving the receipt with the revision. */
+    readonly parts?: readonly Omit<LandedPart, "revision">[];
     readonly writes: readonly MergeWrite[];
     readonly add: readonly Connection[];
     readonly remove: readonly Connection[];
@@ -87,6 +90,8 @@ export interface MainLander {
     readonly settings?: ModelSettings;
     /** Main's head the merge was computed on: a later change on Main to what this part writes refuses it. */
     readonly mainHead?: number;
+    /** Branch-to-branch merges (#1339): the source's head this landing carries, recorded on the landing so the next merge starts from it. */
+    readonly sourceRevision?: number;
   }): Promise<{ readonly ok: true; readonly revision: number } | { readonly ok: false; readonly message: string }>;
 }
 
@@ -175,7 +180,25 @@ export async function computeMerge(sides: MergeSides, snapshot: ApprovalSnapshot
     resolveSettings(sides, base, mainHead, mainChanges, branchChanges),
   ]);
   const read = (rec: Record<string, BimElement | null>) => (id: ElementId) => rec[id] ?? null;
-  const merged = threeWayMerge(read(atBase), read(atMain), read(atBranch), onBranch, onMain, { branch: netConnectionChanges(branchChanges, base, branchHead), main: netConnectionChanges(mainChanges, base, mainHead) });
+  // Unchanged ids have the same value in both heads. Use the held branch
+  // kind index for those only, and Main's exact history for every touched id.
+  const docs: BimElement[] = [];
+  if (onBranch.some((id) => {
+    const el = atBranch[id];
+    return el?.kind === "view" || el?.kind === "viewport" || el?.kind === "drawing_item";
+  })) {
+    const changed = new Set(both);
+    for (const el of elementsOfKind(sides.branchHead.elements, "view", "viewport", "drawing_item")) {
+      if (!changed.has(el.id)) docs.push(el);
+    }
+    for (const id of both) {
+      const el = atMain[id];
+      if (el && (el.kind === "view" || el.kind === "viewport" || el.kind === "drawing_item")) docs.push(el);
+    }
+  }
+  const merged = threeWayMerge(read(atBase), read(atMain), read(atBranch), onBranch, onMain, {
+    branch: netConnectionChanges(branchChanges, base, branchHead), main: netConnectionChanges(mainChanges, base, mainHead),
+  }, docs);
   const branchSettings = sides.branchHead.settings;
   const settingsMerged = threeWayMergeSettings(baseSettings, mainSettings, branchSettings);
   const allConflicts = settingsMerged.conflict ? [...merged.conflicts, settingsMerged.conflict] : merged.conflicts;
@@ -328,7 +351,11 @@ export async function applyMerge(
     const add = computed.connections.add.filter((c) => !landedAddedConnIds.has(c.id) && connectionEnds(c).some((id) => groupIds.has(id)));
     const remove = computed.connections.remove.filter((c) => !landedRemovedConnIds.has(c.id) && connectionEnds(c).some((id) => groupIds.has(id)));
     const label = `Merge ${sides.branch.name}: ${group.disciplines.map(labels).join(" + ")}`;
+    const groupParts = group.parts.map(part => ({
+      discipline: part.discipline, elementIds: part.elementIds, deltaDigest: computed.digestOf(part),
+    }));
     const result = await lander.land({
+      parts: groupParts,
       writes,
       add,
       remove,
@@ -347,9 +374,7 @@ export async function applyMerge(
     }
     for (const c of add) landedAddedConnIds.add(c.id);
     for (const c of remove) landedRemovedConnIds.add(c.id);
-    for (const part of group.parts) {
-      landed.push({ discipline: part.discipline, elementIds: part.elementIds, revision: result.revision, deltaDigest: computed.digestOf(part) });
-    }
+    for (const part of groupParts) landed.push({ ...part, revision: result.revision });
   }
   return { ok: true, landed, waiting, allLanded: waiting.length === 0 && landed.length === computed.parts.length };
 }

@@ -70,8 +70,8 @@ const SCHEMAS: Readonly<Record<ElementCoreKind, z.ZodType>> = {
   opening: z.looseObject({ ...base, ...core, kind: z.literal("opening"), openingType: z.string().min(1), mark: z.string(), hostId: z.string(), offset: z.number(), width: z.number(), height: z.number(), position: vec2 }),
   room: z.looseObject({ ...base, ...core, kind: z.literal("room"), number: z.string(), name: z.string(), outline: z.array(vec2), areaSqM: z.number() }),
   grid: z.looseObject({ ...base, ...core, kind: z.literal("grid"), label: z.string(), start: vec2, end: vec2 }),
-  column: z.looseObject({ ...base, ...core, kind: z.literal("column"), material: z.string().min(1), position: vec2, size: vec2 }),
-  beam: z.looseObject({ ...base, ...core, kind: z.literal("beam"), sectionName: z.string(), start: vec2, end: vec2, widthMm: z.number().positive().optional(), depthMm: z.number().positive().optional() }),
+  column: z.looseObject({ ...base, ...core, kind: z.literal("column"), material: z.string().min(1), position: vec2, size: vec2, sectionOutline: z.array(vec2).optional() }),
+  beam: z.looseObject({ ...base, ...core, kind: z.literal("beam"), sectionName: z.string(), start: vec2, end: vec2, widthMm: z.number().positive().optional(), depthMm: z.number().positive().optional(), sectionOutline: z.array(vec2).optional() }),
   component: z.looseObject({ ...base, ...core, kind: z.literal("component"), category: z.string().min(1), typeName: z.string(), position: vec2, size: vec2, rotationDeg: z.number() }),
 };
 
@@ -295,6 +295,30 @@ export function elementPlacementOf(elements: Elements, el: BimElement): Placemen
   }
 }
 
+/** Resolve each dimension once. Only drawing code may supply a fallback. */
+export function beamSizeComponents(elements: Readonly<Record<string, BimElement>>, beam: Beam) {
+  const type = beam.typeId !== undefined ? elements[beam.typeId] : undefined;
+  const typeSize = type?.kind === "element_type" ? type.size : undefined;
+  const widthMm = beam.widthMm ?? typeSize?.widthMm;
+  const depthMm = beam.depthMm ?? typeSize?.depthMm;
+  const positive = (v: number | undefined): v is number => v !== undefined && Number.isFinite(v) && v > 0;
+  return { widthMm: positive(widthMm) ? widthMm : undefined, depthMm: positive(depthMm) ? depthMm : undefined };
+}
+
+/**
+ * A plain beam's stated rectangle, mm: its own `widthMm`/`depthMm`, else its
+ * `element_type.size`, read as `beamDimensions` reads them. Null when either
+ * is unstated or isn't a positive number: the 200 × 400 mm drawing default is
+ * a placeholder, never a quantity.
+ */
+export function statedBeamDimensions(
+  elements: Readonly<Record<string, BimElement>>,
+  beam: Beam,
+): { readonly widthMm: number; readonly depthMm: number } | null {
+  const { widthMm, depthMm } = beamSizeComponents(elements, beam);
+  return widthMm !== undefined && depthMm !== undefined ? { widthMm, depthMm } : null;
+}
+
 /**
  * Resolved rectangular cross-section dimensions for a plain beam, mm:
  * the beam's own `widthMm`/`depthMm`, else its `element_type.size`, else
@@ -304,12 +328,6 @@ export function beamDimensions(
   elements: Readonly<Record<string, BimElement>>,
   beam: Beam,
 ): { readonly widthMm: number; readonly depthMm: number } {
-  const type = beam.typeId !== undefined ? elements[beam.typeId] : undefined;
-  const typeSize = type?.kind === "element_type" ? type.size : undefined;
-  const widthMm = beam.widthMm ?? typeSize?.widthMm ?? DEFAULT_BEAM_WIDTH_MM;
-  const depthMm = beam.depthMm ?? typeSize?.depthMm ?? DEFAULT_BEAM_DEPTH_MM;
-  return {
-    widthMm: Number.isFinite(widthMm) && widthMm > 0 ? widthMm : DEFAULT_BEAM_WIDTH_MM,
-    depthMm: Number.isFinite(depthMm) && depthMm > 0 ? depthMm : DEFAULT_BEAM_DEPTH_MM,
-  };
+  const { widthMm, depthMm } = beamSizeComponents(elements, beam);
+  return { widthMm: widthMm ?? DEFAULT_BEAM_WIDTH_MM, depthMm: depthMm ?? DEFAULT_BEAM_DEPTH_MM };
 }

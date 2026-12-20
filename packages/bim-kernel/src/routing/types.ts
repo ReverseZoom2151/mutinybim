@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { SystemKind } from "../parts";
-import type { AuthoredRevisions, ElementId, Partition, ValuedCore } from "../types";
+import type { AuthoredRevisions, ElementId, ImportProvenance, Partition, ValuedCore } from "../types";
 import type { PipeDesign } from "./pipe/design";
 import type { RunInsulation, RunSizingCriteria } from "./run-insulation";
 import type { SystemGraphics } from "./system-graphics";
@@ -41,7 +41,7 @@ export type PipeMaterial = (typeof PIPE_MATERIALS)[number];
 export const PIPE_SPEC_IDS = ["type_k", "type_l", "type_m", "sch40", "dwv_sch40", "no_hub", "service_weight", "sdr9", "sdr11", "sdr7_4", "csst"] as const;
 export type PipeSpecId = (typeof PIPE_SPEC_IDS)[number];
 
-export const CONDUIT_TYPES = ["emt", "rmc", "imc", "pvc", "fmc"] as const;
+export const CONDUIT_TYPES = ["emt", "rmc", "imc", "pvc", "fmc", "ser", "seu"] as const;
 export type ConduitType = (typeof CONDUIT_TYPES)[number];
 
 const mm = z.number().finite().positive().max(10_000);
@@ -200,8 +200,13 @@ export interface RunSegment extends RunElementBase, ValuedCore {
 }
 
 /** `accessory`: an inline pipe item hosted on a segment (valve, union, cleanout, trap, drip leg); the pipe stays one piece through it. */
-export const FITTING_TYPES = ["elbow", "transition", "tap", "tee", "wye", "cap", "offset", "accessory"] as const;
+export const ELBOW_FITTING = "elbow";
+export const TAP_FITTING = "tap";
+export const FITTING_TYPES = [ELBOW_FITTING, "transition", TAP_FITTING, "tee", "wye", "cap", "offset", "accessory"] as const;
 export type FittingType = (typeof FITTING_TYPES)[number];
+
+/** Terminal itself supplies the collar at the skin. This joint takes no separate default takeoff. */
+export const RUN_FACE_PORT = "face";
 
 export interface RunPort {
   readonly id: string;
@@ -224,6 +229,10 @@ export interface HostedOn {
   readonly face?: string;
   /** Level hosts: across the face from its centre line, mm (feature `routing:tap_offset`). Absent: on the centre line, as every tap before it. */
   readonly t?: number;
+  /** Branch entry angle relative to the host centerline in degrees (e.g. 45 for a lateral wye; absent or 90 for a square branch). */
+  readonly angleDeg?: number;
+  /** Host axis sign pointing downstream (+1 along start->end, -1 along end->start) so angled branches tilt upstream into flow. */
+  readonly downstreamSign?: 1 | -1;
 }
 
 /**
@@ -252,7 +261,7 @@ export interface RunFitting extends RunElementBase {
   /** Authored, duct and pipe: set with the segments it joins (routing and insulation edits write both). */
   readonly insulation?: RunInsulation;
   /** Set on a fitting that came in from a linked model (import/): the file's id for it and the linked model version, as on the runs it joins. */
-  readonly provenance?: { readonly ifcGlobalId?: string; readonly source?: string };
+  readonly provenance?: ImportProvenance;
 }
 
 export interface CoefficientOverride {
