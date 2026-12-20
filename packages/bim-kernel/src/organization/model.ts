@@ -4,6 +4,7 @@ import type { BimElement, ElementId, ModelState, Partition, Vec2, ViewElement } 
 import type { DisciplineDef } from "../disciplines/types";
 import type { PackDigest, PackTier } from "../packs/pin";
 import type { OperatingSchedule, PerformanceCurve } from "../performance";
+import type { RoutingZoneRule } from "../policy/routing-zones";
 
 /**
  * Groups and phases: how a model is organised beyond levels and disciplines.
@@ -280,6 +281,8 @@ export interface ProjectParameterEntry {
   /** Stored form: dates YYYY-MM-DD, a choice as listed. */
   readonly value: string;
   readonly def?: { readonly label: string; readonly valueType: "text" | "date" | "choice"; readonly choices?: readonly string[] };
+  /** Evidence kept out of the ordinary title-block default projection. */
+  readonly publication?: import("../project-publication").StoredPublicationEvidence;
 }
 
 /** Peers that store project-embedded operating schedules and shared performance curves (`organization:performance_data_1`). */
@@ -299,6 +302,12 @@ export interface PerformanceCurveEntry {
   readonly curve: PerformanceCurve;
 }
 
+/** Project-level spatial containment and routing-zone policy rules stored in the organization partition. */
+export interface RoutingZoneRulesEntry {
+  readonly type: "routing_zone_rules";
+  readonly rules: readonly RoutingZoneRule[];
+}
+
 export type OrganizationEntry =
   | GroupEntry
   | PhaseEntry
@@ -310,7 +319,8 @@ export type OrganizationEntry =
   | DisciplineSetupEntry
   | ProjectParameterEntry
   | OperatingScheduleEntry
-  | PerformanceCurveEntry;
+  | PerformanceCurveEntry
+  | RoutingZoneRulesEntry;
 
 /** Model-wide: every area loads these, like levels and part types. */
 export const ORGANIZATION_ZONE = "organization";
@@ -320,6 +330,7 @@ export const DEFAULT_GROUP_ID = "grp-general";
 export const DEFAULT_PHASE_ID = "phase-new";
 export const DEFAULT_PHASE_FILTER_ID = "pf-all";
 export const ORGANIZATION_SETTINGS_ID = "organization-settings";
+export const ORGANIZATION_ROUTING_ZONES_ID = "organization-routing-zones";
 
 export const DEFAULT_GROUPS: ReadonlyArray<{ readonly id: string; readonly entry: GroupEntry }> = [
   { id: DEFAULT_GROUP_ID, entry: { type: "group", name: "General", color: "#64748b", description: "Everything not put in another group.", locked: false, defaultVisibility: "show", order: 0 } },
@@ -443,6 +454,8 @@ export interface Organization {
   /** Project-embedded shared performance curves, indexed O(1) by `entry.key`. */
   readonly performanceCurves: readonly Resolved<PerformanceCurveEntry>[];
   readonly performanceCurveByKey: ReadonlyMap<string, Resolved<PerformanceCurveEntry>>;
+  /** Project-level spatial containment and routing-zone policy rules (`policy/routing-zones.ts`). */
+  readonly routingZoneRules: readonly RoutingZoneRule[];
   /** Every stored organization element, by id, deleted ones included (commands edit these). */
   readonly stored: ReadonlyMap<string, OrganizationElementRecord>;
 }
@@ -535,6 +548,10 @@ export function organizationOf(model: Pick<ModelState, "elements" | "connections
         performanceCurveByKey: new Map(performanceCurves.map((c) => [c.entry.key, c])),
       };
     })(),
+    routingZoneRules: (() => {
+      const rec = stored.get(ORGANIZATION_ROUTING_ZONES_ID);
+      return rec && !rec.deleted && rec.entry.type === "routing_zone_rules" ? rec.entry.rules : [];
+    })(),
     stored,
   };
   cache.set(model.elements, org);
@@ -591,7 +608,8 @@ export function phaseCreatedOf(org: Organization, el: BimElement): string {
   return phaseCreatedOfIds(org, el.phaseCreated);
 }
 
-function phaseCreatedOfIds(org: Organization, id: string | undefined): string {
+/** The phase a stored `phaseCreated` id resolves to: itself while it is live, else the default phase (else the last). */
+export function phaseCreatedOfIds(org: Organization, id: string | undefined): string {
   if (id !== undefined && org.phaseIndex.has(id)) return id;
   return org.phaseIndex.has(DEFAULT_PHASE_ID) ? DEFAULT_PHASE_ID : (org.phases[org.phases.length - 1]?.id ?? DEFAULT_PHASE_ID);
 }
@@ -610,6 +628,45 @@ export function phaseStatusAt(org: Organization, el: BimElement, at: number): Ph
   const created = org.phaseIndex.get(phaseCreatedOf(org, el)) ?? at;
   const demolishedId = phaseDemolishedOf(org, el);
   return statusAt(created, demolishedId === null ? undefined : org.phaseIndex.get(demolishedId), at);
+}
+
+/**
+ * Whether two elements ever stand in the model at the same time, by their
+ * phases. Demolition in a phase comes before that phase's new work, so an
+ * element demolished in phase P never meets one created in P or later. A
+ * temporary element (created and demolished in P) still meets the rest of
+ * P's new work. Content with no phases (views, levels…) meets everything.
+ * Constant work: two element reads and four map reads.
+ */
+export function phasesCoexist(org: Organization, a: BimElement, b: BimElement): boolean {
+  if (!isOrganized(a) || !isOrganized(b)) return true;
+  const ca = org.phaseIndex.get(phaseCreatedOf(org, a)) ?? 0;
+  const cb = org.phaseIndex.get(phaseCreatedOf(org, b)) ?? 0;
+  return lastStandingPhase(org, a, ca) >= cb && lastStandingPhase(org, b, cb) >= ca;
+}
+
+/** Last phase in which the element stands during new work. Temporary work stands in its creation phase. */
+function lastStandingPhase(org: Organization, el: BimElement, created: number): number {
+  const id = phaseDemolishedOf(org, el);
+  const demolished = id === null ? undefined : org.phaseIndex.get(id);
+  return demolished === undefined ? org.phases.length - 1 : Math.max(created, demolished - 1);
+}
+
+/**
+ * Whether a third element stands throughout the time two others stand together.
+ * For example, a sleeve or cut must already exist when the service and host
+ * first meet, and last until one of them goes. Empty overlaps give no cover.
+ * Omit the second element to require coverage throughout the first one's life.
+ */
+export function phaseCoversOverlap(org: Organization, cover: BimElement, a: BimElement, b: BimElement = a): boolean {
+  if (!isOrganized(a) || !isOrganized(b) || !isOrganized(cover)) return false;
+  const ca = org.phaseIndex.get(phaseCreatedOf(org, a)) ?? 0;
+  const cb = a === b ? ca : org.phaseIndex.get(phaseCreatedOf(org, b)) ?? 0;
+  const cc = org.phaseIndex.get(phaseCreatedOf(org, cover)) ?? 0;
+  const start = Math.max(ca, cb);
+  const lastA = lastStandingPhase(org, a, ca);
+  const end = a === b ? lastA : Math.min(lastA, lastStandingPhase(org, b, cb));
+  return start <= end && cc <= start && lastStandingPhase(org, cover, cc) >= end;
 }
 
 function statusAt(created: number, demolished: number | undefined, at: number): PhaseStatus | "future" | "gone" {
@@ -638,6 +695,14 @@ export interface DisplayContext {
   readonly phaseFilterId?: string;
   /** Per group: show, halftone or hide. Absent groups use their default visibility. */
   readonly groupDisplay?: Readonly<Record<string, GroupVisibility>>;
+  /**
+   * 4D playback in the live model only: work planned to start after this
+   * day (YYYY-MM-DD) hides and work under way draws halftone
+   * (`plannedStateResolver`). Drawings and saved views never read it.
+   */
+  readonly plannedDate?: string;
+  /** Opt in to following linked phases during live playback. Otherwise keep the view phase. */
+  readonly followPlannedPhase?: boolean;
 }
 
 export function displayContextOf(view: ViewElement | null | undefined): DisplayContext {
