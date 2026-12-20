@@ -134,6 +134,11 @@ describe("documents.recordConflicts and documents.conflictTable (idea #246)", ()
     const saved = first.batches.reduce((m, b) => commit(m, b), model);
     const retry = await preview(saved, ctx => ctx.report("result", documents.recordConflicts(ctx, [conflict])));
     expect(retry.report?.[0]?.value).toEqual({ alreadyRecorded: ["width-104"], recorded: [] });
+    const mixed = await preview(saved, ctx => ctx.report("result", documents.recordConflicts(ctx, [conflict, DOOR_WIDTHS[1]!])));
+    if (mixed.kind !== "edits") throw new Error("Expected the second conflict to be recorded");
+    expect(mixed.report?.[0]?.value).toMatchObject({
+      alreadyRecorded: ["width-104"], recorded: [{ questionId: "conflict-door-105", number: "RFI-7" }],
+    });
     await expect(preview(model, ctx => { documents.recordConflicts(ctx, [conflict, { ...conflict, id: "width-104" }]); }))
       .rejects.toThrow("Repeated conflict id");
   });
