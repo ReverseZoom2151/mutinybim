@@ -24,10 +24,11 @@ export function standbyKindOf(elements: Elements, part: PartInstance): StandbyKi
   const d = distributionOf(elements, part);
   if (d?.kind === "generator" || d?.kind === "transfer_switch") return d.kind;
   const type = elements[part.typeId];
-  if (type?.kind !== "part_type") return null;
+  // Only electrical equipment can supply a circuit. An inverter-driven heat pump is a load.
+  if (type?.kind !== "part_type" || type.definition.category !== "electrical_equipment") return null;
   const words = `${type.definition.familyName} ${type.definition.typeName}`;
   // The Showcase stores battery cabinets separately from the UPS modules.
-  if (/\bbattery\s+(cabinet|rack)\b/i.test(type.definition.familyName)) return null;
+  if (/\bbattery\s+(cabinet|rack)\b/i.test(words)) return null;
   if (/\bups\b|uninterruptible/i.test(words)) return "ups";
   if (/inverter/i.test(words)) return "inverter";
   return null;
@@ -68,11 +69,11 @@ export interface StandbyReport {
 }
 
 const BASIS =
-  "A standby source is a generator or transfer switch (the part's distribution kind), or a part type named UPS or inverter. A load is traced when its links reach a generator, UPS or inverter. A transfer switch alone does not establish a supply. This is a connectivity trace only. A load with electrical.emergency_mode battery_pack carries its own source. Emergency and egress loads are the parts marked emergency, egress or with an emergency mode.";
+  "A standby source is a generator or transfer switch (the part's distribution kind), or electrical equipment named UPS or inverter. A load is traced when its links reach a generator, UPS or inverter. A transfer switch alone does not establish a supply. This is a connectivity trace only. A load with electrical.emergency_mode battery_pack carries its own source. Emergency and egress loads are the parts marked emergency, egress or with an emergency mode.";
 
 const isElectrical = (link: ServiceLink) => linkAdapterId(link) === "electrical";
 
-function sourcesOf(elements: Elements): StandbySource[] {
+export function standbySources(elements: Elements): StandbySource[] {
   const out: StandbySource[] = [];
   for (const p of elementsOfKind(elements, "part")) {
     if ("deleted" in p && p.deleted) continue;
@@ -118,7 +119,7 @@ const roomText = (elements: Elements, part: PartInstance): string | null => {
 
 /** The standby report: every source, what `sourceId` backs up (when given), and the emergency loads no standby source reaches. */
 export function standbyReport(elements: Elements, sourceId: ElementId | null): StandbyReport {
-  const sources = sourcesOf(elements);
+  const sources = standbySources(elements);
   let backedUp: StandbyReport["backedUp"] = null;
   if (sourceId) {
     const source = sources.find((s) => s.id === sourceId);

@@ -110,7 +110,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(value<{ room: string }[]>("Rooms that lose service").length).toBeGreaterThan(0);
   }, 120_000);
 
-  // E-201's standby note sends a person here: the Showcase has no generator, so every emergency light must carry its own battery.
+  // E-201's standby note sends a person here: the data hall has generators and UPS modules, and the emergency lights carry their own batteries.
   it("standby-sources with showcase checks the Showcase's emergency lights and exit signs and changes nothing", async () => {
     const start = freshShowcase();
     const run = await runScriptThroughCoreTools(start, KIT_EXAMPLE_SOURCES["standby-sources"] ?? "", { repoRoot: REPO_ROOT, apply: false, acceptReports: true, values: { showcase: true } });
@@ -119,6 +119,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     const report = run.preview?.report as { label: string; value: unknown }[];
     const value = <T>(label: string) => report.find((r) => r.label === label)?.value as T;
     const sources = value<{ id: string; kind: string }[]>("Standby sources");
+    expect(sources.filter((s) => s.kind === "generator").map((s) => s.id).sort()).toEqual(["dc-gen-a", "dc-gen-b"]);
     expect(sources.filter((s) => s.kind === "ups").map((s) => s.id).sort()).toEqual([
       "dc-ups-a1", "dc-ups-a2", "dc-ups-b1", "dc-ups-b2",
     ]);

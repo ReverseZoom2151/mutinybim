@@ -82,6 +82,31 @@ describe("electrical.standby: standby sources and traced life-safety loads (IDEA
     expect([kind("gen1"), kind("ats1"), kind("inv1"), kind("h1"), kind("mdp")]).toEqual(["generator", "transfer_switch", "inverter", null, null]);
   });
 
+  it("does not count inverter-driven mechanical equipment or a UPS battery cabinet as a standby source", () => {
+    const els = station().model().elements;
+    const type = els["type-inv"];
+    const part = els.inv1;
+    if (type?.kind !== "part_type" || part?.kind !== "part") throw new Error("no inverter");
+    for (const definition of [
+      { ...type.definition, category: "mechanical_equipment" as const, familyName: "Inverter heat pump" },
+      { ...type.definition, familyName: "Power accessories", typeName: "UPS battery cabinet" },
+    ]) {
+      const elements = { ...els, "type-inv": { ...type, definition } };
+      expect(standbyKindOf(elements, part)).toBeNull();
+      expect(standbyReport(elements, null).lifeSafety.traced).toBe(2);
+    }
+  });
+
+  it("requires an id for a generator name shared by two sources", () => {
+    const m = station().model();
+    const gen = m.elements.gen1;
+    if (gen?.kind !== "part") throw new Error("no generator");
+    const two = { ...m, elements: { ...m.elements, gen2: { ...gen, id: "gen2" as typeof gen.id, feeds: [] } } };
+    const run = read("electrical.standby").run;
+    expect(run(two, { source: "GEN-1" })).toEqual({ refused: expect.stringContaining("id") });
+    expect(run(two, { source: "gen1" })).toMatchObject({ backedUp: { source: { id: "gen1" } } });
+  });
+
   it("GEN-1 backs up the ATS, EM-1 and its two egress lights, through the ATS's emergency side", () => {
     const { model } = station();
     const r = read("electrical.standby").run(model(), { source: "gen-1" }) as ReturnType<typeof standbyReport>;

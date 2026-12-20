@@ -8683,7 +8683,7 @@ Run it: `npm run example -- electrical-outage`, or paste it to an assistant conn
  * guessed.
  *
  * Set `showcase` to true to read the Showcase instead (opening MDP-1,3,5, the
- * feeder to HP-1, on sheet E-601); it changes nothing.
+ * feeder to HP-1, on sheet E-201); it changes nothing.
  *
  * Run it: `npm run example -- electrical-outage`.
  */
@@ -8774,8 +8774,8 @@ Run it: `npm run example -- standby-sources`, or paste it to an assistant connec
  * else counts: a type named "battery" with no recorded mode is a finding.
  *
  * Set `showcase` to true to check the Showcase instead: what its data hall's
- * UPS-A1 backs up, and its emergency lights and exit signs (no generator
- * there: each must carry its own battery). It changes nothing.
+ * UPS-A1 backs up, and which emergency lights and exit signs have their
+ * own battery packs. It changes nothing.
  *
  * Run it: `npm run example -- standby-sources`.
  */

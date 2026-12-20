@@ -18,8 +18,8 @@
  * else counts: a type named "battery" with no recorded mode is a finding.
  *
  * Set `showcase` to true to check the Showcase instead: what its data hall's
- * UPS-A1 backs up, and its emergency lights and exit signs (no generator
- * there: each must carry its own battery). It changes nothing.
+ * UPS-A1 backs up, and which emergency lights and exit signs have their
+ * own battery packs. It changes nothing.
  *
  * Run it: `npm run example -- standby-sources`.
  */

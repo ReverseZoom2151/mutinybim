@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necEdition, noTablesForCode, notTheRecordedCode, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition } from "@permitzip/bim-calc";
-import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, serviceLinkName, type ModelState } from "@permitzip/bim-kernel";
+import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, linkAdapterId, serviceLinkName, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
 import { demandProfileEntries, demandProfileEntryOf, type DemandProfileEntry } from "./catalog/demand-profiles";
@@ -17,7 +17,7 @@ import { planRebalance } from "./connections/rebalance";
 import { modelCodeOutsideNec, readModelElectricalCodeRecord } from "./connections/recorded-code";
 import { CONNECTED_LOAD_ONLY, connectedLoadsOnly } from "./connections/rules";
 import { outageFrom } from "./connections/outage";
-import { standbyReport } from "./connections/standby";
+import { standbyReport, standbySources } from "./connections/standby";
 import { distributionOf } from "./connections/systems";
 import { planCircuitTemplate } from "./connections/templates";
 import { reviewSelectedLuminaireSources } from "./photometrics/parameters";
@@ -543,6 +543,18 @@ const OUTAGE_INPUT = z
 /** The kinds the outage walk reads: what each link feeds, the parts' types and connectors, and the rooms they stand in. */
 export const OUTAGE_READ_KINDS = ["level", "part", "part_type", "service_link", "room", "space"] as const;
 
+/** A drawn name need not be unique across buildings. Never trace an arbitrary first match. */
+function traceTarget<T extends { readonly id: string }>(items: readonly T[], query: string, name: (item: T) => string) {
+  const byId = items.find((item) => item.id === query.trim());
+  if (byId) return byId;
+  const normalize = (s: string) => s.toLowerCase().replace(/\s+/g, "");
+  const key = normalize(query);
+  if (!key) return undefined;
+  const matches = items.filter((item) => normalize(name(item)) === key);
+  if (matches.length > 1) return { refused: `More than one match for "${query}". Give its id: ${matches.map((item) => item.id).join(", ")}.` };
+  return matches[0];
+}
+
 /** What loses power when a breaker opens: equipment, loads and rooms, and what stays on and why (IDEA-14). */
 function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
   const parsed = OUTAGE_INPUT.safeParse(input ?? {});
@@ -553,13 +565,14 @@ function outageRead(model: ModelState, input: unknown, scope?: PackReadScope) {
   if (missing.length > 0) return { refused: `An outage follows every circuit to the rooms its loads stand in, and this script's reads don't bring every ${missing.join(", ")}. Add ${missing.map((k) => `"${k}"`).join(", ")} to reads.kinds (or read all).` };
   const els = model.elements;
   if (panel !== undefined) {
-    const id = findPanelId(els, panel) ?? (els[panel]?.kind === "part" ? panel : null);
-    if (!id) return noPanel(els, panel);
-    return outageFrom(els, { partId: id as never }) ?? noPanel(els, panel);
+    const target = traceTarget(distributionEquipment(els), panel, (item) => item.name);
+    if (!target) return noPanel(els, panel);
+    if ("refused" in target) return target;
+    return outageFrom(els, { partId: target.id as ElementId }) ?? noPanel(els, panel);
   }
-  const key = breaker!.trim().toLowerCase().replace(/\s+/g, "");
-  const links = elementsOfKind(els, "service_link");
-  const link = links.find((l) => l.id === breaker) ?? links.find((l) => serviceLinkName(els, l).toLowerCase().replace(/\s+/g, "") === key);
+  const links = elementsOfKind(els, "service_link").filter((link) => linkAdapterId(link) === "electrical");
+  const link = traceTarget(links, breaker!, (item) => serviceLinkName(els, item));
+  if (link && "refused" in link) return link;
   const report = link ? outageFrom(els, { linkId: link.id }) : null;
   return report ?? { refused: `No electrical circuit or feeder "${breaker}". Give a link id, or its drawn name as the panel schedule prints it ("HP-1-1,3,5").` };
 }
@@ -577,8 +590,9 @@ function standbyRead(model: ModelState, input: unknown, scope?: PackReadScope) {
   const els = model.elements;
   const key = parsed.data.source?.trim();
   if (key === undefined) return standbyReport(els, null);
-  const all = standbyReport(els, null).sources;
-  const hit = all.find((s) => s.id === key) ?? all.find((s) => s.name.toLowerCase() === key.toLowerCase());
+  const all = standbySources(els);
+  const hit = traceTarget(all, key, (item) => item.name);
+  if (hit && "refused" in hit) return hit;
   if (!hit) return { refused: `No generator, transfer switch, UPS or inverter "${key}". Standby sources here: ${all.map((s) => s.name).join(", ") || "none yet"}.` };
   return standbyReport(els, hit.id);
 }

@@ -127,6 +127,22 @@ describe("electrical.outage: what loses power when a breaker opens (IDEA-14)", (
     expect(noRooms).toEqual({ refused: expect.stringContaining('Add "room" to reads.kinds') });
   });
 
+  it("refuses a light id as a panel and requires an id when two panels or breakers share a drawn name", () => {
+    const m = station().model();
+    const h2 = m.elements.h2;
+    if (h2?.kind !== "part") throw new Error("no h2");
+    const duplicate = { ...m, elements: { ...m.elements, h2: { ...h2, values: { ...h2.values, panel_name: "H1" } } } };
+    const run = read("electrical.outage").run;
+    expect(run(m, { panel: "lt1" })).toEqual({ refused: expect.stringContaining("No panel") });
+    expect(run(duplicate, { panel: "H1" })).toEqual({ refused: expect.stringContaining("id") });
+    expect(run(duplicate, { panel: "h1" })).toMatchObject({ opened: { id: "h1" } });
+    const other = m.elements["c-blr-s"];
+    if (other?.kind !== "service_link") throw new Error("no c-blr-s");
+    const sameBreaker = { ...duplicate, elements: { ...duplicate.elements, "c-blr-s": { ...other, source: { ...other.source, positions: [7] } } } };
+    expect(run(sameBreaker, { breaker: "H1-7" })).toEqual({ refused: expect.stringContaining("id") });
+    expect(run(sameBreaker, { breaker: "c-lt" })).toMatchObject({ opened: { id: "c-lt" } });
+  });
+
   it("names a light marked emergency with no battery or second source as lost, and says so", () => {
     const { model } = station();
     const m = model();

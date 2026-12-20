@@ -15,7 +15,7 @@
  * guessed.
  *
  * Set `showcase` to true to read the Showcase instead (opening MDP-1,3,5, the
- * feeder to HP-1, on sheet E-601); it changes nothing.
+ * feeder to HP-1, on sheet E-201); it changes nothing.
  *
  * Run it: `npm run example -- electrical-outage`.
  */
