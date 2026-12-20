@@ -13,6 +13,7 @@ import { ScriptReadError, type ModelSlice } from "./slice";
 
 interface Working {
   readonly model: () => ModelState;
+  readonly comparing?: () => boolean;
   readonly uneditedInput?: () => ModelState | undefined;
   readonly packs: PackSet | undefined;
   readonly touchedIds?: () => readonly string[];
@@ -129,6 +130,11 @@ export function hasSliceFeature(ctx: ScriptContext, feature: string): boolean {
 /** The input slice backing this script, when run through `runScript`. */
 export function sliceOf(ctx: ScriptContext): ModelSlice | undefined {
   return WORKING.get(ctx)?.slice;
+}
+
+/** A read helper must leave its ordinary diagnostics unconsumed during isolated trials. */
+export function comparingResults(ctx: ScriptContext): boolean {
+  return WORKING.get(ctx)?.comparing?.() ?? false;
 }
 
 /** The input slice backing this script, throwing `KitContextError` when called outside `runScript`. */

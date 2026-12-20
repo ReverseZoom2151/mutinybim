@@ -1038,6 +1038,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   };
   bindWorking(ctx, {
     model: () => working, uneditedInput: () => steps.length || types.length || without !== null ? undefined : initialModel,
+    comparing: () => without !== null,
     withoutElements(ids, words, read) {
       if (without !== null) throw new ScriptRunError("checks.whichChanged can't run inside another whichChanged's result.");
       const kept = working;

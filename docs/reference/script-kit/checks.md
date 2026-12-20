@@ -231,7 +231,7 @@ export default defineScript({
 
 ## checks.whichChanged
 
-Which group of elements changed a result. Runs result(ctx) on the model as it is, then once per group with that group taken out in memory (deleted as the kernel deletes, with its tags and hosted parts; nothing saved), and names the groups whose removal changes it (changedBy) and, given before (an earlier snapshot's answer), the groups whose removal gives it back (restoredBy). Numbers compare within tolerance. A group the kernel won't delete is listed in notAssessed, never as no change. Return a synchronous value from result. It can only read the model, including on the first run. Edits and reports are refused. At most 20 groups of 500 ids.
+Which group of elements changed a result. Runs result(ctx) on the model as it is, then once per group with that group taken out in memory (deleted as the kernel deletes, with its tags and hosted parts; nothing saved), and names the groups whose removal changes it (changedBy) and, given before (an earlier snapshot's answer), the groups whose removal gives it back (restoredBy). Numbers compare within tolerance. A group the kernel won't delete is listed in notAssessed, never as no change. Return plain data synchronously. Each reading is copied before the next call. Use finite numbers, strings, booleans, null, dense arrays or plain objects. It can only read the model, including on the first run. Edits and reports are refused. At most 20 groups of 500 ids.
 
 ```ts
 whichChanged<T>(ctx: ScriptContext, spec: { groups: Record<string, readonly string[]>; result: (ctx: ScriptContext) => T; before?: T; tolerance?: number }): WhichChangedReport<T>

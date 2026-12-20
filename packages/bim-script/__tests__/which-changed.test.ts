@@ -14,9 +14,10 @@ installFirstPartyAddOns();
 const { ft, in: inch } = units;
 const EMPTY: ModelState = { modelId: "which-changed", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 
-async function run(body: (ctx: ScriptContext) => void): Promise<ScriptOutput> {
+async function run(body: (ctx: ScriptContext) => void, partial = false): Promise<ScriptOutput> {
   const script = defineScript({ kind: "layout", reads: { levels: true, kinds: ["wall"] }, parameters: {}, run: body });
-  return runScript(script, { slice: sliceModel(EMPTY, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "which-changed" });
+  const slice = sliceModel(EMPTY, script.manifest.reads, [], SERVER_FEATURES);
+  return runScript(script, { slice: partial ? { ...slice, complete: undefined } : slice, values: {}, scriptHash: "which-changed" });
 }
 
 const wall = (ctx: ScriptContext, level: string, x: number): string[] => [
@@ -87,4 +88,71 @@ describe("checks.whichChanged", () => {
       checks.whichChanged(ctx, { groups: { ghost: ["no-such-wall"] }, result: () => 1 });
     })).rejects.toThrow("checks.whichChanged: group ghost names no-such-wall, not in the script's model.");
   });
+});
+
+it("snapshots a reused result, its nested values, the prior reading and the named ids", async () => {
+  const out = await run((ctx) => {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const first = wall(ctx, level, 0);
+    const reading = { counts: [1] };
+    const added = [...wall(ctx, level, 10), ...wall(ctx, level, 20)];
+    const found = checks.whichChanged(ctx, {
+      groups: { added, first }, before: reading,
+      result(c) {
+        reading.counts[0] = c.model.ofKind("wall").length;
+        return reading;
+      },
+    });
+    added.length = 0;
+    reading.counts[0] = 99;
+    ctx.report("found", {
+      now: found.now, without: found.groups.map(g => g.value), changedBy: found.changedBy,
+      restoredBy: found.restoredBy, removedCount: found.groups[0]?.ids.length,
+    });
+  });
+  expect(reported(out, "found")).toEqual({
+    now: { counts: [3] }, without: [{ counts: [1] }, { counts: [2] }],
+    changedBy: ["added", "first"], restoredBy: ["added"], removedCount: 2,
+  });
+});
+
+it("rejects collections, cyclic and sparse data, and checks before and each trial too", async () => {
+  await run((ctx) => {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const groups = { walls: wall(ctx, level, 0) };
+    const cyclic: unknown[] = [];
+    cyclic.push(cyclic);
+    for (const bad of [new Set(groups.walls), { nested: new Map() }, new Date(), cyclic, Array(2), NaN, () => 1]) {
+      expect(() => checks.whichChanged(ctx, { groups, result: () => bad })).toThrow(/plain data/);
+    }
+    expect(() => checks.whichChanged(ctx, { groups, before: new Set(), result: (): unknown => 1 })).toThrow(/plain data/);
+    expect(() => checks.whichChanged(ctx, { groups, result: c => c.model.ofKind("wall").length || new Set() })).toThrow(/plain data/);
+    expect(() => checks.whichChanged(ctx, { groups: { missing: Array<string>(1) }, result: () => 1 })).toThrow(/not in the script/);
+  });
+});
+
+it("lets clash helpers read a partial slice without consuming or queuing their usual warning", async () => {
+  const out = await run((ctx) => {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const groups = { walls: wall(ctx, level, 0) };
+    checks.whichChanged(ctx, { groups, result: c => [checks.clashes(c).length, checks.doorClearance(c).length] });
+    ctx.report("after comparison", true);
+    checks.clashes(ctx);
+    checks.clashes(ctx);
+  }, true);
+  expect(out.report?.map(r => r.label)).toEqual(["after comparison", "Clash check scope"]);
+});
+
+it("preserves stored rule disclosures for the first ordinary check", async () => {
+  const out = await run((ctx) => {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const groups = { walls: wall(ctx, level, 0) };
+    checks.configureRules(ctx, { rules: { "labels-collide-on-sheet": { enabled: false, note: "Drawing standard" } } });
+    const count = (c: ScriptContext) => checks.clashes(c, { ruleset: "documents", scope: "all" }).length;
+    checks.whichChanged(ctx, { groups, result: count });
+    ctx.report("after comparison", true);
+    count(ctx);
+    count(ctx);
+  });
+  expect(out.report?.map(r => r.label)).toEqual(["after comparison", "Rules the stored settings turned off"]);
 });

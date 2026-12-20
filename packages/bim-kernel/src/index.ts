@@ -331,6 +331,7 @@ export * from "./drawing/sheet-impact";
 export * from "./graph/unified-storybook";
 export { recordValidityOf, registerBedrockRelianceSources } from "./validity/record-reliance";
 export * from "./coordination/technical-room-fit";
+export * from "./coordination/element-removals";
 // Field-level 3-way merge, conflict resolution & command/proposal rebase primitives.
 export { threeWayMerge, resolveThreeWayMerge, landMergePart, mergeParts, partDeltaDigest } from "./branches/merge";
 export type {

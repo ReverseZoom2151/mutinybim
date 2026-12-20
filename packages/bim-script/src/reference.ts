@@ -3422,7 +3422,7 @@ export interface ReachableFromOptions { readonly seeds: readonly string[]; reado
 export interface RunReachability { readonly system: string | null; readonly seeds: readonly string[]; readonly reachable: readonly string[]; readonly unreachable: readonly string[]; }
 /** checks.orphanRuns: one system (id or name), and the seeds; absent seeds: every part joined to a run of the system, directly or through a fitting port. */
 export interface OrphanRunsOptions { readonly system?: string; readonly seeds?: readonly string[]; }
-/** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
+/** Compare snapshots of synchronous plain-data results with each named group removed separately. */
 export interface WhichChangedSpec<T> {
   readonly groups: Readonly<Record<string, readonly string[]>>;
   readonly result: (ctx: ScriptContext) => T;
@@ -3446,6 +3446,7 @@ export interface WhichChangedReport<T> {
   readonly notAssessed: readonly string[];
   readonly summary: string;
 }
+/** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
 export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 /** A measured verdict and its display focus have separate provenance. Coordinates are in model millimetres. */
 export interface DecisionReview {

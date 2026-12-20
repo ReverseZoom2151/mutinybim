@@ -1320,7 +1320,11 @@ describe("createShowcaseDemoModel", () => {
         expect(svg).toContain("CONTRACT NO.");
         expect(svg).toContain("AG-SYN-462");
         expect(svg.replace(/\u00a0/g, " ")).toContain("WHICH ADDED ELEMENTS CHANGED A RESULT");
-        expect(svg.replace(/\u00a0/g, " ")).toContain("Run the which-elements-changed script.");
+        const lighting = svg.replace(/\u00a0/g, " ");
+        expect(lighting).toContain("11.81 fc before and 2.94 fc with both additions.");
+        expect(lighting).toContain("Without VAV-1 the average is 11.81 fc. Without R-1 the average is 2.94 fc.");
+        expect(lighting).toContain("Removing VAV-1 restores the earlier reading");
+        expect(lighting).toContain("which-elements-changed");
       }
       if (sh.number === "Q-005") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
