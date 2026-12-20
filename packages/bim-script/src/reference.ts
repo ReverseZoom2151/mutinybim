@@ -2210,7 +2210,6 @@ export interface StoreyWallFacePartCopySpec {
 }
 export interface WallFacePartCopyBasis {
   readonly omittedHostIds: readonly string[];
-  readonly circuit?: Readonly<{ sourceLinkId: string; copyLinkId: string; panelId: string; panelTypeId: string; sourcePosition: number; position: number; connector: string; port: string; startsUndescribed: true }>;
   readonly modelId: string;
   readonly revision: number;
   readonly remap: { readonly sourcePartId: string; readonly copyId: string; readonly sharedTypeId: string; readonly sourceWallId: string;
@@ -2224,9 +2223,12 @@ export interface WallFacePartCopyBasis {
   readonly rotationDeg: number;
   readonly startsUnmarked: true;
 }
+export interface StoreyWallFacePartCopyBasis extends WallFacePartCopyBasis {
+  readonly circuit?: Readonly<{ sourceLinkId: string; copyLinkId: string; panelId: string; panelTypeId: string; sourcePosition: number; position: number; connector: string; port: string; startsUndescribed: true }>;
+}
 export type StoreyWallFacePartCopyReview =
   | { readonly state: "not_checked" | "refused"; readonly reason: string }
-  | { readonly state: "reviewed" | "staged"; readonly basis: WallFacePartCopyBasis; readonly reviewDigest: string };
+  | { readonly state: "reviewed" | "staged"; readonly basis: StoreyWallFacePartCopyBasis; readonly reviewDigest: string };
 export interface WallAlternativeBase { readonly modelId: string; readonly revision: number }
 export interface WallAlternativeDraft { readonly label: string; readonly base: WallAlternativeBase; readonly command: unknown }
 export interface WallAlternativesSpec { readonly wallIds: readonly string[]; readonly alternatives: readonly [WallAlternativeDraft, WallAlternativeDraft] }

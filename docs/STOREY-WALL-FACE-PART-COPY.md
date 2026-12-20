@@ -37,7 +37,10 @@ For other projects pass `circuit: { sourceLinkId, copyLinkId, panelId, position 
 to `building.storeyWallFacePartCopy`. Only a single-member electrical branch
 with one position on the same panel is supported. Circuit descriptions and
 device marks start blank. The electrical design is preserved. Routed circuits,
-extra members and occupied positions are refused. The destination wall must
+extra members and occupied positions are refused. The Electrical add-on
+checks the branch and saves the device and branch together with
+`copy_wall_face_device_with_branch`. The copy of the part alone uses the
+kernel's `copy_wall_face_part_to_storey`. The destination wall must
 have a flat base. The device bounds must fit below its lowest resolved top
 and clear the openings and devices on that face. These checks cover the
 selected host, not every object near the wall.

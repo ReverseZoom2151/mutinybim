@@ -40,6 +40,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`copy_drawing_items`](#copy_drawing_items) | kernel |
 | [`copy_elements`](#copy_elements) | kernel |
 | [`copy_to_levels`](#copy_to_levels) | kernel |
+| [`copy_wall_face_device_with_branch`](#copy_wall_face_device_with_branch) | add-on |
 | [`copy_wall_face_part_to_storey`](#copy_wall_face_part_to_storey) | kernel |
 | [`create_3d_view`](#create_3d_view) | kernel |
 | [`create_ceiling`](#create_ceiling) | kernel |
@@ -534,9 +535,15 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - marks?: "clear"|"renumber"
 - rejoin?: "coincident"
 
+## copy_wall_face_device_with_branch
+
+- selection: { sourcePartId: string; sourceWallId: string; targetWallId: string; copyId: string; targetStationMm: number; targetSide: 1 | -1; circuit: { sourceLinkId: string; copyLinkId: string; panelId: string; position: number } }
+- expected: { modelId: string; revision: number }
+- reviewDigest: string
+
 ## copy_wall_face_part_to_storey
 
-- selection: { circuit?: { sourceLinkId: string; copyLinkId: string; panelId: string; position: number }; sourcePartId: string; sourceWallId: string; targetWallId: string; copyId: string; targetStationMm: number; targetSide: 1 | -1 }
+- selection: { sourcePartId: string; sourceWallId: string; targetWallId: string; copyId: string; targetStationMm: number; targetSide: 1 | -1 }
 - expected: { modelId: string; revision: number }
 - reviewDigest: string
 

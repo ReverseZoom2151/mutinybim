@@ -6,6 +6,7 @@ import {
   applyChangeset, asRevision, builtinPartType, commandSchema, DEFAULT_SETTINGS, executeCommand, planCommit, planWallFacePartCopy, withUpgradePolicy,
   type Changeset, type ModelState,
 } from "@permitzip/bim-kernel";
+import { planWallFaceDeviceCopy } from "@permitzip/bim-pack-electrical";
 import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import { runScriptThroughCoreTools } from "../src/examples";
 
@@ -137,7 +138,7 @@ it("copies one selected native branch with exact host, shared type, member, pane
   const { createShowcaseDemoModel } = await import("@permitzip/bim-first-party/seed");
   const model = createShowcaseDemoModel("storey-remap");
   expect(model.elements["note-e101-remap"]).toMatchObject({ ownerId: "sheet-e101" });
-  const review = (input = onShowcase) => withUpgradePolicy(() => true, () => planWallFacePartCopy(model, input));
+  const review = (input = onShowcase) => withUpgradePolicy(() => true, () => planWallFaceDeviceCopy(model, input));
   const result = review();
   if (!result.ok) throw new Error(result.error.message);
   expect(Object.isFrozen(result.basis.circuit)).toBe(true);
@@ -151,8 +152,19 @@ it("copies one selected native branch with exact host, shared type, member, pane
   }
   expect(review({ ...onShowcase, targetStationMm: 3048 })).toMatchObject({ ok: false });
   expect(review({ ...onShowcase, sourcePartId: "rec-106", circuit: { ...circuit, sourceLinkId: "ckt-lp-rec" } })).toMatchObject({ ok: false });
-  const command = commandSchema.parse({ type: "copy_wall_face_part_to_storey", selection: onShowcase,
+  const noted = withUpgradePolicy(() => true, () => executeCommand(model, commandSchema.parse({ type: "record_determination", determinationId: "branch-review-note",
+    subject: { kind: "element", id: circuit.sourceLinkId }, key: "place.review", value: "kept", reasoning: "Synthetic review", decidedBy: "Reviewer", confidence: "medium" })));
+  if (!noted.ok) throw new Error(noted.error.message);
+  expect(withUpgradePolicy(() => true, () => planWallFaceDeviceCopy(noted.model, onShowcase))).toMatchObject({ ok: false, error: { message: expect.stringMatching(/nothing else may depend on it/) } });
+  const { circuit: _circuit, ...partOnly } = onShowcase;
+  expect(withUpgradePolicy(() => true, () => planWallFacePartCopy(model, partOnly))).toMatchObject({ ok: false, error: { message: expect.stringMatching(/dependency/) } });
+  const command = commandSchema.parse({ type: "copy_wall_face_device_with_branch", selection: onShowcase,
     expected: { modelId: model.modelId, revision: model.revision }, reviewDigest: result.reviewDigest });
+  if (command.type !== "copy_wall_face_device_with_branch") throw new Error("Expected the electrical add-on's copy command");
+  expect(withUpgradePolicy(() => true, () => executeCommand({ ...model, revision: asRevision(model.revision + 1) }, command)))
+    .toMatchObject({ ok: false, error: { code: "stale_base" } });
+  expect(withUpgradePolicy(() => true, () => executeCommand(model, { ...command, selection: { ...onShowcase, circuit: { ...circuit, position: 21 } } })))
+    .toMatchObject({ ok: false, error: { code: "conflict" } });
   const apply = withUpgradePolicy(() => true, () => executeCommand(model, command));
   if (!apply.ok) throw new Error(apply.error.message);
   expect([...apply.changedIds].sort()).toEqual([circuit.copyLinkId, circuit.panelId, onShowcase.copyId]);

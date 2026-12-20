@@ -74,9 +74,7 @@ import { hostedIds } from "./qto/hosted";
 import { partTypeFor, retypeParts } from "./part-retype";
 import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
-import { executeSteps } from "./commands/batch";
-import { executeServiceLinkCommand } from "./connections/commands";
-import { copyWallFacePartCommandSchema, planWallFacePartCopy } from "./part-model/storey-wall-face-copy";
+import { copyWallFacePartCommandSchema, planWallFacePartCopy, type WallFacePartCopyPlan } from "./part-model/storey-wall-face-copy";
 import { elementClass } from "./categories/element";
 
 const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
@@ -678,6 +676,11 @@ function copyWallFacePart(model: ModelState, command: Extract<PartCommand, { typ
   if (!plan.ok) return plan;
   if (plan.reviewDigest !== command.reviewDigest) return { ok: false, error: { code: "conflict",
     message: "The selected part, destination or copy ID no longer matches the reviewed remap.", elementIds: [] } };
+  return placeWallFacePartCopy(model, plan);
+}
+
+/** Place a planned wall-face copy and check it landed as one isolated part. An add-on that copies more with it runs this as its first step. */
+export function placeWallFacePartCopy(model: ModelState, plan: WallFacePartCopyPlan): ExecuteResult {
   const placed = placePart(model, plan.place);
   if (!placed.ok) return placed;
   const { copyId, sourcePartId, sharedTypeId, targetLevelId } = plan.basis.remap;
@@ -690,11 +693,6 @@ function copyWallFacePart(model: ModelState, command: Extract<PartCommand, { typ
     created.rotationDeg !== plan.basis.rotationDeg || created.offsetMm !== plan.basis.offsetMm ||
     elementClass(placed.model.elements, created) !== elementClass(model.elements, source)) {
     refuse("unsupported_geometry", "The copy would not land as one isolated, exact mounted part. Nothing was copied.");
-  }
-  if (plan.branch) {
-    return executeSteps<typeof plan.place | typeof plan.branch>(model, [plan.place, plan.branch],
-      (current, step) => step.type === "place_part" ? placed : executeServiceLinkCommand(current, step),
-      "Copy one mounted device and its selected branch");
   }
   return placed;
 }

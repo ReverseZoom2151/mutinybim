@@ -14,14 +14,12 @@ import type { PartCommand } from "../part-commands";
 import { devicePartOf } from "../requirements/anchor";
 import { linksOf } from "../routing/geometry";
 import { PARTS_WALL_FACE_HOST_FEATURE, wallFaceFrame } from "../spatial";
-import { plannedServiceLink, serviceLinkCommandSchema, type ServiceLinkCommand } from "../connections/commands";
-import { draftElements, elementValues } from "../store";
+import { elementValues } from "../store";
 import { asElementId, type BimElement, type ElementId, type ModelState, type PartInstance, type Wall } from "../types";
 
 const id = z.string().min(1).max(160).refine((value) => value === value.trim());
 
 export const wallFacePartCopyInputSchema = z.object({
-  circuit: z.object({ sourceLinkId: id, copyLinkId: id, panelId: id, position: z.number().int().min(1).max(999) }).strict().optional(),
   sourcePartId: id,
   sourceWallId: id,
   targetWallId: id,
@@ -61,13 +59,8 @@ function fixedWall(model: ModelState, wall: Wall) {
 
 type Place = Extract<PartCommand, { type: "place_part" }>;
 
-type Branch = Extract<ServiceLinkCommand, { type: "create_service_link" }>;
-
 export interface WallFacePartCopyBasis {
   readonly omittedHostIds: readonly string[];
-  readonly circuit?: Readonly<NonNullable<WallFacePartCopyInput["circuit"]> & {
-    panelTypeId: string; sourcePosition: number; connector: string; port: string; startsUndescribed: true;
-  }>;
   readonly modelId: string;
   readonly revision: number;
   readonly remap: {
@@ -89,16 +82,31 @@ export interface WallFacePartCopyBasis {
   readonly startsUnmarked: true;
 }
 
-type Plan =
-  | { readonly ok: false; readonly error: CommandError }
-  | { readonly ok: true; readonly basis: WallFacePartCopyBasis; readonly reviewDigest: string; readonly place: Place; readonly branch?: Branch };
+export interface WallFacePartCopyPlan {
+  readonly ok: true;
+  readonly basis: WallFacePartCopyBasis;
+  readonly reviewDigest: string;
+  readonly place: Place;
+}
+
+type Plan = { readonly ok: false; readonly error: CommandError } | WallFacePartCopyPlan;
+
+export interface WallFacePartCopyOptions {
+  /**
+   * The one service link serving the part that an add-on copies in the same
+   * edit. It must serve only this part and have nothing depending on it; then
+   * it no longer blocks the copy. The add-on checks everything its trade needs
+   * of the link. The kernel's own copy command never carries one.
+   */
+  readonly carriedLinkId?: string;
+}
 
 function fail(code: CommandError["code"], message: string, ids: readonly ElementId[] = []): Plan {
   return { ok: false, error: { code, message, elementIds: ids } };
 }
 
 /** Plan a native wall-face part copy against the complete saved model. */
-export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyInput): Plan {
+export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyInput, options: WallFacePartCopyOptions = {}): Plan {
   const selection = wallFacePartCopyInputSchema.safeParse(input);
   if (!selection.success) return fail("invalid_value", "Choose exact part, wall and unused copy IDs, a destination station and a wall face.");
   if (!peerReads(PARTS_WALL_FACE_HOST_FEATURE)) return fail("unsupported_geometry", "This model host cannot save wall-face mounted parts.");
@@ -126,49 +134,20 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
 
   const all = elementValues(model.elements);
   const net = networkOf(model);
-  const circuit = selection.data.circuit;
-  let branch: Branch | undefined;
-  let circuitMap: WallFacePartCopyBasis["circuit"];
-  if (circuit) {
-    const link = own(model, circuit.sourceLinkId);
-    const panel = own(model, circuit.panelId);
-    if (link?.kind !== "service_link" || link.trade !== "electrical" || link.role !== "branch" ||
-      link.adapter || link.design || link.provenance || link.realizedBy?.length || link.electrical?.lengthFt !== undefined ||
-      link.source.positions.length !== 1 || link.members.length !== 1 || link.members[0]?.elementId !== source.id ||
-      panel?.kind !== "part" || panel.planned || scoped(panel) || panel.id !== link.source.elementId ||
-      own(model, panel.typeId)?.kind !== "part_type" || !panel.feeds?.includes(link.id) ||
-      source.served?.[link.members[0].connector] !== link.id || Object.keys(source.served).length !== 1 ||
-      net.dependents(link.id).length || (documentIndex(model).tagsByElement.get(link.id)?.length ?? 0) > 0 ||
-      all.some(el => el.kind === "determination" && el.determination.subject.kind === "element" && el.determination.subject.id === link.id)) {
-      return fail("invalid_value", "Select the exact single-member electrical branch and its existing panel. Multi-member, routed, linked, annotated or incomplete circuits cannot be copied.", [source.id]);
+  const carried = options.carriedLinkId;
+  if (carried !== undefined) {
+    const link = own(model, carried);
+    const end = link?.kind === "service_link" && link.members.length === 1 ? link.members[0] : undefined;
+    if (!end || end.elementId !== source.id || source.served?.[end.connector] !== carried || Object.keys(source.served).length !== 1 ||
+      net.dependents(carried).length > 0 || (documentIndex(model).tagsByElement.get(asElementId(carried))?.length ?? 0) > 0 ||
+      all.some((el) => el.kind === "determination" && el.determination.subject.kind === "element" && el.determination.subject.id === carried)) {
+      return fail("invalid_value", "The service link copied with this part must serve only this part, and nothing else may depend on it or annotate it.", [source.id]);
     }
-    if (circuit.copyLinkId === copyId || own(model, circuit.copyLinkId)) {
-      return fail("already_exists", "Choose distinct unused IDs for the part and its branch.");
-    }
-    const connector = link.members[0].connector;
-    const parsed = serviceLinkCommandSchema.safeParse({
-      type: "create_service_link", sourceId: panel.id, linkId: circuit.copyLinkId,
-      positions: [circuit.position], members: [{ elementId: copyId, connector }],
-      ...(link.electrical ? { electrical: link.electrical } : {}),
-    });
-    if (!parsed.success || parsed.data.type !== "create_service_link") return fail("invalid_value", "The branch design cannot be copied exactly.");
-    branch = parsed.data;
-    const { served: _served, ...unserved } = source;
-    const elements = draftElements(model.elements);
-    elements[copyId] = { ...unserved, id: asElementId(copyId), levelId: newLine.levelId };
-    const check = plannedServiceLink(elements, branch);
-    if (!check.ok) return fail("invalid_value", check.message, [panel.id]);
-    if (check.link.role !== link.role || check.link.trade !== link.trade || check.link.source.port !== link.source.port ||
-      canonicalJson(check.link.electrical ?? {}) !== canonicalJson(link.electrical ?? {})) {
-      return fail("invalid_value", "The copied branch would change the service or electrical design.");
-    }
-    circuitMap = Object.freeze({ ...circuit, panelTypeId: panel.typeId, sourcePosition: link.source.positions[0]!,
-      connector, port: link.source.port, startsUndescribed: true });
   }
   const dependent = net.dependents(source.id).length > 0 || net.connectionsOf(source.id).length > 0 ||
     (documentIndex(model).tagsByElement.get(source.id)?.length ?? 0) > 0 ||
-    Object.keys(source.links ?? {}).length > 0 || (!circuit && Object.keys(source.served ?? {}).length > 0) || (source.feeds?.length ?? 0) > 0 ||
-    all.some((el) => (el.kind === "service_link" && el.id !== circuit?.sourceLinkId && (el.source.elementId === source.id || el.members.some((end) => end.elementId === source.id))) ||
+    Object.keys(source.links ?? {}).length > 0 || Object.values(source.served ?? {}).some((linkId) => linkId !== carried) || (source.feeds?.length ?? 0) > 0 ||
+    all.some((el) => (el.kind === "service_link" && el.id !== carried && (el.source.elementId === source.id || el.members.some((end) => end.elementId === source.id))) ||
       (el.kind === "load_point" && devicePartOf(el) === source.id) ||
       ((el.kind === "run_segment" || el.kind === "run_fitting") && linksOf(el).some(([, end]) => end.elementId === source.id)) ||
       (el.kind === "determination" && el.determination.subject.kind === "element" && el.determination.subject.id === source.id) ||
@@ -216,8 +195,7 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
     (el.kind === "part" && el.id !== source.id && el.host?.kind === "wall_face" && el.host.elementId === sourceWallId))
     .map(el => String(el.id)).sort());
   const basis: WallFacePartCopyBasis = Object.freeze({
-    omittedHostIds, ...(circuitMap ? { circuit: circuitMap } : {}),
-    modelId: model.modelId, revision: model.revision, remap, stationMm: targetStationMm, side: targetSide,
+    omittedHostIds, modelId: model.modelId, revision: model.revision, remap, stationMm: targetStationMm, side: targetSide,
     faceOffsetMm: sourceFaceOffset, heightAboveWallBaseMm: height, offsetMm,
     position: Object.freeze({ ...frame.position }), rotationDeg: frame.rotationDeg, startsUnmarked: true,
   });
@@ -229,5 +207,5 @@ export function planWallFacePartCopy(model: ModelState, input: WallFacePartCopyI
       ...(source.host.faceOffsetMm !== undefined ? { faceOffsetMm: sourceFaceOffset } : {}) },
   };
   const expectedClass = elementClass(model.elements, source);
-  return { ok: true, basis, place, ...(branch ? { branch } : {}), reviewDigest: payloadDigest(utf8Bytes(canonicalJson({ basis, place, expectedClass, ...(branch ? { branch } : {}) }))) };
+  return { ok: true, basis, place, reviewDigest: payloadDigest(utf8Bytes(canonicalJson({ basis, place, expectedClass }))) };
 }
