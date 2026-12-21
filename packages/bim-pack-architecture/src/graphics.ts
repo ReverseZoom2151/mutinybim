@@ -1,5 +1,6 @@
 import { hostLineOf, openingCutOf, type BimElement, type ClassPlanGraphicsRow, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
-import { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
+import { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY } from "./parameters";
+import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM } from "./opening-dimensions";
 import { valueOf } from "./values";
 
 /**
@@ -16,7 +17,7 @@ import { valueOf } from "./values";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-export { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY };
+export { DOOR_HANDING_KEY, DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, DOOR_SWING_KEY, WINDOW_PARTITIONING_KEY };
 /** The opening's side, as `create_hosted` stores it. */
 const HOST_SIDE_KEY = "host.side";
 
@@ -56,9 +57,6 @@ export function resolveDoorSide(el: BimElement, elements: Elements): 1 | -1 {
   }
   return 1;
 }
-
-/** The sliding operations a pocket goes with: the leaf runs into the wall on the side it slides to. */
-export const POCKET_OPERATIONS: readonly string[] = ["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING"];
 
 /** Whether a door is a pocket door: `architecture.door_pocket` is set and its operation slides (a swing door with the flag is drawn as it swings). */
 export function isPocketDoor(el: BimElement, elements: Elements): boolean {
@@ -201,7 +199,7 @@ export const CASED_OPENING_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   planGraphics(el, ctx) {
     const f = frameOf(el, ctx.elements);
     if (!f) return null;
-    const jamb = Math.min(50, f.width * 0.12);
+    const jamb = Math.min(FRAME_FACE_MM, f.width / 2);
     const out: PlanGraphic[] = [
       { form: "polyline", points: boxPoly(f.centre, f.u, f.n, -f.width / 2 - f.pastA, f.width / 2 + f.pastB, -f.face, f.face), closed: true, pen: "none", fill: "#ffffff" },
       { form: "polyline", points: boxPoly(f.a, f.u, f.n, -f.pastA, jamb, -f.face, f.face), closed: true, pen: "thin" },
@@ -270,8 +268,10 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
     const f = frameOf(el, ctx.elements);
     if (!f) return null;
     const op = resolveDoorOperation(el, ctx.elements);
-    const jamb = Math.min(JAMB_MM, f.width * 0.12);
-    const clearW = Math.max(100, f.width - 2 * jamb);
+    const pocket = isPocketDoor(el, ctx.elements);
+    const jamb = pocket ? FRAME_FACE_MM : Math.min(JAMB_MM, f.width * 0.12);
+    const clearW = pocket ? f.width - 2 * jamb : Math.max(100, f.width - 2 * jamb);
+    if (clearW <= (op === "DOUBLE_DOOR_SLIDING" ? LEAF_GAP_MM : 0)) return null;
     const innerA = add(f.a, mul(f.u, jamb));
     const innerB = add(f.b, mul(f.u, -jamb));
     const onFace = (p: Vec2): Vec2 => add(p, mul(f.n, f.face));
@@ -304,12 +304,12 @@ export const DOOR_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
       fill: "#ffffff",
     });
 
-    if (isPocketDoor(el, ctx.elements)) {
+    if (pocket) {
       // Pocket door: the leaf, closed, sits in the middle of the wall; a dashed pocket inside the wall past the frame, as long as the leaf, on each side it slides to.
-      const leafT = Math.min(36, f.face * 0.35);
+      const leafT = LEAF_MM;
       const cavity = Math.min(f.face * 0.6, 40);
       const sides: readonly ("left" | "right")[] = op === "DOUBLE_DOOR_SLIDING" ? ["left", "right"] : [op === "SLIDING_TO_RIGHT" ? "right" : "left"];
-      const leafW = clearW / sides.length;
+      const leafW = (clearW - (sides.length - 1) * LEAF_GAP_MM) / sides.length;
       for (const side of sides) {
         const fromA = side === "left";
         out.push({ form: "polyline", points: fromA ? boxPoly(innerA, f.u, f.n, 0, leafW, -leafT / 2, leafT / 2) : boxPoly(innerB, f.u, f.n, -leafW, 0, -leafT / 2, leafT / 2), closed: true, pen: "medium", fill: "#ffffff" });

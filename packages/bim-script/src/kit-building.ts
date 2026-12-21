@@ -141,7 +141,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import {
-  DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
+  DOOR_OPERATION_KEY, DOOR_POCKET_KEY, POCKET_OPERATIONS, newCasedOpeningValues, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
 import { N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
@@ -946,9 +946,9 @@ function resolveDoorSpecValues(ctx: ScriptContext, spec: DoorSpec): { readonly v
     if (!op) op = handing === "RH" || handing === "RHR" ? "SINGLE_SWING_RIGHT" : "SINGLE_SWING_LEFT";
   }
   if (spec.pocket) {
-    if (!op || !["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING"].includes(op)) throw new Error(`A pocket door slides into its wall; ${op} doesn't slide. Use operation "sliding_left", "sliding_right" or "sliding_double", or leave it out.`);
+    if (!op || !POCKET_OPERATIONS.includes(op)) throw new Error(`A pocket door slides into its wall; ${op} doesn't slide. Use operation "sliding_left", "sliding_right" or "sliding_double", or leave it out.`);
   }
-  if (spec.pocket !== undefined) extra["architecture.door_pocket"] = spec.pocket;
+  if (spec.pocket !== undefined) extra[DOOR_POCKET_KEY] = spec.pocket;
   if (op) extra[DOOR_OPERATION_KEY] = op;
   if (spec.glazedLeaf !== undefined && op && op !== "SINGLE_SWING_LEFT" && op !== "SINGLE_SWING_RIGHT") {
     throw new Error("Use glazedLeaf on a left or right single swing door, or omit it for other operations.");
@@ -3497,14 +3497,9 @@ export const building = {
     if (spec.frameDepth && mm(spec.frameDepth, "Frame depth") <= 0) throw new Error("Frame depth must be positive.");
     if (Object.keys(spec.values ?? {}).some(key => key.startsWith("architecture.door_") || key === "architecture.glazed_leaf"))
       throw new Error("A cased opening has no door leaf. Use building.door for door properties.");
-    // The shared default sill is a door's 0 or 900 mm for anything else, and a passage reaches the floor: say so on it.
-    const typeSill = onWorking(ctx, "building.opening", ({ elements }) => {
-      if (!spec.typeId) return undefined;
-      const type = elements[spec.typeId];
-      return (type?.kind === "element_type" ? type.values : starterElementType(spec.typeId)?.values)?.[OPENING_SILL_KEY];
-    });
-    const stated = spec.sill !== undefined || spec.values?.[OPENING_SILL_KEY] !== undefined || typeSill !== undefined;
-    return opening(ctx, "cased_opening", spec, stated ? undefined : { [OPENING_SILL_KEY]: 0 });
+    const defaults = spec.sill !== undefined || spec.values?.[OPENING_SILL_KEY] !== undefined ? undefined
+      : onWorking(ctx, "building.opening", ({ elements }) => newCasedOpeningValues(elements, spec.typeId));
+    return opening(ctx, "cased_opening", spec, defaults);
   },
   /**
    * A plain opening in a wall that nothing fills: a sleeve or framed hole a pipe or duct is meant to pass through.

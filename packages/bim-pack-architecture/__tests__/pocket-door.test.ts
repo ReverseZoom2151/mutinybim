@@ -9,7 +9,7 @@
  */
 import { DEFAULT_SETTINGS, executeCommand, OPENING_CUT_KEYS, withUpgradePolicy, type BimElement, type Command, type ModelState, type PlanGraphic, type Revision } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
-import { ARCHITECTURE_FIELD_PROVIDER, ARCHITECTURE_PACK, ARCHITECTURE_PARAMETER_SET, DOOR_OPERATION_KEY, DOOR_PLAN_GRAPHICS, DOOR_POCKET_KEY } from "../src";
+import { ARCHITECTURE_FIELD_PROVIDER, ARCHITECTURE_PACK, ARCHITECTURE_PARAMETER_SET, DOOR_BODY, DOOR_OPERATION_KEY, DOOR_PLAN_GRAPHICS, DOOR_POCKET_KEY } from "../src";
 
 type Poly = Extract<PlanGraphic, { form: "polyline" }>;
 
@@ -48,7 +48,7 @@ function pockets(m: ModelState): [number, number, number][] {
     .map((p) => {
       const xs = p.points.map((q) => q.x);
       const ys = p.points.map((q) => q.y);
-      return [Math.round(Math.min(...xs)), Math.round(Math.max(...xs)), Math.round(Math.max(...ys))];
+      return [Math.min(...xs), Math.max(...xs), Math.max(...ys)];
     });
 }
 
@@ -61,18 +61,28 @@ describe("pocket doors", () => {
   });
 
   it("draws the pocket inside the wall on the side the door slides to, as long as the leaf", () => {
-    // Jambs are 45 mm, so the clear leaf is 810 mm: the pocket runs from the left jamb face 810 mm into the wall.
-    expect(pockets(door({ [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT", [DOOR_POCKET_KEY]: true }))).toEqual([[1740, 2550, 40]]);
-    expect(pockets(door({ [DOOR_OPERATION_KEY]: "SLIDING_TO_RIGHT", [DOOR_POCKET_KEY]: true }))).toEqual([[3450, 4260, 40]]);
+    // Model and file both have 50 mm jambs, leaving 800 mm. Two leaves share a 3 mm meeting gap.
+    expect(pockets(door({ [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT", [DOOR_POCKET_KEY]: true }))).toEqual([[1750, 2550, 40]]);
+    expect(pockets(door({ [DOOR_OPERATION_KEY]: "SLIDING_TO_RIGHT", [DOOR_POCKET_KEY]: true }))).toEqual([[3450, 4250, 40]]);
     expect(pockets(door({ [DOOR_OPERATION_KEY]: "DOUBLE_DOOR_SLIDING", [DOOR_POCKET_KEY]: true }))).toEqual([
-      [2145, 2550, 40],
-      [3450, 3855, 40],
+      [2151.5, 2550, 40],
+      [3450, 3848.5, 40],
     ]);
+  });
+
+  it.each(["SLIDING_TO_LEFT", "SLIDING_TO_RIGHT", "DOUBLE_DOOR_SLIDING"])("matches the closed %s leaves in plan and model", operation => {
+    const m = door({ [DOOR_OPERATION_KEY]: operation, [DOOR_POCKET_KEY]: true });
+    const d = m.elements.d;
+    if (!d) throw new Error("Missing door");
+    const leaves = DOOR_BODY.solids(d, { elements: m.elements, floorMm: 0 })?.slice(3) ?? [];
+    expect(leaves).toHaveLength(operation.startsWith("DOUBLE") ? 2 : 1);
+    const plan = planOf(m).filter((g): g is Poly => g.form === "polyline" && !!g.closed && g.pen === "medium");
+    expect(plan.map(g => g.points)).toEqual(leaves.map(({ shape }) => shape.form === "prism" ? shape.outline : null));
   });
 
   it("starts the pocket past a frame that fills a hole wider than the door", () => {
     // The hole reaches 60 mm past the door on the left, so the frame fills 2490..2550 and the leaf runs in beyond it.
-    expect(pockets(door({ [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT", [DOOR_POCKET_KEY]: true, [OPENING_CUT_KEYS.start]: 60 }))).toEqual([[1680, 2490, 40]]);
+    expect(pockets(door({ [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT", [DOOR_POCKET_KEY]: true, [OPENING_CUT_KEYS.start]: 60 }))).toEqual([[1690, 2490, 40]]);
   });
 
   it("leaves a plain slider and a swing door without a pocket", () => {

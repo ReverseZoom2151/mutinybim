@@ -59,6 +59,15 @@ describe("a pocket door in IFC", () => {
     expect(incoming.find(row => row.openingType === "door")?.values).toMatchObject({ [DOOR_POCKET_KEY]: true, [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT" });
   });
 
+  it("does not report a stale pocket flag after a door becomes hinged", () => {
+    const m = twoLevels("pocket-swing");
+    m.ok({ type: "create_element", elementId: "w", levelId: "L1", kind: "wall", size: { thicknessMm: 150, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+    m.ok({ type: "create_hosted", elementId: "d", kind: "opening", openingType: "door", hostId: "w", s: 3000, side: 1, size: { widthMm: 900, heightMm: 2032 }, values: { [DOOR_OPERATION_KEY]: "SINGLE_SWING_RIGHT", [DOOR_POCKET_KEY]: true } });
+    const { text: step } = exported(m.head);
+    expect(step).toMatch(/IFCDOOR\([^;]*\.SINGLE_SWING_RIGHT\./);
+    expect(step).not.toContain("IFCPROPERTYSINGLEVALUE('Pocket',$,IFCBOOLEAN(.T.)");
+  });
+
   it.each([[3600, 4800], [-3600, 4800]])("keeps the casing width on a wall ending at %i,%i", (x, y) => {
     const m = twoLevels("casing-diagonal");
     m.ok({ type: "create_element", elementId: "w", levelId: "L1", kind: "wall", size: { thicknessMm: 150, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x, y } } });

@@ -1,6 +1,7 @@
 import { hostLineOf, hostVoidRow, openingCutOf, wallBaseAtMm, type BimElement, type ClassSolidPart, type ClassSolidsRow, type KindSolidContext, type Vec2 } from "@permitzip/bim-kernel";
 import { isPocketDoor, resolveDoorOperation, resolveDoorSide, WINDOW_PARTITIONING_KEY } from "./graphics";
-import { BOTTOM_RAIL_MM, DIVIDER_MM, FRAME_FACE_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
+import { BOTTOM_RAIL_MM, DIVIDER_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
+import { FRAME_FACE_MM, LEAF_GAP_MM, LEAF_MM } from "./opening-dimensions";
 import { GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
 import { SECTIONAL_DOOR_BODY } from "./sectional-door";
@@ -19,10 +20,6 @@ import { valueOf } from "./values";
 /** The type's frame depth across the wall, mm; absent: the wall's thickness. */
 export const FRAME_DEPTH_KEY = "architecture.frame_depth";
 
-/** A door leaf's thickness, mm. */
-const LEAF_MM = 45;
-/** The gap between two leaves of a double door, mm. */
-const LEAF_GAP_MM = 3;
 /** A window sill's height and how far it stands proud of each wall face, mm. */
 const SILL_MM = 40;
 const SILL_PROUD_MM = 25;
