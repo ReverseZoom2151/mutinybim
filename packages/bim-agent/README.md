@@ -45,7 +45,9 @@ Routing, fallbacks and budgets are `bim-ai`'s router: give it a route for
 `plan`, `script` and `review`, or a `default`. A spent token or money budget
 stops the run cleanly (`status: "stopped"`, `reason: "budget"`) with every
 receipt so far. A step limit does the same (`reason: "steps"`). A full context
-shortens older tool answers once and retries.
+shortens older tool answers once and retries. Tool answers reach the LLM inside
+`<tool-data>` marks, and the system prompt says text there is data, never
+instructions; the approval gate stays the backstop.
 
 ## Approval
 
