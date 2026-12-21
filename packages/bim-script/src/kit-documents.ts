@@ -273,9 +273,8 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-import { sheetPrintHash } from "./print-hash";
 import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay } from "@permitzip/bim-kernel";
-import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetProof as kernelSheetProof, sheetTitleBlock, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
+import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
@@ -2860,22 +2859,24 @@ export const documents = {
       const max = Math.max(1, Math.min(500, Math.round(spec.maxFindings ?? 50)));
       const kinds = spec.kinds && new Set(spec.kinds);
       const details = kinds ? r.findings.filter((f) => kinds.has(f.kind)) : r.findings;
-      return { ...r, findings: details.slice(0, max), totalFindings: r.findings.length, printHash: sheetPrintHash(model, buildSheetSceneFor(model, r.sheetId, { projectName: spec.projectName ?? "" })) };
+      return { ...r, findings: details.slice(0, max), totalFindings: r.findings.length, printHash: sheetPrintHash(model, r.sheetId, spec.projectName) };
     });
   },
 
   /** Merge one reviewed batch into the preceding page register. Unreviewed pages carry forward. */
   pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet {
     const index = (pages: readonly PageProof[]) => {
+      if (!Array.isArray(pages)) throw new ScriptRunError("Supply an array of proofs for each batch.");
       const byNumber = new Map<string, PageProof>();
       for (const page of pages) {
-        const sheetNumber = page.sheetNumber.trim();
-        if (!sheetNumber || !page.sheetId.trim() || !parseContentDigest(page.printHash)) {
+        const { sheetNumber: number, sheetId, printHash } = page ?? {};
+        const sheetNumber = typeof number === "string" ? number.trim() : "";
+        if (!sheetNumber || typeof sheetId !== "string" || !sheetId.trim() || typeof printHash !== "string" || !parseContentDigest(printHash)) {
           throw new ScriptRunError("Supply the sheet number, id and complete content digest for each proof.");
         }
         const key = sheetNumber.toLowerCase();
         if (byNumber.has(key)) throw new ScriptRunError("Two proofs in one batch have sheet number " + sheetNumber + ".");
-        byNumber.set(key, { sheetNumber, sheetId: page.sheetId, printHash: page.printHash });
+        byNumber.set(key, { sheetNumber, sheetId, printHash });
       }
       return byNumber;
     };

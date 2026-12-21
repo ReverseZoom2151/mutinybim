@@ -8,8 +8,7 @@
  * an untouched page keeps its hash as the model moves on.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { printSceneHash } from "../src/print-hash";
-import { buildSheetSceneFor, DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState, type SheetScene } from "@permitzip/bim-kernel";
+import { printSceneHash, buildSheetSceneFor, DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState, type SheetScene } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, documents, runScript, sliceModel, units, type ScriptContext, type ScriptOutput } from "../src";
 
@@ -98,6 +97,9 @@ it("compares reviewed pages by number and retains unreviewed pages explicitly", 
   expect(documents.pageRevisionSet(next.latest, [current, g]).unchanged).toEqual(["A-901", "G-001"]);
   expect(() => documents.pageRevisionSet([], [a, { ...a, sheetNumber: " a-901 " }])).toThrow(/Two proofs/);
   expect(() => documents.pageRevisionSet([{ ...g, printHash: "bad" }], [])).toThrow(/digest/);
+  expect(() => documents.pageRevisionSet([null as unknown as typeof g], [])).toThrow(/digest/);
+  expect(() => documents.pageRevisionSet([], [{ ...g, sheetNumber: 7 as unknown as string }])).toThrow(/digest/);
+  expect(() => documents.pageRevisionSet(undefined as unknown as typeof baseline.latest, [])).toThrow(/array/);
 });
 
 it("detects a crop-only change without relying on altered linework or a revision bump", async () => {
@@ -130,6 +132,7 @@ it("covers pictures and embedded details, and ignores ids and run data the page 
   expect(printSceneHash(page({ images: [{ ...picture, uri: "data:image/png;base64,BBBB" }] }))).not.toBe(base);
   expect(printSceneHash(page({ images: [{ ...picture, at: { x: 11, y: 10 } }] }))).not.toBe(base);
   expect(printSceneHash(page({ details: [{ ...detail, sha256: "b".repeat(64) }] }))).not.toBe(base);
+  expect(printSceneHash(page({ details: [{ ...detail, id: "recreated" }] }))).toBe(base);
   // The same picture, note and run redrawn under other ids print the same page.
   expect(printSceneHash(page({
     images: [{ ...picture, itemId: "pic-2", fileId: "inline:pic-2", name: "Logo copy" }],
