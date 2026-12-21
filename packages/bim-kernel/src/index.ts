@@ -41,6 +41,7 @@ export * from "./responsibility";
 export * from "./authorship";
 export { compareAssetBases, generateAssetBasis, type AssetDesignBasis, type GeneratedAssetBasis } from "./coordination/asset-basis";
 export * from "./coordination/project-intake";
+export * from "./coordination/blocking-inputs";
 export * from "./coordination/source-intake";
 export * from "./coordination/project-template";
 export * from "./assistant-selection";
@@ -65,6 +66,8 @@ export { SCHEDULE_COLUMN_MAX_MM, SCHEDULE_COLUMN_MIN_MM, clampScheduleColumnWidt
 export * from "./layout/sheet-layout";
 export * from "./layout/one-line";
 export * from "./drawing/views";
+export * from "./drawing/linked-3d";
+export * from "./drawing/plan-visibility";
 export { liftTextOverColour, overlayLabelWriter } from "./drawing/text-over-colour";
 export * from "./drawing/sheet-proof";
 export { STANDARD_SHEET_CAP_RATIO, usesCourier } from "./drawing/printed-text";
@@ -105,6 +108,7 @@ export * from "./routing/validate";
 export * from "./routing/takeoff-faces";
 export * from "./routing/route-review";
 export * from "./routing/derive";
+export * from "./routing/terminal-flow";
 export * from "./routing/fittings/library";
 export * from "./routing/fittings/coefficients";
 export * from "./routing/fittings/geometry";
@@ -137,6 +141,7 @@ export * from "./annotation/glyph-fallback";
 export * from "./annotation/text-note";
 export * from "./annotation/text-note-commands";
 export * from "./annotation/annotations";
+export * from "./annotation/view3d-anchors";
 export * from "./annotation/auto-tag";
 export * from "./annotation/auto-dimension";
 export * from "./annotation/elbow-leader";
@@ -198,6 +203,7 @@ export * from "./balance";
 export * from "./spaces";
 export { previewWallGapRepair, type WallGapEnd, type WallGapRepairPreview } from "./spaces/wall-gap-repair";
 export * from "./surfaces";
+export * from "./placement/slab-edge-thickening";
 export { flatSlabTopOffsetMm, footprintOverOpening, slabIsSloped, slabSlopeGradient, slabTop, slabTopAt, slabTopRange, type FootprintOverOpening, type SlabTop } from "./placement/slab-top";
 export * from "./blocks";
 export * from "./questions";
@@ -295,6 +301,10 @@ export * from "./placement/top-tie";
 // Nov 8: a wall's top and base bound to surfaces (the structure above, a ceiling, a roof, the floor under it).
 export * from "./placement/surface-bind";
 export { followSurfaceEdits } from "./placement/surface-follow";
+export * from "./placement/anchor";
+export { followAnchors } from "./placement/anchor-follow";
+export { anchorCommandSchemas, type AnchorCommand } from "./placement/anchor-commands";
+export * from "./placement/anchor-read";
 export { surfaceBindingSchema, toBinding } from "./elements/create";
 export { joinLinesInBox } from "./joins/solve";
 // Nov 7 follow-ups: starter element types an add-on ships, adopted by the drawing that names one.
@@ -333,6 +343,8 @@ export * from "./drawing/sheet-impact";
 export * from "./graph/unified-storybook";
 export { recordValidityOf, registerBedrockRelianceSources } from "./validity/record-reliance";
 export * from "./coordination/technical-room-fit";
+export * from "./coordination/element-removals";
+export * from "./coordination/register-crosswalk";
 // Field-level 3-way merge, conflict resolution & command/proposal rebase primitives.
 export { threeWayMerge, resolveThreeWayMerge, landMergePart, mergeParts, partDeltaDigest } from "./branches/merge";
 export type {
@@ -363,7 +375,13 @@ export * from "./sightline";
 export * from "./circulation";
 // Active model-level jurisdiction & code_of_record.<domain> determination reader.
 export { readActiveCodeAdoptions, recordedModelCode, type ActiveCodeAdoption, type ModelCodeAdoptionRecords } from "./basis/code-adoptions";
-export { areaConvexPieces, isConvexRing, type PlanPoint } from "./placement/area-pieces";
+export {
+  samePlanBoundary, outlineProblem as planOutlineProblem, unionPolygons as unionPlanOutlines, unionRegion as unionPlanRegion,
+  containsPoint as planOutlineContains, SNAP_MM as PLAN_OUTLINE_SNAP_MM,
+  OUTLINE_MIN_VERTICES as PLAN_OUTLINE_MIN_VERTICES, OUTLINE_MAX_VERTICES as PLAN_OUTLINE_MAX_VERTICES,
+  MIN_AREA_MM2 as PLAN_OUTLINE_MIN_AREA_MM2, type UnionResult as PlanUnionResult, type RegionResult as PlanRegionResult,
+} from "./placement/outline-union";
+export { areaConvexPieces, isConvexRing, subtractPlanPrisms, type PlanPrism, type PlanPoint } from "./placement/area-pieces";
 export { areaRingsProblem, roundBore } from "./placement/area-holes";
 export { planAreaCoverage, type PlanAreaCoverage } from "./placement/plan-coverage";
 // Saved 3D view lighting, solar time, HDRI, exposure, and site-context atmosphere state.
