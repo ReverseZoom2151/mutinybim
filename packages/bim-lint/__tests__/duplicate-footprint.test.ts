@@ -148,7 +148,7 @@ describe("duplicate-footprint", () => {
     const found = hits(m);
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ severity: "warning", elementIds: ["d1", "d2"] });
-    expect(found[0]?.message).toMatch(/d1 .* d2 share 9\d% of their footprint: probably one thing modeled twice/);
+    expect(found[0]?.message).toMatch(/d1 .* d2 share 9\d% of the smaller footprint\. Check for double counting\./);
   });
 
   it("leaves two diffusers side by side alone", () => {

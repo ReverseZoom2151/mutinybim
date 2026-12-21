@@ -621,7 +621,7 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
   }
 }
 
-/** Two same-category footprints sharing more than this share of the smaller one are probably one thing modeled twice. */
+/** Review pairs exceeding this fraction of the smaller footprint. Containment alone does not establish a duplicate. */
 const DUPLICATE_SHARE = 0.9;
 
 /** What a duplicate is compared by: slabs with slabs, parts with parts of the same category. Null: not checked. */
@@ -671,7 +671,7 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
       severity: "warning",
       elementIds: [first, second],
       at: { level: ctx.levelNameOf(el), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
-      message: clip(`${ctx.name(first)} ${first} and ${ctx.name(second)} ${second} share ${Math.min(100, Math.floor(share * 100))}% of their footprint: probably one thing modeled twice`),
+      message: clip(`${ctx.name(first)} ${first} and ${ctx.name(second)} ${second} share ${Math.min(100, Math.floor(share * 100))}% of the smaller footprint. Check for double counting.`),
       fix: { tool: "bim_move_elements", hint: "Review both elements and their hosts before adjusting the layout" },
     });
   }
