@@ -164,6 +164,122 @@ export interface SiteDesignCondition {
   readonly skyClearness?: number;
 }
 
+/**
+ * Georeferenced aerial/ortho imagery: draped onto the site terrain in 3D and,
+ * on plans that switch it on (`ViewProps.siteImagery`), drawn under the
+ * linework and printed on sheets. Offline/URI-neutral: the model stores where
+ * the picture is and where it sits, never a provider key.
+ */
+export interface SiteImageryDrape {
+  /** Safe image URI (`https://`, `/...`, or `data:image/...`). */
+  readonly uri: string;
+  /**
+   * World-millimetre plan rectangle of the image before `rotationDeg`: its
+   * centre is where the picture's centre sits, its width and height the
+   * picture's true ground size. With no rotation it is the plan bounds.
+   */
+  readonly boundsMm: {
+    readonly minX: number;
+    readonly minY: number;
+    readonly maxX: number;
+    readonly maxY: number;
+  };
+  /** Optional blend opacity in (0, 1] (default 1). */
+  readonly opacity?: number;
+  /**
+   * Counter-clockwise turn of the picture about the centre of `boundsMm`, plan
+   * degrees. A north-up ortho on a site whose plan north is not true (or grid)
+   * north sits turned by `-trueNorthDeg`. Absent: 0 (the picture's top is plan +Y).
+   */
+  readonly rotationDeg?: number;
+  /** Credit line printed with the picture and shown in 3D ("USDA NAIP 2019 via USGS US Topo, public domain"). */
+  readonly attribution?: string;
+  /** Imagery provider id (`usgs.naip`, `county.ortho`, `google.map_tiles`, `upload`). */
+  readonly provider?: string;
+  /** Date (or year) the imagery was flown, ISO 8601 (`2019-11`). */
+  readonly capturedOn?: string;
+  /** Licence or terms the picture is used under (`public-domain`, `CC-BY-4.0`, a firm's licence). */
+  readonly license?: string;
+}
+
+/**
+ * Max length of a site imagery drape URI. A `data:` URI this long carries about
+ * 145 KB of JPEG/PNG bytes (a 500 x 450 px site crop); every peer syncs it
+ * with the site record, so larger pictures belong at an https URL.
+ */
+export const SITE_IMAGERY_MAX_URI_CHARS = 200_000;
+
+/** Simplified surrounding context massing block (non-structural, non-clashing visual context). */
+export interface SiteContextMassing {
+  readonly id: string;
+  readonly label?: string;
+  /** Closed plan footprint polygon in model millimetres (at least 3 vertices). */
+  readonly outline: readonly Vec2[];
+  /** Base elevation in model millimetres (absent: 0 or active ground surface). */
+  readonly baseElevationMm?: number;
+  /** Extruded massing height in model millimetres (> 0). */
+  readonly heightMm: number;
+  /** Optional registered material id (`kernel.material`). */
+  readonly materialId?: string;
+}
+
+/** One instanced visual placement in a site scatter group (e.g. trees, furnishings, site markers). */
+export interface SiteScatterInstance {
+  /** Model plan easting in mm. */
+  readonly x: number;
+  /** Model plan northing in mm. */
+  readonly y: number;
+  /** Optional explicit elevation in mm; omit to snap to the active queryable terrain surface. */
+  readonly z?: number;
+  /** Uniform scale multiplier (default 1). */
+  readonly scale?: number;
+  /** Plan yaw rotation in degrees (default 0). */
+  readonly rotationDeg?: number;
+}
+
+/** GPU-instanced site visual scatter group referencing a `kernel.visual_asset` id. */
+export interface SiteScatterGroup {
+  readonly id: string;
+  /** Registered `kernel.visual_asset` id. */
+  readonly assetId: string;
+  readonly label?: string;
+  readonly instances: readonly SiteScatterInstance[];
+}
+
+export type SurfaceDecalKind = "signage" | "artwork" | "marking" | "pavement" | "custom";
+
+/** Projected flat graphic decal placed onto a surface in 3D (signage, artwork, striping, markings). */
+export interface SurfaceDecal {
+  readonly id: string;
+  readonly label?: string;
+  /** Image URI (`https://`, `/...`, `data:image/...;base64,...`, or deterministic `preset:<slug>`). */
+  readonly imageUri: string;
+  /** Decal center in model millimetres. */
+  readonly positionMm: { readonly x: number; readonly y: number; readonly z: number };
+  /** Outward surface normal unit vector in model coordinates (e.g. `{ x: 0, y: 0, z: 1 }` for upward floor). */
+  readonly normal: { readonly x: number; readonly y: number; readonly z: number };
+  /** Decal width along local tangent U axis, millimetres (> 0). */
+  readonly widthMm: number;
+  /** Decal height along local tangent V axis, millimetres (> 0). */
+  readonly heightMm: number;
+  /** Optional in-plane rotation around `normal`, degrees (default `0`). */
+  readonly rotationDeg?: number;
+  /** Opacity in `(0, 1]` (default `1`). */
+  readonly opacity?: number;
+  /** Surface roughness in `[0, 1]` (default `0.65`). */
+  readonly roughness?: number;
+  /** Semantic display classification (`signage`, `artwork`, `marking`, `pavement`, `custom`). */
+  readonly kind?: SurfaceDecalKind;
+}
+
+/** Optional georeferenced 3D visual context anchored to `SiteElement` (`basePoint` + `trueNorthDeg`). */
+export interface SiteVisualContext {
+  readonly imageryDrape?: SiteImageryDrape;
+  readonly surroundingMassing?: readonly SiteContextMassing[];
+  readonly scatterGroups?: readonly SiteScatterGroup[];
+  readonly decals?: readonly SurfaceDecal[];
+}
+
 export interface SiteElement extends ModelElementBase {
   readonly kind: "site";
   /** Project base point, model mm. Authored. */
@@ -189,6 +305,10 @@ export interface SiteElement extends ModelElementBase {
   readonly climate?: SiteClimateRef;
   /** Site design-day conditions (`site:location`). Authored. */
   readonly designConditions?: readonly SiteDesignCondition[];
+  /** Optional georeferenced 3D visual context (imagery drape, surrounding massing, instanced scatter). Authored. */
+  readonly visualContext?: SiteVisualContext;
+  /** Optional display label for the model +Y axis (default "Plan North"). Authored. */
+  readonly planNorthLabel?: string;
 }
 
 /** The model's one site element. */
@@ -216,7 +336,7 @@ export const DEFAULT_SITE: Omit<SiteElement, "id" | "version" | "authoredRev" | 
 
 export type SiteFrame = Pick<
   SiteElement,
-  "basePoint" | "basePointShared" | "trueNorthDeg" | "surveyPoint" | "workingAngleDeg" | "crs" | "location" | "climate" | "designConditions"
+  "basePoint" | "basePointShared" | "trueNorthDeg" | "surveyPoint" | "workingAngleDeg" | "crs" | "location" | "climate" | "designConditions" | "visualContext" | "planNorthLabel"
 >;
 
 /** The site as it stands: the model's site element, or the default when there is none. */
@@ -244,6 +364,29 @@ function rotate(v: Vec2, deg: number): Vec2 {
   const c = Math.cos(a);
   const s = Math.sin(a);
   return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
+}
+
+/**
+ * The four plan corners of a site imagery drape, model mm: the picture's
+ * top-left, top-right, bottom-right and bottom-left, after `rotationDeg`.
+ * The one reader of the drape's placement for 3D, plans and print.
+ */
+export function siteImageryCorners(drape: Pick<SiteImageryDrape, "boundsMm" | "rotationDeg">): {
+  readonly tl: Vec2;
+  readonly tr: Vec2;
+  readonly br: Vec2;
+  readonly bl: Vec2;
+} {
+  const b = drape.boundsMm;
+  const cx = (b.minX + b.maxX) / 2;
+  const cy = (b.minY + b.maxY) / 2;
+  const hw = (b.maxX - b.minX) / 2;
+  const hh = (b.maxY - b.minY) / 2;
+  const at = (dx: number, dy: number): Vec2 => {
+    const r = rotate({ x: dx, y: dy }, drape.rotationDeg ?? 0);
+    return { x: cx + r.x, y: cy + r.y };
+  };
+  return { tl: at(-hw, hh), tr: at(hw, hh), br: at(hw, -hh), bl: at(-hw, -hh) };
 }
 
 /** A model point's shared coordinates. */
@@ -359,4 +502,104 @@ export function siteBarometricPressurePa(site: Pick<SiteFrame, "location">): num
   const zMeters = siteElevationMm(site) / 1000;
   const clamped = Math.max(-500, Math.min(9000, zMeters));
   return STANDARD_BAROMETRIC_PRESSURE_PA * Math.pow(1 - 2.25577e-5 * clamped, 5.2559);
+}
+
+/** Four-point cardinal compass direction. */
+export type CompassPoint4 = "N" | "E" | "S" | "W";
+
+/** Eight-point compass bearing. */
+export type CompassPoint8 = "N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW";
+
+/** Full Plan North vs True North compass description for a horizontal direction. */
+export interface OrientationBearing {
+  /** Azimuth clockwise from Plan North (+Y) in [0, 360). */
+  readonly planAzimuthDeg: number;
+  /** Four-point Plan North cardinal label ("N" | "E" | "S" | "W"). */
+  readonly planCardinal: CompassPoint4;
+  /** True geographic azimuth clockwise from True North in [0, 360). */
+  readonly trueAzimuthDeg: number;
+  /** Eight-point true compass bearing ("N" | "NE" | "E" | "SE" | "S" | "SW" | "W" | "NW"). */
+  readonly trueCardinal: CompassPoint8;
+  /** Formatted true compass bearing, e.g. "SW (216° True)". */
+  readonly trueBearingLabel: string;
+  /** Combined Plan and True bearing label for rotated sites, or concise label when unrotated. */
+  readonly displayLabel: string;
+  /** True when the site's true north rotation exceeds 0.05°. */
+  readonly isRotatedFromTrueNorth: boolean;
+}
+
+const COMPASS_8_ORDER: readonly CompassPoint8[] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+/** Normalize any azimuth angle to [0, 360), eliminating -0. */
+export function normalizeAzimuthDeg(deg: number): number {
+  const a = ((deg % 360) + 360) % 360;
+  const r = Math.round(a * 1e6) / 1e6;
+  return r >= 360 || r === 0 ? 0 : r;
+}
+
+/**
+ * Clockwise azimuth in [0, 360) from model Plan North (+Y) for a horizontal
+ * normal vector `(nx, ny)` (x east, y plan north). Returns null when the
+ * horizontal component is negligible.
+ */
+export function planAzimuthFromNormal(nx: number, ny: number): number | null {
+  if (Math.hypot(nx, ny) < 1e-6) return null;
+  return normalizeAzimuthDeg((Math.atan2(nx, ny) * 180) / Math.PI);
+}
+
+/**
+ * Convert a Plan azimuth (clockwise from model +Y) to True geographic azimuth
+ * (clockwise from True North) using the site's true-north rotation (clockwise
+ * from Plan +Y to True North).
+ */
+export function planAzimuthToTrueAzimuthDeg(planAzimuthDeg: number, trueNorthDeg: number): number {
+  return normalizeAzimuthDeg(planAzimuthDeg - trueNorthDeg);
+}
+
+/** Four-point cardinal label for an azimuth in [0, 360) (0° = N, 90° = E, 180° = S, 270° = W). */
+export function compassPoint4FromAzimuth(azimuthDeg: number): CompassPoint4 {
+  const a = normalizeAzimuthDeg(azimuthDeg);
+  if (a >= 315 || a < 45) return "N";
+  if (a < 135) return "E";
+  if (a < 225) return "S";
+  return "W";
+}
+
+/** Eight-point compass label for an azimuth in [0, 360) (45° sectors centred on N, NE, E, SE, S, SW, W, NW). */
+export function compassPoint8FromAzimuth(azimuthDeg: number): CompassPoint8 {
+  const a = normalizeAzimuthDeg(azimuthDeg);
+  const idx = Math.floor(((a + 22.5) % 360) / 45);
+  return COMPASS_8_ORDER[idx] ?? "N";
+}
+
+/**
+ * Describe a Plan direction separately in both Plan North and True North frames
+ * so rotated sites preserve plan-aligned cardinal labels alongside exact true
+ * geographic compass bearings.
+ */
+export function describePlanOrientation(
+  planAzimuthDeg: number,
+  site: Pick<SiteFrame, "trueNorthDeg" | "planNorthLabel">,
+): OrientationBearing {
+  const planAz = Math.round(normalizeAzimuthDeg(planAzimuthDeg) * 100) / 100;
+  const planCardinal = compassPoint4FromAzimuth(planAz);
+  const trueAz = Math.round(planAzimuthToTrueAzimuthDeg(planAz, site.trueNorthDeg) * 100) / 100;
+  const trueCardinal = compassPoint8FromAzimuth(trueAz);
+  const trueDegRounded = Math.round(trueAz) % 360;
+  const trueBearingLabel = `${trueCardinal} (${trueDegRounded}° True)`;
+  const isRotatedFromTrueNorth = Math.abs(site.trueNorthDeg) > 0.05;
+  const planTag = site.planNorthLabel?.trim();
+  const planQualifier = planTag && planTag.toLowerCase() !== "plan north" ? planTag : "Plan";
+  const displayLabel = isRotatedFromTrueNorth
+    ? `${planCardinal} (${planQualifier}) / ${trueBearingLabel}`
+    : `${planCardinal} (${trueDegRounded}° True)`;
+  return {
+    planAzimuthDeg: planAz === 0 ? 0 : planAz,
+    planCardinal,
+    trueAzimuthDeg: trueAz === 0 ? 0 : trueAz,
+    trueCardinal,
+    trueBearingLabel,
+    displayLabel,
+    isRotatedFromTrueNorth,
+  };
 }

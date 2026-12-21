@@ -1,9 +1,12 @@
+import { emForCapHeight, layoutNote, textWidth } from "../annotation/text-layout";
 import type { ViewCommand } from "../commands/views";
 import type { Pen } from "../drawing/sheet";
 import { isPackRefusal } from "../packs/points";
 import { firstPartyPackName, firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { DEFAULT_SETTINGS, type ModelState, type Vec2 } from "../types";
 import { diagramLayoutRow } from "./diagram-layout-point";
+import { derivedId } from "../derived-id";
+import { DETAIL_GROUP_MAX_LENGTH } from "../ids";
 
 /**
  * Generic diagram items: what a diagram layout draws into (components, lines,
@@ -45,6 +48,8 @@ export interface OneLineSpec {
 }
 
 export interface OneLineTextLine {
+  /** Additional rows needed for word wrap at the measured layout width. */
+  readonly minRows?: number;
   readonly text: string;
   readonly bold?: boolean;
 }
@@ -55,7 +60,9 @@ export type OneLineTextRole = "equipment" | "device" | "conductor" | "note";
 export type OneLineItem =
   | { readonly shape: "component"; readonly symbolId: string; readonly at: Vec2; readonly widthMm: number; readonly heightMm: number; readonly nodeId: string; readonly rotationDeg?: number }
   | { readonly shape: "line"; readonly points: readonly [Vec2, Vec2]; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean }
-  | { readonly shape: "polyline"; readonly points: readonly Vec2[]; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean; readonly closed?: boolean; readonly endDot?: boolean }
+  | { readonly shape: "polyline"; readonly points: readonly Vec2[]; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean; readonly closed?: boolean; readonly endDot?: boolean; readonly fill?: "solid" | "mask" }
+  | { readonly shape: "circle"; readonly center: Vec2; readonly radiusMm: number; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean; readonly fill?: "solid" | "mask" }
+  | { readonly shape: "arc"; readonly center: Vec2; readonly radiusMm: number; readonly startDeg: number; readonly sweepDeg: number; readonly weight: Pen; readonly nodeId: string; readonly dashed?: boolean }
   | {
       readonly shape: "text";
       readonly at: Vec2;
@@ -80,6 +87,16 @@ export interface OneLineLayoutOptions {
   readonly orientation?: OneLineOrientation;
   /** The model the diagram reads live values from; absent: the description carries everything it draws. */
   readonly model?: ModelState;
+  /** Tighten column and label spacing for dense multi-branch diagrams. */
+  readonly compact?: boolean;
+  /** Target maximum diagram width on paper (mm); layout may auto-compact when exceeded. */
+  readonly maxWidthMm?: number;
+  /** 1-based sheet index when partitioning a wide diagram across multiple sheets. */
+  readonly sheetIndex?: number;
+  /** Total sheet count when partitioning a wide diagram across multiple sheets. */
+  readonly sheetCount?: number;
+  /** Optional display labels for each sheet in 1-based order, used on continuation callouts. */
+  readonly sheetNumbers?: readonly string[];
 }
 
 export interface OneLineLayout {
@@ -101,11 +118,24 @@ const LINE_PITCH = ONE_LINE_TEXT_MM * 1.75;
 const CHAR_MM = ONE_LINE_TEXT_MM * 0.8;
 const LABEL_WIDTH = 52;
 
+/** A label can opt into print measurement when word wrapping matters.
+ * Keep the extra rows with the line so placement, hit boxes and masks agree. */
+export function measureOneLineText(lines: readonly OneLineTextLine[], width: number): OneLineTextLine[] {
+  const em = emForCapHeight(ONE_LINE_TEXT_MM);
+  const perLine = Math.max(1, Math.floor(width / CHAR_MM));
+  return lines.map((line) => {
+    if (textWidth(line.bold ? "bold" : "regular", line.text, em) <= width) return line;
+    const printed = layoutNote([{ runs: [line] }], { width, height: null, size: ONE_LINE_TEXT_MM });
+    const rows = printed.lines.length;
+    return rows > Math.max(line.minRows ?? 1, Math.ceil(line.text.length / perLine)) ? { ...line, minRows: rows } : line;
+  });
+}
+
 /** Printed height of a note of these lines at this width, wrapping included. */
 export function oneLineTextHeight(lines: readonly OneLineTextLine[], width = LABEL_WIDTH): number {
   if (lines.length === 0) return 0;
   const perLine = Math.max(1, Math.floor(width / CHAR_MM));
-  const rows = lines.reduce((s, l) => s + Math.max(1, Math.ceil(l.text.length / perLine)), 0);
+  const rows = lines.reduce((s, l) => s + Math.max(l.minRows ?? 1, Math.ceil(l.text.length / perLine)), 0);
   return rows * LINE_PITCH + 1;
 }
 const textHeight = oneLineTextHeight;
@@ -144,6 +174,11 @@ export function oneLineItemsExtent(items: readonly OneLineItem[]): { min: Vec2; 
       case "polyline":
         for (const p of item.points) grow(p);
         break;
+      case "circle":
+      case "arc":
+        grow({ x: item.center.x - item.radiusMm, y: item.center.y - item.radiusMm });
+        grow({ x: item.center.x + item.radiusMm, y: item.center.y + item.radiusMm });
+        break;
       case "oval":
         grow({ x: item.center.x - item.widthMm / 2, y: item.center.y - item.heightMm / 2 });
         grow({ x: item.center.x + item.widthMm / 2, y: item.center.y + item.heightMm / 2 });
@@ -179,9 +214,40 @@ function notDrawnHere(): string {
 export function layoutOneLine(spec: OneLineSpec, options: OneLineLayoutOptions = {}): OneLineLayout {
   const row = diagramLayoutRow(ONE_LINE_KIND);
   if (!row) throw new Error(notDrawnHere());
-  const out = row.layout(spec, { model: options.model ?? NO_MODEL, ...(options.orientation ? { orientation: options.orientation } : {}) });
+  const layoutOptions: Record<string, unknown> = {};
+  if (options.compact !== undefined) layoutOptions["compact"] = options.compact;
+  if (options.maxWidthMm !== undefined) layoutOptions["maxWidthMm"] = options.maxWidthMm;
+  if (options.sheetIndex !== undefined) layoutOptions["sheetIndex"] = options.sheetIndex;
+  if (options.sheetCount !== undefined) layoutOptions["sheetCount"] = options.sheetCount;
+  if (options.sheetNumbers !== undefined) layoutOptions["sheetNumbers"] = options.sheetNumbers;
+  const out = row.layout(spec, {
+    model: options.model ?? NO_MODEL,
+    ...(options.orientation ? { orientation: options.orientation } : {}),
+    ...(Object.keys(layoutOptions).length > 0 ? { options: layoutOptions } : {}),
+  });
   if (isPackRefusal(out)) throw new Error(out.refused);
   return out;
+}
+
+/** Sample a full circle into a closed polyline, drawing mm. */
+export function oneLineCirclePoints(center: Vec2, radiusMm: number, segments = 24): Vec2[] {
+  const pts: Vec2[] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (Math.PI * 2 * i) / segments;
+    pts.push(round({ x: center.x + radiusMm * Math.cos(a), y: center.y + radiusMm * Math.sin(a) }));
+  }
+  return pts;
+}
+
+/** Sample a circular arc into an open polyline, drawing mm (degrees CCW from +x). */
+export function oneLineArcPoints(center: Vec2, radiusMm: number, startDeg: number, sweepDeg: number, minSegments = 12): Vec2[] {
+  const steps = Math.max(minSegments, Math.ceil((Math.abs(sweepDeg) / 360) * 32));
+  const pts: Vec2[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = ((startDeg + (sweepDeg * i) / steps) * Math.PI) / 180;
+    pts.push(round({ x: center.x + radiusMm * Math.cos(a), y: center.y + radiusMm * Math.sin(a) }));
+  }
+  return pts;
 }
 
 /** A closed outline for an oval of this size (straight sides, round ends), drawing mm. */
@@ -223,8 +289,8 @@ function round2(r: { min: Vec2; max: Vec2 }): { min: Vec2; max: Vec2 } {
  */
 export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix: string, textSizeMm = ONE_LINE_TEXT_MM): ViewCommand[] {
   return layout.items.flatMap((item, i): ViewCommand[] => {
-    const itemId = `${idPrefix}-${i}`;
-    const detailGroup = `one-line ${item.nodeId}`;
+    const itemId = derivedId(`${idPrefix}-${i}`);
+    const detailGroup = derivedId(`one-line ${item.nodeId}`, DETAIL_GROUP_MAX_LENGTH);
     const pattern = "dashed" in item && item.dashed ? { pattern: "dashed" as const } : {};
     switch (item.shape) {
       case "component":
@@ -233,10 +299,14 @@ export function oneLineCommands(ownerId: string, layout: OneLineLayout, idPrefix
         return [{ type: "add_drawing_item", itemId, ownerId, shape: "line", points: [...item.points], lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
       case "polyline":
         return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: [...item.points], lineStyle: { weight: item.weight, ...pattern }, ...(item.closed ? { closed: true } : {}), detailGroup }];
+      case "circle":
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: oneLineCirclePoints(item.center, item.radiusMm), closed: true, lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
+      case "arc":
+        return [{ type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: oneLineArcPoints(item.center, item.radiusMm, item.startDeg, item.sweepDeg), lineStyle: { weight: item.weight, ...pattern }, detailGroup }];
       case "oval":
         return [
           { type: "add_drawing_item", itemId, ownerId, shape: "polyline", points: ovalOutline(item.center, item.widthMm, item.heightMm), closed: true, lineStyle: { weight: "thin" }, detailGroup },
-          { type: "create_text_note", itemId: `${itemId}-t`, ownerId, at: { x: item.center.x - item.widthMm / 2, y: item.center.y + textSizeMm * 0.75 }, width: item.widthMm, textSize: textSizeMm * 0.85, paragraphs: [{ runs: [{ text: item.text }], align: "center" }] },
+          { type: "create_text_note", itemId: derivedId(`${itemId}-t`), ownerId, at: { x: item.center.x - item.widthMm / 2, y: item.center.y + textSizeMm * 0.75 }, width: item.widthMm, textSize: textSizeMm * 0.85, paragraphs: [{ runs: [{ text: item.text }], align: "center" }] },
         ];
       case "text":
         return [

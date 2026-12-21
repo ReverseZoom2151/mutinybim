@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { levelOf } from "../fields/providers/spatial";
 import { TrackedReader } from "../model";
@@ -8,10 +9,12 @@ import { connectorEndsTable } from "../kinds/ends";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { spatialDesignFingerprint, SPATIAL_DESIGN_FIELD } from "./space-fingerprint";
 import {
+  boxOf,
   CAD_UNIT_MM,
   calibrateTwoPoints,
   cleanOutline,
   isCalibrated,
+  inBox,
   outlineAreaMm2,
   outlineProblem,
   parseDrawingScale,
@@ -20,6 +23,7 @@ import {
   statedScaleMmPerUnit,
   tracingRefusal,
   MM2_PER_M2,
+  type Box,
 } from "./space-geometry";
 import { addCeilings, beginCeilingEdit, finishCeilingEdit } from "../ceilings/commands";
 import { peerReadsServiceFeature } from "../services/write-gate";
@@ -27,7 +31,7 @@ import { pinnedSpaceUseSchema, SPACES_PARAMETER_RATES_FEATURE } from "./space-us
 import { ALLOCATION_POLICY_LABELS } from "../requirements/policy";
 import { DEDICATED_SPACE_RULE, derivedZoneRule, resolveDerivedZone } from "./derived-zones";
 import { activePackSet } from "../packs/scope";
-import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
+import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
 import "./boundaries/follow";
 import "./boundaries/open-findings";
 import { roomAt } from "./boundaries/room-at";
@@ -44,6 +48,7 @@ import { loadIndexOf } from "../requirements/load-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
 import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
 import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLAYS_CAD_3D_FEATURE } from "./underlay-plane";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Space, zone and drawing-underlay edits: the one path the Spaces panel, the
@@ -52,7 +57,7 @@ import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLA
  * outline or the rooms.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) }).strict();
 const vec3 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9), z: z.number().finite().min(-1e9).max(1e9) }).strict();
 const outline = z.array(vec2).min(3).max(2000);
@@ -194,6 +199,18 @@ export const spaceCommandSchemas = [
       accept: z.literal(true).optional(),
     })
     .strict(),
+  z.object({
+    type: z.literal("redraw_spaces_in_region"),
+    /** Use the exact committed basis. A later model revision needs a fresh review. */
+    modelId: id,
+    baseRevision: z.number().int().nonnegative(),
+    levelId: id,
+    /** Closed rectangle in native plan mm. Both the old and new outlines must fit entirely. */
+    region: z.object({ min: vec2, max: vec2 }).strict(),
+    /** These selected drawn spaces' plan bounds are keep-outs, never edit targets. */
+    keepSpaceIds: z.array(id).max(16),
+    spaces: z.array(z.object({ spaceId: id, outline: z.array(vec2).min(3).max(128) }).strict()).min(1).max(8),
+  }).strict(),
   z.object({ type: z.literal("delete_spaces"), spaceIds: z.array(id).min(1).max(500) }).strict(),
   z
     .object({
@@ -285,6 +302,16 @@ export const spaceCommandSchemas = [
   z
     .object({
       type: z.literal("edit_underlay"),
+      /** Compare-and-swap a vector drawing, retaining its calibration and placement. */
+      replacement: z.object({
+        expectedDigest: sourceDigest,
+        format: z.enum(["dwg", "dxf", "pdf"]),
+        provider: text(40).min(1),
+        ref: text(400).min(1),
+        name: text(200).min(1),
+        sourceFileDigest: sourceDigest,
+        page: z.number().int().min(1).max(10_000).optional(),
+      }).strict().optional(),
       underlayId: id,
       opacityPct: z.number().finite().min(0).max(100).optional(),
       locked: z.boolean().optional(),
@@ -431,9 +458,8 @@ function cleaned(points: readonly Vec2[]): Vec2[] {
 
 function requireTraceable(e: Edit, underlayId: string, levelId: ElementId | undefined): DrawingUnderlay {
   const u = current(e, underlayId, "drawing_underlay", "underlay");
-  const why = tracingRefusal(u);
+  const why = tracingRefusal(u, levelId);
   if (why) refuse("invalid_value", why, [u.id]);
-  if (levelId && u.levelId !== levelId) refuse("invalid_value", `${u.source.name} is on another level; trace over an underlay on the space's own level`, [u.id]);
   return u;
 }
 
@@ -563,6 +589,73 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
   if (command.accept) what.push("accepted the proposed outline");
   e.summary.push(`Changed space ${spaceLabel(next)}${what.length > 0 ? `: ${what.join(", ")}` : ""}`);
   return done(e);
+}
+
+const boxOverlap = (a: Box, b: Box): boolean => Math.min(a.maxX, b.maxX) > Math.max(a.minX, b.minX) &&
+  Math.min(a.maxY, b.maxY) > Math.max(a.minY, b.minY);
+
+function redrawSpacesInRegion(model: ModelState, command: Extract<SpaceDesignCommand, { type: "redraw_spaces_in_region" }>): ExecuteResult {
+  if (model.modelId !== command.modelId || model.revision !== command.baseRevision) {
+    refuse("invalid_value", "The model or saved revision changed. Review the space redraw on the current revision.");
+  }
+  const { min, max } = command.region;
+  const region = { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y };
+  if (![min.x, min.y, max.x, max.y].every(Number.isFinite) || !(min.x < max.x && min.y < max.y)) {
+    refuse("invalid_value", "Draw a finite region with positive width and height.");
+  }
+  if (!command.spaces.length || command.spaces.length > 8 || command.keepSpaceIds.length > 16 ||
+    command.spaces.some((space) => space.outline.length > 128)) {
+    refuse("invalid_value", "Choose up to eight spaces to redraw, with no more than 128 points each, and 16 spaces to keep.");
+  }
+  const editIds = new Set(command.spaces.map(({ spaceId }) => spaceId));
+  const keepIds = new Set(command.keepSpaceIds);
+  if (editIds.size !== command.spaces.length || keepIds.size !== command.keepSpaceIds.length || [...editIds].some((id) => keepIds.has(id))) {
+    refuse("invalid_value", "Choose distinct space IDs, with separate spaces to redraw and keep.");
+  }
+  const e = begin(model);
+  const level = requireLevel(e, command.levelId);
+  const atLevel = (id: string) => {
+    const space = current(e, id, "space", "space");
+    if (space.origin.kind !== "drawn" || space.bounds.kind !== "outline" || space.levelId !== level ||
+      space.bounds.outline.length > 128 || outlineProblem(space.bounds.outline)) {
+      refuse("invalid_value", `Choose an explicitly drawn space on the reviewed level for ${id}.`, [space.id]);
+    }
+    return { space, prior: space.bounds.outline };
+  };
+  const held = [...keepIds].map((id) => ({ id, box: boxOf(atLevel(id).prior) }));
+  const proposals: { id: string; box: Box }[] = [];
+  const expected = new Map<string, Space>();
+  for (const { spaceId, outline } of command.spaces) {
+    const { space, prior } = atLevel(spaceId);
+    const next = cleaned(outline);
+    if (!prior.every((point) => inBox(point, region)) || !next.every((point) => inBox(point, region))) {
+      refuse("invalid_value", `The existing and proposed outlines of ${spaceId} must both fit inside the reviewed region.`, [space.id]);
+    }
+    const box = boxOf(next);
+    const collision = [...held, ...proposals].find((candidate) => boxOverlap(candidate.box, box));
+    if (collision) refuse("invalid_value", `The proposed plan bounds of ${spaceId} overlap the bounds of ${collision.id}. Move the outline away or review a different scope.`, [space.id]);
+    proposals.push({ id: spaceId, box });
+    const desired: Space = { ...space, bounds: { kind: "outline", outline: next } };
+    if (spatialDesignFingerprint(desired) !== spatialDesignFingerprint(space)) {
+      expected.set(desired.id, desired);
+      put(e, desired);
+    }
+  }
+  if (!e.touched.length) refuse("invalid_value", "No selected outline would change.");
+  e.summary.push(`Redrew ${plural(e.touched.length, "selected space")} inside the reviewed region.`);
+  const result = done(e);
+  if (result.ok && (result.changedIds.some((id) => !expected.has(id)) || result.removedIds.length ||
+    result.addedConnections.length || result.removedConnections.length)) {
+    refuse("invalid_value", "This redraw would also change a record or connection outside the reviewed scope. Edit it separately after review.");
+  }
+  if (result.ok) for (const [id, desired] of expected) {
+    const saved = result.model.elements[id];
+    if (saved?.kind !== "space" ||
+      canonicalJson({ ...saved, version: desired.version, authoredRev: desired.authoredRev }) !== canonicalJson(desired)) {
+      refuse("invalid_value", `This redraw would also change more than the reviewed outline of ${id}. Edit it separately after review.`, [desired.id]);
+    }
+  }
+  return result;
 }
 
 /** An edit's optional field: `null` clears it, absent keeps what was there. */
@@ -1165,6 +1258,23 @@ function calibrateUnderlay(model: ModelState, command: Extract<SpaceDesignComman
   return done(e);
 }
 
+/** A scan can yield only labels or an empty vector container. Preserve existing
+ * linework on reload, including vertical segments that have no length in plan. */
+function hasUnderlayLinework(data: UnderlayVectorData): boolean {
+  return data.segments.some(([x, y, a, b]) => x !== a || y !== b) ||
+    !!data.segments3d?.some(([x, y, z, a, b, c]) => x !== a || y !== b || z !== c);
+}
+
+function validateReloadVectors(id: ElementId, before: UnderlayVectorData, next: UnderlayVectorData): void {
+  // A drawing without a layer table uses implicit layer 0. Visibility choices
+  // on real layers are independent of whether the drawing has usable geometry.
+  const count = Math.max(1, next.layers.length);
+  if (next.segments.some(s => s[4] >= count) || next.segments3d?.some(s => s[6] >= count) || next.texts?.some(t => t.layerIndex >= count))
+    refuse("invalid_value", "The replacement drawing refers to a missing layer. The current drawing is unchanged.", [id]);
+  if (!hasUnderlayLinework(next) && (hasUnderlayLinework(before) || !next.texts?.some(t => t.text.trim())))
+    refuse("invalid_value", "No usable linework in the replacement drawing. Check the file and page. The current drawing is unchanged.", [id]);
+}
+
 function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { type: "edit_underlay" }>): ExecuteResult {
   const e = begin(model);
   const u = current(e, command.underlayId, "drawing_underlay", "underlay");
@@ -1176,6 +1286,15 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     command.hiddenLayers !== undefined ||
     command.vectors !== undefined;
   if (usesCad3d) requireCad3dPlacement();
+  const replacement = command.replacement;
+  if (replacement) {
+    const previous = u.source;
+    if (!u.vectors || !command.vectors || previous.sourceDigest || previous.sourceFileDigest !== replacement.expectedDigest)
+      refuse("invalid_value", "Reload requires the current original drawing digest and replacement vectors. Check the link again.", [u.id]);
+    if (previous.format !== replacement.format || previous.page !== replacement.page || u.vectors.cadUnit !== command.vectors.cadUnit)
+      refuse("invalid_value", "Keep the same format, page and drawing units when reloading. Link separately to change scale.", [u.id]);
+    validateReloadVectors(u.id, u.vectors, command.vectors);
+  }
   const moving = command.modelAt !== undefined || command.rotationDeg !== undefined || command.placement !== undefined;
   if (moving && (command.locked ?? u.locked)) lockedRefusal(u);
   if ((command.modelAt !== undefined || command.rotationDeg !== undefined) && !isCalibrated(u))
@@ -1185,6 +1304,10 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
   const { viewOnlyId: _prevViewOnly, ...rest } = u;
   const next: DrawingUnderlay = {
     ...rest,
+    ...(replacement ? { source: {
+      name: replacement.name, provider: replacement.provider, ref: replacement.ref, format: replacement.format,
+      sourceFileDigest: replacement.sourceFileDigest, ...(replacement.page ? { page: replacement.page } : {}),
+    } } : {}),
     ...(command.opacityPct !== undefined ? { opacityPct: command.opacityPct } : {}),
     ...(command.locked !== undefined ? { locked: command.locked } : {}),
     ...(command.hidden !== undefined ? { hidden: command.hidden } : {}),
@@ -1209,7 +1332,7 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     command.hiddenLayers !== undefined ? "layers updated" : null,
     command.placement !== undefined ? "re-hosted" : null,
     command.viewOnlyId !== undefined ? (command.viewOnlyId === null ? "shown in all views" : "bound to view") : null,
-    command.vectors !== undefined ? "geometry updated" : null,
+    replacement ? `reloaded from ${replacement.name}` : command.vectors !== undefined ? "geometry updated" : null,
     command.modelAt !== undefined || command.rotationDeg !== undefined ? "moved" : null,
   ].filter((w): w is string => w !== null);
   e.summary.push(`${u.source.name}: ${what.join(", ")}`);
@@ -1343,6 +1466,8 @@ export function executeSpaceDesignCommand(model: ModelState, command: SpaceDesig
         return createSpaces(model, command);
       case "edit_space":
         return editSpace(model, command);
+      case "redraw_spaces_in_region":
+        return redrawSpacesInRegion(model, command);
       case "delete_spaces":
         return deleteSpaces(model, command);
       case "make_spaces_from_rooms":

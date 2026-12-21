@@ -203,9 +203,9 @@
       "panel": 1
     },
     "packages/bim-kernel/src/connections/commands.ts": {
-      "conductor": 11,
-      "electrical": 35,
-      "feeder": 16,
+      "conductor": 7,
+      "electrical": 18,
+      "feeder": 12,
       "circuit": 14,
       "voltage": 2,
       "panel": 2,
@@ -768,7 +768,7 @@
       "duct": 2
     },
     "packages/bim-kernel/src/routing/fittings/geometry.ts": {
-      "duct": 13,
+      "duct": 12,
       "conduit": 1
     },
     "packages/bim-kernel/src/routing/fittings/library.ts": {
@@ -781,7 +781,6 @@
     "packages/bim-kernel/src/routing/flex.ts": {
       "duct": 15,
       "airflow": 1,
-      "conduit": 1,
       "mechanical": 1
     },
     "packages/bim-kernel/src/routing/follow-core.ts": {

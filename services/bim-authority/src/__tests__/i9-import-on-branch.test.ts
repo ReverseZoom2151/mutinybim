@@ -11,7 +11,7 @@
  * Fails on round 8b's code: there was no import command, no server path to
  * land one and no proposal owner.
  */
-import { DEFAULT_SETTINGS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, IMPORT_SERVER_ONLY_REFUSAL, asRevision, executeCommand, gatedRecordFeatures, type Actor, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, IMPORT_SERVER_ONLY_REFUSAL, asRevision, executeCommand, gatedRecordFeatures, hostVoidsOf, type Actor, type ModelState } from "@permitzip/bim-kernel";
 import { InMemoryBranchHost, PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { exportIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
 import { runScript, sliceModel } from "@permitzip/bim-script";
@@ -35,7 +35,7 @@ function source(collectObjectEvidence = true) {
 function depsFor(host: InMemoryBranchHost): ImportLandDeps {
   return {
     createBranch: (input) => host.registry.create({ baseModelId: "site-1", ...input }),
-    closeBranch: async (id) => void (await host.registry.close(id, "test")),
+    closeBranch: async (id) => void (await host.registry.close(id)),
     openBranch: async (id) => {
       const served = await host.open(id);
       if (!served) throw new Error(`branch ${id} not served`);
@@ -54,14 +54,14 @@ describe("i9-import-on-branch", () => {
     const before = await host.main.store.head();
     const result = await landImportOnBranch(depsFor(host), { main: before, source: source(), referenceId: "ref-arch", sourceKey: "v1", branchName: "Proposal: Main St shell", actor: rao, chunkSize: 3 });
     if (result.status !== "done") throw new Error(`expected done, got ${result.status}`);
-    // Round 14 A14: the roof and the stair import as records too (two more). The 300 × 500 steel beam's
-    // section isn't in the library, so it stays in the linked model (#282): 9 land in 3 chunks of 3.
-    expect(result.revisions).toBe(3);
-    expect(result.landed).toBe(9);
+    // Round 14 A14 + plain rectangular beam widthMm/depthMm: the 300 × 500 beam converts natively
+    // alongside the roof and stair, so 10 records land in 4 chunks of 3 (3+3+3+1).
+    expect(result.revisions).toBe(4);
+    expect(result.landed).toBe(10);
     const branch = await host.open(result.branch.modelId);
     const head = await branch?.store.head();
     const imported = Object.values(head?.elements ?? {}).filter((e) => e.id.startsWith("imp."));
-    expect(imported.map((e) => e.kind).sort()).toEqual(["architecture.roof", "architecture.stair", "column", "level", "opening", "room", "slab", "wall", "wall"]);
+    expect(imported.map((e) => e.kind).sort()).toEqual(["architecture.roof", "architecture.stair", "beam", "column", "level", "opening", "room", "slab", "wall", "wall"]);
     const receipt = result.report.objectEvidence;
     expect(receipt?.total).toBe(10);
     expect(receipt?.landing).toEqual({ modelId: result.branch.modelId, revision: head?.revision });
@@ -72,10 +72,10 @@ describe("i9-import-on-branch", () => {
     const sourceWall = archSource.products.find((product) => product.name === "Wall A");
     expect(wall).toMatchObject({ outcome: "converted", sourceId: sourceWall?.sourceId, entity: "IfcWall", classLabel: "Walls" });
     expect(wall?.outcome === "converted" && head?.elements[wall.elementId]).toMatchObject({ kind: "wall", provenance: { ifcGlobalId: sourceWall?.sourceId } });
-    expect(byName.get("B1")).toMatchObject({ outcome: "linked", entity: "IfcBeam", reason: expect.stringMatching(/section/) });
+    expect(byName.get("B1")).toMatchObject({ outcome: "converted", entity: "IfcBeam" });
     expect(byName.get("Storefront")).toMatchObject({ outcome: "unreadable", entity: "IfcCurtainWall", sourceId: expect.stringMatching(/^[0-9A-Za-z_$]{22}$/), reason: expect.stringMatching(/no shape of its own/) });
     const changes = await branch?.store.changesSince(result.branch.baseRevision);
-    expect(changes?.map((c) => [c.command.type, c.actor.name])).toEqual([["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"]]);
+    expect(changes?.map((c) => [c.command.type, c.actor.name])).toEqual([["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"], ["import_elements", "J. Rao"]]);
     // Main: same revision, none of the imported records.
     const after = await host.main.store.head();
     expect(after.revision).toBe(before.revision);
@@ -130,9 +130,12 @@ describe("i9-import-on-branch", () => {
     const host = await InMemoryBranchHost.start(main());
     const before = await host.main.store.head();
     const archSource = source();
+    const curvedBeam = archSource.products
+      .filter((product) => product.name === "B1")
+      .map((product) => ({ ...product, geometry: { ...product.geometry, extrusions: [], unread: "a curved surface" } }));
     const answer = await landImportOnBranch(depsFor(host), {
       main: before,
-      source: { ...archSource, products: archSource.products.filter((product) => product.name === "B1") },
+      source: { ...archSource, products: curvedBeam },
       referenceId: "ref-arch",
       sourceKey: "v1",
       branchName: "Proposal with no conversion",
@@ -170,7 +173,7 @@ describe("i9-import-on-branch", () => {
 });
 
 it.each([
-  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host",
+  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host", "unfilled-void", "unmeasured-axis",
   "upper-storey", "raised-bottom", "rotated-body", "reversed-axis", "width-not-longer", "square-body", "unread-body",
 ] as const)("checks independent opening geometry and host against the landed branch (%s)", async (variant) => {
   const turned = variant === "turned-window" || variant === "upper-storey";
@@ -182,7 +185,8 @@ it.each([
   const file = readStep(exported.text);
   const [opening] = ofType(file, turned ? "IFCWINDOW" : "IFCDOOR");
   const [fill] = ofType(file, "IFCRELFILLSELEMENT");
-  if (!opening || !fill) throw new Error("the fixture must export the filler and its relationship");
+  const [voidLink] = ofType(file, "IFCRELVOIDSELEMENT");
+  if (!opening || !fill || !voidLink) throw new Error("the fixture must export the filler and its relationship");
   const placement = file.entities.get(ref(opening, 5));
   const axis = placement && file.entities.get(ref(placement, 1));
   if (!axis || !placement) throw new Error("the fixture must export the opening's placement");
@@ -193,10 +197,10 @@ it.each([
   if (!solid || !profile) throw new Error("the fixture must export a rectangular opening body");
   const wallGuid = exported.report.globalIds.w1;
   const openingGuid = exported.report.globalIds.fill1;
-  const rewrite = (id: number, replacement: string) => {
+  const rewrite = (id: number, replacement: string, source = exported.text) => {
     const line = new RegExp(`^#${id}=.*;\r?$`, "m");
-    if (!line.test(exported.text)) throw new Error(`no STEP row #${id}`);
-    return exported.text.replace(line, () => replacement);
+    if (!line.test(source)) throw new Error(`no STEP row #${id}`);
+    return source.replace(line, () => replacement);
   };
   const text = variant === "offset" ? rewrite(ref(axis, 0), `#${ref(axis, 0)}=IFCCARTESIANPOINT((1500.,50.,0.));`)
     : variant === "raised-bottom" ? rewrite(ref(axis, 0), `#${ref(axis, 0)}=IFCCARTESIANPOINT((1500.,0.,75.));`)
@@ -205,11 +209,15 @@ it.each([
     : variant === "unread-body" ? rewrite(solid.id, `#${solid.id}=IFCEXTRUDEDAREASOLID(#${profile.id},#999999,#${ref(solid, 2)},1200.);`)
     : variant === "ambiguous" ? rewrite(fill.id, `#${fill.id}=IFCRELFILLSELEMENT('0000000000000000000001',$,$,$,#${ref(fill, 4)},#${opening.id});\n#999999=IFCRELFILLSELEMENT('0000000000000000000002',$,$,$,#${ref(fill, 4)},#${opening.id});`)
     : variant === "unread-placement" ? rewrite(placement.id, `#${placement.id}=IFCLOCALPLACEMENT(#999999,#${axis.id});`)
-    : variant === "no-host" ? rewrite(fill.id, "")
+    // A valid 2D local placement resolves an origin, but cannot attest a full 3D frame.
+    : variant === "unmeasured-axis" ? rewrite(axis.id, `#${axis.id}=IFCAXIS2PLACEMENT2D(#999997,$);\n#999997=IFCCARTESIANPOINT((1500.,0.));`)
+    : variant === "unfilled-void" ? rewrite(fill.id, "")
+    : variant === "no-host" ? rewrite(voidLink.id, "", rewrite(fill.id, ""))
     : exported.text;
   const opts = { sourceId: "ver-opening", label: "Synthetic opening", disciplines: ["architecture"] };
   const measured = readIfcSource(text, { ...opts, collectObjectEvidence: true });
-  const ordinaryOpening = readIfcSource(text, opts).products.find((p) => p.sourceId === openingGuid);
+  const ordinary = readIfcSource(text, opts);
+  const ordinaryOpening = ordinary.products.find((p) => p.sourceId === openingGuid);
   expect(ordinaryOpening).toBeDefined();
   expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
   expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
@@ -217,32 +225,43 @@ it.each([
   const host = await InMemoryBranchHost.start(main());
   const starting = await host.main.store.head();
   const result = await landImportOnBranch(depsFor(host), { main: starting, source: measured, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: opening", actor: rao });
-  expect(result.status).toBe("done");
-  if (result.status !== "done") throw new Error("no proposal");
-  const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
   expect((await host.main.store.head()).revision).toBe(starting.revision);
-  if (variant === "no-host") {
-    expect(row).toMatchObject({ outcome: "linked", reason: "the file doesn't say which wall it is in" });
-    expect(row).not.toHaveProperty("fieldChecks");
-    expect(row).not.toHaveProperty("openingGeometryChecks");
+  const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
+  const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === wallGuid);
+  if (variant === "unread-placement" || variant === "unfilled-void") {
+    // An unreadable door leaves a cut too large to omit. Removing only the fill link
+    // leaves both the empty cut and a door inferred at that same spot (#859).
+    const cut = variant === "unread-placement" ? "unplaced" : "empty";
+    expect(ordinary.products.find((p) => p.sourceId === wallGuid)?.features).toMatchObject([{ kind: cut }]);
+    expect(result.status).toBe("nothing");
+    expect(await host.registry.list("site-1")).toHaveLength(0);
+    expect(wall).toMatchObject({
+      outcome: "linked",
+      reason: variant === "unread-placement" ? expect.stringContaining("would come in solid")
+        : "an opening with nothing in it overlaps another opening in it, and a wall here keeps its openings apart",
+    });
+    expect(row).toMatchObject({ outcome: "linked", reason: expect.stringContaining(variant === "unread-placement" ? "placement that is missing" : "wall it is in stays") });
     return;
   }
+  expect(result.status).toBe("done");
+  if (result.status !== "done") throw new Error("no proposal");
+  // With neither a fill link nor a void the door still converts in the only wall it fits (#859).
+  const hostUnread = variant === "ambiguous" || variant === "no-host";
   if (row?.outcome !== "converted") throw new Error("expected a converted opening");
   const mm = (value: number) => ({ kind: "length", unit: "mm", value });
   const guid = { kind: "global-id", value: wallGuid };
   const branch = await host.open(result.branch.modelId);
   const onBranch = (await branch?.store.head())?.elements[row.elementId];
   expect(onBranch).toMatchObject({ kind: "opening", position: expected, provenance: { ifcGlobalId: openingGuid } });
-  const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === wallGuid);
   if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
   expect(onBranch).toHaveProperty("hostId", wall.elementId);
   expect(row.fieldChecks).toEqual([
-    expect.objectContaining({ label: "Host wall", outcome: variant === "ambiguous" ? "unread" : "preserved", sourceValue: variant === "ambiguous" ? null : guid, branchValue: guid }),
-    expect.objectContaining({ label: "Plan centre X", outcome: variant === "unread-placement" ? "unread" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(expected.x), branchValue: mm(expected.x) }),
-    expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unread-placement" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
+    expect.objectContaining({ label: "Host wall", outcome: hostUnread ? "unread" : "preserved", sourceValue: hostUnread ? null : guid, branchValue: guid }),
+    expect.objectContaining({ label: "Plan centre X", outcome: variant === "unmeasured-axis" ? "unread" : "preserved", sourceValue: variant === "unmeasured-axis" ? null : mm(expected.x), branchValue: mm(expected.x) }),
+    expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unmeasured-axis" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unmeasured-axis" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
   ]);
   const bottom = variant === "upper-storey" ? 4900 : turned ? 900 : 0;
-  const unreadGeometry = variant === "unread-placement" || variant === "unread-body";
+  const unreadGeometry = variant === "unmeasured-axis" || variant === "unread-body";
   const axisUnread = unreadGeometry || variant === "square-body";
   const deg = (value: number) => ({ kind: "angle", unit: "deg", value });
   const nativeAngle = turned ? 90 : 0;
@@ -251,6 +270,35 @@ it.each([
     expect.objectContaining({ label: "Bottom elevation", outcome: unreadGeometry ? "unread" : "preserved", sourceValue: unreadGeometry ? null : mm(variant === "raised-bottom" ? 75 : bottom), branchValue: mm(variant === "raised-bottom" ? 75 : bottom) }),
     expect.objectContaining({ label: "Width axis in plan", outcome: axisUnread ? "unread" : variant === "rotated-body" ? "changed" : "preserved", sourceValue: axisUnread ? null : deg(variant === "rotated-body" ? 45 : nativeAngle), branchValue: deg(nativeAngle) }),
   ]);
+});
+
+it("lands a genuinely empty through-opening as one cut on the proposal wall", async () => {
+  const native = twoLevels("empty-opening");
+  native.ok({ type: "create_element", elementId: "w1", levelId: "L1", kind: "wall", size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } } });
+  native.ok({ type: "create_hosted", elementId: "pass", kind: "opening", openingType: "opening", mark: "O-1", hostId: "w1", s: 1500, side: 1, size: { widthMm: 900, heightMm: 1200 }, values: { "opening.sill_mm": 450 } });
+  const exported = exportIfc({ model: native.head, project: { id: "empty-opening", name: "Synthetic opening" }, timeStamp: "2026-11-25T00:00:00" });
+  const source = readIfcSource(exported.text, { sourceId: "ver-opening", label: "Synthetic opening", disciplines: ["architecture"], collectObjectEvidence: true });
+  const host = await InMemoryBranchHost.start(main());
+  const before = await host.main.store.head();
+  const result = await landImportOnBranch(depsFor(host), { main: before, source, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: empty opening", actor: rao });
+  if (result.status !== "done") throw new Error("expected a proposal");
+  expect(await host.main.store.head()).toEqual(before);
+  const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === exported.report.globalIds.w1);
+  if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
+  const branch = await host.open(result.branch.modelId);
+  const head = await branch?.store.head();
+  if (!head) throw new Error("expected a landed branch");
+  const cuts = hostVoidsOf(head.elements, wall.elementId);
+  expect(cuts).toHaveLength(1);
+  const [cut] = cuts;
+  if (!cut) throw new Error("missing wall cut");
+  expect(head.elements[cut.elementId]).toMatchObject({
+    kind: "opening", openingType: "opening", hostId: wall.elementId,
+    provenance: { ifcGlobalId: exported.report.globalIds.pass },
+  });
+  const xs = cut.profile.map((p) => p.x);
+  const ys = cut.profile.map((p) => p.y);
+  expect([Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]).toEqual([1050, 1950, 450, 1650]);
 });
 
 describe("i9-import-is-server-only", () => {
@@ -379,7 +427,7 @@ describe("i9 import service", () => {
     releaseNow();
     for (let i = 0; i < 20 && (await service.progress(runId, { userId: rao.id }))?.status !== "done"; i++) await settle();
     const done = await service.progress(runId, { userId: rao.id });
-    expect(done).toMatchObject({ status: "done", landed: 9, report: { converted: 8 } });
+    expect(done).toMatchObject({ status: "done", landed: 10, report: { converted: 9 } });
     expect(done?.report?.objectEvidence?.rows.length).toBe(10);
     expect(await service.progress(runId, { userId: "user-other" })).toBeNull();
     expect(done?.branch?.modelId).toMatch(/^site-1~/);

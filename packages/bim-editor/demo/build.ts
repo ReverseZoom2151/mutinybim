@@ -14,7 +14,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { build, type Plugin } from 'esbuild'
+import { build, transform, type Plugin } from 'esbuild'
 import postcss from 'postcss'
 import { optInAddOnNames } from '@permitzip/bim-kernel/packs'
 
@@ -27,6 +27,26 @@ export const REPO_ROOT = path.resolve(PACKAGES_DIR, '..')
 const ENTRY = path.join(DEMO_DIR, 'entry.tsx')
 const STYLES = path.join(DEMO_DIR, 'styles.css')
 const OPT_IN_MODULE = path.join(DEMO_DIR, 'opt-in-addons.ts')
+/**
+ * The DXF reader dispatches by class name. Preserve names only in acad-ts:
+ * global keepNames injects helpers into Three's stringified Draco and KTX2
+ * workers that are unavailable in their standalone Blob scope.
+ */
+const preserveCadNames: Plugin = {
+  name: 'preserve-acad-names',
+  setup(builder) {
+    builder.onLoad({ filter: /[\\/]@node-projects[\\/]acad-ts[\\/].*\.js$/ }, async ({ path }) => {
+      const source = await readFile(path, 'utf8')
+      const result = await transform(source, { keepNames: true, target: 'es2022', sourcefile: path, sourcemap: 'inline' })
+      return { contents: result.code }
+    })
+  },
+}
+
+export function editorMinify(plugins: Plugin[]) {
+  return { minify: true, plugins: [...plugins, preserveCadNames] }
+}
+
 /** Files that change the build without being esbuild inputs. */
 const BUILD_FILES = [STYLES, path.join(DEMO_DIR, 'tokens.css'), fileURLToPath(import.meta.url)]
 
@@ -149,9 +169,13 @@ export async function freshBuild(outDir: string = defaultOutDir(), expectedOptIn
   if (!sameList(report.optInAddOns, expectedOptIn)) return null
   const builtAt = Date.parse(report.builtAt)
   for (const out of ['app.js', 'styles.css']) if ((await mtimeMs(path.join(outDir, out))) === null) return null
-  for (const file of [...BUILD_FILES, ...report.inputs]) {
-    const changed = await mtimeMs(file)
-    if (changed === null || changed > builtAt) return null
+  // A large editor has thousands of inputs. Check a bounded batch per turn
+  // instead of serialising every stat or queuing the entire tree at once.
+  const files = [...BUILD_FILES, ...report.inputs]
+  const batchSize = 64
+  for (let start = 0; start < files.length; start += batchSize) {
+    const times = await Promise.all(files.slice(start, start + batchSize).map(mtimeMs))
+    if (times.some((changed) => changed === null || changed > builtAt)) return null
   }
   return report
 }
@@ -177,7 +201,6 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
     entryNames: '[name]',
     chunkNames: 'chunks/[name]-[hash]',
     assetNames: 'assets/[name]-[hash]',
-    minify: true,
     sourcemap: 'linked',
     metafile: true,
     jsx: 'automatic',
@@ -185,7 +208,7 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
     define: { 'process.env.NODE_ENV': '"production"' },
     banner: { js: 'globalThis.process ??= { env: {} };' },
     loader: { '.png': 'file', '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.wasm': 'file', '.glb': 'file' },
-    plugins: [...(options.plugins ?? []), optInAddOnsPlugin(optInNames), demoResolve()],
+    ...editorMinify([...(options.plugins ?? []), optInAddOnsPlugin(optInNames), demoResolve()]),
     logLevel: 'warning',
     logLimit: 0,
   })

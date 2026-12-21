@@ -6,6 +6,33 @@ professionals in every building trade. You do not need to be both.
 This guide covers sign-off, setup, tests, the rules every change follows, how
 issues are claimed, and how pull requests are reviewed.
 
+## Skills for contributors
+
+Read these guides directly or use them with a coding agent in this checkout.
+
+- [Design Contributor](.agents/skills/design-contributor/SKILL.md) helps you
+  keep modeling while a contributor investigates a reproducible tool gap.
+  Delegation and opening draft PRs each require user authorization.
+- [Kernel Lens](.agents/skills/kernel-lens/SKILL.md) helps you decide where
+  a rule belongs before you write code. Start with the
+  [MutinyBIM layer guide](.agents/skills/kernel-lens/references/mutiny-os.md).
+- [Feature QC](.agents/skills/feature-qc/SKILL.md) walks you through
+  [local MCP, Showcase and editor checks](.agents/skills/feature-qc/references/mutiny-bim.md).
+  Use the [evidence template](.agents/skills/feature-qc/references/evidence.md)
+  to link what you actually tested on the reviewed commit.
+
+In Codex CLI or the IDE, invoke `$design-contributor`, `$kernel-lens` or
+`$feature-qc`. Other clients can read the linked files without a plugin.
+
+[MutinyBIM Review](plugins/mutinybim-review/plugin.json) loads these
+guides from a single commit on main at the start of a task.
+The plugin adds no model connection. Only the entry points are packaged.
+Build the archive from a reviewed commit with the following command.
+
+```sh
+git archive --format=zip -o mutinybim-review.zip HEAD:plugins/mutinybim-review
+```
+
 ## Sign your commits (DCO)
 
 We use the [Developer Certificate of Origin](https://developercertificate.org)
@@ -63,10 +90,29 @@ store, run `docker compose up --build` instead (see the README).
 ## Test
 
 ```bash
-npm test            # unit tests (Jest)
-npm run typecheck   # TypeScript
-npm run lint        # ESLint, boundary and license rules
+npm test               # unit tests (Jest)
+npm run typecheck      # TypeScript for packages
+npm run typecheck:web  # Web server, client and tests
+npm run lint           # TypeScript, React Hooks, boundaries and licenses
 ```
+
+Run `npm run check:quality` for the lint and TypeScript checks together.
+Fetch `origin/main` first. Local checks compare with the common ancestor of
+your branch and `origin/main`. CI uses the base of the PR or merge group.
+Run `npm run typecheck:authority` separately for the model server.
+
+Mark class members that override a base member with `override`. In product
+TypeScript, use `unknown` for untyped inputs and narrow them before use.
+ESLint checks hook order and dependencies in TSX files and in TypeScript
+files in the UI packages and web client.
+
+Narrow nullable values before use. Check parsed JSON before treating it as a
+domain type and avoid double casts through `unknown`. ESLint records existing
+exceptions in `eslint-suppressions.json` by file and rule. The two cast checks
+share one count. New paths start at zero, including renamed files.
+When you remove a violation, run
+`npx eslint packages services apps --prune-suppressions` and commit the
+decrease. CI rejects increases even if you regenerate the file.
 
 Run one package's tests while you work, for example:
 
@@ -79,9 +125,38 @@ AI model. A pull request that touches the kernel, sync, viewers, editor or
 model server also runs the **Perf gate** (`npm run perf:bim:ci` and
 `npm run perf:suites`; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md)), and
 every pull request runs the **proof-pack** check on its commits.
+The merge queue runs the same required checks again on the squashed commit
+it would land. Because the squash folds a pull request into one commit, a
+change that touches both the kernel and a proof pack's code lands the kernel
+change in its own pull request first.
 
 Model server tests that need Postgres run against a throwaway local database.
 See `services/bim-authority/README.md`.
+
+### Check the script reference and tool budgets
+
+Run `npm run reference:budget` on your branch. The full response to
+`bim_script_reference({})` must stay below 7,000 characters. The ten core tools
+together must fit in 4,300 estimated tokens (serialized characters divided by
+four, rounded up). The report shows which hints and titles fit, the largest
+sections, and each tool's description and schema sizes in characters.
+The report also measures the opt-in guide and listing. To use that mode,
+start the MCP server with `MUTINYBIM_REFERENCE_INDEX=programmable` and call
+`bim_script_reference({})`. For example, pass
+`{ discover: "kit => kit.list('routes.').names.slice(0, 5).map(n => [n, kit.signature(n)])" }`
+to read five signatures in one call. Discovery reads only the kit catalog.
+Each query gets 16 reads, 2.5 seconds after runner startup and 128 MB of V8
+old space. Use plain arrays. Binary buffers are unavailable because their
+storage falls outside that heap limit. Repeat the query with
+`offset` set to `next_offset` to fetch another 6,000-character page.
+
+Use `npm run --silent reference:budget -- --json` for machine-readable output.
+The report only reads the current checkout. The cap tests enforce the limits.
+
+Changes that fit separately can overflow together. From a clean working tree,
+run `git fetch origin`, then `git merge --no-commit --no-ff origin/main`.
+Run the report again on the combined result. If a merge is in progress, run
+`git merge --abort` to return to your branch.
 
 ## The bedrock rule: build on the kernel, never beside it
 
@@ -143,12 +218,24 @@ a screen needs a primitive bim-ui lacks, add it to bim-ui in the same pull
 request. Check light and dark before review. Printed sheets stay black on
 white. Details for coding agents: [AGENTS.md](AGENTS.md).
 
-## Engineering calculations need licensed review
+## Engineering calculations get a courtesy licensed review
 
 A change that adds or changes an engineering calculation, a code rule, a
-sizing method or a design default gets the `needs licensed review` label. It
-merges only after a licensed professional in that discipline has reviewed it.
-Every calculation must:
+sizing method or a design default gets the `needs licensed review` label.
+The label invites a licensed professional in that discipline to look it over
+and give input before it merges. The invitation is not a gate: a maintainer
+decides when the pull request can proceed, with or without a response, and
+gives the reviewer a fair chance to answer first. It is a courtesy technical
+review:
+
+- it is not a seal, a stamp, a certification or a sign-off;
+- nobody who reviews takes on professional responsibility for the code, a
+  model, or any project that uses it;
+- the change rests on its cited sources and its tests, not on who reviewed it.
+
+Sealing applies only to issued record drawings, formal calculations and
+engineering reports, never to code, models or pull requests (see
+[AGENTS.md](AGENTS.md)). Every calculation must:
 
 - name the method or code clause it rests on;
 - carry units on every input and output;
@@ -161,8 +248,16 @@ Every calculation must:
    on the shape. For kernel changes this saves a lot of rework. To work on an
    existing issue, comment `/claim` on it (see [Claiming an issue](#claiming-an-issue)).
 2. Keep pull requests small and focused. One idea per pull request.
-3. **Open pull request limit:** Each contributor may keep at most **3 ready-for-review**,
-   **3 draft**, and **5 total** open pull requests at once. Keep speculative or
+3. **Open pull request limit:** The default is **3 ready for review**, **3 drafts**
+   and **5 total** per contributor. **Founding Contributors** can have **12 ready
+   for review**, **12 drafts** and **20 total** each. Their eligible pull requests
+   appear first in the daily GitHub and Discord review lists, oldest first within
+   each group. Maintainers manage membership in `limits.extended.logins` in
+   [PR governance](.github/pr-governance.json). Adding someone there grants
+   queue capacity and review priority only.
+   Both sets of limits exclude drafts opened before 7 December
+   2026 at 00:00 UTC while they remain drafts. Maintainers and bots are exempt.
+   Queue limits do not change review or merge permissions. Keep speculative or
    stacked work-in-progress branches on your fork until earlier pull requests land.
    New pull requests opened above this limit are closed automatically with a note
    so the review queue stays manageable.
@@ -170,10 +265,10 @@ Every calculation must:
    changes or verification output for script/calculation changes.
 5. Before marking a pull request **Ready for review**, make sure:
    - every commit is signed off (`git commit -s`);
-   - local checks pass (`npm run typecheck`, `npm test`, `npm run lint`);
+   - local checks pass (`npm run typecheck`, `npm run typecheck:web`, `npm test`, `npm run lint`);
    - you added or updated tests that fail without your change;
    - you named any performance budget your change touches;
-   - feature pull requests wire the capability into the Showcase project (`npm run demo`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
+   - feature pull requests wire the capability into the Showcase project (`npm run demo`; after adding or renaming a Showcase sheet or level, `npm run showcase:outline`), unify it with `@permitzip/bim-script` (`npm run docs`), and exercise the script API against a locally running `bim-devserver` and local `mutinybim-mcp` server to verify end-to-end behavior.
 
    A useful regression test proves the bug and guards against false positives. The missing-wall-base tests in `packages/bim-lint/__tests__/wall-junctions.test.ts` (in the `describe` block "explicit wall base attachments in default lint (#561)") are one example: they build a wall on Level 2 with an explicit slab support (`baseSurface: { to: "floor", elementId: "slab" }`), next to a wall whose base is selected automatically. The control assertion expects no findings at all, so automatic base selection and a valid cross-storey target stay clear:
 
@@ -243,7 +338,7 @@ Every calculation must:
 | `wip-limit` | Author is above the per-contributor open pull request limit. |
 | `stale` | Pull request has had no recent activity and will close unless updated. |
 | `keep-open` | Exempts a pull request from automated stale sweeps. |
-| `needs licensed review` | Needs review by a licensed professional in the discipline. |
+| `needs licensed review` | Invites a courtesy review from a licensed professional in the discipline. Not a seal or a sign-off. |
 | `kernel gap` | Must be fixed in the shared kernel, not worked around in an add-on. |
 | `discipline: architecture` · `structural` · `civil` · `fire protection` · `mechanical` · `electrical` · `plumbing` | Which trade it serves. |
 | `area: kernel` · `add-on` · `scripting` · `sheets` · `viewer` · `model-server` · `docs` · `perf` · `benchmarks` | Which part of the code it touches. |

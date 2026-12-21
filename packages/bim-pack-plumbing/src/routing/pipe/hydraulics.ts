@@ -1,4 +1,4 @@
-import { connectionTypeOf, paramValue, resolveConnectors, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSource, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, endHasLoadPoint, loadPointLoads, loadPointLabel, loadPointQuantities, partConnectionTypeLoad, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
+import { slopeMeets, connectionTypeOf, connectorRoleOf, paramValue, resolveConnectors, resolveCoefficient, tableSource, type CoefficientQuery, type CoefficientSource, type CoefficientValue, resolveFitting, type ResolvedFitting, len3, segmentAxis, sub3, isSourceNode, isCouplingOutlet, runHeightMm, runNeighbours, type RunGraphNode, gravityOutfallNode, loadPointLoads, loadPointLabel, loadPointQuantities, partConnectionTypeLoad, primaryQuantity, QUANTITIES, frictionFactor, partLabelOf, runLabel, PIPE_DESIGN_DEFAULTS, gasProperties, mergePipeDesign, serviceOf, type PipeDesign, isVerticalLeg, nominalInOf, slopeInPerFt, pipeDims, pipeSizeIssue, specOfSize, accumulateBelow, sumMonoid, typicalEdgeFactor, elementsOfKind, pipeComponent as component, pipeNodeId as idOf, pipePositionOn as positionOn, pipeWalkTree as tree, type PipeWalk as Walk } from "@permitzip/bim-kernel";
 import type { BimElement, ElementId, ModelState, PartInstance, MepSystem, RunFitting, RunSegment, RunSize } from "@permitzip/bim-kernel";
 import { ipcTables } from "@permitzip/bim-calc";
 import { isHeaterInlet } from "../../load-points/water-heater";
@@ -384,7 +384,7 @@ export type PipeSystemReport = WaterReport | DrainageReport | GasReport | NotCal
 type Service = "water" | "drainage" | "gas";
 
 function fixtureLoad(elements: Elements, part: PartInstance, connectorId: string, service: Service, kind: MepSystem["systemKind"], design: PipeDesign): { value: number; found: boolean } {
-  if (isSource(elements, part)) return { value: 0, found: true };
+  if (connectorRoleOf(elements, part, connectorId) !== "load") return { value: 0, found: true };
   const type = elements[part.typeId];
   if (type?.kind !== "part_type") return { value: 0, found: false };
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connectorId);
@@ -668,8 +668,9 @@ function isWaterBackflowOrServicePart(elements: Elements, part: PartInstance): b
  * valves, strainers, arrestors, cleanouts, regulators, sediment traps) that
  * never draw fixture units and should not emit missing-WSFU/DFU/gas-input warnings.
  */
-export function isNonConsumingPlumbingAccessory(elements: Elements, part: PartInstance): boolean {
-  if (isSource(elements, part) || isWaterMeterPart(elements, part) || isWaterBackflowOrServicePart(elements, part)) return true;
+export function isNonConsumingPlumbingAccessory(elements: Elements, part: PartInstance, connectorId?: string): boolean {
+  if (connectorId !== undefined && connectorRoleOf(elements, part, connectorId) !== "load") return true;
+  if (isWaterMeterPart(elements, part) || isWaterBackflowOrServicePart(elements, part)) return true;
   const type = elements[part.typeId];
   if (type?.kind !== "part_type") return false;
   const def = type.definition;
@@ -726,8 +727,9 @@ function waterSourceNode(elements: Elements, nodes: readonly RunGraphNode[], sys
       if (p?.kind !== "part") return false;
       const type = elements[p.typeId];
       if (type?.kind !== "part_type") return false;
-      const c = type.definition.connectors.find((x) => x.id === n.slice(hash + 1));
-      return c?.systemKind === "domestic_hot_water_return" && (isSource(elements, p) || isHeaterInlet(elements, p, "cw"));
+      const portId = n.slice(hash + 1);
+      const c = type.definition.connectors.find((x) => x.id === portId);
+      return c?.systemKind === "domestic_hot_water_return" && (connectorRoleOf(elements, p, portId) === "source" || isHeaterInlet(elements, p, "cw") || type.definition.category === "mechanical_equipment");
     });
     if (hwrPort) return hwrPort;
   }
@@ -802,7 +804,7 @@ export function pipeLoadWalk(elements: Elements, system: MepSystem, anchor: Elem
   // Root: the source (meter, heater) for water and gas; the lowest open end or outfall for drainage.
   const sourceNode = service === "gas" ? gasSourceNode(elements, nodes, design) : service === "water" ? waterSourceNode(elements, nodes, system) : nodes.find((n) => isSourceNode(elements, n));
   let root: RunGraphNode | undefined = sourceNode;
-  if (!root && service === "drainage") root = outfallOf(elements, nodes);
+  if (!root && service === "drainage") root = gravityOutfallNode(elements, nodes);
   if (!root) {
     root = system.entryId && nodes.includes(system.entryId) ? system.entryId : nodes.find((n) => !n.includes("#")) ?? anchor;
     warnings.push({ elementId: null, message: service === "drainage" ? `No outfall found; flows are counted towards ${labelOf(elements, root)}` : `No ${service === "gas" ? "meter" : "water source"} is connected to ${system.name}; pressures are counted from ${labelOf(elements, root)}` });
@@ -838,9 +840,10 @@ export function pipeLoadWalk(elements: Elements, system: MepSystem, anchor: Elem
       if (dhwrGpm !== null) own.set(n, (own.get(n) ?? 0) + dhwrGpm);
       continue;
     }
-    const gasIn = service === "gas" ? gasInputOf(elements, p, n.slice(n.indexOf("#") + 1), design) : null;
-    const l = gasIn ? { value: gasIn.mbh, found: gasIn.found } : fixtureLoad(elements, p, n.slice(n.indexOf("#") + 1), service, system.systemKind, design);
-    if (!l.found && !isNonConsumingPlumbingAccessory(elements, p)) {
+    const connectorId = n.slice(n.indexOf("#") + 1);
+    const gasIn = service === "gas" ? gasInputOf(elements, p, connectorId, design) : null;
+    const l = gasIn ? { value: gasIn.mbh, found: gasIn.found } : fixtureLoad(elements, p, connectorId, service, system.systemKind, design);
+    if (!l.found && !isNonConsumingPlumbingAccessory(elements, p, connectorId)) {
       warnings.push({ elementId: p.id, message: `${partLabelOf(elements, p)} has no ${service === "water" ? "water supply fixture units" : service === "drainage" ? "drainage fixture units" : "gas input"}; add it to the fixture table or the part type` });
     }
     own.set(n, (own.get(n) ?? 0) + l.value);
@@ -860,22 +863,6 @@ export function pipeLoadWalk(elements: Elements, system: MepSystem, anchor: Elem
   const groupIds = [...groups].sort();
   const withGroups = groups.size === 0 ? points : { ...points, alsoRead: [...points.alsoRead, ...groupIds.filter((g) => !points.alsoRead.includes(g))] };
   return { nodes, memberIds, root, walk, own, load, points: withGroups, groupIds };
-}
-
-/** The drainage root: an open end lowest in the building, else the lowest segment end. */
-function outfallOf(elements: Elements, nodes: readonly RunGraphNode[]): RunGraphNode | undefined {
-  let best: { n: RunGraphNode; z: number; open: boolean } | undefined;
-  for (const n of nodes) {
-    const el = elements[n];
-    if (el?.kind !== "run_segment") continue;
-    for (const end of ["start", "end"] as const) {
-      // An end with a load point is a fixture, not where the drain leaves.
-      const open = !el.links[end] && !endHasLoadPoint(elements, el.id, end);
-      const z = runHeightMm(elements, el.levelId, el[end].z);
-      if (!best || (open && !best.open) || (open === best.open && z < best.z - 0.5)) best = { n, z, open };
-    }
-  }
-  return best?.n;
 }
 
 // ------------------------------------------------------------------ drainage
@@ -919,7 +906,7 @@ function drainage(elements: Elements, system: MepSystem, walk: Walk, load: Reado
       velocity = manningVelocityAt(q, idIn, s, nMan).velocityFps;
     }
     const table = design.capacityTable ?? [];
-    const rows = table.filter((t) => Math.abs(t.nominalIn - nominal) < 1e-3 && (vertical ? t.inPerFt === undefined : t.inPerFt !== undefined && slope !== null && t.inPerFt <= slope + 1e-6));
+    const rows = table.filter((t) => Math.abs(t.nominalIn - nominal) < 1e-3 && (vertical ? t.inPerFt === undefined : t.inPerFt !== undefined && slope !== null && slopeMeets(el, t.inPerFt)));
     const tableMax = rows.length > 0 ? Math.max(...rows.map((t) => t.maxDfu)) : null;
     const utilisation = capacity > 0 ? q / capacity : q > 0 ? Number.POSITIVE_INFINITY : 0;
     const ok = (capacity > 0 || q === 0) && utilisation <= 1 + 1e-9 && (tableMax === null || dfu <= tableMax);
