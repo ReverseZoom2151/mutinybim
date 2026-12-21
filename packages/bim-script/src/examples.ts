@@ -24,6 +24,9 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "thermal-coverage", title: "Require thermal data on every layer",
+    builds: "Rates a proposed wall with a project material and requireComplete, then reports which layer of a second proposal has no thermal data. Saves one project material and draws nothing.",
+    topics: ["envelope", "assemblyThermal", "requireComplete", "conductivity", "thermal", "incomplete", "project material"] },
   { name: "generic-import-category", title: "Generic imported geometry visibility",
     builds: "Places synthetic generic IFC-proxy geometry beside explicitly categorized equipment. A Structural 3D view hides Equipment while keeping the generic proxy; a second view hides it through the gen.generic_model category override. No structural member is inferred.",
     topics: ["generic models", "imported geometry", "IFC", "category visibility", "equipment", "structural 3D", "categoryOverrides"] },
@@ -363,6 +366,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "print proof", "labels", "collisions", "checks", "review"],
   },
   {
+    name: "pocket-and-casing",
+    title: "Draw a pocket door beside a cased opening",
+    builds: "One wall and a schedule comparing the leafless opening with a pocket door. Set showcase to inspect A-102 and A-103 without edits.",
+    topics: ["door", "pocket door", "cased opening", "trim", "passage", "no leaf", "sliding", "schedule"],
+  },
+  {
     name: "sheet-values",
     title: "Check sheet values in a generator",
     builds: "Read the G-025 cover on Showcase and report an assumed margin. Remove the ASSUMED comment to see the warning.",
@@ -386,6 +395,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Fit long title block values and proof the sheet",
     builds: "Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.",
     topics: ["sheets", "title block", "long project name", "text fit", "wrap", "shrink", "overflow", "print proof", "drawing area", "viewport overhang", "issuable"],
+  },
+  {
+    name: "sheet-guides",
+    title: "Use a four-column title block grid",
+    builds: "Places a two-column note using nonprinting alignment guides.",
+    topics: ["documents.alignmentGuides", "sheet guides", "column span"],
   },
   {
     name: "sheet-layout-edits",
@@ -922,6 +937,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["column head", "post edges", "rafter", "timber joint", "sloped beam", "junctions"],
   },
   {
+    name: "sheet-pdf",
+    title: "Place a cropped PDF detail on a sheet",
+    builds: "Places part of a synthetic vector detail on a new sheet.",
+    topics: ["documents.placePdf", "PDF", "crop", "manufacturer detail"],
+  },
+  {
     name: "sheet-cover-logo",
     title: "Cover sheet with a logo, a title block picture and solid fills",
     builds: "Makes an ANSI B cover sheet with a custom title block whose top panel carries a made-up studio mark as a picture (PNG kept in the model), places the mark on the sheet by its top-left corner 40 mm wide (height from its shape), draws a solid black band (grey 0) and a mid-grey swatch, and lists the title block fonts the host serves.",
@@ -1278,6 +1299,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Wall-to-slab junction",
     builds: "Checks a 150 mm difference from the intended wall-base height when a raised slab cannot be followed, then verifies the repair with the 40 mm planned offset preserved.",
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
+  },
+  {
+    name: "refusal-repair-hints",
+    title: "Refusal repair hints",
+    fixture: "showcase",
+    builds: "Probes a known occupied level ID on the synthetic Showcase and reports one scoped repair hint without saving edits.",
+    topics: ["refusal", "repair hint", "saved revision", "reads", "Showcase"],
   },
   {
     name: "insulation-fit",
