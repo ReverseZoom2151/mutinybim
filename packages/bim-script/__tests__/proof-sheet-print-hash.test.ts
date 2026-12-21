@@ -9,7 +9,7 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { printSceneHash } from "../src/print-hash";
-import { buildSheetSceneFor, DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState, type SheetScene } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, documents, runScript, sliceModel, units, type ScriptContext, type ScriptOutput } from "../src";
 
@@ -66,8 +66,8 @@ describe("documents.proofSheet gives each sheet a print hash", () => {
   it("changes the hash of the page whose print changed, and only that page", async () => {
     const before = await twoSheets();
     const first = await hashes(before);
-    expect(first["A-901"]).toMatch(/^sha256:[0-9a-f]{64}$/);
-    expect(first["G-001"]).toMatch(/^sha256:[0-9a-f]{64}$/);
+    expect(first["A-901"]).toMatch(/^sha384:[0-9a-f]{96}$/);
+    expect(first["G-001"]).toMatch(/^sha384:[0-9a-f]{96}$/);
     expect(first["A-901"]).not.toBe(first["G-001"]);
 
     const { model: renamed } = await run(before, (ctx) => ctx.edit({ type: "edit_space", spaceId: "sp-101", name: "Lab" }));
@@ -110,4 +110,33 @@ it("detects a crop-only change without relying on altered linework or a revision
   expect(page(300).primitives.length).toBeGreaterThan(0);
   expect(printSceneHash(page(300))).not.toBe(printSceneHash(page(200)));
   expect(printSceneHash(page(300))).toBe(printSceneHash({ ...page(300), revision: scene.revision + 1 }));
+});
+
+it("changes every page's hash when the project switches to black-only printing", async () => {
+  const model = await twoSheets();
+  const { model: black } = await run(model, (ctx) => ctx.edit({ type: "set_print_black_only", blackOnly: true }));
+  const [before, after] = [await hashes(model), await hashes(black)];
+  expect(after["A-901"]).not.toBe(before["A-901"]);
+  expect(after["G-001"]).not.toBe(before["G-001"]);
+});
+
+it("covers pictures and embedded details, and ignores ids and run data the page doesn't print", async () => {
+  const scene = buildSheetSceneFor(await twoSheets(), "sheet-g", { projectName: "Example" });
+  const picture = { itemId: "pic-1", fileId: "inline:pic-1", name: "Logo", mime: "image/png" as const, uri: "data:image/png;base64,AAAA", at: { x: 10, y: 10 }, size: { x: 20, y: 20 } };
+  const detail = { id: "d", number: "1", title: "Detail", file: "d.pdf", sha256: "a".repeat(64), at: { x: 0, y: 0 }, size: { x: 10, y: 10 } };
+  const line = { kind: "line" as const, a: { x: 0, y: 0 }, b: { x: 10, y: 0 }, pen: "thin" as const, runGroup: "sys-1", runElevationMm: 3000 };
+  const page = (over: Partial<SheetScene> = {}): SheetScene => ({ ...scene, images: [picture], details: [detail], primitives: [...scene.primitives, line], ...over });
+  const base = printSceneHash(page());
+  expect(printSceneHash(page({ images: [{ ...picture, uri: "data:image/png;base64,BBBB" }] }))).not.toBe(base);
+  expect(printSceneHash(page({ images: [{ ...picture, at: { x: 11, y: 10 } }] }))).not.toBe(base);
+  expect(printSceneHash(page({ details: [{ ...detail, sha256: "b".repeat(64) }] }))).not.toBe(base);
+  // The same picture, note and run redrawn under other ids print the same page.
+  expect(printSceneHash(page({
+    images: [{ ...picture, itemId: "pic-2", fileId: "inline:pic-2", name: "Logo copy" }],
+    textBlocks: (scene.textBlocks ?? []).map((b) => ({ ...b, itemId: "note-copy" })),
+    primitives: [...scene.primitives, { ...line, runGroup: "sys-2", runElevationMm: 3010, noteId: "n" }],
+  }))).toBe(base);
+  // A stored picture is named by its file, so another file is another print.
+  const stored = (fileId: string) => page({ images: [{ itemId: "p", fileId, name: "Aerial", mime: "image/png", at: picture.at, size: picture.size }] });
+  expect(printSceneHash(stored("file-b"))).not.toBe(printSceneHash(stored("file-a")));
 });

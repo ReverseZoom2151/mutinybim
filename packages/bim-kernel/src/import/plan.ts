@@ -1,5 +1,7 @@
+import { meshFileId, meshFileInfoOf, meshFileRecord, type MeshFileInfo } from "../part-model/mesh-file";
 import { fromSI } from "@permitzip/bim-units";
-import { lengthText } from "../display-units";
+import { distanceToOutline, dot, sub } from "../geometry";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { lineJoinsOf, type LineJoins } from "../joins/solve";
 import { activeClassRegistry } from "../registry";
 import type { ObjectClass, Registry } from "../registry/types";
@@ -8,16 +10,19 @@ import { withPackParameters } from "../fields/pack-parameters";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import { elementsOfKind } from "../store";
 import { elementClass } from "../categories/element";
-import type { BimElement, ElementId, Level, ModelState, ParamValue, Vec2 } from "../types";
+import { GLOBAL_PARTITION } from "../partition";
+import type { BimElement, ElementId, IfcKeptSet, IfcKeptSetEntry, Level, ModelState, ParamValue, Vec2 } from "../types";
+import { IFC_SET_KIND, ifcSetRecord, keptSetKey, withKeptSets } from "./kept-sets";
 import { IFC_IMPORT_RULE_POINT, type ImportGroupContext, type ImportRuleContext, type ImportRuleDef, type ImportWrittenValue } from "./rule-point";
 import { reverseClassMap } from "./reverse-map";
 import { joinRuns, partConnectorAt } from "./joins";
 import { closeLinks } from "./links";
-import { hostFinder } from "./host-from-shape";
+import { CAVITY_LINKED_HOST, hostFinder } from "./host-from-shape";
 import { importElementId, importedAngledWalls, importedPartPortId, importedUnclassedBoxes, importedUnnamedValues } from "./rules";
 import { unnamedValuesNote } from "./values";
 import { evidenceText, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, recordImportObjectEvidence } from "./object-evidence";
 import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
+import { ImportLayerPlanner } from "./material-layers";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
 
 /**
@@ -40,10 +45,18 @@ export interface PlanImportOptions {
   readonly referenceId: string;
   /** Short key for element ids (`imp.<key>.<GlobalId>`); the source version's id prefix. */
   readonly sourceKey: string;
+  /** Keep every linked source reason for an exhaustive audit. Ordinary proposals keep the bounded receipt. */
+  readonly collectLinkedReasons?: boolean;
   /** Exact source-group GlobalIds whose stated system slope criteria were independently reviewed for this import. */
   readonly reviewedPipeSlopeGroups?: readonly string[];
   /** Part disciplines that the destination peers cannot store, with the reason to report. */
   readonly blockedPartDisciplines?: ReadonlyMap<string, string>;
+  /**
+   * The caller can keep mesh files (`part-model/mesh-file.ts`): a product whose shape is a free-form mesh may then
+   * convert, its file handed back in `IfcImportPlan.meshFiles` to store before the records land. Absent: such a
+   * product stays linked, saying there is nowhere to keep its file.
+   */
+  readonly meshFiles?: boolean;
   /** Override the classes (tests); default: the model's set's registry. */
   readonly registry?: Registry;
   /** Override the rules (tests); default: the model's set's `kernel.ifc_import_rule` rows. */
@@ -124,6 +137,16 @@ function carriesOwnValue(values: unknown, classId: string, recognised: string | 
   return fields.fieldsFor(classId).some((f) => f.key !== undefined && !theirs.has(f.key) && f.key in values);
 }
 
+/** Why a product stays linked when another object in the file has its GlobalId. */
+function sameIdReason(globalId: string): string {
+  return `another object in the file has the same GlobalId (${globalId}), so neither can be told apart`;
+}
+
+/** Why a product or group stays linked when a record its rule makes would take an id already used. */
+function clashReason(id: string): string {
+  return `a record made from it would have the id ${id}, which another object already has`;
+}
+
 export function planIfcImport(source: ImportSource, opts: PlanImportOptions): IfcImportPlan {
   return withModelStatePacks(opts.model, () => planInScope(source, opts));
 }
@@ -138,14 +161,52 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const convertedRows: Extract<ImportObjectEvidenceRow, { outcome: "converted" }>[] | undefined = source.unreadableObjects ? [] : undefined;
   const linkedRows: Extract<ImportObjectEvidenceRow, { outcome: "linked" }>[] | undefined = source.unreadableObjects ? [] : undefined;
   const fieldProbes = source.unreadableObjects ? new Map<ElementId, readonly ImportFieldProbe[]>() : undefined;
+  const linked = opts.collectLinkedReasons ? new Map<string, string>() : undefined;
   const linkedEvidence = (product: ImportProduct, reason: string): void => {
+    if (linked && !linked.has(product.sourceId)) linked.set(product.sourceId, reason);
     if (linkedRows && linkedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(linkedRows, product, { outcome: "linked", reason });
   };
   const notes = new Set<string>();
   const shared = new Map<string, BimElement | string>();
   const exists = (id: ElementId) => byId.has(id) || opts.model.elements[id] !== undefined;
+  /** The first of a rule's records whose id is already planned or in the model, or repeated among them. */
+  const takenId = (made: readonly BimElement[]): ElementId | null => {
+    const ids = new Set<string>();
+    for (const r of made) {
+      if (exists(r.id) || ids.has(r.id)) return r.id;
+      ids.add(r.id);
+    }
+    return null;
+  };
   /** Source ids a planned record says it came from (a product's, a group's). */
   const sourced = new Set<string>();
+  // A GlobalId the file gives to more than one storey or product: no link, host or record can say which one it means.
+  const seenIds = new Set<string>();
+  const sharedIds = new Set<string>();
+  const sharedStoreys = new Set<string>();
+  for (const storey of source.storeys) {
+    if (seenIds.has(storey.sourceId)) sharedStoreys.add(storey.sourceId);
+    seenIds.add(storey.sourceId);
+  }
+  for (const id of [...sharedStoreys]) sharedIds.add(id);
+  for (const product of source.products) {
+    if (seenIds.has(product.sourceId)) sharedIds.add(product.sourceId);
+    seenIds.add(product.sourceId);
+  }
+  // Mesh files the converted parts name, by digest: one record each (unless the model has it), the bytes for the caller.
+  const meshFiles = new Map<string, Uint8Array>();
+  const meshFile = (file: { readonly info: MeshFileInfo; readonly bytes: Uint8Array }): string | null => {
+    const id = meshFileId(file.info.digest);
+    if (!meshFiles.has(file.info.digest)) {
+      const have = opts.model.elements[id];
+      if (have && meshFileInfoOf(have)?.digest !== file.info.digest) return "its mesh file's record id is taken by another record";
+      // Named and written by its content alone, with no import's provenance: two imports (two linked files, two
+      // branches) that share a shape add the very same record, so their merge has nothing to settle.
+      if (!have) push(meshFileRecord(file.info, GLOBAL_PARTITION));
+      meshFiles.set(file.info.digest, file.bytes);
+    }
+    return null;
+  };
   const push = (r: BimElement) => {
     if (exists(r.id)) throw new Error(`[bim-kernel/import] the planned id ${r.id} is already used; the import key must be unique per source`);
     records.push(r);
@@ -198,6 +259,8 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     }
   }
   for (const storey of [...source.storeys].sort((a, b) => a.elevationMm - b.elevationMm)) {
+    // A second storey with the same GlobalId: what stands on either stays linked (below), so it needs no level.
+    if (sharedStoreys.has(storey.sourceId) && storeyLevel.has(storey.sourceId)) continue;
     const key = levelName(storey.name);
     const datum = sourceDatums.get(key);
     // Name alone cannot identify the floor when a source has repeated names
@@ -373,6 +436,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const note = (text: string) => {
     if (notes.size < 200) notes.add(text);
   };
+  // Material layer build-ups, landed on the walls, slabs and roofs they belong to (`material-layers.ts`).
+  const units = unitSystemOf(opts.model);
+  const layerPlanner = new ImportLayerPlanner({ elements: opts.model.elements, planned: (id) => byId.get(id), records: () => records, push, units });
   const lines =new Map<string, { classId: string | null; label: string; converted: number; linked: Map<string, number> }>();
   const line = (key: string, classId: string | null, label: string) => {
     let l = lines.get(key);
@@ -388,13 +454,33 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
 
   const chosen: Array<{ product: ImportProduct; choice: Extract<ReturnType<typeof map.choose>, { ok: true }>["choice"] }> = [];
+  // Parts no class takes on their own (a stair's flights): they come in with their whole, or stay with the reason given here.
+  const partIds = new Set(source.products.flatMap((p) => p.parts ?? []));
+  const unhomed: Array<{ product: ImportProduct; leave: () => void }> = [];
   for (const product of source.products) {
     const answer = map.choose(product);
-    if (answer.ok) chosen.push({ product, choice: answer.choice });
-    else {
+    const sameId = sharedIds.has(product.sourceId) ? sameIdReason(product.sourceId)
+      : product.storeyId && sharedStoreys.has(product.storeyId) ? `the storey it is on has the same GlobalId (${product.storeyId}) as another storey, so which one it is on can't be told`
+      : null;
+    // A reader may recover a shape in a substitute frame. Even rules that only need
+    // its bounds must not use those coordinates as the product's world position.
+    const blocked = sameId ?? (product.placement === null ? product.geometry.unread ?? "its placement couldn't be read" : null);
+    if (blocked) {
+      const cls = answer.ok ? answer.choice.cls : answer.cls;
+      stay(cls?.id ?? product.entity, cls?.id ?? null, cls?.label ?? entityWords(product.entity), blocked);
+      linkedEvidence(product, blocked);
+      continue;
+    }
+    if (answer.ok) {
+      chosen.push({ product, choice: answer.choice });
+      continue;
+    }
+    const leave = () => {
       stay(answer.cls?.id ?? product.entity, answer.cls?.id ?? null, answer.cls?.label ?? entityWords(product.entity), answer.reason);
       linkedEvidence(product, answer.reason);
-    }
+    };
+    if (partIds.has(product.sourceId)) unhomed.push({ product, leave });
+    else leave();
   }
   // A product's parts (a roof's slabs) go after it, so they can come in with it.
   const wholeOrder = new Map<string, number>();
@@ -408,11 +494,23 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     const [bo, bp] = orderOf(b);
     return ao - bo || ap - bp;
   });
-  // The file's products by id, read once when a rule first names one.
-  let productOf: Map<string, ImportProduct> | null = null;
+  // A repeated GlobalId names no single product. Neither a product nor a
+  // group rule should get whichever object happened to come last in the file.
+  let productsById: Map<string, ImportProduct> | null = null;
+  const productOf = (sourceId: string): ImportProduct | null => {
+    if (sharedIds.has(sourceId)) return null;
+    productsById ??= new Map(source.products.map((p) => [p.sourceId, p]));
+    return productsById.get(sourceId) ?? null;
+  };
   // Doors and windows the file doesn't link to a wall are put in the one wall they sit inside; counted for the report.
-  const hostOf = hostFinder(chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("wall") ? [c.product] : [])), levelFor, convertedRecord);
+  const hostOf = hostFinder(
+    chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("wall") ? [c.product] : [])),
+    levelFor,
+    convertedRecord,
+    chosen.flatMap((c) => (c.choice.rule.forKinds?.includes("opening") ? [c.product] : [])),
+  );
   const hostedByShape = new Set<string>();
+  const hostedInCavity = new Set<string>();
   // The doors and windows in each wall, by the file's link or else by where they are: a wall written as pieces
   // converts only when its gaps are these (`kernel.wall`). Read once, before any wall converts.
   let inWall: Map<string, ImportProduct[]> | null = null;
@@ -422,6 +520,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       for (const { product, choice } of chosen) {
         if (!choice.rule.forKinds?.includes("opening")) continue;
         const at = product.hostId ? null : hostOf(product);
+        // One standing in a cavity in front of a wall isn't in its line: as one of a wall's pieces' gaps it would be
+        // one too many, and the wall (and its door) would stay linked.
+        if (at && "reason" in at && at.reason === CAVITY_LINKED_HOST) continue;
         const host = product.hostId ?? (at && ("wall" in at ? at.sourceId : at.linked));
         if (host) found.set(host, [...(found.get(host) ?? []), product]);
       }
@@ -431,7 +532,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   };
   const hostFromShape = (p: ImportProduct) => {
     const found = hostOf(p);
-    if ("wall" in found) hostedByShape.add(p.sourceId);
+    if ("wall" in found) (found.standsOffMm === undefined ? hostedByShape : hostedInCavity).add(p.sourceId);
     return found;
   };
 
@@ -457,15 +558,20 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       continue;
     }
     const ctx: ImportRuleContext = {
+      units,
       cls,
       fields: choice.fields,
       options: choice.options,
       idFor: (sourceId, suffix) => importElementId(opts.sourceKey, sourceId, suffix),
       level: levelFor,
       levelForStorey: (id) => storeyLevel.get(id) ?? null,
+      levelAt: (z, withinMm) => byElevation.reduce<Level | null>((best, l) => {
+        const off = Math.abs(l.elevationMm - z);
+        return off <= withinMm && (!best || off < Math.abs(best.elevationMm - z)) ? l : best;
+      }, null),
       partition: (level) => ({ level: level.name, zone: "Z1", discipline: cls.discipline }),
       converted: convertedRecord,
-      product: (sourceId) => (productOf ??= new Map(source.products.map((p) => [p.sourceId, p]))).get(sourceId) ?? null,
+      product: productOf,
       joinedTo,
       sameType,
       group: (sourceId) => groups.get(sourceId) ?? null,
@@ -477,9 +583,10 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         shared.set(key, made);
         return made;
       },
+      ...(opts.meshFiles ? { meshFile } : {}),
       values: (p) => mappedValues(withPackParameters(registry), cls.id, p, note),
       saysClass: (p, recognisedAs) => saysClass(p, mappedValues(withPackParameters(registry), cls.id, p), cls.id, recognisedAs, registry),
-      provenance: (p) => ({ ifcGlobalId: p.sourceId, source: source.id }),
+      provenance: (p) => ({ ifcGlobalId: p.sourceId, ifcReferenceId: opts.referenceId, source: source.id }),
       note,
       hostFromShape,
       openingsIn,
@@ -496,10 +603,29 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       linkedEvidence(product, result.reason);
       continue;
     }
+    const named = namedClass(result.records, cls.id, product, registry, planned);
+    // Never stop the whole import on one product: one whose records would take an id already planned stays linked.
+    const clash = takenId([...named.records, ...(result.hosted ?? [])]);
+    if (clash) {
+      const reason = clashReason(clash);
+      stay(cls.id, cls.id, cls.label, reason);
+      linkedEvidence(product, reason);
+      continue;
+    }
+    // Its build-up, on its own record (the last); the layer set and materials it names are planned ahead of it.
+    const layered = layerPlanner.attach(product, named.records[named.records.length - 1]);
+    const made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
-    const made = namedClass(result.records, cls.id, product, registry, planned);
-    for (const r of made.records) push(r);
     const own = made.records[made.records.length - 1];
+    // Keep the rule's exact part identities on a single converted whole. When a rule
+    // splits the product into separate records each retains just its own source.
+    if (result.madeOf?.length && made.records.length === 1 && own && "provenance" in own && own.provenance?.ifcGlobalId === product.sourceId) {
+      push({ ...own, provenance: { ...own.provenance, ifcPartGlobalIds: result.madeOf } });
+    } else {
+      for (const r of made.records) push(r);
+    }
+    // Right after their host, so they land with it or after it.
+    for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
     // Counted as the class it lands as: a plain column whose file type a subclass shares is a column, not that subclass.
     const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
@@ -512,11 +638,25 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
         if (probes.length > 0) fieldProbes.set(own.id, probes);
       }
     }
-    if (!own && linkedRows) linkedEvidence(product, "its conversion did not create an editable element");
+    if (!own) linkedEvidence(product, "its conversion did not create an editable element");
     line(landed.id, landed.id, landed.label).converted += 1;
+  }
+  for (const { product, leave } of unhomed) {
+    const whole = cameWith.get(product.sourceId);
+    const id = whole === undefined ? undefined : converted.get(whole);
+    if (!id) {
+      leave();
+      continue;
+    }
+    converted.set(product.sourceId, id);
+    const label = entityWords(product.entity);
+    if (convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: id, classLabel: evidenceText(label, 120) });
+    line(product.entity, null, label).converted += 1;
   }
   const inferred = [...hostedByShape].filter((id) => converted.has(id)).length;
   if (inferred > 0) note(`${inferred === 1 ? "1 door or window" : `${inferred} doors or windows`}: the file doesn't say which wall ${inferred === 1 ? "it is" : "each is"} in, so it was put in the one wall it sits inside; check ${inferred === 1 ? "it" : "them"}`);
+  const inCavity = [...hostedInCavity].filter((id) => converted.has(id)).length;
+  if (inCavity > 0) note(`${inCavity === 1 ? "1 door or window" : `${inCavity} doors or windows`}: the file doesn't say which wall ${inCavity === 1 ? "it is" : "each is"} in, and ${inCavity === 1 ? "it stands" : "each stands"} in a wall's cavity, so it was put in the leaf it stands in front of; check ${inCavity === 1 ? "it" : "them"}`);
   joinRuns({ source, record: planned, replace, converted: convertedRecord, joinedTo, level: levelFor, note, toleranceMm: opts.model.settings.connectorToleranceMm });
 
   // A wall's end cut at an angle isn't kept on the wall: the model draws it again where the wall meets its neighbour.
@@ -528,7 +668,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     for (const [sourceId, wall] of angled) {
       const id = converted.get(sourceId);
       const joins = id ? lineJoinsOf(elements, id) : null;
-      const text = joins ? angledEndNote(wall.label, wall.footprint, joins) : null;
+      const text = joins ? angledEndNote(wall.label, wall.footprint, joins, units, wall.stepped === true) : null;
       if (text) note(text);
     }
   }
@@ -546,11 +686,12 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       fields: answer.choice.fields,
       options: answer.choice.options,
       idFor: (sourceId, suffix) => importElementId(opts.sourceKey, sourceId, suffix),
-      product: (sourceId) => (productOf ??= new Map(source.products.map((p) => [p.sourceId, p]))).get(sourceId) ?? null,
+      product: productOf,
       converted: convertedRecord,
       record: planned,
+      connectorOf: (productSourceId, portId) => importedPartPortId(joinedTo, productSourceId, portId) ?? null,
       written: (g, command) => writtenValues(cls, g, command),
-      provenance: (g) => ({ ifcGlobalId: g.sourceId, source: source.id }),
+      provenance: (g) => ({ ifcGlobalId: g.sourceId, ifcReferenceId: opts.referenceId, source: source.id }),
       note,
     };
     let result;
@@ -560,8 +701,9 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       console.error("[bim-kernel/import] an import rule threw on a group; the group isn't brought in", { rule: rule.id, entity: group.entity, sourceId: group.sourceId, err });
       result = { ok: false as const, reason: `the ${rule.label.toLowerCase()} rule failed on it` };
     }
+    const clash = result.ok ? takenId(result.records) : null;
     // A record that names others is written on them too, or not planned at all.
-    const unmade = result.ok ? closeLinks({ record: planned, replace }, result.records) : result.reason;
+    const unmade = !result.ok ? result.reason : clash ? clashReason(clash) : closeLinks({ record: planned, replace }, result.records);
     if (!result.ok || unmade !== null) {
       whyLeft.set(group.sourceId, unmade ?? "");
       continue;
@@ -608,7 +750,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   const boxCount = [...boxes.values()].reduce((sum, n) => sum + n, 0);
   const boxKindsShown = boxKinds.length > GROUP_NAMES_SHOWN ? [...boxKinds.slice(0, GROUP_NAMES_SHOWN), `${boxKinds.length - GROUP_NAMES_SHOWN} more kinds`] : boxKinds;
   const boxNotes = boxCount === 0 ? [] : [
-    `${boxCount} ${boxCount === 1 ? "rectangular solid came in as a generic model" : "rectangular solids came in as generic models"}. IFC export keeps the original classes (${list(boxKindsShown)})`,
+    `${boxCount} ${boxCount === 1 ? "solid came in as a generic model" : "solids came in as generic models"}. IFC export keeps the original classes (${list(boxKindsShown)})`,
   ];
 
   const classes: ImportClassLine[] = [...lines.values()]
@@ -631,7 +773,7 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     stayLinked: linkedCount,
     levelsAdded,
     classes,
-    notes: [...boxNotes, ...groupNotes, ...valueNotes, ...notes],
+    notes: [...boxNotes, ...groupNotes, ...valueNotes, ...notes, ...layerPlanner.notes()],
     summary,
     ...(slopeGroupCount > 0 ? {
       pipeSlopeReview: {
@@ -640,10 +782,50 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
       },
     } : {}),
   };
+  // Each converted element keeps every set its own product came with, stamped as it is once the plan has joined it.
+  // A set two or more of them carry alike (its type's, or one the file relates to many) is stored once, on an
+  // `ifc_set` record, and named from each.
+  const keptBy = new Map<string, readonly IfcKeptSet[]>();
+  for (const p of source.products) if (p.keptSets?.length && !sharedIds.has(p.sourceId)) keptBy.set(p.sourceId, p.keptSets);
+  const keeping: { readonly at: number; readonly sets: readonly IfcKeptSet[] }[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i] as BimElement;
+    const from = "provenance" in r ? r.provenance?.ifcGlobalId : undefined;
+    const sets = from ? keptBy.get(from) : undefined;
+    if (from && sets && converted.get(from) === r.id) keeping.push({ at: i, sets });
+  }
+  if (keeping.length > 0) {
+    // The reader hands the same object for a set it read once; equal sets read twice still share one key.
+    const keyOf = new Map<IfcKeptSet, string>();
+    const key = (set: IfcKeptSet): string => {
+      let k = keyOf.get(set);
+      if (k === undefined) keyOf.set(set, (k = keptSetKey(set)));
+      return k;
+    };
+    const uses = new Map<string, number>();
+    for (const { sets } of keeping) for (const k of new Set(sets.map(key))) uses.set(k, (uses.get(k) ?? 0) + 1);
+    const shared = new Map<string, BimElement>();
+    for (const { at, sets } of keeping) {
+      const entries = sets.map((set): IfcKeptSetEntry => {
+        const k = key(set);
+        if ((uses.get(k) ?? 0) < 2) return set;
+        const id = importElementId(opts.sourceKey, k.replace(/\./g, "-"), IFC_SET_KIND);
+        // Already in the model (this file version landed before): its id follows its content, so name that one.
+        if (!shared.has(k) && !opts.model.elements[id]) shared.set(k, ifcSetRecord(id, set, { ifcReferenceId: opts.referenceId, source: source.id }, GLOBAL_PARTITION));
+        return { shared: id };
+      });
+      records[at] = withKeptSets(records[at] as BimElement, entries, records);
+    }
+    // Before the elements that name them, after the levels.
+    if (shared.size > 0) {
+      const firstElement = records.findIndex((r) => r.kind !== "level");
+      records.splice(firstElement === -1 ? records.length : firstElement, 0, ...shared.values());
+    }
+  }
   const objectEvidence = source.unreadableObjects && convertedRows && linkedRows
     ? { total: source.products.length + source.unreadable.reduce((total, entry) => total + entry.count, 0), rows: [...convertedRows, ...linkedRows, ...source.unreadableObjects] }
     : undefined;
-  return { records, converted, report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
+  return { records, converted, ...(linked ? { linked } : {}), ...(meshFiles.size > 0 ? { meshFiles } : {}), report, ...(objectEvidence ? { objectEvidence } : {}), ...(fieldProbes?.size ? { fieldProbes } : {}) };
 }
 
 /** How far a drawn corner may be from the file's before a wall's angled end is said not to come out as drawn, mm. */
@@ -653,22 +835,28 @@ const ANGLED_END_MM = 1;
  * The note for a wall whose ends are cut at an angle in the file when the model draws it more than 1 mm off that
  * footprint (`joins` is how it is drawn once every wall is in), or null when it comes out as the file has it. An end
  * with no wall meeting it on the same level is drawn square; one where other walls meet it too is drawn as they
- * meet.
+ * meet. `stepped`: an end is more than one cut in the file (a step, or two angles), which is never drawn as the file has it.
  */
-function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins): string | null {
-  const nearest = (p: Vec2, of: readonly Vec2[]) => Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
+function angledEndNote(label: string, footprint: readonly Vec2[], joins: LineJoins, units: UnitSystem, stepped: boolean): string | null {
+  // A corner halfway across a stepped end can be far from either drawn
+  // corner even when it lies on the drawn edge. Measure to the outline.
+  const nearest = (p: Vec2, of: readonly Vec2[]) => stepped ? distanceToOutline(p, of) : Math.min(...of.map((q) => Math.hypot(p.x - q.x, p.y - q.y)));
   const [startLeft, endLeft, endRight, startRight] = joins.outline as [Vec2, Vec2, Vec2, Vec2];
-  const ends = [
-    { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style },
-    { off: Math.max(nearest(endLeft, footprint), nearest(endRight, footprint)), style: joins.cleanups[1].style },
-  ];
-  const back = Math.max(...footprint.map((p) => nearest(p, joins.outline)));
-  const worst = Math.max(back, ...ends.map((e) => e.off));
+  const start = { off: Math.max(nearest(startLeft, footprint), nearest(startRight, footprint)), style: joins.cleanups[0].style };
+  const end = { off: Math.max(nearest(endLeft, footprint), nearest(endRight, footprint)), style: joins.cleanups[1].style };
+  // A recessed cut can leave both drawn corners on the file's long sides.
+  // Include the reverse distances at the corresponding end of the wall axis.
+  for (const p of footprint) {
+    const side = dot(sub(p, joins.start), joins.u) <= joins.length / 2 ? start : end;
+    side.off = Math.max(side.off, nearest(p, joins.outline));
+  }
+  const worst = Math.max(start.off, end.off);
   if (worst <= ANGLED_END_MM) return null;
-  const off = ends.filter((e) => e.off > ANGLED_END_MM);
+  const off = [start, end].filter((e) => e.off > ANGLED_END_MM);
   const both = off.length === 2;
   const why = [...new Set(off.map((e) => (e.style === "free" ? "no wall meeting it there came in on the same level, so that end is drawn square" : "the walls meeting it there don't make the file's corner")))];
-  return `${label}: the file cuts it at an angle where it meets another wall, but ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst)} off the file's outline (${why.join("; ") || "its outline differs from the file's"}); check ${both ? "those corners" : "that corner"}`;
+  const cut = stepped ? "the file ends it in more than one cut (a step, or two angles) where it meets other walls, and" : "the file cuts it at an angle where it meets another wall, but";
+  return `${label}: ${cut} ${both ? "both ends are" : "one end is"} drawn up to ${lengthText(worst, units)} off the file's outline (${why.join("; ")}); check ${both ? "those corners" : "that corner"}`;
 }
 
 /**

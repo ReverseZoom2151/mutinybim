@@ -1,11 +1,15 @@
-import { documentIndex, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { isMemberPort, documentIndex, elementValues, evaluateDiagram, lengthText, levelElevationOf, loadPointPosition, organizationOf, phasesCoexist, recordsOfKinds, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { withDefaultModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { REACH_ZONE_RULES } from "./clearance-reach";
 import { aabbOverlap, growAabb, p3, unionAabb, type Aabb } from "./geometry/convex";
-import { IndexState, pointInPolygon, type BodyRecord, type Surface } from "./index-state";
+import { IndexState, pointInPolygon, surfaceHoldsUp, type BodyRecord, type Surface } from "./index-state";
 import { findingId, rulesFor, type RuleContext, type RuleDef } from "./rules/registry";
+import { effectiveLintConfig, ruleSettingSources, severitySetBy } from "./settings";
 import { activeLintRules } from "./rules";
-import { elementName, elementShape } from "./shapes";
+import { elementName, elementShape, openingVoidBox } from "./shapes";
 import type { Finding, LintConfig, LinkedModelIndex, LinkedRef } from "./types";
+
+const NO_PARAMS: RuleContext["params"] = Object.freeze({});
 
 /**
  * The lint engine: a derived read over one model revision. It never edits
@@ -43,11 +47,22 @@ export interface LintRunOptions {
   /** Finding ids a person accepted; left out unless `includeAccepted`. */
   readonly accepted?: ReadonlySet<string>;
   readonly includeAccepted?: boolean;
+  /**
+   * Run these rules and no others (their ids). The named rules still have to be in the
+   * configuration's ruleset and not turned off; a name that matches no rule the engine
+   * holds is refused, so a misspelt id is never read as "no findings".
+   */
+  readonly onlyRules?: readonly string[];
 }
 
 export interface LintScope {
   /** Bodies whose boxes meet this box are in scope. Null: no spatial scope (documents only). */
   readonly box: Aabb | null;
+  /**
+   * When set, only bodies meeting one of these boxes are in scope, and `box` is just their
+   * bounds. A check on scattered elements looks around each one, not across the span between them.
+   */
+  readonly regions?: readonly Aabb[];
   /** Views, sheets, viewports and drawing items to run document rules on (expanded to related ones). */
   readonly documents: readonly string[];
   /** Elements the edit changed (edit-scope rules), and our elements with no body to test anyway (a view's crop). */
@@ -88,15 +103,19 @@ function kindsChangedIn(changed: readonly string[], model: ModelState, previous:
   return kinds;
 }
 
-function neighbours(el: BimElement | undefined): string[] {
+function neighbours(el: BimElement | undefined, elements: Elements): string[] {
   if (!el) return [];
   switch (el.kind) {
     case "run_segment":
       return [el.links.start?.elementId, el.links.end?.elementId, ...el.branches].filter((x): x is NonNullable<typeof x> => x !== undefined) as string[];
     case "run_fitting":
       return [...el.ports.map((p) => p.link?.elementId), el.host?.segmentId].filter((x): x is NonNullable<typeof x> => x !== undefined) as string[];
-    case "part":
-      return Object.values(el.links ?? {}).map((r) => r.elementId as string);
+    case "part": {
+      // Bearing links prove intent only. Still check solid interference and access.
+      const type = elements[el.typeId];
+      const members = type?.kind === "part_type" ? type.definition.connectors.filter(isMemberPort) : [];
+      return Object.entries(el.links ?? {}).filter(([port]) => !members.some(c => c.id === port)).map(([, r]) => r.elementId as string);
+    }
     default:
       return [];
   }
@@ -120,8 +139,12 @@ export class LintEngine {
   /** `rules`: a fixed list (tests, a panel). Absent: the built-in rules plus the pack set in force's, read on every run. */
   constructor(private readonly fixedRules: readonly RuleDef[] | null = null) {}
 
+  private inModelPacks<R>(fn: () => R): R {
+    return this.current ? withDefaultModelStatePacks(this.current, fn) : fn();
+  }
+
   private get rules(): readonly RuleDef[] {
-    return this.fixedRules ?? activeLintRules();
+    return this.fixedRules ?? this.inModelPacks(activeLintRules);
   }
 
   /** The revision the engine has read, or null before `build`. */
@@ -133,8 +156,32 @@ export class LintEngine {
     return this.current;
   }
 
+  /** Read the same local solid the clash rules see, without resolving its geometry a second time. */
+  localBody(id: string): BodyRecord | undefined {
+    const body = this.state?.body(id);
+    return body?.elementId === id ? body : undefined;
+  }
+
+  /** Local solid bounds intersecting the box. Do not instantiate a body for every model element. */
+  localBodyBounds(box: Aabb): Aabb[] {
+    const state = this.state;
+    if (!state) throw new Error("Build the lint index before querying local solids.");
+    const boxes: Aabb[] = [];
+    for (const slot of state.grid.query(box)) {
+      const body = state.bodyAt(slot, false);
+      if (body) boxes.push(body.box);
+    }
+    return boxes;
+  }
+
   get linked(): readonly LinkedModelIndex[] {
     return this.linkedModels;
+  }
+
+  // Two checks on the same warm index may have different linked-model scopes.
+  // Filter each read without mutating or rebuilding the shared index.
+  private linkedFor(config: LintConfig): readonly LinkedModelIndex[] {
+    return config.include_linked ? this.linkedModels : [];
   }
 
   /** Index every element (cold). */
@@ -143,10 +190,10 @@ export class LintEngine {
     const state = new IndexState(model.elements);
     this.state = state;
     this.linkedModels = linked;
-    state.bulkLoad(() => {
+    withDefaultModelStatePacks(model, () => state.bulkLoad(() => {
       state.buildAll();
       state.setLinked(linked);
-    });
+    }));
   }
 
   /** Replace the linked models' read-only elements. */
@@ -164,7 +211,8 @@ export class LintEngine {
       this.build(model);
       return;
     }
-    this.state.apply(model.elements, changedIds);
+    const state = this.state;
+    withDefaultModelStatePacks(model, () => state.apply(model.elements, changedIds));
     this.current = model;
   }
 
@@ -214,6 +262,18 @@ export class LintEngine {
     return [...out];
   }
 
+  /** Both roles can belong to one kind. Resolve once per edit from the active rules. */
+  pairObstacleScope(): { kinds: ReadonlySet<string>; paddingMm: number } {
+    const kinds = new Set<string>();
+    let paddingMm = 0;
+    for (const rule of this.rules) {
+      if (!rule.pairsOnly || !rule.pairObstacles) continue;
+      for (const kind of rule.pairObstacles.kinds) kinds.add(kind);
+      paddingMm = Math.max(paddingMm, rule.pairObstacles.paddingMm ?? 0);
+    }
+    return { kinds, paddingMm };
+  }
+
   /** True when any registered `pairsOnly` rule targets `kind` directly. */
   isPairSpeakerKind(kind: string): boolean {
     for (const r of this.rules) {
@@ -224,6 +284,10 @@ export class LintEngine {
 
   /** Boxes `ids` have in `model` (before the engine reads it): the scope of an edit on both sides. */
   boxesIn(model: ModelState, ids: readonly string[], obstacles?: Aabb[]): Aabb[] {
+    return withDefaultModelStatePacks(model, () => this.boxesInModel(model, ids, obstacles));
+  }
+
+  private boxesInModel(model: ModelState, ids: readonly string[], obstacles?: Aabb[]): Aabb[] {
     const out: Aabb[] = [];
     const levelElevation = (name: string) => this.state?.elevationOfLevel(name) ?? null;
     for (const id of ids) {
@@ -243,6 +307,12 @@ export class LintEngine {
         out.push(s.box);
         if (el.kind !== "slab" && el.kind !== "room") obstacles?.push(s.box);
       }
+      // An opening's void changes what passes its wall there (a duct, a girder through a pocket), solid or not.
+      const cut = openingVoidBox(model.elements, el, levelElevation);
+      if (cut) {
+        out.push(cut);
+        obstacles?.push(cut);
+      }
     }
     return out;
   }
@@ -255,12 +325,25 @@ export class LintEngine {
   }
 
   /** Findings for one scope, at the revision the engine holds. Sorted: errors first, then by id. */
-  run(scope: LintScope, opts: LintRunOptions): Finding[] {
+  run(scope: LintScope, given: LintRunOptions): Finding[] {
     const state = this.state;
     const model = this.current;
     if (!state || !model) throw new Error("The lint engine has not read a model yet");
-    const avail = { model, linked: this.linkedModels, hasNativeCeilings: state.hasNativeCeilings() };
-    const rules = rulesFor(this.rules, opts.config).filter((r) => !r.available || r.available(avail) === null);
+    return withDefaultModelStatePacks(model, () => this.runModel(model, state, scope, given));
+  }
+
+  private runModel(model: ModelState, state: IndexState, scope: LintScope, given: LintRunOptions): Finding[] {
+    // The firm's and the project's rule settings travel with the model: merged here, under the caller's own, so every caller checks alike.
+    const config = effectiveLintConfig(model, given.config);
+    const opts = config === given.config ? given : { ...given, config };
+    const avail = { model, linked: this.linkedFor(config), hasNativeCeilings: state.hasNativeCeilings() };
+    const only = opts.onlyRules ? new Set(opts.onlyRules) : null;
+    if (only) {
+      const known = new Set(this.rules.map((r) => r.id));
+      const unknown = [...only].filter((id) => !known.has(id)).sort();
+      if (unknown.length > 0) throw new Error(`No lint rule is named ${unknown.map((id) => `"${id}"`).join(", ")}. Check the rule id.`);
+    }
+    const rules = rulesFor(this.rules, opts.config).filter((r) => (!only || only.has(r.id)) && (!r.available || r.available(avail) === null));
     const found = new Map<string, Finding>();
     const ctx = this.context(model, state, opts, found, new Set(scope.all ? [] : scope.changed), scope.pairsFrom ? new Set(scope.pairsFrom) : null, scope.changedKinds);
     const tick = () => {
@@ -276,7 +359,10 @@ export class LintEngine {
       let entry = byKind.get(kind);
       if (!entry) {
         const all = elementRules.filter((r) => !r.kinds || r.kinds.some((k) => k === kind));
-        entry = { all, outside: all.filter((r) => !r.pairsOnly) };
+        // A non-contact association can change outside the geometric pair
+        // search. Only the rule declaring that dependency gets a wider read.
+        const outside = all.filter((r) => !r.pairsOnly || r.pairObstacles?.fullScopeOn?.some((k) => scope.changedKinds?.has(k)));
+        entry = { all, outside };
         byKind.set(kind, entry);
       }
       return entry;
@@ -293,11 +379,12 @@ export class LintEngine {
     if (scope.all) {
       for (const el of elementValues(model.elements)) inScope.set(el.id, el);
     } else {
-      if (scope.box) {
-        for (const slot of state.grid.query(scope.box)) {
+      for (const region of scope.regions ?? (scope.box ? [scope.box] : [])) {
+        tick();
+        for (const slot of state.grid.query(region)) {
           const id = state.elementIdAt(slot);
           const kind = state.elementKindAt(slot);
-          if (!id || kind === null || (rulesHere(id, kind).length === 0 && !opensSystem(kind))) continue;
+          if (!id || kind === null || inScope.has(id) || (rulesHere(id, kind).length === 0 && !opensSystem(kind))) continue;
           inScope.set(id, model.elements[id] as BimElement);
         }
       }
@@ -389,18 +476,35 @@ export class LintEngine {
       }
     }
 
-    const out = [...found.values()].filter((f) => opts.includeAccepted || !opts.accepted?.has(f.id));
+    let out = [...found.values()].filter((f) => opts.includeAccepted || !opts.accepted?.has(f.id));
+    // A finding whose severity a setting changed says so, and by whom: a departure from the shipped rule is never silent.
+    if (out.some((f) => f.severityFrom !== undefined)) {
+      const sources = ruleSettingSources(model, given.config);
+      out = out.map((f) => (f.severityFrom === undefined ? f : { ...f, setBy: (sources[f.rule] ?? []).filter((s) => severitySetBy(s, f.rule, model, given.config)) }));
+    }
     out.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     return out;
   }
 
-  /** Every finding on the model (or one level), for bim_lint_check and the Coordination panel. */
+  /**
+   * Every finding on the model (or one level), for bim_lint_check and the Coordination panel.
+   * With `ids`: the findings within the scope radius of each of those elements (and the
+   * readers that depend on them), never the span between scattered ids.
+   */
   check(opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Finding[] {
     const model = this.current;
     if (!model) throw new Error("The lint engine has not read a model yet");
+    return withDefaultModelStatePacks(model, () => this.checkModel(model, opts));
+  }
+
+  private checkModel(model: ModelState, opts: LintRunOptions & { readonly level?: string; readonly ids?: readonly string[] }): Finding[] {
     if (opts.ids && opts.ids.length > 0) {
-      const boxes = this.boxesIn(model, opts.ids);
-      return this.run({ ...this.scopeFor(opts.ids, boxes, [], opts.config.scope_radius_ft * MM_PER_FT), changed: opts.ids }, opts);
+      // Each element's own neighbourhood: one box around scattered ids would scope the span between them.
+      const radiusMm = opts.config.scope_radius_ft * MM_PER_FT;
+      const ids = [...new Set(opts.ids)];
+      const boxes = this.boxesIn(model, ids);
+      const regions = boxes.map((b) => growAabb(b, radiusMm));
+      return this.run({ ...this.scopeFor(ids, boxes, [], radiusMm), regions }, opts);
     }
     const all = this.run({ box: null, documents: [], changed: [], all: true }, opts);
     if (!opts.level) return all;
@@ -409,19 +513,26 @@ export class LintEngine {
   }
 
   /** Which rules this configuration runs, and which can't run on this model yet (and why). */
-  availability(config: LintConfig): RuleAvailability[] {
+  availability(given: LintConfig): RuleAvailability[] {
     const model = this.current;
-    return rulesFor(this.rules, config).map((r) => {
-      const reason = model && r.available ? r.available({ model, linked: this.linkedModels, hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
-      return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason };
+    return this.inModelPacks(() => {
+      const config = model ? effectiveLintConfig(model, given) : given;
+      return rulesFor(this.rules, config).map((r) => {
+        const reason = model && r.available ? r.available({ model, linked: this.linkedFor(config), hasNativeCeilings: this.state?.hasNativeCeilings() ?? false }) : null;
+        return { rule: r.id, pack: r.pack, title: r.title, available: reason === null, reason };
+      });
     });
   }
 
   /** "What's here": the level, room and surface under the first changed element, and the nearest named things. */
-  near(ids: readonly string[], radiusMm: number, limit = 6): { level: string | null; room: string | null; host: string | null; within: Array<{ name: string; distanceFt: number; direction: string }> } {
+  near(ids: readonly string[], radiusMm: number, limit = 6, includeLinked = true): { level: string | null; room: string | null; host: string | null; within: Array<{ name: string; distanceFt: number; direction: string }> } {
     const state = this.state;
     const model = this.current;
     if (!state || !model) return { level: null, room: null, host: null, within: [] };
+    return withDefaultModelStatePacks(model, () => this.nearModel(model, state, ids, radiusMm, limit, includeLinked));
+  }
+
+  private nearModel(model: ModelState, state: IndexState, ids: readonly string[], radiusMm: number, limit: number, includeLinked: boolean): ReturnType<LintEngine["near"]> {
     const ordered = [...ids].sort((a, b) => rank(model.elements[a]) - rank(model.elements[b]));
     const primaryId = ordered.find((id) => state.hasBody(id));
     if (!primaryId) {
@@ -433,7 +544,7 @@ export class LintEngine {
     const cx = (body.box.min.x + body.box.max.x) / 2;
     const cy = (body.box.min.y + body.box.max.y) / 2;
     const bottom = body.box.min.z;
-    const { room, host } = this.roomAndHost(state, cx, cy, bottom);
+    const { room, host } = this.roomAndHost(state, cx, cy, bottom, includeLinked);
     const changed = new Set(ids);
     // Every body within the radius, in grid order, with no record or name built yet.
     const slots: number[] = [];
@@ -441,7 +552,8 @@ export class LintEngine {
     for (const slot of state.grid.query(growAabb(body.box, radiusMm))) {
       if (slot === body.slot) continue;
       const elementId = state.elementIdAt(slot);
-      if ((elementId && changed.has(elementId)) || state.linkedKindAt(slot) === "space") continue;
+      if (elementId !== null && changed.has(elementId)) continue;
+      if (elementId === null && (!includeLinked || state.linkedKindAt(slot) === "space")) continue;
       const d = state.grid.distanceTo(slot, body.box);
       if (d > radiusMm) continue;
       slots.push(slot);
@@ -474,40 +586,35 @@ export class LintEngine {
    * plan column only when nothing there can hold it. The window's surfaces are the column's, in
    * the column's order, so the answer is the same.
    */
-  private roomAndHost(state: IndexState, x: number, y: number, bottom: number): { room: Surface | null; host: Surface | null } {
+  private roomAndHost(state: IndexState, x: number, y: number, bottom: number, includeLinked: boolean): { room: Surface | null; host: Surface | null } {
     const pick = (surfaces: readonly Surface[]) => {
       const room = surfaces.find((s) => (s.kind === "room" || s.kind === "space") && s.bottom <= bottom + 50 && s.top >= bottom) ?? null;
       let host: Surface | null = null;
       for (const s of surfaces) {
         const top = s.kind === "room" || s.kind === "space" ? s.bottom : s.top;
-        if (top <= bottom + 13 && (!host || top > (host.kind === "room" || host.kind === "space" ? host.bottom : host.top))) host = s;
+        if (surfaceHoldsUp(s, bottom, 13) && (!host || top > (host.kind === "room" || host.kind === "space" ? host.bottom : host.top))) host = s;
       }
       return { room, host };
     };
     const low = bottom - HOST_WINDOW_MM;
-    const near = pick(this.surfacesIn(state, x, y, low, bottom + 50));
+    const near = pick(this.surfacesIn(state, x, y, low, bottom + 50, includeLinked));
     const hostTop = near.host ? (near.host.kind === "room" || near.host.kind === "space" ? near.host.bottom : near.host.top) : null;
     // Every surface whose floor or top is within [low, bottom + 13] meets the window, so a host found there is the column's.
     if (hostTop !== null && hostTop >= low) return near;
-    return pick(this.surfacesAt(state, x, y));
+    return pick(this.surfacesAt(state, x, y, includeLinked));
   }
 
-  private surfacesIn(state: IndexState, x: number, y: number, z0: number, z1: number): Surface[] {
+  private surfacesIn(state: IndexState, x: number, y: number, z0: number, z1: number, includeLinked: boolean): Surface[] {
     const out: Surface[] = [];
     for (const slot of state.surfaceGrid.query({ min: p3(x, y, z0), max: p3(x, y, z1) })) {
-      const s = state.surfaceAt(slot);
-      if (s && pointInPolygon(x, y, s.outline)) out.push(s);
+      const s = state.surfaceAt(slot, includeLinked);
+      if (s && pointInPolygon(x, y, s.outline)) out.push(state.surfaceAtPoint(s, x, y));
     }
     return out;
   }
 
-  private surfacesAt(state: IndexState, x: number, y: number): Surface[] {
-    const out: Surface[] = [];
-    for (const slot of state.surfaceGrid.query({ min: p3(x, y, -1e12), max: p3(x, y, 1e12) })) {
-      const s = state.surfaceAt(slot);
-      if (s && pointInPolygon(x, y, s.outline)) out.push(s);
-    }
-    return out;
+  private surfacesAt(state: IndexState, x: number, y: number, includeLinked: boolean): Surface[] {
+    return this.surfacesIn(state, x, y, -1e12, 1e12, includeLinked);
   }
 
   private levelNameOf(model: ModelState, el: BimElement): string {
@@ -550,7 +657,7 @@ export class LintEngine {
       for (const el of elementValues(model.elements)) {
         if (el.kind !== "view" || el.deleted || !el.props?.diagram) continue;
         try {
-          const ev = evaluateDiagram(model.elements, el);
+          const ev = evaluateDiagram(model.elements, el, unitSystemOf(model));
           if (ev?.reads.some((r) => changed.has(r))) targets.add(el.id);
         } catch (err) {
           console.error("[bim-lint] a diagram could not be evaluated for scope", { viewId: el.id, err });
@@ -566,7 +673,7 @@ export class LintEngine {
     const near = (id: string): Set<string> => {
       let set = neighbourCache.get(id);
       if (!set) {
-        set = new Set(neighbours(elements[id]));
+        set = new Set(neighbours(elements[id], elements));
         neighbourCache.set(id, set);
       }
       return set;
@@ -575,7 +682,7 @@ export class LintEngine {
     const records = new Map<number, BodyRecord | undefined>();
     const recordAt = (slot: number): BodyRecord | undefined => {
       if (records.has(slot)) return records.get(slot);
-      const b = state.bodyAt(slot);
+      const b = state.bodyAt(slot, opts.config.include_linked);
       records.set(slot, b);
       return b;
     };
@@ -588,17 +695,20 @@ export class LintEngine {
       return out;
     };
     const bodiesNear = (box: Aabb): BodyRecord[] => recordsAt(state.grid.query(box));
+    // Whole-model reads a rule asks for by name: made once per run, shared by every rule call in it.
+    const onceValues = new Map<string, unknown>();
     return {
       model,
       config: opts.config,
       readIssue: opts.readIssue,
-      linked: this.linkedModels,
+      linked: this.linkedFor(opts.config),
       previous: opts.previous ?? null,
       changed,
       ...(changedKinds ? { changedKinds } : {}),
       pairsFrom,
       editedByAgent: opts.editedByAgent ?? false,
       projectName: opts.projectName ?? null,
+      params: NO_PARAMS,
       body: (id) => {
         const slot = state.slotOfKey(id);
         return slot === undefined ? undefined : recordAt(slot);
@@ -606,11 +716,11 @@ export class LintEngine {
       bodiesNear,
       componentsNear: (min, max) => state.componentsNear(min, max),
       obstaclesNear: (box) => recordsAt(state.obstacleSlotsNear(box)),
-      surfacesAt: (x, y) => this.surfacesAt(state, x, y),
+      surfacesAt: (x, y) => this.surfacesAt(state, x, y, opts.config.include_linked),
       surfacesNear: (box) => {
         const out: Surface[] = [];
         for (const slot of state.surfaceGrid.query(box)) {
-          const s = state.surfaceAt(slot);
+          const s = state.surfaceAt(slot, opts.config.include_linked);
           if (s) out.push(s);
         }
         return out;
@@ -637,11 +747,23 @@ export class LintEngine {
         }
         return false;
       },
+      coexists: (a, b) => {
+        const ea = elements[a];
+        const eb = elements[b];
+        if (!ea || !eb || (ea.phaseDemolished === undefined && eb.phaseDemolished === undefined)) return true;
+        return phasesCoexist(organizationOf(model), ea, eb);
+      },
       levelNameOf: (el) => this.levelNameOf(model, el),
       elevationOfLevel: (name) => state.elevationOfLevel(name),
       name: (id) => {
         const el = elements[id];
         return el ? elementName(elements, el) : id;
+      },
+      once: <T>(key: string, compute: () => T): T => {
+        if (onceValues.has(key)) return onceValues.get(key) as T;
+        const value = compute();
+        onceValues.set(key, value);
+        return value;
       },
       emit: (f) => {
         const elementIds = [...new Set(f.elementIds)].sort();
@@ -657,6 +779,7 @@ export class LintEngine {
 
   /** True when the scope box meets any of these boxes (callers decide whether an edit can matter). */
   static touches(scope: LintScope, box: Aabb): boolean {
+    if (scope.regions) return scope.regions.some((region) => aabbOverlap(region, box));
     return scope.box !== null && aabbOverlap(scope.box, box);
   }
 }

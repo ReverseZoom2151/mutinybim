@@ -1,10 +1,20 @@
 import { z } from "zod";
 import {
+  appendDiagramTitleAndNotes,
   detailComponent,
+  diagramContinuationText,
+  diagramSheetCount,
+  diagramSheetIndex,
+  diagramSheetLabel,
+  diagramSheetNotes,
+  diagramSheetTitle,
+  diagramWantsSheets,
   ONE_LINE_TEXT_MM,
+  measureOneLineText,
   oneLineItemsExtent,
   oneLineTextHeight,
   oneLineTextWidth,
+  partitionBalanced,
   type DiagramLayoutResult,
   type DiagramLayoutRow,
   type OneLineItem,
@@ -208,8 +218,12 @@ function feederTag(f: OneLineFeeder | undefined): OneLineTextLine[] {
 }
 
 /** A rating line starting "! " is a warning about the equipment: it prints bold. */
-function labelLines(node: ElectricalOneLineNode): OneLineTextLine[] {
-  return [{ text: node.name.toUpperCase(), bold: true }, ...(node.ratings ?? []).map((r) => ({ text: r.toUpperCase(), ...(r.startsWith("! ") ? { bold: true } : {}) }))];
+function labelLines(node: ElectricalOneLineNode, width: number): OneLineTextLine[] {
+  const lines = [
+    { text: node.name.toUpperCase(), bold: true },
+    ...(node.ratings ?? []).map((r) => ({ text: r.toUpperCase(), ...(r.startsWith("! ") ? { bold: true } : {}) })),
+  ];
+  return node.kind === "transformer" ? measureOneLineText(lines, width) : lines;
 }
 
 /** How much room a label takes along the flow of power. */
@@ -290,16 +304,22 @@ function measure(node: ElectricalOneLineNode, metrics: LayoutMetrics): Measured 
   }
   const children = realChildren.map((c) => measure(c, metrics));
   const emergency = node.emergency ? measure(node.emergency, metrics) : null;
-  const accessories = (node.spd ? 1 : 0) + (node.ground ? 1 : 0);
+  const accessories = (node.spd ? 1 : 0) + (node.ground && node.kind !== "transformer" ? 1 : 0);
   const contPad = metrics.compact ? 28 : 36;
   const leftStub = metrics.horizontal ? contTo : contFrom;
   const rightStub = metrics.horizontal ? contFrom : contTo;
   const contPadLeft = leftStub ? contPad : 0;
   const contPadRight = rightStub ? contPad : 0;
   const kids = children.reduce((s, c) => s + c.width, 0);
+  let column = columnWidth(metrics);
+  if (metrics.horizontal && !isBus) {
+    // After the quarter turn the label sits above the symbol. Tall notes need room before the next bus.
+    const top = sym(KIND_SYMBOL[node.kind]).w / 2 + 3 + textHeight(labelLines(node, metrics.labelWidth), metrics.labelWidth);
+    if (top > column / 2) column = 2 * (top + metrics.gap);
+  }
   return {
     node,
-    width: Math.max(columnWidth(metrics), kids) + accessories * metrics.accessory + contPadLeft + contPadRight + (emergency ? emergency.width : 0),
+    width: Math.max(column, kids) + accessories * metrics.accessory + contPadLeft + contPadRight + (emergency ? emergency.width : 0),
     children,
     emergency,
     accessories,
@@ -345,7 +365,7 @@ function conductorZone(node: ElectricalOneLineNode, metrics: LayoutMetrics): num
 
 /** Height of a node's own zone (symbol or main + bus) below its feed. */
 function bodyHeight(node: ElectricalOneLineNode, metrics: LayoutMetrics): number {
-  const label = along(labelLines(node), metrics);
+  const label = along(labelLines(node, metrics.labelWidth), metrics);
   if (BUS_KINDS.has(node.kind)) {
     const main = node.main && node.main.device !== "none" ? sym(DEVICE_SYMBOL[node.main.device]).h + metrics.gap : 0;
     return Math.max(main, label) + metrics.gap * 2;
@@ -438,7 +458,7 @@ function round(p: Vec2): Vec2 {
 function accessories(b: Builder, node: ElectricalOneLineNode, from: Vec2, start: number, step: number): void {
   let x = start;
   for (const kind of ["spd", "ground"] as const) {
-    if (!node[kind]) continue;
+    if (!node[kind] || (kind === "ground" && node.kind === "transformer")) continue;
     b.polyline([from, { x, y: from.y }, { x, y: from.y - 6 }], node.id, "thin");
     b.component(kind === "spd" ? "elec_surge_protector" : "elec_ground", "line", { x, y: from.y - 6 }, node.id);
     x += step;
@@ -547,7 +567,7 @@ function placeBody(b: Builder, m: Measured, left: number, entry: Vec2, parentIsB
     : conductorZone(node, metrics);
   const y = drawFeed(b, node, x, entry.y, parentIsBus, devZone, condZone);
   const body = bodyHeight(node, metrics);
-  const label = labelLines(node);
+  const label = labelLines(node, metrics.labelWidth);
 
   if (BUS_KINDS.has(node.kind)) {
     let yy = y;
@@ -600,6 +620,16 @@ function placeBody(b: Builder, m: Measured, left: number, entry: Vec2, parentIsB
   const symBottom = (terms.bottom ?? { x, y: y - shape.h }).y;
   b.label({ x: x + shape.w / 2 + 3, y }, label, node.id, metrics.labelWidth, "equipment", x);
   b.nodes.push({ id: node.id, kind: node.kind, name: node.name, center: { x, y: (y + symBottom) / 2 }, depth });
+  // Keep the branch inside the symbol footprint so turning it on never shifts a feeder.
+  if (node.ground && terms.secondary) {
+    const { x: sx, y: sy } = terms.secondary;
+    b.polyline([terms.secondary, { x: sx - 2.6, y: sy - 2.6 }, { x: sx - 4, y: sy - 2.6 }], node.id, "medium");
+    for (let i = 0; i < 3; i++) {
+      const x = sx - 4 - i;
+      const half = 1.8 - 0.6 * i;
+      b.line({ x, y: sy - 2.6 + half }, { x, y: sy - 2.6 - half }, node.id, "medium");
+    }
+  }
   if (m.accessories > 0 && terms.left) accessories(b, node, terms.left, terms.left.x - 8, -metrics.accessory);
 
   if (m.emergency && node.kind === "ats") {
@@ -628,7 +658,7 @@ function placeSource(b: Builder, m: Measured, x: number, topY: number, depth: nu
   const node = m.node;
   const shape = sym(KIND_SYMBOL[node.kind]);
   const terms = b.component(KIND_SYMBOL[node.kind], "top", { x, y: topY }, node.id);
-  b.label({ x: x + shape.w / 2 + 3, y: topY }, labelLines(node), node.id, metrics.labelWidth, "equipment", x);
+  b.label({ x: x + shape.w / 2 + 3, y: topY }, labelLines(node, metrics.labelWidth), node.id, metrics.labelWidth, "equipment", x);
   b.nodes.push({ id: node.id, kind: node.kind, name: node.name, center: { x, y: topY - shape.h / 2 }, depth });
   if (m.accessories > 0 && terms.left) accessories(b, node, terms.left, terms.left.x - 8, -metrics.accessory);
   const bodyBottom = topY - bodyHeight(node, metrics);
@@ -719,11 +749,6 @@ export interface SplitOneLineSheet {
   readonly continuedOn?: string;
 }
 
-function sheetLabelFor(index1Based: number, sheetNumbers?: readonly string[]): string {
-  const custom = sheetNumbers?.[index1Based - 1]?.trim();
-  return custom && custom.length > 0 ? custom : String(index1Based);
-}
-
 function uniqueStubId(base: string, used: Set<string>): string {
   let candidate = base.slice(0, 40);
   let n = 1;
@@ -733,45 +758,6 @@ function uniqueStubId(base: string, used: Set<string>): string {
   }
   used.add(candidate);
   return candidate;
-}
-
-/** Partition `items` with measured widths into `count` contiguous, non-empty, width-balanced slices in O(N). */
-function partitionBalanced<T>(items: readonly T[], widths: readonly number[], count: number): T[][] {
-  const n = items.length;
-  const k = Math.max(1, Math.min(count, n));
-  const out: T[][] = [];
-  let remainingWidth = widths.reduce((sum, w) => sum + w, 0);
-  let idx = 0;
-  for (let s = 0; s < k; s++) {
-    const sheetsLeft = k - s;
-    if (sheetsLeft === 1) {
-      out.push(items.slice(idx));
-      break;
-    }
-    const target = remainingWidth / sheetsLeft;
-    const maxEnd = n - (sheetsLeft - 1);
-    const slice: T[] = [];
-    let acc = 0;
-    while (idx < maxEnd) {
-      const w = widths[idx] ?? 0;
-      if (slice.length > 0 && acc + w > target) {
-        // Pick whichever cut (before vs after this item) is closer to the balanced target width.
-        if (Math.abs(acc + w - target) > Math.abs(target - acc)) break;
-      }
-      slice.push(items[idx]!);
-      acc += w;
-      idx += 1;
-      if (acc >= target) break;
-    }
-    if (slice.length === 0 && idx < maxEnd) {
-      slice.push(items[idx]!);
-      acc += widths[idx] ?? 0;
-      idx += 1;
-    }
-    remainingWidth = Math.max(0, remainingWidth - acc);
-    out.push(slice);
-  }
-  return out;
 }
 
 function replaceBusChildren(node: ElectricalOneLineNode, targetBusId: string, nextChildren: readonly ElectricalOneLineNode[]): ElectricalOneLineNode {
@@ -797,18 +783,13 @@ export function splitOneLineSpec(spec: ElectricalOneLineSpec, opts: SplitOneLine
   const measuredRoots = spec.roots.map((r) => measure(r, metrics));
   const totalWidth = measuredRoots.reduce((sum, r) => sum + r.width, 0);
 
-  let desiredSheets = 1;
-  if (opts.sheetCount !== undefined) {
-    desiredSheets = Math.max(1, Math.min(20, Math.floor(opts.sheetCount)));
-  } else if (opts.maxWidthMm !== undefined && Number.isFinite(opts.maxWidthMm) && opts.maxWidthMm > 0) {
-    desiredSheets = totalWidth <= opts.maxWidthMm ? 1 : Math.max(2, Math.min(20, Math.ceil(totalWidth / Math.max(80, opts.maxWidthMm))));
-  }
+  const desiredSheets = diagramSheetCount(totalWidth, opts);
 
   const singleSheet = (): readonly SplitOneLineSheet[] => [
     {
       sheetIndex: 1,
       sheetCount: 1,
-      sheetLabel: sheetLabelFor(1, opts.sheetNumbers),
+      sheetLabel: diagramSheetLabel(1, opts.sheetNumbers),
       spec,
       splitBusId: null,
     },
@@ -845,14 +826,14 @@ export function splitOneLineSpec(spec: ElectricalOneLineSpec, opts: SplitOneLine
     const usedIds = new Set(allNodes(spec).map((n) => n.id));
     return slices.map((slice, idx): SplitOneLineSheet => {
       const sheetIndex = idx + 1;
-      const sheetLabel = sheetLabelFor(sheetIndex, opts.sheetNumbers);
-      const continuedFrom = sheetIndex > 1 ? sheetLabelFor(sheetIndex - 1, opts.sheetNumbers) : undefined;
-      const continuedOn = sheetIndex < count ? sheetLabelFor(sheetIndex + 1, opts.sheetNumbers) : undefined;
+      const sheetLabel = diagramSheetLabel(sheetIndex, opts.sheetNumbers);
+      const continuedFrom = sheetIndex > 1 ? diagramSheetLabel(sheetIndex - 1, opts.sheetNumbers) : undefined;
+      const continuedOn = sheetIndex < count ? diagramSheetLabel(sheetIndex + 1, opts.sheetNumbers) : undefined;
       const contFromStub: ElectricalOneLineNode | null = continuedFrom
         ? {
             id: uniqueStubId(`cont_from_s${sheetIndex}`, usedIds),
             kind: "equipment",
-            name: `CONT. FROM SHEET ${continuedFrom}`,
+            name: diagramContinuationText("from", continuedFrom),
             feeder: { device: "none" },
             placeholder: true,
           }
@@ -861,13 +842,13 @@ export function splitOneLineSpec(spec: ElectricalOneLineSpec, opts: SplitOneLine
         ? {
             id: uniqueStubId(`cont_to_s${sheetIndex}`, usedIds),
             kind: "equipment",
-            name: `CONT. ON SHEET ${continuedOn}`,
+            name: diagramContinuationText("on", continuedOn),
             feeder: { device: "none" },
             placeholder: true,
           }
         : null;
       const busChildren: ElectricalOneLineNode[] = [...(contFromStub ? [contFromStub] : []), ...slice, ...(contToStub ? [contToStub] : [])];
-      const title = spec.title ? `${spec.title} (SHEET ${sheetIndex} OF ${count})` : undefined;
+      const title = diagramSheetTitle(spec.title, sheetIndex, count);
       const sheetRoots: readonly ElectricalOneLineNode[] =
         sheetIndex === 1
           ? spec.roots.map((r) => replaceBusChildren(r, busNode.id, busChildren))
@@ -883,7 +864,7 @@ export function splitOneLineSpec(spec: ElectricalOneLineSpec, opts: SplitOneLine
       const sheetSpec: ElectricalOneLineSpec = {
         ...(title ? { title } : {}),
         roots: [...sheetRoots],
-        ...(spec.notes && spec.notes.length > 0 && sheetIndex === count ? { notes: spec.notes } : {}),
+        ...(diagramSheetNotes(spec.notes, sheetIndex, count) ? { notes: spec.notes } : {}),
       };
       return {
         sheetIndex,
@@ -904,10 +885,10 @@ export function splitOneLineSpec(spec: ElectricalOneLineSpec, opts: SplitOneLine
     if (count <= 1) return singleSheet();
     return slices.map((slice, idx): SplitOneLineSheet => {
       const sheetIndex = idx + 1;
-      const sheetLabel = sheetLabelFor(sheetIndex, opts.sheetNumbers);
-      const continuedFrom = sheetIndex > 1 ? sheetLabelFor(sheetIndex - 1, opts.sheetNumbers) : undefined;
-      const continuedOn = sheetIndex < count ? sheetLabelFor(sheetIndex + 1, opts.sheetNumbers) : undefined;
-      const title = spec.title ? `${spec.title} (SHEET ${sheetIndex} OF ${count})` : undefined;
+      const sheetLabel = diagramSheetLabel(sheetIndex, opts.sheetNumbers);
+      const continuedFrom = sheetIndex > 1 ? diagramSheetLabel(sheetIndex - 1, opts.sheetNumbers) : undefined;
+      const continuedOn = sheetIndex < count ? diagramSheetLabel(sheetIndex + 1, opts.sheetNumbers) : undefined;
+      const title = diagramSheetTitle(spec.title, sheetIndex, count);
       return {
         sheetIndex,
         sheetCount: count,
@@ -915,7 +896,7 @@ export function splitOneLineSpec(spec: ElectricalOneLineSpec, opts: SplitOneLine
         spec: {
           ...(title ? { title } : {}),
           roots: slice,
-          ...(spec.notes && spec.notes.length > 0 && sheetIndex === count ? { notes: spec.notes } : {}),
+          ...(diagramSheetNotes(spec.notes, sheetIndex, count) ? { notes: spec.notes } : {}),
         },
         splitBusId: null,
         ...(continuedFrom ? { continuedFrom } : {}),
@@ -953,18 +934,8 @@ function runRadialLayout(spec: ElectricalOneLineSpec, metrics: LayoutMetrics): R
   const items: OneLineItem[] = turned ? turnItems(b.items) : [...b.items];
   const nodes = turned ? b.nodes.map((n) => ({ ...n, center: turn(n.center) })) : b.nodes;
   const entries = turned ? Object.fromEntries(Object.entries(b.entries).map(([k, v]) => [k, turn(v)])) : b.entries;
-  const ext = oneLineItemsExtent(items);
-  if (spec.title) items.push({ shape: "text", at: { x: ext.min.x, y: round({ x: 0, y: ext.max.y + 10 }).y }, widthMm: Math.max(100, ext.max.x - ext.min.x), lines: [{ text: spec.title.toUpperCase(), bold: true }], nodeId: "title", role: "note" });
-  if (spec.notes && spec.notes.length > 0) {
-    items.push({
-      shape: "text",
-      at: { x: ext.min.x, y: round({ x: 0, y: ext.min.y - 8 }).y },
-      widthMm: Math.max(120, ext.max.x - ext.min.x),
-      lines: [{ text: "NOTES:", bold: true }, ...spec.notes.map((n, i) => ({ text: `${i + 1}. ${n.toUpperCase()}` }))],
-      nodeId: "notes",
-      role: "note",
-    });
-  }
+  // The title and the numbered notes print where every diagram's do (the kernel's shared blocks).
+  appendDiagramTitleAndNotes(items, { ...(spec.title ? { title: spec.title } : {}), ...(spec.notes ? { notes: spec.notes } : {}) });
   return { items, extent: oneLineItemsExtent(items), nodes, ranges: b.ranges, entries };
 }
 
@@ -975,8 +946,7 @@ export function layoutRadialOneLine(spec: ElectricalOneLineSpec, options: Omit<O
   const turned = options.orientation === "horizontal";
 
   let activeSpec = spec;
-  const wantsMultiSheet = options.sheetIndex !== undefined || (options.sheetCount !== undefined && options.sheetCount > 1);
-  if (wantsMultiSheet) {
+  if (diagramWantsSheets(options)) {
     const sheets = splitOneLineSpec(spec, {
       ...(options.sheetCount !== undefined ? { sheetCount: options.sheetCount } : {}),
       ...(options.maxWidthMm !== undefined ? { maxWidthMm: options.maxWidthMm } : {}),
@@ -984,8 +954,7 @@ export function layoutRadialOneLine(spec: ElectricalOneLineSpec, options: Omit<O
       ...(options.orientation !== undefined ? { orientation: options.orientation } : {}),
       ...(options.sheetNumbers !== undefined ? { sheetNumbers: options.sheetNumbers } : {}),
     });
-    const idx = Math.max(1, Math.min(sheets.length, Math.floor(options.sheetIndex ?? 1)));
-    activeSpec = sheets[idx - 1]?.spec ?? spec;
+    activeSpec = sheets[diagramSheetIndex(options.sheetIndex, sheets.length) - 1]?.spec ?? spec;
   }
 
   let compact = options.compact === true;
