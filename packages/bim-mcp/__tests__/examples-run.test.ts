@@ -16,7 +16,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
 import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, type StepToken } from "@permitzip/bim-ifc";
-import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, sheetDrawingArea, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, units, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
@@ -356,12 +356,27 @@ describe("examples: every showcase script runs through the core tools", () => {
       .map((b) => ({ id: b.itemId, top: b.origin.y, bottom: b.origin.y + b.layout.height }))
       .sort((a, b) => a.top - b.top);
     expect(boxes.map((b) => b.id)).toEqual(expect.arrayContaining([
-      "note-g025-title", "note-g025-sprinklered", "note-g025-which-changed", "note-g025-script-reads", "note-saved-edit-exercise", "note-g025-sheet-values",
+      "note-g025-title", "note-g025-sprinklered", "note-g025-which-changed", "note-g025-script-reads", "note-saved-edit-exercise", "note-g025-sheet-values", "note-g025-ai-check",
     ]));
     // The notes share one column, so each must end at least 4 mm above the next one's top.
     const tight = boxes.slice(1).flatMap((b, i) => (b.top - boxes[i]!.bottom < 4 ? [{ above: boxes[i], below: b }] : []));
     expect(tight).toEqual([]);
-    expect(boxes.at(-1)!.bottom).toBeLessThanOrEqual(230 - 4); // Bottom rule of the G-025 frame.
+    // Check both rules of the actual frame, which must itself fit inside the drawing area.
+    const sheet = m.elements["sheet-g025-title"];
+    const frame = m.elements["g025-frame"];
+    if (sheet?.kind !== "sheet" || frame?.kind !== "drawing_item" || frame.shape !== "rect" || frame.ownerId !== sheet.id) {
+      throw new Error("Missing G-025 or its drawing frame");
+    }
+    const { min, max } = sheetDrawingArea(sheet);
+    for (const point of frame.points) {
+      expect(point.x).toBeGreaterThanOrEqual(min.x);
+      expect(point.y).toBeGreaterThanOrEqual(min.y);
+      expect(point.x).toBeLessThanOrEqual(max.x);
+      expect(point.y).toBeLessThanOrEqual(max.y);
+    }
+    const ys = frame.points.map((point) => point.y);
+    expect(boxes[0]!.top).toBeGreaterThanOrEqual(Math.min(...ys) + 4);
+    expect(boxes.at(-1)!.bottom).toBeLessThanOrEqual(Math.max(...ys) - 4);
   }, 120_000);
 
   it("plan-picks creates its own crossing without replacing the Showcase review plan", async () => {
@@ -557,6 +572,28 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(slabs.map((s) => field<{ holes?: unknown[] }>(s, "placement")?.holes?.length ?? 0).sort()).toEqual([0, 2]);
   }, 120_000);
 
+  it("slab-edge-thickening turns down convex, reflex and tapered edges and measures the slab and its edges once", async () => {
+    const result = await run("slab-edge-thickening");
+    // Worked by hand: ts1 is 54 SF x 2 ft (mitred at both ends); ts2 is (24 + 14) x 10 in. + a triangle at its free end, x 20 in.; ts3 tapers 12 to 6 in.
+    // over 29.5 / 22.22 / 14.88 SF (underside, middle, bottom) x 2 ft by the prismatoid rule.
+    expect(result.report).toMatchObject([{ label: "Turned-down edges", value: {
+      slabCf: 432,
+      edgesCf: 205.77,
+      totalCf: 637.77,
+      edges: [
+        { id: "ts1", profile: "rectangular", state: "bound", drawnEdges: [0, 1], cf: 108 },
+        { id: "ts2", profile: "rectangular", state: "bound", drawnEdges: [2, 3], cf: 53.36 },
+        { id: "ts3", profile: "tapered", state: "bound", drawnEdges: [5], cf: 44.42 },
+      ],
+    } }]);
+    const slab = ofKind(result.model, "slab")[0]!;
+    expect(slab).toMatchObject({ thickness: 152.4, edgeThickenings: [{ id: "ts1" }, { id: "ts2" }, { id: "ts3" }] });
+    // The takeoff reads the same concrete: the slab's own plus the edges, with the edges' alone beside it.
+    const q = measureElement(result.model.elements, slab)!.values;
+    expect(q["qto.volume"]! - q["qto.volume_edge_thickening"]!).toBeCloseTo(432 * 0.0283168466, 4);
+    expect(q["qto.volume"]).toBeCloseTo(637.77 * 0.0283168466, 2);
+  }, 120_000);
+
   it("closed-railing-deck runs one closed railing round the deck and one round its light well", async () => {
     const result = await run("closed-railing-deck");
     expect(result.report).toMatchObject([{ label: "Deck railings", value: {
@@ -680,7 +717,7 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("ai-summary-check compares against the saved Showcase without any provider", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["ai-summary-check"] ?? "", {
-      repoRoot: REPO_ROOT, modelId: "showcase-demo", start: "showcase",
+      repoRoot: REPO_ROOT, start: freshShowcase(),
     });
     expect(result.steps).toBe(0);
     expect(result.report).toEqual([{ label: "Check the AI summary", value: {
@@ -770,6 +807,20 @@ describe("examples: every showcase script runs through the core tools", () => {
       { kind: "opening", globalId: "3hOlEsArCh0dQX3x8vUa1L", from: 4900, to: 6000, bottom: 0, top: 2100 },
     ]);
     expect(report["Slab holes"]).toEqual(expect.arrayContaining([{ corners: 4, areaM2: 1.5 }, { corners: 6, areaM2: 3.69 }]));
+  }, 120_000);
+
+  it("room-body reads the height and floor offset of the imported rooms on Showcase G-916, without edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["room-body"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(result.steps).toBe(0);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Room bodies"]).toEqual([
+      { room: "imp.showcase-ifc-rooms.0rOoMmEzZaNiNe0fFiCe01", floorOffsetMm: 450, heightMm: 2700 },
+      { room: "imp.showcase-ifc-rooms.0rOoMsUnKeNlOuNgE00002", floorOffsetMm: -400, heightMm: 3200 },
+      { room: "imp.showcase-ifc-rooms.0rOoMrOuNdReAdInG00003", floorOffsetMm: 0, heightMm: 3000 },
+    ]);
+    expect(report["Rooms below their level"]).toEqual(["imp.showcase-ifc-rooms.0rOoMsUnKeNlOuNgE00002"]);
   }, 120_000);
 
   it("beam-concrete-volume schedules plain beams' concrete: rectangles, a named section, and a blank for the unsized beam", async () => {
