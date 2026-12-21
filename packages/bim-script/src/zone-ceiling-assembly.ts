@@ -94,10 +94,10 @@ function readRoom(elements: Elements, id: ElementId): ZoneCeilingAssemblyRoom {
   const hosted = ceilingsOfSpace(elements, room.id).filter((c) => c.spaceId === room.id);
   if (!hosted.length) return { status: "missing", roomId: id, room: pin, reason: "No native ceiling names this space as its host." };
   const atSeed = hosted.filter((c) => c.levelId === level.id && ceilingCovers(c, seed));
-  if (!atSeed.length) return no("None of the authored hosted ceilings covers the saved room probe on its level.");
+  const [ceiling] = atSeed;
+  if (!ceiling) return no("None of the authored hosted ceilings covers the saved room probe on its level.");
   if (atSeed.length > 1) return { status: "ambiguous", roomId: id, room: pin, reason: "More than one authored hosted ceiling covers the saved room probe.",
     ceilingCandidates: { total: atSeed.length, shown: atSeed.map(source).sort(byId).slice(0, 5) } };
-  const ceiling = atSeed[0]!;
   const point = { x: measure("length", seed.x, "mm"), y: measure("length", seed.y, "mm") };
   const found = readRoomAssembly(elements, { spaceId: id, at: point, ceilingId: ceiling.id }, seed, true);
   if (found.status !== "read_at_point") return no(found.reason);
