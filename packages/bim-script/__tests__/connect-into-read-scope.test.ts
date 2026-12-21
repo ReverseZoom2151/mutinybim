@@ -137,6 +137,14 @@ describe("connect-into refusals and opt-in repair hints (H31)", () => {
     expect(refused?.repair_hint).toMatchObject({ action: "add_to_reads", element_ids: [branch.id] });
   });
 
+  it("a run outside the declared reads gives the same advice when the levels happen to be the entire model", async () => {
+    const branch = l2Branch();
+    const levelsOnly = { ...riser, connections: [], elements: Object.fromEntries(Object.entries(riser.elements).filter(([, el]) => el.kind === "level")) };
+    expect(sliceModel(levelsOnly, { levels: true }, [], FEATURES).complete).toBe(true);
+    const hint = async (model: ModelState) => scriptRefusalOf(await thrown(run(model, rj03(branch.id))), { repairHint: true })?.repair_hint;
+    expect(await hint(levelsOnly)).toEqual(await hint(riser));
+  });
+
   it("a nonexistent run, with every run_segment read, gets check_id and no reads advice", async () => {
     const refused = scriptRefusalOf(await thrown(run(riser, rj03("run-nope", { levels: true, kinds: ["run_segment"] }))), { repairHint: true });
     expect(refused?.kernel_code).toBe("element_not_found");

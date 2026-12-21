@@ -17,6 +17,7 @@ import {
   executeCommand,
   isEditBatchCommand,
   linkedDetailImpacts,
+  missingInputsOf,
   modelSetupHostPacks,
   proposersFor,
   readActiveCodeAdoptions,
@@ -398,27 +399,32 @@ function addOnSwitchWords(slice: ModelSlice, carried: readonly ScriptAddOn[] | u
  * add to `reads` when the run didn't load or ask for that record. An
  * incomplete slice cannot tell "not on the model" from "not sent".
  */
-function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError, step?: Command): { readonly message: string | null; readonly typedIds: readonly string[] } | null {
+function outsideSliceWords(slice: ModelSlice, working: ModelState, error: CommandError): { readonly message: string | null; readonly typedIds: readonly string[] } | null {
   const requested = slice.reads.ids === "selection" ? slice.selection : slice.reads.ids;
-  const allRunsInSlice = step?.type === "connect_into" && step.into !== "nearest" && sliceHoldsAll(slice, "run_segment");
+  // When only the declared records happen to exist, the host can mark a
+  // partial request complete. That must not change the script's advice.
+  const declared = { reads: slice.reads };
+  const missing = missingInputsOf(error);
   const { message } = error;
   const outsideScope = (id: string) =>
     id !== "" &&
-    !(allRunsInSlice && id === step.into) &&
-    !(slice.reads.levels && message.includes(`level ${id}`)) &&
+    !(missing === undefined && sliceHoldsAll(declared, "level") && message.includes(`level ${id}`)) &&
     !Object.hasOwn(working.elements, id) &&
     !Object.hasOwn(slice.elements, id) &&
     !requested?.includes(id);
   // A refusal can include the id of a proposed or edited record for context,
   // not just the missing record. Don't tell the script to read that id.
-  const typedIds = [...new Set(error.elementIds.filter((id) => outsideScope(id) && message.includes(id)))];
+  const candidates = missing
+    ? missing.filter(({ kind }) => !kind || !sliceHoldsAll(declared, kind)).map(({ id }) => id)
+    : error.elementIds.filter((id) => message.includes(id));
+  const typedIds = [...new Set(candidates.filter(outsideScope))];
   // The same declared reads must give the same hint for an omitted or absent
   // ID. Completeness can depend on records outside the slice, so it only
   // controls the existing prose, not the structured advice.
   if (slice.complete) return typedIds.length > 0 ? { message: null, typedIds } : null;
   // Older lookup messages can name a missing dependency only in the words
   // (for example a sheet names the missing view, but the ID is the sheet).
-  const named = typedIds.length > 0 ? typedIds : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
+  const named = missing || typedIds.length > 0 ? typedIds : [...message.matchAll(/([^\s",]+), which does not exist|Element ([^\s",]+) does not exist/g)]
     .map((m) => m[1] ?? m[2] ?? "").filter(outsideScope);
   const outside = [...new Set(named)];
   if (outside.length === 0) return null;
@@ -1027,7 +1033,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const priorElements = working.elements;
       const result = withPackSet(input.packs, () => withUpgradePolicy(serverReads, () => executeCommand(working, step, execCtx)));
       if (!result.ok) {
-        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error, step) : null;
+        const outside = result.error.code === "element_not_found" ? outsideSliceWords(input.slice, working, result.error) : null;
         // The broad already_exists code also covers names and marks. Only a
         // typed ID matching the requested create ID proves this remedy.
         const requestedId = step.type === "create_level" ? step.levelId : step.type === "create_element" ? step.elementId : undefined;

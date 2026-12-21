@@ -71,6 +71,14 @@ describe("script-repair-hints: one fixed next step for a known refusal, only whe
     expect(scriptRefusalOf(await caught(move, { levels: true, ids: ["w-1"] }, absent), { repairHint: true })?.repair_hint?.action).toBe("check_id");
   });
 
+  it("uses the typed sheet ID even when the kernel message omits it", async () => {
+    const rename = (ctx: ScriptContext) => ctx.edit({ type: "set_sheet_properties", sheetId: "sheet-m101", name: "Revised" });
+    const err = await caught(rename, { levels: true });
+    expect(scriptRefusalOf(err, { repairHint: true })?.repair_hint).toMatchObject({ action: "add_to_reads", element_ids: ["sheet-m101"] });
+    const allSheets = await caught(rename, { kinds: ["sheet"] });
+    expect(scriptRefusalOf(allSheets, { repairHint: true })?.repair_hint?.action).toBe("check_id");
+  });
+
   it("an ID the script reads but the model does not have: check_id, with no guessed replacement", async () => {
     const err = await caught((ctx) => ctx.edit({ type: "move_elements", ids: ["w-9"], delta: { x: 100, y: 0 } }), { levels: true, ids: ["w-9"] });
     expect(scriptRefusalOf(err, { repairHint: true })?.repair_hint).toEqual({
