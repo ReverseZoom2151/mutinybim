@@ -98,11 +98,15 @@ export function evaluateExitWidth(spec: ExitWidthSpec): ExitWidthReport {
     const width = verified(exit.clearWidth, "clear width");
     const rise = verified(exit.rise, "riser height");
     const run = verified(exit.run, "tread run");
+    const disqualified = (rise !== null && below(maxRise, rise)) || (run !== null && below(run, minRun));
     const factor: ExitWidthRow["factor"] = exit.kind === "level" ? "level"
       : rise === null || run === null ? "unknown"
-      : !below(maxRise, rise) && !below(run, minRun) ? "qualifying stair" : "other stair";
+      : disqualified ? "other stair" : "qualifying stair";
     const rate = factor === "level" ? level : factor === "qualifying stair" ? qualifying : factor === "other stair" ? other : null;
-    return { exit, width, minimum, factor, rate };
+    // A verified violation rules out the qualifying rate even if the other
+    // measurement is missing. Use that fact to flag a shortfall, never to grant credit.
+    const minimumRate = rate ?? (disqualified ? other : Math.min(qualifying, other));
+    return { exit, width, minimum, factor, rate, minimumRate };
   });
   const results = scenarios.map(({ name, occupants, assigned }) => {
     if (!name?.trim() || !count(occupants) || !occupants || !assigned || Object.keys(assigned).length !== ids.size) {
@@ -111,7 +115,7 @@ export function evaluateExitWidth(spec: ExitWidthSpec): ExitWidthReport {
     // Every factor is positive, so this limit also applies when the stair factor is unknown.
     const occupantLimit = occupants * criteria.maxCreditShare;
     let total = 0;
-    const rows = inputs.map(({ exit, width, minimum, factor, rate }): ExitWidthRow => {
+    const rows = inputs.map(({ exit, width, minimum, factor, rate, minimumRate }): ExitWidthRow => {
       const n = assigned[exit.id];
       if (!Object.hasOwn(assigned, exit.id) || !count(n)) throw new Error(`Assign a whole number of occupants to ${exit.id}.`);
       total += n;
@@ -120,11 +124,9 @@ export function evaluateExitWidth(spec: ExitWidthSpec): ExitWidthReport {
       const required = demand === null ? null : Math.max(demand, minimum);
       const belowMinimum = width !== null && below(width, minimum);
       const credited = belowMinimum ? 0 : width === null || cap === null ? null : Math.min(width, cap);
-      // Missing evidence cannot erase an independently proven failure. If the stair
-      // factor is unknown, only reject on demand when both possible factors fail.
       const failure = belowMinimum ? "Verified clear width is below the physical minimum."
         : below(occupantLimit, n) ? "Assigned occupants exceed the permitted share of total demand."
-        : width !== null && below(width, demand ?? Math.min(qualifying, other) * n) ? "Verified clear width is below the assigned demand."
+        : width !== null && below(width, minimumRate * n) ? "Verified clear width is below the assigned demand."
         : null;
       const status = failure ? "shortfall" : credited === null || demand === null ? "unknown" : "met";
       const message = failure ?? (status === "unknown"

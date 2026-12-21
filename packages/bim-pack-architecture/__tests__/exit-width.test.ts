@@ -87,3 +87,26 @@ it("retains conclusive minimum and allocation shortfalls when another measuremen
     expect(event?.status).toBe("shortfall");
   }
 });
+
+it("keeps a proven stair demand shortfall when only the disqualifying measurement is verified", () => {
+  const compare = (exit: ExitWidthSpec["exits"][number], people: number) => evaluateExitWidth({
+    criteria, exits: [exit, level],
+    scenarios: [{ name: "Equal split", occupants: 2 * people, assigned: { A: people, B: people } }],
+  }).scenarios[0];
+  for (const exit of [
+    { ...stair, rise: reading(176), run: undefined },
+    { ...stair, rise: { ...reading(175), verified: false }, run: reading(269) },
+  ]) {
+    // 150 × 9 = 1350 mm exceeds 1130 mm. Missing evidence still forbids credit.
+    const result = compare(exit, 150);
+    expect(result?.status).toBe("shortfall");
+    expect(result?.rows[0]).toMatchObject({
+      status: "shortfall", message: expect.stringContaining("assigned demand"), credited: null, factor: "unknown",
+    });
+    expect(compare(exit, 125)?.rows[0]).toMatchObject({ status: "unknown", credited: null });
+  }
+  // Neither threshold is violated at equality. The 7 mm/person rate remains possible.
+  expect(compare({ ...stair, run: undefined }, 150)?.status).toBe("unknown");
+  expect(compare({ ...stair, rise: undefined }, 150)?.status).toBe("unknown");
+  expect(compare(stair, 150)?.status).toBe("met");
+});
