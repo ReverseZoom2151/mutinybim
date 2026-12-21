@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
 /**
- * The duplicate review note on Showcase G-023 states the counts the duplicate
+ * The duplicate review note on Showcase G-023 names specific pairs the duplicate
  * checks find on the seed model, and prints clear of the sheet's other note.
  */
 import { buildSheetSceneFor } from "@permitzip/bim-kernel";
@@ -18,8 +18,14 @@ it("the G-023 note matches what the duplicate checks find", () => {
   const footprints = findings.filter((f) => f.rule === "duplicate-footprint");
   const pipes = findings.filter((f) => f.rule === DUPLICATE_PIPE_RULE.id);
   const text = JSON.stringify(model.elements["note-g023-duplicates"]);
-  expect(footprints).toHaveLength(11);
-  expect(text).toContain("eleven footprint candidates");
+  // Other sheets can add legitimate candidates. Verify the actual pairs this note names.
+  const pairs = footprints.map(f => [...f.elementIds].sort());
+  expect(pairs.filter(ids => ids.some(id => id.startsWith("s604-"))).sort()).toEqual(
+    [1, 2, 3, 4].map(i => [`s604-bp-${i}`, `s604-fc-${i}`]),
+  );
+  expect(pairs).toContainEqual(["a1102-date-palm", "a1102-uplight-4"]);
+  expect(pairs).toContainEqual(["site-slab-asphalt-south", "site-slab-mulch-island-e"]);
+  expect(text).toContain("four column and base plate pairs on S-604");
   expect(pipes).toHaveLength(1);
   expect(text).toContain("One same-service pipe pair");
   expect(pipes.map((f) => f.message).join(" ")).toContain("dhw-main-s5 and dhw-riser-s1 overlap for 396 mm");
