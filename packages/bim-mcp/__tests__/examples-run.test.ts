@@ -72,6 +72,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(edit.preview?.duplicates).toMatchObject({ scope: "touched", total: 1, by_rule: { "duplicate-footprint": 1 } });
   });
 
+  it("member-bearing keeps each part and joins just their bearing ports", async () => {
+    const { model, report } = await run("member-bearing");
+    expect(model.elements["load"]).toMatchObject({ links: { seat: { elementId: "pad", port: "seat" } } });
+    expect(model.elements["pad"]).toMatchObject({ links: { seat: { elementId: "load", port: "seat" } } });
+    expect(report).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: "Unjoined", value: ["clash-soft"] }),
+      expect.objectContaining({ label: "Seated", value: [] }),
+    ]));
+  });
+
   it("passage-widths identifies the 900 mm door as the limiting modeled section", async () => {
     const { report } = await run("passage-widths");
     expect(report?.[0]?.value).toMatchObject({
@@ -1493,6 +1503,16 @@ describe("examples: every showcase script runs through the core tools", () => {
       const after = without.model;
       expect([lines(ids.whole, after), lines(ids.cut, after)]).not.toEqual([lines(ids.whole), lines(ids.cut)]);
     }
+  }, 120_000);
+
+  it("foundation-anchors keeps plan direction and both footing side references", async () => {
+    const { model } = await run("foundation-anchors");
+    const dimensions = ofKind(model, "drawing_item").filter(e => field<string>(e, "shape") === "dimension");
+    expect(dimensions).toHaveLength(2);
+    for (const item of dimensions) expect(item).toMatchObject({ dim: { kind: "linear", direction: "horizontal" } });
+    expect(dimensions).toContainEqual(expect.objectContaining({
+      dim: expect.objectContaining({ refs: [expect.objectContaining({ anchor: "edge_minx" }), expect.objectContaining({ anchor: "edge_maxx" })] }),
+    }));
   }, 120_000);
 
   it("annotated-3d-detail tags, notes and dimensions a locked isometric, and the annotation follows the view to another scale", async () => {
