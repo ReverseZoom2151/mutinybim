@@ -3528,6 +3528,7 @@ export default defineScript({
     signature: "pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet",
     example: kitExampleSource("print-proof"),
     topics: ["print hash", "sheet set", "revision set", "compare", "reissue", "changed pages"],
+    searchPhrases: ["which sheets changed", "recheck sheets"],
   },
   {
     name: "documents.proofSheet",
