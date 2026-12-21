@@ -9,7 +9,7 @@
  * top of each other on the sheet, feet typed into a note or printed by a live
  * diagram, and a schedule cell that prints a link's label.
  */
-import { DEFAULT_SETTINGS, asElementId, buildViewScene, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, type ModelState, type ScheduleDefinition, type Tag } from "../src";
+import { DEFAULT_SETTINGS, asElementId, buildSheetSceneFor, buildViewScene, commandSchema, dimensionLabels, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, withUpgradePolicy, type DrawingItem, type ModelState, type ScheduleDefinition, type Tag, type ViewElement } from "../src";
 
 import { referenceBuilding } from "./fixtures/electrical-building";
 
@@ -40,6 +40,30 @@ function withDrains(m: ModelState): ModelState {
 const kinds = (m: ModelState, kind: string) => sheetProof(m, "s-1").findings.filter((f) => f.kind === kind);
 
 describe("sheetProof", () => {
+  it("attributes coincident space labels only to the visible space in that view", () => {
+    const outline = [{ x: 0, y: 0 }, { x: 2400, y: 0 }, { x: 2400, y: 2400 }, { x: 0, y: 2400 }];
+    // The two alternatives have the same printed name and anchor. A third label forces a collision.
+    const base = run(sheetWithPlan(), { type: "create_space", spaces: [
+      { spaceId: "office-a", levelId: "L1", number: "", name: "Office", outline },
+      { spaceId: "office-b", levelId: "L1", number: "", name: "Office", outline },
+      { spaceId: "store", levelId: "L1", number: "", name: "Storage", outline },
+    ] });
+    const collisions = (hiddenElementIds: string[]) => kinds(withUpgradePolicy(() => true, () => run(base, {
+      type: "set_view_properties", viewId: "v-plan", props: { hiddenElementIds },
+    })), "collision").map((finding) => [...finding.ids].sort());
+
+    expect(collisions(["office-a"])).toEqual([["office-b", "store"]]);
+    expect(collisions(["office-b"])).toEqual([["office-a", "store"]]);
+    expect(collisions(["office-a", "office-b"])).toEqual([]);
+  });
+
+  it("distinguishes bearing marks from lengths after a turn", () => {
+    expect(imperialUnitIn("S 12° 04′ 09.5″ W")).toBeNull();
+    expect(imperialUnitIn("45°20′30″")).toBeNull();
+    expect(imperialUnitIn("ELBOW 90° 6' TO WALL")).toBe("feet");
+    expect(imperialUnitIn("N 45°30′ E  6′-4″")).toBe("ft-in");
+  });
+
   it("estimates a text box from its anchor and cap height", () => {
     const box = estimatedTextBox({ text: "WC-1", at: { x: 100, y: 50 }, size: 2.5, anchor: "middle" });
     expect(box[0]!.y).toBeCloseTo(47.5);
@@ -103,18 +127,16 @@ describe("sheetProof", () => {
     expect(bad[0]!.message).toMatch(/tag prints "\?"/);
   });
 
-  it("on a metric model, flags a dimension that still prints feet and inches; the imperial model is clean", () => {
+  it("on a metric model, a dimension prints millimetres whether its style names no units or feet and inches; the imperial model is clean", () => {
     let m = withDrains(sheetWithPlan());
-    // dim-0 names no units, so a metric model prints it in mm; dim-1's style names feet and inches.
+    // dim-0 names no units; dim-1's style names feet and inches, which a metric model reads as its pair, millimetres.
     m = run(m, { type: "add_drawing_item", itemId: "dim-0", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 8 * FT }, { x: 20 * FT, y: 8 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6 } });
     m = run(m, { type: "add_drawing_item", itemId: "dim-1", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 2 * FT }, { x: 20 * FT, y: 2 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6, style: { units: "ft_in" } } });
     expect(kinds(m, "unit_leak")).toEqual([]);
+    expect(dimensionLabels(m, m.elements["v-plan"] as ViewElement, m.elements["dim-1"] as DrawingItem)).toEqual([`20'-0"`]);
     const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
-    expect(kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-0"))).toEqual([]);
-    const leaks = kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-1"));
-    expect(leaks).toHaveLength(1);
-    expect(leaks[0]!.source).toBe("generated");
-    expect(leaks[0]!.message).toMatch(/metric model prints ft-in \(generated\): "20'-0"" \(dimension dim-1\)/);
+    expect(kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-0") || f.ids.includes("dim-1"))).toEqual([]);
+    expect(dimensionLabels(metric, metric.elements["v-plan"] as ViewElement, metric.elements["dim-1"] as DrawingItem)).toEqual(["6096"]);
   });
 
   it("flags two different notes placed on top of each other on the sheet itself; one note alone, or the two apart, print clear", () => {
@@ -150,10 +172,11 @@ describe("sheetProof", () => {
     m = run(m, { type: "add_drawing_item", itemId: "note-metric", ownerId: "s-1", shape: "text", points: [{ x: 60, y: 100 }], text: "Length 3000 mm", textSize: 2.5 });
     expect(kinds(m, "unit_leak")).toEqual([]);
     const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
-    // The view's own scale label (1/4" = 1'-0") leaks too; that one the kernel wrote.
+    const scene = buildSheetSceneFor(metric, "s-1", { projectName: "Proof" });
+    expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "text", text: "SCALE: 1:48" }));
     const leaks = kinds(metric, "unit_leak").filter((f) => f.ids.some((id) => id.startsWith("note-")));
     expect(leaks.map((f) => `${f.ids.join(",")} ${f.source}`).sort()).toEqual(["note-sheet typed", "note-size nominal", "note-view typed"]);
-    expect(kinds(metric, "unit_leak").filter((f) => f.source === "generated").map((f) => f.ids)).toEqual([["s-1"]]);
+    expect(kinds(metric, "unit_leak").filter((f) => f.source === "generated")).toEqual([]);
     expect(leaks.find((f) => f.ids.includes("note-sheet"))!.message).toBe(`metric model prints feet (typed): "Length 10 ft" (note note-sheet)`);
     expect(leaks.find((f) => f.ids.includes("note-view"))!.message).toBe(`metric model prints inches (typed): "MOUNT AT 48 in. AFF" (note note-view)`);
     // Where on the paper: inside the note, not the sheet's corner.

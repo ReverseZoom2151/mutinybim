@@ -27,6 +27,10 @@ const DEMO_LANDXML = `<?xml version="1.0"?>
 </LandXML>`;
 
 describe("civil LandXML grading in bim-script", () => {
+  it.each(["check access grade", "drainage grade", "utility cover", "parcel footprint"])("finds the site constraint check for '%s'", (query) => {
+    expect(searchReference(query, 3).map((hit) => hit.name)).toContain("civil.siteConstraints");
+  });
+
   it("surfaces the grading recipe via searchReference", () => {
     expect(KIT_RECIPES.some((r) => r.name === "Civil LandXML grading and cut/fill")).toBe(true);
     const hits = searchReference("landxml cut fill");
@@ -223,4 +227,44 @@ test("a touched wall does not require the missing terrain of an unrelated contac
     { types: ["junctions"], scope: "touched" }, ["wall"], slice))).toThrow(/terrain/);
   const out = await runScript(script, { slice, packs: set, values: {}, scriptHash: "terrain-partial" });
   expect(out.report?.[0]?.value).toEqual([]);
+});
+
+test("civil.sweptPath and saved terrain lint use the same selected TIN and supplied limits", async () => {
+  const modelId = "script-swept-ramp";
+  const set = PackSet.create([CIVIL_PACK]);
+  bindModelPacks(modelId, set);
+  const base: ModelState = { modelId, revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  const features = Object.values(PROTOCOL_FEATURES);
+  const script = defineScript({
+    kind: "layout", parameters: {},
+    reads: { kinds: ["civil.feature_line", "civil.grading_surface"], calc: ["civil.swept_path"] },
+    run(ctx) {
+      // Only the east edge of Proposed drops 1 ft over 80 ft. Existing stays flat.
+      const landXml = DEMO_LANDXML.replaceAll("80 101.25", "80 100.25");
+      civil.importLandXml(ctx, { landXml });
+      const terrain = { surfaceId: "gs-proposed", maxGradePct: 1, maxCrossSlopePct: 2,
+        groundClearanceMm: 200, approachAngleDeg: 5, departureAngleDeg: 6 };
+      const featureLineId = civil.featureLine(ctx, {
+        name: "SU-30", role: "swept_path", sweptPathTerrain: terrain,
+        vertices: [30, 40].map(x => ({ x: units.ft(x), y: units.ft(20), relativeToSurfaceId: terrain.surfaceId })),
+      });
+      for (const surfaceId of ["gs-proposed", "gs-existing", "absent"]) {
+        const r = civil.sweptPath(ctx, { vehicle: "su_30", featureLineId, stepFt: 0.5, terrain: { ...terrain, surfaceId } });
+        if (!r.ok) throw new Error(r.reason);
+        ctx.report(surfaceId, r.run.values.find(v => v.key === "status")?.value);
+      }
+    },
+  });
+  const slice = sliceModel(base, script.manifest.reads, [], features);
+  const out = await runScript(script, { slice, packs: set, values: {}, scriptHash: modelId });
+  expect(out.report?.map(row => row.value)).toEqual(["CONFLICT", "PASS", "NOT_EVALUATED"]);
+  let lint: string[] = [];
+  const checked = withPackSet(set, () => checkScriptOutput(base, out, {
+    features,
+    onAfterEdits(model) {
+      lint = runPackLint(model, set).filter(f => f.rule === "civil.swept_path_terrain").map(f => f.message);
+    },
+  }));
+  expect(checked.ok).toBe(true);
+  expect(lint).toEqual([expect.stringContaining("grade_exceeded")]);
 });

@@ -20,6 +20,7 @@ import {
   DEFAULT_SETTINGS,
   drawFormTable,
   drawScheduleTable,
+  layoutScheduleTable,
   executeCommand,
   expandStructuredTableBlocks,
   fieldBlockTextBlock,
@@ -376,6 +377,27 @@ describe("SheetTableGraphics: Keynotes structured table rendering", () => {
 });
 
 describe("SheetTableGraphics: Schedules (V1, V2 list, and Form) + backwards compatibility", () => {
+  it.each(["box", "header_only", "none"] as const)("paints the %s schedule frame above every body tint", (border) => {
+    const rows = [["North"], ["A"], ["B"], ["South"], ["C"], ["D"]];
+    const table = layoutScheduleTable(
+      {
+        title: "Storage",
+        headings: ["Bay"],
+        rows,
+        rowStyles: ["group", "item", "item", "group", "item", "item"],
+        elementIds: rows.map(() => []),
+      },
+      { graphics: { border, zebraStripe: true, headerFill: "light" } },
+    );
+    const prims: Primitive[] = [];
+    drawScheduleTable(prims, table, { x: 10, y: 20 });
+    const fills = prims.filter((p) => p.kind === "fill");
+    expect(fills).toHaveLength(6); // Title, heading, two group bands and two striped rows.
+    const frame = prims.filter((p) => (p.kind === "rect" || p.kind === "line") && p.pen === "wide");
+    expect(frame.map((p) => p.kind)).toEqual(border === "none" ? [] : border === "box" ? ["rect"] : ["line", "line"]);
+    for (const stroke of frame) expect(prims.indexOf(stroke)).toBeGreaterThan(prims.indexOf(fills[fills.length - 1]!));
+  });
+
   it("V1 schedule preserves exact defaults when graphics is omitted and honors all graphics overrides", () => {
     const m = makeKeynoteModel();
     const baseDef: ScheduleDefinition = {
@@ -654,6 +676,25 @@ describe("SheetTableGraphics: Structured calc/tabular blocks", () => {
     // columnDivider: "none" => no vertical lines; rowDivider: "solid" => no thin horizontal lines
     expect(styledRes.primitives.filter((p) => p.kind === "line" && Math.abs(p.a.x - p.b.x) < 0.01)).toHaveLength(0);
     expect(styledRes.primitives.filter((p) => p.kind === "line" && p.pen === "thin")).toHaveLength(0);
+  });
+
+  it("keeps each calc header word whole in a narrow block, taking the room from Line and How", () => {
+    const parsed = parseStructuredBlockTable(RAW_TABLE, "WATER PRESSURE CALCULATION")!;
+    const headerTexts = (prims: readonly Primitive[]) =>
+      prims.filter((p): p is Extract<Primitive, { kind: "text" }> => p.kind === "text").map((p) => p.text);
+    // 85 mm is the narrowest a block placed against a neighbour can be; 13% of it cannot hold VALUE at 1.85 mm with 0.9 mm padding.
+    const narrow = renderStructuredTablePrimitives(parsed, { x: 30, y: 30 }, { itemId: "calc-1", graphics: { maxWidthMm: 85, textSizeMm: 1.85, cellPaddingMm: 0.9 } });
+    const texts = headerTexts(narrow.primitives);
+    expect(texts).toContain("VALUE");
+    expect(texts).not.toContain("VALU");
+    expect(texts).toContain("UNIT");
+    expect(narrow.widthMm).toBeLessThanOrEqual(85.01);
+    // A wide block keeps the standard Line / Value / Unit / How shares.
+    const wide = renderStructuredTablePrimitives(parsed, { x: 30, y: 30 }, { itemId: "calc-1", graphics: { maxWidthMm: 175 } });
+    const xs = (prims: readonly Primitive[], label: string) => prims.find((p) => p.kind === "text" && p.text === label);
+    const valueAt = xs(wide.primitives, "VALUE");
+    expect(valueAt?.kind === "text" ? valueAt.at.x : NaN).toBeGreaterThan(30 + 175 * 0.34);
+    expect(valueAt?.kind === "text" ? valueAt.at.x : NaN).toBeLessThan(30 + 175 * 0.47);
   });
 
   it("expandStructuredTableBlocks applies graphicsByItemId and buildSheetSceneFor forwards FieldBlockSpec.graphics", () => {
