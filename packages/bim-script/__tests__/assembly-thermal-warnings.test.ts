@@ -63,6 +63,11 @@ describe("building.assemblyThermal requireComplete", () => {
     expect(building.assemblyThermal([bare, brick], strict).complete).toBe(true);
   });
 
+  it("refuses a negative layer even beside a rated layer", () => {
+    const invalid = { ...unknown, thickness: units.mm(-100) };
+    expect(() => building.assemblyThermal([brick, invalid], strict)).toThrow(/layer 2 .*needs a thickness of 0 mm or more/);
+  });
+
   it("rates the model's own materials and layer sets, and asks for ctx when it is left out", async () => {
     const read = await inScript((ctx) => {
       const board = rendering.defineMaterial(ctx, { id: "project.board", name: "Board", category: "insulation", color: "#b99b6b", thermalConductivityWPerMK: 0.04 });

@@ -33,6 +33,7 @@ import {
   asElementId,
   assemblyMissingLayerWords,
   assemblyThermalSummary,
+  readMaterialLayerSet,
   bagFromTotals,
   builtinPartType,
   canonicalJson,
@@ -118,7 +119,7 @@ import {
   type LockableCategory,
   type ModelState,
   type PhaseStatus,
-  type MaterialLayer,
+  type MaterialLayerSet,
   type NativeSubsystemReceipt,
   type NativeSubsystemRecipe,
   type ParsedThermalValue,
@@ -1415,8 +1416,8 @@ type AssemblyThermalOptions = {
 };
 
 /** Refuses an assembly `building.assemblyThermal` can't rate, naming every layer at fault. */
-function refuseIncompleteAssembly(summary: AssemblyThermalSummary, layers: readonly MaterialLayer[], readsProject: boolean): void {
-  if (!layers.some((l) => l.thicknessMm > 0)) {
+function refuseIncompleteAssembly(summary: AssemblyThermalSummary, readsProject: boolean): void {
+  if (summary.totalThicknessMm === 0) {
     throw new ScriptRunError("building.assemblyThermal: the assembly has no layer thicker than 0 mm, so it has no R-value of its own. Supply at least one.");
   }
   if (summary.missingLayers.length === 0) return;
@@ -1446,21 +1447,26 @@ function assemblyThermal(
   const opts = (withCtx ? third : second) as AssemblyThermalOptions | undefined;
   const elements = ctx ? onWorkingIfAny(ctx, (model) => model.elements) : undefined;
   const thermalOpts = { ...(opts?.includeAirFilms !== undefined ? { includeAirFilms: opts.includeAirFilms } : {}), ...(elements ? { elements } : {}) };
+  let assembly: MaterialLayerSet;
   if (typeof subject === "string") {
     const set = ctx ? (onWorkingIfAny(ctx, (model) => layerSetIn(model.elements, subject)) ?? layerSetIn(undefined, subject)) : layerSetIn(undefined, subject);
     if (!set) {
       throw new ScriptRunError(`building.assemblyThermal: unknown layer set "${subject}". List them with rendering.layerSets(ctx); save one with rendering.defineLayerSet(ctx, …).`);
     }
-    const rated = assemblyThermalSummary(set, thermalOpts);
-    if (opts?.requireComplete) refuseIncompleteAssembly(rated, set.layers, ctx !== undefined);
-    return rated;
-  }
-  if (!Array.isArray(subject)) {
+    assembly = set;
+  } else if (Array.isArray(subject)) {
+    const layers = (subject as readonly ScriptAssemblyLayer[]).map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
+    assembly = { id: "script-assembly", layers };
+  } else {
     throw new ScriptRunError("building.assemblyThermal takes layers ([{ materialId, thickness }]), or ctx then layers or a layer set id.");
   }
-  const parsed: MaterialLayer[] = (subject as readonly ScriptAssemblyLayer[]).map((l, i) => ({ materialId: l.materialId, thicknessMm: mm(l.thickness, `Layer ${i + 1} thickness`) }));
-  const summary = assemblyThermalSummary({ id: "script-assembly", layers: parsed }, thermalOpts);
-  if (opts?.requireComplete) refuseIncompleteAssembly(summary, parsed, elements !== undefined);
+  // A negative thickness would otherwise disappear from the thermal sum.
+  if (opts?.requireComplete && assembly.layers.length > 0) {
+    const checked = readMaterialLayerSet(assembly);
+    if (!checked.ok) throw new ScriptRunError(`building.assemblyThermal: ${checked.reason}.`);
+  }
+  const summary = assemblyThermalSummary(assembly, thermalOpts);
+  if (opts?.requireComplete) refuseIncompleteAssembly(summary, elements !== undefined);
   return summary;
 }
 

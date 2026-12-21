@@ -26,6 +26,7 @@ import { building, defineScript, rendering, units } from "@permitzip/bim-script"
 export default defineScript({
   kind: "layout",
   parameters: {},
+  notes: { publicNote: "Add a sample wood fibre board to compare wall thermal coverage with an unrated finish." },
   reads: { levels: true },
   run(ctx) {
     const board = rendering.defineMaterial(ctx, {
