@@ -7,7 +7,8 @@ const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const documentKind = z.enum(["signed-original", "editable", "supplement", "template", "undefined"]);
 const pin = z.object({ id: name, revision: name, sha256: digest }).strict();
 const opened = z.enum(["complete", "truncated", "not-read"]);
-const candidateKey = (s: string) => s.normalize("NFC").toLowerCase();
+const candidateKey = (kind: z.output<typeof documentKind>, code: string, revision?: string) =>
+  JSON.stringify([kind, code.normalize("NFC").toLowerCase(), revision]);
 const file = z.object({
   pin, name, project: name, group: documentKind, codeHint: name.optional(),
   opened, signatureEvidence: digest.optional(),
@@ -78,6 +79,18 @@ function intakeRows(input: unknown) {
   const relevant = (item: z.output<typeof file>) => item.project === supplied.project || (item.project === "shared-reference" && item.group === "template");
   const permitted = (slot: z.output<typeof requirement>, item: z.output<typeof file>) => relevant(item) && item.group === slot.expectedKind
     && (slot.expectedRevision === undefined || item.pin.revision === slot.expectedRevision);
+  // Keep source order for both exact and revision-independent lookups. Only
+  // eligible pins enter the index. Confirmations still use the exact pin above.
+  const suggestions = new Map<string, ProjectDocumentPin[]>();
+  for (const item of supplied.inventory) {
+    if (item.codeHint === undefined || !relevant(item)) continue;
+    for (const revision of [undefined, item.pin.revision]) {
+      const key = candidateKey(item.group, item.codeHint, revision);
+      const pins = suggestions.get(key);
+      if (pins) pins.push(item.pin);
+      else suggestions.set(key, [item.pin]);
+    }
+  }
   const documents = supplied.inventory.map((item) => ({
     id: item.pin.id,
     category: relevant(item) ? item.group : "out-of-project" as const,
@@ -88,8 +101,7 @@ function intakeRows(input: unknown) {
   }));
   const requirements = supplied.requirements.map((slot) => {
     const review = reviewed.get(slot.id), selected = review ? files.get(review.pin.id) : undefined;
-    const candidates = supplied.inventory.filter((item) => permitted(slot, item) && item.codeHint !== undefined
-      && candidateKey(item.codeHint) === candidateKey(slot.candidateCode)).map((item) => item.pin);
+    const candidates = suggestions.get(candidateKey(slot.expectedKind, slot.candidateCode, slot.expectedRevision))?.slice() ?? [];
     const accepted = selected && review && permitted(slot, selected) && exactly(selected.pin, review.pin);
     const status = accepted
       ? selected.opened !== "complete" ? "incomplete-read" as const

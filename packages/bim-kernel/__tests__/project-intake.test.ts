@@ -29,6 +29,24 @@ test("groups actual received documents and never treats a candidate or empty del
   ]);
 });
 
+test.each(["v1", "v2"] as const)("the %s intake respects exact revisions and project scope in source order", (version) => {
+  const current = { ...incoming.inventory[0], codeHint: "Étage" };
+  const older = { ...current, pin: { ...original, id: "older", revision: "01" } };
+  const common = { ...incoming.requirements[0], candidateCode: "e\u0301tage" };
+  const input = {
+    ...incoming,
+    inventory: [older, current, ...incoming.inventory.slice(1).map((item) => ({ ...item, codeHint: current.codeHint }))],
+    requirements: [
+      { ...common, id: "all", expectedRevision: undefined }, common,
+      { ...common, id: "template", expectedKind: "template" },
+    ],
+  };
+  const result = version === "v1" ? projectIntakeBoard(input) : projectIntakeBoard(input, "v2");
+  expect(result.requirements.map((item) => item.candidates)).toEqual([
+    [older.pin, original], [original], [incoming.inventory[3]?.pin],
+  ]);
+});
+
 test("a stale receipt and truncated read each remain non-confirmed", () => {
   const confirmation = { requirementId: "plan", pin: original, reviewedBy: "Synthetic reviewer" };
   const edited = { ...incoming.inventory[0]!, pin: { ...original, sha256: `sha256:${"b".repeat(64)}` } };
@@ -39,7 +57,7 @@ test("a stale receipt and truncated read each remain non-confirmed", () => {
 
 test("brief exports reviewed in-scope facts, exact sources and a truncation warning, excluding private and unmatched values", () => {
   const result = prepareDisciplineBrief({
-    intake: { ...incoming, confirmations: [{ requirementId: "plan", pin: original, reviewedBy: "Synthetic reviewer" }] },
+    intake: { ...incoming, requirements: incoming.requirements.map((slot) => ({ ...slot, owner: "PRIVATE OWNER" })), confirmations: [{ requirementId: "plan", pin: original, reviewedBy: "Synthetic reviewer" }] },
     discipline: "structure",
     scope: ["Review stair opening"],
     permission: "preview-and-ask",
@@ -58,8 +76,8 @@ test("brief exports reviewed in-scope facts, exact sources and a truncation warn
   expect(markdown).toContain(original.sha256);
   expect(markdown).toContain("Unseen instructions were not reviewed.");
   expect(markdown).toContain("Confirm frame layout");
-  expect(markdown).not.toMatch(/PRIVATE SYNTHETIC|UNREVIEWED SYNTHETIC|OTHER SYNTHETIC/);
-  expect(JSON.stringify(result)).not.toMatch(/PRIVATE SYNTHETIC|UNREVIEWED SYNTHETIC|OTHER SYNTHETIC/);
+  expect(markdown).not.toMatch(/PRIVATE OWNER|PRIVATE SYNTHETIC|UNREVIEWED SYNTHETIC|OTHER SYNTHETIC/);
+  expect(JSON.stringify(result)).not.toMatch(/PRIVATE OWNER|PRIVATE SYNTHETIC|UNREVIEWED SYNTHETIC|OTHER SYNTHETIC/);
 });
 
 describe("missing-items board: exact owners and separate counts (backlog G05)", () => {
