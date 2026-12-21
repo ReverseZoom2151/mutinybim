@@ -64,7 +64,7 @@ function intakeCounts(
   for (const r of requirements) slots[r.status] += 1;
   return {
     documents: docs, requirements: slots, requirementsWithoutOwner: requirements.filter((r) => r.owner === null).length,
-    supplementRevisions: [...revisions.keys()].sort().map((revision) => ({ revision, count: revisions.get(revision)! })),
+    supplementRevisions: [...revisions].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([revision, count]) => ({ revision, count })),
   };
 }
 
@@ -154,9 +154,9 @@ export function prepareDisciplineBrief(input: unknown) {
   byId(payload.decisions, (d) => d.id, "decision");
   const requirements = board.requirements.filter((r) => r.discipline === payload.discipline);
   if (!requirements.length) throw new Error("The requested discipline has no declared intake requirements.");
-  const confirmed = requirements.filter((row) => row.status === "confirmed" && row.confirmed !== null).map((row) => ({
-    id: row.id, label: row.label, source: row.confirmed!.pin, reviewedBy: row.confirmed!.reviewedBy,
-  }));
+  const confirmed = requirements.flatMap((row) => row.status === "confirmed" && row.confirmed !== null ? [{
+    id: row.id, label: row.label, source: row.confirmed.pin, reviewedBy: row.confirmed.reviewedBy,
+  }] : []);
   const missing = requirements.filter((row) => row.status !== "confirmed").map((row) => ({ id: row.id, label: row.label, state: row.status }));
   const eligible = payload.facts.filter((f) => f.discipline === payload.discipline && f.visibility === "discipline");
   const facts = eligible.filter((f) => confirmed.some((row) => exactly(row.source, f.basis)));
