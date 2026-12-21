@@ -104,23 +104,55 @@ const DEFAULT_RESULT_CHARS = 12_000;
 const DEFAULT_MAX_OUTPUT_TOKENS = 16_000;
 const MAX_NUDGES = 2;
 const CUT_KEEP = 1_000;
+/** The same tool with the same arguments this many times gets a note in its answer. */
+const SAME_CALL_NOTE = 3;
 
 const user = (text: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text }] });
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n[... ${text.length - max} more characters cut; ask the tool for less]`;
 }
 
-/** Shortens the older half of long tool answers when the context is full; the number cut (0: nothing left to cut). */
-export function shortenToolResults(messages: LlmMessage[]): number {
-  const long = messages.flatMap((m, i) => (m.role === "tool" && m.parts.some((p) => p.type === "tool-result" && p.output.length > 2 * CUT_KEEP) ? [i] : []));
-  const cut = long.slice(0, Math.max(1, Math.floor(long.length / 2)));
-  if (!long.length) return 0;
-  for (const i of cut) {
-    const m = messages[i] as LlmMessage;
-    messages[i] = { role: "tool", parts: m.parts.map((p): Part => (p.type === "tool-result" && p.output.length > 2 * CUT_KEEP
-      ? { ...p, output: `${p.output.slice(0, CUT_KEEP)}\n[... cut to save context; call the tool again if needed]` } : p)) };
+const clipped = (p: Part): Part => (p.type === "tool-result" && p.output.length > 2 * CUT_KEEP
+  ? { ...p, output: `${p.output.slice(0, CUT_KEEP)}\n[... cut to save context; call the tool again if needed]` } : p);
+const isLong = (m: LlmMessage | undefined) => m?.role === "tool" && m.parts.some((p) => p.type === "tool-result" && p.output.length > 2 * CUT_KEEP);
+/** The first words of the note that stands in for removed turns. */
+export const DIGEST_HEAD = "Earlier turns were removed to fit the context.";
+const isDigest = (m: LlmMessage | undefined) => m?.role === "user" && m.parts[0]?.type === "text" && m.parts[0].text.startsWith(DIGEST_HEAD);
+
+/**
+ * Makes room when the conversation no longer fits, one step per call, smallest loss first:
+ *   1. clip long tool answers, all but the latest;
+ *   2. replace the older half of the turns with one note, `digest()`, built from the run's records;
+ *   3. clip the latest tool answers.
+ * The first `pinned` messages (the person's request and the plan) are never touched, and a tool call is never parted
+ * from its answer. What it did; null when there is nothing left to trim.
+ */
+export function trimContext(messages: LlmMessage[], pinned: number, digest: () => string): "clipped" | "digested" | "clipped latest" | null {
+  let lastTool = -1;
+  messages.forEach((m, i) => { if (m.role === "tool") lastTool = i; });
+  let cut = 0;
+  for (let i = pinned; i < messages.length; i++) {
+    if (i !== lastTool && isLong(messages[i])) {
+      messages[i] = { role: "tool", parts: (messages[i] as LlmMessage).parts.map(clipped) };
+      cut++;
+    }
   }
-  return cut.length;
+  if (cut) return "clipped";
+
+  // Keep the newer half and at least the latest two messages; the kept part starts at the LLM's turn, never at answers.
+  const from = isDigest(messages[pinned]) ? pinned + 1 : pinned;
+  let keep = Math.min(from + Math.ceil((messages.length - from) / 2), messages.length - 2);
+  while (keep < messages.length && messages[keep]?.role === "tool") keep++;
+  if (keep > from && keep < messages.length) {
+    messages.splice(pinned, keep - pinned, user(`${DIGEST_HEAD} ${digest()}`));
+    return "digested";
+  }
+
+  if (lastTool >= pinned && isLong(messages[lastTool])) {
+    messages[lastTool] = { role: "tool", parts: (messages[lastTool] as LlmMessage).parts.map(clipped) };
+    return "clipped latest";
+  }
+  return null;
 }
 
 // Tool arguments are JSON. Object key order can change when a provider echoes the preview.
@@ -129,6 +161,13 @@ function sameArgs(a: unknown, b: unknown): boolean {
   if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((v, i) => sameArgs(v, b[i]));
   return isObject(a) && isObject(b) && Object.keys(a).length === Object.keys(b).length &&
     Object.keys(a).every((k) => Object.hasOwn(b, k) && sameArgs(a[k], b[k]));
+}
+
+/** JSON with object keys sorted, so two calls with the same arguments in another order match. */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
+  if (isObject(v)) return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stableJson(v[k])}`).join(",")}}`;
+  return JSON.stringify(v) ?? "null";
 }
 
 function valuesOf(args: Record<string, unknown>): AgentScript["values"] | undefined {
@@ -170,7 +209,8 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   let steps = 0;
   let nudges = 0;
   let afterApply = false;
-  let shortened = false;
+  let pinned = messages.length;
+  const sameCalls = new Map<string, number>();
   let preview: { args: Record<string, unknown>; script: AgentScript | null } | undefined;
 
   const end = (status: AgentResult["status"], reason: AgentResult["reason"], message: string): AgentResult => {
@@ -208,9 +248,8 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         }
         return reply;
       } catch (err) {
-        if (isLlmError(err) && err.kind === "context_overflow" && !shortened) {
-          shortened = true;
-          if (shortenToolResults(messages) > 0) continue;
+        if (isLlmError(err) && err.kind === "context_overflow" && !extra.messages) {
+          if (trimContext(messages, pinned, digest)) continue;
         }
         if (isLlmError(err) && err.kind === "budget") return end("stopped", "budget", `Stopped: ${err.message}`);
         if (options.signal?.aborted || (isLlmError(err) && err.kind === "aborted")) return end("stopped", "aborted", "Stopped: the run was cancelled.");
@@ -224,6 +263,16 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     if ("status" in reply) return reply;
     if (reply.text) emit({ type: "text", step: steps, line: reply.text });
     messages.push(user(PLAN_INSTRUCTION), { role: "assistant", parts: [{ type: "text", text: reply.text || "(no plan)" }] }, user("Go ahead."));
+    pinned = messages.length;
+  }
+
+  /** What removed turns did, from the run's own records. */
+  function digest(): string {
+    const recent = toolCalls.slice(-12).map((c) => `${c.name} ${c.status ?? (c.ok ? "ok" : "error")}`);
+    const landed = applies.filter((a) => a.landed);
+    return `From the run's records: ${toolCalls.length} tool call${toolCalls.length === 1 ? "" : "s"}${recent.length ? ` (latest: ${recent.join(", ")})` : ""}; `
+      + `${applies.length} appl${applies.length === 1 ? "y" : "ies"}, ${landed.length} saved${landed.length ? ` (${landed.map((a) => applyLine(a)).join("; ")})` : ""}. `
+      + "Call a tool again for anything you need from them.";
   }
 
   for (;;) {
@@ -293,7 +342,11 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: toolLine(tc.name, answer) });
       const text = answer.text || JSON.stringify(answer.body);
-      results.push({ type: "tool-result", callId: tc.id, output: clip(text, resultChars), ...(answer.isError ? { isError: true } : {}) });
+      const key = `${tc.name} ${stableJson(tc.input)}`;
+      const times = (sameCalls.get(key) ?? 0) + 1;
+      sameCalls.set(key, times);
+      const repeated = times >= SAME_CALL_NOTE ? `\n[Note: you have made this same ${tc.name} call ${times} times; repeating it will not help. Change the arguments or the approach, or finish with your summary.]` : "";
+      results.push({ type: "tool-result", callId: tc.id, output: clip(text, resultChars) + repeated, ...(answer.isError ? { isError: true } : {}) });
     }
     messages.push({ role: "tool", parts: results });
   }

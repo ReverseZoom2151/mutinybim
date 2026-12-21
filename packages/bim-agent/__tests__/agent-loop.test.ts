@@ -6,13 +6,13 @@
 // The agent loop end to end: recorded LLM replies (through the real bim-ai client: routing, budgets, receipts) drive
 // the real core tools in process, on an in-memory model server, with the local script runner.
 
-import { LlmError } from "@permitzip/bim-ai";
+import { LlmError, type LlmMessage } from "@permitzip/bim-ai";
 import path from "node:path";
 import { CORE_TOOLS } from "@permitzip/bim-mcp";
 import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import {
   agentAiClient, askPerson, checksGated, DECLINED, EXPORTS_ASK, localRehearsal, NO_VERIFICATION, NOBODY_TO_ASK, runAgent,
-  startLocalAgent, AGENT_RUN_META_KEY, type AgentApproval, type ApplyRehearsal, type ApplyReview, type LocalAgent, type PersonAsker,
+  startLocalAgent, trimContext, AGENT_RUN_META_KEY, DIGEST_HEAD, type AgentApproval, type ApplyRehearsal, type ApplyReview, type LocalAgent, type PersonAsker,
 } from "../src";
 import { addLevelTurns, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
 
@@ -232,6 +232,43 @@ describe("bim-agent loop", () => {
     } finally { await teardown(s); }
   });
 
+  it("trims an overflowing conversation and finishes the task", async () => {
+    const s = await setup(() => askPerson());
+    try {
+      const replies = recordedReplies([
+        { tool: "bim_script_reference", args: { search: "level" } }, { tool: "bim_script_reference", args: { search: "wall" } },
+        { tool: "bim_script_reference", args: { search: "door" } }, { text: "Done." }]);
+      const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, s.agent.state);
+      const complete = ai.complete.bind(ai);
+      const full = new LlmError("context_overflow", "full");
+      const calls = jest.spyOn(ai, "complete").mockImplementationOnce(complete).mockImplementationOnce(complete).mockImplementationOnce(complete)
+        .mockRejectedValueOnce(full).mockRejectedValueOnce(full);
+      const tools = { ...s.agent.tools, call: async () => ({ text: "x".repeat(3000), body: {}, isError: false }) };
+      const result = await runAgent({ task: "Add a level.", modelId: MODEL, ai, tools, state: s.agent.state, plan: false });
+      expect(result).toMatchObject({ status: "done", message: "Done.", steps: 6 });
+      expect(calls).toHaveBeenCalledTimes(6);
+      // The last call kept the person's request, a note built from the records, and the latest exchange whole.
+      const sent = replies.sent.at(-1)?.body.messages as { role: string; content: unknown }[];
+      expect(sent.map((m) => m.role)).toEqual(["system", "user", "user", "assistant", "tool"]);
+      expect(sent[1]?.content).toBe("Add a level.");
+      expect(String(sent[2]?.content)).toMatch(new RegExp(`^${DIGEST_HEAD} From the run's records: 3 tool calls`));
+      expect(sent[4]?.content).toBe("x".repeat(3000));
+    } finally { await teardown(s); }
+  });
+
+  it("notes a third identical tool call in its answer", async () => {
+    const s = await setup(() => askPerson());
+    try {
+      const same = { tool: "bim_script_reference", args: { search: "level" } } as const;
+      const replies = recordedReplies([same, same, same, { text: "Done." }]);
+      const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, s.agent.state);
+      await runAgent({ task: "Add a level.", modelId: MODEL, ai, tools: s.agent.tools, state: s.agent.state, plan: false });
+      const lastTool = (i: number) => String((replies.sent[i]?.body.messages as { role: string; content: unknown }[]).filter((m) => m.role === "tool").at(-1)?.content);
+      expect(lastTool(2)).not.toContain("same bim_script_reference call");
+      expect(lastTool(3)).toContain("[Note: you have made this same bim_script_reference call 3 times");
+    } finally { await teardown(s); }
+  });
+
   it("stops at the step limit with nothing claimed", async () => {
     const s = await setup(() => askPerson(async () => "yes"));
     try {
@@ -243,6 +280,47 @@ describe("bim-agent loop", () => {
     } finally {
       await teardown(s);
     }
+  });
+});
+
+describe("trimContext", () => {
+  const text = (t: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text: t }] });
+  function conversation(exchanges: number): LlmMessage[] {
+    const m = [text("Add a level."), text("Plan first."), { role: "assistant", parts: [{ type: "text", text: "The plan." }] } as LlmMessage, text("Go ahead.")];
+    for (let i = 0; i < exchanges; i++) {
+      m.push({ role: "assistant", parts: [{ type: "tool-call", id: `c${i}`, name: "bim_script_reference", input: { search: `q${i}` } }] },
+        { role: "tool", parts: [{ type: "tool-result", callId: `c${i}`, output: "y".repeat(5000) }] });
+    }
+    return m;
+  }
+  // Every tool answer follows the call that asked for it.
+  const paired = (m: readonly LlmMessage[]) => m.every((msg, i) => msg.role !== "tool" || msg.parts.every((p) =>
+    p.type === "tool-result" && m[i - 1]?.parts.some((q) => q.type === "tool-call" && q.id === p.callId)));
+  const outputs = (m: readonly LlmMessage[]) => m.flatMap((msg) => msg.parts.flatMap((p) => (p.type === "tool-result" ? [p.output.length] : [])));
+
+  it("clips old answers first, then replaces old turns with a note, then clips the latest; never the request or the plan", () => {
+    const m = conversation(6);
+    const pinned = m.slice(0, 4);
+    expect(trimContext(m, 4, () => "digest")).toBe("clipped");
+    expect(outputs(m).slice(0, -1).every((n) => n < 2000)).toBe(true);
+    expect(outputs(m).at(-1)).toBe(5000);
+
+    const seen: string[] = [];
+    for (let r = trimContext(m, 4, () => "digest"); r; r = trimContext(m, 4, () => "digest")) {
+      seen.push(r);
+      expect(m.slice(0, 4)).toEqual(pinned);
+      expect(paired(m)).toBe(true);
+      expect(m.filter((msg) => msg.parts[0]?.type === "text" && msg.parts[0].text.startsWith(DIGEST_HEAD))).toHaveLength(1);
+    }
+    expect(seen).toEqual(["digested", "digested", "clipped latest"]);
+    expect(m.slice(4).map((msg) => msg.role)).toEqual(["user", "assistant", "tool"]);
+    expect(m[4]).toEqual(text(`${DIGEST_HEAD} digest`));
+    expect(outputs(m)).toEqual([outputs(m)[0]]);
+    expect(outputs(m)[0]).toBeLessThan(2000);
+  });
+
+  it("has nothing to trim in a conversation of the request alone", () => {
+    expect(trimContext([text("Add a level.")], 1, () => "digest")).toBeNull();
   });
 });
 
