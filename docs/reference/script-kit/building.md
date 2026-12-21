@@ -1890,7 +1890,9 @@ Resize a door, window or opening in place. Keep the centre and sill. For round o
 resizeOpening(ctx: ScriptContext, openingId: string, size: { readonly width?: Measure; readonly height?: Measure }): void
 ```
 
-Topics: door width, window height, set_opening_size, resize opening, architecture
+Topics: set_opening_size, resize opening, architecture
+
+Search phrases: resize door, resize window, resize existing window, resize existing door, change door width, change door height, change window width, change window height, set opening size
 
 <details><summary>Example script</summary>
 
