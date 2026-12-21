@@ -3,6 +3,7 @@ import { isPocketDoor, resolveDoorOperation, resolveDoorSide, WINDOW_PARTITIONIN
 import { BOTTOM_RAIL_MM, DIVIDER_MM, FRAME_FACE_MM, MIN_PANE_MM, readGlazingDividers, STILE_MM, type GlazingDividers } from "./glazing-dividers";
 import { GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY } from "./parameters";
 import { railingClassParts } from "./railing";
+import { SECTIONAL_DOOR_BODY } from "./sectional-door";
 import { valueOf } from "./values";
 
 /**
@@ -303,4 +304,4 @@ export const RAILING_BODY: ClassSolidsRow = {
   },
 };
 
-export const ARCHITECTURE_BODIES: readonly ClassSolidsRow[] = [DOOR_BODY, WINDOW_BODY, RAILING_BODY, CASED_OPENING_BODY];
+export const ARCHITECTURE_BODIES: readonly ClassSolidsRow[] = [DOOR_BODY, WINDOW_BODY, RAILING_BODY, CASED_OPENING_BODY, SECTIONAL_DOOR_BODY];
