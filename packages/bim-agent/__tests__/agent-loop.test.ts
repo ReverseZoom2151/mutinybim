@@ -12,7 +12,7 @@ import { CORE_TOOLS } from "@permitzip/bim-mcp";
 import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import {
   agentAiClient, askPerson, checksGated, DECLINED, EXPORTS_ASK, localRehearsal, NO_VERIFICATION, NOBODY_TO_ASK, runAgent,
-  startLocalAgent, AGENT_RUN_META_KEY, type AgentApproval, type ApplyRehearsal, type ApplyReview, type LocalAgent, type PersonAsker,
+  startLocalAgent, overstatesSaves, savedOutcome, AGENT_RUN_META_KEY, type AgentApply, type AgentApproval, type ApplyRehearsal, type ApplyReview, type LocalAgent, type PersonAsker,
 } from "../src";
 import { addLevelTurns, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
 
@@ -117,6 +117,35 @@ describe("bim-agent loop", () => {
     }
   });
 
+  it("never lets the summary claim a save the apply records do not show", async () => {
+    // Declined, but the LLM says it added the level: it is asked once to correct itself, and does.
+    let s = await setup(() => askPerson(async () => "no"));
+    try {
+      const corrected = "Level 2 was not saved: the person declined the apply.";
+      const { result, replies } = await run(s, [...addLevelTurns(MODEL, "Added Level 2 at 3.5 m."), { text: corrected }]);
+      expect(result).toMatchObject({ status: "done", message: corrected });
+      const nudge = JSON.stringify(replies.sent.at(-1)?.body.messages);
+      expect(nudge).toContain("does not match the apply records. Recorded outcome: nothing was saved (not_approved).");
+      expect(await levels(s.server)).toEqual(["Level 1"]);
+    } finally { await teardown(s); }
+
+    // It says so again: the records are added to the summary, and the run ends there.
+    s = await setup(() => askPerson(async () => "no"));
+    try {
+      const { result, replies } = await run(s, [...addLevelTurns(MODEL, "Added Level 2 at 3.5 m."), { text: "Added Level 2 at 3.5 m." }]);
+      expect(result).toMatchObject({ status: "done", message: "Added Level 2 at 3.5 m.\n\nRecorded outcome: nothing was saved (not_approved)." });
+      expect(replies.sent).toHaveLength(7);
+    } finally { await teardown(s); }
+
+    // It landed, but the summary names a revision no apply landed at.
+    s = await setup(() => askPerson(async () => "yes"));
+    try {
+      const { result } = await run(s, [...addLevelTurns(MODEL, "Added Level 2 at 3.5 m., saved as Rev 999."), { text: "Added Level 2 at 3.5 m." }]);
+      expect(result).toMatchObject({ status: "done", message: "Added Level 2 at 3.5 m." });
+      expect(result.applies[0]?.landed).toBe(true);
+    } finally { await teardown(s); }
+  });
+
   it("checks mode lands an apply when this build verifies what the rehearsal saved", async () => {
     const s = await setup((host) => checksGated(localRehearsal(host)));
     try {
@@ -206,7 +235,8 @@ describe("bim-agent loop", () => {
   it("blocks another model and an altered apply before asking for approval", async () => {
     const s = await setup(() => askPerson(async () => "yes"));
     try {
-      const turns = addLevelTurns(MODEL);
+      // Nothing lands here, so the summary says so (a claimed save would be sent back for correction).
+      const turns = addLevelTurns(MODEL, "Nothing was saved: the apply was refused.");
       turns[4] = { tool: "bim_apply_output", args: (ctx) => ({
         ...(ctx.lastToolAnswer()?.apply_with as { args: Record<string, unknown> }).args, label: "different",
       }) };
@@ -243,6 +273,30 @@ describe("bim-agent loop", () => {
     } finally {
       await teardown(s);
     }
+  });
+});
+
+describe("overstatesSaves", () => {
+  const apply = (landed: boolean, revision: number | null = null) => ({ landed, revision, status: landed ? "saved" : "not_approved" }) as AgentApply;
+
+  it("flags a save or change claimed when nothing landed, and a revision no apply landed at", () => {
+    expect(overstatesSaves("Added Level 2 at 3.5 m.", [])).toBe(true);
+    expect(overstatesSaves("I applied the script.", [apply(false)])).toBe(true);
+    expect(overstatesSaves("Saved at Rev 4.", [apply(true, 3)])).toBe(true);
+    expect(overstatesSaves("Added Level 2 (revision 3).", [apply(false), apply(true, 3)])).toBe(false);
+    expect(overstatesSaves("Added Level 2.", [apply(true, 3)])).toBe(false);
+  });
+
+  it("accepts a summary that says nothing was saved", () => {
+    for (const text of ["It was not applied; nobody approved it.", "Nothing was saved.", "The apply wasn't approved, so Level 2 was never added.", "I could not find a wall to move."]) {
+      expect(overstatesSaves(text, [apply(false)])).toBe(false);
+    }
+  });
+
+  it("states the records in one line", () => {
+    expect(savedOutcome([])).toBe("Recorded outcome: no apply was made, so nothing was saved.");
+    expect(savedOutcome([apply(false)])).toBe("Recorded outcome: nothing was saved (not_approved).");
+    expect(savedOutcome([apply(false), apply(true, 7)])).toBe("Recorded outcome: 1 of 2 applies saved (Rev 7).");
   });
 });
 
