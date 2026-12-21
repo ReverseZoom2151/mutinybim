@@ -18,8 +18,10 @@ import { isPitchedOrLevel, isPumpedEndpoint, isPumpedSegment } from "./pipe/grav
 import { connectorDomainOf } from "./rules";
 import { planDistanceToRun, runsNear } from "./run-index";
 import { gripRoutesDomain } from "./commands";
-import { RUN_DOMAINS, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
+import { RUN_DOMAINS, type MepSystem, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "./types";
+import { serviceBranchesFrom } from "./service-branch";
 import { partLabelOf, runLabel } from "./validate";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Connect into (contract 1.13.0): join one or many open ends (a part's
@@ -39,7 +41,7 @@ export const ROUTING_CONNECT_INTO_FEATURE = "routing:connect_into";
 /** What contract 1.13.0's placeholder refused every request with; round 15 builds the planner and nothing returns it now. */
 export const CONNECT_INTO_NOT_BUILT = "Connect into isn't built yet";
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 /** An open end: a part's connector (its id) or a run's `start` / `end`, as `connect_runs` names one. */
 export const connectIntoSourceSchema = z.object({ elementId: idSchema, port: z.string().min(1).max(40) }).strict();
@@ -199,13 +201,22 @@ function sourceEnd(elements: Elements, source: ConnectIntoSource): SourceEnd | M
 const planLength = (seg: Pick<RunSegment, "start" | "end">) => Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
 
 /** Why this run can't take the end, in words; null when it can. */
-function runRefusal(elements: Elements, end: SourceEnd, seg: RunSegment): string | null {
+/**
+ * A run's open end may join a named run of another system when an add-on lets the end's service leave that one
+ * (`SERVICE_BRANCH_POINT`). Only a named run: "nearest" keeps to the end's own system, so it never picks another system's run.
+ */
+function joinsAcross(elements: Elements, end: SourceEnd, trunkSystem: MepSystem): boolean {
+  const own = end.systemId ? elements[end.systemId] : undefined;
+  return own?.kind === "mep_system" && own.id !== trunkSystem.id && own.systemKind !== trunkSystem.systemKind && serviceBranchesFrom(own.systemKind, trunkSystem.systemKind);
+}
+
+function runRefusal(elements: Elements, end: SourceEnd, seg: RunSegment, named = false): string | null {
   const name = runLabel(elements, seg);
   if (seg.id === end.ownRunId) return `${name} is the run that end belongs to`;
   if (connectorDomainOf(seg.domain) !== end.carries) return `${name} carries ${seg.domain}; ${end.label} takes ${end.carries}`;
   const system = elements[seg.systemId];
   if (system?.kind !== "mep_system") return `${name} has no system`;
-  if (end.systemId ? system.id !== end.systemId : system.systemKind !== end.systemKind) return `${name} is on ${system.name}, a different system from ${end.label}`;
+  if ((end.systemId ? system.id !== end.systemId : system.systemKind !== end.systemKind) && !(named && joinsAcross(elements, end, system))) return `${name} is on ${system.name}, a different system from ${end.label}`;
   if (seg.levelId !== end.levelId) return `${name} is on another level; a branch joins a run on its own level, so pick a run on ${end.label}'s level`;
   if (seg.flex) return `${name} is flexible; join the rigid run it comes off`;
   if (planLength(seg) >= 1 && Math.abs(seg.end.z - seg.start.z) > 1 && !(seg.domain === "pipe" && isPitchedOrLevel(seg))) return `${name} climbs at an angle; join a level, sloped or upright run`;
@@ -224,6 +235,8 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
   const elements = model.elements;
   const system = elements[trunk.systemId];
   if (system?.kind !== "mep_system") return [];
+  const own = end.systemId ? elements[end.systemId] : undefined;
+  const routeSystem = own?.kind === "mep_system" && joinsAcross(elements, end, system) ? own : system;
   const size = end.size ?? end.connectorSizeFor?.(trunk.size) ?? trunk.size;
   const minStraight = model.settings.minStraightMm;
   const from = end.part ? ({ kind: "part", partId: end.part.partId, connectorId: end.part.connectorId } as const) : ({ kind: "run_end", elementId: end.source.elementId, port: end.source.port } as const);
@@ -236,7 +249,8 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     levelId: trunk.levelId,
     domain: trunk.domain,
     size,
-    system: { id: system.id, kind: system.systemKind },
+    // The new piping is on the end's own system when that is another one the trunk takes (a relief line joining the line it relieves).
+    system: { id: routeSystem.id, kind: routeSystem.systemKind },
     from,
     to: { kind: "run_branch" as const, segmentId: trunk.id },
     ...(explicitPumped !== undefined ? { pumped: explicitPumped } : pumped ? { pumped: true } : {}),
@@ -471,7 +485,7 @@ function runsFor(model: ModelState, end: SourceEnd, into: ConnectInto["into"]): 
     // Not on the model (or not sent to a script's run, which can't tell the two apart): refused as not found, by id.
     if (seg === undefined) return { runs: [], refused: `There is no run ${into} on the model to connect into`, missing: into };
     if (seg.kind !== "run_segment") return { runs: [], refused: `There is no straight run ${into} to connect into` };
-    const why = runRefusal(elements, end, seg);
+    const why = runRefusal(elements, end, seg, true);
     return why ? { runs: [], refused: why } : { runs: [seg], refused: null };
   }
   for (const radius of NEAREST_RADII_MM) {

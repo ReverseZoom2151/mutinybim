@@ -1,4 +1,5 @@
 import {
+  annotation3dState,
   buildSheetSceneFor,
   documentIndex,
   evaluateSchedule,
@@ -7,6 +8,7 @@ import {
   scheduleEmptyRow,
   sheetPaper,
   sheetProof,
+  view3dShows,
   viewLevelNames,
   type BimElement,
   type ModelState,
@@ -14,8 +16,10 @@ import {
   type ViewElement,
   type Viewport,
 } from "@permitzip/bim-kernel";
+import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { p3 } from "../../geometry/convex";
 import { clip } from "../format";
+import { elementName } from "../../shapes";
 import type { RuleDef } from "../registry";
 
 /**
@@ -49,7 +53,10 @@ function storeyMatches(storeys: ReadonlyArray<{ name: string; elevationMm: numbe
 function sheetTexts(model: ModelState, sheet: Sheet, projectName: string): string[] {
   // The title block alone: a model holding only the sheet draws its border, title block and nothing else.
   const scene = buildSheetSceneFor({ ...model, elements: { [sheet.id]: sheet } }, sheet.id, { projectName });
-  return scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text.toUpperCase().trim()] : []));
+  const printed = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text.toUpperCase().trim()] : []));
+  // A value wrapped onto two lines still prints whole; one cut short with "…" does not (Print Proof names it).
+  for (const fit of scene.titleBlockFits ?? []) if (fit.fits && fit.lines.length > 1) printed.push(fit.text.toUpperCase().trim());
+  return printed;
 }
 
 export const documentRules: readonly RuleDef[] = [
@@ -126,17 +133,26 @@ export const documentRules: readonly RuleDef[] = [
     scope: "document",
     kinds: ["view"],
     run: (ctx, el) => {
-      if (el.kind !== "view" || el.deleted || el.viewType !== "schedule" || !el.props?.schedule) return;
+      if (el.kind !== "view" || el.deleted || el.viewType !== "schedule") return;
+      // A v2 list schedule (what the builder and documents.schedule write) prints its emptyText ("NONE")
+      // when it has no rows, as a v1 one does (#1292). A form prints its template either way.
+      const v2 = el.props?.scheduleV2;
+      const v1 = v2 ? undefined : el.props?.schedule;
+      if (v2 ? v2.presentation.kind !== "list" : !v1) return;
       if (placedViewports(ctx.model, el.id).length === 0) return;
       let rows: number;
       try {
-        rows = evaluateSchedule(ctx.model, el.props.schedule).rows.length;
+        rows = v2
+          ? openScheduleWithFallback(ctx.model, v2, { viewId: el.id, revision: Number(ctx.model.revision) }).rows().rowKeys.length
+          : v1
+            ? evaluateSchedule(ctx.model, v1).rows.length
+            : 0;
       } catch (err) {
         console.error("[bim-lint] a schedule could not be evaluated", { viewId: el.id, err });
         return;
       }
       if (rows > 0) return;
-      const placeholder = scheduleEmptyRow(el.props.schedule.emptyText);
+      const placeholder = scheduleEmptyRow(v2 ? v2.display.emptyText : v1?.emptyText);
       ctx.emit({ rule: "empty-schedule-on-sheet", severity: "warning", elementIds: [el.id], at: noAt(), message: clip(`Schedule ${el.name} is on a sheet with no rows (it prints ${placeholder ?? "headings only"})`), fix: { tool: "bim_schedule_define", hint: "check its category and filters, or take it off the sheet" } });
     },
   },
@@ -277,6 +293,47 @@ export const documentRules: readonly RuleDef[] = [
         message: clip(stale.message),
         fix: { tool: "bim_run_script", hint: "review the linked detail and update lastReviewedRevision once verified" },
       });
+    },
+  },
+  {
+    id: "annotation-lost-anchor",
+    version: 1,
+    pack: "documents",
+    severity: "warning",
+    title: "A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true",
+    scope: "document",
+    kinds: ["view"],
+    run: (ctx, el: BimElement) => {
+      if (el.kind !== "view" || el.deleted || el.viewType !== "three_d" || !el.props?.camera3d) return;
+      const items = (documentIndex(ctx.model).itemsByOwner.get(el.id) ?? []).filter((it) => !it.deleted);
+      if (items.length === 0) return;
+      const shows = view3dShows(ctx.model, el);
+      const what = (shape: string) => (shape === "text" ? "note" : shape);
+      const named = (ids: readonly string[]) =>
+        ids
+          .map((id) => {
+            const e = ctx.model.elements[id];
+            return e ? elementName(ctx.model.elements, e) || id : id;
+          })
+          .join(", ");
+      for (const item of items) {
+        const state = annotation3dState(ctx.model, el, item, shows);
+        if (state.state === "ok") continue;
+        const why =
+          state.state === "orphaned"
+            ? `${named(state.elementIds)}, which it points at, was deleted`
+            : state.state === "hidden"
+              ? `the view does not draw ${named(state.elementIds)}, which it points at`
+              : "it no longer reads true there (perspective, or it runs at the viewer)";
+        ctx.emit({
+          rule: "annotation-lost-anchor",
+          severity: "warning",
+          elementIds: [item.id, el.id, ...(state.state === "hidden" ? state.elementIds : [])],
+          at: noAt(),
+          message: clip(`A ${what(item.shape)} on 3D view ${el.name} does not print: ${why}`),
+          fix: { tool: "bim_run_script", hint: state.state === "hidden" ? "show the element in the view (it may be hidden, filtered out or outside the crop box), or delete the annotation" : "delete the annotation, or add it again on what replaced the element" },
+        });
+      }
     },
   },
 ];

@@ -8,12 +8,12 @@
  */
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, WALLS_TOP_CONSTRAINT_FEATURE, withUpgradePolicy, type ModelState, type Opening, type Revision } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { building, defineScript, runScript, sliceModel, units, type DoorSpec } from "../src";
+import { building, defineScript, runScript, sliceModel, units, type CasedOpeningSpec, type DoorSpec } from "../src";
 
 const EMPTY: ModelState = { modelId: "pocket-script", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 
-/** One wall with the doors given, run through the kit and applied. */
-async function withDoors(doors: readonly Omit<DoorSpec, "wall">[]): Promise<ModelState> {
+/** One wall with the doors and cased openings given, run through the kit and applied. */
+async function withDoors(doors: readonly Omit<DoorSpec, "wall">[], passages: readonly Omit<CasedOpeningSpec, "wall">[] = []): Promise<ModelState> {
   const script = defineScript({
     kind: "layout",
     reads: { levels: true, kinds: ["wall", "opening"] },
@@ -22,6 +22,7 @@ async function withDoors(doors: readonly Omit<DoorSpec, "wall">[]): Promise<Mode
       const l1 = building.level(ctx, { name: "Level 1", elevation: units.ft(0), id: "L1" });
       const walls = building.walls(ctx, { level: l1, points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }], thickness: units.in(6), height: units.ft(9) });
       for (const d of doors) building.door(ctx, { ...d, wall: walls.element(1) });
+      for (const p of passages) building.opening(ctx, { ...p, wall: walls.element(1) });
     },
   });
   const out = await runScript(script, { slice: sliceModel(EMPTY, script.manifest.reads, [], [ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE]), values: {}, scriptHash: "sha256:pocket-door-test" });
@@ -41,6 +42,20 @@ async function withDoors(doors: readonly Omit<DoorSpec, "wall">[]): Promise<Mode
   );
   return model;
 }
+
+describe("building.opening", () => {
+  beforeAll(() => installFirstPartyAddOns());
+
+  it("reaches the floor unless a sill is given", async () => {
+    const size = { width: units.in(36), height: units.in(84) };
+    const m = await withDoors([], [
+      { id: "c1", along: units.ft(5), ...size },
+      { id: "c2", along: units.ft(12), ...size, sill: units.mm(100) },
+    ]);
+    expect(m.elements.c1).toMatchObject({ openingType: "cased_opening", values: { "opening.sill_mm": 0 } });
+    expect(m.elements.c2).toMatchObject({ openingType: "cased_opening", values: { "opening.sill_mm": 100 } });
+  });
+});
 
 describe("building.door pocket option", () => {
   beforeAll(() => installFirstPartyAddOns());

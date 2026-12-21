@@ -39,15 +39,15 @@ describe("a pocket door in IFC", () => {
     expect(rel && refs(rel, 4)).toContain(door.id);
 
     // The cased opening beside it is no door: it has no leaf, so no operation and no pocket.
+    // It is the opening element nothing fills, so no proxy box stands in the hole.
     expect(ofType(file, "IFCOPENINGELEMENT")).toHaveLength(2);
-    const casing = ofType(file, "IFCBUILDINGELEMENTPROXY").find(p => text(p, 2) === "C1");
-    expect(casing).toBeDefined();
+    expect(ofType(file, "IFCBUILDINGELEMENTPROXY")).toEqual([]);
+    expect(ofType(file, "IFCOPENINGELEMENT").find(p => text(p, 2) === "C1")).toBeDefined();
     const parts = (product: typeof door) => {
       const representation = file.entities.get(ref(product, 6))!;
       return refs(file.entities.get(refs(representation, 2)[0]!)!, 3);
     };
-    expect(parts(casing!)).toHaveLength(3); // jambs and head only
-    expect(parts(door)).toHaveLength(4); // plus one leaf
+    expect(parts(door)).toHaveLength(4); // jambs, head and one leaf
     const plan = importIfc(step, {
       model: hostModel(), referenceId: "ref", sourceKey: "test", sourceId: "v1", label: "Pocket", disciplines: ["architecture"],
     });
@@ -56,10 +56,6 @@ describe("a pocket door in IFC", () => {
     const cased = incoming.find(row => row.openingType === "cased_opening");
     expect(cased).toMatchObject({ mark: "C1", width: 900, height: 2032, offset: 1200, hostId: plan.records.find(row => row.kind === "wall")?.id });
     expect(cased?.values?.[DOOR_POCKET_KEY]).toBeUndefined();
-    const foreign = importIfc(step.replaceAll("Cased openings", "Unrelated proxy"), {
-      model: hostModel(), referenceId: "ref", sourceKey: "test", sourceId: "v1", label: "Generic", disciplines: ["architecture"],
-    });
-    expect(foreign.records.filter(row => row.kind === "opening")).toHaveLength(1);
     expect(incoming.find(row => row.openingType === "door")?.values).toMatchObject({ [DOOR_POCKET_KEY]: true, [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT" });
   });
 

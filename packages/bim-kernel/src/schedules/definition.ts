@@ -1,4 +1,6 @@
-import type { Precision, UnitCode } from "@permitzip/bim-units";
+import { lengthLabelSchema, type LengthLabel } from "../length-label";
+import { z } from "zod";
+import { UNITS, type Precision, type UnitCode } from "@permitzip/bim-units";
 import type { SheetTableGraphics } from "../drawing/table-graphics";
 import { PART_CATEGORY_LABELS } from "../parts";
 import type { FormScheduleDefinition } from "./forms/types";
@@ -94,9 +96,14 @@ export interface ColumnHighlight {
 
 interface ColumnDefBase {
   readonly id: ScheduleColumnId;
-  /** Absent: the field's label. */
+  /** Absent: the field's label. `{unit}` names the unit the cells show: `LENGTH ({unit})` prints `LENGTH (FT)` or `LENGTH (M)`. */
   readonly heading?: string;
-  /** Display unit, overriding the profile for this column. */
+  /**
+   * Display unit, overriding the profile for this column. A unit from the
+   * other system than the profile's reads in its pair, with `precision`
+   * moved to match: a template's `ft` at 2 places prints `m` at 3 on a
+   * metric model (`unitForProfile`, `precisionForUnit` in bim-units).
+   */
   readonly unit?: UnitCode;
   readonly precision?: Precision;
   /** Show a total in group footers and the grand total. Refused when the kind or relationship can't add. */
@@ -128,10 +135,60 @@ export interface ScheduleScope {
   readonly links?: boolean;
 }
 
+export type StaticScheduleAlign = "left" | "center" | "right";
+export type StaticScheduleCellValue = string | number | boolean | LengthLabel | null;
+
+export interface StaticScheduleColumn {
+  readonly key: string;
+  readonly label: string;
+  readonly align?: StaticScheduleAlign;
+  readonly widthMm?: number;
+}
+
+export type StaticScheduleRow = Readonly<Record<string, StaticScheduleCellValue>>;
+
+export interface StaticScheduleSource {
+  readonly kind: "static";
+  readonly columns: readonly StaticScheduleColumn[];
+  readonly rows: readonly StaticScheduleRow[];
+}
+
+/** A static table column's paper width bounds, mm (the same as a list schedule column's stored `widthMm`). */
+export const STATIC_TABLE_COLUMN_MIN_MM = 8;
+export const STATIC_TABLE_COLUMN_MAX_MM = 200;
+
+export const staticScheduleColumnSchema = z
+  .object({
+    key: z.string().trim().min(1).max(80),
+    label: z.string().trim().min(1).max(120),
+    align: z.enum(["left", "center", "right"]).optional(),
+    widthMm: z.number().finite().min(STATIC_TABLE_COLUMN_MIN_MM).max(STATIC_TABLE_COLUMN_MAX_MM).optional(),
+  })
+  .strict();
+
+export const staticScheduleCellValueSchema = z.union([
+  lengthLabelSchema,
+  z.string().max(2000),
+  z.number().finite(),
+  z.boolean(),
+  z.null(),
+]);
+
+export const staticScheduleRowSchema = z.record(z.string().min(1).max(80), staticScheduleCellValueSchema);
+
+export const staticScheduleSourceSchema = z
+  .object({
+    kind: z.literal("static"),
+    columns: z.array(staticScheduleColumnSchema).min(1).max(60).readonly(),
+    rows: z.array(staticScheduleRowSchema).max(2000).readonly(),
+  })
+  .strict();
+
 export type ScheduleSource =
   | { readonly kind: "classes"; readonly classes: readonly string[]; readonly includeSubclasses: boolean; readonly scope?: ScheduleScope }
   | { readonly kind: "related"; readonly from: string; readonly relationship: string; readonly depth?: number }
-  | { readonly kind: "catalog"; readonly catalog: string };
+  | { readonly kind: "catalog"; readonly catalog: string }
+  | StaticScheduleSource;
 
 export type FilterOp = "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
 
@@ -221,7 +278,32 @@ export function normalizeScheduleDefinitionV2(raw: unknown): unknown {
     return id;
   };
 
-  if (Array.isArray(rec.columns)) {
+  if (
+    rec.source &&
+    typeof rec.source === "object" &&
+    !Array.isArray(rec.source) &&
+    (rec.source as Record<string, unknown>).kind === "static" &&
+    Array.isArray((rec.source as Record<string, unknown>).columns) &&
+    (!Array.isArray(rec.columns) || rec.columns.length === 0)
+  ) {
+    const srcCols = (rec.source as { columns: unknown[] }).columns;
+    next.columns = srcCols.flatMap((rawCol) => {
+      if (!rawCol || typeof rawCol !== "object" || Array.isArray(rawCol)) return [];
+      const sc = rawCol as Record<string, unknown>;
+      if (typeof sc.key !== "string" || !sc.key.trim()) return [];
+      const key = sc.key.trim();
+      const label = typeof sc.label === "string" && sc.label.trim() ? sc.label.trim() : key;
+      return [
+        {
+          id: allocColId(key),
+          kind: "field",
+          path: key,
+          heading: label,
+          ...(typeof sc.widthMm === "number" ? { widthMm: sc.widthMm } : {}),
+        },
+      ];
+    });
+  } else if (Array.isArray(rec.columns)) {
     next.columns = rec.columns.map((col) => {
       if (!col || typeof col !== "object" || Array.isArray(col)) return col;
       const c = { ...(col as Record<string, unknown>) };
@@ -341,4 +423,15 @@ export interface ScheduleDefinitionV2 {
   readonly pins?: readonly SchedulePin[];
   /** Optional general notes rendered below the table / grand totals on sheets. */
   readonly footerNotes?: readonly string[];
+}
+
+/**
+ * An old field column may pin its unit only in the heading ("WIDTH (FT)").
+ * Accept only a final parenthesized symbol matching the field's storage unit.
+ * Never guess from a name, free text or a different quantity's symbol.
+ */
+export function scheduleColumnPin(def: ScheduleColumnDef | undefined, fieldUnit: UnitCode | undefined): UnitCode | undefined {
+  if (def?.unit !== undefined || !fieldUnit || !def?.heading) return def?.unit;
+  const symbol = UNITS[fieldUnit]?.symbol.toUpperCase();
+  return symbol && def.heading.trimEnd().endsWith(`(${symbol})`) ? fieldUnit : undefined;
 }

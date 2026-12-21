@@ -38,6 +38,8 @@ describe("Showcase pocket door D201", () => {
     if (passage.kind !== "opening" || door?.kind !== "opening") throw new Error("Missing Showcase pair");
     expect(passage.hostId).toBe(door.hostId);
     expect(OPENING_VOID_ROW.voidOf(passage, model.elements[door.hostId]!, model.elements)?.role).toBe("open");
+    // A passage reaches the floor: its hole starts at the wall's base.
+    expect(Math.min(...OPENING_VOID_ROW.voidOf(passage, model.elements[door.hostId]!, model.elements)!.profile.map((q) => q.y))).toBe(0);
     const context = { elements: model.elements, floorMm: 0 };
     expect(CASED_OPENING_BODY.solids(passage, context)).toHaveLength(3);
     expect(DOOR_BODY.solids(door, context)).toHaveLength(4);

@@ -7,7 +7,7 @@
  * says "Pocket". Fails before the change: there is no pocket parameter, and
  * the door drew as a plain two-panel slider with nothing in the wall.
  */
-import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type PlanGraphic, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, executeCommand, OPENING_CUT_KEYS, withUpgradePolicy, type BimElement, type Command, type ModelState, type PlanGraphic, type Revision } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ARCHITECTURE_FIELD_PROVIDER, ARCHITECTURE_PACK, ARCHITECTURE_PARAMETER_SET, DOOR_OPERATION_KEY, DOOR_PLAN_GRAPHICS, DOOR_POCKET_KEY } from "../src";
 
@@ -24,7 +24,7 @@ function run(commands: readonly Command[]): ModelState {
 }
 
 /** A 6 m wall along x, 200 mm thick, with a 900 mm door D1 centred at 3000 (rough edges at 2550 and 3450). */
-function door(values: Record<string, string | boolean>): ModelState {
+function door(values: Record<string, string | number | boolean>): ModelState {
   return withPackSet(PackSet.create([ARCHITECTURE_PACK]), () =>
     withUpgradePolicy(
       () => true,
@@ -68,6 +68,11 @@ describe("pocket doors", () => {
       [2145, 2550, 40],
       [3450, 3855, 40],
     ]);
+  });
+
+  it("starts the pocket past a frame that fills a hole wider than the door", () => {
+    // The hole reaches 60 mm past the door on the left, so the frame fills 2490..2550 and the leaf runs in beyond it.
+    expect(pockets(door({ [DOOR_OPERATION_KEY]: "SLIDING_TO_LEFT", [DOOR_POCKET_KEY]: true, [OPENING_CUT_KEYS.start]: 60 }))).toEqual([[1680, 2490, 40]]);
   });
 
   it("leaves a plain slider and a swing door without a pocket", () => {
