@@ -7405,8 +7405,8 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_text_note", itemId: "note-g023-duplicates", ownerId: "sheet-g023-audience",
       at: { x: 28, y: 145 }, width: 295, textSize: 3.9, paragraphs: [
         { runs: [{ text: "MODEL COORDINATION  /  DUPLICATE REVIEW", bold: true }] },
-        { runs: [{ text: "Check the four column and base plate pairs on S-604. Each pair shares a footprint by design. Also review uplights at palm trunks and site slabs under mulch islands before removing any duplicates." }] },
-        { runs: [{ text: "One same-service pipe pair runs within 150 mm. Hot water pipes dhw-main-s5 and dhw-riser-s1 overlap for 396 mm. Verify them before counting both." }] },
+        { runs: [{ text: "The south asphalt slab overlaps the east and west mulch islands in plan. Check the intended paving limits before counting materials. An overlap alone does not prove a duplicate." }] },
+        { runs: [{ text: "Hot water pipes dhw-main-s5 and dhw-riser-s1 run within 150 mm of each other for 396 mm. Verify both runs before counting them." }] },
         { runs: [{ text: "Run the duplicate-review example to compare overlapping and separated placements." }] },
       ] },
     { type: "create_text_note", itemId: "note-g023-audience", ownerId: "sheet-g023-audience", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
@@ -7503,8 +7503,8 @@ function buildShowcase(modelId: string): ModelState {
       discipline: "general", group: "Coordination", sortOrder: 812, titleBlock: "ansi_b_mutinybim",
       titleBlockRow: g025GraphicTitleBlockRow,
       fields: { project_name: "Synthetic title review", project_number: "P-SYN-025", contract_number: "AG-SYN-462" } },
-    { type: "add_drawing_item", itemId: "g025-frame", ownerId: "sheet-g025-title", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 230 }] },
-    { type: "add_drawing_item", itemId: "g025-hdr-rule", ownerId: "sheet-g025-title", shape: "line", points: [{ x: 20, y: 40 }, { x: 336, y: 40 }] },
+    { type: "add_drawing_item", itemId: "g025-frame", ownerId: "sheet-g025-title", shape: "rect", points: [{ x: 20, y: 20 }, { x: 336, y: 250 }] },
+    { type: "add_drawing_item", itemId: "g025-hdr-rule", ownerId: "sheet-g025-title", shape: "line", points: [{ x: 20, y: 37 }, { x: 336, y: 37 }] },
     { type: "create_text_note", itemId: "note-g025-title", ownerId: "sheet-g025-title", at: { x: 28, y: 26 }, width: 300, textSize: 3.9,
       paragraphs: [
         { runs: [{ text: "SYNTHETIC COVER AND DRAWING INDEX  •  NOT ISSUED", bold: true }] },
@@ -7557,6 +7557,13 @@ function buildShowcase(modelId: string): ModelState {
       { runs: [{ text: "CHECK A GENERATOR AGAINST ITS SHEETS", bold: true }] },
       { runs: [{ text: "Run sheet-values, then remove its ASSUMED comment and check again to see the typed 28 mm margin flagged." }] },
       { runs: [{ text: "Add M-999 to the @sheet-values line and check again to see an unread sheet flagged." }] },
+    ],
+  }]);
+  m = runCmds(m, [{
+    type: "create_text_note", itemId: "note-g025-ai-check", ownerId: "sheet-g025-title", at: { x: 28, y: 226.5 }, width: 290, textSize: 3.4,
+    paragraphs: [
+      { runs: [{ text: "CHECK AN AI SUMMARY", bold: true }] },
+      { runs: [{ text: "Run ai-summary-check for the saved level names and wall count. It needs no AI service or key. Compare the Ask AI or CLI agent answer at the same revision." }] },
     ],
   }]);
   const reviewedAtRev = m.revision;

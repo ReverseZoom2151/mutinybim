@@ -20,15 +20,23 @@ it("the G-023 note matches what the duplicate checks find", () => {
   const text = JSON.stringify(model.elements["note-g023-duplicates"]);
   // Other sheets can add legitimate candidates. Verify the actual pairs this note names.
   const pairs = footprints.map(f => [...f.elementIds].sort());
-  expect(pairs.filter(ids => ids.some(id => id.startsWith("s604-"))).sort()).toEqual(
-    [1, 2, 3, 4].map(i => [`s604-bp-${i}`, `s604-fc-${i}`]),
-  );
-  expect(pairs).toContainEqual(["a1102-date-palm", "a1102-uplight-4"]);
-  expect(pairs).toContainEqual(["site-slab-asphalt-south", "site-slab-mulch-island-e"]);
-  expect(text).toContain("four column and base plate pairs on S-604");
-  expect(pipes).toHaveLength(1);
-  expect(text).toContain("One same-service pipe pair");
-  expect(pipes.map((f) => f.message).join(" ")).toContain("dhw-main-s5 and dhw-riser-s1 overlap for 396 mm");
+  // A base plate and its column deliberately share a center on S-604.
+  // Check that both are present so a missing seed cannot make this pass.
+  for (const i of [1, 2, 3, 4]) {
+    const plate = `s604-bp-${i}`;
+    const column = `s604-fc-${i}`;
+    expect(model.elements[plate]?.kind).toBe("part");
+    expect(model.elements[column]?.kind).toBe("part");
+    expect(pairs).not.toContainEqual([plate, column]);
+  }
+  expect(text).not.toMatch(/S-604|base plate/i);
+  for (const side of ["e", "w"]) {
+    expect(pairs).toContainEqual(["site-slab-asphalt-south", `site-slab-mulch-island-${side}`]);
+  }
+  expect(text).toContain("south asphalt slab overlaps the east and west mulch islands");
+  const pipe = pipes.find(f => f.elementIds.includes("dhw-main-s5") && f.elementIds.includes("dhw-riser-s1"));
+  expect(pipe?.message).toContain("dhw-main-s5 and dhw-riser-s1 overlap for 396 mm");
+  expect(text).toContain("dhw-main-s5 and dhw-riser-s1 run within 150 mm of each other for 396 mm");
 });
 
 it("the G-023 note prints clear of the sheet's other note", () => {

@@ -46,14 +46,16 @@ export function convexIntersectionArea(subject: readonly PlanPoint[], clip: read
   if (!sign) return 0;
   let out: PlanPoint[] = [...subject];
   for (let i = 0; i < clip.length && out.length > 0; i++) {
-    const a = clip[i]!;
-    const b = clip[(i + 1) % clip.length]!;
+    const a = clip[i];
+    const b = clip[(i + 1) % clip.length];
+    if (!a || !b) throw new RangeError("Missing vertex in clipping polygon.");
     const side = (p: PlanPoint) => sign * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
     const input = out;
     out = [];
     for (let j = 0; j < input.length; j++) {
-      const p = input[j]!;
-      const q = input[(j + 1) % input.length]!;
+      const p = input[j];
+      const q = input[(j + 1) % input.length];
+      if (!p || !q) throw new RangeError("Missing vertex in subject polygon.");
       const sp = side(p);
       const sq = side(q);
       if (sp >= 0) out.push(p);
