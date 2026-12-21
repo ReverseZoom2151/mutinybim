@@ -3499,7 +3499,7 @@ export default defineScript({
     summary: "Review supplied document metadata by exact project, requirement and revision pin. The default v1 can reproduce older receipts. Pick v2 to include declared owners, separate counts for received metadata and unresolved slots, and supplement revision totals. An exact review claim does not make an incomplete read or missing signature evidence a confirmed input. The digest covers this board only; it does not verify signatures, read files or grant authorization.",
     signature: "projectIntakeBoard(input: unknown, version?: 'v1'): ProjectIntakeBoardV1;\n  projectIntakeBoard(input: unknown, version: 'v2'): ProjectIntakeBoardV2",
     example: kitExampleSource("discipline-brief"),
-    topics: ["intake board", "evidence", "document classification", "missing inputs", "missing items", "owner", "unsigned"],
+    topics: ["intake board", "evidence", "document classification", "missing inputs", "missing items", "owner", "unsigned", "unsigned originals", "supplement revisions"],
   },
   {
     name: "documents.portableDisciplineBrief",
