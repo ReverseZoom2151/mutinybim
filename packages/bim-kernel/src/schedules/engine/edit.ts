@@ -1,3 +1,4 @@
+import { quantityValues } from "../../elements/quantity-values";
 import { fromSI } from "@permitzip/bim-units";
 import { parseCommand } from "../../command-core";
 import type { Command } from "../../commands";
@@ -90,7 +91,9 @@ function commandFor(target: FieldWriteTarget, el: BimElement, value: Json, scope
     raw = { type: "set_parameters", id: el.id, scope, values: { [target.name]: value } };
   } else if (target.command === "set_element_values") {
     // A pack parameter: its key has dots, so it is the values key itself, not a nested path.
-    raw = { type: "set_element_values", elementIds: [el.id], values: { [target.argument]: value } };
+    const values = target.valueUnit && (typeof value === "number" || value === null)
+      ? quantityValues(target.argument, value, target.valueUnit) : { [target.argument]: value };
+    raw = { type: "set_element_values", elementIds: [el.id], values };
   } else {
     const key = TARGET_ARGUMENT[target.command];
     if (!key) return { ok: false, reason: `This column is changed with "${target.command}", which a schedule can't send yet. Change it from the element.` };
@@ -103,6 +106,12 @@ function commandFor(target: FieldWriteTarget, el: BimElement, value: Json, scope
     return { ok: false, reason: `That value can't be used here${issue ? `: ${issue.message}` : ""}.` };
   }
   return { ok: true, command: parsed.data };
+}
+
+/** All parts using these types, including instances outside the displayed or filtered schedule. */
+export function partsAffectedByTypeEdit(elements: Elements, typeIds: readonly string[]): string[] {
+  const wanted = new Set(typeIds);
+  return elementsOfKind(elements, "part").filter((p) => wanted.has(p.typeId)).map((p) => p.id);
 }
 
 /**
@@ -128,8 +137,7 @@ export function planFieldEdit(elements: Elements, rowElements: readonly BimEleme
       if (!c.ok) return c;
       commands.push(c.command);
     }
-    const wanted = new Set(typeIds);
-    const affected = elementsOfKind(elements, "part").filter((p) => wanted.has(p.typeId)).map((p) => p.id);
+    const affected = partsAffectedByTypeEdit(elements, typeIds);
     const names = typeIds.map((t) => typeName(elements, t)).join(", ");
     const confirm =
       affected.length > 1 || (affected.length > 0 && typeIds.length > 1)

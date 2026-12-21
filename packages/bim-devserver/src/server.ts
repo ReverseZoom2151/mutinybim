@@ -37,10 +37,13 @@ import { asRevision, branchModelId, buildSheetScene, buildSheetSceneFor, definit
 import { createDemoModel, createPlacedDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { captureSnapshot, issueFromSnapshot, renderSheetPdf } from "@permitzip/bim-sheets";
 import { InMemoryBranchHost, kernelScheduleEvaluator, type SyncHub } from "@permitzip/bim-sync";
+import { LocalMerges, proposeLocalBranch } from "./local-merges";
 import { seedShowcaseCopies } from "./showcase-copies";
+import { seedShowcaseMergedParent } from "./showcase-merged-parent";
+import { seedShowcaseHistory } from "./showcase-history";
 import { DevProposalQueue, seedShowcaseProposals, type EnqueueProposalInput } from "./showcase-proposals";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { createShowcaseDemoModel, SHOWCASE_PROPOSED_BRANCH } from "@permitzip/bim-first-party/seed";
 import { installOptInPacks } from "@permitzip/bim-editor/contracts/building-model/installed-packs";
 import { loadLocalOptInAddOns } from "../../bim-mcp/src/local/opt-in";
 import { AnalyticalDesignDaySolver, compileModelToEpJson, extractThermalEnvelopeAndAssumptions, HttpThermalSolver, validateEpJsonDocument } from "../../bim-pack-thermal/src";
@@ -52,6 +55,8 @@ import { enlargedPlansDemoModel } from "./enlarged-plans-demo";
 import { createMechanicalDetailsDemoModel } from "./mechanical-details-demo";
 import type { LocalFirmParts } from "./firm-parts";
 import type { localDrawingSets } from "./drawing-sets";
+import { createLocalLibraryHandler } from "./local-library";
+import { createLocalSiteContextHandler } from "./local-site-context";
 
 // The kernel carries no trade: gas, plumbing and air systems are first-party add-ons, installed before any model is built.
 installFirstPartyAddOns();
@@ -59,8 +64,12 @@ installFirstPartyAddOns();
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../../..");
 const port = Number(process.env.BIM_DEV_PORT ?? 3095);
+let boundPort = port;
 const RENDERER = "mutinybim-devserver/0.2 pdf-lib/1.17.1";
 const ISSUE_DIR = process.env.BIM_ISSUE_DIR ?? "/tmp/mutinybim-issued/dev";
+const LOCAL_LIBRARY_DIR = process.env.BIM_DEV_LIBRARY_DIR ?? path.join(tmpdir(), "mutinybim-dev-library");
+const localLibraryHandler = createLocalLibraryHandler(LOCAL_LIBRARY_DIR);
+const localSiteContextHandler = createLocalSiteContextHandler();
 
 /** 7301 Demo Site: the demo system placed inside the linked architecture (same origin as the feasibility site model). */
 const SITE_7301_ORIGIN = { x: 119_500, y: -26_000 } as const;
@@ -127,10 +136,20 @@ const startingModel =
                     ? firmPartsDemo(process.env.BIM_DEV_MODEL)
                     : createDemoModel("f-a-demo");
 // Main plus branches, versions and copies, all in memory (bim-sync's in-memory branch host).
-const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() });
+const localMerges = process.env.BIM_DEV_AUTHORITY_URL ? null : new LocalMerges(startingModel.modelId);
+/** The model's mesh files on this computer (`mesh-files.ts`), once the editor is served. */
+let meshFiles: import("./mesh-files").LocalMeshFiles | null = null;
+const models = await InMemoryBranchHost.start(startingModel, { schedules: kernelScheduleEvaluator() }, localMerges);
 // The Showcase Campus opens with working copies (a private MEP option, a contractor coordination copy, an owner review copy).
 if (process.env.BIM_DEV_MODEL === "showcase" && process.env.BIM_DEV_SHOWCASE_COPIES !== "0") {
   const copies = await seedShowcaseCopies(models);
+  // G-708 step 11: an open branch whose parent already merged into Main.
+  await seedShowcaseMergedParent(models);
+  if (localMerges && process.env.BIM_DEV_SHOWCASE_HISTORY !== "0") {
+    await seedShowcaseHistory(models);
+    // Showcase G-709: one seeded branch waits for merge approval, so the Branch menu shows its badge.
+    await proposeLocalBranch(models, localMerges, SHOWCASE_PROPOSED_BRANCH, { id: "jo", name: "Jo Patel", kind: "human" });
+  }
   if (copies.length > 0) console.log("[bim-devserver] showcase working copies", copies.map((c) => `${c.name} (${c.modelId})`));
 }
 const { sequencer, hub } = models.main;
@@ -184,7 +203,7 @@ const editor: EditorDemo | null =
     : createEditorDemo({
         mainModelId: async () => landingModel,
         authority: async (branch) => {
-          const url = `ws://127.0.0.1:${port}/sync`;
+          const url = `ws://127.0.0.1:${boundPort}/sync`;
           if (branch === null) return { url, modelId: mainModelId };
           if (!isBranchId(branch)) return { error: "That branch address isn't usable. Pick the branch again from the Branch list." };
           return { url, modelId: branchModelId(mainModelId, branch), mainModelId, branchId: branch };
@@ -252,9 +271,9 @@ async function exportPdf(res: ServerResponse) {
 }
 
 /** Which model server the editor page opens, and the sign-in it presents there. */
-async function demoConfig(res: ServerResponse, url: URL, firmParts: LocalFirmParts | null, drawingSets: boolean): Promise<void> {
+async function demoConfig(res: ServerResponse, url: URL, firmParts: LocalFirmParts | null, drawingSets: boolean, linkedModels: boolean): Promise<void> {
   if (nativeSignIn) return send(res, 200, "application/json", JSON.stringify({ authority: "native", authorityUrl: externalAuthority }));
-  if (!externalAuthority || !signInUrl) return send(res, 200, "application/json", JSON.stringify({ authority: "in-process", firmPartsId: firmParts?.id, drawingSets }));
+  if (!externalAuthority || !signInUrl) return send(res, 200, "application/json", JSON.stringify({ authority: "in-process", firmPartsId: firmParts?.id, drawingSets, linkedModels }));
   const name = (url.searchParams.get("name") ?? "You").slice(0, 60);
   const answer = await fetch(`${signInUrl}/token?name=${encodeURIComponent(name)}`);
   if (!answer.ok) {
@@ -299,8 +318,26 @@ async function serveFirmParts(req: IncomingMessage, res: ServerResponse, url: UR
   return json(result.status, result.body);
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null, drawingSets: ReturnType<typeof localDrawingSets> | null) {
+type LinkedModelsHandler = ReturnType<import("./linked-models").LocalLinkedModels["handler"]>;
+
+async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () => Promise<string>, css: string, firmParts: LocalFirmParts | null, drawingSets: ReturnType<typeof localDrawingSets> | null, linkedModels: LinkedModelsHandler | null, proposeChanges: LinkedModelsHandler | null) {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+  if (url.pathname === "/api/part-preview") {
+    res.setHeader("cache-control", "no-store");
+    res.setHeader("content-type", "application/json");
+    const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
+    if (!drawingSets || !loopback || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+      || !req.headers["x-part-user"] || req.headers.host !== url.host || req.headers.origin !== url.origin) {
+      res.statusCode = 403;
+      res.end(JSON.stringify({ error: "Preview requires the local editor on localhost." }));
+      return;
+    }
+    const { localPartPreview } = await import("./part-preview");
+    const answer = await localPartPreview(req, root);
+    res.statusCode = answer.status;
+    res.end(JSON.stringify(answer.body));
+    return;
+  }
   if (nativeSignIn && req.method === "GET" && url.pathname === "/auth/native/callback" && editor) {
     res.setHeader("referrer-policy", "no-referrer");
     res.setHeader("cache-control", "no-store");
@@ -322,9 +359,30 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     req.pipe(forward);
     return;
   }
-  if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null);
+  if (meshFiles && (await meshFiles.handle(req, res, url))) return;
+  if (req.method === "GET" && url.pathname === "/demo-config.json") return demoConfig(res, url, firmParts, drawingSets !== null, linkedModels !== null);
+  if (localMerges && url.pathname === "/api/dev/merges" && req.method === "POST") {
+    const answer = (status: number, data: unknown) => send(res, status, "application/json", JSON.stringify(data));
+    if (req.headers["content-type"]?.split(";")[0]?.trim() !== "application/json") return answer(415, { error: "Use JSON to review a merge." });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > 16 * 1024 * 1024) return answer(413, { error: "The proposal exceeds the local review limit." });
+      chunks.push(chunk);
+    }
+    try {
+      return answer(200, localMerges.handle(JSON.parse(Buffer.concat(chunks).toString("utf8"))));
+    } catch (err) {
+      return answer(400, { error: err instanceof Error ? err.message.slice(0, 350) : "Could not review this merge." });
+    }
+  }
   if (firmParts && url.pathname === "/api/bim/library/part-types") return serveFirmParts(req, res, url, firmParts);
+  if (await localLibraryHandler(req, res, url)) return;
+  if (await localSiteContextHandler(req, res, url)) return;
   if (drawingSets && await drawingSets(req, res, url)) return;
+  if (linkedModels && await linkedModels(req, res, url)) return;
+  if (proposeChanges && await proposeChanges(req, res, url)) return;
   if (req.method === "GET" && url.pathname === "/feasibility") return send(res, 200, "text/html; charset=utf-8", INDEX_HTML);
   if (req.method === "GET" && url.pathname === "/feasibility/client.js") return send(res, 200, "text/javascript", await clientJs());
   if (req.method === "GET" && url.pathname === "/feasibility/viewer.css") return send(res, 200, "text/css", css);
@@ -353,6 +411,12 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
     const { readFile } = await import("node:fs/promises");
     const png = await readFile(path.join(root, "packages/bim-viewer/assets", brand[1]));
     return send(res, 200, "image/png", png, { "cache-control": "public, max-age=86400" });
+  }
+  if (req.method === "GET" && url.pathname === "/media/showcase-flythrough-theme.ogg") {
+    // The Showcase flythrough's synthetic soundtrack (packages/bim-devserver/assets/README.md).
+    const { readFile } = await import("node:fs/promises");
+    const ogg = await readFile(path.join(root, "packages/bim-devserver/assets/showcase-flythrough-theme.ogg"));
+    return send(res, 200, "audio/ogg", ogg, { "cache-control": "public, max-age=86400" });
   }
   if (req.method === "GET" && url.pathname === "/favicon.ico") {
     const { readFile } = await import("node:fs/promises");
@@ -605,7 +669,7 @@ async function main() {
   const { readFile } = await import("node:fs/promises");
   const css = await readFile(path.join(root, "packages/bim-viewer/src/viewer.css"), "utf8");
   let cached: string | null = null;
-  const clientJs = async () => {
+  const rebuildViewer = async () => {
     // Rebuild on each request in dev so edits show up on reload.
     try {
       cached = await bundleClient();
@@ -615,17 +679,48 @@ async function main() {
     }
     return cached;
   };
-  await clientJs();
+  // The editor never requests /feasibility/client.js. Keep its unrelated
+  // build off the startup path, and share it between simultaneous viewers.
+  let viewerBuild: Promise<string> | undefined;
+  const clientJs = () => viewerBuild ??= rebuildViewer().finally(() => { viewerBuild = undefined; });
 
   const catalogPath = process.env.BIM_DEV_FIRM_PARTS_DB;
   const firmParts = catalogPath && !externalAuthority ? new (await import("./firm-parts")).LocalFirmParts(catalogPath) : null;
   // Keep the standalone project's saved sets across starts, separate from other checkouts' demos.
   const drawingSetsDir = process.env.BIM_DEV_DRAWING_SETS_DIR ?? path.join(tmpdir(), "mutinybim-drawing-sets", createHash("sha256").update(root).digest("hex").slice(0, 16));
   const drawingSets = editor && !externalAuthority
-    ? (await import("./drawing-sets")).localDrawingSets(drawingSetsDir, mainModelId, async (id) => Boolean(await models.open(id)))
+    ? (await import("./drawing-sets")).localDrawingSets(drawingSetsDir, mainModelId, (id) => models.open(id))
+    : null;
+  // Linked IFC files and their 3D conversions, kept in one folder per checkout (BIM_DEV_LINKED_DIR to choose it).
+  const linkedDir = process.env.BIM_DEV_LINKED_DIR ?? path.join(tmpdir(), "mutinybim-linked-models", createHash("sha256").update(root).digest("hex").slice(0, 16));
+  const linkedStore = editor && !externalAuthority
+    ? new (await import("./linked-models")).LocalLinkedModels({ dir: linkedDir, servesProject: (id) => id === mainModelId })
+    : null;
+  // A folder that can't be set up turns linking off (the store logs why); the rest of the demo runs.
+  const linkedModels = linkedStore && await linkedStore.available() ? linkedStore.handler() : null;
+  if (linkedModels) console.log(`[bim-devserver] linked IFC files are kept in ${linkedDir} (unlinking keeps them and nothing there is deleted automatically; delete the folder to free the space)`);
+  // Mesh files (an imported object's exact shape) beside the linked files, served to the editor by digest.
+  meshFiles = editor && !externalAuthority ? (await import("./mesh-files")).localMeshFiles(linkedDir) : null;
+  // Propose changes from a linked file: read it, then land what converts on a new branch of Main (as the model server does).
+  const proposeChanges = linkedStore && linkedModels
+    ? new (await import("./local-proposals")).LocalProposals({
+      source: (projectId, referenceId) => linkedStore.proposalSource(projectId, referenceId),
+      servesProject: (id) => id === mainModelId,
+      mainHead: () => models.main.sequencer.head(),
+      landDeps: () => ({
+        createBranch: (input) => models.registry.create({ baseModelId: mainModelId, ...input }),
+        closeBranch: async (id) => void (await models.registry.close(id)),
+        openBranch: async (id) => {
+          const served = await models.open(id);
+          if (!served) throw new Error(`branch ${id} isn't served`);
+          return served.sequencer;
+        },
+        ...(meshFiles ? { meshFiles } : {}),
+      }),
+    }).handler()
     : null;
   const server = createServer((req, res) => {
-    handle(req, res, clientJs, css, firmParts, drawingSets).catch((err) => {
+    handle(req, res, clientJs, css, firmParts, drawingSets, linkedModels, proposeChanges).catch((err) => {
       console.error("[bim-devserver] request failed", { path: req.url?.split("?")[0], err });
       send(res, 500, "text/plain", "Server error: see devserver log");
     });
@@ -686,6 +781,7 @@ async function main() {
   server.listen({ port, host: listenHost }, () => {
     const address = server.address();
     const listenPort = typeof address === "object" && address ? address.port : port;
+    boundPort = listenPort;
     if (editor) {
       if (nativeSignIn) console.log("[bim-devserver] Native sign-in ready. Open a served model at the configured editor origin.");
       else console.log(`[bim-devserver] MutinyBIM editor at http://127.0.0.1:${listenPort}/m/${encodeURIComponent(mainModelId)}?view=plan  (open twice with &name=Priya and &name=Avery to edit together)`);
