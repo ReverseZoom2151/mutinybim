@@ -1,4 +1,8 @@
 import type { BuiltinPartTypeRow, Dim, LibraryEntry, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive } from "@permitzip/bim-kernel";
+import { mechanicalProducts } from "./products";
+import { ventilationFamilies } from "./ventilation-products";
+import { coolingFamilies } from "./cooling-products";
+import { smallAirTerminals } from "./small-air-terminals";
 
 /**
  * Starter mechanical types (ceiling air terminals, packaged rooftop units,
@@ -39,7 +43,7 @@ function cross(w: string, d: string): SymbolPrimitive[] {
 }
 
 function power(id: string, z: Dim, voltage: Dim, poles: number, load: Dim): PartConnector {
-  return { id, label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
+  return { id, label: "Power", domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
 }
 
 const innerFace: SymbolPrimitive = { kind: "rect", center: [0, 0], size: [{ param: "face_size", scale: 0.6 }, { param: "face_size", scale: 0.6 }] };
@@ -62,6 +66,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
           label: "Neck",
           domain: "duct",
           systemKind: system,
+          flowDirection: system === "supply_air" ? "in" : "out",
           position: [0, 0, 150],
           direction: [0, 0, 1],
           shape: "round",
@@ -105,8 +110,8 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
       typeValues: { length: 2300, width: 1400, height: 1100, cooling_tons: 5, supply_cfm: 2000, heating_btuh: 115000, voltage: 460, mca: 14, mocp: 20, weight: 950 },
       instanceParams: [text("serves", "Serves"), text("curb", "Roof curb")],
       connectors: [
-        { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", position: [-400, 0, 0], direction: [0, 0, -1], shape: "rect", width: 24 * IN, height: 12 * IN, endType: "mechanical.flanged", flow: p("supply_cfm") },
-        { id: "return", label: "Return", domain: "duct", systemKind: "return_air", position: [400, 0, 0], direction: [0, 0, -1], shape: "rect", width: 24 * IN, height: 14 * IN, endType: "mechanical.flanged", flow: p("supply_cfm") },
+        { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", position: [-400, 0, 0], direction: [0, 0, -1], shape: "rect", width: 24 * IN, height: 12 * IN, endType: "mechanical.flanged", flow: p("supply_cfm"), flowDirection: "out", role: "source" },
+        { id: "return", label: "Return", domain: "duct", systemKind: "return_air", position: [400, 0, 0], direction: [0, 0, -1], shape: "rect", width: 24 * IN, height: 14 * IN, endType: "mechanical.flanged", flow: p("supply_cfm"), flowDirection: "in", role: "source" },
         power("power", p("height"), p("voltage"), 3, 11000),
       ],
       geometry: [bodyBox("length", "width", "height")],
@@ -130,7 +135,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
       typeValues: { ...RTU.definition.typeValues, outdoor_cfm: 400 },
       connectors: [
         ...RTU.definition.connectors,
-        { id: "outdoor_air", label: "Outdoor air", domain: "duct", systemKind: "outside_air", position: [half("length"), 0, { param: "height", scale: 0.55 }], direction: [1, 0, 0], shape: "rect", width: 30 * IN, height: 12 * IN, endType: "mechanical.flanged", flow: p("outdoor_cfm"), flowDirection: "in", intake: "hood" },
+        { id: "outdoor_air", label: "Outdoor air", domain: "duct", systemKind: "outside_air", position: [half("length"), 0, { param: "height", scale: 0.55 }], direction: [1, 0, 0], shape: "rect", width: 30 * IN, height: 12 * IN, endType: "mechanical.flanged", flow: p("outdoor_cfm"), flowDirection: "in", role: "load", intake: "hood" },
       ],
     },
   };
@@ -153,8 +158,8 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
       typeValues: { length: 700, diameter: 420, duct_diameter: 10 * IN, airflow: 800, static_pressure: 0.75, motor_hp: 0.5, voltage: 120 },
       instanceParams: [text("serves", "Serves")],
       connectors: [
-        { id: "inlet", label: "Inlet", domain: "duct", systemKind: "exhaust_air", position: [neg("length"), 0, 0], direction: [-1, 0, 0], shape: "round", diameter: p("duct_diameter"), endType: "mechanical.slip", flow: p("airflow") },
-        { id: "outlet", label: "Outlet", domain: "duct", systemKind: "exhaust_air", position: [half("length"), 0, 0], direction: [1, 0, 0], shape: "round", diameter: p("duct_diameter"), endType: "mechanical.slip", flow: p("airflow") },
+        { id: "inlet", label: "Inlet", domain: "duct", systemKind: "exhaust_air", position: [neg("length"), 0, 0], direction: [-1, 0, 0], shape: "round", diameter: p("duct_diameter"), endType: "mechanical.slip", flow: p("airflow"), flowDirection: "in", role: "source" },
+        { id: "outlet", label: "Outlet", domain: "duct", systemKind: "exhaust_air", position: [half("length"), 0, 0], direction: [1, 0, 0], shape: "round", diameter: p("duct_diameter"), endType: "mechanical.slip", flow: p("airflow"), flowDirection: "out", role: "source" },
         power("power", half("diameter"), p("voltage"), 1, 600),
       ],
       geometry: [{ kind: "cylinder", center: [0, 0, 0], radius: half("diameter"), height: p("length"), axis: "x" }],
@@ -173,7 +178,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
       typeName: '10" round, 800 CFM',
       typeParams: [...INLINE_FAN.definition.typeParams, num("outdoor_cfm", "Outdoor airflow", "cfm", { min: 0 })],
       typeValues: { ...INLINE_FAN.definition.typeValues, outdoor_cfm: 800 },
-      connectors: INLINE_FAN.definition.connectors.map((c): PartConnector => (c.domain !== "duct" ? c : { ...c, systemKind: "outside_air", flow: p("outdoor_cfm"), flowDirection: c.id === "inlet" ? "in" : "out" })),
+      connectors: INLINE_FAN.definition.connectors.map((c): PartConnector => (c.domain !== "duct" ? c : { ...c, systemKind: "outside_air", flow: p("outdoor_cfm"), flowDirection: c.id === "inlet" ? "in" : "out", role: "source" })),
     },
   };
 
@@ -194,8 +199,8 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
       typeValues: { length: 900, width: 500, height: 300, inlet_diameter: 8 * IN, heater_kw: 3, voltage: 277 },
       instanceParams: [num("max_cfm", "Maximum airflow", "cfm", { min: 0, max: 5000, default: 600 }), num("min_cfm", "Minimum airflow", "cfm", { min: 0, max: 5000, default: 180 }), text("zone", "Zone")],
       connectors: [
-        { id: "inlet", label: "Inlet", domain: "duct", systemKind: "supply_air", position: [neg("length"), 0, 0], direction: [-1, 0, 0], shape: "round", diameter: p("inlet_diameter"), endType: "mechanical.slip", flow: p("max_cfm") },
-        { id: "outlet", label: "Discharge", domain: "duct", systemKind: "supply_air", position: [half("length"), 0, 0], direction: [1, 0, 0], shape: "rect", width: 14 * IN, height: 10 * IN, endType: "mechanical.flanged", flow: p("max_cfm") },
+        { id: "inlet", label: "Inlet", domain: "duct", systemKind: "supply_air", position: [neg("length"), 0, 0], direction: [-1, 0, 0], shape: "round", diameter: p("inlet_diameter"), endType: "mechanical.slip", flow: p("max_cfm"), flowDirection: "in", role: "load" },
+        { id: "outlet", label: "Discharge", domain: "duct", systemKind: "supply_air", position: [half("length"), 0, 0], direction: [1, 0, 0], shape: "rect", width: 14 * IN, height: 10 * IN, endType: "mechanical.flanged", flow: p("max_cfm"), flowDirection: "out", role: "source" },
         power("power", half("height"), p("voltage"), 1, 3000),
       ],
       geometry: [{ kind: "box", center: [0, 0, 0], size: [p("length"), p("width"), p("height")] }],
@@ -219,16 +224,19 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
     },
   };
 
+  const generic = [
+    ceilingTerminal("builtin:supply-diffuser-24@1", '24x24, 8" neck', "supply_air", 24, 8, 150),
+    ceilingTerminal("builtin:return-grille-24@1", '24x24, 12" neck', "return_air", 24, 12, 400),
+    ceilingTerminal("builtin:exhaust-grille-12@1", '12x12, 6" neck', "exhaust_air", 12, 6, 75),
+    RTU_V2,
+    INLINE_FAN,
+    INLINE_FAN_OA,
+    VAV_V2,
+    // Small diffusers, sidewall registers, return filter grilles, wall caps and intake hoods (small-air-terminals.ts).
+    ...smallAirTerminals(version),
+  ];
   return {
-    offered: [
-      ceilingTerminal("builtin:supply-diffuser-24@1", '24x24, 8" neck', "supply_air", 24, 8, 150),
-      ceilingTerminal("builtin:return-grille-24@1", '24x24, 12" neck', "return_air", 24, 12, 400),
-      ceilingTerminal("builtin:exhaust-grille-12@1", '12x12, 6" neck', "exhaust_air", 12, 6, 75),
-      RTU_V2,
-      INLINE_FAN,
-      INLINE_FAN_OA,
-      VAV_V2,
-    ],
+    offered: [...generic, ...mechanicalProducts(generic), ...ventilationFamilies(version), ...coolingFamilies(version)],
     superseded: [RTU, VAV],
   };
 }

@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * MutinyBIM layer guard (KERNEL-FOUNDATION §2, MIGRATION-PLAN §2).
  *
@@ -173,7 +174,7 @@ const isCommandModule = (f: string) => {
   const p = kernelPath(f);
   return p !== null && p !== "command-core.ts" && (p === "commands.ts" || p.startsWith("commands/") || /(^|\/)commands\.ts$/.test(p) || /-commands\.ts$/.test(p));
 };
-const UPPER_PACKAGES = ["bim-calc", "bim-lint", "bim-sheets", "bim-sync", "bim-library", "bim-ui", "bim-viewer", "bim-viewer-3d", "bim-grid", "bim-schedules-ui", "bim-devserver", "bim-mcp", "bim-mcp-packs", "bim-script-runner", "bim-cli"];
+const UPPER_PACKAGES = ["bim-agent", "bim-ai", "bim-calc", "bim-lint", "bim-sheets", "bim-sync", "bim-library", "bim-ui", "bim-viewer", "bim-viewer-3d", "bim-grid", "bim-schedules-ui", "bim-devserver", "bim-mcp", "bim-mcp-packs", "bim-script-runner", "bim-cli", "bim-object-store"];
 const packageOf = (f: string) => f.match(/^packages\/(bim-[a-z0-9-]+)\//)?.[1] ?? (f.startsWith("services/bim-authority/") ? "bim-authority" : null);
 
 const LAYER_RULES: readonly LayerRule[] = [
@@ -221,6 +222,12 @@ const LAYER_RULES: readonly LayerRule[] = [
     why: "packages and the model server import the kernel through @permitzip/bim-kernel (or a subpath in its exports), never a relative path into its src",
     from: (f) => !inKernel(f),
     to: (t, relative) => inKernel(t) && relative,
+  },
+  {
+    id: "library-core-imports-no-engines",
+    why: "bim-library core keeps calculation and formula engines (bim-calc, bim-formula) behind injected adapters (bim-calc.ts, bim-formula.ts)",
+    from: (f) => packageOf(f) === "bim-library" && f !== "packages/bim-library/src/bim-formula.ts" && f !== "packages/bim-library/src/bim-calc.ts",
+    to: (t) => ["bim-calc", "bim-formula"].includes(packageOf(t) ?? ""),
   },
 ];
 
@@ -301,9 +308,11 @@ describe("MutinyBIM import layers", () => {
     const bad = new Map(graph);
     bad.set(`${K}registry/types.ts`, [...(graph.get(`${K}registry/types.ts`) ?? []), `${K}routing/commands.ts`]);
     bad.set("packages/bim-units/src/index.ts", [...(graph.get("packages/bim-units/src/index.ts") ?? []), `${K}index.ts`]);
+    bad.set("packages/bim-library/src/items/demand-profile.ts", [...(graph.get("packages/bim-library/src/items/demand-profile.ts") ?? []), "packages/bim-calc/src/index.ts"]);
     const failures = ratchet(cycleGroups(bad), layerViolations(bad, relativeEdges), baseline).failures;
     expect(failures.some((f) => f.startsWith("schema-imports-no-domain") && f.endsWith(`${K}registry/types.ts -> ${K}routing/commands.ts`))).toBe(true);
     expect(failures.some((f) => f.startsWith("primitives-import-no-kernel"))).toBe(true);
+    expect(failures.some((f) => f.startsWith("library-core-imports-no-engines"))).toBe(true);
   });
 
   it("finds a deliberately added two-file cycle", () => {

@@ -110,6 +110,16 @@ export interface EditorFirmLibraryPort {
   /** The firm's schedule templates. Body: `{ canWrite, firm: [...] }`; 401/403 when the person can't read them. */
   scheduleTemplates(): Promise<EditorDataAnswer>
   saveScheduleTemplate(input: { readonly kind: string; readonly name: string; readonly template: unknown; readonly makeDefault: boolean }): Promise<EditorDataAnswer>
+  /** Optional hosted visual asset catalog (personal, firm, and community `.glb` assets). Body: `{ assets: [...] }`. */
+  listVisualAssets?(query?: { readonly scope?: 'personal' | 'firm' | 'community' | 'all'; readonly domain?: string; readonly text?: string }): Promise<EditorDataAnswer>
+  /** Save a visual asset metadata record + storage key to the hosted library. */
+  saveVisualAsset?(input: { readonly scope: 'personal' | 'firm' | 'community'; readonly asset: unknown }): Promise<EditorDataAnswer>
+  /** Optional hosted custom PBR materials catalog (personal, firm, and community). Body: `{ materials: [...] }`. */
+  listCustomMaterials?(query?: { readonly scope?: 'personal' | 'firm' | 'community' | 'all'; readonly category?: string; readonly text?: string }): Promise<EditorDataAnswer>
+  /** Save a custom PBR material definition to the hosted library. */
+  saveCustomMaterial?(input: { readonly scope: 'personal' | 'firm' | 'community'; readonly material: unknown }): Promise<EditorDataAnswer>
+  /** Upload a binary `.glb` or PBR texture blob into content-addressed storage. Body: `{ key, url, sha256, byteSize, contentType }`. */
+  uploadLibraryBlob?(input: { readonly filename: string; readonly contentType: string; readonly bytes: Uint8Array }): Promise<EditorDataAnswer>
 }
 
 /** One confirmed edit intent. Keep this entire request for retries until the library answers. */
@@ -166,6 +176,8 @@ export interface EditorTitleBlocksPort {
 
 /** Print set and Issue set: the host prints and issues, and keeps the set's history. */
 export interface EditorDrawingSetsPort {
+  /** The issue log only. No drawing comparison is needed to browse revisions. */
+  history?(input: { readonly projectId: string; readonly modelId: string }): Promise<EditorDataAnswer>
   /** Body: `{ check, history, codeCheck? }`. */
   status(input: { readonly projectId: string; readonly modelId: string; readonly sheets?: readonly string[] }): Promise<EditorDataAnswer>
   print(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly sheets?: readonly string[]; readonly title?: string } }): Promise<EditorDataAnswer>
@@ -372,6 +384,12 @@ export interface EditorReferencesPort {
   bytes(input: { readonly url: string }, options?: EditorRequestOptions): Promise<EditorFileAnswer>
   /** A reference's element parameters, or the devices its IFC left out, at a `url` built from `revitParametersUrl`. Body: `{ available, ... }`. */
   read(input: { readonly url: string }, options?: EditorRequestOptions): Promise<EditorDataAnswer>
+  /**
+   * A mesh file the model names, by its digest (`sha384:<hex>`): an imported object's exact shape, kept beside the
+   * model. The editor checks it against the digest before drawing it. Absent: this host keeps none, and parts shaped
+   * by one say their file isn't loaded.
+   */
+  meshFile?(input: { readonly digest: string }, options?: EditorRequestOptions): Promise<EditorFileAnswer>
 }
 
 /** One person's memory of each view on a project: where they left each 3D view, and whether each view opens on the live model or its printed drawing. */
@@ -409,9 +427,38 @@ export interface EditorModelMembersPort {
   change(modelId: string, input: { personId: string; expectedRole: EditorMemberRole | null; role: EditorMemberRole | null }): Promise<EditorDataAnswer>
 }
 
+export type EditorSiteContextLayer = 'buildings' | 'terrain' | 'imagery'
+
+/**
+ * Host-owned georeferenced site-context provider port (OSM / Overture
+ * footprints, DEM terrain grids, and ortho aerial tiles). Hosts proxy live GIS
+ * providers or serve deterministic local context without leaking network calls
+ * into the kernel.
+ */
+export interface EditorSiteContextPort {
+  /**
+   * Fetch georeferenced site context centered on `(latitudeDeg, longitudeDeg)`
+   * within `radiusM`. Body: `{ buildingsGeoJson?, demGrid?, imagery?, attribution?, provider?, previewOnly? }`.
+   * Set previewOnly when any layer is simulated, including partial fallbacks.
+   */
+  fetchContext(
+    input: {
+      readonly latitudeDeg: number
+      readonly longitudeDeg: number
+      readonly radiusM: number
+      readonly layers: readonly EditorSiteContextLayer[]
+      readonly elevationMm?: number
+    },
+    options?: EditorRequestOptions,
+  ): Promise<EditorDataAnswer>
+}
+
 /** Everything the editor asks of a host's server. Every port is optional. */
 export interface EditorDataHost {
+  /** Explicit showcase fixture switch. Absent on real projects, including external models. */
+  readonly sampleDecisionTemplates?: boolean
   readonly modelMembers?: EditorModelMembersPort
+  readonly siteContext?: EditorSiteContextPort
   readonly blocks?: EditorBlocksPort
   readonly threadBranch?: EditorThreadBranchPort
   readonly codeStudy?: EditorCodeStudyPort
@@ -423,15 +470,24 @@ export interface EditorDataHost {
   readonly levels?: EditorLevelsPort
   readonly titleBlocks?: EditorTitleBlocksPort
   readonly drawingSets?: EditorDrawingSetsPort
+  /** Save an explicitly selected render to the current model's shared files. */
+  readonly saveRender?: (file: File, signal: AbortSignal) => Promise<void>
   readonly sheetImages?: EditorSheetImagesPort
   readonly linkedModels?: EditorLinkedModelsPort
   readonly layoutPrefs?: EditorLayoutPrefsPort
   readonly modelSchedules?: EditorModelSchedulesPort
   readonly schedulePrefs?: EditorSchedulePrefsPort
+  /** Original drawings that the editor can parse with the same CAD/vector PDF reader as local files. */
+  readonly drawingFiles?: {
+    list(projectId: string, signal: AbortSignal): Promise<readonly { id: string; name: string }[]>
+    read(projectId: string, id: string): Promise<Blob>
+  }
   readonly underlays?: EditorUnderlaysPort
   readonly routeDefaults?: EditorRouteDefaultsPort
   readonly costSource?: EditorCostSourcePort
   readonly responsibilities?: EditorResponsibilitiesPort
+  /** Optional collaboration on the same merge records as responsibilities. */
+  readonly pullRequests?: import('@permitzip/bim-sync').PullRequestPort
   readonly changeOrders?: EditorChangeOrdersPort
   readonly codeChange?: EditorCodeChangePort
   readonly questions?: EditorQuestionsPort

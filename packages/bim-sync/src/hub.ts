@@ -16,13 +16,14 @@ import {
   type Actor,
   type BimElement,
   type BranchRef,
+  type BranchBase,
   type Changeset,
   type ElementKindTable,
   type Interest,
   type ModelState,
   type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
-import { activePackSet, modelPackSet, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
+import { activePackSet, modelPackSet, modelStatePackSet, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { agentOnBehalfOf } from "./agent-principal";
 import { messageErrorReply, readClientMessage, type ClientMessage, type Presence, type ServerMessage, type SessionReport } from "./protocol";
 import { peerHas, peerProtocol, PROTOCOL_FEATURES, serverProtocol, type Protocol } from "./protocol-version";
@@ -32,7 +33,9 @@ import { actorColor, type ActorRef, type ScheduleServerMessage } from "./schedul
 import { ScheduleSubscriptions, type ScheduleMetrics } from "./schedules/subscriptions";
 import type { Sequencer } from "./sequencer";
 import { StaleLeaseError, type CommitOutcome } from "./store";
-import { BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
+import { BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
+import { BranchRefusal } from "./branches/registry";
+import { answerUndoHistory } from "./branches/undo-history";
 import type { PrincipalLineage } from "./authorization";
 import { isLineageClientMessage, LINEAGE_OLDER_SERVER_WORDS, LINEAGES_ROLES_FEATURE } from "./lineages/protocol";
 import type { LineageService } from "./lineages/service";
@@ -98,12 +101,27 @@ export interface ConnectionPrincipal {
    */
   readonly canonicalActor?: Actor;
   readonly canWrite: boolean;
+  /**
+   * Holds the model manager role: may change records only a manager may (a
+   * catalog row marked `managedOnly`, such as the firm's and the project's
+   * check rule settings). False: any edit touching one is refused, an agent's
+   * included. Absent: the host does not tell managers apart (a local server).
+   */
+  readonly canManage?: boolean;
   /** Only a host that verified this person's account may establish private-note origin. */
   readonly verifiedNoteAccountId?: string;
-  /** Tell the editor its effective write permission for this copy. */
+  /** Tell the editor its effective permissions for this copy. Defaults to on for role-aware hosts. */
   readonly reportWriteAccess?: boolean;
   /** Round 11 (W11): what the person holds on the copy this hub serves and every copy above it. Absent: a host that decides per model only. */
   readonly lineage?: PrincipalLineage;
+}
+
+/** Send the same copy permissions on first open and on a manager-only role change. */
+function visibleAccess(principal: ConnectionPrincipal | undefined, peer: Protocol | undefined) {
+  if (!principal || !peerHas(peer, PROTOCOL_FEATURES.modelWriteAccess)) return undefined;
+  const report = principal.reportWriteAccess ?? principal.canManage !== undefined;
+  if (!report) return undefined;
+  return { canWrite: principal.canWrite, ...(principal.canManage !== undefined ? { canManage: principal.canManage } : {}) };
 }
 
 /**
@@ -209,6 +227,9 @@ export class SyncHub {
   private readonly peers = new Map<string, Protocol>();
   /** The model this hub serves, once its head has been read (its add-on set lowers records for older peers). */
   private modelId: string | null = null;
+  /** Resolved from a trusted head. Undefined means the model's setup changed and must be reread. */
+  private wirePacks: PackSet | null | undefined;
+  private wirePackGeneration = 0;
   readonly protocol: Protocol;
 
   constructor(
@@ -219,8 +240,10 @@ export class SyncHub {
     // Each feature is advertised only by a hub that serves it.
     const served = [
       ...(options.readSaveReceipt ? [PROTOCOL_FEATURES.saveReceipts] : []),
-      ...(options.branches ? [BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE] : []),
+      HISTORY_UNDO_READS_FEATURE,
+      ...(options.branches ? [BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE] : []),
       ...(options.branches?.servesCoverage() ? [HISTORY_COVERAGE_READ_FEATURE] : []),
+      ...(options.branches?.servesMergeInto() ? [BRANCHES_MERGE_INTO_FEATURE] : []),
       ...(options.merge ? [MERGE_FEATURE] : []),
       ...(options.quantityDelta ? [QUANTITY_DELTA_FEATURE] : []),
       ...(options.lineages ? options.lineages.features() : []),
@@ -239,6 +262,12 @@ export class SyncHub {
     sequencer.onCommit((changeset) => {
       const { revision, actor, idempotencyKey } = changeset;
       this.observedHead = Math.max(this.observedHead, revision);
+      // Only settings or organization records can change a model's active packs.
+      if (changeset.settings !== undefined || changeset.elements.some((el) => el.kind === "organization")
+          || changeset.removedIds?.some((id) => changeset.before?.[id]?.kind === "organization")) {
+        this.wirePacks = undefined;
+        this.wirePackGeneration += 1;
+      }
       if (revision > sequencer.durableRevision(revision)) {
         this.addPending(this.pendingByActor, actor.id, revision);
         const sender = this.origin.get(idempotencyKey);
@@ -317,8 +346,9 @@ export class SyncHub {
     if (!conn) return;
     const before = this.principals.get(connectionId);
     this.principals.set(connectionId, principal);
-    if (principal.reportWriteAccess && before?.canWrite !== principal.canWrite && peerHas(this.peers.get(connectionId), PROTOCOL_FEATURES.modelWriteAccess)) {
-      this.sendTo(conn, { type: "model_access", canWrite: principal.canWrite });
+    const access = visibleAccess(principal, this.peers.get(connectionId));
+    if (access && (before?.canWrite !== principal.canWrite || before?.canManage !== principal.canManage)) {
+      this.sendTo(conn, { type: "model_access", ...access });
     }
   }
 
@@ -384,7 +414,19 @@ export class SyncHub {
   }
 
   private async dispatch(conn: HubConnection, raw: string): Promise<void> {
-    const read = readClientMessage(raw);
+    let wirePacks: PackSet | null | undefined;
+    if (this.principals.has(conn.id) && this.modelId !== null) {
+      // The first welcome already read the scope. Refresh only after a setup edit.
+      // Do not infer a scope from the caller's edit or apply it to unknown callers.
+      while (this.wirePacks === undefined) {
+        const generation = this.wirePackGeneration;
+        const head = await this.sequencer.head();
+        if (!this.principals.has(conn.id)) return;
+        if (generation === this.wirePackGeneration) this.wirePacks = modelStatePackSet(head);
+      }
+      wirePacks = this.wirePacks;
+    }
+    const read = withPackSet(wirePacks, () => readClientMessage(raw));
     if (!read.ok) {
       this.sendTo(conn, messageErrorReply(read));
       return;
@@ -405,6 +447,17 @@ export class SyncHub {
       this.sendTo(conn, { type: "denied", reason: "Sign in to this project first" });
       return;
     }
+    if (msg.type === "undo_history" && !this.options.branches) {
+      // Main with no branch service: the history is this hub's own sequencer's (#1335).
+      const read = { headRevision: async () => (await this.sequencer.head()).revision, changesBetween: async (from: number, to: number) => (await this.sequencer.changesSince(from)).filter((cs) => cs.revision <= to) };
+      const reply = await answerUndoHistory(msg.requestId, msg.revision, read, null, (head) => this.visibleRevision(conn.id, head), msg.recent === true).catch((err: unknown) => {
+        if (err instanceof BranchRefusal) return { type: "request_refused" as const, requestId: msg.requestId, reason: err.message };
+        throw err;
+      });
+      const why = reply.type === "undo_history_result" ? this.unreadableHistory(conn.id, reply.changesets) : null;
+      this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
+      return;
+    }
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
       const reply = branches ? await branches.handle(msg, principal, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
@@ -417,7 +470,11 @@ export class SyncHub {
       }
       const why = reply.type === "state_at_result"
         ? this.unreadablePartType(conn.id, Object.values(reply.elements).filter((el) => el !== null)) // full-scan-ok: bounded history reply for requested ids, including tombstones
-        : null;
+        : reply.type === "undo_history_result"
+          ? this.unreadableHistory(conn.id, reply.changesets)
+          : reply.type === "branch_base_result"
+            ? this.unreadablePartType(conn.id, Object.values(reply.base.elements).filter((el) => el !== null)) // full-scan-ok: bounded to the ids asked for
+            : null;
       this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
       return;
     }
@@ -514,9 +571,12 @@ export class SyncHub {
         this.origin.set(key, conn.id);
         let outcome;
         try {
+          const notManager = principal.canManage === false ? { managerRequired: true as const } : {};
+          // A discard is decided on Main at this branch's start, read here, never sent by the client (#1335).
+          const discard = request.command.type === "discard_branch_changes" ? await this.discardBase(request.command.ids) : {};
           outcome = readOnlyReason
-            ? await this.sequencer.submit(request, { readOnlyReason })
-            : await this.sequencer.submit(request, principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : undefined);
+            ? await this.sequencer.submit(request, { readOnlyReason, ...notManager, ...discard })
+            : await this.sequencer.submit(request, principal.verifiedNoteAccountId || principal.canManage === false || "branchBase" in discard ? { ...(principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : {}), ...notManager, ...discard } : undefined);
         } catch (err) {
           if (this.origin.get(key) === conn.id) this.origin.delete(key);
           // Not decided, not saved: say so plainly and let the client retry with the same key.
@@ -736,6 +796,7 @@ export class SyncHub {
     const interest = this.interests.get(conn.id);
     const sliceStarted = performance.now();
     this.modelId = head.modelId;
+    this.wirePacks = modelStatePackSet(head);
     const model = this.lowerModelFor(conn.id, sliceModel(head, interest));
     const unreadable = this.unreadablePartType(conn.id, elementValues(model.elements));
     if (unreadable) return this.revoke(conn.id, unreadable);
@@ -747,7 +808,7 @@ export class SyncHub {
       ? { ...this.protocol, features: [...this.protocol.features, PROTOCOL_FEATURES.savedSnapshotReceipts] } : this.protocol;
     const data = JSON.stringify({ type: "welcome", model, ...(interest ? { interest } : {}), durableRevision, protocol,
       ...(principal?.canonicalActor ? { actor: principal.canonicalActor } : {}),
-      ...(principal?.reportWriteAccess && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.modelWriteAccess) ? { canWrite: principal.canWrite } : {}),
+      ...visibleAccess(principal, this.peers.get(conn.id)),
       ...(branch ? { branch } : {}) } satisfies ServerMessage);
     const sent = performance.now();
     this.metrics.bytesOut += data.length;
@@ -956,6 +1017,28 @@ export class SyncHub {
     const definitions = commandPartDefinitions(out.command);
     if (definitions === null) return "This change carries an unreadable part definition. Reload the page to open the current model.";
     return this.unreadablePartType(connectionId, [...out.elements, ...Object.values(out.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+  }
+
+  /** Main at this branch's start for a discard's ids, or nothing (on Main, or when it can't be read: the kernel then refuses in words). */
+  private async discardBase(ids: readonly string[]): Promise<{ readonly branchBase?: BranchBase }> {
+    try {
+      const base = await this.options.branches?.branchBase(ids);
+      return base ? { branchBase: base } : {};
+    } catch (err) {
+      console.error("[bim-sync] couldn't read the branch base for a discard", { err });
+      return {};
+    }
+  }
+
+  /** Why this connection can't be sent these whole changesets (an `undo_history` answer), records and before-images both, or null. */
+  private unreadableHistory(connectionId: string, changesets: readonly Changeset[]): string | null {
+    for (const cs of changesets) {
+      const definitions = commandPartDefinitions(cs.command);
+      if (definitions === null) return "This history carries an unreadable part definition. Reload the page to open the current model.";
+      const why = this.unreadablePartType(connectionId, [...cs.elements, ...Object.values(cs.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+      if (why) return why;
+    }
+    return null;
   }
 
   /**

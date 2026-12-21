@@ -1,3 +1,4 @@
+import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
   builtinPartType,
   elementsOfKind,
@@ -5,14 +6,22 @@ import {
   insulationLabel,
   len3,
   lengthText,
+  MARK_MAX_LENGTH,
+  parameterUnitForKind,
+  paramsOfDims,
+  resolveDim,
+  resolveConnectors,
+  runFacePlacement,
   runInsulationSchema,
   runNeighbours,
   sameInsulation,
+  segmentAxis,
   siteBarometricPressurePa,
   siteOf,
   sub3,
   unitSystemOf,
   type Command,
+  type DiagramHints,
   type DuctMaterial,
   type LinerSurface,
   type MepSystem,
@@ -25,11 +34,15 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
-import { measureIn, type Measure } from "@permitzip/bim-units";
+import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { editElementValues } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { levelOf } from "./levels";
+import { airLinkMembers } from "./link-members";
 import { onWorking, sliceOf } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
 
 /**
  * `mechanical`: cross-MEP HVAC scripting helpers for duct system design,
@@ -223,15 +236,98 @@ export interface AirBalanceResult {
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly pressure?: {
     readonly systemId: string;
+    /** External static pressure the fan needs: duct friction, routed fittings, and every inline part and terminal that has a pressure drop entered. */
     readonly requiredEspInWc: number | null;
     readonly totalPa: number | null;
     readonly criticalEnd: string | null;
+    /** The critical path from the fan to its end, one step per duct, fitting and part that adds to it. */
+    readonly criticalPath: readonly AirPressureStep[];
+    /** Inline parts and terminals with no pressure drop entered: the total leaves them out. Empty when the total is complete. */
+    readonly partsWithoutDrop: readonly { readonly elementId: string; readonly label: string }[];
     readonly issues: readonly { readonly severity: string; readonly message: string }[];
   };
   readonly raw: unknown;
 }
 
-export type DamperKind = "volume" | "fire" | "smoke" | "fire_smoke" | "backdraft";
+/** One step of a duct system's critical path (`AirBalanceResult.pressure.criticalPath`). */
+export interface AirPressureStep {
+  readonly elementId: string;
+  /** What it is: "14x10 duct", "VD-3 volume damper", "S-101 ceiling diffuser". */
+  readonly label: string;
+  /** `"part"` for an inline part or a terminal, counted from the pressure drop entered for it. */
+  readonly kind: "duct" | "fitting" | "part";
+  /** What it adds along this path, and the running total from the fan, in. w.g. */
+  readonly lossInWc: number;
+  readonly cumulativeInWc: number;
+}
+
+export interface SetPressureDropSpec {
+  /** Placed parts (ids or `equipment.place` results): dampers, attenuators, filters, coils, diffusers, grilles, registers, louvers. */
+  readonly parts: string | PlacedPart | readonly (string | PlacedPart)[];
+  /** The pressure drop: a pressure measure, or a number in inches of water. `null` clears this placement's own drop and rated airflow. */
+  readonly drop?: Measure | number | null;
+  /** The airflow `drop` is rated at, CFM. Leave it out when the drop is already at the part's design airflow; `null` clears it. */
+  readonly atCfm?: number | null;
+  /** Loss coefficient C on the velocity pressure at the part's fan-side duct connector, used when the part has no drop. `null` clears it. */
+  readonly lossCoefficient?: number | null;
+}
+export interface SetPressureDropResult {
+  readonly partIds: readonly string[];
+  /** The values written, by parameter key (`mechanical.pressure_drop` in in. w.g., `mechanical.pressure_drop_airflow` in CFM, `mechanical.loss_coefficient`). */
+  readonly updated: Readonly<Record<string, number | null>>;
+}
+
+export type { DamperKind } from "@permitzip/bim-library";
+
+/** The Mechanical add-on's air pressure drop parameters (bim-pack-mechanical fields/air-pressure-drop.ts). */
+const PRESSURE_DROP_KEYS = { drop: "mechanical.pressure_drop", ratedAirflow: "mechanical.pressure_drop_airflow", lossCoefficient: "mechanical.loss_coefficient" } as const;
+/** No real product sits above these; a value beyond them is a typing slip. */
+const MAX_PART_DROP_IN_WC = 10;
+const MAX_PART_LOSS_COEFFICIENT = 1000;
+const PA_PER_IN_WC = 249.0889;
+
+/** The duct pressure report's critical path (`mech.duct_system_pressure` detail) as script-facing steps in inches of water. */
+function airPressureSteps(report: Record<string, unknown> | null): AirPressureStep[] {
+  const path = Array.isArray(report?.criticalPath) ? (report.criticalPath as readonly unknown[]) : [];
+  const elements = asRecord(report?.elements) ?? {};
+  const inWc = (pa: unknown) => (typeof pa === "number" ? Math.round((pa / PA_PER_IN_WC) * 10_000) / 10_000 : 0);
+  const steps: AirPressureStep[] = [];
+  for (const raw of path) {
+    const s = asRecord(raw);
+    if (!s || typeof s.elementId !== "string") continue;
+    const kind = asRecord(elements[s.elementId])?.kind;
+    steps.push({ elementId: s.elementId, label: typeof s.label === "string" ? s.label : s.elementId, kind: kind === "part" ? "part" : kind === "fitting" ? "fitting" : "duct", lossInWc: inWc(s.lossPa), cumulativeInWc: inWc(s.cumulativePa) });
+  }
+  return steps;
+}
+
+function partsWithoutDrop(report: Record<string, unknown> | null): { readonly elementId: string; readonly label: string }[] {
+  const list = Array.isArray(report?.partsWithoutDrop) ? (report.partsWithoutDrop as readonly unknown[]) : [];
+  const out: { elementId: string; label: string }[] = [];
+  for (const raw of list) {
+    const p = asRecord(raw);
+    if (p && typeof p.elementId === "string") out.push({ elementId: p.elementId, label: typeof p.label === "string" ? p.label : p.elementId });
+  }
+  return out;
+}
+
+export interface MountRegisterSpec {
+  readonly segment: string;
+  readonly typeId: string;
+  readonly face: "left" | "right" | "top" | "bottom";
+  readonly at?: Measure | number;
+  readonly fromEnd?: Measure | number;
+  readonly fraction?: number;
+  readonly id?: string;
+  readonly mark?: string;
+  readonly values?: Readonly<Record<string, number | string | boolean>>;
+}
+export interface MountedRegister {
+  readonly id: string;
+  readonly fittingId: string;
+  readonly segmentId: string;
+  readonly atMm: number;
+}
 
 export interface PlaceDamperSpec {
   /** Straight duct segment id. */
@@ -291,7 +387,7 @@ export type DiffuserRef =
   | { readonly part: PlacedPart; readonly port?: string; readonly cfm?: number };
 
 export interface ConnectDiffusersSpec {
-  /** Air terminals (ids, `PlacedPart` handles, or `{ elementId/part, port?, cfm? }`). */
+  /** Air terminals (ids, `PlacedPart` handles, or `{ elementId/part, port?, cfm? }`). `cfm` is the design airflow (0 or more). */
   readonly from: readonly DiffuserRef[];
   /** Target duct trunk segment id, or `"nearest"`. */
   readonly into: string;
@@ -412,56 +508,37 @@ export interface VentilationMultiZoneResult {
   readonly criticalZoneName: string | null;
   readonly unitComparison: string;
   readonly conflicts: readonly string[];
+  /**
+   * Model mode (`unitId`): whether air from rooms that must be exhausted (art rooms, science labs, locker rooms, shops)
+   * can come back in this unit's supply beyond their use's limit. Null when the unit serves no such room or zones were
+   * given by hand. `over` also puts a warning in `issues`.
+   */
+  readonly recirculation: VentilationRecirculationCheck | null;
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly detail: unknown;
   readonly raw: unknown;
 }
 
+export interface VentilationRecirculationCheck {
+  /** `not_applicable`: the air stays among such rooms, or the unit supplies outdoor air only. */
+  readonly status: "not_applicable" | "within" | "over";
+  /** One entry per limit: the rooms it covers, the supply to their zones, the exhaust their use requires, the exhaust counted (only exhaust modeled in a zone that holds nothing but such rooms, each zone capped at its own supply; required exhaust is a target, not a credit), and the share of the unit's supply that can be their air. */
+  readonly groups: readonly { readonly maxSupplyFraction: number; readonly spaceIds: readonly string[]; readonly suppliedCfm: number; readonly requiredExhaustCfm: number; readonly exhaustCfm: number; readonly returnedCfm: number; readonly share: number; readonly within: boolean }[];
+}
+
 // ------------------------------------------------------------------ damper part builder
 
-const DAMPER_LABELS: Readonly<Record<DamperKind, { readonly family: string; readonly code: string; readonly lengthMm: number }>> = {
-  volume: { family: "Volume damper", code: "VD", lengthMm: 150 },
-  fire: { family: "Fire damper", code: "FD", lengthMm: 200 },
-  smoke: { family: "Smoke damper", code: "SD", lengthMm: 250 },
-  fire_smoke: { family: "Combination fire/smoke damper", code: "FSD", lengthMm: 300 },
-  backdraft: { family: "Backdraft damper", code: "BDD", lengthMm: 150 },
-};
-
-function buildInlineDamperDefinition(kind: DamperKind, size: RunSize, systemKind: SystemKind): { readonly typeId: string; readonly definition: PartTypeDefinition } {
+function buildInlineDamperDefinition(kind: DamperKind, segment: RunSegment, systemKind: SystemKind, flip: boolean): { readonly typeId: string; readonly definition: PartTypeDefinition } {
+  const { size } = segment;
   const meta = DAMPER_LABELS[kind];
   const L = meta.lengthMm;
   const halfL = L / 2;
 
   if (size.shape === "round") {
-    const dIn = Math.round((size.diameter / MM_PER_IN) * 10) / 10;
-    const typeId = `mutiny.damper.${kind}.r${Math.round(size.diameter)}`;
-    const definition: PartTypeDefinition = {
-      familyName: meta.family,
-      typeName: `${dIn}" round`,
-      category: "duct_accessory",
-      description: `Inline ${meta.family.toLowerCase()} sized to match ${dIn}" round duct.`,
-      typeParams: [
-        { name: "length", label: "Length", kind: "length", unit: "mm", min: 50 },
-        { name: "diameter", label: "Diameter", kind: "length", unit: "mm", min: 50 },
-        { name: "damper_kind", label: "Damper kind", kind: "text" },
-      ],
-      typeValues: { length: L, diameter: size.diameter, damper_kind: kind },
-      instanceParams: [],
-      connectors: [
-        { id: "in", label: "Inlet", domain: "duct", systemKind, position: [-halfL, 0, 0], direction: [-1, 0, 0], shape: "round", diameter: { param: "diameter" }, endType: "mechanical.slip", flowDirection: "in" },
-        { id: "out", label: "Outlet", domain: "duct", systemKind, position: [halfL, 0, 0], direction: [1, 0, 0], shape: "round", diameter: { param: "diameter" }, endType: "mechanical.slip", flowDirection: "out" },
-      ],
-      geometry: [
-        { kind: "cylinder", center: [0, 0, 0], radius: { param: "diameter", scale: 0.5 }, height: { param: "length" }, axis: "x" },
-      ],
-      symbol: [
-        { kind: "rect", center: [0, 0], size: [{ param: "length" }, { param: "diameter" }] },
-        { kind: "line", from: [-halfL, { param: "diameter", scale: -0.5 }], to: [halfL, { param: "diameter", scale: 0.5 }] },
-      ],
-      tagFields: ["mark"],
-      source: { kind: "builtin", libraryVersion: "1" },
-    };
-    return { typeId, definition };
+    const z = segmentAxis(segment).z;
+    // Inline placement can spin a level part in plan but cannot turn it upside down.
+    const direction = Math.abs(z) > 0.99 ? ((z > 0) !== flip ? 1 : -1) : 0;
+    return roundDamperType(kind, size.diameter, systemKind, direction);
   }
 
   const w = size.shape === "rect" || size.shape === "oval" ? size.width : 300;
@@ -541,10 +618,24 @@ export interface DesignDayLoadsResult {
 }
 
 export interface BuildingEnvelopeScheduleSpec {
+  /** Retain source precision for net assembly areas and U-values in SI and for air flows used in later calculations. */
+  readonly sourcePrecision?: boolean;
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;
   readonly indoorCoolingF?: number;
   readonly indoorHeatingF?: number;
+  /** Code the compliance column checks against: `"ashrae_90_1_2019"` (default) or `"iecc_2021"` (Tables C402.1.4 / C402.4). Every row keeps its 90.1 limit as `ashrae901Limit`. */
+  readonly codeBasis?: "ashrae_90_1_2019" | "iecc_2021";
+  /** IECC column: `"group_r"` for residential Group R (multifamily), else `"all_other"` (default, with a warning). */
+  readonly occupancy?: "group_r" | "all_other";
+  /** Check against this climate zone instead of the site's (reported as source `"override"`). */
+  readonly climateZone?: string;
+  /** IECC wall row for walls that are not mass walls (default `"wood_framed_and_other"`). */
+  readonly framedWallClass?: "metal_building" | "metal_framed" | "wood_framed_and_other";
+  /** IECC roof row (default `"insulation_above_deck"`). */
+  readonly roofClass?: "insulation_above_deck" | "metal_building" | "attic_and_other";
+  /** The building has daylight-responsive controls (IECC C402.4.1.1: 40 % WWR in climate zones 0 to 6). */
+  readonly daylightResponsiveControls?: boolean;
 }
 
 export interface BuildingEnvelopeScheduleResult {
@@ -557,6 +648,7 @@ export interface BuildingEnvelopeScheduleResult {
   readonly totalUaBtuhPerF: number;
   readonly assemblies: readonly Record<string, unknown>[];
   readonly byOrientation: readonly Record<string, unknown>[];
+  readonly surfaces?: readonly Record<string, unknown>[];
   readonly spaceAssumptions: readonly Record<string, unknown>[];
   readonly simulationBasis: Record<string, unknown> | null;
   readonly totals: Record<string, unknown> | null;
@@ -584,6 +676,116 @@ export interface SpaceThermalLoadsSpec {
 export interface SpaceThermalLoadsResult {
   readonly spaceIds: readonly string[];
   readonly updated: Readonly<Record<string, number | null>>;
+}
+
+/** EnergyPlus compiler basis only. No run or professional approval is implied. */
+interface ThermalEvidenceQuantity<K extends string, U extends string> {
+  readonly kind: K;
+  readonly value: number;
+  readonly unit: U;
+}
+
+export interface MechanicalDesignDayBasis {
+  readonly schema: "thermal-design-day-basis/1";
+  readonly method: "energyplus_design_day_zone_sensible_sizing";
+  readonly modelId: string;
+  readonly modelRevision: number;
+  readonly epJsonVersion: string;
+  readonly epJsonDigest: string;
+  readonly expectedZones: readonly { readonly spaceId: string; readonly zoneName: string }[];
+  readonly siteLocation: "authored" | "compiler_default";
+  readonly designDays: readonly {
+    readonly id: string;
+    readonly source: "authored" | "compiler_default";
+    readonly dryBulb: ThermalEvidenceQuantity<"temperature", "degC">;
+    readonly wetBulb?: ThermalEvidenceQuantity<"temperature", "degC">;
+  }[];
+  readonly zones: readonly {
+    readonly spaceId: string;
+    readonly floorArea: ThermalEvidenceQuantity<"area", "m2">;
+    readonly occupants: ThermalEvidenceQuantity<"count", "ea">;
+    readonly lighting: ThermalEvidenceQuantity<"power_real", "W">;
+    readonly equipment: ThermalEvidenceQuantity<"power_real", "W">;
+    readonly infiltration: ThermalEvidenceQuantity<"air_change_rate", "ACH">;
+    readonly outdoorAir: ThermalEvidenceQuantity<"flow_air", "m3/s">;
+    /** `outdoorAir` is "ventilation_calc" when the governing ventilation result (Voz) set the figure. */
+    readonly sources: Readonly<Record<"occupants" | "lighting" | "equipment" | "infiltration", "authored" | "space_use" | "load_point" | "ashrae_default">>
+      & { readonly outdoorAir: "authored" | "space_use" | "load_point" | "ashrae_default" | "ventilation_calc" };
+  }[];
+  readonly missingFacts: readonly { readonly fact: string; readonly spaceId?: string }[];
+  readonly compileWarnings: readonly string[];
+  readonly schemaErrors: readonly string[];
+}
+
+export type MechanicalLinkMemberRef =
+  | string
+  | PlacedPart
+  | { readonly elementId: string; readonly connector?: string }
+  | { readonly part: PlacedPart; readonly connector?: string };
+
+export interface MechanicalLinkDesignSpec {
+  readonly kind?: "flow" | "return" | "bypass" | "control" | "signal";
+  readonly service?: string;
+  readonly label?: string;
+  readonly pipeSize?: string;
+  readonly ductSize?: string;
+  readonly flowGpm?: number;
+  readonly gpm?: number;
+  readonly flowCfm?: number;
+  readonly cfm?: number;
+  readonly dashed?: boolean;
+  readonly [key: string]: unknown;
+}
+
+export interface LinkMechanicalSystemsSpec {
+  /** Upstream source equipment id or `PlacedPart` (e.g. DOAS, Chiller, Boiler, BMS Controller). */
+  readonly sourceId: string | PlacedPart;
+  /** Optional output connector/port id on the source equipment (e.g. `"supply"`, `"chw_out"`, `"control_out"`). */
+  readonly sourcePort?: string;
+  /** Downstream equipment members (ids, `PlacedPart` handles, or `{ elementId/part, connector? }`). */
+  readonly members: readonly MechanicalLinkMemberRef[];
+  /** Optional explicit link role (defaults to `"branch"`; `"feeder"` is valid for single-member feeds). */
+  readonly role?: string;
+  /** Optional human-readable link description (max 120 chars). */
+  readonly description?: string;
+  /** Optional mechanical logical/control design payload (flat fields stored under `design.mechanical`, or adapter-keyed record). */
+  readonly design?: MechanicalLinkDesignSpec | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  /** Optional deterministic link id (defaults to `ctx.id("mlink")`). */
+  readonly id?: string;
+}
+
+export interface LinkMechanicalSystemsResult {
+  readonly linkId: string;
+  readonly adapter: "mechanical";
+  readonly sourceId: string;
+  readonly sourcePort?: string;
+  readonly role?: string;
+  readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
+}
+
+export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
+
+export interface CreateMechanicalSchematicViewSpec {
+  /** Live mechanical diagram kind (`"hydronic_schematic"` or `"hvac_system_schematic"`). */
+  readonly kind: MechanicalSchematicViewKind;
+  /** Optional human-readable view name (defaults to `"Hydronic Schematic"` or `"HVAC System Schematic"`). */
+  readonly name?: string;
+  /** Optional deterministic view id (defaults to `ctx.id("mview")`). */
+  readonly id?: string;
+  /** Draw composable internal part sections cutaway inside equipment blocks (default `true`). */
+  readonly showInternalSections?: boolean;
+  /** Draw logical control and signal interlock links alongside flow paths (default `true`). */
+  readonly showControls?: boolean;
+  /** Optional subsystem scope filter (e.g. system id, equipment mark, or subsystem tag; max 40 chars). */
+  readonly systemScope?: string;
+  /** Optional additional diagram hints (`compact`, `maxWidthMm`, `phaseScope`, etc.). */
+  readonly hints?: Partial<DiagramHints>;
+}
+
+export interface CreateMechanicalSchematicViewResult {
+  readonly viewId: string;
+  readonly name: string;
+  readonly kind: MechanicalSchematicViewKind;
 }
 
 export const mechanical = {
@@ -929,6 +1131,24 @@ export const mechanical = {
   },
 
   /**
+   * Each unit's connected terminal flow beside its scheduled flow: walks the
+   * runs joined to every unit's source connector (as the engine's flow walk
+   * does), adds up the terminals' design flows and compares the sum with the
+   * scheduled flow (`scheduled`, else the unit connector's flow, else a part
+   * value). A terminal with no flow is counted as unknown, never as zero.
+   * Reads: `part`, `part_type`, `run_segment`, `run_fitting`, `mep_system`, `load_point`, `service_catalog`.
+   */
+  unitFlows(ctx: ScriptContext, options: UnitFlowsOptions = {}): UnitFlowsReport {
+    // A hosted load point has no reciprocal link on the duct. A filtered read
+    // that omits points would otherwise make a loaded run look complete.
+    const slice = sliceOf(ctx);
+    if (slice && !sliceHoldsAll(slice, "load_point") && Object.values(slice.elements).some((e) => e.kind === "run_segment" || e.kind === "run_fitting")) {
+      throw new ScriptReadError('mechanical.unitFlows needs all load points on existing runs. Include "load_point" in reads.kinds and run the script again.');
+    }
+    return onWorking(ctx, "mechanical.unitFlows", (model) => unitFlows(model, options));
+  },
+
+  /**
    * Runs `mech.pressurization` (building / level / zone exhaust vs makeup + outdoor air
    * balance) and optionally `mech.duct_system_pressure` (fan ESP & critical path) on
    * a named duct system.
@@ -969,11 +1189,14 @@ export const mechanical = {
       });
       if (espRes.ok) {
         const ev = (k: string) => espRes.run.values.find((v) => v.key === k)?.value ?? null;
+        const report = asRecord(espRes.run.detail);
         pressure = {
           systemId: sysId,
           requiredEspInWc: typeof ev("required_esp_in_wc") === "number" ? (ev("required_esp_in_wc") as number) : null,
           totalPa: typeof ev("total_pa") === "number" ? (ev("total_pa") as number) : null,
           criticalEnd: typeof ev("critical_end") === "string" ? (ev("critical_end") as string) : null,
+          criticalPath: airPressureSteps(report),
+          partsWithoutDrop: partsWithoutDrop(report),
           issues: espRes.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
         };
       } else {
@@ -982,6 +1205,8 @@ export const mechanical = {
           requiredEspInWc: null,
           totalPa: null,
           criticalEnd: null,
+          criticalPath: [],
+          partsWithoutDrop: [],
           issues: [{ severity: "error", message: espRes.reason }],
         };
       }
@@ -1005,6 +1230,42 @@ export const mechanical = {
       ...(pressure ? { pressure } : {}),
       raw: pressRes,
     };
+  },
+
+  /** Mount a register at its single connector directly on a level rigid duct. */
+  mountRegister(ctx: ScriptContext, spec: MountRegisterSpec): MountedRegister {
+    const id = spec.id ?? ctx.id("register");
+    const fittingId = id + "-tap";
+    const { place, atMm, connectorId } = onWorking(ctx, "mechanical.mountRegister", (m) => {
+      const seg = m.elements[spec.segment];
+      if (seg?.kind !== "run_segment" || seg.domain !== "duct") {
+        throw new ScriptRunError("Choose a straight duct segment for the register.");
+      }
+      if ([spec.at, spec.fromEnd, spec.fraction].filter((v) => v !== undefined).length > 1) {
+        throw new ScriptRunError("Specify just one of at, fromEnd, or fraction.");
+      }
+      const pinned = m.elements[spec.typeId];
+      const def = pinned?.kind === "part_type" ? pinned.definition : builtinPartType(spec.typeId)?.definition;
+      if (def?.category !== "air_terminal" || def.connectors.length !== 1) {
+        throw new ScriptRunError("Choose an air terminal with a single duct connector, or define one with parts.part and terminalParams first.");
+      }
+      const atMm = resolveStationMm(seg, spec, "mechanical.mountRegister", unitSystemOf(m));
+      const connector = resolveConnectors(def, spec.values)[0]!;
+      const pose = runFacePlacement(seg, atMm, spec.face, connector, def.connectors[0]?.widthAxis);
+      if ("refused" in pose) throw new ScriptRunError(pose.refused);
+      const place: Command = {
+        type: "place_part", partId: id, typeId: spec.typeId, levelId: seg.levelId, ...pose,
+        ...(pinned ? {} : { partType: def }),
+        ...(seg.partition ? { zone: seg.partition.zone } : {}),
+        ...(spec.mark ? { mark: spec.mark } : {}),
+        ...(spec.values ? { values: spec.values } : {}),
+      };
+      return { place, atMm, connectorId: connector.id };
+    });
+    ctx.editSteps(place);
+    ctx.editSteps({ type: "attach_run_face", partId: id, fittingId, segmentId: spec.segment,
+      connectorId, s: atMm, face: spec.face });
+    return { id, fittingId, segmentId: spec.segment, atMm };
   },
 
   /**
@@ -1032,7 +1293,7 @@ export const mechanical = {
                 ? undefined
                 : builtinPartType(spec.typeId)?.definition,
           }
-        : buildInlineDamperDefinition(kind, seg.size, systemKind);
+        : buildInlineDamperDefinition(kind, seg, systemKind, spec.flip === true);
 
       const pinned = m.elements[built.typeId]?.kind === "part_type";
       const idPrefix = spec.id ?? ctx.id("dmp");
@@ -1144,7 +1405,10 @@ export const mechanical = {
   /**
    * Connects air terminals (supply diffusers, return/exhaust grilles) into a duct trunk
    * segment (or `"nearest"`) via `connect_into`. Optionally sets each terminal's design
-   * airflow (`cfm`) before connecting so flow propagates cleanly upstream to the trunk.
+   * airflow (`cfm`) before connecting so flow propagates cleanly upstream to the trunk:
+   * into the part type's `airflow` instance parameter when it has one, else into
+   * `mechanical.airflow` (the Mechanical add-on's air terminal parameter, which a duct
+   * connector with no flow of its own carries up the run).
    */
   connectDiffusers(ctx: ScriptContext, spec: ConnectDiffusersSpec): ConnectDiffusersResult {
     if (spec.from.length === 0) {
@@ -1168,17 +1432,46 @@ export const mechanical = {
       };
     });
 
-    // Apply optional per-terminal CFM overrides before connecting so duct flow propagates accurately
+    // Apply optional per-terminal CFM overrides before connecting so duct flow propagates accurately.
+    // A part whose type has an `airflow` instance parameter takes it there; every other air terminal
+    // (the add-on's own terminal kind, a library grille drawn without one) keeps `mechanical.airflow`,
+    // which a duct connector with no flow of its own carries up the run.
     for (const t of terminals) {
       if (t.cfm === undefined) continue;
-      const hasInstanceAirflow = onWorking(ctx, "mechanical.connectDiffusers:cfm", (m) => {
+      if (!Number.isFinite(t.cfm) || t.cfm < 0) {
+        throw new ScriptRunError(`mechanical.connectDiffusers: ${t.elementId}'s cfm is ${t.cfm}; give a design airflow of 0 CFM or more.`);
+      }
+      const cfm = t.cfm;
+      const target = onWorking(ctx, "mechanical.connectDiffusers:cfm", (m): { readonly via: "parameter"; readonly value: number } | { readonly via: "airflow_key" } | { readonly fixed: string } => {
         const part = m.elements[t.elementId] as PartInstance | undefined;
-        if (part?.kind !== "part") return false;
+        if (part?.kind !== "part") return { via: "airflow_key" };
         const pt = m.elements[part.typeId];
-        return pt?.kind === "part_type" && pt.definition.instanceParams.some((p) => p.name === "airflow");
+        if (pt?.kind !== "part_type") return { via: "airflow_key" };
+        const airflow = pt.definition.instanceParams.find((p) => p.name === "airflow");
+        const port = pt.definition.connectors.find((c) => c.id === t.port);
+        // A fixed neck still controls the run even if the family also exposes a field named airflow.
+        const flow = port?.flow;
+        const unit = parameterUnitForKind(airflow, "flow_air");
+        if (airflow && unit && !airflow.formula && (flow === undefined || paramsOfDims(pt.definition, [flow]).has(airflow.name))) {
+          const value = convert(cfm, "cfm", unit);
+          if (flow !== undefined) {
+            const actual = resolveDim(pt.definition, { ...part.values, airflow: value }, flow);
+            if (!Number.isFinite(actual) || Math.abs(actual - cfm) > 1e-9 * Math.max(1, cfm)) {
+              throw new ScriptRunError(`mechanical.connectDiffusers: ${part.mark || part.id}'s ${t.port} connector evaluates to ${actual} CFM for a request of ${cfm} CFM. Check the type formula or omit cfm.`);
+            }
+          }
+          return { via: "parameter", value };
+        }
+        if (flow !== undefined || (unit && airflow?.formula)) return { fixed: `${part.mark || part.id} (${pt.definition.familyName}, ${pt.definition.typeName})` };
+        return { via: "airflow_key" };
       });
-      if (hasInstanceAirflow) {
-        ctx.edit({ type: "set_parameters", id: t.elementId, scope: "instance", values: { airflow: t.cfm } });
+      if ("fixed" in target) {
+        throw new ScriptRunError(
+          `mechanical.connectDiffusers: ${target.fixed} has its airflow fixed by its type at the ${t.port} connector, so a cfm here would be ignored. Bind the connector to an \`airflow\` instance parameter, or leave out cfm for this terminal.`,
+        );
+      }
+      if (target.via === "parameter") {
+        ctx.edit({ type: "set_parameters", id: t.elementId, scope: "instance", values: { airflow: target.value } });
       } else {
         ctx.edit({ type: "set_element_values", elementIds: [t.elementId], values: { "mechanical.airflow": t.cfm } });
       }
@@ -1394,6 +1687,7 @@ export const mechanical = {
         criticalZoneName: null,
         unitComparison: "unknown",
         conflicts: [],
+        recirculation: null,
         issues: [{ severity: "error", message: res.reason }],
         detail: null,
         raw: res,
@@ -1402,6 +1696,11 @@ export const mechanical = {
     const val = (k: string) => res.run.values.find((v) => v.key === k)?.value ?? null;
     const detailRec = asRecord(res.run.detail);
     const conflicts = Array.isArray(detailRec?.conflicts) ? detailRec.conflicts.filter((c): c is string => typeof c === "string") : [];
+    const recirc = asRecord(detailRec?.recirculation);
+    const recirculation: VentilationRecirculationCheck | null =
+      recirc && (recirc.status === "not_applicable" || recirc.status === "within" || recirc.status === "over") && Array.isArray(recirc.groups)
+        ? { status: recirc.status, groups: recirc.groups as VentilationRecirculationCheck["groups"] }
+        : null;
     return {
       ok: true,
       ev: typeof val("ev") === "number" ? (val("ev") as number) : null,
@@ -1412,6 +1711,7 @@ export const mechanical = {
       criticalZoneName: typeof val("critical_zone") === "string" ? (val("critical_zone") as string) : null,
       unitComparison: typeof val("unit_comparison") === "string" ? (val("unit_comparison") as string) : "unknown",
       conflicts,
+      recirculation,
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       detail: res.run.detail,
       raw: res,
@@ -1459,8 +1759,10 @@ export const mechanical = {
     const detailRec = asRecord(res.run.detail);
     const spaceRows = Array.isArray(detailRec?.spaces) ? (detailRec.spaces as Record<string, unknown>[]) : [];
 
+    // A completed calculator run can still reject the requested load scope.
+    const ok = spaceRows.length > 0 && !res.run.issues.some((i) => i.severity === "error");
     let appliedLoadPoints = 0;
-    if (spec.apply && spaceRows.length > 0) {
+    if (spec.apply && ok) {
       const existingBySpace = onWorking(ctx, "mechanical.designDayLoads:existing", (m) => {
         const out = new Map<string, string>();
         for (const el of Object.values(m.elements)) {
@@ -1511,7 +1813,7 @@ export const mechanical = {
             service: "heat_gain",
             basis: "calc",
             source,
-            mark: `TH-${num}`.slice(0, 40),
+            mark: `TH-${num}`.slice(0, MARK_MAX_LENGTH),
             note,
             values,
           });
@@ -1525,7 +1827,7 @@ export const mechanical = {
 
     const ft2 = res.run.values.find((row) => row.key === "ft2_per_ton")?.value;
     return {
-      ok: true,
+      ok,
       coolingTotalBtuh: val("cooling_total_btuh"),
       coolingTons: val("cooling_tons"),
       coolingSensibleBtuh: val("cooling_sensible_btuh"),
@@ -1541,6 +1843,11 @@ export const mechanical = {
     };
   },
 
+  /** Inspect what would be sent from this script's model slice, without running a solver. */
+  thermalDesignDayBasis(ctx: ScriptContext): MechanicalDesignDayBasis {
+    return ctx.read("mechanical.thermal_design_day_basis");
+  },
+
   /**
    * Extract the EnergyPlus 26.1-synced Building Envelope & Fenestration Schedule
    * (ASHRAE 90.1-2019 Climate Zone prescriptive checks, cardinal orientation WWR,
@@ -1550,10 +1857,17 @@ export const mechanical = {
    */
   envelopeSchedule(ctx: ScriptContext, spec: BuildingEnvelopeScheduleSpec = {}): BuildingEnvelopeScheduleResult {
     const inputs: Record<string, unknown> = {
+      ...(spec.sourcePrecision !== undefined ? { source_precision: spec.sourcePrecision } : {}),
       ...(spec.spaceIds !== undefined ? { space_ids: [...spec.spaceIds] } : {}),
       ...(spec.unitId !== undefined ? { unit_id: spec.unitId } : {}),
       ...(spec.indoorCoolingF !== undefined ? { indoor_cooling_f: spec.indoorCoolingF } : {}),
       ...(spec.indoorHeatingF !== undefined ? { indoor_heating_f: spec.indoorHeatingF } : {}),
+      ...(spec.codeBasis !== undefined ? { code_basis: spec.codeBasis } : {}),
+      ...(spec.occupancy !== undefined ? { occupancy: spec.occupancy } : {}),
+      ...(spec.climateZone !== undefined ? { climate_zone: spec.climateZone } : {}),
+      ...(spec.framedWallClass !== undefined ? { framed_wall_class: spec.framedWallClass } : {}),
+      ...(spec.roofClass !== undefined ? { roof_class: spec.roofClass } : {}),
+      ...(spec.daylightResponsiveControls !== undefined ? { daylight_responsive_controls: spec.daylightResponsiveControls } : {}),
     };
     const res = ctx.calc({ calc: "mech.building_envelope_summary", inputs });
     if (!res.ok) {
@@ -1567,6 +1881,7 @@ export const mechanical = {
         totalUaBtuhPerF: 0,
         assemblies: [],
         byOrientation: [],
+        surfaces: [],
         spaceAssumptions: [],
         simulationBasis: null,
         totals: null,
@@ -1589,12 +1904,77 @@ export const mechanical = {
       totalUaBtuhPerF: val("total_ua_btuh_per_f"),
       assemblies: Array.isArray(detailRec?.assemblies) ? (detailRec.assemblies as Record<string, unknown>[]) : [],
       byOrientation: Array.isArray(detailRec?.byOrientation) ? (detailRec.byOrientation as Record<string, unknown>[]) : [],
+      surfaces: Array.isArray(detailRec?.surfaces) ? (detailRec.surfaces as Record<string, unknown>[]) : [],
       spaceAssumptions: Array.isArray(detailRec?.spaceAssumptions) ? (detailRec.spaceAssumptions as Record<string, unknown>[]) : [],
       simulationBasis: asRecord(detailRec?.simulationBasis),
       totals: asRecord(detailRec?.totals),
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
       raw: res,
     };
+  },
+
+  /**
+   * Enters the air pressure drop of placed parts on a duct system (inline
+   * dampers, sound attenuators, filters, coils, and the diffuser, grille,
+   * register or louver a path ends on) as `mechanical.pressure_drop` with
+   * the airflow it is rated at, or as `mechanical.loss_coefficient`, through
+   * `set_element_values`. The duct pressure report
+   * (`mechanical.airBalance(ctx, { system })`, the air schematic's required
+   * ESP) then counts it: the drop scaled by the square of the flow ratio, or
+   * C x velocity pressure at the part's fan-side connector. A value on a
+   * placed part wins over its type's (`PartBuilder.airPressureDrop`). The
+   * value is the manufacturer's or the engineer's; nothing is looked up.
+   */
+  setPressureDrop(ctx: ScriptContext, spec: SetPressureDropSpec): SetPressureDropResult {
+    const listed = Array.isArray(spec.parts) ? (spec.parts as readonly (string | PlacedPart)[]) : [spec.parts as string | PlacedPart];
+    const ids = [...new Set(listed.map((p) => (typeof p === "string" ? p : p.id)))];
+    if (ids.length === 0) throw new ScriptRunError("mechanical.setPressureDrop needs at least one placed part in `parts`.");
+    const values: Record<string, number | null> = {};
+    if (spec.drop !== undefined) {
+      if (spec.drop === null) {
+        values[PRESSURE_DROP_KEYS.drop] = null;
+        if (spec.atCfm === undefined) values[PRESSURE_DROP_KEYS.ratedAirflow] = null;
+      } else {
+        const v = typeof spec.drop === "number" ? spec.drop : measureIn(spec.drop, "in_wc");
+        if (!Number.isFinite(v) || v < 0 || v > MAX_PART_DROP_IN_WC) {
+          throw new ScriptRunError(`mechanical.setPressureDrop: drop is a pressure from 0 to ${MAX_PART_DROP_IN_WC} in. w.g. (a number is read as inches of water; got ${typeof spec.drop === "number" ? spec.drop : `${Math.round(v * 1000) / 1000} in. w.g.`}).`);
+        }
+        values[PRESSURE_DROP_KEYS.drop] = Math.round(v * 10_000) / 10_000;
+      }
+    }
+    if (spec.atCfm !== undefined) {
+      if (spec.atCfm !== null && (!Number.isFinite(spec.atCfm) || spec.atCfm <= 0)) throw new ScriptRunError(`mechanical.setPressureDrop: atCfm is the airflow the drop is rated at, in CFM, above 0 (got ${spec.atCfm}). Leave it out when the drop is already at the part's design airflow.`);
+      values[PRESSURE_DROP_KEYS.ratedAirflow] = spec.atCfm;
+    }
+    if (spec.lossCoefficient !== undefined) {
+      if (spec.lossCoefficient !== null && (!Number.isFinite(spec.lossCoefficient) || spec.lossCoefficient < 0 || spec.lossCoefficient > MAX_PART_LOSS_COEFFICIENT)) {
+        throw new ScriptRunError(`mechanical.setPressureDrop: lossCoefficient is a number from 0 to ${MAX_PART_LOSS_COEFFICIENT} (got ${spec.lossCoefficient}).`);
+      }
+      values[PRESSURE_DROP_KEYS.lossCoefficient] = spec.lossCoefficient;
+    }
+    if (Object.keys(values).length === 0) throw new ScriptRunError("mechanical.setPressureDrop needs `drop` (with `atCfm` when it is rated at another airflow) or `lossCoefficient`. Pass null to clear one.");
+    if (typeof values[PRESSURE_DROP_KEYS.drop] === "number" && typeof values[PRESSURE_DROP_KEYS.lossCoefficient] === "number") {
+      throw new ScriptRunError("mechanical.setPressureDrop: give `drop` or `lossCoefficient`, not both. The report uses the pressure drop and would ignore the coefficient.");
+    }
+    // A new basis replaces the previous one. Otherwise an earlier rated
+    // airflow silently rescales a design drop, or a drop masks a new C.
+    if (typeof values[PRESSURE_DROP_KEYS.drop] === "number") {
+      if (spec.atCfm === undefined) values[PRESSURE_DROP_KEYS.ratedAirflow] = null;
+      values[PRESSURE_DROP_KEYS.lossCoefficient] = null;
+    } else if (typeof spec.lossCoefficient === "number") {
+      if (spec.atCfm != null) throw new ScriptRunError("mechanical.setPressureDrop: atCfm applies to a pressure drop only. Leave it out for a loss coefficient.");
+      values[PRESSURE_DROP_KEYS.drop] = null;
+      values[PRESSURE_DROP_KEYS.ratedAirflow] = null;
+    }
+    onWorking(ctx, "mechanical.setPressureDrop", (m) => {
+      for (const id of ids) {
+        const el = m.elements[id];
+        if (!el) throw new ScriptRunError(`mechanical.setPressureDrop: "${id}" was not found. Add "part" to reads.kinds, or place the part in this script first.`);
+        if (el.kind !== "part") throw new ScriptRunError(`mechanical.setPressureDrop: "${id}" is a ${el.kind}, not a placed part. Routed duct and fittings are calculated; only parts take an entered pressure drop.`);
+      }
+    });
+    editElementValues(ctx, ids, values);
+    return { partIds: ids, updated: values };
   },
 
   /**
@@ -1664,12 +2044,141 @@ export const mechanical = {
       );
     }
 
-    ctx.edit({
-      type: "set_element_values",
-      elementIds: ids,
-      values,
-    });
+    editElementValues(ctx, ids, values);
 
     return { spaceIds: ids, updated: values };
+  },
+
+  /**
+   * Queues a logical or control mechanical `create_service_link` (`adapter: "mechanical"`)
+   * connecting upstream source equipment (DOAS, Chiller, Boiler, BMS Controller) to
+   * downstream equipment (AHU coils, VAV reheat, terminal units) in one line.
+   */
+  linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult {
+    const rawSourceId = typeof spec.sourceId === "string" ? spec.sourceId : spec.sourceId.id;
+    const sourceId = rawSourceId.trim();
+    if (!sourceId) {
+      throw new ScriptRunError("mechanical.linkSystems requires a non-empty `sourceId`.");
+    }
+    if (!Array.isArray(spec.members) || spec.members.length === 0) {
+      throw new ScriptRunError("mechanical.linkSystems requires at least one downstream member in `members`.");
+    }
+
+    const listed = spec.members.map((entry, idx): { readonly elementId: string; readonly connector?: string } => {
+      if (typeof entry === "string") {
+        const id = entry.trim();
+        if (!id) throw new ScriptRunError(`mechanical.linkSystems: members[${idx}] must be a non-empty element id.`);
+        return { elementId: id };
+      }
+      if ("connector" in entry && typeof entry.connector === "function") {
+        return { elementId: entry.id };
+      }
+      if ("part" in entry) {
+        const connector = entry.connector?.trim();
+        return {
+          elementId: entry.part.id,
+          ...(connector ? { connector } : {}),
+        };
+      }
+      const elementId = entry.elementId.trim();
+      if (!elementId) throw new ScriptRunError(`mechanical.linkSystems: members[${idx}].elementId must be non-empty.`);
+      const connector = entry.connector?.trim();
+      return {
+        elementId,
+        ...(connector ? { connector } : {}),
+      };
+    });
+
+    // From an air source, each member takes its air through one of its air duct connectors: say which member can't, and pick the one it can when that's unambiguous.
+    const members = airLinkMembers(ctx, sourceId, listed);
+
+    const sourcePort = spec.sourcePort?.trim() || undefined;
+    const role = spec.role?.trim() || undefined;
+    const description = spec.description?.trim().slice(0, 120) || undefined;
+    const linkId = spec.id?.trim() || ctx.id("mlink");
+
+    let design: Record<string, Record<string, unknown>> | undefined;
+    if (spec.design) {
+      const raw = spec.design as Record<string, unknown>;
+      const mechSub = asRecord(raw.mechanical);
+      if (mechSub !== null) {
+        const out: Record<string, Record<string, unknown>> = {};
+        for (const [k, v] of Object.entries(raw)) {
+          const rec = asRecord(v);
+          if (rec !== null) out[k] = { ...rec };
+        }
+        if (Object.keys(out).length > 0) design = out;
+      } else if (Object.keys(raw).length > 0) {
+        design = { mechanical: { ...raw } };
+      }
+    }
+
+    ctx.edit({
+      type: "create_service_link",
+      linkId,
+      adapter: "mechanical",
+      sourceId,
+      ...(sourcePort ? { sourcePort } : {}),
+      members,
+      ...(role ? { role } : {}),
+      ...(description ? { description } : {}),
+      ...(design ? { design } : {}),
+    });
+
+    return {
+      linkId,
+      adapter: "mechanical",
+      sourceId,
+      ...(sourcePort ? { sourcePort } : {}),
+      ...(role ? { role } : {}),
+      members,
+    };
+  },
+
+  /**
+   * Creates a live composable mechanical schematic view (`"hydronic_schematic"` or
+   * `"hvac_system_schematic"`) via `create_view` with optional `showInternalSections`,
+   * `showControls`, and `systemScope` diagram hints.
+   */
+  createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult {
+    if (spec.kind !== "hydronic_schematic" && spec.kind !== "hvac_system_schematic") {
+      throw new ScriptRunError(
+        `mechanical.createSchematicView: kind must be "hydronic_schematic" or "hvac_system_schematic" (got "${String(spec.kind)}").`,
+      );
+    }
+    const defaultName = spec.kind === "hydronic_schematic" ? "Hydronic Schematic" : "HVAC System Schematic";
+    const name = spec.name?.trim() || defaultName;
+    const viewId = spec.id?.trim() || ctx.id("mview");
+    const systemScope = spec.systemScope?.trim();
+    if (systemScope !== undefined && systemScope.length > 40) {
+      throw new ScriptRunError(`mechanical.createSchematicView: systemScope must be at most 40 characters (got ${systemScope.length}).`);
+    }
+
+    const hints: DiagramHints = {
+      ...(spec.hints ?? {}),
+      ...(spec.showInternalSections !== undefined ? { showInternalSections: spec.showInternalSections } : {}),
+      ...(spec.showControls !== undefined ? { showControls: spec.showControls } : {}),
+      ...(systemScope ? { systemScope } : {}),
+    };
+
+    ctx.edit({
+      type: "create_view",
+      viewId,
+      name,
+      viewType: "detail",
+      props: {
+        discipline: "mechanical",
+        diagram: {
+          kind: spec.kind,
+          ...(Object.keys(hints).length > 0 ? { hints } : {}),
+        },
+      },
+    });
+
+    return {
+      viewId,
+      name,
+      kind: spec.kind,
+    };
   },
 };

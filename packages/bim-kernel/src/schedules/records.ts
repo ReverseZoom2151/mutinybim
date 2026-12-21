@@ -1,5 +1,6 @@
-import { formatParam, resolveConnectors, type ParamDef, type PartTypeDefinition, type SystemKind } from "../parts";
-import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type ModelState, type ParamValue, type RunSegment } from "../types";
+import { formatParam, paramsOfDims, resolveConnectors, type ParamDef, type PartTypeDefinition, type SystemKind } from "../parts";
+import { DEFAULT_PARTITION, DEFAULT_SETTINGS, asRevision, type BimElement, type ModelSettings, type ModelState, type ParamValue, type RunSegment } from "../types";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import type { MepSystem } from "../routing/types";
 import { runAirway, runOuterSize, insulationLabel, linerSurface, thicknessLabel } from "../routing/run-insulation";
 import { pipeDims, specOfSize } from "../routing/pipe/specs";
@@ -9,6 +10,8 @@ import { headlineKindValue, storedField } from "../kinds";
 import { elementKindTable } from "../registry/element-kind-point";
 import { sizeLabel } from "../routing/rules";
 import { resolveField } from "../fields/resolver";
+import { packConnectorLoad } from "../fields/pack-parameters";
+import { serviceById } from "../services/registry";
 import type { SheetRevision } from "../documents";
 
 /**
@@ -98,8 +101,15 @@ function paramRecord(defs: readonly ParamDef[], values: Readonly<Record<string, 
 /** Level names by id: the one-pass index on a full evaluation, a direct read in the incremental engine. */
 export type LevelNames = Pick<ReadonlyMap<string, string>, "get">;
 
+/**
+ * The model a v1 record reads: its elements, and its settings when it has them.
+ * A duct or pipe length (and a pipe's outside size) prints in the model's units;
+ * without settings, feet and inches as before.
+ */
+export type RecordModel = Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> };
+
 /** One row's raw values for an element of the category. */
-export function elementRecord(model: Pick<ModelState, "elements">, el: BimElement, levels: LevelNames): Record_ | null {
+export function elementRecord(model: RecordModel, el: BimElement, levels: LevelNames): Record_ | null {
   if (el.kind === "part") {
     const type = model.elements[el.typeId];
     if (type?.kind !== "part_type") return null;
@@ -145,13 +155,15 @@ const AIRFLOW_ORDER: readonly SystemKind[] = ["supply_air", "exhaust_air", "retu
 
 /** A part's airflow from its duct connectors' design flow (the CFM column), null when it moves no air. */
 function partAirflowCfm(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): number | null {
-  if (!def.connectors.some((c) => c.domain === "duct" && c.flow !== undefined)) return null;
+  const air = def.connectors.filter((c) => c.domain === "duct");
+  if (!air.length) return null;
+  if (!air.some((c) => c.flow !== undefined)) return packAirflow(def, air, values);
   // Most flows read type values only: work those out once per type, not once per placed part.
   const known = typeAirflow.get(def);
   if (known !== undefined) return known;
   const cfm = airflowOf(def, values);
-  const flows = JSON.stringify(def.connectors.map((c) => c.flow ?? null));
-  if (!def.instanceParams.some((p) => flows.includes(p.name))) typeAirflow.set(def, cfm);
+  const inputs = paramsOfDims(def, air.flatMap((c) => c.flow !== undefined ? [c.flow] : []));
+  if (!def.instanceParams.some((p) => inputs.has(p.name))) typeAirflow.set(def, cfm);
   return cfm;
 }
 
@@ -162,6 +174,16 @@ function airflowOf(def: PartTypeDefinition, values: Readonly<Record<string, Para
   for (const kind of AIRFLOW_ORDER) {
     const of = ducts.filter((c) => c.systemKind === kind);
     if (of.length > 0) return of.reduce((sum, c) => sum + (c.flow ?? 0), 0);
+  }
+  return null;
+}
+
+/** Air connectors that declare no flow: the design value the part keeps in the pack parameter carrying its air's load (`packConnectorLoad`), the run's flow reads the same. */
+function packAirflow(def: PartTypeDefinition, air: PartTypeDefinition["connectors"], values: Readonly<Record<string, ParamValue>>): number | null {
+  for (const kind of AIRFLOW_ORDER) {
+    if (!air.some((c) => c.systemKind === kind)) continue;
+    const v = packConnectorLoad(def, values, serviceById(kind)?.quantities[0]);
+    if (v !== null) return v;
   }
   return null;
 }
@@ -196,7 +218,8 @@ function runPerformance(model: Pick<ModelState, "elements">, el: RunSegment, des
   return isAnswer(answer) ? answer : null;
 }
 
-function ductRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels: LevelNames): Record_ {
+function ductRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Record_ {
+  const units = unitSystemOf(model);
   const system = model.elements[el.systemId];
   const design = system?.kind === "mep_system" ? system.design : undefined;
   const lengthMm = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
@@ -208,12 +231,12 @@ function ductRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels:
     type: SHAPE_WORD[el.size.shape] ?? el.size.shape,
     level: levels.get(el.levelId) ?? (el.partition ?? DEFAULT_PARTITION).level,
     system: system?.kind === "mep_system" ? system.name : "",
-    size: sizeLabel(el.size),
+    size: sizeLabel(el.size, units),
     insulation: el.insulation ? insulationLabel(el.insulation) : "",
     liner_surface: LINER_SURFACE_WORD[linerSurface(el.insulation) ?? "none"] ?? "",
-    inside_size: sizeLabel(runAirway(el.size, el.insulation)),
-    outside_size: sizeLabel(runOuterSize(el.size, el.insulation)),
-    length: feetInchesLabel(lengthMm),
+    inside_size: sizeLabel(runAirway(el.size, el.insulation), units),
+    outside_size: sizeLabel(runOuterSize(el.size, el.insulation), units),
+    length: runLengthLabel(lengthMm, units),
     cfm: el.flow > 0 ? String(Math.round(el.flow)) : "",
     velocity_fpm: perf ? String(Math.round(perf.velocityFpm)) : "",
     friction_in_per_100ft: perf ? String(r(perf.frictionInPer100Ft, 3)) : "",
@@ -222,7 +245,8 @@ function ductRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels:
   return { ids: [el.id], values, numbers };
 }
 
-function pipeRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels: LevelNames): Record_ {
+function pipeRecord(model: RecordModel, el: RunSegment, levels: LevelNames): Record_ {
+  const units = unitSystemOf(model);
   const system = model.elements[el.systemId];
   const lengthMm = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z);
   const spec = el.size.shape === "pipe" ? specOfSize(el.size) : null;
@@ -234,18 +258,21 @@ function pipeRecord(model: Pick<ModelState, "elements">, el: RunSegment, levels:
     type: spec?.name ?? "",
     level: levels.get(el.levelId) ?? (el.partition ?? DEFAULT_PARTITION).level,
     system: system?.kind === "mep_system" ? system.name : "",
-    size: sizeLabel(el.size),
+    size: sizeLabel(el.size, units),
     material: spec?.name ?? "",
     insulation: el.insulation ? insulationLabel(el.insulation) : "",
     insulation_thickness: el.insulation ? thicknessLabel(el.insulation.thicknessMm) : "",
-    outside_size: odMm > 0 ? `${Math.round(((odMm + 2 * wrap) / 25.4) * 100) / 100}"` : "",
-    length: feetInchesLabel(lengthMm),
+    // The outside diameter is a measured size, not a nominal trade size: whole mm in metric, decimal inches otherwise.
+    outside_size: odMm <= 0 ? "" : units === "metric" ? lengthText(odMm + 2 * wrap, units) : `${Math.round(((odMm + 2 * wrap) / 25.4) * 100) / 100}"`,
+    length: runLengthLabel(lengthMm, units),
   };
   const numbers: Record<string, number> = { length: lengthMm, ...(el.size.shape === "pipe" ? { size: el.size.nominalMm } : {}), ...(el.insulation ? { insulation_thickness: el.insulation.thicknessMm } : {}) };
   return { ids: [el.id], values, numbers };
 }
 
-function feetInchesLabel(mm: number): string {
+/** A run's length as a v1 schedule cell: whole mm in metric (3 810 mm), feet and inches to the inch otherwise (12'-6"). */
+function runLengthLabel(mm: number, units: UnitSystem): string {
+  if (units === "metric") return lengthText(mm, units);
   const totalIn = Math.round(mm / 25.4);
   return `${Math.floor(totalIn / 12)}'-${totalIn % 12}"`;
 }
@@ -259,11 +286,12 @@ export function lastRevision(revisions: readonly SheetRevision[] | undefined): S
 }
 
 /** The same live values tags and form schedules print (fields/resolver.ts), never a copy typed into a parameter. */
-export function withRelationshipFields(model: Pick<ModelState, "elements">, id: string, rec: Record_, paths: readonly string[]): Record_ {
+export function withRelationshipFields(model: RecordModel, id: string, rec: Record_, paths: readonly string[]): Record_ {
   const values = { ...rec.values };
   const numbers = { ...rec.numbers };
+  const options = { unitSystem: unitSystemOf(model) };
   for (const p of paths) {
-    const v = resolveField(model.elements, id, p);
+    const v = resolveField(model.elements, id, p, options);
     values[p] = v.text;
     if (typeof v.value === "number") numbers[p] = v.value;
     else delete numbers[p];

@@ -1,17 +1,18 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
-import { asElementId, drawPartSymbol, localBounds, modelToPaperPoint, partToWorld, resolveGeometry, type Command, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Vec2, type ViewOnPaper, type WorkFrame } from '@permitzip/bim-kernel'
-import { ALIGN_SNAP_MM, POINT_SNAP_MM, drawingPlacementCommand, drawingPlacementTarget, isWallFaceMountable, newElementId, type DrawingPlacementSpec, type DrawingPlacementTarget } from '../placement'
+import { asElementId, drawPartSymbol, localBounds, modelToPaperPoint, partToWorld, resolveGeometry, type SheetReference, type Command, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Vec2, type ViewOnPaper, type WorkFrame } from '@permitzip/bim-kernel'
+import { WALL_FACE_SNAP_MM, wallCutHeight, ALIGN_SNAP_MM, POINT_SNAP_MM, drawingPlacementCommand, drawingPlacementTarget, isWallFaceMountable, newElementId, type DrawingPlacementSpec, type DrawingPlacementTarget } from '../placement'
 import { snapDragHint, useSnapGridMm } from '../snap-grid'
 import { linkedSnapNear } from '../linked-reference/linked-reference-store'
 
 /** How far round the pointer a linked model's ends and faces are read, mm (the farther of the two snap reaches). */
-const LINKED_PLACE_REACH_MM = Math.max(POINT_SNAP_MM, ALIGN_SNAP_MM)
+const LINKED_PLACE_REACH_MM = Math.max(POINT_SNAP_MM, ALIGN_SNAP_MM, WALL_FACE_SNAP_MM)
 
 const PRIMARY = 'var(--mutiny-selection)'
 
 interface Props {
+  readonly backgrounds?: readonly SheetReference[]
   readonly model: ModelState
   /** The drawing the person is on: a plan or section by itself, or the viewport opened on a sheet. */
   readonly view: ViewOnPaper
@@ -48,7 +49,7 @@ function nameOf(spec: DrawingPlacementSpec): string {
  * `place_planned_part` for a part from Not placed yet), R turns it, Esc stops.
  * The view never changes.
  */
-export function PlaceOnDrawingLayer({ model, view, spec, paperOf, submit, hint, onPlaced, onCancel, workFrame }: Props) {
+export function PlaceOnDrawingLayer({ backgrounds, model, view, spec, paperOf, submit, hint, onPlaced, onCancel, workFrame }: Props) {
   const [rotationDeg, setRotationDeg] = useState(spec.rotationDeg)
   const [target, setTarget] = useState<DrawingPlacementTarget | null>(null)
   const snapGridMm = useSnapGridMm()
@@ -75,7 +76,7 @@ export function PlaceOnDrawingLayer({ model, view, spec, paperOf, submit, hint, 
   const aim = (e: React.PointerEvent<SVGElement>): DrawingPlacementTarget | null => {
     const p = paperOf(e)
     if (!p) return null
-    const placed = drawingPlacementTarget(model, view, p, spec.heightMm, workFrame, { ignorePlanes: e.shiftKey, wallSnap: !e.shiftKey && isWallFaceMountable(definition), linked: (levelId, at) => linkedSnapNear(model, levelId, at, LINKED_PLACE_REACH_MM), gridMm: e.altKey ? 0 : snapGridMm })
+    const placed = drawingPlacementTarget(model, view, p, spec.heightMm, workFrame, { ignorePlanes: e.shiftKey, wallSnap: !e.shiftKey && isWallFaceMountable(definition), backgrounds, linked: (levelId, at) => linkedSnapNear(model, levelId, at, LINKED_PLACE_REACH_MM, wallCutHeight(view)), gridMm: e.altKey ? 0 : snapGridMm })
     if (!placed.ok) {
       hint(placed.reason)
       setTarget(null)
@@ -111,7 +112,7 @@ export function PlaceOnDrawingLayer({ model, view, spec, paperOf, submit, hint, 
     const corners = view.mapping.kind === 'plan' ? [partToWorld(at, { x: box.min[0], y: box.min[1] }), partToWorld(at, { x: box.max[0], y: box.min[1] }), partToWorld(at, { x: box.max[0], y: box.max[1] }), partToWorld(at, { x: box.min[0], y: box.max[1] })].map((q) => modelToPaperPoint(view, { x: q.x, y: q.y, z })) : null
     const lines: Array<{ readonly a: Vec2; readonly b: Vec2 }> = []
     const circles: Array<{ readonly c: Vec2; readonly r: number }> = []
-    const texts: Array<{ readonly at: Vec2; readonly text: string; readonly sizeMm: number; readonly anchor?: 'start' | 'middle' | 'end' }> = []
+    const texts: Array<{ readonly at: Vec2; readonly text: string; readonly sizeMm: number; readonly anchor?: 'start' | 'middle' | 'end'; readonly bold?: boolean; readonly italic?: boolean; readonly fontFamily?: string; readonly rotationDeg?: number }> = []
     if (view.mapping.kind === 'plan' && definition) {
       const previewTypeId = asElementId('__place_preview_type__')
       const previewType: PartTypeElement = { id: previewTypeId, kind: 'part_type', version: 0, authoredRev: {}, definition }
@@ -137,7 +138,10 @@ export function PlaceOnDrawingLayer({ model, view, spec, paperOf, submit, hint, 
         previewModel,
         previewPart,
         (a, b) => lines.push({ a: toPaper(a), b: toPaper(b) }),
-        (pt, text, sizeMm, anchor) => texts.push({ at: toPaper(pt), text, sizeMm, anchor }),
+        (pt, text, sizeMm, anchor, style) => {
+          const st = typeof style === 'boolean' ? { bold: style } : style
+          texts.push({ at: toPaper(pt), text, sizeMm, anchor, ...(st?.bold ? { bold: true } : {}), ...(st?.italic ? { italic: true } : {}), ...(st?.fontFamily ? { fontFamily: st.fontFamily } : {}), ...(st?.rotationDeg ? { rotationDeg: st.rotationDeg } : {}) })
+        },
         null,
         view.view.props?.detailLevel ?? 'medium',
         {
@@ -167,7 +171,18 @@ export function PlaceOnDrawingLayer({ model, view, spec, paperOf, submit, hint, 
             <line key={`pl-${i}`} x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} stroke={PRIMARY} strokeWidth={0.4} strokeLinecap="round" />
           ))}
           {outline.texts.map((t, i) => (
-            <text key={`pt-${i}`} x={t.at.x} y={t.at.y} fontSize={t.sizeMm} textAnchor={t.anchor ?? 'middle'} fill={PRIMARY} fontFamily="sans-serif">
+            <text
+              key={`pt-${i}`}
+              x={t.at.x}
+              y={t.at.y}
+              fontSize={t.sizeMm}
+              textAnchor={t.anchor ?? 'middle'}
+              fill={PRIMARY}
+              fontFamily={t.fontFamily ?? 'sans-serif'}
+              fontWeight={t.bold ? 'bold' : undefined}
+              fontStyle={t.italic ? 'italic' : undefined}
+              transform={t.rotationDeg ? `rotate(${(-t.rotationDeg).toFixed(2)} ${t.at.x.toFixed(2)} ${t.at.y.toFixed(2)})` : undefined}
+            >
               {t.text}
             </text>
           ))}
