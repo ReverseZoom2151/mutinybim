@@ -27,7 +27,7 @@ def verify(directory):
     require(known != vendor and vendor.replace(b"'Vendor inline item'", b"'Gas pressure regulator'").replace(
         b"'vendor.unknown'", b"'pipe.gas.regulator'") == known, "The fixture changed more than identity")
     for item in cases:
-        _, _, elements, obs = corpus_case(directory, item)
+        _source, _reexport, elements, obs = corpus_case(directory, item)
         require(len(item["selectors"]) == 5 and set(obs) == set(EXPECTED) | {"drip-host", "shared-host"},
                 "Missing or ambiguous products")
         expected_ids = set()

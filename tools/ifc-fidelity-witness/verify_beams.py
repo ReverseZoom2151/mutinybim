@@ -43,7 +43,8 @@ def verify(directory):
             ["foreign-ft", "foreign-mm", "native-0", "native-600"], "Unexpected beam cases")
     for item in cases:
         name = item["name"]
-        source, _, _, observed = corpus_case(directory, item)
+        # Geometry uses borrowed entities. Keep both IFC files alive through project().
+        source, _reexport, _elements, observed = corpus_case(directory, item)
         foreign = name.startswith("foreign")
         labels = ["Longitudinal", "Footprint", "Sloped"] if foreign else ["beam"]
         require(set(observed) == set(labels) and len(item["selectors"]) == len(labels), "Missing beam")

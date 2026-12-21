@@ -18,7 +18,7 @@ def verify(directory):
     manifest = json.loads((directory / "manifest.json").read_text())
     item, = manifest["cases"]
     require(manifest["schema"] == "mutiny.ifc-classes/1" and item["name"] == "classes", "Wrong capture")
-    _, _, elements, observations = corpus_case(directory, item)
+    _source, _reexport, elements, observations = corpus_case(directory, item)
     require(set(observations) == set(EXPECTED) and len(item["selectors"]) == len(EXPECTED), "Incomplete cases")
     require(len({o["guid"] for o in observations.values()}) == len(EXPECTED), "Reused product")
     for label, (entity, subtype, category) in EXPECTED.items():
