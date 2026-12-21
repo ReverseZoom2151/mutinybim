@@ -8,7 +8,7 @@
 import { ANALYTICAL_STAND_IN_KEY, withUpgradePolicy } from "@permitzip/bim-kernel";
 import { DUPLICATE_PIPE_RULE, LintEngine, NEARBY_FAMILY_RULE } from "../src";
 import { footprintArea, sharedFootprintArea } from "../src/geometry/footprint-overlap";
-import { config, engineFor, FT, Model } from "./fixtures";
+import { config, DIFFUSER, engineFor, FT, Model } from "./fixtures";
 
 const rule = "duplicate-footprint";
 
@@ -127,6 +127,18 @@ describe("duplicate-footprint", () => {
     });
     expect(compare(0)).toEqual([]);
     expect(compare(-3000)).toMatchObject([{ rule: "duplicate-run", message: expect.stringContaining("3000 mm") }]);
+  });
+
+  it("compares generic parts within one family, including different types", () => {
+    if (!DIFFUSER) throw new Error("missing test part");
+    const m = new Model();
+    for (const [id, familyName] of [["a", "Column"], ["b", "Column"], ["c", "Base plate"]] as const) {
+      m.ok({
+        type: "place_part", partId: id, typeId: `type-${id}`, levelId: "lvl-1", position: { x: 0, y: 0 },
+        partType: { ...DIFFUSER.definition, category: "generic", familyName, typeName: id },
+      });
+    }
+    expect(hits(m).map(f => f.elementIds)).toEqual([["a", "b"]]);
   });
 
   it("reports two diffusers built on one spot once, naming both", () => {

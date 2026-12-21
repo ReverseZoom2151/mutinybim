@@ -630,7 +630,11 @@ function duplicateGroup(ctx: RuleContext, el: BimElement | undefined): string | 
   if (el?.kind === "slab") return "slab";
   if (el?.kind !== "part" || el.planned !== undefined) return null;
   const type = ctx.model.elements[el.typeId];
-  return type?.kind === "part_type" ? `part:${type.definition.category}` : null;
+  if (type?.kind !== "part_type") return null;
+  // Generic is a fallback, not a common purpose. A column and its plate
+  // can share an insertion and overlap in plan without being two columns.
+  const { category, familyName } = type.definition;
+  return category === "generic" ? `generic:${familyName}` : `part:${category}`;
 }
 
 /** A slab's drawn outline and openings; a part's footprint turned with it, so a part turned 45° doesn't claim its whole plan box. */
@@ -909,7 +913,7 @@ export const coordinationRules: readonly RuleDef[] = [
     version: 1,
     pack: "coordination",
     severity: "warning",
-    title: "Two slabs, or two parts of one category, on more than 90% of one footprint",
+    title: "Two slabs or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family)",
     scope: "element",
     kinds: ["part", "slab"],
     run: (ctx, el) => duplicateFootprints(ctx, el),
