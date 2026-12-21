@@ -11,19 +11,19 @@ import { libraryPortFrom } from '../../contracts/bim/library/http-library-port'
 import type { SubmitCommand } from '../views-sheets/types'
 import { registryCatalog } from './registry-catalog'
 import { viewScheduleDefinition } from './schedule-planner'
-import { documentIndex, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
+import { documentIndex, scheduleV2Form, unitSystemOf, type Command, type ModelState, type ScheduleDefinitionV2, type ViewElement } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '../../ui/empty'
 import { Button } from '../../ui/button'
 import { ArrowLeft, FileText, Printer, RotateCw } from 'lucide-react'
 import { Spinner } from '../../ui/spinner'
 import type { ModelSession } from '../model-session'
-import { KernelCellPlanner } from './schedule-planner'
+import { KernelCellPlanner, scheduleGridUnits } from './schedule-planner'
 import { useSchedulePrefsFrom } from './use-schedule-prefs'
 import { isTakeoffSchedule, PriceWith } from './PriceWith'
 import { ShowMainBeside } from '../branches/ShowMainBeside'
 import type { BranchChannel } from '../branches/useBranches'
-import { FormScheduleViewer } from './FormScheduleViewer'
+import { FormScheduleViewer, type FormScheduleEditors } from './FormScheduleViewer'
 import { createLocalScheduleConnection, wrapGridConnectionWithFallback } from './local-schedule-connection'
 import { QuantityHandoffButton } from './QuantityHandoff'
 
@@ -101,6 +101,7 @@ interface Props {
   readonly branchChannel?: BranchChannel | null
   /** Open a sheet (a form schedule is read and edited where it is drawn). */
   readonly onOpenSheet?: (sheetId: string) => void
+  readonly formEditors?: FormScheduleEditors
   /** Open the interactive editor for a form schedule whose add-on provides one. */
   readonly onOpenFormEditor?: (kind: string, elementId: string) => boolean
   /** One-click toggle into the printed drawing preview of this schedule. */
@@ -114,7 +115,7 @@ interface Props {
  * Rows come from the model server for the whole building; a cell edit goes
  * through the kernel's field writer and saves as one undoable change.
  */
-export function ModelSchedulePane({ projectId, session, connected, view, actor, model, onShowInModel, onUndo, onRedo, submit, editBlocked, branchChannel = null, onOpenSheet, onOpenFormEditor, onTogglePrintPreview, backSheet = null }: Props) {
+export function ModelSchedulePane({ projectId, session, connected, view, actor, model, onShowInModel, onUndo, onRedo, submit, editBlocked, branchChannel = null, onOpenSheet, formEditors, onOpenFormEditor, onTogglePrintPreview, backSheet = null }: Props) {
   const client = connected ? session?.scheduleClient() ?? null : null
   const modelRef = useLatest(model)
   const submitRef = useLatest(submit)
@@ -166,6 +167,8 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
   const firmLibrary = data.firmLibrary
   const library = useMemo(() => libraryPortFrom(firmLibrary), [firmLibrary])
   const definition = useMemo(() => (model ? viewScheduleDefinition(model, view.id) : null), [model, view.id])
+  const unitSystem = unitSystemOf(model)
+  const gridUnits = useMemo(() => scheduleGridUnits(definition, unitSystem), [definition, unitSystem])
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [retryNonce, setRetryNonce] = useState(0)
   const columnFields = useMemo(() => (definition?.source.kind === 'classes' ? catalog.fieldsFor(definition.source.classes) : []), [catalog, definition])
@@ -175,8 +178,10 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
   // Unified interactive schedule viewer: form schedules (panel, gas equipment/connections, lighting controls, etc.)
   // render directly in the center pane from the live model with inline editing + print preview toggle, never forcing
   // users out to a sheet first.
-  const formSchedule = view.props?.formSchedule
-  if (formSchedule && !view.props?.schedule && (!view.props?.scheduleV2 || view.props.scheduleV2.presentation.kind === 'form')) {
+  // Match the printed presentation, including a V2 form naming a built-in template.
+  const v2 = view.props?.scheduleV2
+  const formSchedule = useMemo(() => v2 ? scheduleV2Form(v2) : view.props?.formSchedule, [v2, view.props?.formSchedule])
+  if (formSchedule && !view.props?.schedule) {
     if (!model) {
       return (
         <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground" data-testid="model-schedule-connecting">
@@ -194,6 +199,7 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
         editBlocked={editBlocked}
         onShowInModel={onShowInModel}
         onOpenSheet={onOpenSheet}
+        formEditors={formEditors}
         onOpenFormEditor={onOpenFormEditor}
         onTogglePrintPreview={onTogglePrintPreview}
         backSheet={backSheet}
@@ -243,6 +249,8 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
             target={target}
             title={view.name}
             height={640}
+            units={gridUnits}
+            editBlocked={editBlocked}
             onShowInModel={onShowInModel}
             onOpenBuilder={editBlocked || !definition ? undefined : (section) => setBuilder({ section, definition })}
             onOpenColumns={definition ? () => setColumnsOpen(true) : undefined}
@@ -275,7 +283,15 @@ export function ModelSchedulePane({ projectId, session, connected, view, actor, 
               setBuilder(null)
               return
             }
-            const refused = steps ? sendSteps(steps, `change ${view.name}`) : submit({ type: 'set_view_properties', viewId: view.id, props: { scheduleV2: next } }, `change ${view.name}`)
+            // When all prior columns were replaced (remove-before-add would hit the 1-column minimum)
+            // or the diff exceeds edit_schedule's 50-step cap, save the combined schedule atomically.
+            const nextColumnIds = new Set(next.columns.map((c) => c.id))
+            const replacesAllColumns =
+              builder.definition.columns.length > 0 && builder.definition.columns.every((c) => !nextColumnIds.has(c.id))
+            const useSteps = steps !== null && !replacesAllColumns && steps.length <= 50
+            const refused = useSteps
+              ? sendSteps(steps, `change ${view.name}`)
+              : submit({ type: 'set_view_properties', viewId: view.id, props: { scheduleV2: next }, keepViewportCenter: true }, `change ${view.name}`)
             if (refused) {
               toast.error(`${view.name} wasn't changed: ${refused}`)
               return

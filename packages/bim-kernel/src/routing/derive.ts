@@ -6,9 +6,13 @@ import { runEndOf } from "../requirements/anchor";
 import { couplingRoleFor, endHasLoadPoint, isCouplerPart, loadPointLoads, loadPointNeighbours } from "../load-points/walk-loads";
 import { loadPointLoad } from "../load-points/model";
 import { captureTree, flowForestOf, forestWith, setFlowForest, withOwn, type FlowTree } from "./flow-trees";
-import { hostedPoints, linksOf, samePoint } from "./geometry";
+import { linksOf, samePoint } from "./geometry";
+import { hostedPortsAt } from "./hosted-double";
+import { levelElevationOf } from "./levels-across";
+import { isGravity } from "./pipe/design";
 import type { RunFitting, RunPoint } from "./types";
 import { drainSystemKinds, serviceById } from "../services/registry";
+import { packConnectorLoad } from "../fields/pack-parameters";
 
 type Elements = Record<string, BimElement>;
 
@@ -183,7 +187,11 @@ export function declaredConnectorDemand(elements: Readonly<Elements>, part: Part
   if (c?.flow !== undefined) return c.flow;
   const fromType = partConnectionTypeLoad(elements, part, c?.systemKind ?? null);
   if (fromType !== null) return fromType;
-  const primary = c ? serviceById(c.systemKind)?.quantities[0]?.replace(/^load\./, "") : undefined;
+  const quantity = c ? serviceById(c.systemKind)?.quantities[0] : undefined;
+  // A design value kept in the pack parameter that carries this service's load (`PackParameter.connectorLoad`).
+  const fromPack = packConnectorLoad(type.definition, part.values, quantity);
+  if (fromPack !== null) return fromPack;
+  const primary = quantity?.replace(/^load\./, "");
   const keys = primary ? [primary, ...FALLBACK_LOAD_PARAMS] : FALLBACK_LOAD_PARAMS;
   for (const k of keys) {
     const v = paramValue(type.definition, part.values, k);
@@ -206,12 +214,12 @@ export function rederiveHosted(elements: Readonly<Elements>, f: RunFitting): Run
   if (!f.host) return null;
   const host = elements[f.host.segmentId];
   if (!host || host.kind !== "run_segment") return null;
-  const at = hostedPoints(host, f.host.s, f.host.side, f.host.dir, f.host.face, f.host.t);
-  const port = f.ports[0];
+  // Every opening follows (both branches of a double fitting: `hosted-double.ts`).
+  const at = hostedPortsAt(elements, host, f.host, f.ports);
   // Inline accessories (valves, cleanouts) have no branch port: only their place on the pipe follows.
-  if (!port) return samePt(f.position, at.onAxis) ? null : { ...f, position: at.onAxis };
-  if (samePt(f.position, at.onAxis) && samePt(port.position, at.branch) && samePt(port.direction, at.outward)) return null;
-  return { ...f, position: at.onAxis, ports: [{ ...port, position: at.branch, direction: at.outward }, ...f.ports.slice(1)] };
+  if (f.ports.length === 0) return samePt(f.position, at.onAxis) ? null : { ...f, position: at.onAxis };
+  if (samePt(f.position, at.onAxis) && f.ports.every((p, i) => samePt(p.position, at.ports[i]!.position) && samePt(p.direction, at.ports[i]!.direction))) return null;
+  return { ...f, position: at.onAxis, ports: at.ports };
 }
 
 /**
@@ -274,7 +282,20 @@ export type RunGraphNode = string;
 type Node = RunGraphNode;
 export const partNode = (partId: string, connector: string): Node => `${partId}#${connector}`;
 
-export function runNeighbours(elements: Readonly<Elements>, node: Node): Node[] {
+/** Reads that follow a takeoff onto another system's run (a relief line to the line it relieves) ask for it. */
+export interface RunNeighbourOptions {
+  /** Also cross a hosted takeoff whose run is on another system than its host. Absent: the walk stays on one system's piping. */
+  readonly acrossSystems?: boolean;
+}
+
+/**
+ * What a run graph node joins. A takeoff hosted on another system's run, or an
+ * end joined to one (a service a `SERVICE_BRANCH_POINT` row lets leave that
+ * one), is a boundary: flow
+ * sums, sizing and diagrams of either system stop there unless they pass
+ * `acrossSystems`.
+ */
+export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: RunNeighbourOptions): Node[] {
   const hash = node.indexOf("#");
   if (hash >= 0) {
     const part = elements[node.slice(0, hash)];
@@ -297,12 +318,24 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node): Node[] 
     return by && elements[by.elementId]?.kind === "part" ? [partNode(by.elementId, by.port)] : [];
   }
   const out: Node[] = [];
+  const across = opts?.acrossSystems === true;
+  const ownSystem = el.kind === "run_segment" || el.kind === "run_fitting" ? el.systemId : undefined;
   for (const [, link] of linksOf(el)) {
     const other = elements[link.elementId];
+    // Joined end to end to another system's run: the same boundary as a takeoff hosted on one.
+    if (!across && ownSystem !== undefined && (other?.kind === "run_segment" || other?.kind === "run_fitting") && other.systemId !== ownSystem) continue;
     out.push(other?.kind === "part" ? partNode(other.id, link.port) : link.elementId);
   }
-  if (el.kind === "run_segment") out.push(...el.branches);
-  if (el.kind === "run_fitting" && el.host) out.push(el.host.segmentId);
+  if (el.kind === "run_segment") {
+    for (const id of el.branches) {
+      const takeoff = elements[id];
+      if (across || takeoff?.kind !== "run_fitting" || takeoff.systemId === el.systemId) out.push(id);
+    }
+  }
+  if (el.kind === "run_fitting" && el.host) {
+    const host = elements[el.host.segmentId];
+    if (across || host?.kind !== "run_segment" || host.systemId === el.systemId) out.push(el.host.segmentId);
+  }
   if (el.kind === "run_segment" || el.kind === "run_fitting") out.push(...loadPointNeighbours(elements, el.id));
   return out;
 }
@@ -311,9 +344,9 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node): Node[] 
  * Re-derive routed runs around `seeds` (run elements or parts) in place:
  * branch fittings follow their hosts, then each touched system's segments
  * carry the sum of the loads beyond them, counted away from the system's
- * source (a unit or panel), else from a run end (cap or loose end), else
- * from the run's first element. Returns the
- * ids it changed, sorted by id so every path reports the same order.
+ * source (a unit or panel). Without a source, use the outfall for gravity
+ * systems. Otherwise prefer a run end over the first element in the run.
+ * Returns the ids it changed, sorted so every path reports the same order.
  */
 export function deriveRuns(elements: Elements, seeds: Iterable<ElementId>): ElementId[] {
   return walkRuns(elements, [...seeds], null);
@@ -460,6 +493,49 @@ export function isSourceNode(elements: Readonly<Elements>, node: Node): boolean 
   return part?.kind === "part" && isSourceConnector(elements, part, node.slice(hash + 1));
 }
 
+/** Prefer the lowest open end in project coordinates, then the lowest segment end. Sorted nodes break ties within 0.5 mm. */
+export function gravityOutfallNode(elements: Readonly<Elements>, nodes: readonly RunGraphNode[]): RunGraphNode | undefined {
+  let best: { n: RunGraphNode; z: number; open: boolean } | undefined;
+  for (const n of nodes) {
+    const el = elements[n];
+    if (el?.kind !== "run_segment") continue;
+    const elevation = levelElevationOf(elements, el.levelId);
+    for (const end of ["start", "end"] as const) {
+      // A load point occupies its end even when there is no link.
+      const open = !el.links[end] && !endHasLoadPoint(elements, el.id, end);
+      const z = elevation + el[end].z;
+      if (!best || (open && !best.open) || (open === best.open && z < best.z - 0.5)) best = { n, z, open };
+    }
+  }
+  return best?.n;
+}
+
+/** Walk once from a known root, including point loads and network coupling overrides. */
+export function runLoadTree(elements: Readonly<Elements>, root: Node) {
+  let incomplete = false;
+  const parent = new Map<Node, Node | null>([[root, null]]);
+  const order: Node[] = [];
+  const queue: Node[] = [root];
+  for (let i = 0; i < queue.length; i++) {
+    const n = queue[i];
+    if (n === undefined) break;
+    order.push(n);
+    for (const m of runNeighbours(elements, n).sort()) {
+      if (parent.has(m)) continue;
+      if (!m.includes("#") && !elements[m]) {
+        incomplete = true;
+        continue;
+      }
+      parent.set(m, n);
+      queue.push(m);
+    }
+  }
+  const rootEl = elements[root.includes("#") ? root.slice(0, root.indexOf("#")) : root];
+  const systemEl = rootEl?.kind === "run_segment" || rootEl?.kind === "run_fitting" ? elements[rootEl.systemId] : undefined;
+  const points = loadPointLoads(elements, { order, parent }, systemEl?.kind === "mep_system" ? systemEl.systemKind : systemKindNear(elements, order), (n) => runNeighbours(elements, n));
+  return { order, parent, points, incomplete };
+}
+
 /** One connected system: walk it, pick the root, sum loads below each node, write segment flows. */
 function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capture: FlowTree[] | null): ElementId[] {
   const nodes: Node[] = [];
@@ -477,28 +553,14 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
   }
   nodes.sort();
   const sourceNode = nodes.find((n) => isSourceNode(elements, n));
-  // No unit or panel yet: count from a run end, where one would connect, so a sourceless run already carries the
-  // loads it will carry once fed, and an edit elsewhere cannot move the root by adding ids that sort first.
-  const root = sourceNode ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
+  // Without a unit or panel, a run still carries load. For gravity systems, a high
+  // open stub must not take the outlet's load just because its id sorts first.
+  const kind = sourceNode ? null : systemKindNear(elements, nodes);
+  const outfall = kind && isGravity(kind) ? gravityOutfallNode(elements, nodes) : undefined;
+  const root = sourceNode ?? outfall ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
   if (root === undefined) return [];
 
-  // Iterative post-order over the BFS tree from the root.
-  const parent = new Map<Node, Node | null>([[root, null]]);
-  const order: Node[] = [];
-  const queue: Node[] = [root];
-  for (let i = 0; i < queue.length; i++) {
-    const n = queue[i];
-    if (n === undefined) break;
-    order.push(n);
-    for (const m of runNeighbours(elements, n).sort()) {
-      if (parent.has(m) || (!m.includes("#") && !elements[m])) continue;
-      parent.set(m, n);
-      queue.push(m);
-    }
-  }
-  const rootEl = elements[root.includes("#") ? root.slice(0, root.indexOf("#")) : root];
-  const systemEl = rootEl?.kind === "run_segment" || rootEl?.kind === "run_fitting" ? elements[rootEl.systemId] : undefined;
-  const points = loadPointLoads(elements, { order, parent }, systemEl?.kind === "mep_system" ? systemEl.systemKind : systemKindNear(elements, order), (n) => runNeighbours(elements, n));
+  const { order, parent, points } = runLoadTree(elements, root);
   const sum = new Map<Node, number>();
   const ownOf = capture ? new Map<Node, number>() : null;
   let coupled = points.alsoRead.length > 0;

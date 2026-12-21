@@ -1,8 +1,9 @@
 /**
  * The modelled-opening rules. One claim each:
  * - egress_model: a door's hardware set, wired as its detailing says, breaks a property of the modelled opening other
- *   than STA-1's fire re-entry (that is fire_reentry's claim). The finding names the property and the shortest
- *   behaviour that breaks it, as the explorer found it from the TypeScript port. For the configs committed in
+ *   than STA-1's fire re-entry (fire_reentry's claim) and the forced-door alarm on a normal exit (forced_door_alarm's
+ *   claim, a warning). The finding names the property and the shortest behaviour that breaks it, as the explorer
+ *   found it from the TypeScript port. For the configs committed in
  *   formal/openings/, a mandatory test holds the port's graph to TLC's, so there the steps are steps TLC reaches; for
  *   other timer settings the port is a literal transcription that TLC hasn't checked.
  * - model_not_checked: a door's set has a detailing, but the set can't be read as that opening, so nothing was checked
@@ -15,13 +16,14 @@
  */
 import type { RuleDef } from "@permitzip/bim-pack/runtime";
 import { clip, doorName, doorOf, quoted } from "bim-pack-openings";
-import { checkDoor, orphanedDetailingId } from "../check-door";
+import { orphanedDetailingId } from "../check-door";
 import { PACK_ID, RULE_IDS } from "../ids";
-import { at, isFireReentry, modelMessage, modelSubject } from "./finding";
+import { at, checkForRule, isEgressModel, modelMessage, modelSubject } from "./finding";
 
 const egressModel: RuleDef = {
   id: RULE_IDS.egressModel,
-  version: 1,
+  // 2 (#877 review): a fail-safe set on STR-1, and a sliding, folding or double-acting leaf, are no longer checked.
+  version: 2,
   pack: PACK_ID,
   severity: "error",
   title: "Door's wired hardware breaks a property of its modelled opening",
@@ -31,9 +33,9 @@ const egressModel: RuleDef = {
   run(ctx, el) {
     const door = doorOf(el);
     if (!door) return;
-    const check = checkDoor(ctx.model.elements, el);
+    const check = checkForRule(ctx, door);
     if (check.s !== "checked") return;
-    const own = check.verdict.violations.filter((v) => !isFireReentry(v));
+    const own = check.verdict.violations.filter(isEgressModel);
     const message = modelMessage(ctx, door, check.setId, check.verdict, own);
     if (message === null) return;
     ctx.emit({ rule: RULE_IDS.egressModel, severity: "error", elementIds: [door.id], subject: modelSubject(check.setId, check.verdict, own), at: at(ctx, door), message });
@@ -42,7 +44,8 @@ const egressModel: RuleDef = {
 
 const modelNotChecked: RuleDef = {
   id: RULE_IDS.modelNotChecked,
-  version: 1,
+  // 2 (#877 review): also a fail-safe set on STR-1, and a leaf that doesn't swing against a stop.
+  version: 2,
   pack: PACK_ID,
   severity: "warning",
   title: "Door's detailing names a modelled opening its hardware set can't be checked as, or names no saved set",
@@ -63,7 +66,7 @@ const modelNotChecked: RuleDef = {
     }
     const door = doorOf(el);
     if (!door) return;
-    const check = checkDoor(ctx.model.elements, el);
+    const check = checkForRule(ctx, door);
     if (check.s !== "not_checked") return;
     ctx.emit({
       rule: RULE_IDS.modelNotChecked,

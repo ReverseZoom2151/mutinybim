@@ -3,7 +3,7 @@ import { building, equipment, routes, units, type ScriptContext } from "../src";
 import { ScriptRunError } from "../src/context";
 import { assertKnownOptions, knownOptionKeys } from "../src/option-keys";
 
-const dummyCtx = {} as ScriptContext;
+const dummyCtx = { edit: jest.fn() } as unknown as ScriptContext;
 
 describe("shared assertKnownOptions across script-kit authoring helpers", () => {
   it("refuses misspelled options on building.wall, building.door, building.window, equipment.place, and routes.along", () => {
@@ -44,6 +44,11 @@ describe("unknown options name the closest real one", () => {
 
   it("names no option when nothing is close, and still lists every option", () => {
     expect(door({ wall: "w1", along: units.ft(4), colour: "red" })).toThrow(/Unknown door option "colour"\. Use wall, along, width/);
+  });
+
+  it("doesn't guess from a short key that shares no letters with an option", () => {
+    const moveRiser = knownOptionKeys<{ riser: string; by: string }>({ riser: true, by: true });
+    expect(() => assertKnownOptions({ riser: "r1", at: "x" } as object, moveRiser, "moveRiser")).toThrow(/^Unknown moveRiser option "at"\. Use riser, by\.$/);
   });
 
   it("throws the kit's script error, so the run reports the script line", () => {

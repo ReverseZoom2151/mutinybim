@@ -1,3 +1,4 @@
+import { editDistance } from "@permitzip/bim-kernel";
 import { ScriptRunError } from "./context";
 
 /**
@@ -9,26 +10,15 @@ export function knownOptionKeys<T extends object>(keys: Record<keyof T, true>): 
   return new Set(Object.keys(keys));
 }
 
-/** Edits (insert, delete, substitute) that turn `a` into `b`. */
-function editDistance(a: string, b: string): number {
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i += 1) {
-    const row = [i];
-    for (let j = 1; j <= b.length; j += 1) row.push(Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1)));
-    prev = row;
-  }
-  return prev[b.length] ?? 0;
-}
-
-/** The option `key` most likely meant: the same letters in another case, else a few letters away (`widht` → `width`). */
+/** The option `key` most likely meant: the same letters in another case, else a near spelling (`widht` → `width`). A two-letter key only matches one letter away, so `to` never suggests `by`. */
 function closestOption(key: string, options: readonly string[]): string | undefined {
   const lower = key.toLowerCase();
   const sameCase = options.find((o) => o.toLowerCase() === lower);
   if (sameCase) return sameCase;
-  const most = Math.min(4, Math.max(2, Math.floor(key.length / 4)));
+  const most = Math.min(4, Math.max(1, Math.floor(key.length / 3)));
   return options
     .filter((o) => Math.abs(o.length - key.length) <= most)
-    .map((o) => ({ o, d: editDistance(lower, o.toLowerCase()) }))
+    .map((o) => ({ o, d: editDistance(lower, o.toLowerCase(), { adjacentSwaps: true }) }))
     .filter((x) => x.d <= most)
     .sort((a, b) => a.d - b.d || a.o.localeCompare(b.o))[0]?.o;
 }

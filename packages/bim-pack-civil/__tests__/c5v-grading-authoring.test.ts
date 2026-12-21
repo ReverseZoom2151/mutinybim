@@ -455,7 +455,9 @@ describe("Constrained Delaunay TIN builder, compositing, and dirty-region rebuil
   it("composites a proposed pad surface onto existing ground and incrementally rebuilds a dirty region", () => {
     const existing = makeRectTin("gs-eg", "Existing", "existing", "ft", 0, 0, 100, 100, 100);
     const padOverlay = makeRectTin("gs-pad", "Proposed Pad", "proposed", "ft", 30, 30, 70, 70, 104);
-    const comp = compositeSurfaces(existing, padOverlay, { name: "Composite FG", role: "proposed" });
+    const comp = compositeSurfaces({ ...existing, sourceNotice: "Elevation credit" },
+      { ...padOverlay, sourceNotice: "Overlay credit" }, { name: "Composite FG", role: "proposed" });
+    expect(comp.sourceNotice).toBe("Elevation credit\nOverlay credit");
 
     const compEval = gradingSurfaceQuery(gradingSurfaceRecord(asElementId(comp.id), comp))!;
     // Inside pad: exact 104 ft.
@@ -485,12 +487,33 @@ describe("Constrained Delaunay TIN builder, compositing, and dirty-region rebuil
         { xMm: ftMm(25), yMm: ftMm(15), elevationMm: ftMm(97.5) },
       ],
     };
-    const rebuilt = rebuildDirtyRegion(baseTin, editedLine, ftMm(5));
+    const rebuilt = rebuildDirtyRegion({ ...baseTin, sourceNotice: "Original credit" }, editedLine, ftMm(5));
+    expect(rebuilt.surface.sourceNotice).toBe("Original credit");
     expect(rebuilt.untouchedFaceCount).toBeGreaterThan(100);
     expect(rebuilt.rebuiltFaceCount).toBeGreaterThan(0);
     const rebuiltEval = gradingSurfaceQuery(gradingSurfaceRecord(asElementId(rebuilt.surface.id), rebuilt.surface))!;
     expect(rebuiltEval.elevationAt(ftMm(20), ftMm(15))).toBeCloseTo(ftMm(97.75), 2);
     expect(rebuiltEval.elevationAt(ftMm(90), ftMm(90))).toBeCloseTo(ftMm(100), 2);
+  });
+
+  it("refuses a terrain import over a level but allows rebuilding the same surface", () => {
+    const id = "dem-existing-ground";
+    const terrain = {
+      type: BUILD_GRADING_SURFACE, id, name: "Existing Ground", role: "existing",
+      spotPoints: [
+        { xMm: 0, yMm: 0, elevationMm: 100 },
+        { xMm: 1000, yMm: 0, elevationMm: 105 },
+        { xMm: 0, yMm: 1000, elevationMm: 110 },
+      ],
+    };
+    const base = makeModel("c5v-import-id", {});
+    const level = commitCmd(base, { type: "create_level", levelId: id, name: "Ground floor", elevationMm: 0 });
+    expect(() => commitCmd(level, terrain)).toThrow("already belongs to");
+    expect(level.elements[id]?.kind).toBe("level");
+
+    const first = commitCmd(base, terrain);
+    const updated = commitCmd(first, { ...terrain, name: "Updated Ground" });
+    expect(readGradingSurfaces(updated.elements).surfaces.map((surface) => surface.name)).toEqual(["Updated Ground"]);
   });
 
   it("executes civil.build_grading_surface command directly from model feature lines", () => {

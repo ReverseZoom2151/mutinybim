@@ -16,6 +16,7 @@ import { connectorEndsTable, type ConnectorEndsTable } from "./kinds/ends";
 import { hostedAt, type HostedAt } from "./kinds/hosted";
 import { storedField } from "./kinds";
 import { elementSlots, elementsOfKind } from "./store";
+import { instancesOfChangedPartTypes } from "./elements/types";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState, type PartInstance, type Profile } from "./types";
 import type { KernelErrorCode } from "./model";
 import { instanceValueIssues, partTypeIssues, partValuesIssue, type PartTypeDefinition } from "./parts";
@@ -24,6 +25,7 @@ import { canonicalJson } from "./canonical";
 import { routingIssues, routingNeighbours } from "./routing/validate";
 import { serviceIssues } from "./connections/validate";
 import { serviceNeighbours } from "./connections/model";
+import { serviceLinksByRun } from "./connections/realized";
 
 export interface ValidationIssue {
   readonly code: KernelErrorCode;
@@ -352,7 +354,11 @@ interface PointReadsJob {
   readonly hostSeen: Uint8Array;
 }
 
-let pointReadsJob: PointReadsJob | null = null;
+// Independent branch sequencers time-slice these jobs in the same process.
+// A single shared cursor would restart on each switch and never finish.
+// Key by the record already tracked by pointReadsWanted so that old heads
+// can be collected even when their last slice was abandoned.
+const pointReadsJobs = new WeakMap<object, PointReadsJob>();
 
 /** True when `model`'s record waits for its point index (`buildPointReads` has work to do). */
 export function pointReadsPending(model: ModelState): boolean {
@@ -376,14 +382,15 @@ export function pointReadsBuildStats(): Readonly<typeof pointReadsStats> {
  */
 export function buildPointReads(model: ModelState, budgetMs = Number.POSITIVE_INFINITY): boolean {
   if (!pointReadsPending(model)) {
-    if (pointReadsJob?.model === model) pointReadsJob = null;
+    pointReadsJobs.delete(model.elements);
     return true;
   }
-  let job = pointReadsJob;
+  let job = pointReadsJobs.get(model.elements) ?? null;
   if (!job || job.model.elements !== model.elements || job.model.connections !== model.connections || job.model.settings !== model.settings) {
     if (job) pointReadsStats.abandoned += 1;
     job = startPointReads(model);
-    pointReadsJob = job;
+    if (job) pointReadsJobs.set(model.elements, job);
+    else pointReadsJobs.delete(model.elements);
     if (!job) {
       pointReadsWanted.delete(model.elements);
       pointReadsStats.abandoned += 1;
@@ -398,13 +405,13 @@ export function buildPointReads(model: ModelState, budgetMs = Number.POSITIVE_IN
   } catch (err) {
     // The cold pass on this record ran these same checks without throwing; a switch still re-checks everything.
     console.error("[validate] building the point index failed; an add-on switch on this model re-checks it whole", err);
-    pointReadsJob = null;
+    pointReadsJobs.delete(model.elements);
     pointReadsWanted.delete(model.elements);
     pointReadsStats.abandoned += 1;
     return true;
   }
   if (!done) return false;
-  pointReadsJob = null;
+  pointReadsJobs.delete(model.elements);
   pointReadsWanted.delete(model.elements);
   if (establishedFacts(model)?.rules === current.rules && installPointIndex(model, current.index)) pointReadsStats.built += 1;
   else pointReadsStats.abandoned += 1;
@@ -919,8 +926,9 @@ export function firstIssueAfter(base: ModelState, after: ModelState, changed: re
 type Elements = Readonly<Record<string, BimElement>>;
 
 /** Changed elements plus the taps they host and whatever points at them: everything whose checks could differ. */
-function affectedElements(net: NetworkIndex, base: Elements, model: Elements, changed: Iterable<string>): Set<ElementId> {
+function affectedElements(net: NetworkIndex, base: Elements, model: Elements, changed: readonly string[]): Set<ElementId> {
   const out = new Set<ElementId>();
+  let assignments: ReturnType<typeof serviceLinksByRun> | undefined;
   for (const raw of changed) {
     const id = asElementId(raw);
     out.add(id);
@@ -930,9 +938,23 @@ function affectedElements(net: NetworkIndex, base: Elements, model: Elements, ch
     // Routed runs keep their links on both ends: what they link to now, and what they linked to before.
     for (const n of routingNeighbours(model[id])) out.add(n);
     for (const n of routingNeighbours(base[id])) out.add(n);
+    // Only removing or replacing a referenced segment can invalidate its assignments.
+    if (base[id]?.kind === "run_segment" && el?.kind !== "run_segment") {
+      assignments ??= serviceLinksByRun(base);
+      for (const link of assignments.get(id) ?? []) out.add(link.id);
+    }
     // Served-from links keep both ends too.
     for (const n of serviceNeighbours(model[id])) out.add(n);
     for (const n of serviceNeighbours(base[id])) out.add(n);
+  }
+  // A type parameter can move a connected port without writing its instance.
+  // Check both halves of every affected link just as a direct edit would.
+  for (const part of instancesOfChangedPartTypes(base, model, changed)) {
+    out.add(part.id);
+    for (const n of routingNeighbours(part)) out.add(n);
+    for (const n of routingNeighbours(model[part.id])) out.add(n);
+    for (const n of serviceNeighbours(part)) out.add(n);
+    for (const n of serviceNeighbours(model[part.id])) out.add(n);
   }
   return out;
 }

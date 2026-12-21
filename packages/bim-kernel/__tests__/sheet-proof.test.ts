@@ -3,13 +3,13 @@
  *
  * Print Proof: a printed sheet checked against the model that printed it.
  * Tiny models, one lie each: two tags printed on top of each other (#718),
- * an L-shaped space whose default label lands outside it (#746, left for its
- * good-first fix: this only detects it), a tag that agrees with its host, a
- * metric model whose dimension still prints feet and inches (#659), notes on
+ * an explicit tag placed outside its L-shaped space, a tag that agrees with
+ * its host, a metric model whose dimension still prints feet and inches
+ * (#659), notes on
  * top of each other on the sheet, feet typed into a note or printed by a live
  * diagram, and a schedule cell that prints a link's label.
  */
-import { DEFAULT_SETTINGS, asElementId, commandSchema, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, imperialUnitIn, isNominalSize, sheetProof, type ModelState, type ScheduleDefinition, type Tag } from "../src";
+import { DEFAULT_SETTINGS, asElementId, buildSheetSceneFor, buildViewScene, commandSchema, dimensionLabels, estimatedTextBox, evaluateSchedule, executeCommand, exampleFloorDrain, frameForViewport, imperialUnitIn, isNominalSize, modelToPaper, paperToModel, sheetProof, withUpgradePolicy, type DrawingItem, type ModelState, type ScheduleDefinition, type Tag, type ViewElement } from "../src";
 
 import { referenceBuilding } from "./fixtures/electrical-building";
 
@@ -40,6 +40,30 @@ function withDrains(m: ModelState): ModelState {
 const kinds = (m: ModelState, kind: string) => sheetProof(m, "s-1").findings.filter((f) => f.kind === kind);
 
 describe("sheetProof", () => {
+  it("attributes coincident space labels only to the visible space in that view", () => {
+    const outline = [{ x: 0, y: 0 }, { x: 2400, y: 0 }, { x: 2400, y: 2400 }, { x: 0, y: 2400 }];
+    // The two alternatives have the same printed name and anchor. A third label forces a collision.
+    const base = run(sheetWithPlan(), { type: "create_space", spaces: [
+      { spaceId: "office-a", levelId: "L1", number: "", name: "Office", outline },
+      { spaceId: "office-b", levelId: "L1", number: "", name: "Office", outline },
+      { spaceId: "store", levelId: "L1", number: "", name: "Storage", outline },
+    ] });
+    const collisions = (hiddenElementIds: string[]) => kinds(withUpgradePolicy(() => true, () => run(base, {
+      type: "set_view_properties", viewId: "v-plan", props: { hiddenElementIds },
+    })), "collision").map((finding) => [...finding.ids].sort());
+
+    expect(collisions(["office-a"])).toEqual([["office-b", "store"]]);
+    expect(collisions(["office-b"])).toEqual([["office-a", "store"]]);
+    expect(collisions(["office-a", "office-b"])).toEqual([]);
+  });
+
+  it("distinguishes bearing marks from lengths after a turn", () => {
+    expect(imperialUnitIn("S 12° 04′ 09.5″ W")).toBeNull();
+    expect(imperialUnitIn("45°20′30″")).toBeNull();
+    expect(imperialUnitIn("ELBOW 90° 6' TO WALL")).toBe("feet");
+    expect(imperialUnitIn("N 45°30′ E  6′-4″")).toBe("ft-in");
+  });
+
   it("estimates a text box from its anchor and cap height", () => {
     const box = estimatedTextBox({ text: "WC-1", at: { x: 100, y: 50 }, size: 2.5, anchor: "middle" });
     expect(box[0]!.y).toBeCloseTo(47.5);
@@ -75,17 +99,21 @@ describe("sheetProof", () => {
     expect(sheetProof(m, "s-1").findings.filter((f) => f.ids.includes("tag-2"))).toEqual([]);
   });
 
-  it("flags an L-shaped space whose default label prints outside it (#746), not the rectangle beside it", () => {
+  it("passes the default L-shaped space label (#746), but flags an explicit tag outside it", () => {
     let m = sheetWithPlan();
     // Vertex average (8 ft, 8 ft) sits in the cutout, where the closet is.
     const hall = [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 4 * FT }, { x: 4 * FT, y: 4 * FT }, { x: 4 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }];
     const closet = [{ x: 5 * FT, y: 5 * FT }, { x: 11 * FT, y: 5 * FT }, { x: 11 * FT, y: 11 * FT }, { x: 5 * FT, y: 11 * FT }];
     m = run(m, { type: "create_space", spaces: [{ spaceId: "sp-hall", levelId: "L1", number: "100", name: "Hall", outline: hall }, { spaceId: "sp-closet", levelId: "L1", number: "101", name: "Closet", outline: closet }] });
+    expect(kinds(m, "label_off_host")).toEqual([]);
+    expect(kinds(m, "collision")).toEqual([]);
+    // Only automatic placement changes: deliberately reproduce the old position with a placed tag.
+    m = run(m, { type: "add_drawing_item", itemId: "tag-hall", ownerId: "v-plan", shape: "tag",
+      points: [{ x: 8 * FT, y: 8 * FT }], tag: { elementId: "sp-hall", template: "auto", leader: false } });
     const off = kinds(m, "label_off_host");
-    expect(off.map((f) => f.ids)).toEqual([["sp-hall"]]);
+    expect(off.map((f) => f.ids)).toEqual([["tag-hall", "sp-hall"]]);
     expect(off[0]!.message).toMatch(/space Hall \("HALL", "100"\) prints outside its outline/);
-    // The two labels share the same spot: the overlap check sees it too.
-    expect(kinds(m, "collision").some((f) => f.ids.includes("sp-hall") && f.ids.includes("sp-closet"))).toBe(true);
+    expect(kinds(m, "collision").some((f) => f.ids.includes("tag-hall") && f.ids.includes("sp-closet"))).toBe(true);
   });
 
   it("passes a tag whose text is its host's mark, and flags one that prints '?' for a host with no mark", () => {
@@ -99,15 +127,16 @@ describe("sheetProof", () => {
     expect(bad[0]!.message).toMatch(/tag prints "\?"/);
   });
 
-  it("on a metric model, flags a dimension that still prints feet and inches; the imperial model is clean", () => {
+  it("on a metric model, a dimension prints millimetres whether its style names no units or feet and inches; the imperial model is clean", () => {
     let m = withDrains(sheetWithPlan());
-    m = run(m, { type: "add_drawing_item", itemId: "dim-1", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 2 * FT }, { x: 20 * FT, y: 2 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6 } });
+    // dim-0 names no units; dim-1's style names feet and inches, which a metric model reads as its pair, millimetres.
+    m = run(m, { type: "add_drawing_item", itemId: "dim-0", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 8 * FT }, { x: 20 * FT, y: 8 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6 } });
+    m = run(m, { type: "add_drawing_item", itemId: "dim-1", ownerId: "v-plan", shape: "dimension", points: [{ x: 0, y: 2 * FT }, { x: 20 * FT, y: 2 * FT }], dim: { kind: "linear", direction: "horizontal", offsetMm: 6, style: { units: "ft_in" } } });
     expect(kinds(m, "unit_leak")).toEqual([]);
+    expect(dimensionLabels(m, m.elements["v-plan"] as ViewElement, m.elements["dim-1"] as DrawingItem)).toEqual([`20'-0"`]);
     const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
-    const leaks = kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-1"));
-    expect(leaks).toHaveLength(1);
-    expect(leaks[0]!.source).toBe("generated");
-    expect(leaks[0]!.message).toMatch(/metric model prints ft-in \(generated\): "20'-0"" \(dimension dim-1\)/);
+    expect(kinds(metric, "unit_leak").filter((f) => f.ids.includes("dim-0") || f.ids.includes("dim-1"))).toEqual([]);
+    expect(dimensionLabels(metric, metric.elements["v-plan"] as ViewElement, metric.elements["dim-1"] as DrawingItem)).toEqual(["6096"]);
   });
 
   it("flags two different notes placed on top of each other on the sheet itself; one note alone, or the two apart, print clear", () => {
@@ -143,10 +172,11 @@ describe("sheetProof", () => {
     m = run(m, { type: "add_drawing_item", itemId: "note-metric", ownerId: "s-1", shape: "text", points: [{ x: 60, y: 100 }], text: "Length 3000 mm", textSize: 2.5 });
     expect(kinds(m, "unit_leak")).toEqual([]);
     const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
-    // The view's own scale label (1/4" = 1'-0") leaks too; that one the kernel wrote.
+    const scene = buildSheetSceneFor(metric, "s-1", { projectName: "Proof" });
+    expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "text", text: "SCALE: 1:48" }));
     const leaks = kinds(metric, "unit_leak").filter((f) => f.ids.some((id) => id.startsWith("note-")));
     expect(leaks.map((f) => `${f.ids.join(",")} ${f.source}`).sort()).toEqual(["note-sheet typed", "note-size nominal", "note-view typed"]);
-    expect(kinds(metric, "unit_leak").filter((f) => f.source === "generated").map((f) => f.ids)).toEqual([["s-1"]]);
+    expect(kinds(metric, "unit_leak").filter((f) => f.source === "generated")).toEqual([]);
     expect(leaks.find((f) => f.ids.includes("note-sheet"))!.message).toBe(`metric model prints feet (typed): "Length 10 ft" (note note-sheet)`);
     expect(leaks.find((f) => f.ids.includes("note-view"))!.message).toBe(`metric model prints inches (typed): "MOUNT AT 48 in. AFF" (note note-view)`);
     // Where on the paper: inside the note, not the sheet's corner.
@@ -207,7 +237,7 @@ describe("sheetProof", () => {
     expect(kinds(metric, "unit_leak").filter((f) => f.ids.includes("v-sched")).map((f) => f.ids)).toEqual([["fd-2", "v-sched"]]);
   });
 
-  it("attributes space labels in a rotated viewport so off-host labels are still caught", () => {
+  it("attributes relocated space labels in a rotated viewport to their host", () => {
     let m: ModelState = { modelId: "proof-rot", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
     m = run(m, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
     m = run(m, {
@@ -219,7 +249,16 @@ describe("sheetProof", () => {
     m = run(m, { type: "place_viewport", viewportId: "vp-1", sheetId: "s-1", viewId: "v-plan", center: { x: 300, y: 250 } });
     const hall = [{ x: 0, y: 0 }, { x: 20 * FT, y: 0 }, { x: 20 * FT, y: 4 * FT }, { x: 4 * FT, y: 4 * FT }, { x: 4 * FT, y: 20 * FT }, { x: 0, y: 20 * FT }];
     m = run(m, { type: "create_space", spaces: [{ spaceId: "sp-hall", levelId: "L1", number: "100", name: "Hall", outline: hall }] });
-    expect(kinds(m, "label_off_host").map((f) => f.ids)).toEqual([["sp-hall"]]);
+    expect(kinds(m, "label_off_host")).toEqual([]);
+    const { scene, frame } = buildViewScene(m, "v-plan");
+    const hallName = scene.primitives.find((p) => p.kind === "text" && p.text === "HALL");
+    const viewport = m.elements["vp-1"];
+    const view = m.elements["v-plan"];
+    if (hallName?.kind !== "text" || viewport?.kind !== "viewport" || view?.kind !== "view") throw new Error("missing hall label or viewport");
+    const at = modelToPaper(frameForViewport(m, viewport, view), paperToModel(frame, hallName.at));
+    m = run(m, { type: "add_drawing_item", itemId: "note-hall", ownerId: "s-1", shape: "text",
+      points: [{ x: at.x - 3, y: at.y }], text: "VERIFY IN FIELD", textSize: 2.5 });
+    expect(kinds(m, "collision").some((f) => f.ids.includes("sp-hall") && f.ids.includes("note-hall"))).toBe(true);
   });
 
   it("flags two distinct tags printing identical text at the exact same position as a collision", () => {
