@@ -1,6 +1,6 @@
 import {
   MATERIAL_ID_KEY, MATERIAL_LAYER_SET_KEY, ceilingCovers, ceilingHeightAtPoint, ceilingRoleId, containsPoint,
-  materialLayerSetOf, outlineProblem, readMaterialLayerSet, spaceAreaM2, surfaceFaceRow, type BimElement, type Ceiling, type Component, type ModelState, type Slab, type Vec2,
+  isProjectAssetRef, layerSetIn, outlineProblem, projectLayerSetRecordId, readMaterialLayerSet, spaceAreaM2, surfaceFaceRow, type BimElement, type Ceiling, type Component, type ModelState, type Slab, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, type Measure } from "@permitzip/bim-units";
 
@@ -14,8 +14,8 @@ export interface RoomAssemblySpec {
   readonly floorFinishId?: string;
   /**
    * Optional catalogue evidence for a floor finish layer set that no loaded pack registers (a firm's
-   * own library entry). Its ID must match the saved reference. A registered set is always read from
-   * the registry instead.
+   * own library entry). Its ID must match the saved reference. Registered and project sets always come from
+   * the loaded packs and the readable project catalogue.
    */
   readonly finishLayerCatalogue?: { readonly source: string; readonly entry: unknown };
 }
@@ -58,19 +58,18 @@ export interface RoomAssemblyLayer { readonly materialId: string; readonly thick
 
 /**
  * The layers behind a declared `material.layer_set` reference. `registered` comes from a loaded pack's
- * `kernel.material_layer_set` entry; `matched_supplied_catalogue` from a caller-supplied entry for an
+ * `kernel.material_layer_set` entry, `project` from the saved model and `matched_supplied_catalogue` from a caller-supplied entry for an
  * ID no pack registers. `not_registered` means the saved ID names no registered set and none was supplied.
  */
 export type RoomAssemblyLayers = RoomAssemblyUnavailable
-  | {
-      readonly status: "registered";
+  | (({ readonly status: "registered" } | { readonly status: "project"; readonly projectRecordId: string }) & {
       readonly layerSetId: string;
       /** The record that declares the reference: the element itself or its type. */
       readonly sourceId: string;
       readonly name?: string;
       readonly totalThickness: Measure;
       readonly layers: readonly RoomAssemblyLayer[];
-    }
+    })
   | {
       readonly status: "matched_supplied_catalogue";
       readonly layerSetId: string;
@@ -170,7 +169,7 @@ function measured(elements: Elements, el: Slab | Ceiling, levelId: string, z: nu
     relation: el.kind === "ceiling" ? "authored_space_host" : "section_context",
     elevation: mm(z),
     material: authoredRef(elements, el, MATERIAL_ID_KEY, complete),
-    layerSet, layers: layersOf(layerSet, undefined),
+    layerSet, layers: layersOf(elements, layerSet, undefined),
     origin: originOf(el),
   };
 }
@@ -178,17 +177,25 @@ function measured(elements: Elements, el: Slab | Ceiling, levelId: string, z: nu
 const layerRow = (layer: { readonly materialId: string; readonly thicknessMm: number; readonly function?: string }): RoomAssemblyLayer =>
   ({ materialId: layer.materialId, thickness: mm(layer.thicknessMm), ...(layer.function === undefined ? {} : { function: layer.function }) });
 
-/** Resolves a declared layer-set reference: the registered catalogue first, then a supplied entry for an unregistered ID. */
-function layersOf(reference: RoomAssemblyValue<string> | RoomAssemblyUnavailable, catalogue: RoomAssemblySpec["finishLayerCatalogue"]): RoomAssemblyLayers {
+/** Resolves a declared layer-set reference: use the same pack and project lookup as rendering and thermal analysis. */
+function layersOf(elements: Elements, reference: RoomAssemblyValue<string> | RoomAssemblyUnavailable, catalogue: RoomAssemblySpec["finishLayerCatalogue"]): RoomAssemblyLayers {
   if (reference.status !== "read") return reference;
-  const registered = materialLayerSetOf(reference.value);
+  const ref = reference.value.trim();
+  const registered = layerSetIn(elements, ref);
+  const recordId = isProjectAssetRef(ref) ? projectLayerSetRecordId(ref) : undefined;
   if (registered) {
     return {
-      status: "registered", layerSetId: registered.id, sourceId: reference.sourceId,
+      ...(recordId ? { status: "project" as const, projectRecordId: recordId } : { status: "registered" as const }),
+      layerSetId: registered.id, sourceId: reference.sourceId,
       ...(registered.name ? { name: registered.name } : {}),
       totalThickness: mm(registered.layers.reduce((sum, layer) => sum + layer.thicknessMm, 0)),
       layers: registered.layers.map(layerRow),
     };
+  }
+  // Model slices always carry project assets. A missing entry cannot be supplied by a caller.
+  if (recordId) {
+    if (!elements[recordId]) return unavailable("missing", "The saved project layer set is missing.", recordId);
+    return unavailable("not_checked", "The project layer set could not be read.", recordId);
   }
   if (!catalogue) {
     return unavailable("not_registered", "No loaded pack registers this layer set ID, so its layers are unknown. Assign a registered set with rendering.setLayerSet, or supply finishLayerCatalogue for a firm library entry.", reference.sourceId);
@@ -221,7 +228,7 @@ function finishAt(elements: Elements, id: string | undefined, levelId: string, p
   return {
     status: "placed_at_point", sourceId: el.id, levelId, category: "floor_finish", typeName: el.typeName,
     material: authoredRef(elements, el, MATERIAL_ID_KEY, complete),
-    layerSet, layers: layersOf(layerSet, catalogue),
+    layerSet, layers: layersOf(elements, layerSet, catalogue),
     origin: originOf(el),
   };
 }

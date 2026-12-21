@@ -1,7 +1,7 @@
 /** @jest-environment node */
-import { DEFAULT_SETTINGS, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, projectLayerSetRecordId, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { serverProtocol } from "@permitzip/bim-sync";
-import { building, checkScriptOutput, defineScript, runScript, sliceModel, units, type RoomAssemblyReport, type RoomAssemblySpec, type ScriptDefinition } from "../src";
+import { building, checkScriptOutput, defineScript, rendering, runScript, sliceModel, units, type RoomAssemblyReport, type RoomAssemblySpec, type ScriptDefinition } from "../src";
 
 const features = serverProtocol().features;
 const execute = (model: ModelState, script: ScriptDefinition) =>
@@ -19,6 +19,10 @@ async function seed(): Promise<ModelState> {
     parameters: {},
     run(ctx) {
       const m = units.m;
+      rendering.defineLayerSet(ctx, {
+        id: "project.terrazzo", name: "Saved terrazzo finish",
+        layers: [{ material: "architecture.terrazzo", thickness: units.mm(3), function: "finish" }],
+      });
       const lower = building.level(ctx, { id: "lower", name: "Lower", elevation: m(0) });
       const upper = building.level(ctx, { id: "upper", name: "Upper", elevation: m(3.3) });
       const outline = rect(0, 0, 5, 4), hole = rect(1, 1, 3, 3);
@@ -218,6 +222,27 @@ it("never lets a supplied catalogue entry stand in for a registered layer set", 
   expect(await run(registered, { ...probe, floorFinishId: "finish", finishLayerCatalogue: forged })).toMatchObject({ roomFinish: { layers: {
     status: "registered", layerSetId: "architecture.floor_walnut_on_concrete", sourceId: typeId,
   } } });
+});
+
+it("honours project layers on partial reads and never substitutes a supplied entry for a missing project record", async () => {
+  const type = model.elements["finish-type"];
+  if (type?.kind !== "element_type") throw new Error("Missing finish type");
+  const id = "project.terrazzo";
+  const recordId = projectLayerSetRecordId(id);
+  const project: ModelState = { ...model, elements: { ...model.elements,
+    [type.id]: { ...type, values: { ...type.values, "material.layer_set": id } },
+  } };
+  const supplied = { source: "Vendor", entry: { id, layers: [{ materialId: "architecture.sheet_vinyl", thicknessMm: 120 }] } };
+  const spec = { ...probe, floorFinishId: "finish", finishLayerCatalogue: supplied };
+  expect(await run(project, spec)).toMatchObject({ roomFinish: { layers: {
+    status: "project", layerSetId: id, sourceId: type.id, projectRecordId: recordId, totalThickness: units.mm(3),
+  } } });
+  // Project assets are hydrated even on a partial read.
+  const ids = ["room", "lower", "finish", type.id];
+  expect(await run(project, spec, ids)).toMatchObject({ roomFinish: { layers: { status: "project", projectRecordId: recordId } } });
+  const elements = { ...project.elements };
+  delete elements[recordId];
+  expect(await run({ ...project, elements }, spec, ids)).toMatchObject({ roomFinish: { layers: { status: "missing", sourceId: recordId } } });
 });
 
 it("keeps an unread or missing finish, and an unread finish type, apart from an absent finish", async () => {
