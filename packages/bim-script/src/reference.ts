@@ -2181,6 +2181,15 @@ export interface ComponentRatingReview {
   }[];
 }
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+/** What a component's plan position follows (\`building.anchor\`): \`free\`, one \`element\` by id, the \`centroid\` of elements, a \`grid_intersection\` of two grid lines, or a \`grid_offset\` along one. \`dx\`/\`dy\`: an eccentric offset in the model's x and y. */
+export type AnchorSpec =
+  | { readonly kind: "free" }
+  | { readonly kind: "element"; readonly id: string; readonly dx?: Measure; readonly dy?: Measure }
+  | { readonly kind: "centroid"; readonly ids: readonly string[]; readonly dx?: Measure; readonly dy?: Measure }
+  | { readonly kind: "grid_intersection"; readonly grids: readonly [string, string]; readonly dx?: Measure; readonly dy?: Measure }
+  | { readonly kind: "grid_offset"; readonly grid: string; readonly along: Measure; readonly offset: Measure; readonly dx?: Measure; readonly dy?: Measure };
+/** A component's anchor state (\`building.anchorStatus\`). \`resolved\`: where the anchor puts it; \`lost\`: the deleted ids of a detached anchor. */
+export interface AnchorRead { readonly state: "none" | "free" | "attached" | "detached"; readonly kind?: "free" | "element" | "centroid" | "grid_intersection" | "grid_offset"; readonly resolved?: PlanPoint; readonly position?: PlanPoint; readonly lost?: readonly string[]; readonly problem?: string }
 export interface SpaceImpact {
   /** Exact membership in native gen.space list schedules. No name matching. */
   readonly schedules: { readonly checked: number; readonly unchecked: number; readonly total: number;
@@ -3219,6 +3228,8 @@ export type DoorSwing = "inward" | "outward" | "INWARD" | "OUTWARD";
 export type DoorHanding = "LH" | "RH" | "LHR" | "RHR";
 export type WindowPartitioning = "SINGLE_PANEL" | "DOUBLE_PANEL_VERTICAL" | "DOUBLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_VERTICAL" | "TRIPLE_PANEL_HORIZONTAL" | "TRIPLE_PANEL_BOTTOM" | "TRIPLE_PANEL_TOP" | "TRIPLE_PANEL_LEFT" | "TRIPLE_PANEL_RIGHT" | "USERDEFINED" | "NOTDEFINED" | "single" | "double_vertical" | "double_hung" | "double_horizontal" | "triple_vertical" | "triple_horizontal" | "triple_bottom" | "triple_top" | "triple_left" | "triple_right";
 export interface FloorOpeningSpec { floor: string; center: PlanPoint; diameter?: Measure; width?: Measure; depth?: Measure }
+export interface SlabEdgeSpec { id?: string; edge?: number; edges?: number; width: Measure; depth: Measure; profile?: "rectangular" | "tapered"; bottomWidth?: Measure }
+export interface SlabEdgesRead { readonly slabId: string; readonly edges: readonly { readonly edge: number; readonly from: { readonly x: number; readonly y: number }; readonly to: { readonly x: number; readonly y: number }; readonly length: Measure }[]; readonly thickenings: readonly { readonly id: string; readonly profile: "rectangular" | "tapered"; readonly width: Measure; readonly depth: Measure; readonly bottomWidth?: Measure; readonly state: "bound" | "unresolved" | "invalid"; readonly reason?: string; readonly edges: readonly number[]; readonly volume: Measure }[]; readonly slabVolume: Measure; readonly thickeningVolume: Measure; readonly totalVolume: Measure }
 export interface PlanAreaRead { readonly elementId: string; readonly kind: string; readonly outline: readonly { readonly x: number; readonly y: number }[]; readonly holes: readonly (readonly { readonly x: number; readonly y: number }[])[]; readonly grossArea: Measure; readonly holesArea: Measure; readonly netArea: Measure }
 export interface OpeningSpec { wall: string; along: Measure; width?: Measure; height?: Measure; sill?: Measure; side?: 1 | -1; typeId?: string; mark?: string; material?: string; frameDepth?: Measure; external?: boolean; hole?: OpeningHoleReach; values?: Record<string, string | number | boolean>; id?: string }
 export interface OpeningHoleReach { start?: Measure; end?: Measure; below?: Measure; above?: Measure }
@@ -3995,6 +4006,48 @@ export interface CompactClashFinding {
   readonly subject?: string;
   readonly severityFrom?: "error" | "warning" | "info";
   readonly setBy?: readonly ("firm" | "project" | "session")[];
+}
+export interface StraightSlider {
+  format: "mutiny.straight-slider.v1";
+  parent: { partId: string; frame: string };
+  child: { partId: string; frame: string };
+  from: { name: string; travelMm: number };
+  to: { name: string; travelMm: number };
+}
+export interface SliderPose { name: string; travelMm: number; childOriginMm: readonly [number,number,number]; frameOriginMm: readonly [number,number,number]; yawDeg: number }
+export type SliderProblem = { reason: "invalid-declaration" | "nonfinite-result" }
+  | { reason: "part-unavailable" | "unsupported-placement" | "invalid-placement" | "missing-frame" | "invalid-frame"; endpoint: "parent" | "child"; partId: string; frame: string };
+export type SliderResolution = { readonly state: "unresolved"; readonly problem: SliderProblem }
+  | { readonly state: "resolved"; readonly relation: StraightSlider; readonly parentFrameOriginMm: readonly [number,number,number];
+    readonly parentFrameYawDeg: number; readonly childAxis: readonly [number,number,number]; readonly childLevelElevationMm: number;
+    readonly from: SliderPose; readonly to: SliderPose };
+export type SliderCheck = { readonly state: "unresolved"; readonly problem: SliderProblem; readonly answer: null }
+  | { readonly state: "checked"; readonly resolution: Extract<SliderResolution, { state: "resolved" }>; readonly basis: "hypothetical-from-pose"; readonly relationKey: string; readonly answer: MoveAnswer };
+export interface StraightSliderAttachment {
+  format: "mutiny.straight-slider.v1";
+  parent: StraightSlider["parent"];
+  childFrame: string;
+  from: StraightSlider["from"];
+  to: StraightSlider["to"];
+  parked: string;
+}
+export interface SliderPlacement { readonly position: { readonly x: number; readonly y: number }; readonly offsetMm: number; readonly rotationDeg: number; }
+export type SavedSliderProblem = SliderProblem | { readonly reason: "invalid-attachment" | "cyclic-relation" | "nested-relation" | "occupied-parent-frame"; readonly partId: string };
+export type SavedSliderStatus =
+  | { readonly state: "absent"; readonly childId: string }
+  | { readonly state: "unresolved"; readonly childId: string; readonly problem: SavedSliderProblem }
+  | { readonly state: "aligned" | "needs-realignment"; readonly childId: string; readonly attachment: StraightSliderAttachment;
+      readonly resolution: Extract<SliderResolution, { state: "resolved" }>; readonly expected: SliderPlacement; readonly actual: SliderPlacement };
+export interface SavedSliderRead {
+  readonly status: SavedSliderStatus; readonly basis: { readonly modelId: string; readonly revision: number }; readonly check: SliderCheck | null;
+}
+export interface MoveAnswer {
+  state: "clear" | "blocked" | "not-proven"; firstContactMm:number|null; clearBeforeMm:number;
+  contacts: {obstacleId:string;enterMm:number;exitMm:number}[]; unresolved:string[];
+  unresolvedEvidence: readonly {obstacleId:string;reason:string;earliestPossibleMm:number;possibleSpanMm:readonly [number,number]|null}[];
+  prefix: {distanceMm:number;includesLimit:boolean;limits:readonly {kind:"witness"|"uncertainty";obstacleId:string}[]};
+  coverage: {id:string;grade:"exact"|"outer"|"unknown"|"reference";reason:string}[];
+  basis: {modelId:string;revision:number;moveKey:string;geometryKey:string;contact:"closed";toleranceMm:0};
 }
 export interface ClashReport {
   readonly warning?: string;
@@ -6787,6 +6840,8 @@ export interface IfcHole {
   readonly corners?: readonly { readonly x: number; readonly y: number }[]; readonly areaM2?: number;
 }
 export interface IfcHolesRead { readonly hostId: string; readonly kind: "wall" | "slab"; readonly ifcGlobalId: string | null; readonly holes: readonly IfcHole[] }
+/** A room's floor offset from its level and its stated height, mm: the body an IFC export sweeps it to. heightMm null: not stated (an export sweeps it to the next storey). */
+export interface IfcRoomBodyRead { readonly roomId: string; readonly floorOffsetMm: number; readonly heightMm: number | null }
 export interface SightlineTableSpec { readonly study: SightlineStudyResult; readonly name?: string; readonly discipline?: string; readonly id?: string }
 export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; readonly emissive?: boolean; }
 export interface RenderingLayerSetFilter { readonly query?: string; }
