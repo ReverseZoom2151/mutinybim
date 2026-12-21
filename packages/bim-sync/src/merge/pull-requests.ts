@@ -1,6 +1,6 @@
 /** Wire contract for the model's own merge records. The host supplies identity,
  * effective permissions, checks and the exact reviewed revisions. */
-import type { ModelState, HistoryCommitSummary, PullRules } from "@permitzip/bim-kernel";
+import type { ModelState, HistoryCommitSummary, MergeConflictSummary, PullRules } from "@permitzip/bim-kernel";
 export type { PullRule, PullRules } from "@permitzip/bim-kernel";
 
 export interface PullPerson { id: string; name: string }
@@ -86,6 +86,14 @@ export interface PullRequestView {
   reviewers: (PullPerson & { state: "pending" | "approved" | "changes_requested" })[];
   checks: PullChecks | null;
   blockers: string[];
+  /**
+   * On a detail read of a draft or open request whose comparison conflicts:
+   * the elements and fields that conflict with the target at `branchHead` and
+   * `mainHead`, without long values. Absent: no conflicts, or a list row.
+   */
+  conflicts?: MergeConflictSummary[];
+  /** All conflicts, when more than `conflicts` lists. */
+  conflictsCount?: number;
   threads: PullThread[];
   events: PullEvent[];
   canMerge: boolean;
@@ -116,5 +124,7 @@ export type PullRequestAction =
   | (Versioned & { action: "pullReview"; decision: "approved" | "changes_requested"; note?: string });
 export interface PullRequestPort {
   readonly live?: boolean;
+  /** Hosted human review only. The server resolves the source from the proposal and verifies every pin. */
+  land?(pin: Pick<PullRequestView, "id" | "version" | "proposalId" | "branchId" | "targetId" | "branchHead" | "mainHead">): Promise<void>;
   request(action: PullRequestAction): Promise<PullRequestResult>;
 }

@@ -17,6 +17,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.model.snapToLinkedWall`](#ctxmodelsnaptolinkedwall): Snaps a plan point (mm) to the nearest finish face of a linked architectural wall, returning `{ wall, host, pointOnFace, normal, rotationDeg, distanceMm, stationMm, side }`.
 - [`ctx.id`](#ctxid): A new id, the same on every run with the same script, values and model revision.
 - [`ctx.random`](#ctxrandom): Seeded randomness in [0, 1): use it, never Math.random, so every run gives the same result.
+- [`ctx.history.begin`](#ctxhistorybegin): Start a single working-copy checkpoint for layout or route edits.
+- [`ctx.history.commit`](#ctxhistorycommit): Keep trial edits in the working copy for normal approval.
+- [`ctx.history.undo`](#ctxhistoryundo): Discard the open or last committed local trial, including its queued reports, notes and exports.
 - [`ctx.edit`](#ctxedit): One kernel command, applied at once to the script's working copy (later steps see it).
 - [`ctx.label`](#ctxlabel): What the edits do, in words, for the Approve card ("Receptacles every 12 ft, Level 2").
 - [`ctx.reviewActions`](#ctxreviewactions): Require an exact model action review.
@@ -29,7 +32,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.calc`](#ctxcalc): Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't.
 - [`ctx.editSteps`](#ctxeditsteps): Sends a plan's edit as an add-on read or proposer returned it (one edit, or a batch such as a room template's circuits or a rebalance's moves), step by step.
 - [`ctx.reads`](#ctxreads): The computed reads the model's add-ons offer, by id: panel loads (`electrical.loads`), the electrical check (`electrical.check`), feeder sizing (`electrical.feeder_proposal`), rebalance and room-template plans, the electrical and plumbing catalogues, duct size advice (`mechanical.duct_size`). `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal` resolve NEC demand rules in unified code-of-record order: explicit `nec_edition` -> model's active `code_of_record.electrical` determination -> model's active `jurisdiction` adoption -> connected-load-only fallback (`electrical.feeder_proposal` requires an NEC edition from one of the first three sources).
-- [`ctx.read`](#ctxread): Runs an add-on read on the script's current model.
+- [`ctx.read`](#ctxread): Reads the current model through an add-on.
 - [`ctx.proposers`](#ctxproposers): The proposers the model's add-ons offer: devices placed by a code's spacing or coverage (electrical.receptacles, plumbing.cleanouts…), each with what it places on.
 - [`ctx.propose`](#ctxpropose): Runs a proposer on rooms: ghost placements, each with the requirement it meets and the code clause, and a summary that says whether the rooms pass.
 - [`ctx.acceptGhosts`](#ctxacceptghosts): Places the ghosts kept (all, or a filtered list) as one edit on their level, each type pinned from the starter library when the model lacks it.
@@ -99,13 +102,13 @@ export default defineScript({
 
 ## ctx.model.linkedModels
 
-Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. For read-only reports, documents.renderSheet proofs or sheet PDF exports on a direct open proposal in MutinyBIM Web, first collect every host revision on Main, then supply that complete array in reads.linkedRevisions on the copy. Requires edit access to the copy and current Main access. A changed link, version or placement requires new revisions. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.
+Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. On an open proposal in MutinyBIM Web, made from Main or from another open proposal, reads.linked reads the linked models Main registers, for edits and reports alike (example branch-linked-register). The preview returns linked_revisions, apply_with.args carries them, and bim_apply_output refuses and names the current revisions once a link, version or placement changes. Requires edit access to the copy and current Main access. To pin a run to one registration, collect every host revision on Main (example branch-ifc-revisions) and supply that complete array in reads.linkedRevisions on the copy. documents.renderSheet proofs and sheet PDF exports on a copy need those pins. Run other exports separately. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.
 
 ```ts
 model.linkedModels(): readonly LinkedModelSummary[]
 ```
 
-Topics: linked, linked models, ifc, architecture, reference model, background, linkedModels, linkedRevisions, branch IFC, branch sheet, branch IFC PDF, pinned sheet background
+Topics: linked, linked models, ifc, architecture, reference model, background, linkedModels, linkedRevisions, linked_revisions, branch IFC, branch linked edit, branch of a branch, branch sheet, branch IFC PDF, pinned sheet background
 
 <details><summary>Example script</summary>
 
@@ -332,6 +335,144 @@ export default defineScript({
   run(ctx) {
     const jitter = Math.round(ctx.random() * 100);
     ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Test", elevationMm: 3000 + jitter });
+  },
+});
+```
+
+</details>
+
+## ctx.history.begin
+
+Start a single working-copy checkpoint for layout or route edits. A new trial replaces the prior committed checkpoint. Close it before returning.
+
+```ts
+history.begin(): void
+```
+
+Topics: local trial, discard trial, local history, checkpoint, trial placement
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The trial stays local. Only the retained edits reach the normal approval preview. */
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Mount a sample pull station on a short demonstration wall");
+    ctx.note({ publicNote: "Check the device origin and retain only the second placement." });
+    const mm = units.mm;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Trial level", elevation: mm(0) });
+    const wall = building.wall(ctx, { level, from: { x: mm(-8000), y: mm(-8000) }, to: { x: mm(-6000), y: mm(-8000) },
+      thickness: mm(150), height: mm(2600) });
+    const device = parts.part("Sample pull station", { type: "Training box", category: "electrical_device", hosting: "wall_face" });
+    // The local origin touches the finish face. Local +Y points into the room.
+    device.box({ length: mm(110), width: mm(60), height: mm(140) }, { y: mm(30) });
+    const definition = device.build();
+    const mount = (along: number) => equipment.place(ctx, { level, type: "sample.pull-station", definition,
+      height: mm(1100), onWall: { wall, along: mm(along), side: 1 } });
+    ctx.history.begin();
+    const trial = mount(350);
+    ctx.history.commit();
+    ctx.history.undo();
+    const kept = mount(1200);
+    ctx.report("Wall device trial", { wall, discarded: trial.id, kept: kept.id, stationMm: 1200 });
+  },
+});
+```
+
+</details>
+
+## ctx.history.commit
+
+Keep trial edits in the working copy for normal approval. This never saves a revision. Undo remains available until the next edit or trial.
+
+```ts
+history.commit(): void
+```
+
+Topics: local trial, discard trial, local history, checkpoint, trial placement
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The trial stays local. Only the retained edits reach the normal approval preview. */
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Mount a sample pull station on a short demonstration wall");
+    ctx.note({ publicNote: "Check the device origin and retain only the second placement." });
+    const mm = units.mm;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Trial level", elevation: mm(0) });
+    const wall = building.wall(ctx, { level, from: { x: mm(-8000), y: mm(-8000) }, to: { x: mm(-6000), y: mm(-8000) },
+      thickness: mm(150), height: mm(2600) });
+    const device = parts.part("Sample pull station", { type: "Training box", category: "electrical_device", hosting: "wall_face" });
+    // The local origin touches the finish face. Local +Y points into the room.
+    device.box({ length: mm(110), width: mm(60), height: mm(140) }, { y: mm(30) });
+    const definition = device.build();
+    const mount = (along: number) => equipment.place(ctx, { level, type: "sample.pull-station", definition,
+      height: mm(1100), onWall: { wall, along: mm(along), side: 1 } });
+    ctx.history.begin();
+    const trial = mount(350);
+    ctx.history.commit();
+    ctx.history.undo();
+    const kept = mount(1200);
+    ctx.report("Wall device trial", { wall, discarded: trial.id, kept: kept.id, stationMm: 1200 });
+  },
+});
+```
+
+</details>
+
+## ctx.history.undo
+
+Discard the open or last committed local trial, including its queued reports, notes and exports. Generated IDs stay consumed. To take back one of your own saved revisions, use branches.undo in a script of its own.
+
+```ts
+history.undo(): void
+```
+
+Topics: local trial, discard trial, local history, checkpoint, trial placement
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** The trial stays local. Only the retained edits reach the normal approval preview. */
+import { building, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Mount a sample pull station on a short demonstration wall");
+    ctx.note({ publicNote: "Check the device origin and retain only the second placement." });
+    const mm = units.mm;
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Trial level", elevation: mm(0) });
+    const wall = building.wall(ctx, { level, from: { x: mm(-8000), y: mm(-8000) }, to: { x: mm(-6000), y: mm(-8000) },
+      thickness: mm(150), height: mm(2600) });
+    const device = parts.part("Sample pull station", { type: "Training box", category: "electrical_device", hosting: "wall_face" });
+    // The local origin touches the finish face. Local +Y points into the room.
+    device.box({ length: mm(110), width: mm(60), height: mm(140) }, { y: mm(30) });
+    const definition = device.build();
+    const mount = (along: number) => equipment.place(ctx, { level, type: "sample.pull-station", definition,
+      height: mm(1100), onWall: { wall, along: mm(along), side: 1 } });
+    ctx.history.begin();
+    const trial = mount(350);
+    ctx.history.commit();
+    ctx.history.undo();
+    const kept = mount(1200);
+    ctx.report("Wall device trial", { wall, discarded: trial.id, kept: kept.id, stationMm: 1200 });
   },
 });
 ```
@@ -584,13 +725,13 @@ export default defineScript({
 
 ## ctx.calc
 
-Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition; nec_edition, plumbing_edition and fuel_gas_edition, the names a refusal gives, work too). Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete.
+Runs one calculation on the model as the script has it so far, and returns its values (each with key, value, unit and citations) or the reason it can't. Use the answer to decide edits: a pipe size, a slope, a breaker. Name the code edition (necEdition, plumbingEdition, fuelGasEdition; nec_edition, plumbing_edition and fuel_gas_edition, the names a refusal gives, work too). With none named, an NEC calculation uses the model's `code_of_record.electrical`, then its `jurisdiction`. A local electrical title or CEC and a year require an explicit NEC basis or matching adoption record. CSA C22.1, I.S. 10101, BS 7671 and IEC 60364 cannot select NEC tables. A recorded UPC cannot select IPC tables. Verify the base code and local amendments before choosing an edition for comparison. Name model-reading calculations in `reads.calc` so the host includes what they need. The run stops if the slice is incomplete.
 
 ```ts
 calc(request: { calc: string; inputs: unknown; necEdition?: "2020" | "2023"; nec_edition?: "2020" | "2023"; plumbingEdition?: string; plumbing_edition?: string; fuelGasEdition?: string; fuel_gas_edition?: string; editions?: Record<string, string>; jurisdiction?: string; state?: string }): { ok: true; run: CalcRun } | { ok: false; reason: string }
 ```
 
-Topics: calculation, calculate, code edition, NEC edition, plumbing edition, fuel gas edition, size a drain, pipe size, duct size, voltage drop, service size, pressure, calc
+Topics: calculation, calculate, code edition, NEC edition, plumbing edition, fuel gas edition, size a drain, pipe size, duct size, voltage drop, service size, pressure, calc, code has no tables, Canadian Electrical Code
 
 <details><summary>Example script</summary>
 
@@ -649,7 +790,7 @@ export default defineScript({
 
 ## ctx.reads
 
-The computed reads the model's add-ons offer, by id: panel loads (`electrical.loads`), the electrical check (`electrical.check`), feeder sizing (`electrical.feeder_proposal`), rebalance and room-template plans, the electrical and plumbing catalogues, duct size advice (`mechanical.duct_size`). `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal` resolve NEC demand rules in unified code-of-record order: explicit `nec_edition` -> model's active `code_of_record.electrical` determination -> model's active `jurisdiction` adoption -> connected-load-only fallback (`electrical.feeder_proposal` requires an NEC edition from one of the first three sources).
+The computed reads the model's add-ons offer, by id: panel loads (`electrical.loads`), the electrical check (`electrical.check`), feeder sizing (`electrical.feeder_proposal`), rebalance and room-template plans, the electrical and plumbing catalogues, duct size advice (`mechanical.duct_size`). `electrical.loads`, `electrical.check`, and `electrical.feeder_proposal` resolve NEC demand rules in unified code-of-record order: explicit `nec_edition` -> model's active `code_of_record.electrical` determination -> model's active `jurisdiction` adoption -> connected-load-only fallback (`electrical.feeder_proposal` requires an NEC edition from one of the first three sources). Without a verified NEC basis, totals default to connected loads. A panel profile with a recorded reason appears as an advisory comparison (see non-nec-code).
 
 ```ts
 reads(): readonly { id: string; label: string }[]
@@ -677,7 +818,7 @@ export default defineScript({
 
 ## ctx.read
 
-Runs an add-on read on the script's current model. A refusal stops the script with the add-on's reason. Send a plan's command with ctx.editSteps to keep it. For `electrical.loads`, `electrical.check` and `electrical.feeder_proposal`, omit `nec_edition` to use `code_of_record.electrical`, then `jurisdiction` adoption, else connected load only. An explicit edition differing from the model adds an override note. For incomplete loads use `electrical.load_inventory` with `{ panel }` for recorded VA and missing evidence only. `electrical.check` takes an optional `panel` (mark, panel name or id): that panel and everything it feeds, with `scope: { panel, nodes }` in the answer; loads on no circuit belong to no panel and are left out. Without `panel` it checks the whole model. Never size from a subtotal. The three design reads accept `occupancy` (`dwelling`, `hospital`, `hotel`, `warehouse`, default all others) for lighting demand. The `dwelling_optional` method (220.82, one dwelling) requires positive floor area and remains unverified pending licensed review. Pass the answer's `rules.id` as `rules` to documents.formSchedule. Showcase E-204 compares `ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })` with `occupancy: "hospital"`. Confirm both `loadBasis.sizingVa` (profile) and `loadBasis.feederSizingVa` (125% continuous) with an engineer. They can differ on the optional profile. See `loadBasis.notes`. For `profile` (saved name or profile) and `facts` (`{ floor_area: 250 }`), see electrical.saveDemandProfile for rules and load classes and electrical.setDemandProfile for panel facts and served area. Copy `bim_script_reference({ example: "demand-profile" })`. `ctx.read("electrical.conduit_fill", { segmentId })` checks modeled EMT fill with recorded NEC and assigned individual conductors. It identifies missing evidence and requires licensed review.
+Reads the current model through an add-on. Refusal stops the script and explains why. Apply plan commands with ctx.editSteps. For `electrical.loads`, `electrical.check` and `electrical.feeder_proposal`, omit `nec_edition` to follow `code_of_record.electrical`, then `jurisdiction` adoption. A different explicit edition adds an override note. Without a verified NEC basis, report connected load only. A panel profile with a reason is advisory. For incomplete loads, `electrical.load_inventory` with `{ panel }` lists recorded VA and missing evidence. Never size from a subtotal. `electrical.check` covers the whole model unless given a `panel` mark, name or id. Then it checks that panel and its downstream nodes, excludes loads without circuits and returns `scope: { panel, nodes }`. The three design reads accept `occupancy` (`dwelling`, `hospital`, `hotel`, `warehouse`, default all others) for lighting demand. The `dwelling_optional` method (220.82, one dwelling) requires positive floor area and remains unverified pending licensed review. Pass the answer's `rules.id` as `rules` to documents.formSchedule. Showcase E-204 compares `ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })` with `occupancy: "hospital"`. Confirm both `loadBasis.sizingVa` (profile) and `loadBasis.feederSizingVa` (125% continuous) with an engineer. They can differ on the optional profile. See `loadBasis.notes`. For `profile` (saved name or profile) and `facts` (`{ floor_area: 250 }`), see electrical.saveDemandProfile for rules and load classes and electrical.setDemandProfile for panel facts and served area. Copy `bim_script_reference({ example: "demand-profile" })`. `ctx.read("electrical.conduit_fill", { segmentId })` checks modeled EMT fill with recorded NEC and assigned individual conductors. It identifies missing evidence and requires licensed review.
 
 ```ts
 read<T = unknown>(id: string, input?: unknown): T

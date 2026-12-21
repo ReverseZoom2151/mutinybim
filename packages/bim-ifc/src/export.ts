@@ -23,6 +23,7 @@ import {
   buildClassIndex,
   ceilingRole,
   ceilingThicknessMm,
+  isOpenToStructure,
   ceilingSlope,
   columnVerticalSpan,
   wallBaseAtMm,
@@ -35,7 +36,10 @@ import {
   ifcOrganizationProperties,
   linkAdapterId,
   loadAnchorOf,
+  materialIn,
   materialOf,
+  layerSetOf,
+  MATERIAL_EXTERIOR_SIDE_KEY,
   resolveElementMaterial,
   hostedPoints,
   localBounds,
@@ -44,7 +48,9 @@ import {
   mountedPositions,
   organizationOf,
   parameterOfParamDef,
-  partGeometryReady,
+  partModelReady,
+  meshFileBodyOf,
+  meshFileExact,
   partBodyMeshes,
   phaseStatusAt,
   pipeMaterialOf,
@@ -108,6 +114,7 @@ import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttri
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { UnitSet } from "./units";
+import { MaterialLayerWriter, flatLayerPlace, wallLayerPlace, type LayerPlace } from "./material-layers";
 
 /**
  * Kernel model → IFC 4.3 ADD2 (KERNEL-FOUNDATION §4.3).
@@ -629,7 +636,7 @@ interface Product {
 /** #61: the display-only height of a room or space with no stated ceiling height and no level above (9 ft). */
 const SPACE_DISPLAY_HEIGHT_MM = 2743.2;
 
-/** Export a model to IFC 4.3 ADD2 STEP text. Throws only on a writer defect; anything odd in the model is a warning in the report. */
+/** Export a model to IFC 4.3 ADD2 STEP text. Incomplete pile geometry blocks export before writing. Other recoverable defects are reported as warnings. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   return writeIfc(opts, IFC_SCHEMA);
 }
@@ -696,7 +703,19 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const g = new StepGraph();
   const units = new UnitSet();
   const index = buildClassIndex(registry, model);
+  // Resolve required dimensions before the per-product writer can downgrade an error to a warning.
+  const pileLengths = new Map<string, number>();
   for (const el of Object.values(model.elements).sort(byId)) {
+    if (el.kind === "component" && (el.category === "pile" || el.classId === "struct.pile")) {
+      const field = fields.field("struct.pile", "pile_length") ?? (opts.registry && fieldProviderRegistry().field("struct.pile", "pile_length"));
+      // Standalone IFC can still export a stored instance or type value without the Structural pack.
+      const length = field?.read
+        ? field.kind === "length" && field.unit === "mm" ? field.read(el, { elements: model.elements }) : null
+        : elementTypeValue(model.elements, el, "struct.pile_length_mm");
+      if (finite(length) <= 0) throw new Error(`IFC export blocked for ${el.id}. Set a positive pile length in millimetres on the pile or its type.`);
+      if (finite(el.size.x) <= 0) throw new Error(`IFC export blocked for ${el.id}. Set a positive pile diameter.`);
+      pileLengths.set(el.id, finite(length));
+    }
     const definition: unknown = el.kind === "part_type" ? el.definition : undefined;
     if (el.kind === "part_type" && (typeof definition !== "object" || definition === null)) {
       warn(`${el.id}: this part type has no definition stored, so parts of this type can't be written. Load the part type again, then export again.`);
@@ -921,7 +940,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       bag.set("MutinyBIM_Source", { kind: "text", name: "Notice", value: element.sourceNotice });
     }
     // Parts and load points have their own value schemas and exporters.
-    if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
+    if (element && element.kind !== "part" && element.kind !== "load_point") {
+      const values = "values" in element ? element.values : undefined;
+      // An unmarked pile can inherit its entire length from the type.
+      const length = pileLengths.get(element.id);
+      if (length !== undefined) parameterValues(bag, { ...values, "struct.pile_length_mm": length }, undefined, entity);
+      else if (values) parameterValues(bag, values, undefined, entity);
+    }
     // An explicit host side overrides handing and swing. It has no registered IFC
     // home of its own, so preserve the divided leaf's face via the native swing field.
     if (element?.kind === "opening" && element.openingType === "door"
@@ -1075,6 +1100,16 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   // ---------------------------------------------------------------- building elements
   const products = new Map<string, Product>();
   const materialMembers = new Map<string, StepRef[]>();
+  /** One IfcMaterial per name, shared by the plain associations and the layer sets. */
+  const materialRefs = new Map<string, StepRef>();
+  const materialRef = (name: string): StepRef => {
+    const known = materialRefs.get(name);
+    if (known) return known;
+    const ref = g.add("IFCMATERIAL", [str255(name), $, $]);
+    materialRefs.set(name, ref);
+    return ref;
+  };
+  const layerWriter = new MaterialLayerWriter(g, materialRef, (id) => materialIn(els, id)?.name ?? id);
   const contained = new Map<string, { readonly structure: StepRef; readonly structureGuid: string; readonly items: StepRef[] }>();
   const contain = (structureKey: string, structure: StepRef, structureGuid: string, item: StepRef) => {
     const c = contained.get(structureKey) ?? { structure, structureGuid, items: [] };
@@ -1089,13 +1124,23 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     contain("building", buildingRef, buildingGuid, item);
   };
 
-  const typeObjects = new Map<string, { readonly ref: StepRef; readonly guid: string; readonly members: StepRef[] }>();
+  const typeObjects = new Map<string, { readonly predefinedType: string; readonly ref: StepRef; readonly guid: string; readonly members: StepRef[] }>();
   const typicalMembers = new Map<string, { readonly levelId: string | null; readonly items: StepRef[] }>();
   const groupMembers = new Map<string, StepRef[]>();
 
   // `userDefined` says what a USERDEFINED type is when it has no `elementType` of its own: what its occurrences say in ObjectType.
-  const writeType = (key: string, entity: string, predefined: string | null, name: string, elementType: string | null, bag: PropertyBag | null, extra: Readonly<Record<string, StepValue>> = {}, userDefined: string | null = null): { ref: StepRef; guid: string; members: StepRef[] } => {
-    const existing = typeObjects.get(key);
+  const writeType = (baseKey: string, entity: string, predefined: string | null, name: string, elementType: string | null, bag: PropertyBag | null, extra: Readonly<Record<string, StepValue>> = {}, userDefined: string | null = null): { ref: StepRef; guid: string; members: StepRef[] } => {
+    // One model type can serve several subtypes of the same entity (e.g. pad footings and pile caps).
+    const members = predefinedTypes(entity);
+    const predefinedType = predefined && members.has(predefined) ? predefined : "NOTDEFINED";
+    // Reserve the pre-existing footing type identity for pads, even when
+    // the first (or only) occurrence in a partial export is a pile cap.
+    // Type property sets and relationships derive their IDs from this key too.
+    const footing = entity === "IfcFootingType";
+    const first = typeObjects.get(baseKey);
+    const qualify = footing ? predefinedType !== "PAD_FOOTING" : first && first.predefinedType !== predefinedType;
+    const key = qualify ? `${baseKey}|${predefinedType}` : baseKey;
+    const existing = qualify ? typeObjects.get(key) : first;
     if (existing) return existing;
     const guid = guids.derived(`type:${key}`);
     const sets = bag && !bag.empty ? writeSets(g, units, bag, (n) => guids.derived(`set:type:${key}:${n}`)) : [];
@@ -1103,9 +1148,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       counts.propertySets += bag.psets.size;
       counts.quantitySets += bag.qtos.size;
     }
-    const members = predefinedTypes(entity);
     const own = ownAttributes(entity);
-    const predefinedType = predefined && members.has(predefined) ? predefined : "NOTDEFINED";
     const tail = own.map((a): StepValue => {
       if (a === "PredefinedType") return en(predefinedType);
       // Required on the type, so a type that states none says so.
@@ -1118,7 +1161,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const typeName = name.trim() === "" ? "Unnamed type" : name;
     const typeLabel = elementType?.trim() ? elementType : own.includes("PredefinedType") && predefinedType === "USERDEFINED" ? userDefined?.trim() || typeName : "";
     const ref = g.add(entity.toUpperCase(), [str(guid), $, str255(typeName), $, $, sets.length > 0 ? list(sets.map((s) => s.ref)) : $, $, $, str255(typeLabel), ...tail]);
-    const entry = { ref, guid, members: [] as StepRef[] };
+    const entry = { ref, guid, predefinedType, members: [] as StepRef[] };
     typeObjects.set(key, entry);
     counts.types++;
     return entry;
@@ -1150,6 +1193,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const grids: GridLine[] = [];
   /** The hole each hosted record cuts through its host, as a box in that record's own frame; by its id. */
   const voidBoxes = new Map<string, { readonly min: Vec3; readonly max: Vec3 }>();
+  /** Openings nothing fills, written as the opening element itself (its hole), by id. */
+  const holeProducts = new Set<string>();
 
   // Remember the physical ends used for each body so its IFC ports meet the same faces.
   const segmentEnds = new Map<string, Pick<RunSegment, "start" | "end">>();
@@ -1240,7 +1285,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const routeHint = el.kind === "run_segment" ? profile?.segment : el.kind === "run_fitting" && el.fittingType === "elbow" ? profile?.elbow : undefined;
     const resolved = resolveIfcClass(registry, index, el, el.kind === "part" ? (partTypeOf(el)?.definition ?? null) : null, routeHint);
     // A separation line bounds rooms and is never built.
-    const cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
+    let cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
     const levelId = levelOf(el);
     const placementLevelId = placementLevelOf(el);
     const frame = frameOf(placementLevelId);
@@ -1251,6 +1296,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     let planned = false;
     /** Its insulation, tied to it by IfcRelCoversBldgElements, with its own material. */
     const coverings: Array<{ readonly ref: StepRef; readonly material: string | null }> = [];
+    /** Where its material layers lie in its placement, or why that can't be said (a wall, slab or roof). */
+    let layerPlace: LayerPlace | "side" | "shape" = "shape";
 
     if (el.kind === "part") {
       const type = partTypeOf(el);
@@ -1269,11 +1316,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         let body: StepRef | null = null;
         if (type) {
           try {
-            if (type.definition.model && partGeometryReady()) {
+            if (type.definition.model && partModelReady(type.definition)) {
               // The same solid the screen, sheets and clash read; its feature boxes are for picking only.
               // One item per rigid piece: a part that doesn't move has one, a part that moves one per body.
               const bodies = partBodyMeshes(type.definition, el.values, "fine");
-              body = geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
+              // A mesh file's triangles are written with its own numbers, unrounded (`mesh-file.ts`).
+              const file = meshFileBodyOf(type.definition);
+              body = file ? geo.meshes([meshFileExact(file) ?? bodies[0]!.mesh].map((m) => ({ positions: mountedPositions(m.positions, el.mount), indices: m.indices })), true, true)
+                : geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
             } else {
               if (type.definition.model) warn(`${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
               const solids = resolveGeometry(type.definition, el.values);
@@ -1330,12 +1380,15 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         ], el.thickness)
         : geo.strip(Math.hypot(dx, dy), el.thickness, el.height);
       product = writeElement(el, cls, el.wallType || null, null, placement, body);
+      layerPlace = wallLayerPlace(el.thickness, elementTypeValue(els, el, MATERIAL_EXTERIOR_SIDE_KEY)) ?? "side";
       if (cls.typeEntity && el.wallType && !elementTypeOf(els, el)) writeType(`wall:${el.wallType}|${cls.entity}`, cls.typeEntity, cls.predefinedType, el.wallType, null, null, {}, cls.objectType).members.push(product.ref);
     } else if (el.kind === "slab") {
       const plane = slabTop(el);
       const holes = el.placement?.kind === "area" ? el.placement.holes : undefined;
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: plane.topMm }));
       product = writeElement(el, cls, null, null, placement, geo.prism(el.outline, -el.thickness, el.thickness, holes, plane.tilt));
+      // Placed at its top face, its body below: a sloped one's layers don't run straight down.
+      if (!plane.tilt) layerPlace = flatLayerPlace(0);
     } else if (el.kind === "opening") {
       // Turned with its host and boxed through it, from its sill to its head, so a reader sees the door's own shape.
       const hostEl = els[el.hostId];
@@ -1361,6 +1414,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const mark = el.mark.trim() || null;
       const kindWords = el.openingType.replace(/[_\s]+/g, " ").trim();
       const openingName = mark ?? (cls.entity === PROXY && kindWords ? kindWords.charAt(0).toUpperCase() + kindWords.slice(1) : null);
+      // An opening nothing fills, that no class writes as an element of its own, is the hole itself: written as the
+      // opening element, with the hole as its body, it voids its host and is never a solid box standing in the hole.
+      if (v?.role === "open" && cls.entity === PROXY) {
+        const box = voidBoxes.get(el.id);
+        cls = { ...cls, entity: "IfcOpeningElement", predefinedType: "OPENING", objectType: el.openingType === "opening" ? null : el.openingType, typeEntity: null, note: null };
+        holeProducts.add(el.id);
+        product = writeElement(el, cls, openingName, mark, placement, box ? geo.box(box.min, box.max) : null);
+      } else {
       let body: StepRef | null = null;
       if (el.width > 0 && el.height > 0 && depth > 0) {
         if (el.openingType === "door" && elementTypeValue(els, el, "architecture.glazed_leaf") === true) {
@@ -1391,6 +1452,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         ...(el.openingType === "window" ? statedEnum("PartitioningType", elementTypeValue(els, el, "architecture.window_partitioning")) : {}),
       };
       product = writeElement(el, cls, openingName, mark, placement, body, extraOpening);
+      }
     } else if (el.kind === "run_segment") {
       const placement = geo.placement(frame, geo.axis({ x: 0, y: 0, z: 0 }));
       const s = el.size;
@@ -1631,7 +1693,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               shifted[i + 2] = (shape.positionsMm[i + 2] ?? 0) - floorMm;
             }
             body = geo.mesh(shifted, shape.indices, false);
-          } else if (shape) body = geo.blocks((shape.form === "prisms" ? shape.blocks : [shape]).map((b) => ({ ...b, z0: b.z0 - floorMm, z1: b.z1 - floorMm })));
+          } else if (shape) {
+            const blocks = shape.form === "prisms" ? shape.blocks : [shape];
+            body = geo.blocks(blocks.map((b) => ({ ...b, z0: b.z0 - floorMm, z1: b.z1 - floorMm })));
+            // One flat body (a flat roof): its layers are built down from its top face.
+            const [first] = blocks;
+            if (first && blocks.every((b) => Math.abs(b.z0 - first.z0) < 0.5 && Math.abs(b.z1 - first.z1) < 0.5)) layerPlace = flatLayerPlace(first.z1 - floorMm);
+          }
         } catch (err) {
           console.error("[bim-ifc] a kind's body did not resolve; exported without a body", { elementId: el.id, kind: el.kind, err });
         }
@@ -1647,11 +1715,20 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         } else {
           warn(`${el.id}: this footing has no block to export. Check its thickness and class. The file keeps the footing without a body.`);
         }
+      } else if (el.kind === "component" && pileLengths.has(el.id)) {
+        const lengthMm = pileLengths.get(el.id)!;
+        body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
       } else if (el.kind === "component" && keepsOwnHeight(el.category) && el.size.x > 0 && el.size.y > 0) {
         // Furniture and casework: the box the 3D view draws, so another tool shows it and a re-import keeps its height.
         const height = componentHeightMm(el);
         const bottom = componentBaseMm(el) - offsetZ;
         if (height !== null) body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: bottom }, { x: el.size.x / 2, y: el.size.y / 2, z: bottom + height });
+      } else if (el.kind === "component" && p) {
+        const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry, "check");
+        if (parts) {
+          body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ }, rotation);
+          if (!body) warn(`${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
+        }
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.
@@ -1659,7 +1736,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       product = writeElement(el, cls, name, mark, placement, body);
     }
 
-    const elementType = el.kind === "part" ? null : namedElementType(els, el);
+    // A hole has no type here: its type's values stay on the model.
+    const elementType = el.kind === "part" || holeProducts.has(el.id) ? null : namedElementType(els, el);
     if (elementType) {
       const tb = new PropertyBag();
       parameterValues(tb, elementType.values ?? {}, "MutinyBIM_Type", cls.typeEntity ?? undefined);
@@ -1683,16 +1761,27 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       materialName = spec?.materialId === material.id ? spec.name : material.label;
     } else if (cls.entity === "IfcCovering" && cls.predefinedType === "INSULATION") {
       materialName = resolveElementMaterial(model, el)?.name;
-    } else if (el.kind === "column" || el.kind === "beam" || (el.kind === "component" && el.category === "footing")) {
+    } else if (el.kind === "column" || el.kind === "beam" || (el.kind === "component" && (el.category === "footing" || el.category === "pile"))) {
       const materialId = elementTypeValue(els, el, MATERIAL_ID_KEY);
       if (el.kind === "column" && el.material !== "unspecified") materialName = el.material;
       else if (typeof materialId === "string" && materialId.trim()) materialName = materialOf(materialId)?.name ?? materialId;
     }
     attachSets(product.ref, product.guid, el.id, bag, cls.entity);
+    // Its material layers (a wall's, slab's or roof's): the IFC4 architecture profile writes no materials.
+    // A wall's or slab's thickness, or an add-on kind's stated one (a roof's).
+    const layerThickness = el.kind === "wall" || el.kind === "slab" ? el.thickness : el.kind === "ceiling" ? null : numberField(el, "thicknessMm");
+    const layers = layerThickness !== null && schema !== IFC4_ARCHITECTURE_SCHEMA ? layerSetOf(els, el) : null;
+    if (layers && layerThickness !== null) {
+      const fromIfc = "provenance" in el && typeof el.provenance?.ifcGlobalId === "string";
+      layerWriter.add(product.ref, layers, layerThickness, layerPlace, fromIfc);
+    }
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
-    if (typical) {
+    // A hole is never contained in a storey: it is in the building through what it voids.
+    if (holeProducts.has(el.id)) {
+      // Nothing to contain.
+    } else if (typical) {
       const t = typicalMembers.get(typical.groupId) ?? { levelId, items: [] };
       t.items.push(product.ref);
       typicalMembers.set(typical.groupId, t);
@@ -1711,7 +1800,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
     let written = productKinds.get(el.kind);
     if (written === undefined) productKinds.set(el.kind, (written = isProductKind(el.kind)));
-    if (!written) {
+    if (!written || (el.kind === "ceiling" && isOpenToStructure(el))) {
       skipped[el.kind] = (skipped[el.kind] ?? 0) + 1;
       continue;
     }
@@ -1732,8 +1821,17 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   }
 
   for (const [name, members] of materialMembers) {
-    const material = g.add("IFCMATERIAL", [str255(name), $, $]);
-    g.add("IFCRELASSOCIATESMATERIAL", [str(guids.rel("IfcRelAssociatesMaterial", [name])), $, $, $, list(members), material]);
+    g.add("IFCRELASSOCIATESMATERIAL", [str(guids.rel("IfcRelAssociatesMaterial", [name])), $, $, $, list(members), materialRef(name)]);
+  }
+  layerWriter.finish((key) => guids.rel("IfcRelAssociatesMaterial", ["layers", key]));
+  const { side, shape: shaped, thickness: unequal } = layerWriter.unplaced;
+  if (side + shaped + unequal > 0) {
+    const why = [
+      side > 0 ? `${side} wall${side === 1 ? " has" : "s have"} no exterior side set` : null,
+      shaped > 0 ? `${shaped} ${shaped === 1 ? "is" : "are"} sloped or not one flat body` : null,
+      unequal > 0 ? `${unequal} ${unequal === 1 ? "has layers that don't" : "have layers that don't"} add up to ${unequal === 1 ? "its" : "their"} thickness` : null,
+    ].filter((w): w is string => w !== null);
+    warn(`Material layers of ${side + shaped + unequal} wall${side + shaped + unequal === 1 ? "" : "s"}, slabs or roofs from an IFC file are in this one without saying which face each layer is on (${why.join("; ")}), so they read back without their layers.`);
   }
 
   for (const [, t] of [...typeObjects].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -1761,6 +1859,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       }
       for (const o of out.objects) {
         if (synthetic.has(o.key)) continue;
+        // The record already went out as this opening element: the relations name it.
+        if (o.entity === "IfcOpeningElement" && owner && holeProducts.has(el.id)) {
+          synthetic.set(o.key, { ref: owner.ref, guid: owner.guid });
+          continue;
+        }
         const guid = guids.derived(`synthetic:${o.key}`);
         const members = predefinedTypes(o.entity);
         const tail = ownAttributes(o.entity).map((a): StepValue => {
