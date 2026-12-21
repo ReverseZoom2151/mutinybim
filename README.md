@@ -144,12 +144,20 @@ a full multi-discipline creative studio and data hall campus (architecture,
 structural steel frame & footings, mechanical RTU/CRAH & flex ductwork,
 480V/208V electrical distribution & photometrics, plumbing/gas risers & site
 utilities, civil grading TINs, thermal envelope, Project Hub determinations &
-deliverables, 50+ Arch D drawing sheets, 3 pre-seeded working copies for visual
-branch comparison, and a seeded Agent Review Queue) against an in-memory model
+deliverables, 50+ Arch D drawing sheets, working copies with revision history,
+and a seeded Agent Review Queue) against an in-memory model
 on the dev server. The first start
 builds the editor (about a minute); later starts reuse that build. Open the
 same address in a second window with `&name=Priya` added to edit together.
 Nothing is saved when you stop the server.
+
+[Open revision history](http://127.0.0.1:3095/m/showcase-demo?view=history)
+to explore the local showcase. Choose **All** and search for `Cooling` to
+compare closed, conflicting and merged alternatives. Search for `Rack power`
+to expand a long run of edits, or `Rack layout` to compare a moved row in 3D.
+The `MEP · Phase 2` branch has landed its electrical changes while mechanical
+work remains open. Use `BIM_DEV_SHOWCASE_HISTORY=0 npm run demo` to start
+with only the three original working copies.
 
 Other focused showcase demos:
 
@@ -242,6 +250,18 @@ recovers the original publish. Demo project models still live in memory.
 The [RTU-10 walkthrough](packages/bim-editor/demo/firm-parts.md) includes two
 sample projects for trying publish, placement and update review.
 
+### Measure the sync hub
+
+Run `npm run soak -- --peers 16 --minutes 5 --seed 1 --out tmp/soak-16` on a quiet machine.
+A separate loopback WebSocket hub uses an in-memory store. Every 500 ms one seeded peer
+edits the model and each active peer sends presence. Half reconnect together and one later
+reads slowly. Latencies start at the scheduled tick and end at receipt of a changeset,
+author outcome or another peer's presence. Workers handle up to eight peers each.
+Inspect `soak.json` for generator lag flags, revision and idempotency checks, snapshot
+catch-up, the stream hash and hub heap and RSS every 10 seconds. Post `soak.md` on
+[#1522](https://github.com/permitzip/mutinybim/issues/1522) with hardware, OS, Node,
+commit, arguments, concurrent work and any lag flag. Compare runs with matching inputs.
+
 ## Repository map
 
 Package names use the `@permitzip/bim-*` prefix. Tagged releases publish
@@ -317,6 +337,7 @@ change the code, work in this workspace.
 | `packages/bim-mcp` | The core MCP tool server (at most 10 tools: run/check/apply scripts and core reads), a host interface (identity, permissions, approvals, script runner, model server), and the `mutinybim-mcp` command (stdio or HTTP). |
 | `packages/bim-editor` | The Building Model editor: its screens, vendored shadcn/ui primitives, the host provider and a standalone host for this computer. |
 | `packages/bim-editor-host` | The host contract the editor runs on (model server address, identity, storage, optional services) and its conformance check. |
+| `packages/bim-object-store` | Where a host keeps stored files (sets, exports, pictures): one small `ObjectStore` interface, an in-memory store and a disk store (`/disk`). Bucket backends plug in behind it. No dependencies. |
 | `packages/bim-devserver` | The dev server and demo editor: an in-memory sequencer behind the real sync protocol, seeded working copies, and local Agent Review Queue. Not a production service. |
 | `packages/bim-cli` | Local command-line interface (`mutinybim`) for model workflows, script execution, and author PDF plot verification. |
 | `apps/mutinybim-web` | The free hosted web application ([app.mutinybim.com](https://app.mutinybim.com)): accounts, saved models, sharing, editor, bring-your-own AI, and hosted `/mcp` endpoint. |
@@ -393,8 +414,10 @@ open an issue, or send a pull request. Start with
 - Questions, ideas and show-and-tell go in [Discussions](https://github.com/permitzip/mutinybim/discussions). Bug reports and feature requests use the issue forms.
 - Every commit needs a DCO sign-off (`git commit -s`). No other paperwork.
 - Build on the shared kernel, never beside it. Trade logic goes in add-ons.
-- Engineering calculations get the `needs licensed review` label and a review
-  by a licensed professional in that discipline.
+- Engineering calculations get the `needs licensed review` label: an
+  invitation to a courtesy review by a licensed professional in that
+  discipline, not a seal or a sign-off. A maintainer decides when the pull
+  request proceeds.
 
 Please read [Governance](GOVERNANCE.md). Report security problems privately: see
 [SECURITY.md](SECURITY.md).

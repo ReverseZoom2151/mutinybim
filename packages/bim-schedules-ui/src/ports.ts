@@ -12,7 +12,19 @@ import type { AggregationRule, Kind, UnitCode } from "@permitzip/bim-units";
 // ---------------------------------------------------------------- library (B)
 
 export type LibraryScopeKind = "builtin" | "firm" | "project" | "file";
-export type LibraryItemType = "unit_profile" | "class" | "field" | "formula" | "relationship" | "schedule_template" | "tag_type" | "discipline" | "element_type";
+export type LibraryItemType =
+  | "unit_profile"
+  | "class"
+  | "field"
+  | "formula"
+  | "relationship"
+  | "schedule_template"
+  | "tag_type"
+  | "discipline"
+  | "element_type"
+  | "performance_curve"
+  | "operating_schedule"
+  | "demand_profile";
 
 export interface LibraryScope {
   readonly id: string;

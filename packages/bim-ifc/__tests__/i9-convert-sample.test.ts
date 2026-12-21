@@ -51,9 +51,9 @@ describe("i9-convert-sample", () => {
     expect(ofKind(r, "room")).toHaveLength(1);
     expect(ofKind(r, "slab")).toHaveLength(1);
     expect(ofKind(r, "column")).toHaveLength(1);
-    // A plain 300 x 500 mm rectangle with no section a steel beam here has: it stays linked rather than land 400 mm deep.
-    expect(ofKind(r, "beam")).toHaveLength(0);
-    expect(plan.report.classes.find((c) => c.classId === "struct.beam_steel")?.linked).toEqual([{ reason: `its section isn't one this model's library knows, so it would come in 1'-3 3/4" deep instead of 1'-7 11/16"`, count: 1 }]);
+    // A plain 300 x 500 mm rectangular beam converts with its own widthMm and depthMm.
+    expect(ofKind(r, "beam")).toHaveLength(1);
+    expect(ofKind(r, "beam")[0]).toMatchObject({ widthMm: 300, depthMm: 500 });
     const [a, b] = ofKind(r, "wall").sort((x, y) => x.start.x - y.start.x || x.start.y - y.start.y) as [Wall, Wall];
     expect(a.start.x).toBeCloseTo(0, 0);
     expect(a.end.x).toBeCloseTo(6000, 0);
@@ -72,7 +72,18 @@ describe("i9-convert-sample", () => {
     const [column] = ofKind(r, "column");
     expect(column).toMatchObject({ position: { x: 3000, y: 2500 }, size: { x: 400, y: 400 } });
     // Every converted record remembers the GlobalId it came from and the linked model version.
-    for (const rec of r.filter((x) => x.kind !== "level")) expect(Reflect.get(rec, "provenance")).toEqual({ ifcGlobalId: expect.stringMatching(/^[0-9A-Z]{22}$/), source: "ver-arch-1" });
+    // One that the file gives property sets keeps them too (import-keeps-property-sets.test.ts).
+    for (const rec of r.filter((x) => x.kind !== "level")) {
+      const { ifcSets, ifcSetsOf, ...identity } = Reflect.get(rec, "provenance") as Record<string, unknown>;
+      expect(identity).toEqual({ ifcGlobalId: expect.stringMatching(/^[0-9A-Z]{22}$/), ifcReferenceId: "ref-arch", source: "ver-arch-1" });
+      expect(ifcSetsOf === undefined).toBe(ifcSets === undefined);
+    }
+    expect(ofKind(r, "wall").map((w) => Reflect.get(Reflect.get(w, "provenance") as object, "ifcSets"))).toContainEqual([
+      { name: "Pset_WallCommon", kind: "properties", properties: [
+        { name: "FireRating", value: { kind: "single", value: "1 HR", measure: "IFCLABEL" } },
+        { name: "IsExternal", value: { kind: "single", value: true, measure: "IFCBOOLEAN" } },
+      ] },
+    ]);
     // Level 1 matched the host's level by name; Level 2 is new and remembers its storey.
     expect(plan.report.levelsAdded).toEqual(["Level 2"]);
     expect(ofKind(r, "level")[0]?.source).toMatchObject({ referenceId: "ref-arch", storeyName: "Level 2" });

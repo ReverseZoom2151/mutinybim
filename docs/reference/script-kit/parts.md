@@ -7,16 +7,21 @@ Making part types: a part's bodies, connectors and parameters.
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`parts.previewTypeReload`](#partspreviewtypereload): Review one explicitly selected instance before replacing its current project part type with a supplied native library definition.
-- [`parts.part`](#partspart): Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build().
+- [`parts.part`](#partspart): Build a part with optional sizes, plan graphics and an assembly of components.
 - [`parts.setPlanSymbol`](#partssetplansymbol): Updates the 2D plan symbol (`definition.symbol`, plus optional `planDisplay: "symbol" | "model" | "both"`) on an existing `part_type` in the model (by type id, family/type name, or placed part id/mark) without losing 3D geometry, connectors, or placed instances.
 - [`parts.faces`](#partsfaces): The faces a connector can go on: top, bottom, front, back, left, right.
 - [`parts.rect`](#partsrect): A rectangle profile (width along the view's first axis, height along its second), centred unless center moves it; corners filleted or chamfered.
 - [`parts.circle`](#partscircle): A circle profile of a diameter, centred unless center moves it.
 - [`parts.polygon`](#partspolygon): Any closed polygon profile of fixed corners (wound either way); corners filleted or chamfered.
+- [`parts.pieceAlong`](#partspiecealong): One solid of a simple part type pushed from one point to another in the part's own frame, with its section across the push (centred on the line): a level or sloped rail, a raked baluster, a post.
 - [`parts.views`](#partsviews): The views a profile is drawn in: plan (x right, y up; bodies go up), front (y right, z up; bodies go toward the front, +x), side (x right, z up; bodies go left, +y).
+- [`parts.previewParameterDefinitions`](#partspreviewparameterdefinitions): Preview the parameter definitions in one portable parts/<id>.json library item (up to 262144 text characters) against an existing project part type with the exact same key.
 - [`parts.systemKinds`](#partssystemkinds): Lists the exact registered `systemKind` IDs accepted by connectors, routes, and part validation (`"supply_air"`, `"domestic_cold_water"`, `"compressed_air"`, `"vacuum"`, `"process_water"`, `"other"`, …), optionally filtered by connector domain (`"duct"`, `"pipe"`, `"electrical"`).
 - [`parts.starterTypes`](#partsstartertypes): The starter library's part types in every discipline, filtered by words in the family, type, category or id.
-- [`parts.refreshBuiltins`](#partsrefreshbuiltins): Upgrades stale built-in part types already pinned in an existing model to the latest library symbols (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
+- [`parts.refreshBuiltins`](#partsrefreshbuiltins): Upgrades stale built-in part types already pinned in an existing model to the latest library symbols and missing wall hosting (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
+- [`parts.connectorAt`](#partsconnectorat): Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size` (and, for a rectangular opening, the unit `widthAxis` its width lies along as placed), `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level).
+- [`parts.placement`](#partsplacement): Reads where a placed part stands: `x`, `y` (insertion point in plan), `base` (its base height above its level: `equipment.place`'s `height`, stored as `offsetMm`), `levelId`, `levelElevation`, `baseElevation` above project zero, `rotationDeg` counter-clockwise from east, `typeId` and `mark`.
+- [`parts.setConnectorDisposition`](#partssetconnectordisposition): Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason, or passes `null` to clear an instance disposition so `checks.openEnds` and `open-part-connector` check it again.
 
 ## parts.previewTypeReload
 
@@ -31,7 +36,7 @@ Topics: part library, reload, new definition, instance override, connector, prev
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "part_type"] },
@@ -57,18 +62,18 @@ export default defineScript({
 
 ## parts.part
 
-Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build(). The runnable `inverse-trig-part-formulas` example reads formula results in degrees: atan2 45°/135°, asin 30°, acos 60°, atan 45°.
+Build a part with optional sizes, plan graphics and an assembly of components. Define internal ports, section links, a schematic, performance curves and an operating schedule in assembly. See the equipment-assembly example. Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build(). The runnable `inverse-trig-part-formulas` example reads formula results in degrees: atan2 45°/135°, asin 30°, acos 60°, atan 45°.
 
 ```ts
-part(name: string, start: { type: string; category: PartCategory; description?: string; hosting?: "free" | "wall_face" | "ceiling" | "floor"; tagFields?: string[] }): PartBuilder
+part(name: string, start: { type: string; category: PartCategory; typeMark?: string; description?: string; hosting?: "free" | "wall_face" | "ceiling" | "floor"; tagFields?: string[]; sizes?: {name: string; values: Record<string, number | string | boolean>}[]; planDisplay?: "model" | "symbol" | "both"; visualAsset?: PartTypeDefinition["visualAsset"]; assembly?: Pick<PartTypeDefinition, "sections" | "sectionLinks" | "schematic" | "curves" | "scheduleKey"> }): PartBuilder
 ```
 
-Topics: custom part, equipment, rooftop unit, rtu, water heater, panel, family, wall_face, hosting, formula, inverse trig, asin, acos, atan, atan2, degrees, atan2 quadrants, inverse-trig-part-formulas
+Topics: component, assembly, internal port, section links, equipment-assembly, performance curve, schedule, sizes, custom part, equipment, rooftop unit, rtu, water heater, panel, family, wall_face, hosting, formula, inverse trig, asin, acos, atan, atan2, degrees, atan2 quadrants, inverse-trig-part-formulas
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -96,7 +101,7 @@ Topics: plan symbol, symbol, legend, annotative, minPaperMm, paper units, update
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -127,7 +132,7 @@ Topics: face, connector, side
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -156,7 +161,7 @@ Topics: profile, rectangle, rounded corners, fillet, chamfer
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -184,7 +189,7 @@ Topics: profile, circle, round, tank
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -212,7 +217,7 @@ Topics: profile, polygon, outline, custom shape, hood
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -221,6 +226,35 @@ export default defineScript({
     const b = parts.part("Hood", { type: "48", category: "mechanical_equipment" });
     b.extrude(parts.polygon([[units.in(0), units.in(0)], [units.in(48), units.in(0)], [units.in(48), units.in(24)], [units.in(12), units.in(36)], [units.in(0), units.in(36)]], { chamfer: units.in(2) }), { on: "side", from: units.in(-12), to: units.in(12) });
     ctx.parts.define("acme.hood.48", b.build());
+  },
+});
+```
+
+</details>
+
+## parts.pieceAlong
+
+One solid of a simple part type pushed from one point to another in the part's own frame, with its section across the push (centred on the line): a level or sloped rail, a raked baluster, a post. Pushed straight up it is an upright extrusion; any other way an oriented_extrusion (section x level and square across the push, y the rest of the frame). Put several in one part type's geometry (up to 64): 3D, sections, clash, mesh and IFC export read each where it is. An IFC railing drawn as separate solids comes in as these.
+
+```ts
+pieceAlong(from: { x: Length; y: Length; z: Length }, to: { x: Length; y: Length; z: Length }, section: [Length, Length][], opts?: { material?: string }): PiecePrimitive
+```
+
+Topics: railing, rail, sloped rail, baluster, post, pieces, several solids, oriented_extrusion, pushed along, direction, part geometry
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const sq: [number, number][] = [[-25, -25], [25, -25], [25, 25], [-25, 25]];
+    const rail = parts.pieceAlong({ x: units.mm(0), y: units.mm(0), z: units.mm(1000) }, { x: units.mm(3000), y: units.mm(0), z: units.mm(2732) }, sq);
+    const post = parts.pieceAlong({ x: units.mm(0), y: units.mm(0), z: units.mm(0) }, { x: units.mm(0), y: units.mm(0), z: units.mm(1000) }, sq);
+    ctx.report("pieces", [post.kind, rail.kind]);
   },
 });
 ```
@@ -240,7 +274,7 @@ Topics: view, plane, orientation, which way
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -249,6 +283,47 @@ export default defineScript({
     const b = parts.part("Plate", { type: "24", category: "generic" });
     for (const view of parts.views) if (view === "front") b.extrude(parts.rect(v.width, units.in(12)), { on: view, to: units.in(0.5) });
     ctx.parts.define("acme.plate.24", b.build());
+  },
+});
+```
+
+</details>
+
+## parts.previewParameterDefinitions
+
+Preview the parameter definitions in one portable parts/<id>.json library item (up to 262144 text characters) against an existing project part type with the exact same key. Reports additions, unchanged definitions and conflicts by native name and field key, not by label. The receipt includes original and resolved units, item revision/hash, and known value and tag use on the type and up to 24 explicitly named part IDs. It counts every submitted declaration key and samples up to 24 rows, with conflicts first. A locally changed type or part is marked working, not input. Type and instance values, geometry, target-only declarations and the library do not change. This does not verify a package signature, stage a save, or assess every use.
+
+```ts
+previewParameterDefinitions(ctx: ScriptContext, spec: PartParameterReviewSpec): PartParameterReview
+```
+
+Topics: portable part item, library, definitions, parameter identity, schema preview, units
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Set up a sample part to compare portable parameter definitions." });
+    const typeId = "demo.portable_box";
+    const make = (unit: "kw" | "w") => {
+      const box = parts.part("Portable box", { type: "Standard", category: "generic" });
+      box.param("declared_power", { label: "Declared load", value: 10, unit });
+      return box;
+    };
+    const previous = make("kw");
+    previous.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId, definition: previous.build() }] });
+    const incoming = make("w");
+    incoming.box({ length: units.mm(800), width: units.mm(400), height: units.mm(400) });
+    incoming.instanceParam("review_tag", { label: "Review tag", kind: "text" });
+    const sourceJson = JSON.stringify({ id: "demo.portable_box", key: typeId, name: "Portable box", revision: 2, definition: incoming.build() });
+    // The sample creates the prior type only. Matching identities with different units conflict, and no proposed definitions are saved.
+    ctx.report("Review portable parameter definitions", parts.previewParameterDefinitions(ctx, { typeId, sourceJson }));
   },
 });
 ```
@@ -268,7 +343,7 @@ Topics: systemKind, system kind, system kinds, services, compressed_air, vacuum,
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "part",
   reads: {},
@@ -298,7 +373,7 @@ Topics: starter library, part types, built-in parts, catalogue, panelboard, rece
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -315,7 +390,7 @@ export default defineScript({
 
 ## parts.refreshBuiltins
 
-Upgrades stale built-in part types already pinned in an existing model to the latest library symbols (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
+Upgrades stale built-in part types already pinned in an existing model to the latest library symbols and missing wall hosting (`mode: "symbols"`, default) or full definitions (`mode: "full"`) as one atomic edit, leaving placed parts and custom types untouched.
 
 ```ts
 refreshBuiltins(ctx: ScriptContext, opts?: { typeIds?: readonly string[]; mode?: "symbols" | "full" }): readonly { typeId: string; familyName: string; typeName: string }[]
@@ -326,7 +401,7 @@ Topics: refresh symbols, upgrade part types, built-in symbols, annotative symbol
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -334,6 +409,139 @@ export default defineScript({
   run(ctx) {
     const updated = parts.refreshBuiltins(ctx);
     ctx.report("refreshed", updated.length);
+  },
+});
+```
+
+</details>
+
+## parts.connectorAt
+
+Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size` (and, for a rectangular opening, the unit `widthAxis` its width lies along as placed), `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level). It is the kernel's own connector read (the one `route_run` uses for a `from`/`to` on a part), so the part's rotation, mount and values are already applied: no hand-turning of the type's local offsets. `ahead(distance, left?)` returns a plan point out along the facing (and to its left; negative for right) for route points square to a turned part. Pipe legs may sit square to what the run joins as well as to east-west and the working angle, so a drain leaves a unit turned a few degrees and runs on square to it (example `connector-square-route`). Not `PartBuilder.connectorAt`, which adds a connector to a part type.
+
+```ts
+connectorAt(ctx: ScriptContext, partId: string, connectorId: string): PartConnectorRead
+```
+
+Topics: connector position, connector world position, connector location, connector direction, connector facing, connector heading, connector height, connector elevation, where is the connector, rotated part connector, turned unit, square to the unit, base height, offset above level, hook up pipe, connect pipe to rotated equipment, condensate, ahead, leg runs at, skewed building
+
+Search phrases: connector world position, where is a part's connector, pipe a rotated unit, connector position and direction
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Pipe a unit set a few degrees off the building's axes, square to the unit.
+ *
+ * parts.connectorAt reads the condensate connector in model terms: where it
+ * is (plan x and y, z above the level and elevation above project zero),
+ * which way it faces, its size, and the unit's base height. Its ahead()
+ * gives route points out along that facing and to either side of it, so the
+ * drain leaves the connector straight and turns 90° square to the unit, with
+ * no hand-turned offsets. The kernel takes pipe legs square to what a run
+ * joins, as well as to east-west and the working angle. The synthetic unit
+ * sits on a stand, turned 6° by default.
+ */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {
+    turn_deg: { type: "number", label: "Unit turned by, degrees counter-clockwise", default: 6 },
+  },
+  run(ctx, { turn_deg }) {
+    const typeId = "example.cassette-unit";
+    if (ctx.model.find(typeId)) throw new Error("Choose a fresh type ID before running this example again.");
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const body = parts.part("Fan coil unit", { category: "mechanical_equipment", type: "Synthetic, condensate on the side" });
+    body.box({ length: units.in(36), width: units.in(24), height: units.in(14) });
+    body.connectorAt({
+      id: "condensate", label: "Condensate drain", domain: "pipe", systemKind: "condensate", shape: "round", diameter: units.in(0.75),
+      at: [units.in(18), units.in(-6), units.in(3)], facing: [1, 0, 0], flowDirection: "out", role: "source",
+    });
+    ctx.note({ publicNote: "Synthetic fan coil unit turned off the model's axes, with its condensate drain routed square to it." });
+    ctx.edit({ type: "save_part_types", label: "Synthetic fan coil unit", types: [{ typeId, definition: body.build() }] });
+    const unit = equipment.place(ctx, {
+      level, type: typeId, mark: "FCU-1", at: { x: units.ft(-40), y: units.ft(-40) },
+      height: units.ft(7), rotationDeg: turn_deg,
+    });
+
+    // The connector where the kernel has it: the unit's rotation and base height already applied.
+    const drain = parts.connectorAt(ctx, unit.id, "condensate");
+    ctx.report("Condensate connector", {
+      xFt: units.in_(drain.x, "ft"), yFt: units.in_(drain.y, "ft"), zAboveLevelFt: units.in_(drain.z, "ft"),
+      headingDeg: drain.headingDeg, direction: drain.direction, unitBaseFt: units.in_(drain.part.base, "ft"),
+    });
+
+    // Out 2 ft along its facing, 90° left for 4 ft, then on square to the unit for 6 ft: every leg on the unit's own frame.
+    routes.along(ctx, {
+      id: "cd-fcu-1", level, domain: "pipe", size: routes.pipe(units.in(0.75), "pvc"),
+      system: { id: "cd-example", kind: "condensate", name: "Condensate (example)" },
+      // The unit supplies condensate by gravity, without a lift pump.
+      pumped: false,
+      from: unit.connector("condensate"),
+      points: [drain.ahead(units.ft(2)), drain.ahead(units.ft(2), units.ft(4)), drain.ahead(units.ft(8), units.ft(4))],
+    });
+  },
+});
+```
+
+</details>
+
+## parts.placement
+
+Reads where a placed part stands: `x`, `y` (insertion point in plan), `base` (its base height above its level: `equipment.place`'s `height`, stored as `offsetMm`), `levelId`, `levelElevation`, `baseElevation` above project zero, `rotationDeg` counter-clockwise from east, `typeId` and `mark`. A part not placed yet is refused with words. For a connector's own position and facing use `parts.connectorAt`.
+
+```ts
+placement(ctx: ScriptContext, partId: string): PartPlacementRead
+```
+
+Topics: part placement, base height, offset above level, height above level, part elevation, part position, part rotation, rotationDeg, offsetMm, where is the part
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const unit = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(10), y: units.ft(10) }, height: units.in(18), rotationDeg: 30, mark: "RTU-1" });
+    const at = parts.placement(ctx, unit.id);
+    ctx.report("RTU-1 base above level, ft", units.in_(at.base, "ft"));
+    ctx.report("RTU-1 rotation", at.rotationDeg);
+  },
+});
+```
+
+</details>
+
+## parts.setConnectorDisposition
+
+Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason, or passes `null` to clear an instance disposition so `checks.openEnds` and `open-part-connector` check it again. A duct/pipe run end (`<segmentId>:end`) or a run segment/fitting id is refused in words: run ends take no disposition; cap them with `routes.capEnd` or `routes.trimExtend`, or connect them.
+
+```ts
+setConnectorDisposition(ctx: ScriptContext, partId: string, connectorId: string, disposition: ConnectorDisposition | null): void
+```
+
+Topics: connector disposition, connectorDispositions, open_as_designed, future port, free connector, unconnected port
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const rtuType = parts.starterTypes(ctx, "rooftop")[0];
+    if (!rtuType) throw new Error("No starter rooftop unit");
+    const unit = equipment.place(ctx, { level: "L1", type: rtuType.id, at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });
+    parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "plenum return" });
   },
 });
 ```

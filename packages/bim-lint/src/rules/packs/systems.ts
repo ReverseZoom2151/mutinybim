@@ -1,4 +1,4 @@
-import { endHasLoadPoint, lengthText, levelElevationOf, orphanedFittingReason, resolveConnectors, routingIssues, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
+import { declaredConnectorDemand, lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, quantityText, routingIssues, runOpenEnds, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
 import { partPrimitives } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
@@ -44,21 +44,42 @@ export const systemRules: readonly RuleDef[] = [
     run: (ctx, el) => {
       if (el.kind !== "run_segment" && el.kind !== "run_fitting") return;
       if (el.domain !== "duct" && el.domain !== "pipe") return;
-      if (el.kind === "run_fitting" && (el.fittingType === "cap" || orphanedFittingReason(ctx.model.elements, el) !== null)) return;
-      const ports = el.kind === "run_fitting" ? el.ports : (["start", "end"] as const).map((id) => ({
-        id, position: el[id], link: el.links[id],
-      }));
-      const open = ports.filter((p) => !p.link && !endHasLoadPoint(ctx.model.elements, el.id, p.id));
+      const open = runOpenEnds(ctx.model.elements, el);
       const first = open[0];
       if (!first) return;
-      const { x, y, z } = first.position;
-      const which = open.map((p) => p.id).join(" and ");
+      const which = open.map((p) => p.port).join(" and ");
       ctx.emit({
         rule: "open-run-end",
         severity: "info",
         elementIds: [el.id],
-        at: { level: ctx.levelNameOf(el), x_ft: feet(x), y_ft: feet(y), z_ft: feet(z + levelElevationOf(ctx.model.elements, el.levelId)) },
+        at: { level: ctx.levelNameOf(el), x_ft: feet(first.at.x), y_ft: feet(first.at.y), z_ft: feet(first.at.z) },
         message: clip(`${ctx.name(el.id)}: ${which} ${open.length === 1 ? "is" : "are"} open. Check whether to connect, cap, or leave open as designed.`),
+      });
+    },
+  },
+  {
+    id: "open-part-connector",
+    version: 1,
+    pack: "process",
+    severity: "warning",
+    title: "A placed part with an unconnected MEP connector",
+    scope: "element",
+    kinds: ["part"],
+    reads: ["part_type"],
+    run: (ctx, el) => {
+      if (el.kind !== "part") return;
+      const open = partOpenConnectors(ctx.model.elements, el, { domains: ["duct", "pipe", "electrical"], includeIntentional: false });
+      const first = open[0];
+      if (!first) return;
+      const ports = open.map((o) => o.port).join(", ");
+      const domains = [...new Set(open.map((o) => o.domain))].join(", ");
+      ctx.emit({
+        rule: "open-part-connector",
+        severity: "warning",
+        elementIds: [el.id],
+        at: { level: ctx.levelNameOf(el), x_ft: feet(first.at.x), y_ft: feet(first.at.y), z_ft: feet(first.at.z) },
+        message: clip(`${ctx.name(el.id)}: free connector${open.length === 1 ? "" : "s"} ${ports} (${domains}). Connect ${open.length === 1 ? "it" : "them"} or mark connectorDispositions as open_as_designed.`),
+        fix: { tool: "bim_run_script", hint: "connect open ports or set connectorDispositions to open_as_designed" },
       });
     },
   },
@@ -126,7 +147,7 @@ export const systemRules: readonly RuleDef[] = [
   },
   {
     id: "zero-flow-terminal",
-    version: 1,
+    version: 2,
     pack: "systems",
     severity: "warning",
     title: "An air terminal with no airflow",
@@ -136,16 +157,16 @@ export const systemRules: readonly RuleDef[] = [
       if (el.kind !== "part") return;
       const type = ctx.model.elements[el.typeId];
       if (type?.kind !== "part_type" || type.definition.category !== "air_terminal") return;
-      let connectors;
+      // Use routing's precedence, including an explicit zero and pack-provided design airflow.
+      const connectors = type.definition.connectors.filter((c) => c.domain === "duct");
       try {
-        connectors = resolveConnectors(type.definition, el.values).filter((c) => c.domain === "duct");
+        if (connectors.length === 0 || connectors.some((c) => (declaredConnectorDemand(ctx.model.elements, el, c.id) ?? 0) > 0)) return;
       } catch (err) {
         console.error("[bim-lint] a terminal's connectors could not be resolved", { partId: el.id, err });
         return;
       }
-      if (connectors.length === 0 || connectors.some((c) => (c.flow ?? 0) > 0)) return;
       const name = ctx.name(el.id);
-      ctx.emit({ rule: "zero-flow-terminal", severity: "warning", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} has 0 CFM`), fix: { tool: "bim_set_terminal_airflow", hint: `give ${name} its design airflow` } });
+      ctx.emit({ rule: "zero-flow-terminal", severity: "warning", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} has ${quantityText(ctx.model, "flow_air", 0, "cfm")}`), fix: { tool: "bim_set_terminal_airflow", hint: `give ${name} its design airflow` } });
     },
   },
   {
@@ -229,7 +250,7 @@ export const systemRules: readonly RuleDef[] = [
         ctx.emit({ rule: "part-draws-nothing", severity: "error", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} draws nothing: its geometry doesn't resolve (${resolved.error})`), fix: { tool: "bim_check_part_definition", hint: "check every size row of its part type" } });
         return;
       }
-      const solid = resolved.prims.some((p) => (p.kind === "box" ? p.size.every((v) => v > 0) : p.kind === "cylinder" ? p.radius > 0 && p.height > 0 : p.profile.length >= 3 && p.height > 0));
+      const solid = resolved.prims.some((p) => (p.kind === "box" ? p.size.every((v) => v > 0) : p.kind === "cylinder" ? p.radius > 0 && p.height > 0 : p.kind === "lying_extrusion" ? p.section.length >= 3 && p.length > 0 : p.profile.length >= 3 && p.height > 0));
       if (solid) return;
       const symbol = type.definition.symbol.length > 0;
       ctx.emit({

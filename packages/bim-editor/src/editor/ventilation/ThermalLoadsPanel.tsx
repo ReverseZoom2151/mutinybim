@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: Apache-2.0
 'use client'
+// SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useMemo, useState, type KeyboardEvent } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState, type KeyboardEvent } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -61,13 +61,23 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Separator } from '../../ui/separator'
 import { Skeleton } from '../../ui/skeleton'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../ui/table'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../ui/tabs'
+import { SiteOrientationControl } from '../site/SiteOrientationControl'
 import { ventilationEngine } from './pack'
+
+const LazyScenarioComparePanel = lazy(() =>
+  import('./ScenarioComparePanel').then((m) => ({ default: m.ScenarioComparePanel })),
+)
+const LazyPerformanceLibraryPanel = lazy(() =>
+  import('./PerformanceLibraryPanel').then((m) => ({ default: m.PerformanceLibraryPanel })),
+)
 
 export interface ThermalLoadsPanelProps {
   /** Null while the model is loading. */
   readonly model: ModelState | null
   readonly error?: string | null
   readonly canEdit: boolean
+  readonly blockedReason?: string | null
   /** The level the open plan shows; null or undefined lists the whole model. */
   readonly levelId?: ElementId | null
   readonly levelName?: string | null
@@ -1081,6 +1091,7 @@ export function ThermalLoadsPanel({
   model,
   error,
   canEdit,
+  blockedReason = null,
   levelId = null,
   levelName = null,
   projectId = null,
@@ -1094,7 +1105,9 @@ export function ThermalLoadsPanel({
 }: ThermalLoadsPanelProps) {
   const [selectedConditionId, setSelectedConditionId] = useState<string | undefined>(undefined)
   const [hasPreview, setHasPreview] = useState(false)
-  const [solverOverride, setSolverOverride] = useState<{
+  const [solverResult, setSolverOverride] = useState<{
+    readonly source: ThermalPanelSnapshot | null
+    readonly native: boolean
     readonly engineLabel: string
     readonly bySpaceId: ReadonlyMap<string, SpaceThermalLoads>
   } | null>(null)
@@ -1127,6 +1140,7 @@ export function ThermalLoadsPanel({
     [model],
   )
 
+  const solverOverride = solverResult?.source === baseSnapshot ? solverResult : null
   const snapshot = useMemo<ThermalPanelSnapshot | null>(() => {
     if (!baseSnapshot || !solverOverride || solverOverride.bySpaceId.size === 0) return baseSnapshot
     const mergedSpaces = baseSnapshot.spaces.map((row) => {
@@ -1223,6 +1237,7 @@ export function ThermalLoadsPanel({
     setActionError(null)
     setActionStatus(null)
     setRunning(true)
+    setSolverOverride(null)
     try {
       if (onRunSolver) {
         await onRunSolver(model)
@@ -1243,19 +1258,34 @@ export function ThermalLoadsPanel({
                 spaces?: readonly {
                   spaceId: string
                   coolingSensibleW: number
-                  coolingLatentW: number
-                  coolingTotalW: number
+                  // null: the solver did not report it. Never filled in here.
+                  coolingLatentW: number | null
+                  coolingTotalW: number | null
                   heatingTotalW: number
                   supplyAirflowM3PerS: number
+                  outdoorAirM3PerS: number | null
+                  loadBasis?: 'coil_with_ventilation' | 'zone'
                 }[]
               }
             }
-            const eng = payload.mode === 'energyplus_native' || payload.mode === 'http_worker'
+            const native = payload.mode === 'energyplus_native' || payload.mode === 'http_worker'
+            const eng = native
               ? `EnergyPlus ${payload.engineVersion ?? payload.result?.engineVersion ?? '26.x'}`
               : 'ASHRAE Design-Day Reference (epJSON 26.1 validated)'
-            if (Array.isArray(payload.result?.spaces) && payload.result.spaces.length > 0) {
-              const bySpaceId = new Map<string, SpaceThermalLoads>()
+            // A solved row replaces the preview only when it is the same kind of load: the coil load with
+            // outdoor air and a solved latent part. A room-only or partly solved row is left out, and said so.
+            const bySpaceId = new Map<string, SpaceThermalLoads>()
+            if (Array.isArray(payload.result?.spaces)) {
               for (const s of payload.result.spaces) {
+                if (
+                  s.loadBasis !== 'coil_with_ventilation' ||
+                  typeof s.coolingLatentW !== 'number' ||
+                  typeof s.coolingTotalW !== 'number' ||
+                  ![s.coolingSensibleW, s.coolingLatentW, s.coolingTotalW, s.heatingTotalW, s.supplyAirflowM3PerS, s.outdoorAirM3PerS]
+                    .every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+                ) {
+                  continue
+                }
                 const coolingSensibleBtuh = Math.round(convert(Math.max(0, s.coolingSensibleW), 'W', 'Btu/h'))
                 const coolingLatentBtuh = Math.round(convert(Math.max(0, s.coolingLatentW), 'W', 'Btu/h'))
                 const coolingTotalBtuh = Math.round(convert(Math.max(0, s.coolingTotalW), 'W', 'Btu/h'))
@@ -1271,12 +1301,17 @@ export function ThermalLoadsPanel({
                   supplyCfm,
                 })
               }
-              setSolverOverride({ engineLabel: eng, bySpaceId })
             }
+            const notAdopted = baseSnapshot?.spaces.filter((row) => !bySpaceId.has(row.spaceId)).length ?? 0
+            setSolverOverride({ source: baseSnapshot, engineLabel: eng, native, bySpaceId })
             const c = payload.counts
             const dur = typeof payload.result?.durationMs === 'number' ? ` in ${Math.round(payload.result.durationMs)} ms` : ''
             const geo = c ? ` · ${c.zones ?? 0} zones, ${c.surfaces ?? 0} surfaces, ${c.designDays ?? 0} design days` : ''
-            setActionStatus(`Solved via ${eng}${dur}${geo}.`)
+            const kept =
+              notAdopted > 0
+                ? ` ${notAdopted} space${notAdopted === 1 ? '' : 's'} lacked complete coil loads or outdoor air data. The ASHRAE preview for these spaces will stay out of the model update.`
+                : ''
+            setActionStatus(`Solved via ${eng}${dur}${geo}.${kept}`)
           }
         } catch {
           // Offline / standalone host without /api/thermal/run — instant local ASHRAE preview still renders.
@@ -1296,7 +1331,8 @@ export function ThermalLoadsPanel({
     setActionStatus(null)
     setApplying(true)
     try {
-      const cmds = buildThermalLoadCommands(model, snapshot)
+      const spaces = solverOverride ? snapshot.spaces.filter((row) => solverOverride.bySpaceId.has(row.spaceId)) : snapshot.spaces
+      const cmds = buildThermalLoadCommands(model, { ...snapshot, spaces })
       for (const cmd of cmds) {
         const label =
           cmd.type === 'create_load'
@@ -1309,7 +1345,7 @@ export function ThermalLoadsPanel({
         }
       }
       setActionStatus(
-        `Applied design-day loads to ${snapshot.spaces.length} space${snapshot.spaces.length === 1 ? '' : 's'}.`,
+        `Applied design-day loads to ${spaces.length} space${spaces.length === 1 ? '' : 's'}.`,
       )
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err))
@@ -1402,6 +1438,20 @@ export function ThermalLoadsPanel({
         </p>
       ) : null}
 
+      <Tabs defaultValue="loads" className="flex flex-col gap-3">
+        <TabsList className="w-full" aria-label="Thermal analysis views">
+          <TabsTrigger value="loads" className="text-xs" data-testid="thermal-tab-loads">
+            Loads &amp; Envelope
+          </TabsTrigger>
+          <TabsTrigger value="scenarios" className="text-xs" data-testid="thermal-tab-scenarios">
+            Scenarios
+          </TabsTrigger>
+          <TabsTrigger value="library" className="text-xs" data-testid="thermal-tab-library">
+            Curves &amp; Schedules
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="loads" className="flex flex-col gap-3">
       {/* Section 1: Site & Design Day Switcher */}
       <Card size="sm" data-testid="thermal-site-section">
         <CardHeader className="pb-1">
@@ -1514,6 +1564,14 @@ export function ThermalLoadsPanel({
               </AlertDescription>
             </Alert>
           )}
+          <Separator className="my-1" />
+          <SiteOrientationControl
+            model={model}
+            canEdit={canEdit}
+            blockedReason={blockedReason}
+            onDispatch={onCommand}
+            compact
+          />
         </CardContent>
       </Card>
 
@@ -1741,7 +1799,7 @@ export function ThermalLoadsPanel({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={applying || !showPreview}
+                    disabled={applying || running || !showPreview || (solverOverride !== null && !snapshot.spaces.some((row) => solverOverride.bySpaceId.has(row.spaceId)))}
                     onClick={handleApplyToModel}
                     data-testid="thermal-apply-loads-btn"
                   >
@@ -1768,6 +1826,11 @@ export function ThermalLoadsPanel({
                   className="flex flex-col gap-2 rounded-md border border-border bg-muted/40 p-2 text-xs tabular-nums"
                   data-testid="thermal-totals-card"
                 >
+                  {showPreview && solverOverride?.native && solverOverride.bySpaceId.size > 0 ? (
+                    <p className="text-[11px] text-muted-foreground">
+                      Totals sum individual space peaks, which can occur at different times. EnergyPlus coil loads exclude sizing factors. CFM comes from zone sizing.
+                    </p>
+                  ) : null}
                   <div className="grid grid-cols-3 gap-1.5">
                     <div>
                       <span className="block text-[10px] text-muted-foreground">Total Cooling</span>
@@ -1853,6 +1916,7 @@ export function ThermalLoadsPanel({
                             </Button>
                             <span className="block text-[10px] tabular-nums text-muted-foreground">
                               {FMT_INT.format(row.floorAreaFt2)} ft²
+                              {showPreview && solverOverride ? ` · ${solverOverride.bySpaceId.has(row.spaceId) ? solverOverride.engineLabel : 'ASHRAE preview'}` : ''}
                             </span>
                           </TableCell>
                           <TableCell className="px-1.5 py-1.5 text-right align-top text-xs tabular-nums">
@@ -2053,7 +2117,7 @@ export function ThermalLoadsPanel({
             <div className="text-[10px] text-muted-foreground">
               Solar: <strong className="text-foreground">{envelopeReport.simulationBasis.solarDistribution}</strong> · Sizing:{' '}
               <strong className="text-foreground">
-                {FMT_DEC2.format(envelopeReport.simulationBasis.coolingSizingFactor)} / {FMT_DEC2.format(envelopeReport.simulationBasis.heatingSizingFactor)}
+                {FMT_DEC2.format(envelopeReport.simulationBasis.coolingSizingFactor)} cooling / {FMT_DEC2.format(envelopeReport.simulationBasis.heatingSizingFactor)} heating
               </strong>{' '}
               · {envelopeReport.simulationBasis.solverProvenance.label}
             </div>
@@ -2089,6 +2153,20 @@ export function ThermalLoadsPanel({
           </CardContent>
         </Card>
       ) : null}
+        </TabsContent>
+
+        <TabsContent value="scenarios" className="flex flex-col gap-3" data-testid="thermal-scenarios-tab-content">
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <LazyScenarioComparePanel model={model} canEdit={canEdit} blockedReason={blockedReason} onDispatch={onCommand} />
+          </Suspense>
+        </TabsContent>
+
+        <TabsContent value="library" className="flex flex-col gap-3" data-testid="thermal-library-tab-content">
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <LazyPerformanceLibraryPanel model={model} canEdit={canEdit} blockedReason={blockedReason} onDispatch={onCommand} />
+          </Suspense>
+        </TabsContent>
+      </Tabs>
     </section>
   )
 }

@@ -33,6 +33,7 @@ function riserOptionsOf(input: DiagramGraphLayoutInput) {
     ...(input.hints.highlightCriticalPath ? { highlightCriticalPath: true } : {}),
     ...(input.hints.maxWidthMm !== undefined ? { maxWidthMm: input.hints.maxWidthMm } : {}),
     ...(input.hints.compact ? { compact: true } : {}),
+    ...(input.units ? { units: input.units } : {}),
     elements: input.elements,
   };
 }
@@ -49,7 +50,9 @@ function isometricOptionsOf(input: DiagramGraphLayoutInput): IsometricOptions {
   return {
     ...labelsOf(input),
     ...(az ? { azimuth: az } : {}),
+    ...(input.units ? { units: input.units } : {}),
     ...(showFloorDatums ? { levels: riserLevels(input.elements), showFloorDatums: true } : {}),
+    ...(input.hints.maxWidthMm !== undefined ? { maxWidthMm: input.hints.maxWidthMm } : {}),
   };
 }
 

@@ -2,6 +2,8 @@ import type { NoteParagraph } from "../annotation/rich-text";
 import type { DrawingItem } from "../documents";
 import { asElementId, type BimElement, type ElementId, type Vec2, type ViewElement } from "../types";
 import {
+  oneLineArcPoints,
+  oneLineCirclePoints,
   layoutOneLine,
   ONE_LINE_TEXT_MM,
   oneLineItemsExtent,
@@ -14,7 +16,8 @@ import {
   type OneLineSpec,
 } from "../layout/one-line";
 import type { DiagramDefinition, DiagramHints, DiagramSection } from "./definition";
-import { DIAGRAM_GRAPH_POINT, diagramNodes, type DiagramGraph, type DiagramGraphDef, type DiagramNode, type DiagramWarning } from "./graph";
+import { DIAGRAM_GRAPH_POINT, diagramNodes, type DiagramBuildContext, type DiagramGraph, type DiagramGraphDef, type DiagramNode, type DiagramWarning } from "./graph";
+import type { UnitSystem } from "../display-units";
 import { activePackSet } from "../packs/scope";
 import { firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { packNotLoadedMessage } from "../packs/set";
@@ -42,6 +45,8 @@ export interface DiagramNodeBox {
   readonly max: Vec2;
   /** A drawn piece of pipe: every element it stands for (selecting any of them in the model lights it). Absent: equipment. */
   readonly pipe?: { readonly elementIds: readonly ElementId[] };
+  /** Optional internal section id when this hit box identifies a sub-component inside a composable equipment schematic. */
+  readonly sectionId?: string;
 }
 
 /** Geometry of a diagram text block's visible leader (drawing mm, y up) so editors can render draggable elbow and host-constrained anchor handles. */
@@ -120,6 +125,7 @@ function toSpecNode(n: DiagramNode, showLoads = false): OneLineNode {
     kind: n.kind,
     name: first?.text ?? n.name.toUpperCase(),
     ...(rest.length > 0 ? { ratings: rest.map((l) => l.text) } : {}),
+    ...(n.ground ? { ground: true } : {}),
     ...(n.mainBreaker ? { main: { device: "breaker" as const } } : {}),
     ...(n.feed
       ? {
@@ -150,6 +156,9 @@ function moveItem(item: OneLineItem, d: Vec2): OneLineItem {
       return { ...item, points: [shift(item.points[0], d), shift(item.points[1], d)] };
     case "polyline":
       return { ...item, points: item.points.map((p) => shift(p, d)) };
+    case "circle":
+    case "arc":
+      return { ...item, center: shift(item.center, d) };
     case "oval":
       return { ...item, center: shift(item.center, d) };
     case "text":
@@ -768,7 +777,7 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
   for (const item of items) {
     const vis = nodeVisuals?.get(item.nodeId);
     const tone = vis?.tone === "halftone" ? ("halftone" as const) : undefined;
-    const isDashed = (item.shape === "line" || item.shape === "polyline" ? item.dashed : false) || vis?.dashed === true;
+    const isDashed = (item.shape === "line" || item.shape === "polyline" || item.shape === "circle" || item.shape === "arc" ? item.dashed : false) || vis?.dashed === true;
     switch (item.shape) {
       case "component":
         out.push({
@@ -788,12 +797,47 @@ function toDrawingItems(viewId: string, items: readonly OneLineItem[], nodeVisua
         });
         break;
       case "polyline":
+        if (item.closed && item.fill) {
+          out.push({
+            ...base(n++),
+            shape: "region",
+            points: [...item.points],
+            fill: { pattern: "solid", ...(item.fill === "mask" ? { masking: true } : {}) },
+          });
+        }
         out.push({
           ...base(n++),
           shape: "polyline",
           points: [...item.points],
           lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}), ...(item.endDot ? { endDot: true } : {}) },
           ...(item.closed ? { closed: true } : {}),
+        });
+        break;
+      case "circle": {
+        const pts = oneLineCirclePoints(item.center, item.radiusMm);
+        if (item.fill) {
+          out.push({
+            ...base(n++),
+            shape: "region",
+            points: pts,
+            fill: { pattern: "solid", ...(item.fill === "mask" ? { masking: true } : {}) },
+          });
+        }
+        out.push({
+          ...base(n++),
+          shape: "polyline",
+          points: pts,
+          closed: true,
+          lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}) },
+        });
+        break;
+      }
+      case "arc":
+        out.push({
+          ...base(n++),
+          shape: "polyline",
+          points: oneLineArcPoints(item.center, item.radiusMm, item.startDeg, item.sweepDeg),
+          lineStyle: { weight: item.weight, ...(isDashed ? { pattern: "dashed" as const } : {}), ...(tone ? { tone } : {}) },
         });
         break;
       case "oval": {
@@ -851,12 +895,12 @@ function laidFrom(result: DiagramGraphLayoutResult, row: DiagramLayoutRow): Laid
   return { layout: result, pieces: result.pieces ?? {}, serviceSections: row.serviceSections !== false };
 }
 
-function layoutFor(elements: Elements, def: DiagramDefinition, graph: DiagramGraph, roots: readonly DiagramNode[], viewId: string): Laid | null {
+function layoutFor(elements: Elements, def: DiagramDefinition, graph: DiagramGraph, roots: readonly DiagramNode[], viewId: string, units: UnitSystem): Laid | null {
   if (roots.length === 0) return null;
   const hints = def.hints ?? {};
   const row = layoutRowFor(def.kind);
   if (!isPackRefusal(row) && row.layoutGraph) {
-    const result = row.layoutGraph({ elements, graph, roots, hints });
+    const result = row.layoutGraph({ elements, graph, roots, hints, units });
     if (isPackRefusal(result)) {
       console.error("[bim-kernel/diagrams] the add-on that lays out this diagram kind refused; drawing it empty", { viewId, kind: def.kind, why: result.refused });
       return null;
@@ -866,7 +910,18 @@ function layoutFor(elements: Elements, def: DiagramDefinition, graph: DiagramGra
   if (def.kind === "one_line") {
     const showLoads = hints.showLoads === true;
     const spec: OneLineSpec = { roots: roots.map((r) => toSpecNode(r, showLoads)), ...(hints.title ? { title: hints.title } : {}), ...(hints.notes?.length ? { notes: [...hints.notes] } : {}) };
-    return { layout: layoutOneLine(spec, { orientation: hints.orientation ?? "vertical" }), pieces: {}, serviceSections: true };
+    return {
+      layout: layoutOneLine(spec, {
+        orientation: hints.orientation ?? "vertical",
+        ...(hints.compact !== undefined ? { compact: hints.compact } : {}),
+        ...(hints.maxWidthMm !== undefined ? { maxWidthMm: hints.maxWidthMm } : {}),
+        ...(hints.sheetIndex !== undefined ? { sheetIndex: hints.sheetIndex } : {}),
+        ...(hints.sheetCount !== undefined ? { sheetCount: hints.sheetCount } : {}),
+        ...(hints.sheetNumbers !== undefined ? { sheetNumbers: hints.sheetNumbers } : {}),
+      }),
+      pieces: {},
+      serviceSections: true,
+    };
   }
   return { layout: layoutRiser(roots, riserLevels(elements)), pieces: {}, serviceSections: true };
 }
@@ -890,29 +945,34 @@ function pipeBoxes(items: readonly OneLineItem[], pipes: Readonly<Record<string,
   return out;
 }
 
-/** The diagram as drawn now: items, clickable boxes, warnings. Null when the view is not a live diagram. */
-export function evaluateDiagram(elements: Elements, view: Pick<ViewElement, "id" | "props">): DiagramEvaluation | null {
+/**
+ * The diagram as drawn now: items, clickable boxes, warnings. Null when the view is not a live diagram.
+ * `units` is the model's unit system (`unitSystemOf(model)`): every caller passes it, so the editor,
+ * the printed sheet and a script read the same text.
+ */
+export function evaluateDiagram(elements: Elements, view: Pick<ViewElement, "id" | "props">, units: UnitSystem): DiagramEvaluation | null {
   const def = view.props?.diagram;
   if (!def) return null;
   const set = activePackSet();
   const cache = set.memo("kernel.diagram_graph#evaluations", () => new WeakMap<Elements, Map<string, DiagramEvaluation>>());
   const byView = cache.get(elements);
-  const key = `${view.id}|${JSON.stringify(def)}`;
+  const key = `${units}|${view.id}|${JSON.stringify(def)}`;
   const known = byView?.get(key);
   if (known) return known;
-  const result = evaluateUncached(elements, view.id, def);
+  const result = evaluateUncached(elements, view.id, def, units);
   if (byView) byView.set(key, result);
   else cache.set(elements, new Map([[key, result]]));
   return result;
 }
 
-function evaluateUncached(elements: Elements, viewId: string, def: DiagramDefinition): DiagramEvaluation {
+function evaluateUncached(elements: Elements, viewId: string, def: DiagramDefinition, units: UnitSystem): DiagramEvaluation {
+  const context: DiagramBuildContext = { units };
   const hints = def.hints ?? {};
   const graphDef = graphDefFor(def.kind);
   if (!graphDef) console.error("[bim-kernel/diagrams] no pack in this model's set draws this diagram kind; drawing it empty", { viewId, kind: def.kind, why: missingGraphMessage(def.kind) });
-  const graph = graphDef ? graphDef.build(elements, hints) : EMPTY_GRAPH;
-  const roots = graphDef?.roots ? graphDef.roots(elements, graph, hints) : graph.roots;
-  const laid = layoutFor(elements, def, graph, roots, viewId);
+  const graph = graphDef ? graphDef.build(elements, hints, context) : EMPTY_GRAPH;
+  const roots = graphDef?.roots ? graphDef.roots(elements, graph, hints, context) : graph.roots;
+  const laid = layoutFor(elements, def, graph, roots, viewId, units);
   if (!laid) {
     return { kind: def.kind, items: [], boxes: [], texts: [], warnings: graph.warnings, extent: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } }, equipment: [], reads: graph.reads };
   }
@@ -962,8 +1022,8 @@ function evaluateUncached(elements: Elements, viewId: string, def: DiagramDefini
 }
 
 /** The drawing items a view shows that come from its live diagram ([] for any other view). */
-export function diagramItemsOf(elements: Elements, view: Pick<ViewElement, "id" | "props">): readonly DrawingItem[] {
-  return evaluateDiagram(elements, view)?.items ?? [];
+export function diagramItemsOf(elements: Elements, view: Pick<ViewElement, "id" | "props">, units: UnitSystem): readonly DrawingItem[] {
+  return evaluateDiagram(elements, view, units)?.items ?? [];
 }
 
 /** The model element at a point in a diagram view (drawing mm), smallest box first; null when none. */

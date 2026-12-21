@@ -1,9 +1,11 @@
 import type { SystemKind } from "../../parts";
-import { packFittingDefault, packFittingFamilies, packFittingFamily, packFittingFamilyRow } from "../../registry/fitting-family-point";
+import { fittingValueIssue, type ChoiceParam, type NumericConstraint } from "../../registry/fitting-parameter";
+import { packFittingDefault, packFittingFamilies, packFittingFamily, packFittingFamilyRow, type FittingFitContext } from "../../registry/fitting-family-point";
 import { activePackSet } from "../../packs/scope";
 import { isGravity } from "../pipe/design";
 import { pipeDefaultChoice, pipeSlotFor, type PipeFamilyInfo, type PipeSlotContext } from "../pipe/families";
 import { PIPE_JOINT_END_TYPE_PARAM } from "../pipe/specs";
+import { RUN_FACE_PORT, TAP_FITTING } from "../types";
 import type { FittingChoice, FittingSlot, FittingType, MepSystem, RunDomain, RunFitting, RunSize } from "../types";
 import { firstPartyFittingFamilyOwner } from "../../packs/first-party/manifests";
 import { packNotLoadedMessage } from "../../packs/set";
@@ -33,6 +35,10 @@ export type FittingGeometryKind =
   | "transition"
   | "ogee_offset"
   | "collar_tap"
+  | "tee_tap"
+  | "vaned_tee_tap"
+  | "bullhead_tee"
+  | "pants_wye"
   | "shoe_tap"
   | "conical_tap"
   | "bellmouth_tap"
@@ -56,23 +62,11 @@ export type FittingLossKind =
   | "pipe_k"
   | "not_calculated";
 
-export interface NumberParam {
-  readonly key: string;
-  readonly label: string;
-  readonly kind: "number";
-  readonly unit: "ratio" | "deg" | "mm" | "count" | "in_wc" | "mbh";
-  readonly default: number;
-  readonly min: number;
-  readonly max: number;
-  readonly integer?: boolean;
-}
+export type { ChoiceParam } from "../../registry/fitting-parameter";
 
-export interface ChoiceParam {
-  readonly key: string;
-  readonly label: string;
-  readonly kind: "choice";
-  readonly options: readonly string[];
-  readonly default: string;
+// Routing supplies the display unit. Registry validation only needs the value constraints.
+export interface NumberParam extends NumericConstraint {
+  readonly unit: "ratio" | "deg" | "mm" | "count" | "in_wc" | "mbh";
 }
 
 export type FittingParamSpec = NumberParam | ChoiceParam;
@@ -95,6 +89,8 @@ export interface FittingFamily {
   readonly angles?: "45_90" | "any" | `${number}`;
   /** Elbows made to any angle: the sharpest turn one makes (degrees). Absent: the routing limit for the domain. */
   readonly maxTurnDeg?: number;
+  /** Elbows: made with unequal ends (a reducing elbow), so one can turn and change size at once. Absent: both ends one size. */
+  readonly reducing?: boolean;
   readonly params: readonly FittingParamSpec[];
   readonly geometry: FittingGeometryKind;
   readonly loss: FittingLossKind;
@@ -205,12 +201,8 @@ export function paramIssue(family: FittingFamily, params: Readonly<Record<string
     if (family.pipe && key === PIPE_JOINT_END_TYPE_PARAM && typeof v === "string") continue;
     const p = family.params.find((q) => q.key === key);
     if (!p) return `${family.name} has no parameter ${key}`;
-    if (p.kind === "number") {
-      if (typeof v !== "number" || !Number.isFinite(v)) return `${p.label} has to be a number`;
-      if (v < p.min || v > p.max) return `${p.label} has to be between ${p.min} and ${p.max}`;
-    } else if (typeof v !== "string" || !p.options.includes(v)) {
-      return `${p.label} is one of ${p.options.join(", ")}`;
-    }
+    const problem = fittingValueIssue(p, v);
+    if (problem) return problem;
   }
   return null;
 }
@@ -223,9 +215,37 @@ export interface ResolvedFitting {
   readonly defaulted: boolean;
 }
 
+// A stored parameter record is shared by geometry, loss and validation reads.
+// Keep only the most recent resolution per live record. Look the family up first
+// on every read so changing packs and recording dependencies both still work.
+const authoredFits = new WeakMap<NonNullable<RunFitting["params"]>, ResolvedFitting>();
+
+function resolveAuthored(family: FittingFamily, given: RunFitting["params"]): ResolvedFitting {
+  if (!given || typeof given !== "object") return { family, params: resolveParams(family, given), defaulted: false };
+  const cached = authoredFits.get(given);
+  if (cached?.family === family && matchesResolved(family, given, cached.params)) return cached;
+  const result = Object.freeze({ family, params: Object.freeze(resolveParams(family, given)), defaulted: false });
+  authoredFits.set(given, result);
+  return result;
+}
+
+// Capture the intrinsic once. Geometry and validation compare each parameter
+// repeatedly, including in isolated script and test realms. Keep signed zeros distinct.
+const sameValue = Object.is;
+
+// Stored fittings already have normalized values. Callers can also supply a
+// partial or edited record, so identity alone cannot stand in for its values.
+function matchesResolved(family: FittingFamily, given: NonNullable<RunFitting["params"]>, resolved: ResolvedFitting["params"]): boolean {
+  for (const { key } of family.params) if (!sameValue(given[key], resolved[key])) return false;
+  return !family.pipe || given[PIPE_JOINT_END_TYPE_PARAM] === resolved[PIPE_JOINT_END_TYPE_PARAM];
+}
+
 export function resolveFitting(system: Pick<MepSystem, "systemKind" | "domain" | "fittingDefaults"> | null, f: Pick<RunFitting, "fittingType" | "family" | "params" | "ports" | "domain" | "angleDeg">): ResolvedFitting | null {
+  // Face connections use the part's collar. Reporting a system default here
+  // would add a phantom fitting body, family and pressure coefficient.
+  if (f.fittingType === TAP_FITTING && f.ports[0]?.id === RUN_FACE_PORT) return null;
   const authored = f.family ? fittingFamily(f.family) : null;
-  if (authored) return { family: authored, params: resolveParams(authored, f.params), defaulted: false };
+  if (authored) return resolveAuthored(authored, f.params);
   if (!system) return null;
   const sizes = f.ports.map((p) => p.size);
   const choice = systemDefault(system, slotFor(f.fittingType, sizes, { angleDeg: f.angleDeg ?? 90, gravity: isGravity(system.systemKind), orientation: "hh" }), sizes[0]);
@@ -239,7 +259,7 @@ export function resolveFitting(system: Pick<MepSystem, "systemKind" | "domain" |
  */
 export function familyMismatch(
   family: FittingFamily,
-  f: { readonly fittingType: FittingType; readonly domain: RunDomain; readonly sizes: readonly RunSize[]; readonly angleDeg?: number; readonly main?: RunSize; readonly systemKind?: SystemKind },
+  f: FittingFitContext,
 ): string | null {
   const isBranch = f.fittingType === "tap" || f.fittingType === "tee" || f.fittingType === "wye";
   const what = isBranch ? "a branch takeoff" : f.fittingType === "elbow" || f.fittingType === "offset" || f.fittingType === "accessory" ? `an ${f.fittingType}` : `a ${f.fittingType === "cap" ? "cap" : "transition"}`;

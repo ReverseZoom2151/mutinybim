@@ -5,12 +5,14 @@ import { compileModelToEpJson } from "../epjson/compiler";
 import { validateEpJsonDocument } from "../epjson/schema-check";
 import {
   computeThermalInputFingerprint,
+  solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
   type ThermalSolveRequest,
   type ThermalSolveResult,
   type ThermalSolver,
 } from "./types";
+import { nativeDesignDayReceipt, thermalDesignDayBasis } from "./native-design-day";
 import { parseEnergyPlusSummaryOutput } from "./wasm-worker";
 
 /**
@@ -66,7 +68,7 @@ export class HttpThermalSolver implements ThermalSolver {
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, request.compileOptions);
+    const compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       epJsonDigest: compiled.digest,
@@ -94,6 +96,8 @@ export class HttpThermalSolver implements ThermalSolver {
         error: `epJSON schema validation failed with ${validation.errors.length} error(s): ${validation.errors[0]?.message ?? "invalid document"}`,
       };
     }
+
+    const receiptBasis = request.epwText === undefined ? thermalDesignDayBasis(request.model, compiled) : undefined;
 
     const controller = new AbortController();
     const onExternalAbort = (): void => controller.abort();
@@ -134,7 +138,7 @@ export class HttpThermalSolver implements ThermalSolver {
           indoorHeatingTempC: request.indoorHeatingTempC,
           indoorRelativeHumidity: request.indoorRelativeHumidity,
           supplyAirDeltaTC: request.supplyAirDeltaTC,
-          infiltrationAch: request.infiltrationAch,
+          infiltrationAch: compiled.infiltrationAch,
         },
       });
 
@@ -172,6 +176,7 @@ export class HttpThermalSolver implements ThermalSolver {
       const diagnostics: ThermalAnalysisDiagnostic[] = [];
       let summarySource: unknown = payload;
       let tabularCsv: string | undefined;
+      let variablesEso: string | undefined;
       let remoteVersion = this.engineVersion;
       const remoteWarnings: string[] = [];
 
@@ -181,6 +186,7 @@ export class HttpThermalSolver implements ThermalSolver {
           for (const w of payload.warnings) if (typeof w === "string") remoteWarnings.push(w);
         }
         if (typeof payload.tabularCsv === "string") tabularCsv = payload.tabularCsv;
+        if (typeof payload.variablesEso === "string") variablesEso = payload.variablesEso;
         if (payload.summaryJson !== undefined) summarySource = payload.summaryJson;
         if (payload.status === "failed" || typeof payload.error === "string") {
           const msg = typeof payload.error === "string" ? payload.error : "Thermal worker reported failure.";
@@ -200,7 +206,16 @@ export class HttpThermalSolver implements ThermalSolver {
         }
       }
 
-      const parsed = parseEnergyPlusSummaryOutput(compiled, summarySource, tabularCsv);
+      const nativeReceipt = receiptBasis && isPlainRecord(payload) && payload.engine === "energyplus_native" && payload.status === "succeeded"
+        ? nativeDesignDayReceipt(receiptBasis, {
+          ...(typeof payload.inputDigest === "string" ? { inputDigest: payload.inputDigest } : {}),
+          ...(payload.runMode === "design_day" || payload.runMode === "weather_file" ? { runMode: payload.runMode } : {}),
+          ...(typeof payload.engineVersion === "string" ? { engineVersion: payload.engineVersion } : {}),
+          ...(typeof payload.errText === "string" ? { errText: payload.errText } : {}),
+          ...(tabularCsv !== undefined ? { tabularCsv } : {}),
+        })
+        : undefined;
+      const parsed = parseEnergyPlusSummaryOutput(compiled, summarySource, tabularCsv, variablesEso);
       return {
         engine: this.engine,
         engineVersion: remoteVersion,
@@ -208,8 +223,10 @@ export class HttpThermalSolver implements ThermalSolver {
         inputFingerprint,
         watchedElementIds: compiled.watchedElementIds,
         spaces: parsed.spaces,
+        ...(nativeReceipt ? { nativeDesignDayReceipt: nativeReceipt } : {}),
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
-        warnings: [...compiled.warnings, ...remoteWarnings, ...parsed.warnings],
+        // What the loads cover comes first: hosts show only the first warnings of a long list.
+        warnings: [...parsed.warnings, ...compiled.warnings, ...remoteWarnings],
         diagnostics,
         durationMs: Math.max(0, Date.now() - startMs),
       };

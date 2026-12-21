@@ -10,6 +10,7 @@
     "noUnusedParameters": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitReturns": true,
+    "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,
     "noEmit": true,
     "esModuleInterop": true,
@@ -43,6 +44,7 @@
       "@permitzip/bim-kernel/intake": ["./bim-kernel/src/propose/intake.ts"],
       "@permitzip/bim-kernel/rated-routes": ["./bim-kernel/src/routing/rated-routes.ts"],
       "@permitzip/bim-kernel/typicals": ["./bim-kernel/src/organization/typicals-extras.ts"],
+      "@permitzip/bim-kernel/mesh-outline": ["./bim-kernel/src/reference-geometry/mesh-outline.ts"],
       "@permitzip/bim-pack": ["./bim-pack/src/index.ts"],
       "@permitzip/bim-pack/runtime": ["./bim-pack/src/runtime.ts"],
       "@permitzip/bim-pack-tutorial": ["./bim-pack-tutorial/src/index.ts"],
@@ -67,10 +69,13 @@
       "@permitzip/bim-pack-site": ["./bim-pack-site/src/index.ts"],
       "@permitzip/bim-pack-development": ["./bim-pack-development/src/index.ts"],
       "bim-pack-openings": ["./bim-pack-openings/src/index.ts"],
+      "bim-pack-door-detailer": ["./bim-pack-door-detailer/src/index.ts"],
       "@permitzip/bim-first-party": ["./bim-first-party/src/index.ts"],
       "@permitzip/bim-first-party/seed": ["./bim-first-party/src/seed/index.ts"],
       "@permitzip/bim-calc": ["./bim-calc/src/index.ts"],
       "@permitzip/bim-library": ["./bim-library/src/index.ts"],
+      "@permitzip/bim-library/editor": ["./bim-library/src/editor.ts"],
+      "@permitzip/bim-script/model-files": ["./bim-script/src/model-files.ts"],
       "@permitzip/bim-script": ["./bim-script/src/index.ts"],
       "@permitzip/bim-mcp": ["./bim-mcp/src/index.ts"],
       "@permitzip/bim-mcp/local": ["./bim-mcp/src/local/index.ts"],
@@ -88,12 +93,16 @@
       "@permitzip/bim-script-runner/result": ["./bim-script-runner/src/result.ts"],
       "@permitzip/bim-script-runner/local": ["./bim-script-runner/src/local.ts"],
       "@permitzip/bim-script-runner/container": ["./bim-script-runner/src/container.ts"],
+      "@permitzip/bim-object-store": ["./bim-object-store/src/object-store.ts"],
+      "@permitzip/bim-object-store/*": ["./bim-object-store/src/*"],
       "@permitzip/bim-units": ["./bim-units/src/index.ts"],
       "@permitzip/bim-units/kinds": ["./bim-units/src/kind-point.ts"],
       "@permitzip/bim-lint": ["./bim-lint/src/index.ts"],
+      "@permitzip/bim-moves": ["./bim-moves/src/index.ts"],
       "@permitzip/bim-geometry": ["./bim-geometry/src/index.ts"],
       "@permitzip/bim-sync": ["./bim-sync/src/index.ts"],
       "@permitzip/bim-sync/lineages": ["./bim-sync/src/lineages/index.ts"],
+      "@permitzip/bim-sync/import-land": ["./bim-sync/src/branches/import-land.ts"],
       "@permitzip/bim-formula": ["./bim-formula/src/index.ts"],
       "@permitzip/bim-sheets": ["./bim-sheets/src/index.ts"],
       "@permitzip/bim-plugin": ["./bim-plugin/src/index.ts"],
@@ -104,5 +113,5 @@
       "@permitzip/bim-editor/*": ["./bim-editor/src/*"]
     }
   },
-  "include": ["bim-*/src/**/*.ts", "bim-*/src/**/*.tsx", "bim-*/__tests__/**/*.ts", "bim-*/__tests__/**/*.tsx", "bim-*/scripts/**/*.ts"]
+  "include": ["bim-*/src/**/*.ts", "bim-*/src/**/*.tsx", "bim-*/__tests__/**/*.ts", "bim-*/__tests__/**/*.tsx", "bim-*/scripts/**/*.ts", "../scripts/bim/check-ifc-ids.mts", "../scripts/bim/__tests__/**/*.ts"]
 }
