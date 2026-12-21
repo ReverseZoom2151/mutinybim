@@ -8,6 +8,7 @@
  */
 import {
   DEFAULT_SETTINGS,
+  MATERIAL_POINT,
   applyChangeset,
   builtinPartType,
   canonicalJson,
@@ -29,6 +30,9 @@ import {
   type Slab,
   type Vec2,
 } from "../src";
+import { PackSet, bindModelPacks, contribute, definePack, unbindModelPacks, withPackSet } from "../src/packs";
+import { slabsUnder, partFloorMm } from "../src/spatial";
+import { surfacesAt } from "../src/surfaces/surfaces-at";
 import { CLEARANCE_DASH, drawPartClearances } from "../src/drawing/runs";
 import { elementSolid } from "../src/drawing/solids";
 
@@ -192,6 +196,62 @@ describe("clearance zones on drawings", () => {
 });
 
 describe("hosts", () => {
+  it("uses the sloping host at the insertion point for placement, lookup and clearance", () => {
+    const m = withRoofAndUnit();
+    const hole = [{ x: 100, y: 100 }, { x: 600, y: 100 }, { x: 600, y: 600 }, { x: 100, y: 600 }];
+    const ramp: Slab = { ...deck, placement: {
+      kind: "area", levelId: m.part("rtu-1").levelId, outline: deck.outline, holes: [hole], vertical: "top", offsetMm: 75, slope: { directionDeg: 0, rise: 0.05 },
+    } };
+    m.head = { ...m.head, elements: { ...m.head.elements, [deck.id]: ramp } };
+    m.ok({ type: "set_part_host", ids: ["rtu-1"], host: { kind: "slab", elementId: deck.id }, curbMm: 150 });
+    const part = m.part("rtu-1");
+    const atPart = 75 + 30 * FT * 0.05;
+    const top = ROOF_FT * FT + atPart;
+    expect(part.offsetMm).toBeCloseTo(atPart + 150, 5);
+    expect(hostState(m.head, part).status).toBe("seated");
+    expect(partFloorMm(m.head, part)).toBeCloseTo(top, 5);
+    expect(slabsUnder(m.head, part.position)[0]?.topMm).toBeCloseTo(top, 5);
+    expect(slabsUnder(m.head, { x: 300, y: 300 })).toHaveLength(0);
+    const surfaces = surfacesAt(m.head, { elementId: part.id });
+    expect(surfaces.ok && surfaces.floor?.elevationMm).toBeCloseTo(top, 5);
+  });
+
+  it("excludes non-supporting bodies in pickers, explicit hosting, saved hosts and inferred floor surfaces", () => {
+    const m = withRoofAndUnit();
+    const mat = { id: "testmats.fluid", name: "Liquid", color: "#3b84ce", supportsPlacement: false };
+    const set = PackSet.create([definePack({ id: "testmats", name: "Test", version: "1.0.0", kernel: "^1.11.0" }, [
+      contribute(MATERIAL_POINT, [mat]),
+    ])]);
+    const host = { kind: "slab" as const, elementId: deck.id };
+    const assign = (key: string) => {
+      const slab: Slab = { ...deck, values: { [key]: mat.id } };
+      m.head = { ...m.head, elements: { ...m.head.elements, [deck.id]: slab } };
+    };
+    bindModelPacks(m.head.modelId, set);
+    try {
+      withPackSet(set, () => {
+        assign("material.top_id");
+        m.ok({ type: "set_part_host", ids: ["rtu-1"], host });
+        const part = m.part("rtu-1");
+        expect(hostState(m.head, part).status).toBe("seated");
+        expect(slabsUnder(m.head, part)).toHaveLength(1);
+        assign("material.id");
+        expect(hostState(m.head, part).status).toBe("unsupported");
+        expect(slabsUnder(m.head, part)).toHaveLength(0);
+        expect(slabsUnder(m.head, part.position)).toHaveLength(0);
+        const at = surfacesAt(m.head, { elementId: part.id });
+        expect(at.ok && at.floor?.source.kind).toBe("level");
+        const before = m.head;
+        for (const seat of [true, false]) {
+          expect(m.refused({ type: "set_part_host", ids: ["rtu-1"], host, seat })).toMatch(/cannot support placement/);
+        }
+        expect(m.head).toBe(before);
+      });
+    } finally {
+      unbindModelPacks(m.head.modelId);
+    }
+  });
+
   it("seats a part on our slab plus its curb, shows the curb as a solid, and notices when it floats", () => {
     const m = withRoofAndUnit();
     const piecesBefore = elementSolid(m.head, m.part("rtu-1"), 0)?.pieces.length ?? 0;

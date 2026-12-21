@@ -110,6 +110,22 @@ describe("script-repair-hints: one fixed next step for a known refusal, only whe
     expect(refusal).not.toHaveProperty("repair_hint");
   });
 
+  it("each remedy works when the script follows it: a fresh ID creates the level, and reading the ID lets the move run", async () => {
+    const steps = async (reads: ScriptReads, body: (ctx: ScriptContext) => void): Promise<number> => {
+      const script = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => body(ctx) });
+      const out = await withFeatures(() => runScript(script, { slice: sliceModel(savedModel(), script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:repair-hints" }));
+      if (out.kind !== "edits") throw new Error("A layout script returns edits.");
+      return out.steps;
+    };
+    const level = (ctx: ScriptContext, levelId: string) => ctx.edit({ type: "create_level", levelId, name: "Roof", elevationMm: 9000 });
+    expect(scriptRefusalOf(await caught((ctx) => level(ctx, "L1"), { levels: true }), { repairHint: true })?.repair_hint?.action).toBe("use_fresh_id");
+    expect(await steps({ levels: true }, (ctx) => level(ctx, ctx.id("level")))).toBe(1);
+    const move = (ctx: ScriptContext) => ctx.edit({ type: "move_elements", ids: ["w-1"], delta: { x: 100, y: 0 } });
+    const hint = scriptRefusalOf(await caught(move, { levels: true }), { repairHint: true })?.repair_hint;
+    expect(hint?.action).toBe("add_to_reads");
+    expect(await steps({ levels: true, ids: [...(hint?.element_ids ?? [])] }, move)).toBe(1);
+  });
+
   it("a caught hint changes nothing by itself: the script chooses the next edit", async () => {
     const script = defineScript({
       kind: "layout",

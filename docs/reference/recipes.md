@@ -4,6 +4,31 @@
 
 Worked tasks: which kit functions to call, in which order. Start from the closest one.
 
+## Verify a saved edit
+
+Task: verification
+
+Check what bim_apply_output saved using an independent read of the same model and revision.
+
+1. Check and preview the verify-saved-edit example on Showcase. Expect two new records, a draft note on G-025 and its Storybook entry.
+2. After approval, use apply_with.args unchanged. Compare verification.evidence.read_revision and saved_revision. A verification_note means the save could not be verified.
+3. Review different_values, missing or additional IDs and introduced findings. If anything differs, inspect the saved model before reporting success.
+
+Uses: `ctx.edit`, `ctx.report`, `documents.sheet`
+
+## Pool, fountain or pond (water as a material)
+
+Task: realistic rendering
+
+A body of water is a basin floor with a slab of water over it whose top is the water line. A water material on that slab (civil.water_pool, civil.water_pond, civil.water_fountain, civil.water_retention) is see-through in realistic views (IOR 1.33, tinted with depth), a flat colour in shaded ones, and draws the water symbol in plan.
+
+1. Basin: building.floor with classId civil.basin_base for the basin floor with baseOffset below the level (a pool 5 ft down; tile it), and building.walls round it with base: { offset } and a height up to the deck's underside. Use classId civil.site_surface for the deck and lawn. Cut the deck with holes: [basin outline]. A pond needs no walls: a thick ground slab (the lawn) with the pond cut out of it is the bank.
+2. Water: building.floor with classId civil.water_body for separate volume takeoff outside building floor area, over the same outline with baseOffset = the water line (6 in. below a pool deck) and thickness = the depth to the floor; then rendering.setMaterial(ctx, waterSlab, "civil.water_pool") (validated) or pass material directly.
+3. rendering.materials(ctx, { pattern: "water" }) lists the water materials; for a liquid body use supportsPlacement: false. Use ripples (still, gentle or agitated) for texture and surfaceHatch "water" for the plan symbol. A top finish alone leaves the supporting slab intact.
+4. Plans: give the view a viewBottom below the basin floor to see it. Realistic: rendering.realisticView. A rectangular pool may add rendering.setMaterialPlanarReflection; not an irregular pond (the reflection covers its bounding rectangle).
+
+Uses: `building.floor`, `building.walls`, `rendering.materials`, `rendering.setMaterial`, `rendering.realisticView`, `documents.planView`
+
 ## Part definition
 
 Task: parts
@@ -39,6 +64,30 @@ A tank water heater with cold, hot and gas connectors, placed and piped.
 
 Uses: `parts.part`, `PartBuilder.revolve`, `PartBuilder.cylinder`, `PartBuilder.connector`, `equipment.place`, `routes.along`, `routes.branch`
 
+## Piece-mark schedule with summed quantities
+
+Task: schedules
+
+One row per piece mark with a count and each mark's summed length and volume, the way a precast or steel piece schedule reads. A total column on a grouped row shows the aggregate of its pieces, never <varies>.
+
+1. documents.schedule with classes (e.g. ["struct.column"]), columns ["mark", "qto.length", "qto.volume"], groups: ["mark"], itemize: false and totals: true. The count column is added for you.
+2. Every column whose field adds (qto.length, qto.area, qto.volume, area, airflow…) gets total: true: each grouped row shows the sum of its own elements, the grand total row the sum of all. Columns without a total keep the members' shared value or <varies>.
+3. documents.scheduleRows reads each grouped row's summed cells (SI numbers in cells, formatted text in display) and the grand totals. A summed cell on a row of several elements refuses an edit: itemize to edit each piece.
+
+Uses: `documents.schedule`, `documents.scheduleRows`, `building.column`
+
+## Add or edit a feeder type in a feeder schedule
+
+Task: electrical
+
+Edit the shared catalog record by mark. Feeder schedules read the type, count its links and leave individual conductor overrides in place.
+
+1. Read ctx.read("electrical.catalog", { kind: "feeder_types" }) for the available marks. Read the original service_catalog entry before changing it.
+2. Use ctx.edit with save_catalog_entry and type "feeder_type" to add a mark or update its entry. Preserve conduitBelowGrade and basis on unrelated edits.
+3. Use documents.formSchedule with kind "feeder" for a new schedule. On a placed schedule, Edit template can show {description} as remarks.
+
+Uses: `ctx.read`, `ctx.edit`, `documents.formSchedule`
+
 ## Electrical panel and panel schedule
 
 Task: electrical
@@ -49,7 +98,8 @@ A panelboard, receptacles by code spacing, circuits from a room template, and th
 2. ctx.propose("electrical.receptacles") on the rooms, then ctx.acceptGhosts.
 3. Save a room template (save_catalog_entry, type circuit_template); ctx.read("electrical.circuit_template_plan") plans the circuits for whole rooms and ctx.editSteps sends them.
 4. One circuit by hand: each circuit is a service link from the panel to the devices it feeds, sent with ctx.edit({ type: "create_service_link", sourceId: panel.id, positions: [1], members: [{ elementId, connector: "power" }], electrical: { ratingA: 20 } }) (bim_script_reference({ command: "create_service_link" }) lists its fields).
-5. ctx.read("electrical.loads") for connected and demand loads per phase, "electrical.rebalance_plan" to even the phases, "electrical.check" for overloads and unbalance, and "electrical.feeder_proposal" for feeder sizing. All three code-aware reads resolve demand factors in unified code-of-record order: explicit nec_edition -> model code_of_record.electrical -> model jurisdiction -> connected-load-only fallback (feeder_proposal requires an NEC edition from one of the first three). A panel schedule is a form: make it with documents.formSchedule and documents.place it on an E sheet. documents.editSchedule refuses a form; use it on list schedules such as the lighting fixture schedule.
+5. ctx.read("electrical.loads") for connected and demand loads per phase, "electrical.rebalance_plan" to even the phases, "electrical.check" for overloads and unbalance, and "electrical.feeder_proposal" for feeder sizing. All three code-aware reads resolve demand factors in unified code-of-record order: explicit nec_edition -> model code_of_record.electrical -> model jurisdiction -> connected-load-only fallback (feeder_proposal requires an NEC edition from one of the first three). Without a verified NEC basis, totals default to connected loads. A reasoned panel profile appears as an advisory comparison. A panel schedule is a form: make it with documents.formSchedule and documents.place it on an E sheet. documents.editSchedule refuses a form; use it on list schedules such as the lighting fixture schedule.
+6. electrical.feeder_proposal refuses a board with incomplete loads or no load (0 VA) instead of proposing the smallest feeder. For a fed board it returns `installed` (link, breakerA, conductors, feederType) and `comparison: { installedBreakerA, proposedBreakerA, smallerThanInstalled }`; a proposal smaller than the installed breaker leads `issues` with a warning. Never replace an installed feeder from the proposal alone.
 
 Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.editSteps`, `documents.place`
 
@@ -57,11 +107,13 @@ Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.edi
 
 Task: electrical
 
-A read-only script: the circuits a panel feeds, the devices on each (by id), and each circuit's connected load. Nothing changes.
+List panel circuits, devices and connected VA. Flag missing load data on branches and feeders. Try MDP on Showcase.
 
-1. A circuit is a service link: source.elementId is the panel, source.positions its slots, members the devices it serves. Read them with reads: { kinds: ["part", "service_link", "service_catalog"] } and ctx.model.ofKind("service_link") (include service_catalog so catalog-backed loads resolve).
-2. ctx.read("electrical.loads", { panel }) gives each circuit's connected load (links[].inventory.va) and the panel's (connectedVa); nec_edition is optional when code_of_record.electrical or jurisdiction is recorded on the model (falls back to connected-only otherwise).
-3. ctx.report each answer; with no edits the run reports and changes nothing. Without a script, bim_model_summary lists the same circuits under serviceLinks and bim_query_elements reads one circuit's members.
+1. Set mark to a unique panel mark. Read part, service_link, service_catalog and load_point with organization for repeated groups and phases, and space, zone and room for area and occupant loads. Use the panel ID for the load report.
+2. Join electrical.load_inventory links by linkId to the service link id. Each row uses the same evidence as electrical.element_row_facts. Report connected_load_va only when connected_load_complete is true. An unused breaker and a verified zero each contribute zero.
+3. For unknown loads show null, the reason and unquantified_loads when available. The reason names what is missing ("unknown (missing load data: EQ-3 on MS-2-3 has no VA, watts, MCA or connection type load)"). A partial panel total describes recorded inventory only. Do not infer spare capacity or demand from that value.
+4. A bus link onto distribution equipment (a cross-bus from a main switchboard to its sections, stored as a branch onto one section) carries that section's loads like a feeder, so the main section's electrical.loads includes them and the section reads the main as its supply.
+5. For large panels set firstCircuit to the reported nextCircuit to continue. The total and completeness cover the whole panel on every page. Read a linkId with bim_query_elements for a long device list.
 
 Uses: `ctx.model`, `ctx.read`, `ctx.report`
 
@@ -71,9 +123,46 @@ Task: pipe routing
 
 Sanitary or storm piping that falls along its run, pumped discharge lifted to an overhead gravity main, or many fixtures connected into a main at once.
 
-1. One route script: routes.along with slope { rise, per } (absent: the system's minimum); pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once.
+1. One route script: routes.along with slope { rise, per } (absent: the system's minimum; a vent stays level unless given one); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once.
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
+
+## Grade a vent header back to its stack
+
+Task: pipe routing
+
+A horizontal dry vent has to fall back to the drainage pipe by gravity (IPC 905.2). Route a new header with a slope, or re-grade one already drawn level in place.
+
+1. New header: routes.branch / routes.along on the vent system with slope { rise: units.in(0.125), per: units.ft(1) }: a branch falls into the stack it leaves; a run on its own falls the way flow says (with_points by default). With no slope a vent stays level.
+2. Header already drawn level: routes.slope({ segments: [<piece at the stack>, …], slope }) grades each piece in drain order; the end at the stack holds, the far end rises and the vent riser there stretches (keep: "upstream" drops the stack end instead). A branch tee or double vent tee on a piece rides the graded centreline; its level branch vents move with it, their drops stretch, and a branch ending on a fixture connector refuses with the reason.
+3. Check the raised end still clears the framing it runs in before applying.
+
+Uses: `routes.slope`, `routes.branch`, `routes.along`
+
+## Trim a vent dead leg back to its tee
+
+Task: pipe routing
+
+A riser (a VTR, a stack) with a capped dead leg below a header tee: trim the leg back to the tee so the vent drains back (IPC 905.2), and raise or lower the riser's open top, each along its own axis in one undo step.
+
+1. Read the riser piece and its takeoffs: reads.kinds with run_segment and run_fitting; the tee's id is in the piece's `branches`.
+2. routes.trimExtend({ mode: "axis", primaryId: <riser piece>, toFitting: <tee id> }): the leg and its cap go and the tee becomes an elbow; closeWith: "cap" keeps the tee and plugs the riser just past it.
+3. A header smaller than the riser (a reducing tee): the same call gives a riser-size elbow and a reducer on the header just past it (one undo step), so no capped pocket is left; outside drainage and vent systems ask for it with closeWith: "elbow".
+4. routes.trimExtend({ mode: "axis", primaryId, end: "top", toHeight }) or by: units.ft(n) to move the open terminal; routes.deleteRun removes a whole run, never part of one.
+
+Uses: `routes.trimExtend`, `routes.branch`, `routes.along`
+
+## Tap a branch next to a datum level on a riser
+
+Task: duct routing
+
+A riser is cut only where it passes a building story, never at a datum (a ceiling, a beam underside, a top of steel, a roof bearing), so a branch can be tapped right next to a datum line; the takeoff end clearance applies only at the story cuts and the riser's ends. Each piece is filed under the story it runs through.
+
+1. Check the levels: building.isBuildingStory(ctx, level) reads a level's buildingStory, else its name (U.S., B.O., T.O., TOS, BOS, beam, joist, truss, bearing, ceiling, roof read as datums).
+2. A level whose name reads wrong: building.setBuildingStory(ctx, level, false) for a datum, true for a story, null to read the name again. It applies to risers routed afterwards.
+3. routes.along with a point at the same plan position and a new height rises the riser; routes.branch({ trunk: <the piece at the tap height>, height }) taps it.
+
+Uses: `building.isBuildingStory`, `building.setBuildingStory`, `building.level`, `routes.along`, `routes.branch`
 
 ## Walls, doors and windows
 
@@ -151,6 +240,18 @@ New levels at elevations, or one above the highest level the model has.
 
 Uses: `ctx.model`, `building.level`
 
+## Winter heating duty
+
+Task: winter heating duty
+
+Check sensible heat loss and heat pump electrical demand at the same operating point.
+
+1. Read a synthetic room's exposed wall area.
+2. Run mech.space_heating_load with balanced ERV bypass and leakage.
+3. Send the gross heating watts to mech.heat_pump_electrical with operating COP and separate fan power.
+
+Uses: `building.walls`, `building.room`, `ctx.calc`, `ctx.report`
+
 ## Duct routing
 
 Task: duct routing
@@ -165,14 +266,14 @@ Uses: `ctx.calc`, `routes.along`, `routes.branch`, `routes.rect`, `routes.round`
 
 Task: cap an open end
 
-Close the far end of a duct or pipe run with a cap: `capEnd: true` on the route that draws it (routes.along, routes.branch, routes.drop). The kernel places the system's cap fitting (duct: duct.cap.flat, the End cap).
+Close an open end of a duct or pipe run with a cap: `routes.capEnd` on a run already in the model, or `capEnd: true` on the route that draws it (routes.along, routes.branch, routes.drop). The kernel places the system's cap fitting (duct: duct.cap.flat, the End cap).
 
-1. Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).
-2. There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.
-3. A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, "end"), points: […], capEnd: true }).
+1. A run already in the model that ends open: routes.capEnd(ctx, { at: routes.atRunEnd(segmentId, "end") }) caps it where it is ("top" / "bottom" on a riser). Nothing moves; checks.openEnds stops listing it.
+2. Shorten an open dead leg and cap it in one step: routes.trimExtend({ mode: "axis", primaryId, end: "bottom", toHeight, cap: true }). Trim back to a takeoff and cap at its end clearance: routes.trimExtend({ mode: "axis", primaryId, toFitting, closeWith: "cap" }).
+3. Draw a new run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }). The caps routes.fittingTypes lists (duct.cap.flat) are what both place.
 4. bim_validation_issues doesn't list open ends. Run checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }) for open-run-end and open-part-connector findings, and mark intentionally open part ports with parts.setConnectorDisposition.
 
-Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.openEnds`, `checks.clashes`
+Uses: `routes.capEnd`, `routes.trimExtend`, `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.openEnds`, `checks.clashes`
 
 ## Pipe routing
 
@@ -192,6 +293,7 @@ Task: tags
 Tags on elements in a plan view.
 
 1. A plan view (documents.planView, or one the model has); documents.autoTag tags every duct, pipe, terminal or fixture clear of the others; documents.tag places one where you say.
+2. Structural framing: documents.autoTag with categories ["beam", "column", "slab"] (or "wall", "footing") prints each member's piece mark (values.mark), beams at midspan; dedupeBy: "mark" gives one tag per piece, so a double tee's flange and stems get one tag. See the precast-framing-tags example.
 
 Uses: `documents.planView`, `documents.autoTag`, `documents.tag`
 
@@ -201,9 +303,9 @@ Task: dimensions
 
 A dimension tied to the elements it measures, so it follows them when they move.
 
-1. A plan view; documents.autoDimension for every run, wall or grid line (each, or one chain); documents.dimension for one between two points, with refs to the elements' ends.
+1. A plan view; documents.autoDimension for every run, wall or grid line (each, or one chain); a grid chain sits inside the bubbles on a side, with `overall: true` for the first-to-last string; documents.dimension for one between two points, with refs to the elements' ends; drafting.dimension with three or more points for a string through points you choose.
 
-Uses: `documents.planView`, `documents.autoDimension`, `documents.dimension`
+Uses: `documents.planView`, `documents.autoDimension`, `documents.dimension`, `drafting.dimension`
 
 ## Checks and lint
 
@@ -235,12 +337,14 @@ Uses: `checks.openEnds`, `parts.setConnectorDisposition`, `PartBuilder.connector
 
 Task: imports
 
-A plan PDF or image placed under a level to trace over; bringing in an outside model is a host step.
+Attach a PDF floor plan or scanned image to a level, calibrate its scale and check for a previous link before tracing.
 
-1. ctx.edit place_underlay with a file the host app stores (its provider and ref), then calibrate_underlay, then trace walls or spaces over it.
-2. Linking or importing an outside model (IFC, another company's cloud) goes through the host app, and the agent asks the person; a script then reads and edits around the linked reference.
+1. Open the file in the host app. Verify its provider, reference, page and digest. The script cannot upload a file or verify its contents.
+2. Check documents.underlays for the intended level and page. Reuse a matching link. If its digest changed, review the revision before tracing.
+3. For a new page use place_underlay, then calibrate_underlay with the verified digest and a known distance in millimetres. PDF coordinates are page points from the lower left. Check another dimension before tracing.
+4. Linking or importing an outside model (IFC, another company's cloud) goes through the host app, and the agent asks the person; a script then reads and edits around the linked reference.
 
-Uses: `ctx.edit`
+Uses: `documents.underlays`, `ctx.edit`
 
 ## PDF reference measurements and quantity handoff
 
@@ -255,6 +359,108 @@ Capture count, length and area from one calibrated PDF page as evidence separate
 
 Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 
+## No sheet values typed into generators
+
+Task: sheet values
+
+Mark a script built from sheets // @sheet-values A-101: the check flags nonzero numeric literals.
+
+1. Take each size from a read: a reviewed reference measurement, ctx.read, the model, or a parameter.
+2. A value not on a sheet yet carries // ASSUMED: <its source> on its line.
+3. Check and preview warn about other nonzero literals. They recognize direct model lookups and label or number selectors. Confirm the pinned read and revision independently.
+
+Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `building.walls`
+
+## Beam concrete volume
+
+Task: beam concrete volume
+
+Read the concrete volume of beams drawn as plain beams (cast-in-place, or precast drawn as a box with a type that names its section) from a schedule of struct.beam with qto.volume in cubic yards and a total. A beam that names a catalogue section is measured by that section's area; any other is width × vertical depth × plan length from its own size, else its type's; a beam with no size has no volume (a blank cell, never zero).
+
+1. building.beam with width and depth (or typeId of a sized type); add values: { "struct.section": "IT42/24" } to a plain beam that is a catalogue section drawn as its box.
+2. documents.schedule with classes ["struct.beam"] and columns qto.length, { path: "qto.volume", unit: "yd3", total: true } and qto.measured_from (which basis gave each number); totals: true.
+3. documents.scheduleRows: cells["qto.volume"] is m³ (null when the beam states no size); totals["qto.volume"] is the sum.
+4. cost.takeoff: the same values by classId (struct.beam, struct.beam_precast, struct.beam_steel) for pricing.
+
+Uses: `building.beam`, `documents.schedule`, `documents.scheduleRows`, `cost.takeoff`
+
+## Steel members with their own section
+
+Task: steel section outline
+
+Draw a beam or column with its own cross-section (an angle, a channel, an I or an H read from a file), one closed outline with no holes. It is drawn in 3D, cut in plans and sections, measured (volume = outline area × length), checked for clashes and exported to IFC as that outline, and keeps its place relative to the member's line or point, so a section hung off-centre stays off-centre. Its outer box is the member's width and depth for readers that only know a box. Moving or lengthening it keeps the outline; a new type or a catalogue section chosen for it replaces the outline (undo brings it back). A beam or column imported from IFC whose section is one closed outline comes in the same way.
+
+1. building.beam with outline: points across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); leave width and depth out, the outline sets them.
+2. building.column with outline: its plan section in its turned axes around `at` (rotationDeg turns it).
+3. Add section: "W12X26" (or values { "struct.section": … }) only when the outline is that section: the takeoff then has its weight. A member with an outline and no named section has a volume and no weight.
+4. documents.schedule over struct.beam and struct.column with qto.volume, qto.mass and qto.measured_from; documents.scheduleRows reads them back.
+
+Uses: `building.beam`, `building.column`, `documents.schedule`, `documents.scheduleRows`
+
+## Footing concrete volume
+
+Task: footing concrete volume
+
+Read the concrete volume of footings of every kind (pad, strip or wall footings, footings imported from IFC) from a schedule of struct.footing with qto.volume in cubic yards and a total. A footing is drawn in 3D and sections and measured as its plan size × its thickness (struct.footing_thickness_mm, its own or its type's) below its top of footing. A pad footing with no thickness assumes 18 in.; any other footing with none has no body and no volume (a blank cell, never zero). An IfcFooting that is one level rectangular block comes in with the file's depth as its thickness; any other shape stays linked with the reason.
+
+1. building.footing with width, depth, thickness and baseOffset (top of footing below the level); classId: "struct.footing" for a strip or wall footing, the default struct.footing_pad for a pad under a column.
+2. documents.schedule with classes ["struct.footing"] and columns thickness and { path: "qto.volume", unit: "yd3", total: true }; totals: true.
+3. documents.scheduleRows: cells["qto.volume"] is m³ (null when a footing other than a pad states no thickness); totals["qto.volume"] is the sum.
+
+Uses: `building.footing`, `documents.schedule`, `documents.scheduleRows`
+
+## A part on its side
+
+Task: part on its side
+
+Lay a part on its side (mount: "on_side"). A part type's extrusion (an outline pushed up: every prism brought in from IFC, and many catalogue parts) then lies along the part's x, its outline the cross-section, from the part's point back along x for the extrusion's height. The 3D view, sections, elevations, picking, clash, mesh export and IFC export keep that shape; plan, tags, travel and quantities read its box, which is its plan rectangle. A prism lying level in an IFC file comes in this way, every face checked; a tilted or slanted one, a cylinder lying down, and a beam, column or member lying down stay linked with the reason.
+
+1. ctx.edit({ type: "save_part_types" }) with a definition whose geometry is one { kind: "extrusion", profile, z, height }: on its side, the profile's x is the height above the part's base and its y is across.
+2. equipment.place with mount: "on_side" (and rotationDeg to turn it in plan).
+3. checks.clashes with ids and involving: true: something in the empty part of the outline's box does not clash; through its material it does.
+
+Uses: `equipment.place`, `checks.clashes`
+
+## A railing of many pieces
+
+Task: railing of many pieces
+
+Build a part type of several solids, each pushed along its own direction: upright posts, a level or sloped rail, balusters (parts.pieceAlong(from, to, section)). A solid that isn't upright is stored as an oriented_extrusion: its section across the push (x level and square across it, y the rest of the frame), pushed along axis. The 3D view, sections, elevations, picking, clash, mesh export and IFC export read each piece where it is, never the railing's box; the part editor moves such a piece but doesn't resize or turn it. An IFC railing the file draws as separate solids comes in as one part of all its exact pieces (upright or directed prisms, cylinders upright or along or across it), every face checked, keeping its class and predefined type, and is written back as an IfcRailing of the same pieces. If any piece isn't one (a bent rail drawn as one solid, a swept tube, a solid with a face of more than 64 corners, more than 64 pieces), the whole railing stays linked and the reason says which; a guardrail stays linked as before.
+
+1. parts.pieceAlong({ x, y, z }, { x, y, z }, section) for each piece, from one point to the other in the part's own frame; section is its outline across the push, centred on the line.
+2. ctx.edit({ type: "save_part_types" }) with those pieces as the definition's geometry (up to 64), then equipment.place.
+3. checks.clashes with ids and involving: true: under a sloped rail, inside the railing's box, nothing clashes; through the rail it does.
+
+Uses: `parts.pieceAlong`, `equipment.place`, `checks.clashes`
+
+## Precast concrete framing and its concrete volume
+
+Task: precast concrete
+
+Draw a precast parking bay (columns, an L-beam, an inverted-tee girder, double tees and spandrels) with the Structural pack's precast catalogue, then read its concrete volume and weight by member class and price it with a private book.
+
+1. building.column with section "PC24X24"; building.footing under each column.
+2. building.beam with section "L42/24" or "IT42/24" for the ledger beams (an L-beam's ledge is on its left looking from `from`), "12DT30" for the tees, "SP72/8" for spandrels. An unknown name is refused with the list of sections.
+3. Tees under a site-cast topping are field-topped: section "12DT34+3" (a 2 in. flange; the topping is a building.floor). A tee cut down or cast wider: give its flange width as `width`; the stems stay where they are (see the field-topped-double-tees example).
+4. A column that rises through the joint between two tees: block out each tee's flange round it with building.setBeamBlockouts (or blockouts on building.beam); the structure check then reads no clash and the takeoff leaves the blockouts out (see the double-tee-column-blockout example).
+5. cost.takeoff: qto.volume (m³, true section area × length) and qto.mass by classId (struct.beam_precast, struct.column_precast, struct.footing_pad).
+6. cost.price with the estimator's own CostSourceDef (rates by classId, measure qto.volume, per yd3). Money stays in the script's process, never in the model.
+
+Uses: `building.column`, `building.footing`, `building.beam`, `building.setBeamBlockouts`, `cost.takeoff`, `cost.price`
+
+## Schematic development pro forma from the model
+
+Task: pro forma
+
+Turn the model's floor areas, dwelling units and parking stalls into development cost, NOI, yield on cost, value and residual land value per phase, construction stage or building, with the party's own assumptions kept in the script.
+
+1. Tag each floor with its use (building.floor occupancy, stored as struct.occupancy): "residential", "parking_garage", "retail_sales"… Optionally tag rooms or spaces with development.unit_type (one unit each), decks or bays with development.parking_stalls, and any element with development.building.
+2. Give floors a phase (set_element_phases) or a construction stage (schedule.addStage with elementIds) so each gets its own column.
+3. cost.proForma(ctx, { currency, columns, uses: { residential: { hardCost, rent, units? }, parking_garage: { hardCost, stalls? } }, capRate, vacancy, opex, softCostShare, land, targetProfit }). Rates are { amount: { minor, currency }, per: "ft2" | "m2" | "unit" | "stall" } (rent and opex add period). Needs reads: { all: true }.
+4. Read report.sources (model or input for each count) and report.warnings (untagged floors, unmapped uses, counts in conflict) before the figures; print report.table on a sheet with create_text_note if the person wants it. Nothing financial is written to the model.
+
+Uses: `cost.proForma`, `building.floor`, `building.room`, `schedule.addStage`, `documents.sheet`
+
 ## IFC export
 
 Task: ifc export
@@ -262,7 +468,7 @@ Task: ifc export
 A script exports IFC with `documents.exportModel(ctx, { format: "ifc" })`: the saved model as IFC 4.3 (IFC4X3_ADD2), whole model only. There is no IFC2X3 or IFC4 output.
 
 1. Call `documents.exportModel(ctx, { format: "ifc" })`. IFC writes the whole model: a level, element, view or sheet scope is refused. It writes IFC 4.3 (IFC4X3_ADD2) only; if the person needs IFC2X3 or IFC4, say it isn't written.
-2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`.
+2. An export-only script writes the current saved revision: `bim_run_script` returns the file's download link or path, its counts and its warnings in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`.
 3. A script that also changes the model previews an export manifest; the file is built from the saved model after approval, so a preview that wasn't applied isn't in the file.
 4. Where the app has Export IFC set up (the Sheets tab, Issue group), a person can export there too. It writes the same IFC 4.3 of the last saved model.
 
@@ -290,6 +496,32 @@ Run an engineering calculation from a script and act on the answer.
 
 Uses: `ctx.calcs`, `ctx.calc`, `ctx.label`
 
+## Concrete footings and columns (ACI 318-19)
+
+Task: structural design
+
+Check a spread footing, a wall footing or a tied concrete column to ACI 318-19 with ctx.calc, and read pass or fail, the governing check and each value with its clause. Report only: nothing is edited.
+
+1. struct.spread_footing: plan size (width_x_ft, width_y_ft), thickness_in, column size and column_type (concrete, masonry, steel_base_plate), service dead_kip and live_kip (or pu_kip), allowable_bearing_psf from the geotechnical report, bottom bars_x (and bars_y). Checks soil bearing, punching and one-way shear, flexure and minimum steel, spacing, development and column bearing.
+2. struct.wall_footing: width_ft, thickness_in, wall_thickness_in, dead_klf and live_klf per foot of wall, allowable_bearing_psf, transverse_bars { size, spacing_in }, optional longitudinal_bars.
+3. struct.rc_column: b_in, h_in, f'c, bar_size, bars_per_b_face, bars_per_h_face, pu_kip and mu_kip_ft (or dead_kip and live_kip), optional mu_minor_kip_ft (Bresler) and unsupported_length_ft (slenderness flag).
+4. Read run.values by key (passes, governing, max_utilisation, utilisation_<check>) and run.issues (every failure is an error; an info says a licensed engineer must review). Loads combine only D and L (the larger of 1.4D and 1.2D + 1.6L).
+5. Footing loads from the model: read gravity_dead, gravity_live and gravity_equipment from the Footing and Pile Cap Schedule (documents.scheduleRows). Use the schedule view id so a rename keeps working. Check that the row belongs to a pad footing before applying a spread footing calculation. A live sheet: add_field_block with calc { template: "struct.spread_footing" } on a pad footing.
+
+Uses: `ctx.calc`, `ctx.calcs`, `documents.scheduleRows`, `ctx.report`
+
+## Prestressed precast member check
+
+Task: prestressed member
+
+Check a simply supported pretensioned precast member (double tee, inverted tee, rectangular or L beam, with or without a composite topping) to ACI 318-19 with `struct.prestressed_member`: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn with the approximate fps against Mu, 1.2 Mcr, simplified shear at h/2, camber with the PCI long-time multipliers and live-load deflection. Inputs are plain numbers with the unit in the name (section properties, strands, eccentricity at the end and midspan, a lump-sum loss, topping, loads, load factors). Needs licensed review.
+
+1. ctx.calc({ calc: "struct.prestressed_member", inputs }) with the section (area_in2, inertia_in4, yb_in, h_in, top_width_in, top_flange_in, web_width_in), concrete (fci_psi, fc_psi), strands (strand_count, e_end_in, e_mid_in, loss_percent), topping (topping_in, topping_fc_psi) and loads (superimposed_dead_plf, live_plf; dead_factor / live_factor default 1.2 / 1.6).
+2. Read run.values by key: phi_mn_kip_ft, mu_kip_ft, flexure_ratio, service_class, phi_vc_kip, vu_kip, camber_final_in, live_deflection_in, checks_failed; each error or warning issue names its ACI 318-19 clause.
+3. To show it on a sheet: documents.placeCalcBlock(ctx, sheet, "struct.prestressed_member", at, { subjectId: beamId, options }) with the same inputs as options; with a beam as subject the block takes the span from the beam (and the live load from the gravity load path unless options give live_plf).
+
+Uses: `ctx.calc`, `building.beam`, `documents.sheet`, `documents.placeCalcBlock`, `ctx.report`
+
 ## Receptacles by code spacing
 
 Task: receptacles
@@ -309,6 +541,19 @@ A schedule of rooms, spaces or zones (any class) with fields, totals, sorting an
 1. documents.scheduleFields(ctx, ["gen.space"]) lists the fields; documents.schedule with classes and columns (totals: true adds the grand total); documents.place it on a sheet.
 
 Uses: `documents.scheduleFields`, `documents.schedule`, `documents.place`
+
+## Stack DFU schedule
+
+Task: schedule values
+
+Each stack's DFU once per row and total; floors are stories only.
+
+1. documents.schedule(ctx, { classes: ["mep.pipe"], columns: ["system", "stack.level_range", "stack.floors", "stack.dfu"], filters: [{ path: "stack.level_range", op: "present" }], groups: ["system", "stack.level_range"], itemize: false, totals: true }).
+2. Read it with documents.scheduleRows on reads: { all: true }: the stack fields walk pipes, fittings, fixtures, load points and levels, and a narrower reads is refused with the kinds to add.
+3. A level read as the wrong kind: building.setBuildingStory(ctx, level, false) makes it a datum (true a story).
+4. Why: every piece of a stack carries the stack's DFU, so a combined row and the total fold it once per stack (5 pieces of a 21 DFU stack read 21, not 105); a datum level ("U.S. 4TH FLOOR BEAM", "L1 Ceiling") is never a floor; a total on stack.size is refused.
+
+Uses: `documents.schedule`, `documents.scheduleRows`, `building.isBuildingStory`, `building.setBuildingStory`
 
 ## Read a schedule's numbers
 
@@ -360,6 +605,18 @@ Views placed on a sheet and arranged to fit its drawing area.
 
 Uses: `documents.place`, `documents.packSheet`
 
+## Transformer secondary grounding on a live one-line
+
+Task: transformer bond
+
+Set the secondary bond location and optional grounding electrode conductor (GEC) callout on a transformer. The live diagram reads the same equipment values as Properties.
+
+1. On Showcase, select T-1 or replace t-1 with a transformer ID. Confirm the secondary system and intended bonding point.
+2. Automatic asks you to verify the bond location for a named four-wire wye or an entered GEC. At transformer draws the branch. At first disconnect prints the location. Hide omits generated annotations. Check custom labels for conflicting grounding notes.
+3. Enter a verified size and material separately in electrical.grounding_electrode_conductor. The symbol does not size a conductor or establish a physical connection.
+
+Uses: `ctx.edit`, `documents.renderView`
+
 ## One-line diagram
 
 Task: one-line
@@ -369,6 +626,16 @@ An electrical one-line drawn from a distribution you describe, or a live one-lin
 1. documents.oneLine(ctx, { name, diagram }) or { name, live: "one_line" }; documents.place it at scale 1.
 
 Uses: `documents.oneLine`, `documents.place`
+
+## Swap a terminal for a different neck size
+
+Task: duct routing
+
+Change a grille, register or diffuser to a type with a different neck size and resize the straight run that ends on it, in one edit with no transition. `equipment.changeType` alone is refused when the new neck doesn't fit the run (`profile_incompatible`, "it needs a transition"), and `routes.resize` alone leaves the old terminal behind a transition; `routes.resize` with `retypeEnd: { part, type }` does both at once. The part keeps its place, mark and connection; one undo step reverts both.
+
+1. routes.resize(ctx, { segments: <the branch's straight pieces>, size: <the new neck size>, retypeEnd: { part: <terminal id>, type: <type id whose neck takes that size> } }).
+
+Uses: `routes.resize`, `equipment.changeType`
 
 ## Size ducts from airflow
 
@@ -454,10 +721,12 @@ Task: sheet markups
 Find every sheet with human felt-tip marker redlines, render the sheet PNG images (full sheet + zoomed crop) directly in bim_run_script, read exact model coordinates for every overlapped viewport, and yellow-line markups as addressed once modeled.
 
 1. Read sheets, viewports, views, and drawing_items (reads: { levels: true, kinds: ["sheet", "viewport", "view", "drawing_item"] }).
-2. Call markups.renderAllMarkedSheets(ctx) to queue full-sheet and zoomed-crop PNG renders with vivid markups over crisp monochrome linework, and call markups.list(ctx, sheetId) for exact viewport model coordinates (ft).
-3. Inspect the returned PNG images directly, model the requested revisions (routes, equipment, tags), and yellow-line the handled strokes with markups.markAddressed(ctx, ids, { note }).
+2. Before printing or after rebasing, run markups.orphaned(ctx) with reads: { all: true } to identify review notes that have lost their sheet.
+3. Call markups.renderAllMarkedSheets(ctx) to queue full-sheet and zoomed-crop PNG renders with vivid markups over crisp monochrome linework, and call markups.list(ctx, sheetId) for exact viewport model coordinates (ft).
+4. Inspect the returned PNG images directly, model the requested revisions (routes, equipment, tags), and yellow-line the handled strokes with markups.markAddressed(ctx, ids, { note }).
+5. Each markup's note prints beside it in black wherever markups are drawn (editor, sheet image, check-set PDF). A stroke with no note prints as bare ink: find those with markups.list(ctx, sheetId).filter((m) => !m.note) and write plain words with markups.setNote(ctx, ids, note), giving every stroke of one hand-drawn mark the same note.
 
-Uses: `markups.sheetsWithMarkups`, `markups.list`, `markups.renderSheet`, `markups.renderAllMarkedSheets`, `markups.markAddressed`
+Uses: `markups.sheetsWithMarkups`, `markups.list`, `markups.renderSheet`, `markups.renderAllMarkedSheets`, `markups.setNote`, `markups.markAddressed`
 
 ## Civil LandXML grading and cut/fill
 
@@ -468,9 +737,10 @@ Author feature lines, build Constrained Delaunay TIN grading surfaces, compute s
 1. Record projected CRS/datum/grid factor with `building.setSiteCrs` (supporting `ftUS` US survey feet and survey benchmarks).
 2. Import existing terrain with `civil.importLandXml`, author proposed pads/curbs/swales/ADA routes with `civil.featureLine`, and triangulate breaklines into a proposed TIN with `civil.buildGradingSurface`.
 3. Compute prismoidal earthwork with topsoil strip and shrink/swell via `civil.earthwork`, inspect grading/ADA compliance via `civil.gradingDiagnostics`, and verify cover depth & utility crossings via `civil.siteDiagnostics`.
-4. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
+4. Tie project zero to the vertical datum (`building.setSiteCrs` `projectBaseElevation`) and turn a civil plan into the grading plan with `civil.setSitePlanGraphics` (`mode: "grading", elevations: "datum"`). Supply `finishedFloorSlabId` for a verified finished floor.
+5. Run `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, and `civil.detentionRouting`, then place differential H:V storm profiles (`documents.profileView`) and live inlet curves (`civil.placeInletChart`).
 
-Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
+Uses: `building.setSiteCrs`, `building.surfaceElevation`, `civil.importLandXml`, `civil.featureLine`, `civil.spotElevation`, `civil.buildGradingSurface`, `civil.earthwork`, `civil.gradingDiagnostics`, `civil.setSitePlanGraphics`, `civil.timeOfConcentration`, `civil.stormHydraulics`, `civil.hec22Hgl`, `civil.inletCapacity`, `civil.detentionRouting`, `civil.placeInletChart`, `documents.profileView`
 
 ## Commercial plumbing and fuel gas kit
 
@@ -480,10 +750,10 @@ Configure pipe system design (fuel gas, water flow test, DHWR, storm, drainage),
 
 1. Route piping with `routes.along` / `routes.branch` / `routes.connectInto` and set system design via `plumbing.setSystemDesign` (fuel gas 2 psi vs 7 in. w.c., domestic water `flowTest`, `dhwr`, `rainfallInPerHr`).
 2. Place inline regulators, shutoffs, drip legs, check/balancing valves, backwater valves (`backwater_valve`), or backflow devices (`rpz`/`dcva`/`pvb`) with `plumbing.placeAccessory`, and run `plumbing.proposeCleanouts(ctx, { system, apply: true })` on horizontal drains.
-3. Size the system with `plumbing.sizeSystem(ctx, { system, apply: true })`, name vertical stacks with `plumbing.manageStack`, set project pipe insulation with `plumbing.setInsulationSchedule`, and inspect `plumbing.gasReport`, `plumbing.waterReport`, and `plumbing.outfallReport`.
+3. Size the system with `plumbing.sizeSystem(ctx, { system, apply: true })`, name vertical stacks with `plumbing.manageStack` (move one with `plumbing.moveStack`), set project pipe insulation with `plumbing.setInsulationSchedule`, and inspect `plumbing.gasReport`, `plumbing.waterReport`, and `plumbing.outfallReport`.
 4. Route gas-fired water heater/boiler exhaust and combustion air intake with `plumbing.connectCombustionVent`.
 
-Uses: `plumbing.setSystemDesign`, `plumbing.sizeSystem`, `plumbing.placeAccessory`, `plumbing.proposeCleanouts`, `plumbing.manageStack`, `plumbing.setInsulationSchedule`, `plumbing.gasReport`, `plumbing.waterReport`, `plumbing.outfallReport`, `plumbing.connectCombustionVent`
+Uses: `plumbing.setSystemDesign`, `plumbing.sizeSystem`, `plumbing.placeAccessory`, `plumbing.proposeCleanouts`, `plumbing.manageStack`, `plumbing.moveStack`, `plumbing.setInsulationSchedule`, `plumbing.gasReport`, `plumbing.waterReport`, `plumbing.outfallReport`, `plumbing.serviceDemand`, `plumbing.connectCombustionVent`
 
 ## Mechanical HVAC kit
 
@@ -503,9 +773,10 @@ Task: under-slab views
 
 Show below-slab sanitary, grease, and storm drains cleanly on a floor plan without triggering `viewDepthMm >= 0` validation errors.
 
-1. `viewBottom` is a SIGNED height relative to the view's level: pass a negative length (e.g. `viewBottom: units.ft(-4)`) to reach 4 ft below finished floor.
-2. `viewDepth` is ALWAYS NON-NEGATIVE (`>= 0`, extra depth measured downward BELOW `viewBottom`): pass `viewDepth: units.ft(0)` when `viewBottom` is already negative, OR `viewBottom: units.ft(0), viewDepth: units.ft(4)` — NEVER pass a negative `viewDepth` (`viewDepthMm` schema requires `>= 0`).
-3. The effective lower reach is `levelElevation + viewBottom - viewDepth`; set `viewTopRef: "level_above"` or `viewTop: units.ft(10)` so overhead water/gas mains and under-slab drains appear together (or split into an Under-Slab DWV plan with `viewTop: units.ft(1)` and an Overhead Water/Gas plan).
+1. When two levels share the lowest elevation, pass the intended level ID to both `routes.along` and `documents.planView`. A buried run stays on the chosen level. The commercial-kitchen-dwv-grease example pairs a sloped main with its under-slab plan.
+2. `viewBottom` is a SIGNED height relative to the view's level: pass a negative length (e.g. `viewBottom: units.ft(-4)`) to reach 4 ft below finished floor.
+3. `viewDepth` is ALWAYS NON-NEGATIVE (`>= 0`, extra depth measured downward BELOW `viewBottom`): pass `viewDepth: units.ft(0)` when `viewBottom` is already negative, OR `viewBottom: units.ft(0), viewDepth: units.ft(4)` — NEVER pass a negative `viewDepth` (`viewDepthMm` schema requires `>= 0`).
+4. The effective lower reach is `levelElevation + viewBottom - viewDepth`; set `viewTopRef: "level_above"` or `viewTop: units.ft(10)` so overhead water/gas mains and under-slab drains appear together (or split into an Under-Slab DWV plan with `viewTop: units.ft(1)` and an Overhead Water/Gas plan).
 
 Uses: `documents.planView`, `documents.setView`
 
@@ -548,6 +819,7 @@ Inspect prior design decisions and blast radius before editing, attach client-sa
 4. An edit to a shared part type (`set_parameters` with `scope: "type"`, or saving a changed type) counts as an edit to every placed part of that type: a decision on any of them blocks it under `strictProvenance` until superseded in the same script.
 5. If `bim_run_script` stops with `blocking_decisions`, surface the locked decision's `publicNote` and confirm with the engineer before calling `ctx.decisions.supersede({ determinationId, value, reasoning, publicNote, decidedBy })` in the same script as the edit.
 6. When a preview reports `detail_impacts`, review the flagged detail views (`linkedElementIds`), update their callouts/linework if needed, and advance `lastReviewedRevision` via `set_view_properties`.
+7. A preview lists the earlier decisions the change reaches by count and id: `governance.decisions` has `not_superseded_ids` (review or supersede these; the first ten also by title in `not_superseded_titles`), `superseded_ids` and `subject_ids`. When `may_be_truncated` is true, counts cover only the `returned` records and the total is unknown. Before applying, pass a few listed decision ids in `reads.ids` and inspect each with `ctx.model.get(id)`.
 
 Uses: `ctx.decisions.why`, `ctx.decisions.dependsOn`, `ctx.decisions.storybook`, `ctx.decisions.record`, `ctx.decisions.supersede`, `ctx.note`, `documents.linkedDetails`
 
@@ -560,7 +832,7 @@ Export model/view/sheet to GLB/OBJ/STL/IFC/DWG/DXF.
 1. Read the elements you want to export (`reads: { levels: true, kinds: ["part", "part_type"] }`, or `reads: { all: true }` for a full-building, view, or sheet export).
 2. Call `documents.exportModel(ctx, { format: "dwg", scope: "model", unit: "in" })` for 3D AutoCAD DWG (or `format: "dxf"`, with optional `version: "AC1018" | "AC1032"`, `mode: "3d" | "2d"`), or `scope: { view: "Level 1 Plan" }` / `scope: { sheet: "A-101" }` for 2D plan/section/sheet CAD drawings.
 3. Use `format: "glb"` (default, metres with PBR materials), `format: "obj"` (optional `unit` and `upAxis`), `format: "stl"`, `format: "ifc"`, `format: "dwg"`, or `format: "dxf"`.
-4. Export-only scripts work with no edits: `bim_run_script` executes the export and returns download links or file paths in `exported_files`.
+4. Export-only scripts work with no edits: `bim_run_script` executes the export and returns download links or file paths in `exported_files`. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`; never rebuild the file through `ctx.report`.
 5. If the script also changes the model or saves part types, the preview reports the export manifest and approved files are built only from the saved model or saved library definitions.
 
 Uses: `documents.exportModel`, `ctx.export`
@@ -574,8 +846,9 @@ Link CAD/PDF in 3D & check alignment.
 1. Link a floor plan onto a level (`host: { kind: "level", level: "Level 1" }`) or link a section/elevation onto a vertical reference plane (`host: { kind: "reference_plane", referencePlane: "Section A" }`) or section view (`host: { kind: "view_plane", view: "Section A" }`) via `documents.linkCad(ctx, ...)`.
 2. Control presentation with `displayMode: "background" | "foreground"`, `colorMode: "preserve" | "halftone" | "monochrome"`, `hiddenLayers`, `opacityPct`, and optional `viewOnly` via `documents.editUnderlay(ctx, id, ...)`.
 3. Run `documents.checkUnderlayAlignment(ctx, id, { tolerance: units.in(1) })` to inspect which native walls, columns, beams, equipment, or MEP runs match the architectural CAD linework and which are shifted or unmatched.
+4. Walls and columns off a linked drawing are also coordination findings (rule `off-linked-drawing`): `checks.clashes(ctx, { types: ["drawings"] })` returns them, Manage › Coordination lists them for a person to fix or accept with a reason, and an acceptance holds for that drawing revision only. The worked example draws the wall 10 in. off the drawing to show one.
 
-Uses: `documents.linkCad`, `documents.editUnderlay`, `documents.underlays`, `documents.checkUnderlayAlignment`
+Uses: `documents.linkCad`, `documents.editUnderlay`, `documents.underlays`, `documents.checkUnderlayAlignment`, `checks.clashes`
 
 ## Hosted model branching
 
@@ -585,10 +858,40 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 
 1. Inspect the active branch and existing hosted branches with `bim_model_summary` or inside a script via `branches.current(ctx)` and `branches.list(ctx)`.
 2. Create a branch in its own script with `branches.create(ctx, { name })` (optionally `fromRevision`), preview with `bim_run_script`, and land with `bim_apply_output`. Never mix branch actions with model edits in the same script.
-3. Run subsequent read and edit scripts on the new branch (automatically active for the thread, or target any branch explicitly with the optional `branch` parameter on core MCP tools).
-4. Switch branches with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`), pull newer Main updates into the current branch with `branches.rebaseFromMain(ctx)`, and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
+3. Run subsequent read and edit scripts on the new branch by passing its id or exact name as the optional `branch` parameter on core MCP tools. Creating a branch never moves the connection: other agents sharing it stay where they were. Land each preview with its `apply_with.args` unchanged; the saved answer's `landed_on` names the branch it landed on, and an apply whose line differs from its preview's is refused.
+4. Switch the connection's current branch with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`; every agent on the connection then reads there when it names no branch), pull newer parent updates into the current branch with `branches.rebase(ctx)` (`branches.rebaseFromMain(ctx)` is the older name), and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
+5. For trades that integrate before Main, start each trade's branch from a shared branch with `branches.create(ctx, { name, from })` and bring each into it with `branches.mergeInto(ctx, { source, target })`. The branch approval rule applies. mergeInto never targets Main, which only changes through `branches.proposeMerge`.
+6. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
+7. To take back one of your own saved results on the branch, run `branches.undo(ctx)` (or `{ revision }`) alone in a script with `reads: { undo: true }`: it previews the restore and lands as one undo step after approval; elements keep their original ids.
+8. To throw away the branch's changes to particular elements (even after a rebase folded revisions together), run `branches.discardChanges(ctx, { ids, reason })` alone in a script: they go back to the parent’s version at the branch base (Main or a parent branch), original ids and connections included, in one approved step.
 
-Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebaseFromMain`, `branches.proposeMerge`
+Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebase`, `branches.rebaseFromMain`, `branches.mergeInto`, `branches.proposeMerge`, `branches.close`, `branches.ownRevisions`, `branches.undo`, `branches.discardChanges`, `branches.setApprovals`, `branches.approvals`
+
+## Path of travel past furniture
+
+Task: path of travel
+
+Route every seat, room or point on a level to the nearest exit door for a body of a given width, past the walls, furniture and equipment there and past zones kept clear (occupied seats), each route checked exactly; report its length, the narrowest place and what pinches it, and any start with no route.
+
+1. Declare reads: { all: true }: anything standing on the level can narrow a route.
+2. Run building.pathOfTravel(ctx, { level, from, to, width, doorWidth }) with each start as a plan point or a space, and the exits as door ids or marks.
+3. Model a full room by passing keepOut zones for occupied seats, queues or parked carts; compare with the empty room.
+4. Read each route's status, length, narrowest width and between, and draw the routes on a plan with drafting.chain if wanted.
+
+Uses: `building.pathOfTravel`, `building.furniture`, `documents.planView`, `drafting.chain`, `documents.sheet`, `documents.place`
+
+## Line-of-sight study
+
+Task: line of sight
+
+Prove rooftop equipment and exhaust discharges are hidden behind parapets or screens from eye-level viewpoints round a property, with views, sightline sections and a verdict table on a sheet.
+
+1. Declare reads: { all: true }: anything between the eye and the target can block it.
+2. Run sightlines.study(ctx, { viewpoints, targets }) with each viewpoint's plan point and ground (a level or a length); targets by marks, ids, category or system.
+3. Save an eye-level view per viewpoint with sightlines.viewpoints, and cut sections along the critical sightlines with sightlines.section.
+4. Make the verdict table with sightlines.table and place everything on a sheet with documents.sheet and documents.place.
+
+Uses: `sightlines.study`, `sightlines.visibility`, `sightlines.viewpoints`, `sightlines.section`, `sightlines.table`, `documents.sheet`, `documents.place`
 
 ## Photorealistic rendering, PBR materials & walkthroughs
 
@@ -598,20 +901,21 @@ Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and c
 
 1. Discover registered PBR materials via `rendering.materials(ctx, { pattern?, query? })`, cross-trade visual assets via `rendering.visualAssets(ctx, { domain?, featured?, query? })`, and multi-layer envelope assemblies via `rendering.layerSets(ctx, { query? })` (which includes total thickness and ISO 6946 R-value / U-value).
 2. Assign an assembly with `rendering.setLayerSet(ctx, elementIds, layerSetId)` (driving exterior/interior/top/bottom 3D finishes and thermal calcs from one source of truth), or override individual faces via `rendering.setFaceMaterials(ctx, elementIds, { exterior, interior, top, bottom })`.
-3. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
-4. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
-5. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
+3. When no add-on has the finish or assembly, make it in the model: `rendering.defineMaterial(ctx, { id: "project.<word>", name, color, roughness, pattern, tile, rPerInch | thermalConductivityWPerMK, … })` and `rendering.defineLayerSet(ctx, { id, name, layers })`. No code change: they are model records every reader resolves (worked example: project-materials-assemblies).
+4. Bind curated or custom glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachLibraryAsset(ctx, partTypeId, assetId)` or `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
+5. Add site realism with `rendering.setSiteContext(ctx, { imageryDrape, surroundingMassing, scatterGroups })` and inspect true solar angles via `rendering.solarPosition(ctx, { localTimeHours, month, day })`.
+6. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
 
-Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
+Uses: `rendering.materials`, `rendering.visualAssets`, `rendering.attachLibraryAsset`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.defineMaterial`, `rendering.defineLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.solarPosition`, `rendering.setSiteContext`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
 
 ## Connector end types
 
 Task: connector end types
 
-Exact connector endType IDs declared by active add-ons — pipe: plumbing_gas.threaded, plumbing_gas.sweat, plumbing_gas.press, plumbing_gas.no_hub, plumbing_gas.hub_gasket, plumbing_gas.solvent_weld, plumbing_gas.pex_crimp, plumbing_gas.pex_expansion, plumbing_gas.fusion, plumbing_gas.csst_mechanical, plumbing_gas.flare, mechanical.brazed; duct: mechanical.slip, mechanical.flanged, mechanical.formed_flange. Electrical connectors use shape: "none" with no endType.
+Exact connector endType IDs declared by active add-ons — pipe: plumbing_gas.threaded, plumbing_gas.bspp, plumbing_gas.flanged, plumbing_gas.compression, plumbing_gas.hose_thread, plumbing_gas.hose_barb, plumbing_gas.spud, plumbing_gas.bulkhead, plumbing_gas.open_termination, plumbing_gas.sweat, plumbing_gas.press, plumbing_gas.no_hub, plumbing_gas.hub_gasket, plumbing_gas.solvent_weld, plumbing_gas.pex_crimp, plumbing_gas.pex_expansion, plumbing_gas.fusion, plumbing_gas.csst_mechanical, plumbing_gas.flare, mechanical.brazed; duct: mechanical.slip, mechanical.flanged, mechanical.formed_flange, mechanical.threaded_flue, mechanical.atmosphere. Electrical connectors use shape: "none" with no endType.
 
-1. pipe: plumbing_gas.threaded (Threaded (NPT)), plumbing_gas.sweat (Sweat (soldered)) [via: plumbing_gas.threaded (sweat-to-thread adapter)], plumbing_gas.press (Press) [via: plumbing_gas.threaded (press-to-thread adapter)], plumbing_gas.no_hub (No-hub coupling) [via: plumbing_gas.hub_gasket (no-hub to hub adapter)], plumbing_gas.hub_gasket (Hub and spigot, compression gasket), plumbing_gas.solvent_weld (Solvent weld) [via: plumbing_gas.threaded (threaded adapter)], plumbing_gas.pex_crimp (PEX crimp ring) [via: plumbing_gas.threaded (PEX-to-thread adapter)], plumbing_gas.pex_expansion (PEX expansion) [via: plumbing_gas.threaded (PEX-to-thread adapter)], plumbing_gas.fusion (Socket fusion) [via: plumbing_gas.threaded (transition fitting)], plumbing_gas.csst_mechanical (CSST mechanical fitting) [via: plumbing_gas.threaded (CSST termination fitting)], plumbing_gas.flare (Flare (SAE 45°)) [via: plumbing_gas.threaded (flare-to-thread adapter)], mechanical.brazed (Brazed) [via: plumbing_gas.flare (braze-to-flare adapter), plumbing_gas.threaded (braze-to-thread adapter)].
-2. duct: mechanical.slip (Slip) [via: mechanical.flanged (slip-to-flange adapter), mechanical.formed_flange (slip-to-flange adapter)], mechanical.flanged (Flanged) [via: mechanical.formed_flange (companion flange)], mechanical.formed_flange (Formed flange (TDC / TDF)).
+1. pipe: plumbing_gas.threaded (Threaded (NPT)), plumbing_gas.bspp (BSP parallel thread (G)), plumbing_gas.flanged (Flanged), plumbing_gas.compression (Compression), plumbing_gas.hose_thread (Hose thread), plumbing_gas.hose_barb (Hose barb), plumbing_gas.spud (Flushometer spud coupling), plumbing_gas.bulkhead (Bulkhead fitting), plumbing_gas.open_termination (Open termination to atmosphere), plumbing_gas.sweat (Sweat (soldered)) [via: plumbing_gas.threaded (sweat-to-thread adapter)], plumbing_gas.press (Press) [via: plumbing_gas.threaded (press-to-thread adapter)], plumbing_gas.no_hub (No-hub coupling) [via: plumbing_gas.hub_gasket (no-hub to hub adapter)], plumbing_gas.hub_gasket (Hub and spigot, compression gasket), plumbing_gas.solvent_weld (Solvent weld) [via: plumbing_gas.threaded (threaded adapter)], plumbing_gas.pex_crimp (PEX crimp ring) [via: plumbing_gas.threaded (PEX-to-thread adapter)], plumbing_gas.pex_expansion (PEX expansion) [via: plumbing_gas.threaded (PEX-to-thread adapter)], plumbing_gas.fusion (Socket fusion) [via: plumbing_gas.threaded (transition fitting)], plumbing_gas.csst_mechanical (CSST mechanical fitting) [via: plumbing_gas.threaded (CSST termination fitting)], plumbing_gas.flare (Flare (SAE 45°)) [via: plumbing_gas.threaded (flare-to-thread adapter)], mechanical.brazed (Brazed) [via: plumbing_gas.flare (braze-to-flare adapter), plumbing_gas.threaded (braze-to-thread adapter)].
+2. duct: mechanical.slip (Slip) [via: mechanical.flanged (slip-to-flange adapter), mechanical.formed_flange (slip-to-flange adapter)], mechanical.flanged (Flanged) [via: mechanical.formed_flange (companion flange)], mechanical.formed_flange (Formed flange (TDC / TDF)), mechanical.threaded_flue (Threaded flue (NPT)) [via: mechanical.flanged (threaded flue to flange adapter)], mechanical.atmosphere (Open to atmosphere).
 3. Electrical connectors use domain: "electrical", systemKind: "power", shape: "none" and omit endType.
 4. Unknown or custom endType values are kept with an advisory warning so parts still preview and save, while declared IDs enable joint-compatibility and adapter checks.
 
@@ -621,11 +925,11 @@ Uses: `PartBuilder.connector`, `PartBuilder.connectorAt`, `parts.part`
 
 Task: connector system kinds
 
-Exact registered systemKind IDs accepted by connectors, routes, and part checks (duct: 4, pipe: 28, electrical: 8). Call parts.systemKinds(domain?) inside any script to inspect them live; use "other" for unlisted specialty fluids.
+Exact registered systemKind IDs accepted by connectors, routes, and part checks (duct: 6, pipe: 35, electrical: 10). Call parts.systemKinds(domain?) inside any script to inspect them live; use "other" for unlisted specialty fluids.
 
-1. duct: `supply_air` (Supply air), `return_air` (Return air), `exhaust_air` (Exhaust air), `outside_air` (Outside air).
-2. pipe: `domestic_cold_water` (Domestic cold water, CW), `domestic_hot_water` (Domestic hot water, HW), `domestic_hot_water_return` (Domestic hot water return, HWR), `sanitary` (Sanitary, SAN), `vent` (Vent, V), `storm` (Storm, ST), `natural_gas` (Natural gas, G), `hydronic_supply` (Hydronic supply, HWS), `hydronic_return` (Hydronic return, HWR), `condensate` (Condensate, CD), `refrigerant` (Refrigerant, REF), `other` (Other), `grease_waste` (Grease waste, GW), `indirect_waste` (Indirect waste, IW), `fire_protection_wet` (Fire protection, wet, FP), `fire_protection_dry` (Fire protection, dry, FPD), `chilled_water_supply` (Chilled water supply, CWS), `chilled_water_return` (Chilled water return, CWR), `heating_water_supply` (Heating water supply, HWS), `heating_water_return` (Heating water return, HWR), `compressed_air` (Compressed air, CA), `vacuum` (Vacuum, VAC), `process_water` (Process water, PW), `civil.storm` (Storm (site)), `civil.water` (Water (site), W), `civil.fire_water` (Fire water (site), FP), `civil.sanitary` (Sanitary sewer (site), SS), `civil.gas_site` (Gas (site), G).
-3. electrical: `power` (Power), `lighting` (Lighting), `data` (Data), `fire_alarm` (Fire alarm, FA), `electrical.data_tray` (Data cable tray), `electrical.busway_path` (Busway coordination envelope), `civil.electric_site` (Electric (site), E), `civil.telecom` (Telecom (site), T).
+1. duct: `supply_air` (Supply air), `return_air` (Return air), `exhaust_air` (Exhaust air), `outside_air` (Outside air), `mechanical.flue` (Flue gas), `mechanical.combustion_air` (Combustion air).
+2. pipe: `domestic_cold_water` (Domestic cold water, CW), `domestic_hot_water` (Domestic hot water, HW), `domestic_hot_water_return` (Domestic hot water return, HWR), `sanitary` (Sanitary, SAN), `vent` (Vent, V), `storm` (Storm, ST), `natural_gas` (Natural gas, G), `hydronic_supply` (Hydronic supply, HWS), `hydronic_return` (Hydronic return, HWR), `condensate` (Condensate, CD), `refrigerant` (Refrigerant, REF), `other` (Other), `grease_waste` (Grease waste, GW), `indirect_waste` (Indirect waste, IW), `fire_protection_wet` (Fire protection, wet, FP), `fire_protection_dry` (Fire protection, dry, FPD), `chilled_water_supply` (Chilled water supply, CWS), `chilled_water_return` (Chilled water return, CWR), `heating_water_supply` (Heating water supply, HWS), `heating_water_return` (Heating water return, HWR), `compressed_air` (Compressed air, CA), `vacuum` (Vacuum, VAC), `process_water` (Process water, PW), `plumbing_gas.force_main` (Sewage force main), `plumbing_gas.sump_discharge` (Pumped stormwater), `plumbing_gas.detergent` (Detergent), `plumbing_gas.rinse_agent` (Rinse agent), `plumbing_gas.diesel_supply` (Diesel supply), `plumbing_gas.diesel_return` (Diesel return), `plumbing_gas.regulator_vent` (Gas regulator vent), `civil.storm` (Storm (site)), `civil.water` (Water (site), W), `civil.fire_water` (Fire water (site), FP), `civil.sanitary` (Sanitary sewer (site), SS), `civil.gas_site` (Gas (site), G).
+3. electrical: `power` (Power), `lighting` (Lighting), `data` (Data), `fire_alarm` (Fire alarm, FA), `electrical.data_tray` (Data cable tray), `electrical.busway_path` (Busway coordination envelope), `electrical.controls` (Control signal), `electrical.battery_dc` (Battery DC bus), `civil.electric_site` (Electric (site), E), `civil.telecom` (Telecom (site), T).
 4. Unregistered systemKind IDs are rejected by PartBuilder.build(), bim_check_output, and bim_save_part_type before a part can be saved to the library.
 5. For project-specific specialty fluids not yet in a pack (e.g. chemical injection or RO reclaim), use systemKind: "other" on the connector and customize the system name / lineCode on the mep_system.
 
@@ -650,10 +954,10 @@ Task: energyplus thermal envelope
 Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.
 
 1. Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.
-2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.
+2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`, or for a saved layer set (an add-on's or the model's own) with `building.assemblyThermal(ctx, layerSetId)`. A project's own materials and assemblies (`rendering.defineMaterial`, `rendering.defineLayerSet`) feed the same calc and the EnergyPlus compile.
 3. Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === "air_boundary"`), and multi-story Open-to-Below voids (`space.role: "void_open_to_below"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).
 4. Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).
-5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: "energyplus_native"` with provenance.
+5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so solved coil loads with outdoor air write back as `calculationMethod: "energyplus_native"` with provenance. Read each space's `loadBasis` first: a room-only result (`"zone"`) or one with a `null` latent load is not written, and `writebackSkipped` says why.
 
 Uses: `building.inspectAssembly`, `building.assemblyThermal`, `building.materials`, `building.spaceBoundaries`, `building.envelopeAudit`, `building.siteLocation`, `mechanical.envelopeSchedule`, `mechanical.setSpaceThermalLoads`, `thermal.compileEpJson`, `thermal.exportEpJson`, `thermal.runEnergyPlus`
 

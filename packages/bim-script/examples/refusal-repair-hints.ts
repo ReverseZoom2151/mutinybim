@@ -8,6 +8,7 @@ export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["sheet"] },
   parameters: {},
+  notes: { publicNote: "Probe a level ID already in use on the synthetic Showcase and report the suggested action. No edits are saved." },
   run(ctx) {
     const level = ctx.model.levels()[0];
     const sheet = ctx.model.find("sheet-s101");
