@@ -10,17 +10,25 @@ export function knownOptionKeys<T extends object>(keys: Record<keyof T, true>): 
   return new Set(Object.keys(keys));
 }
 
-/** The option `key` most likely meant: the same letters in another case, else a near spelling (`widht` → `width`). A two-letter key only matches one letter away, so `to` never suggests `by`. */
-function closestOption(key: string, options: readonly string[]): string | undefined {
-  const lower = key.toLowerCase();
-  const sameCase = options.find((o) => o.toLowerCase() === lower);
-  if (sameCase) return sameCase;
-  const most = Math.min(4, Math.max(1, Math.floor(key.length / 3)));
-  return options
-    .filter((o) => Math.abs(o.length - key.length) <= most)
-    .map((o) => ({ o, d: editDistance(lower, o.toLowerCase(), { adjacentSwaps: true }) }))
-    .filter((x) => x.d <= most)
-    .sort((a, b) => a.d - b.d || a.o.localeCompare(b.o))[0]?.o;
+/** One spelling rule for kit option names and their accepted values. Keep the
+ * declared spelling, prefer exact case-insensitive matches and break ties by
+ * declaration order. Adjacent swaps count as one edit. */
+export function nearestOf<T extends string>(given: string, options: readonly T[]): T | null {
+  const lower = given.toLowerCase();
+  const threshold = Math.min(4, Math.max(1, Math.floor(lower.length / 3)));
+  let best: T | null = null;
+  let distance = threshold + 1;
+  for (const option of options) {
+    const candidate = option.toLowerCase();
+    if (candidate === lower) return option;
+    if (Math.abs(lower.length - candidate.length) >= distance) continue;
+    const edits = editDistance(lower, candidate, { adjacentSwaps: true });
+    if (edits < distance && edits < Math.max(lower.length, candidate.length)) {
+      best = option;
+      distance = edits;
+    }
+  }
+  return best;
 }
 
 /**
@@ -35,14 +43,21 @@ export function assertKnownOptions<T extends object>(
   allowed: ReadonlySet<string>,
   label: string,
 ): void {
-  const unknown = Object.entries(spec)
-    .filter(([key, value]) => value !== undefined && !allowed.has(key))
-    .map(([key]) => key);
-  if (unknown.length === 0) return;
+  // Reading a value here could run a getter twice, or mask the typo with a
+  // getter's own error. Only an explicitly undefined data property is absent.
+  const unknown: string[] = [];
+  for (const key of Object.keys(spec)) {
+    if (allowed.has(key)) continue;
+    const property = Object.getOwnPropertyDescriptor(spec, key);
+    if (property && "value" in property && property.value === undefined) continue;
+    unknown.push(key);
+  }
+  if (!unknown.length) return;
   const options = [...allowed];
   const each = unknown.map((key) => {
-    const near = closestOption(key, options);
-    return near ? `"${key}" (did you mean "${near}"?)` : `"${key}"`;
+    const near = nearestOf(key, options);
+    const name = JSON.stringify(key);
+    return near ? `${name} (did you mean ${JSON.stringify(near)}?)` : name;
   });
   throw new ScriptRunError(
     `Unknown ${label} option${unknown.length > 1 ? "s" : ""} ${each.join(", ")}. ` +

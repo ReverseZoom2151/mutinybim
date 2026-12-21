@@ -59,3 +59,26 @@ describe("unknown options name the closest real one", () => {
     expect(() => assertKnownOptions({ wall: "w1", widht: undefined }, knownOptionKeys<{ wall: string }>({ wall: true }), "door")).not.toThrow();
   });
 });
+
+describe("checking option names does not evaluate a script's properties", () => {
+  const keys = knownOptionKeys<{ width?: number }>({ width: true });
+
+  it("does not read known values before the helper uses them", () => {
+    const read = jest.fn(() => 5);
+    const spec = { get width() { return read(); } };
+    assertKnownOptions(spec, keys, "door");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("reports a misspelled accessor without invoking it", () => {
+    const spec = { get widht() { throw new Error("unexpected read"); } };
+    expect(() => assertKnownOptions(spec, keys, "door")).toThrow(/Unknown door option "widht" .*"width"/);
+  });
+
+  it("quotes multiple misspellings while keeping the refusal on a single line", () => {
+    const invalid = { 'wi"dth': 5, "width\nnext": null, spare: undefined };
+    expect(() => assertKnownOptions(invalid, keys, "door")).toThrow(
+      String.raw`Unknown door options "wi\"dth" (did you mean "width"?), "width\nnext". Use width.`,
+    );
+  });
+});
