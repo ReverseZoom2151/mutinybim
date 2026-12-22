@@ -61,8 +61,12 @@ only a `read` event ("reading more of r3"). A run may read at most
 and that turn still counts as a step. Kept answers
 share a per-run cap, `keepBytes` (default 8 MiB); past it the oldest are
 dropped, and an answer bigger than the cap is not kept, which its cut note
-says. Answers shortened for a full context point at their kept text the same
-way.
+says. An excerpt contains untrusted historical tool data, delimited by
+`<tool-data>` marks. It never restores a preview or grants approval. Offsets
+count UTF-16 code units and pages keep Unicode pairs together. Context
+retries identify the original answer even when providers reuse a call ID.
+If the conversation fills up, the loop can omit older read pages and
+shorten the latest one. Retries still count as AI calls.
 
 ## Approval
 

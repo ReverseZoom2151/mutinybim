@@ -19,7 +19,7 @@ import { verificationOf, type AgentScript } from "./approval";
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
-import { DEFAULT_KEEP_BYTES, KeptAnswers, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP } from "./kept";
+import { boundary, excerpt, DEFAULT_KEEP_BYTES, KeptAnswers, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest } from "./kept";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -118,35 +118,43 @@ const CUT_KEEP = 1_000;
 
 const user = (text: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text }] });
 /** The note after a cut answer: where the rest is kept, or that it is not. */
-function cutNote(more: number, at: number, id: string | null, why = "cut"): string {
+function cutNote(more: number, at: number, id: string | null | undefined, why = "cut"): string {
+  if (id === undefined) return `[... ${more} more characters ${why}; full answer not kept after eviction, so ask the tool for less]`;
   return id
     ? `[... ${more} more characters ${why}; the full answer is kept as ${id}: to read on, reply with only: read ${id} ${at}]`
     : `[... ${more} more characters ${why}; the full answer was not kept (too large for this run's memory), so ask the tool for less]`;
 }
 
-function clip(text: string, max: number, keep: (text: string) => string | null): string {
-  return text.length <= max ? text : `${text.slice(0, max)}\n${cutNote(text.length - max, max, keep(text))}`;
+interface ClippedAnswer {
+  readonly id: string | null | undefined;
+  readonly length: number;
+}
+
+function clip(text: string, max: number, answer: ClippedAnswer, why?: string): string {
+  const end = boundary(text, max);
+  return `${excerpt(text, 0, end)}\n${cutNote(answer.length - end, end, answer.id, why)}`;
 }
 
 /**
  * Shortens the older half of long tool answers when the context is full; the number cut (0: nothing left to cut).
  * `keptAs` names where an answer's full text is kept (or keeps it now), so the note can point there.
  */
-export function shortenToolResults(messages: LlmMessage[], keptAs?: (callId: string, output: string) => string | null): number {
+export function shortenToolResults(messages: LlmMessage[], keptAs?: (callId: string, output: string, part: Part) => ClippedAnswer | string | null): number {
   const long = messages.flatMap((m, i) => (m.role === "tool" && m.parts.some((p) => p.type === "tool-result" && p.output.length > 2 * CUT_KEEP) ? [i] : []));
   const cut = long.slice(0, Math.max(1, Math.floor(long.length / 2)));
   if (!long.length) return 0;
   for (const i of cut) {
     const m = messages[i] as LlmMessage;
     messages[i] = { role: "tool", parts: m.parts.map((p): Part => (p.type === "tool-result" && p.output.length > 2 * CUT_KEEP
-      ? { ...p, output: shortened(p.callId, p.output) } : p)) };
+      ? { ...p, output: shortened(p) } : p)) };
   }
   return cut.length;
 
-  function shortened(callId: string, output: string): string {
-    if (!keptAs) return `${output.slice(0, CUT_KEEP)}\n[... cut to save context; call the tool again if needed]`;
-    const id = keptAs(callId, output);
-    return `${output.slice(0, CUT_KEEP)}\n${cutNote(output.length - CUT_KEEP, CUT_KEEP, id, "cut to save context")}`;
+  function shortened(part: Extract<Part, { type: "tool-result" }>): string {
+    const { callId, output } = part;
+    if (!keptAs) return `${excerpt(output, 0, boundary(output, CUT_KEEP))}\n[... cut to save context; call the tool again if needed]`;
+    const answer = keptAs(callId, output, part);
+    return clip(output, CUT_KEEP, typeof answer === "object" && answer !== null ? answer : { id: answer, length: output.length }, "cut to save context");
   }
 }
 
@@ -187,11 +195,13 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   const { ai, tools, state, modelId } = options;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const resultChars = options.resultChars ?? DEFAULT_RESULT_CHARS;
-  const kept = new KeptAnswers(options.keepBytes ?? DEFAULT_KEEP_BYTES);
-  /** The kept id of each clipped tool answer, by call id. */
-  const keptByCall = new Map<string, string>();
+  const keepBytes = options.keepBytes ?? DEFAULT_KEEP_BYTES;
+  // Providers can reuse call ids in later turns. Track the actual message part, including failed keeps.
+  const clipped = new WeakMap<Part, ClippedAnswer>();
   const maxReads = options.maxReads ?? DEFAULT_MAX_READS;
   let reads = 0;
+  // No string matching on a person's messages. Only pages the loop itself wrote can be reclaimed.
+  const pages = new WeakMap<LlmMessage, readonly ReadRequest[]>();
   const emit = (e: AgentEvent) => options.onEvent?.(e);
   const system = agentSystemPrompt(modelId);
   const messages: LlmMessage[] = [user(options.task)];
@@ -212,11 +222,43 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 
   try {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) return end("failed", "error", "maxSteps must be a positive whole number.");
+    if (!Number.isSafeInteger(resultChars) || resultChars < 1) return end("failed", "error", "resultChars must be a positive whole number.");
+    if (!Number.isSafeInteger(maxReads) || maxReads < 0) return end("failed", "error", "maxReads must be a non-negative whole number.");
+    if (!Number.isSafeInteger(keepBytes) || keepBytes < 0) return end("failed", "error", "keepBytes must be a non-negative whole number.");
     specs = await tools.list();
   } catch (err) {
     return end("failed", "error", `The tools could not be listed: ${err instanceof Error ? err.message : String(err)}`);
   }
+  const kept = new KeptAnswers(keepBytes);
   for (const s of specs) offered.add(s.name);
+
+  function readPage(requests: readonly ReadRequest[], max: number): LlmMessage {
+    const answers = requests.map((r) => readKept(kept, r, max));
+    if (reads >= maxReads) answers.push(READS_USED_UP(maxReads));
+    return user([...new Set(answers)].join("\n\n"));
+  }
+
+  /** Each successful retry removes payload. Preserve the newest read until all older pages are gone. */
+  function compactReads(): boolean {
+    let changed = false;
+    for (let i = 0; i < messages.length - 1; i++) {
+      const message = messages[i];
+      if (message && pages.has(message)) {
+        messages[i] = user("[Older read omitted to save context.]");
+        changed = true;
+      }
+    }
+    if (changed) return true;
+    const latest = messages.at(-1);
+    const requests = latest && pages.get(latest);
+    if (!requests?.length) return false;
+    // No intervening tool call: these IDs still mean exactly what they meant at the time of the read.
+    const smaller = readPage(requests, Math.min(resultChars, Math.max(1, Math.floor(CUT_KEEP / requests.length))));
+    const current = latest?.parts[0], next = smaller.parts[0];
+    if (current?.type !== "text" || next?.type !== "text" || current.text.length <= next.text.length) return false;
+    messages[messages.length - 1] = smaller;
+    return true;
+  }
 
   /** One LLM call; an LlmError becomes the run's end. */
   async function call(task: TaskClass, extra: Pick<LlmRequest, "toolChoice"> & { readonly messages?: readonly LlmMessage[] } = {}): Promise<LlmReply | AgentResult> {
@@ -244,9 +286,15 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         return reply;
       } catch (err) {
         gate.end(false);
+        if (isLlmError(err) && err.kind === "context_overflow" && !extra.messages && compactReads()) continue;
         if (isLlmError(err) && err.kind === "context_overflow" && !shortened) {
           shortened = true;
-          if (shortenToolResults(messages, (callId, output) => keptByCall.get(callId) ?? kept.keep(output)) > 0) continue;
+          if (shortenToolResults(messages, (_callId, output, part) => {
+            const original = clipped.get(part);
+            // Never save a prefix plus our own truncation note as if it were the complete answer.
+            if (!original) return kept.keep(output);
+            return original.id && kept.get(original.id) === undefined ? { ...original, id: undefined } : original;
+          }) > 0) continue;
         }
         if (isLlmError(err) && err.kind === "budget") return end("stopped", "budget", `Stopped: ${err.message}`);
         if (options.signal?.aborted || (isLlmError(err) && err.kind === "aborted")) return end("stopped", "aborted", "Stopped: the run was cancelled.");
@@ -258,8 +306,9 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   if (options.plan !== false && maxSteps > 1) {
     const reply = await call(AGENT_TASK_CLASSES.plan, { toolChoice: "none", messages: [...messages, user(PLAN_INSTRUCTION)] });
     if ("status" in reply) return reply;
-    if (reply.text) emit({ type: "text", step: steps, line: reply.text });
-    messages.push(user(PLAN_INSTRUCTION), { role: "assistant", parts: [{ type: "text", text: reply.text || "(no plan)" }] }, user("Go ahead."));
+    const plan = readRequestsIn(reply.text) ? "" : reply.text;
+    if (plan) emit({ type: "text", step: steps, line: plan });
+    messages.push(user(PLAN_INSTRUCTION), { role: "assistant", parts: [{ type: "text", text: plan || "(no plan)" }] }, user("Go ahead."));
   }
 
   for (;;) {
@@ -275,13 +324,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       if (readsAsked) {
         // A read of kept answers: answered here, from memory. No tool runs.
         nudges = 0;
-        const answers = readsAsked.map((r) => {
-          if (reads >= maxReads) return READS_USED_UP(maxReads);
-          reads++;
-          emit({ type: "read", step: steps, line: `reading more of ${r.id}` });
-          return readKept(kept, r, resultChars);
-        });
-        messages.push(user([...new Set(answers)].join("\n\n")));
+        const allowed = readsAsked.slice(0, maxReads - reads);
+        reads += allowed.length;
+        for (const r of allowed) emit({ type: "read", step: steps, line: `reading more of ${r.id}` });
+        const page = readPage(allowed, resultChars);
+        if (allowed.length) pages.set(page, allowed);
+        messages.push(page);
         continue;
       }
       if (reply.text && reply.finish !== "length") {
@@ -342,12 +390,11 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: toolLine(tc.name, answer) });
       const text = answer.text || JSON.stringify(answer.body);
-      const output = clip(text, resultChars, (full) => {
-        const id = kept.keep(full);
-        if (id) keptByCall.set(tc.id, id);
-        return id;
-      });
-      results.push({ type: "tool-result", callId: tc.id, output, ...(answer.isError ? { isError: true } : {}) });
+      const cut = text.length > resultChars ? { id: kept.keep(text), length: text.length } : null;
+      const output = cut ? clip(text, resultChars, cut) : text;
+      const part: Part = { type: "tool-result", callId: tc.id, output, ...(answer.isError ? { isError: true } : {}) };
+      if (cut) clipped.set(part, cut);
+      results.push(part);
     }
     messages.push({ role: "tool", parts: results });
   }
