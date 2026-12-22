@@ -6,6 +6,7 @@
 // built from the apply records alone. The read never changes the model and never undoes a saved edit; when it fails
 // or disagrees, the summary says so in plain words.
 
+import { normalizeBranchModelArgs } from "@permitzip/bim-mcp";
 import { isObject } from "./record";
 import type { AgentTools } from "./tools";
 
@@ -19,6 +20,9 @@ const NAMED_IDS = 5;
 
 /** What one saved apply said it changed: from the preview's apply_with.args and the saved answer. */
 export interface ApplyEvidence {
+  /** A receipt may never redirect verification to a different line. */
+  readonly invalidTarget?: true;
+  readonly otherWrites?: true;
   readonly projectId: string | null;
   readonly branch: string | null;
   /** The area the preview ran on (apply_with.args level and zone), when it was one level or zone: the read loads only that. */
@@ -79,12 +83,37 @@ function named(ids: readonly string[]): string {
   return ids.length <= NAMED_IDS ? ids.join(", ") : `${ids.slice(0, NAMED_IDS).join(", ")} and ${ids.length - NAMED_IDS} more`;
 }
 
+// Pin the read to the preview, even if another session has since checked
+// out a different branch. A conflicting receipt is not a routing hint.
+function readTarget(args: Record<string, unknown>, body: Record<string, unknown>): Pick<ApplyEvidence, "branch" | "invalidTarget"> {
+  const invalid = { branch: null, invalidTarget: true } as const;
+  const line = (model_id: string, branch?: string) => normalizeBranchModelArgs({ model_id, ...(branch ? { branch } : {}) });
+  try {
+    if (typeof args.model_id !== "string" || (args.branch !== undefined && typeof args.branch !== "string")) return invalid;
+    const target = line(args.model_id, args.branch);
+    const branch = target.branch ?? "main";
+    const matches = (id: unknown) => {
+      if (typeof id !== "string") return false;
+      const other = line(id);
+      return other.model_id === target.model_id && (!other.branch || other.branch === branch);
+    };
+    if (body.model_id !== undefined && !matches(body.model_id)) return invalid;
+    if (body.project_id !== undefined && body.project_id !== args.project_id) return invalid;
+    if (body.branch !== undefined && (isObject(body.branch) ? body.branch.id : body.branch) !== branch) return invalid;
+    if (body.landed_on !== undefined) {
+      const at = body.landed_on;
+      if (!isObject(at) || !matches(at.model_id) || (isObject(at.branch) ? at.branch.id : at.branch) !== branch) return invalid;
+    }
+    return { branch: target.model_id === args.model_id ? branch : null };
+  } catch { return invalid; }
+}
+
 /** The evidence of a saved apply: what its arguments (the preview's apply_with.args) and its answer name. */
 export function applyEvidence(args: Record<string, unknown>, body: Record<string, unknown>): ApplyEvidence {
   const c = args.changes;
   const writes = isObject(body.confirmedWrites) ? body.confirmedWrites : null;
   const receipt = isObject(body.action_receipt) ? body.action_receipt : null;
-  const records = [receipt?.expected, receipt?.actual].flatMap((side) => {
+  const records = [receipt?.actual].flatMap((side) => {
     const model = isObject(side) && isObject(side.model) ? side.model : null;
     return model && isObject(model.records) ? strings(model.records.ids) : [];
   });
@@ -92,10 +121,14 @@ export function applyEvidence(args: Record<string, unknown>, body: Record<string
   const changedIds = [...new Set([...strings(body.changedIds), ...strings(writes?.updatedIds), ...(removedIds ?? []), ...records])];
   const text = (v: unknown) => (typeof v === "string" ? v : null);
   return {
-    projectId: text(args.project_id), branch: text(args.branch), level: text(args.level), zone: text(args.zone),
+    ...readTarget(args, body),
+    ...(writes && (writes.modelSettingsChanged || strings(writes.addedConnectionIds).length || strings(writes.removedConnectionIds).length)
+      ? { otherWrites: true as const } : {}),
+    projectId: text(args.project_id), level: text(args.level), zone: text(args.zone),
     changes: isObject(c) ? { creates: count(c.creates), edits: count(c.edits), deletes: count(c.deletes) } : null,
     changedIds,
-    changedIdCount: Math.max(changedIds.length, count(body.changedIdCount)),
+    changedIdCount: Math.max(changedIds.length, count(body.changedIdCount),
+      Math.max(count(writes?.updatedIdsCount), strings(writes?.updatedIds).length) + Math.max(count(writes?.removedIdsCount), removedIds?.length ?? 0)),
     removedIds,
   };
 }
@@ -114,9 +147,12 @@ type Expect = "present" | "absent" | "either";
 /** The read-back's arguments and what each id should read as, from the saved applies in order (a later one wins). */
 function plan(landed: readonly Landed[]) {
   const last = landed.at(-1) as Landed;
-  // The read loads only the area the previews ran on, when every saved apply ran on the same one; otherwise the model.
-  const areaOf = (a: Landed) => `${a.evidence?.level ?? ""}\u0000${a.evidence?.zone ?? ""}`;
-  const oneArea = (last.evidence?.level ?? null) !== null && landed.every((a) => areaOf(a) === areaOf(last));
+  // An edit on another branch must never widen this line's read scope.
+  const onTarget = (a: Landed) => a.evidence && !a.evidence.invalidTarget && a.modelId === last.modelId &&
+    a.evidence.branch === last.evidence?.branch && a.evidence.projectId === last.evidence?.projectId;
+  const sameLine = landed.filter(onTarget);
+  const oneArea = (last.evidence?.level ?? null) !== null && sameLine.every(a =>
+    a.evidence?.level === last.evidence?.level && a.evidence?.zone === last.evidence?.zone);
   const target = {
     modelId: last.modelId, projectId: last.evidence?.projectId ?? null, branch: last.evidence?.branch ?? null,
     level: oneArea ? last.evidence?.level ?? null : null, zone: oneArea ? last.evidence?.zone ?? null : null,
@@ -127,13 +163,14 @@ function plan(landed: readonly Landed[]) {
   for (const a of landed) {
     const e = a.evidence;
     const rev = a.revision === null ? "A saved apply" : `Rev ${a.revision}`;
-    if (a.modelId !== target.modelId || (e?.branch ?? null) !== target.branch || (e?.projectId ?? null) !== target.projectId) {
+    if (!e || !onTarget(a)) {
       unverified.push(`${rev}: not read back (it landed on another model or branch than the last apply)`);
       continue;
     }
-    if (!e) continue;
-    const total = e.changes ? e.changes.creates + e.changes.edits + e.changes.deletes : 0;
-    if (!e.changedIds.length && total > 0) unverified.push(`${rev}: the save named no element ids, so its ${plural(total, "change")} could not be read back`);
+    if (e.otherWrites) unverified.push(`${rev}: connections or model settings are outside the element read`);
+    if (a.revision === null || !Number.isSafeInteger(a.revision) || a.revision < 0) unverified.push("The save gave no usable revision");
+    if (!e.changedIds.length) unverified.push(`${rev}: the save named no changed element ids`);
+
     if (e.changedIdCount > e.changedIds.length) unverified.push(`${rev}: ${plural(e.changedIdCount - e.changedIds.length, "more changed element")} not listed by the save, so not read back`);
     const removed = new Set(e.removedIds ?? []);
     const deletes = e.changes?.deletes ?? 0;
@@ -146,16 +183,24 @@ function plan(landed: readonly Landed[]) {
     unverified.push(`${plural(ids.length - READ_BACK_MAX_IDS, "changed element")} not read back (one read-back reads at most ${READ_BACK_MAX_IDS})`);
     for (const id of ids.slice(READ_BACK_MAX_IDS)) expect.delete(id);
   }
-  return { target, expect, unverified, eitherDeletes };
+  return { target, expect, unverified, eitherDeletes, sameLine };
 }
 
-async function within<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms); });
+class ReadTimeout extends Error {}
+
+async function within<T>(work: (signal: AbortSignal) => Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const timeout = setTimeout(cancel, ms);
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
-    return await Promise.race([work, late]);
+    const stopped = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener("abort", () => reject(new ReadTimeout(`no answer within ${ms} ms`)), { once: true });
+    });
+    return await Promise.race([work(controller.signal), stopped]);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", cancel);
   }
 }
 
@@ -171,7 +216,7 @@ export async function readBackOutcome(applies: readonly (Landed & { readonly lan
   const landed = applies.filter((a) => a.landed);
   if (!landed.length) return { applied: [], verified: [], unverified: [], readBack: null };
   const applied = landed.map(appliedLine);
-  const { target, expect, unverified, eitherDeletes } = plan(landed);
+  const { target, expect, unverified, eitherDeletes, sameLine } = plan(landed);
   const ids = [...expect.keys()];
   const skip = (status: "failed" | "skipped", why: string): AgentOutcome => ({
     applied, verified: [], unverified: landed.map((a) => `${a.revision === null ? "A saved apply" : `Rev ${a.revision}`}: not read back (${why})`),
@@ -179,6 +224,9 @@ export async function readBackOutcome(applies: readonly (Landed & { readonly lan
   });
   if (options.signal?.aborted) return skip("skipped", "the run was cancelled");
   if (!options.offered.has(READ_BACK_TOOL)) return skip("skipped", `this tool server does not offer ${READ_BACK_TOOL}`);
+
+  if (!landed.at(-1)?.evidence || landed.at(-1)?.evidence?.invalidTarget) return skip("skipped", "the save target could not be verified");
+  if (!ids.length) return skip("skipped", "the save named no element ids");
 
   const args: Record<string, unknown> = {
     ...(target.projectId !== null ? { project_id: target.projectId } : {}),
@@ -188,34 +236,56 @@ export async function readBackOutcome(applies: readonly (Landed & { readonly lan
   };
   let body: Record<string, unknown>;
   try {
-    const answer = await within(tools.call(READ_BACK_TOOL, args), options.timeoutMs ?? READ_BACK_TIMEOUT_MS);
-    if (answer.isError) return skip("failed", `the read failed: ${(typeof answer.body.message === "string" ? answer.body.message : answer.text).slice(0, 200)}`);
+    const answer = await within(signal => tools.call(READ_BACK_TOOL, args, undefined, signal), options.timeoutMs ?? READ_BACK_TIMEOUT_MS, options.signal);
+    if (options.signal?.aborted) return skip("skipped", "the run was cancelled");
+    if (answer.isError) return skip("failed", "the read tool refused or failed");
     body = answer.body;
   } catch (err) {
-    return skip("failed", `the read failed: ${err instanceof Error ? err.message : String(err)}`);
+    if (options.signal?.aborted) return skip("skipped", "the run was cancelled");
+    return skip("failed", err instanceof ReadTimeout ? `the read failed: ${err.message}` : "the read failed");
   }
   const revision = typeof body.revision === "number" ? body.revision : null;
-  if (revision === null || !Array.isArray(body.rows)) return skip("failed", "the read returned no revision or rows");
-  const present = new Set(body.rows.flatMap((r) => (isObject(r) && typeof r.id === "string" ? [r.id] : [])));
+  if (revision === null || !Number.isSafeInteger(revision) || revision < 0 || !Array.isArray(body.rows)) return skip("failed", "the read returned no revision or rows");
+  if ((body.status !== undefined && body.status !== "ok") || readTarget(args, body).invalidTarget) {
+    return skip("failed", "the read did not confirm the requested target");
+  }
+  const present = new Set<string>();
+  for (const row of body.rows) {
+    if (!isObject(row) || typeof row.id !== "string" || !expect.has(row.id) || present.has(row.id)) {
+      return skip("failed", "the read returned unexpected element ids");
+    }
+    present.add(row.id);
+  }
+  if (body.total !== undefined && body.total !== present.size) return skip("failed", "the read returned incomplete rows");
 
   const verified: string[] = [];
   const contradicts: string[] = [];
-  for (const a of landed) {
-    if (a.revision === null) continue;
+  for (const a of sameLine) {
+    if (a.revision === null || !Number.isSafeInteger(a.revision) || a.revision < 0) continue;
     if (revision >= a.revision) verified.push(`Rev ${a.revision} is in the model${revision > a.revision ? ` (read at Rev ${revision})` : ""}`);
     else contradicts.push(`Rev ${a.revision}: the read returned Rev ${revision}, an older revision`);
   }
+  // Rows from an older revision cannot verify a later edit, even if an
+  // element with the same id happened to exist before it.
+  if (contradicts.length) return {
+    applied, verified: [], unverified: [...contradicts, ...unverified],
+    readBack: { tool: READ_BACK_TOOL, status: "disagrees", revision, ids: ids.length, note: null },
+  };
   const by = (want: Expect, there: boolean) => ids.filter((id) => expect.get(id) === want && present.has(id) === there);
   const [found, missing, gone, still] = [by("present", true), by("present", false), by("absent", false), by("absent", true)];
   if (found.length) verified.push(`${plural(found.length, "changed element")} present (${named(found)})`);
-  if (gone.length) verified.push(`${plural(gone.length, "removed element")} gone (${named(gone)})`);
-  if (missing.length) contradicts.push(`${plural(missing.length, "changed element")} not found on read-back (${named(missing)})`);
+  // A scoped query cannot distinguish a deletion from a move off the level.
+  const missingReport = target.level === null ? contradicts : unverified;
+  if (gone.length && target.level !== null) unverified.push("Absence from this level does not prove removal.");
+  else if (gone.length) verified.push(`${plural(gone.length, "removed element")} gone (${named(gone)})`);
+  if (missing.length) missingReport.push(`${plural(missing.length, "changed element")} not found on read-back (${named(missing)})`);
   if (still.length) contradicts.push(`${plural(still.length, "removed element")} still in the model (${named(still)})`);
   const either = ids.filter((id) => expect.get(id) === "either");
   if (either.length) {
     const absent = either.filter((id) => !present.has(id));
     const line = `${plural(either.length - absent.length, "changed element")} present and ${absent.length} gone, of which the preview said ${eitherDeletes} ${eitherDeletes === 1 ? "is a delete" : "are deletes"}`;
-    if (absent.length === eitherDeletes) verified.push(line);
+    if (target.level !== null) unverified.push("Filtered rows do not prove which elements were removed.");
+    else if (absent.length === eitherDeletes) unverified.push(line + " (removed ids unknown)");
     else contradicts.push(line);
   }
   return {

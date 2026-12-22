@@ -171,14 +171,9 @@ function toolLine(name: string, answer: ToolAnswer): string {
  * was saved, the model is read back once and the result's outcome says what that read confirmed.
  */
 export async function runAgent(options: AgentOptions): Promise<AgentResult> {
-  const result = await runLoop(options);
+  const offered = new Set<string>();
+  const result = await runLoop(options, offered);
   if (!result.applies.some((a) => a.landed)) return { ...result, outcome: { applied: [], verified: [], unverified: [], readBack: null } };
-  let offered: ReadonlySet<string>;
-  try {
-    offered = new Set((await options.tools.list()).map((t) => t.name));
-  } catch {
-    offered = new Set();
-  }
   const outcome = await readBackOutcome(result.applies, options.tools, {
     offered, ...(options.readBackMs !== undefined ? { timeoutMs: options.readBackMs } : {}), ...(options.signal ? { signal: options.signal } : {}),
   });
@@ -189,7 +184,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 
 type LoopResult = Omit<AgentResult, "outcome">;
 
-async function runLoop(options: AgentOptions): Promise<LoopResult> {
+async function runLoop(options: AgentOptions, offered: Set<string>): Promise<LoopResult> {
   const { ai, tools, state, modelId } = options;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const resultChars = options.resultChars ?? DEFAULT_RESULT_CHARS;
@@ -199,7 +194,6 @@ async function runLoop(options: AgentOptions): Promise<LoopResult> {
   const applies: AgentApply[] = [];
   const library: LibraryWrite[] = [];
   const toolCalls: { step: number; name: string; ok: boolean; status: string | null }[] = [];
-  const offered = new Set<string>();
   let specs: readonly ToolSpec[] = [];
   let steps = 0;
   let nudges = 0;

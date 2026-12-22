@@ -9,7 +9,7 @@
 import path from "node:path";
 import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import {
-  agentAiClient, askPerson, outcomeLine, READ_BACK_TOOL, readBackOutcome, runAgent, startLocalAgent,
+  agentAiClient, applyEvidence, askPerson, outcomeLine, READ_BACK_TOOL, readBackOutcome, runAgent, startLocalAgent,
   type AgentTools, type ApplyEvidence, type LocalAgent, type ToolAnswer,
 } from "../src";
 import { addLevelTurns, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
@@ -138,7 +138,7 @@ describe("read-back after the last apply", () => {
     expect(apply.evidence).toMatchObject({ changes: { creates: 60, edits: 0, deletes: 0 }, changedIdCount: 60 });
     const named = apply.evidence!.changedIds;
     expect(named).toHaveLength(50);
-    expect(reads).toEqual([{ project_id: "local", model_id: MODEL, ids: named, limit: 50 }]);
+    expect(reads).toEqual([{ project_id: "local", model_id: MODEL, branch: "main", ids: named, limit: 50 }]);
     expect(result.outcome).toMatchObject({
       verified: [`Rev ${apply.revision} is in the model`, expect.stringMatching(/^50 changed elements present \(level-\w+, .* and 45 more\)$/)],
       unverified: [`Rev ${apply.revision}: 10 more changed elements not listed by the save, so not read back`],
@@ -158,7 +158,7 @@ describe("read-back after the last apply", () => {
 
     const { result, reads } = await addLevel(narrow);
     expect(reads).toHaveLength(1);
-    expect(Object.keys(reads[0]!).sort()).toEqual(["ids", "limit", "model_id", "project_id"]);
+    expect(Object.keys(reads[0]!).sort()).toEqual(["branch", "ids", "limit", "model_id", "project_id"]);
     expect(result.outcome.readBack).toMatchObject({ status: "confirmed", ids: 1 });
   });
 
@@ -218,7 +218,9 @@ describe("readBackOutcome", () => {
 
   it("counts deletes the save did not name, and never claims what it could not read", async () => {
     const del = { landed: true, modelId: "m", revision: 3, evidence: evidence({ changes: { creates: 1, edits: 0, deletes: 1 }, changedIds: ["n", "old"], changedIdCount: 2 }) };
-    expect((await readBackOutcome([del], reading(3, ["n"]), { offered })).verified).toContain("1 changed element present and 1 gone, of which the preview said 1 is a delete");
+    const ambiguous = await readBackOutcome([del], reading(3, ["n"]), { offered });
+    expect(ambiguous.readBack?.status).toBe("partial");
+    expect(ambiguous.unverified).toContain("1 changed element present and 1 gone, of which the preview said 1 is a delete (removed ids unknown)");
     expect((await readBackOutcome([del], reading(3, ["n", "old"]), { offered })).unverified).toEqual(["2 changed elements present and 0 gone, of which the preview said 1 is a delete"]);
 
     const cut = { landed: true, modelId: "m", revision: 3, evidence: evidence({ changes: { creates: 300, edits: 0, deletes: 0 }, changedIds: ["x"], changedIdCount: 300 }) };
@@ -226,10 +228,70 @@ describe("readBackOutcome", () => {
     expect(partial.unverified).toEqual(["Rev 3: 299 more changed elements not listed by the save, so not read back"]);
     expect(partial.readBack?.status).toBe("partial");
     const old = await readBackOutcome([cut], reading(2, ["x"]), { offered });
+    expect(old.verified).toEqual([]);
     expect(old.unverified).toContain("Rev 3: the read returned Rev 2, an older revision");
 
     const none = await readBackOutcome([cut], reading(3, []), { offered: new Set() });
     expect(none.readBack).toMatchObject({ status: "skipped", note: `this tool server does not offer ${READ_BACK_TOOL}` });
     expect(outcomeLine(none)).toMatch(/^Not verified: the edit was saved, but the model was not read back/);
+  });
+
+  it("does not verify another branch's revision or infer a deletion from a scoped read", async () => {
+    const a = { landed: true, modelId: "m", revision: 3, evidence: evidence({ branch: "one", changedIds: ["x"], changedIdCount: 1 }) };
+    const b = { ...a, revision: 4, evidence: evidence({ branch: "two", level: "L1", changedIds: ["x"], removedIds: ["x"], changedIdCount: 1 }) };
+    const o = await readBackOutcome([a, b], reading(4, []), { offered });
+    expect(o.readBack?.status).toBe("partial");
+    expect(o.verified).toEqual(["Rev 4 is in the model"]);
+    expect(o.unverified).toEqual([expect.stringContaining("Rev 3: not read back"), expect.stringContaining("does not prove removal")]);
+  });
+
+  it("skips conflicting targets and missing ids, and never widens a narrow read", async () => {
+    const call = jest.fn(reading(2, ["a"]).call);
+    const tools = { ...reading(2, []), call };
+    const args = { model_id: "m", branch: "one" };
+    for (const saved of [
+      { changedIds: ["a"], landed_on: { model_id: "m~two", branch: { id: "two" } } },
+      { changedIds: ["a"], model_id: "elsewhere" },
+      { action_receipt: { expected: { model: { records: { ids: ["only-predicted"] } } } } },
+    ]) {
+      const a = { landed: true, modelId: "m", revision: 2, evidence: applyEvidence(args, saved) };
+      expect((await readBackOutcome([a], tools, { offered })).readBack?.status).toBe("skipped");
+    }
+    expect(call).not.toHaveBeenCalled();
+    const saved = { changedIds: ["a"], landed_on: { model_id: "m~one", branch: { id: "one" } } };
+    const a = { landed: true, modelId: "m", revision: 2, evidence: applyEvidence(args, saved) };
+    expect((await readBackOutcome([a], tools, { offered })).readBack?.status).toBe("confirmed");
+    expect(call.mock.calls[0]?.[1]).toEqual({ model_id: "m", branch: "one", ids: ["a"], limit: 1 });
+  });
+
+  it("rejects stale scope, incomplete rows and failures with a plausible revision", async () => {
+    const a = { landed: true, modelId: "m", revision: 2, evidence: evidence({ changedIds: ["a"], changedIdCount: 1, removedIds: ["a"] }) };
+    for (const bad of [{ model_id: "other" }, { branch: "other" }, { total: 1 }, { status: "refused" }, { rows: [{ id: "z" }] }, { revision: Infinity }]) {
+      const tools = { ...reading(2, []), call: async () => ({ body: { revision: 2, rows: [], ...bad }, text: "", isError: false }) };
+      const o = await readBackOutcome([a], tools, { offered });
+      expect(o.readBack?.status).toBe("failed");
+      expect(o.verified).toEqual([]);
+    }
+  });
+
+  it("cancels an in-flight read, never verifies a late result and never calls again", async () => {
+    const abort = new AbortController();
+    const a = { landed: true, modelId: "m", revision: 2, evidence: evidence({ changedIds: ["a"], changedIdCount: 1 }) };
+    let calls = 0;
+    let propagated = false;
+    const tools: AgentTools = {
+      ...reading(2, []),
+      async call(_name, _args, _meta, signal) {
+        calls++;
+        abort.abort();
+        propagated = Boolean(signal?.aborted);
+        return { body: { revision: 2, rows: [{ id: "a" }] }, text: "", isError: false };
+      },
+    };
+    const o = await readBackOutcome([a], tools, { offered, signal: abort.signal });
+    expect(o.readBack?.status).toBe("skipped");
+    expect(o.verified).toEqual([]);
+    expect(calls).toBe(1);
+    expect(propagated).toBe(true);
   });
 });
