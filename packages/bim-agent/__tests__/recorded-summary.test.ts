@@ -44,3 +44,14 @@ it("accepts a firm library receipt or a read-only revision without spending anot
   const read = "Nothing was saved; the model remains at Rev 1.";
   expect((await run([{ text: read }], {})).message).toBe(read);
 });
+
+it("keeps earlier library and unconfirmed save receipts after three cut-off replies", async () => {
+  const cut = { ...apply, finish: "length" };
+  const library = await run([{ tool: "bim_save_part_type", args: {} }, cut, cut, cut], { status: "saved" });
+  expect(library.message).toContain("Firm library: 1 of 1 requests confirmed in full");
+  expect(library.applies).toEqual([]);
+  const pending = await run([preview, apply, cut, cut, cut], { status: "pending", waiting_for: "approval" });
+  expect(pending.applies).toHaveLength(1);
+  expect(pending.message).toContain("unconfirmed");
+  expect(pending.message).not.toContain("Nothing landed");
+});
