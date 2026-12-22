@@ -46,9 +46,14 @@ Routing, fallbacks and budgets are `bim-ai`'s router: give it a route for
 `plan`, `script` and `review`, or a `default`. A spent token or money budget
 stops the run cleanly (`status: "stopped"`, `reason: "budget"`) with every
 receipt so far. A step limit does the same (`reason: "steps"`). A full context
-shortens older tool answers once and retries. The summary is checked against
-the apply records: a save or revision they do not show gets one request to
-correct it. The rewrite cannot call tools. If the claim stands, the recorded
+shortens older tool answers once and retries.
+
+If the provider cuts off a reply at the output limit, no tool call from that
+reply runs. The agent asks for a shorter reply and stops after three
+consecutive cut-offs with tool calls. A complete reply resets the count.
+
+The agent checks the summary against the apply records. It requests one
+correction for a save or revision missing from those records. The rewrite cannot call tools. If the claim stands, the recorded
 outcome replaces it. Unknown results require checking the model before retrying.
 This checks common English claims in the final summary. Live text is provisional.
 
