@@ -11,7 +11,9 @@ tool call.
   their public exports (`__tests__/layer-guard.test.ts`).
 - **No new MCP tool.** It is a caller of the core pack. It never offers the
   legacy pack switch, and refuses a server with more than the core budget.
-- **Private for now** (`"private": true`).
+- **Published with the other packages.** Tagged releases put it on GitHub
+  Packages like every other `@permitzip/bim-*` package
+  ([docs/RELEASING.md](../../docs/RELEASING.md)).
 
 ## Use
 

@@ -11,7 +11,9 @@ two `fetch` adapters, a client with retries, a rule-based router, and receipts.
   the authority never import it.
 - **Not an MCP tool.** It adds no tool. An agent built on it calls the
   existing core tools.
-- **Private for now** (`"private": true`) until the API settles.
+- **Published with the other packages.** Tagged releases put it on GitHub
+  Packages like every other `@permitzip/bim-*` package
+  ([docs/RELEASING.md](../../docs/RELEASING.md)).
 
 Naming: in MutinyBIM "model" means the building model and "provider" the login
 system. So this package says LLM or AI, `aiVendor` for the company serving the
