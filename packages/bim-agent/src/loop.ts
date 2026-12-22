@@ -13,7 +13,7 @@
 // Every apply carries the run's AgentRun in its request `_meta`; the host's approval gate decides (see approval.ts).
 // The loop never approves anything itself.
 
-import { fallbackSummary, overstatesSaves, savedOutcome, uncertainApply } from "./summary";
+import { fallbackSummary, overstatesSaves, savedOutcome, uncertainApply, type LibraryWrite } from "./summary";
 export { overstatesSaves, savedOutcome } from "./summary";
 import { isObject } from "./record";
 import { isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
@@ -166,6 +166,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   const system = agentSystemPrompt(modelId);
   const messages: LlmMessage[] = [user(options.task)];
   const applies: AgentApply[] = [];
+  const library: LibraryWrite[] = [];
   const toolCalls: { step: number; name: string; ok: boolean; status: string | null }[] = [];
   const offered = new Set<string>();
   let specs: readonly ToolSpec[] = [];
@@ -230,7 +231,11 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 
   for (;;) {
     if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
-    if (steps >= maxSteps) return end("stopped", "steps", `Stopped after ${steps} AI calls, the most this run may make. ${applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed."}`);
+    if (steps >= maxSteps) {
+      const outcome = library.length || applies.some((a) => uncertainApply(a) || a.status === "pending")
+        ? savedOutcome(applies, library) : applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed.";
+      return end("stopped", "steps", `Stopped after ${steps} AI calls, the most this run may make. ${outcome}`);
+    }
     const reply = await call(afterApply ? AGENT_TASK_CLASSES.review : AGENT_TASK_CLASSES.script);
     if ("status" in reply) return reply;
     afterApply = false;
@@ -239,28 +244,30 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     if (!reply.toolCalls.length) {
       if (reply.text && reply.finish !== "length") {
         let message = reply.text;
-        if (overstatesSaves(message, applies)) {
-          const facts = savedOutcome(applies);
-          message = fallbackSummary(applies);
+        if (overstatesSaves(message, applies, library)) {
+          const facts = savedOutcome(applies, library);
+          message = fallbackSummary(applies, library);
           if (steps < maxSteps) {
             messages.push(user(`Your summary does not match the apply records. ${facts} Rewrite the summary to say only what was saved, without calling a tool.`));
             // A correction is terminal. Providers can ignore tool_choice, so
             // never dispatch calls (even a previously previewed apply) here.
             const rewrite = await call(AGENT_TASK_CLASSES.review, { toolChoice: "none" });
             if ("status" in rewrite) return { ...rewrite, message: `${rewrite.message}\n\n${message}` };
-            if (!rewrite.toolCalls.length && rewrite.finish === "stop" && rewrite.text.trim() && !overstatesSaves(rewrite.text, applies)) {
+            if (!rewrite.toolCalls.length && rewrite.finish === "stop" && rewrite.text.trim() && !overstatesSaves(rewrite.text, applies, library)) {
               message = rewrite.text;
             }
           }
         }
         // A partial or unconfirmed result matters even when the prose is silent about it.
-        if ((applies.some(uncertainApply) || (applies.some((a) => a.landed) && applies.some((a) => !a.landed))) && !message.startsWith(savedOutcome(applies))) {
-          message += `\n\n${savedOutcome(applies)}`;
+        const incomplete = applies.some((a) => uncertainApply(a) || a.status === "pending") ||
+          library.some((status) => status !== "saved") || (applies.some((a) => a.landed) && applies.some((a) => !a.landed));
+        if (incomplete && !message.startsWith(savedOutcome(applies, library))) {
+          message += `\n\n${savedOutcome(applies, library)}`;
         }
         emit({ type: "text", step: steps, line: message });
         return end("done", "finished", message);
       }
-      if (nudges >= MAX_NUDGES) return end("done", "finished", fallbackSummary(applies));
+      if (nudges >= MAX_NUDGES) return end("done", "finished", fallbackSummary(applies, library));
       nudges++;
       messages.push(user(reply.finish === "length" ? "Your answer was cut off; continue where it stopped." : "Continue the task, and finish with your summary."));
       continue;
@@ -311,6 +318,9 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         }
       }
       const status = statusOf(answer);
+      if (tc.name === "bim_save_part_type") {
+        library.push(!answer.isError && (status === "saved" || status === "partly_saved") ? status : "unconfirmed");
+      }
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: toolLine(tc.name, answer) });
       const text = answer.text || JSON.stringify(answer.body);
@@ -322,7 +332,8 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   function recordApply(step: number, args: Record<string, unknown>, answer: ToolAnswer, agentRun: AgentRun): AgentApply {
     const b = answer.body;
     const status = statusOf(answer) ?? (answer.isError ? "error" : "unknown");
-    const landed = !answer.isError && status === "saved";
+    // The apply ledger enters rendering only after the edit was saved.
+    const landed = !answer.isError && (status === "saved" || (status === "pending" && b.waiting_for === "rendering"));
     const decision = state.decisions.at(-1);
     const approvedBy = landed && decision?.decision.approved ? `${decision.mode}:${decision.decision.by}` : null;
     const revision = typeof b.revision === "number" ? b.revision : typeof b.saved_revision === "number" ? b.saved_revision : null;

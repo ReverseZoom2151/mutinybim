@@ -322,6 +322,16 @@ describe("overstatesSaves", () => {
     }
   });
 
+  it("checks only saved revisions, not read-only and base revisions or part-library writes", () => {
+    expect(overstatesSaves("Nothing was saved; the model remains at Rev 1.", [])).toBe(false);
+    expect(overstatesSaves("Updated from Rev 2 to Rev 3.", [apply(true, 3)])).toBe(false);
+    expect(overstatesSaves("Updated from Rev 2 to Rev 9.", [apply(true, 3)])).toBe(true);
+    expect(overstatesSaves("Saved the part type to the firm library.", [], ["saved"])).toBe(false);
+    expect(overstatesSaves("Added Level 2.", [], ["saved"])).toBe(true);
+    expect(savedOutcome([], ["saved"])).not.toContain("nothing was saved");
+    expect(savedOutcome([], ["partly_saved"])).toContain("partial");
+  });
+
   it("states the records in one line", () => {
     expect(savedOutcome([])).toBe("Recorded outcome: no apply was made, so nothing was saved.");
     expect(savedOutcome([apply(false)])).toBe("Recorded outcome: nothing was saved (not_approved).");

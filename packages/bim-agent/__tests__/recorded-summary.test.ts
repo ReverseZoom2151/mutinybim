@@ -1,0 +1,46 @@
+/**
+ * @jest-environment node
+ */
+// SPDX-License-Identifier: Apache-2.0
+import { agentAiClient, createAgentRunState, runAgent, type AgentTools } from "../src";
+import { RECORDED_ENDPOINT, ROUTES, recordedReplies, resolveSecret, type Turn } from "./recorded";
+
+const args = { model_id: "local" };
+const apply = { tool: "bim_apply_output", args };
+const preview = { tool: "bim_run_script", args };
+
+async function run(turns: Turn[], outcome: Record<string, unknown>) {
+  const replies = recordedReplies(turns);
+  const state = createAgentRunState();
+  const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, state);
+  const tools: AgentTools = {
+    async list() {
+      return [preview.tool, apply.tool, "bim_save_part_type"].map((name) => ({ name, description: name, inputSchema: { type: "object" } }));
+    },
+    async call(name) {
+      const body = name === preview.tool ? { status: "previewed", apply_with: apply } : outcome;
+      return { body, text: JSON.stringify(body), isError: false };
+    },
+    async close() {},
+  };
+  const result = await runAgent({ task: "Report the outcome", modelId: args.model_id, ai, tools, state, plan: false });
+  expect(replies.sent).toHaveLength(turns.length);
+  return result;
+}
+
+it("distinguishes a saved model still rendering files from a pending approval", async () => {
+  const rendered = await run([preview, apply, { text: "Model saved." }], { status: "pending", waiting_for: "rendering" });
+  expect(rendered.applies).toEqual([expect.objectContaining({ landed: true, status: "pending" })]);
+  expect(rendered.message).toContain("File rendering is still pending");
+  const waiting = await run([preview, apply, { text: "Waiting for approval." }], { status: "pending", waiting_for: "approval" });
+  expect(waiting.applies[0]?.landed).toBe(false);
+  expect(waiting.message).toContain("unconfirmed");
+  expect(waiting.message).not.toContain("nothing was saved");
+});
+
+it("accepts a firm library receipt or a read-only revision without spending another model call", async () => {
+  const text = "Saved the part type to the firm library.";
+  expect((await run([{ tool: "bim_save_part_type", args: {} }, { text }], { status: "saved" })).message).toBe(text);
+  const read = "Nothing was saved; the model remains at Rev 1.";
+  expect((await run([{ text: read }], {})).message).toBe(read);
+});
