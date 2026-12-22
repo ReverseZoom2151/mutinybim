@@ -163,3 +163,43 @@ it("replans after repeated stopped scripts even when the MCP transport succeeded
   expect(prompt).toContain("Failing bim_run_script: Review the latest tool failure.");
   expect(prompt).not.toContain(body.message);
 });
+
+it("services a clipped failure read before recording the revised plan, without running the tool again", async () => {
+  let calls = 0;
+  const { result, replies } = await run([
+    { text: "Plan." }, check, check, { text: "read r1 12000" }, { text: PLAN }, { text: "Nothing changed." },
+  ], {
+    ...agent.tools,
+    async call() {
+      calls++;
+      return { body: { message: ERROR }, text: "x".repeat(13_000) + "full failure detail", isError: true };
+    },
+  });
+  expect(calls).toBe(2);
+  expect(lastUserText(replies.sent[4]!.body)).toContain("full failure detail");
+  expect(result.replans).toMatchObject([{ step: 5, plan: PLAN }]);
+  expect(result.applies).toHaveLength(0);
+});
+
+it("leaves an already recovered stale preview out of a later replan", async () => {
+  const args = { model_id: MODEL, script: { source: LEVEL_SCRIPT } };
+  const preview = { tool: "bim_run_script", args };
+  const apply = { tool: "bim_apply_output", args };
+  let attempts = 0;
+  const { result, replies } = await run([
+    { text: "Plan." }, preview, apply, preview, apply, check, check, { text: PLAN }, { text: "Finished." },
+  ], {
+    ...agent.tools,
+    async call(tool) {
+      const body = tool === preview.tool ? { status: "previewed", apply_with: apply }
+        : tool === apply.tool ? { status: ++attempts === 1 ? "stale_preview" : "saved" }
+        : { status: "has_issues", message: ERROR };
+      return { body, text: JSON.stringify(body), isError: false };
+    },
+  });
+  expect(result.applies.map(a => a.landed)).toEqual([false, true]);
+  expect(result.replans).toHaveLength(1);
+  const prompt = lastUserText(replies.sent[7]!.body);
+  expect(prompt).toContain("Failing check");
+  expect(prompt).not.toMatch(/Failing bim_apply_output|Unapplied preview|stale_preview|Apply the edit/);
+});
