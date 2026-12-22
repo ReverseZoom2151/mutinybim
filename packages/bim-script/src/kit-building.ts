@@ -102,6 +102,7 @@ import {
   sha256HexOf,
   starterConnectionType,
   starterElementType,
+  starterTypeRecord,
   surfacesAt,
   unitSystemOf,
   wallFaceFrame,
@@ -111,6 +112,7 @@ import {
   type AnalyticalSurface,
   type AssemblyThermalSummary,
   type AssetDesignBasis,
+  type BimElement,
   type Ceiling,
   type CeilingGrid,
   type Command,
@@ -150,6 +152,7 @@ import {
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
 import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
+import { RATING_KIND_POINT } from "@permitzip/bim-kernel/rated-routes";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
@@ -3594,6 +3597,53 @@ export const building = {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
     ctx.edit({ type: "set_element_type", elementIds: ids, typeId });
   },
+  /**
+   * Every assembly rating an element carries (fire resistance, smoke barrier,
+   * sound class, and any kind an add-on registers), read from the element,
+   * then its type. With `typeId` (a model type, a starter type, or null for no
+   * type), also each rating after that retype, and the ones it would lose or
+   * lower: a door swapped for a type that keeps its fire rating can still drop
+   * its sound class. Nothing is changed.
+   */
+  ratings(ctx: ScriptContext, elementId: string, opts: ElementRatingsOptions = {}): ElementRatingsReport {
+    assertKnownOptions(opts, RATINGS_OPTION_KEYS, "building.ratings");
+    return onWorking(ctx, "building.ratings", (model) => {
+      const el = model.elements[elementId];
+      if (!el) throw new ScriptRunError(`No element "${elementId}" in the model. Pass the id of a wall, door, window, slab or other typed element, and include its kind in reads.kinds.`);
+      const rows = activePackSet().items(RATING_KIND_POINT);
+      const words = (row: (typeof rows)[number], v: number | null): string | null => (v === null ? null : (row.format?.(v) ?? `${v} ${row.unit}`.trim()));
+      const read = (row: (typeof rows)[number], elements: typeof model.elements, target: BimElement): number | null => {
+        const v = row.read(target, elements);
+        return v !== null && Number.isFinite(v) ? v : null;
+      };
+      if (!("typeId" in opts)) {
+        return { elementId, ratings: rows.map((row) => ({ kind: row.id, label: row.label, value: read(row, model.elements, el), text: words(row, read(row, model.elements, el)) })), losses: [] };
+      }
+      const typeId = opts.typeId ?? null;
+      let elements = model.elements;
+      let typeName = "no type";
+      if (typeId !== null) {
+        const own = model.elements[typeId];
+        const starter = own ? null : starterElementType(typeId);
+        const type = own?.kind === "element_type" ? own : starter ? starterTypeRecord(starter) : null;
+        if (!type) throw new ScriptRunError(`No element type "${typeId}" in the model or the add-ons' starter types. Pass a type id the model has (include "element_type" in reads.kinds), a starter type id, or null for no type.`);
+        elements = { ...model.elements, [typeId]: type };
+        typeName = `"${type.name}"`;
+      }
+      const retyped = { ...el, typeId: typeId ?? undefined } as BimElement;
+      const losses: string[] = [];
+      const ratings = rows.map((row) => {
+        const value = read(row, model.elements, el);
+        const after = read(row, elements, retyped);
+        const lost = value !== null && value > 0 && (after === null || after <= 0);
+        const lowered = !lost && value !== null && after !== null && after < value;
+        if (lost) losses.push(`${row.label}: ${words(row, value)} now, none with ${typeName}.`);
+        else if (lowered) losses.push(`${row.label}: ${words(row, value)} now, ${words(row, after)} with ${typeName}.`);
+        return { kind: row.id, label: row.label, value, text: words(row, value), after, afterText: words(row, after), lost, lowered };
+      });
+      return { elementId, typeId, ratings, losses };
+    });
+  },
   /** Pin / lock elements (building, structure, parts, or MEP runs) so edits leave them alone. */
   lock(ctx: ScriptContext, elementIds: string | readonly string[], reason = "Pinned by script"): void {
     const ids = typeof elementIds === "string" ? [elementIds] : [...elementIds];
@@ -4490,6 +4540,39 @@ export const building = {
   /** Associative placement for footings: `anchor`, `unanchor`, `supports` and their reads (`supportedBy`, `foundationsOf`, `anchoredTo`, `anchorStatus`, `gridIntersection`). */
   ...foundationAnchors,
 };
+
+export interface ElementRatingsOptions {
+  /** Also read each rating as it would be with this type: a model type id, a starter type id, or null for no type. */
+  readonly typeId?: string | null;
+}
+
+const RATINGS_OPTION_KEYS = knownOptionKeys<ElementRatingsOptions>({ typeId: true });
+
+export interface ElementRating {
+  /** The rating kind's id (`fire_resistance`, `smoke_barrier`, `acoustic`, or an add-on's). */
+  readonly kind: string;
+  readonly label: string;
+  /** In force now; null when not rated of this kind. Fire resistance in hours, sound as the STC number, a yes / no rating as 1 or 0. */
+  readonly value: number | null;
+  /** The value in words ("1-hour", "STC 46"); null when not rated. */
+  readonly text: string | null;
+  /** With `typeId`: the rating after the retype. */
+  readonly after?: number | null;
+  readonly afterText?: string | null;
+  /** With `typeId`: rated now and not with the new type. */
+  readonly lost?: boolean;
+  /** With `typeId`: still rated with the new type, but lower. */
+  readonly lowered?: boolean;
+}
+
+export interface ElementRatingsReport {
+  readonly elementId: string;
+  /** The type it was compared with, when `typeId` was passed. */
+  readonly typeId?: string | null;
+  readonly ratings: readonly ElementRating[];
+  /** With `typeId`: each rating the retype loses or lowers, in words. Empty when it keeps them all. */
+  readonly losses: readonly string[];
+}
 
 export interface LoadTemplateItemSpec {
   readonly connectionType?: string;

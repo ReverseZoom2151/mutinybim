@@ -179,7 +179,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | What it contributes | Items |
 | --- | --- |
 | Add-on library rows | 5 |
-| Assembly rating kinds | 2 |
+| Assembly rating kinds | 3 |
 | Bodies by class | 5 |
 | Derived-zone rules | 1 |
 | Element classes | 14 |
