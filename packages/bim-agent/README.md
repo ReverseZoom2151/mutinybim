@@ -130,7 +130,9 @@ Persistent tool failures and missing kit references stop the run with reason
 returns `refused`. The result’s `problems` list keeps up to five distinct
 entries with `kind` and `what` fields. The loop removes common credentials
 from diagnostics before they enter the transcript and adds a short explanation
-to the summary when a problem stops the run.
+to the summary when a problem stops the run. If the run ends before a tool
+succeeds after three identical failures, the summary keeps that diagnostic
+even if the AI ran out of steps or budget while revising its plan.
 
 ## Approval
 

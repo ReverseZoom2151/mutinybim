@@ -187,11 +187,11 @@ describe("one revised plan before the stop", () => {
   const PLAN = "Done: nothing.\nRemaining: the check.\nWhat changes: check a smaller script.";
 
   /** The first reply calls the check three times and then asks to apply, all in one reply. */
-  async function batched(turns: readonly Turn[], errors: readonly (string | null)[], maxReplans?: number) {
+  async function batched(turns: readonly Turn[], errors: readonly (string | null)[], limits: { maxReplans?: number; maxSteps?: number; exhaustBudget?: boolean } = {}) {
     const replies = recordedReplies(turns);
     const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, agent.state);
     const complete = ai.complete.bind(ai);
-    jest.spyOn(ai, "complete").mockImplementationOnce(async (req) => {
+    const requests = jest.spyOn(ai, "complete").mockImplementationOnce(async (req) => {
       const reply = await complete(req);
       const [first] = reply.toolCalls;
       const more = [{ ...first!, id: "again-1" }, { ...first!, id: "again-2" }, { id: "edit", name: "bim_apply_output", input: { model_id: MODEL } }];
@@ -199,8 +199,10 @@ describe("one revised plan before the stop", () => {
       const parts = [...reply.message.parts, ...more.map((c) => ({ type: "tool-call" as const, ...c }))];
       return { ...reply, toolCalls: [...reply.toolCalls, ...more], message: { ...reply.message, parts } };
     });
+    const { exhaustBudget, ...options } = limits;
+    if (exhaustBudget) requests.mockRejectedValueOnce(new LlmError("budget", "No tokens left."));
     const tools = failing("bim_check_output", errors);
-    const result = await runAgent({ task: "Check the script.", modelId: MODEL, ai, tools, state: agent.state, plan: false, ...(maxReplans !== undefined ? { maxReplans } : {}) });
+    const result = await runAgent({ task: "Check the script.", modelId: MODEL, ai, tools, state: agent.state, plan: false, ...options });
     return { result, replies };
   }
 
@@ -228,6 +230,28 @@ describe("one revised plan before the stop", () => {
     expect(result.message).toMatch(/^Stopped: bim_check_output kept failing the same way, even after a revised plan, so trying again would not help\./);
   });
 
+  it.each([
+    ["steps", { maxSteps: 1 }],
+    ["budget", { exhaustBudget: true }],
+  ] as const)("keeps the redacted outage when %s run out before the revised plan", async (reason, limits) => {
+    const error = `Runner unavailable, api_key=${FAKE_KEY}`;
+    const { result } = await batched([check], [error, error, error], limits);
+    expect(result).toMatchObject({ status: "stopped", reason, replans: [] });
+    expect(result.problems).toEqual([{
+      kind: "tool", what: "bim_check_output failed 3 times in a row with the same error (Runner unavailable, api_key=[redacted])",
+    }]);
+    expect(result.message).toContain("The agent hit a problem: bim_check_output failed 3 times");
+    expect(JSON.stringify(result)).not.toContain(FAKE_KEY);
+    expect(agent.state.decisions).toEqual([]);
+  });
+
+  it("keeps the outage through a local refusal while waiting for a dispatched recovery", async () => {
+    const wrongModel = { tool: "bim_check_output", args: { model_id: "other", script: { source: LEVEL_SCRIPT } } };
+    const { result } = await batched([check, { text: PLAN }, wrongModel], ["same", "same", "same"], { maxSteps: 3 });
+    expect(result).toMatchObject({ status: "stopped", reason: "steps", steps: 3 });
+    expect(result.problems).toEqual([{ kind: "tool", what: "bim_check_output failed 3 times in a row with the same error (same)" }]);
+  });
+
   it("goes on when the revised plan works", async () => {
     const { result } = await batched([check, { text: PLAN }, check, { text: "Checked it." }], ["same", "same", "same", null]);
     expect(result).toMatchObject({ status: "done", reason: "finished", message: "Checked it.", problems: [] });
@@ -247,14 +271,14 @@ describe("one revised plan before the stop", () => {
 
   it("refuses invalid replan budgets before making any AI call", async () => {
     for (const limit of [Number.NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
-      const { result, replies } = await batched([], [], limit);
+      const { result, replies } = await batched([], [], { maxReplans: limit });
       expect(result).toMatchObject({ status: "failed", reason: "error", steps: 0, message: expect.stringContaining("maxReplans") });
       expect(replies.sent).toHaveLength(0);
     }
   });
 
   it("stops at once when the run may not replan", async () => {
-    const { result, replies } = await batched([check, { text: PLAN }, { text: "Done." }], ["same", "same", "same"], 0);
+    const { result, replies } = await batched([check, { text: PLAN }, { text: "Done." }], ["same", "same", "same"], { maxReplans: 0 });
     expect(result).toMatchObject({ status: "stopped", reason: "problem", steps: 1, replans: [] });
     expect(replies.sent).toHaveLength(1);
     expect(result.toolCalls).toHaveLength(3);

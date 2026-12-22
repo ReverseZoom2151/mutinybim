@@ -395,6 +395,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   const problems = new ProblemList();
   // replanned: this streak already had its one revised plan, so the next identical failure stops the run.
   let repeat: { tool: string; error: string; count: number; replanned: boolean } | undefined;
+  // A different failure can break the streak without recovering. Keep the last outage until a dispatched call succeeds.
+  let unresolved: typeof repeat;
   const maxReplans = options.maxReplans ?? DEFAULT_MAX_REPLANS;
   const stalls = new StallWatch();
   const replans: AgentReplan[] = [];
@@ -404,6 +406,10 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     ? savedOutcome(applies, library) : applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed.";
 
   const end = (status: AgentResult["status"], reason: AgentResult["reason"], said: string): LoopResult => {
+    if (unresolved) {
+      const { tool, count, error } = unresolved;
+      problems.add(tool === AGENT_TOOLS.reference ? "reference" : "tool", `${tool} failed ${count} times in a row with the same error (${error})`);
+    }
     const note = problemNote(problems.items);
     const message = note ? `${said}\n\n${note}` : said;
     if (status !== "done") emit({ type: "stopped", step: steps, line: message });
@@ -658,7 +664,10 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
           const error = errorOf(answer);
           if (repeat?.tool === tc.name && repeat.error === error) repeat.count++;
           else repeat = { tool: tc.name, error, count: 1, replanned: false };
-        } else repeat = undefined;
+        } else {
+          repeat = undefined;
+          unresolved = undefined;
+        }
         if (tc.name === AGENT_TOOLS.apply) {
           const apply = recordApply(steps, args, answer, meta?.[AGENT_RUN_META_KEY] as AgentRun);
           applies.push(apply);
@@ -679,10 +688,10 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: redactSecrets(toolLine(tc.name, answer)) });
       // A local refusal leaves the previous streak intact but cannot trigger its stop.
       if (dispatched && repeat && repeat.count >= SAME_ERROR_LIMIT) {
+        unresolved = repeat;
         const { tool, error } = repeat;
         if (repeat.replanned || replans.length >= maxReplans) {
           // Stop at the failed call. Never run a later edit from the same batch.
-          problems.add(tool === AGENT_TOOLS.reference ? "reference" : "tool", `${tool} failed ${repeat.count} times in a row with the same error (${error})`);
           const after = repeat.replanned ? ", even after a revised plan," : ",";
           return end("stopped", "problem", `Stopped: ${tool} kept failing the same way${after} so trying again would not help.`);
         }
