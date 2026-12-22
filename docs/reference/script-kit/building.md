@@ -10,6 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.walls`](#buildingwalls): Walls along the points, one per leg; `closed` joins the last point to the first.
 - [`building.wall`](#buildingwall): One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.
 - [`building.setWallTop`](#buildingsetwalltop): Move the tops of walls that already exist (one id or many): the same `top` building.walls takes. `{ level, offset }` runs each top up to a level (offset negative: below it) and follows it; "structure above" runs it to the underside of the slab or deck over it, "ceiling" or "roof" to theirs, sloped with a roof; `{ to, elementId, offset }` names one slab, ceiling or roof and an offset from its face.
+- [`building.moveBeamEnd`](#buildingmovebeamend): Stretch or shorten one end of an existing straight beam in plan: the same change as dragging its end grip.
 - [`building.setWallBase`](#buildingsetwallbase): Move the bases of walls that already exist (one id or many): the same `base` building.walls takes. `{ offset }` stands each on its level raised by the offset (both ends; negative: below it); "slab below" stands it on the top of the floor under it, and `{ to: "slab below", offset }` that much above it.
 - [`building.floor`](#buildingfloor): A floor or structural deck slab with this outline (and optional stairwell/atrium `holes`, stored in its `placement.holes`: read its net area with `building.planArea`, one-way `spanDirectionDeg`, live-load `occupancy`, `classId`, and `material`); returns its id.
 - [`building.readCampusFootprints`](#buildingreadcampusfootprints): Read two to six explicitly selected, flat rectangular native slabs at a common datum.
@@ -30,6 +31,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.column`](#buildingcolumn): A structural or architectural column at a plan point with fixed `height` or level-tied `topLevel`/`topOffset`, optional `baseOffset`, `rotationDeg`, AISC wide-flange or precast concrete `section` (`PC18X18`, `PC24X24`, `PC24X36`: sized and classed `struct.column_precast`), `grade`, and `mark`, or its own plan section `outline` (one closed outline with no holes, an H or a cruciform, in its turned axes around `at`; sets its width and depth); returns its id.
 - [`building.columnHeadContact`](#buildingcolumnheadcontact): Save a geometry check across the full head of a vertical column or post under a named beam, roof (including a rafter modeled as a sloping roof) or flat slab.
 - [`building.beam`](#buildingbeam): A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`.
+- [`building.annotateBeam`](#buildingannotatebeam): Enters what a steel beam's compact framing-plan key prints, as values on the beam: `reactionStart` / `reactionEnd` in kips (at the physical start and end of the beam; entered, never calculated), `studs` (a count, printed `24 ST`), `gradeNote` (typed, e.g. `65 KSI`), `startConnection` / `endConnection` (`"moment"` draws a filled triangle at that end only; `"shear"` none), `reactionSource` (kept, not printed) and `tosReference` (the id of a reference top of steel to measure from). `null` clears a value.
+- [`building.annotateColumn`](#buildingannotatecolumn): Enters what a steel column's compact annotation prints: `basePlate` (a mark such as `BP1`), `basePlateSize` (typed, e.g. `PL 14"X14"X1"`), `note` (a foundation note under the top of footing), `gradeNote` (typed, printed after the section) and `footing` (the id of the footing it stands on, needed only when the column is over none or two).
 - [`building.setBeamBlockouts`](#buildingsetbeamblockouts): Replace a precast beam's blockouts, or clear them with `[]` or null.
 - [`building.beamBlockouts`](#buildingbeamblockouts): Read a precast beam's blockouts as `building.setBeamBlockouts` takes them, `[]` when it has none.
 - [`building.setSection`](#buildingsetsection): Re-section existing columns or beams in place (`PC24X36`, `W8X31`, `IT42/24`, `12DT34`): each is redrawn from the catalogue in the same edit (a precast member's box, a steel member's flange width by depth, a beam's section name) and keeps its id, mark, placement, phase and construction stage — no delete and redraw.
@@ -76,8 +79,10 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.setOpeningSill`](#buildingsetopeningsill): Give a door, window or opening its own sill above its wall's base, stored as `opening.sill_mm` (the only sill key any reader takes; a value such as `architecture.sill_height` is no sill). null clears it, so the opening takes its type's sill again, else the default (0 for a door, 900 mm otherwise).
 - [`building.glazingDividers`](#buildingglazingdividers): Read the horizontal and vertical divider positions of a glazed single swing door, including values inherited from its type.
 - [`building.setGlazingDividers`](#buildingsetglazingdividers): Divide the glass in a glazed single swing door.
+- [`building.sectionalDoor`](#buildingsectionaldoor): Create a sectional overhead door, a persisted element type with derived fixed headroom, backroom, sideroom, and operator service zones, then return the hosted door id.
 - [`building.flipDoor`](#buildingflipdoor): Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
 - [`building.floorOpening`](#buildingflooropening): Cut a through-hole in an existing floor slab.
+- [`building.opening`](#buildingopening): Place a cased passage with jambs and head trim and no door leaf.
 - [`building.planArea`](#buildingplanarea): Read only.
 - [`building.slabEdge`](#buildingslabedge): A turned-down or thickened edge on a slab: concrete `width` wide inside the slab's edge, hanging `depth` below its underside (`profile: "tapered"` narrows it to `bottomWidth` at the bottom).
 - [`building.removeSlabEdge`](#buildingremoveslabedge): Remove one turned-down edge (by its id) from a slab, including one left unbound because its edge was cut away.
@@ -92,7 +97,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.passageBottleneckEvidence`](#buildingpassagebottleneckevidence): Compare up to 32 explicitly selected plan sections by modeled width.
 - [`building.layoutSpaceRegion`](#buildinglayoutspaceregion): Generate up to nine placements of one drawn room without changing its shape.
 - [`building.redrawSpaceRegion`](#buildingredrawspaceregion): Review or stage replacement outlines for selected drawn spaces inside a rectangle on one native level.
-- [`building.editSpace`](#buildingeditspace): Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
+- [`building.editSpace`](#buildingeditspace): With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls.
 - [`building.level`](#buildinglevel): Returns a level ID for the requested name and elevation.
 - [`building.setBuildingStory`](#buildingsetbuildingstory): Marks a level a building story (true) or a reference datum (false: a ceiling, beam underside, top of steel, roof bearing), over what its name says; null goes back to reading it from the name.
 - [`building.isBuildingStory`](#buildingisbuildingstory): Whether a level is a building story: its own buildingStory when set, else what its name says ("U.S. 4TH FLOOR BEAM", "B.O.JOIST", "T.O.
@@ -357,6 +362,39 @@ export default defineScript({
     ctx.report("Corridor wall", { baseIn: Math.round(((w4.line.startOffsetMm ?? 0) / 25.4) * 10) / 10, heightIn: Math.round((w4.heightMm / 25.4) * 10) / 10, top: w4.line.topSurface, base: w4.line.baseSurface });
     ctx.note({ publicNote: "Raise synthetic partitions drawn 10 in under Level 2 to the underside of its 8 in slab, and stand one on the topping slab below." });
     ctx.label(`Raised ${short.length} partitions to the slab above`);
+  },
+});
+```
+
+</details>
+
+## building.moveBeamEnd
+
+Stretch or shorten one end of an existing straight beam in plan: the same change as dragging its end grip. The other end, section, material, roll and both end heights stay. Snapping to a column or beam is only a choice of `to`; no connection or support is recorded. Refused in words: an id that is not a beam, a curved beam, an end moved onto the other end. One `set_element_placement`, one undo step. Read the beams (`reads.kinds: ["beam"]`) and levels.
+
+```ts
+moveBeamEnd(ctx: ScriptContext, beamId: string, end: "start" | "end", to: PlanPoint): void
+```
+
+Topics: beam, beam end, stretch beam, shorten beam, extend beam, move beam end, beam grip, set_element_placement, column
+
+Search phrases: extend a beam to a column, stretch a beam end, shorten a beam, move one end of a beam
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "column"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    building.column(ctx, { level, at: at(30, 0), width: units.in(16), depth: units.in(16), height: units.ft(12) });
+    const beam = building.beam(ctx, { level, from: at(0, 0), to: at(20, 0), width: units.in(8), depth: units.in(18) });
+    // Stretch the far end 10 ft, to the column's centre; the start stays put.
+    building.moveBeamEnd(ctx, beam, "end", at(30, 0));
   },
 });
 ```
@@ -1215,7 +1253,7 @@ export default defineScript({
 
 ## building.beam
 
-A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`. A precast beam (`struct.beam_precast`) draws its real cross-section in 3D, sections and plan (tee stems dashed), and `cost.takeoff` reports `qto.volume` from the true section area × plan length. An unknown section is refused with the families available. Also `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam takes `startOffset` and `endOffset` for its top elevations above the level. Its ends stay plumb and depth vertical up to 45°. Reported length follows the slope. A precast beam takes `blockouts`: rectangular cuts down through its section from one side (a double tee's flange blocked out round a column at a tee joint); see `building.setBeamBlockouts`. Its own section (an angle on its heel, a lintel, an I from a file): `outline`, one closed outline with no holes across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); it sets the width and depth, and the beam is drawn, cut, measured and exported as that outline (see the steel-section-outline example).
+A structural beam from `from` to `to` (top aligned to `level` + optional `baseOffset`) with rectangular `width`/`depth`, an AISC wide-flange `section` (`W8X10`, `W16X26`), or a precast concrete `section`: double tees `10DT24` `10DT26` `12DT30` `12DT34` `15DT34` (pretopped, 4 in. flange) and their field-topped forms `12DT34+3` / `+2` (a 2 in. flange for a 3 in. or 2 in. site topping, drawn as its own floor); a double tee's `width` is its flange width, cut down or cast wider with the stems where they are (refused when it would miss its stems or overhang more than the space between them); inverted tees `IT24/20`…`IT42/24` and L-beams `L24/20`…`L42/24` (depth/web, 6 × 12 in. ledges; an L-beam's ledge is on its left looking from `from`), rectangular beams `RB24/16`…`RB36/24` and spandrels `SP60/8`…`SP84/8`. A precast beam (`struct.beam_precast`) draws its real cross-section in 3D, sections and plan (tee stems dashed), and `cost.takeoff` reports `qto.volume` from the true section area × plan length. An unknown section is refused with the families available. Also `grade`, `elasticModulus` (E), `camber`, and `mark`; returns its id. A sloped beam takes `startOffset` and `endOffset` for its top elevations above the level. Before roll, ends stay plumb and depth vertical up to 45°. For a plain rectangle, set `rollDeg` with `set_element_placement` to rotate about the placement line (positive by the right-hand rule from start to end). See the beam-roll example for 3D, sections and clashes. Reported length follows the slope. A precast beam takes `blockouts`: rectangular cuts down through its section from one side (a double tee's flange blocked out round a column at a tee joint); see `building.setBeamBlockouts`. Its own section (an angle on its heel, a lintel, an I from a file): `outline`, one closed outline with no holes across its line (x to its left looking from `from` to `to`, y up, its top placed on the line); it sets the width and depth, and the beam is drawn, cut, measured and exported as that outline (see the steel-section-outline example).
 
 ```ts
 beam(ctx: ScriptContext, spec: { readonly level: string; readonly from: PlanPoint; readonly to: PlanPoint; readonly width?: Measure; readonly depth?: Measure; readonly section?: string; readonly grade?: string; readonly elasticModulus?: Measure; readonly camber?: Measure; readonly mark?: string; readonly baseOffset?: Measure; readonly startOffset?: Measure; readonly endOffset?: Measure; readonly blockouts?: readonly BeamBlockout[]; readonly typeId?: string; readonly classId?: string; readonly material?: string; readonly outline?: readonly PlanPoint[]; readonly label?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
@@ -1236,6 +1274,60 @@ export default defineScript({
     building.beam(ctx, { level: "L2", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(5), y: units.ft(0) }, section: "W8X10", grade: "A992", mark: "T1" });
     // A sloped precast double tee on a 5% ramp: 59.5 ft long, its top rising 2.975 ft from start to end.
     building.beam(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(30) }, to: { x: units.ft(59.5), y: units.ft(30) }, section: "12DT30", startOffset: units.ft(0), endOffset: units.ft(2.975), mark: "DT-R1" });
+  },
+});
+```
+
+</details>
+
+## building.annotateBeam
+
+Enters what a steel beam's compact framing-plan key prints, as values on the beam: `reactionStart` / `reactionEnd` in kips (at the physical start and end of the beam; entered, never calculated), `studs` (a count, printed `24 ST`), `gradeNote` (typed, e.g. `65 KSI`), `startConnection` / `endConnection` (`"moment"` draws a filled triangle at that end only; `"shear"` none), `reactionSource` (kept, not printed) and `tosReference` (the id of a reference top of steel to measure from). `null` clears a value. A value not entered prints nothing; a camber of 0 stays stored and prints nothing.
+
+```ts
+annotateBeam(ctx: ScriptContext, beamIds: string | readonly string[], spec: BeamAnnotationSpec): void
+```
+
+Topics: annotate beam, beam reaction, reaction, stud count, studs, grade note, moment connection, moment triangle, shear connection, compact beam key, struct.reaction_start, struct.stud_count, struct.connection_start, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const beam = building.beam(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(30), y: units.ft(0) }, section: "W18X35", camber: units.in(0.75), mark: "G-1" });
+    building.annotateBeam(ctx, beam, { reactionStart: 15, reactionEnd: 12.5, studs: 24, gradeNote: "65 KSI", startConnection: "moment" });
+  },
+});
+```
+
+</details>
+
+## building.annotateColumn
+
+Enters what a steel column's compact annotation prints: `basePlate` (a mark such as `BP1`), `basePlateSize` (typed, e.g. `PL 14"X14"X1"`), `note` (a foundation note under the top of footing), `gradeNote` (typed, printed after the section) and `footing` (the id of the footing it stands on, needed only when the column is over none or two). Footing mark, size and top elevation are read from the footing itself, never copied. `null` clears a value.
+
+```ts
+annotateColumn(ctx: ScriptContext, columnIds: string | readonly string[], spec: ColumnAnnotationSpec): void
+```
+
+Topics: annotate column, column annotation, base plate, foundation annotation, footing annotation, anchor, grade note, struct.base_plate, struct.footing, structure
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const col = building.column(ctx, { level: "L1", at: { x: units.ft(0), y: units.ft(0) }, section: "W8X31", mark: "C-1" });
+    building.annotateColumn(ctx, col, { basePlate: "BP1", basePlateSize: 'PL 14"X14"X1"' });
   },
 });
 ```
@@ -2503,14 +2595,14 @@ export default defineScript({
 
 ## building.assemblyThermal
 
-Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from material conductivities. Layers alone read the add-ons' materials; with `ctx` first it also reads the model's own (`project.…`), and takes a saved layer set id (an add-on's or the model's). A missing conductivity gives null R and U, with missingLayers naming the gaps.
+Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from material conductivities. Layers alone read the add-ons' materials; with `ctx` first it also reads the model's own (`project.…`), and takes a saved layer set id (an add-on's or the model's). A missing conductivity gives null R and U, with missingLayers naming the gaps; `requireComplete: true` stops the script instead, naming every such layer.
 
 ```ts
-assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary;
-  assemblyThermal(ctx: ScriptContext, layersOrLayerSetId: readonly { readonly materialId: string; readonly thickness: Measure }[] | string, opts?: { readonly includeAirFilms?: boolean }): AssemblyThermalSummary
+assemblyThermal(layers: readonly { readonly materialId: string; readonly thickness: Measure }[], opts?: { readonly includeAirFilms?: boolean; readonly requireComplete?: boolean }): AssemblyThermalSummary;
+  assemblyThermal(ctx: ScriptContext, layersOrLayerSetId: readonly { readonly materialId: string; readonly thickness: Measure }[] | string, opts?: { readonly includeAirFilms?: boolean; readonly requireComplete?: boolean }): AssemblyThermalSummary
 ```
 
-Topics: envelope, thermal, r-value, u-value, insulation, energy, architecture
+Topics: envelope, thermal, r-value, u-value, insulation, energy, architecture, requireComplete, incomplete
 
 <details><summary>Example script</summary>
 
@@ -2698,13 +2790,13 @@ export default defineScript({
 
 ## building.door
 
-A door in a wall with its centre `along` the wall from its start. Returns its id. For a glazed balcony door use `glazedLeaf: true` on a left- or right-hinged single swing door. Omit `glazedLeaf` to inherit from the door type or use false for an opaque leaf. The leaf has one pane by default. Add `glazingDividers` to divide it into separate panes with opaque bars. See `building.setGlazingDividers` for position rules. Supports `operation` (all IFC4 types: `SINGLE_SWING_LEFT`, `SINGLE_SWING_RIGHT`, `DOUBLE_DOOR_SINGLE_SWING`, `DOUBLE_SWING_LEFT`/`RIGHT`, `DOUBLE_DOOR_DOUBLE_SWING`, `SLIDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_SLIDING`, `FOLDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_FOLDING`, `ROLLINGUP`, `REVOLVING`, `SWING_FIXED_LEFT`/`RIGHT`, plus lowercase aliases like `double`, `sliding_left`, `overhead`), `hinge` (`"left" | "right"`), `swing` (`"inward" | "outward"`) / `side` (`1 | -1`), `handing` (`"LH" | "RH" | "LHR" | "RHR"`), `fireRating`, and `frameDepth`. Face along the host wall from start to end. `inward` opens to your left (`side: 1`) and `outward` to your right (`side: -1`), regardless of which side contains the room. From `(0, 0)` to `(10, 0)`, left is +Y. Reverse the wall and left is −Y. An explicit `side` overrides `swing`. Schedules use classes: ["arch.door"] and the fire_rating column, not category: door.
+A door in a wall with its centre `along` the wall from its start. Returns its id. Use `pocket: true` for a sliding leaf that enters the wall: it slides left unless `hinge` or `operation` says otherwise. For a glazed balcony door use `glazedLeaf: true` on a left- or right-hinged single swing door. Omit `glazedLeaf` to inherit from the door type or use false for an opaque leaf. The leaf has one pane by default. Add `glazingDividers` to divide it into separate panes with opaque bars. See `building.setGlazingDividers` for position rules. Supports `operation` (all IFC4 types: `SINGLE_SWING_LEFT`, `SINGLE_SWING_RIGHT`, `DOUBLE_DOOR_SINGLE_SWING`, `DOUBLE_SWING_LEFT`/`RIGHT`, `DOUBLE_DOOR_DOUBLE_SWING`, `SLIDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_SLIDING`, `FOLDING_TO_LEFT`/`RIGHT`, `DOUBLE_DOOR_FOLDING`, `ROLLINGUP`, `REVOLVING`, `SWING_FIXED_LEFT`/`RIGHT`, plus lowercase aliases like `double`, `sliding_left`, `overhead`), `hinge` (`"left" | "right"`), `swing` (`"inward" | "outward"`) / `side` (`1 | -1`), `handing` (`"LH" | "RH" | "LHR" | "RHR"`), `fireRating`, and `frameDepth`. Face along the host wall from start to end. `inward` opens to your left (`side: 1`) and `outward` to your right (`side: -1`), regardless of which side contains the room. From `(0, 0)` to `(10, 0)`, left is +Y. Reverse the wall and left is −Y. An explicit `side` overrides `swing`. Schedules use classes: ["arch.door"] and the fire_rating column, not category: door.
 
 ```ts
 door(ctx: ScriptContext, spec: DoorSpec): string
 ```
 
-Topics: door, opening, architecture, swing, handing, operation, double door, sliding door, overhead door, glass door, glazed swing door, door glazing, balcony door, glazedLeaf, divided glazing, divided light door, glass panes
+Topics: door, opening, architecture, swing, handing, operation, double door, sliding door, pocket door, overhead door, glass door, glazed swing door, door glazing, balcony door, glazedLeaf, divided glazing, divided light door, glass panes
 
 <details><summary>Example script</summary>
 
@@ -2895,6 +2987,33 @@ export default defineScript({
 
 </details>
 
+## building.sectionalDoor
+
+Create a sectional overhead door, a persisted element type with derived fixed headroom, backroom, sideroom, and operator service zones, then return the hosted door id. Its generic clearances need project review against the selected manufacturer.
+
+```ts
+sectionalDoor(ctx: ScriptContext, spec: SectionalDoorSpec): string
+```
+
+Topics: sectional door, overhead door, garage door, high lift, headroom, backroom, sideroom, operator service
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
+    const door = building.sectionalDoor(ctx, { wall: walls.element(1), along: units.ft(8), width: units.ft(10), height: units.ft(8), mark: "OH-1", trackRadiusIn: 15, liftType: "high_lift", highLift: units.in(18), sections: 6, operator: "jackshaft", operatorSide: "right" });
+  },
+});
+```
+
+</details>
+
 ## building.flipDoor
 
 Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
@@ -2945,6 +3064,47 @@ export default defineScript({
 const p = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
     const floor = building.floor(ctx, { level: "L1", points: [p(0,0), p(10,0), p(10,10), p(0,10)], thickness: units.in(8) });
     building.floorOpening(ctx, { floor, center: p(3,4), diameter: units.in(4) });
+  },
+});
+```
+
+</details>
+
+## building.opening
+
+Place a cased passage with jambs and head trim and no door leaf. It reaches the floor unless you give a `sill` or its type has one. Width and height include trim and must exceed 100 mm. IFC writes it as an opening nothing fills. Use arch.cased_opening in a class schedule. For a service sleeve use building.wallOpening.
+
+```ts
+opening(ctx: ScriptContext, spec: CasedOpeningSpec): string
+```
+
+Topics: cased opening, passage, no leaf, trim, doorway, pocket door, architecture
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Set showcase to read the pair already drawn on A-102 and listed on A-103.
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["opening", "view", "wall", "element_type"] },
+  parameters: { showcase: { type: "boolean", label: "Read the Showcase Door Schedule", default: false } },
+  run(ctx, { showcase }) {
+    let schedule = "Door Schedule";
+    if (!showcase) {
+      ctx.note({ publicNote: "Compare a cased passage and a pocket door on one sample wall." });
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+      const wall = building.wall(ctx, { level, from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) },
+        thickness: units.in(6), height: units.ft(9) });
+      building.opening(ctx, { wall, along: units.ft(3), width: units.in(36), height: units.in(84), mark: "CO201" });
+      building.door(ctx, { wall, along: units.ft(10), width: units.in(36), height: units.in(84), mark: "D201", pocket: true, operation: "sliding_right" });
+      schedule = documents.schedule(ctx, { name: "Doors and cased openings", classes: ["arch.door", "arch.cased_opening"],
+        columns: ["mark", "type", "width", "height", "swing"] });
+    }
+    const rows = documents.scheduleRows(ctx, schedule).rows.filter(row => row.cells.mark === "CO201" || row.cells.mark === "D201");
+    ctx.report("Opening operations", rows.map(row => ({ mark: row.cells.mark, operation: row.cells.swing })));
   },
 });
 ```
@@ -3379,13 +3539,13 @@ export default defineScript({
 
 ## building.editSpace
 
-Edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
+With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
 
 ```ts
 editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void
 ```
 
-Topics: edit space, space, occupants, occupancy, space use, room, change use, change the use of a room, assign a space use, set room use
+Topics: retrace room, repair space boundary, refresh room from walls, edit space, space, occupants, occupancy, space use, room, change use, change the use of a room, assign a space use, set room use
 
 <details><summary>Example script</summary>
 
@@ -3927,13 +4087,13 @@ export default defineScript({
 
 ## building.spaceInWalls
 
-A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. It traces the walls in the script's model, so read them (reads.kinds: ["wall"]) unless the script draws them first; the kit stops with "you didn't read walls" otherwise.
+A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id. Supports optional `use` (catalog id or `PinnedSpaceUse`) and `occupants`. Walls ending at or below their level do not bound the room above. See room-rejoin-review. It traces the walls in the script's model, so read them (reads.kinds: ["wall"]) unless the script draws them first; the kit stops with "you didn't read walls" otherwise.
 
 ```ts
 spaceInWalls(ctx: ScriptContext, spec: { level: string; inside: PlanPoint; number?: string; name?: string; use?: SpaceUseInput; occupants?: number; id?: string }): string
 ```
 
-Topics: rooms from walls, find rooms, room, space, trace rooms, enclosure, occupancy, space use
+Topics: rooms from walls, stem wall, wall below floor, room boundary, find rooms, room, space, trace rooms, enclosure, occupancy, space use
 
 <details><summary>Example script</summary>
 

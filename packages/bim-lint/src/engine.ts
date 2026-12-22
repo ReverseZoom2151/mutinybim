@@ -196,6 +196,17 @@ export class LintEngine {
     }));
   }
 
+  /** `build` without linked models, in small steps. The engine keeps what it had read until the last one. */
+  *buildSteps(model: ModelState): Generator<void, void> {
+    const state = new IndexState(model.elements);
+    const steps = state.buildSteps();
+    // Each step enters the model's own add-on set: other models are read in the pauses.
+    while (!withDefaultModelStatePacks(model, () => steps.next()).done) yield;
+    this.current = model;
+    this.state = state;
+    this.linkedModels = [];
+  }
+
   /** Replace the linked models' read-only elements. */
   setLinked(linked: readonly LinkedModelIndex[]): void {
     this.linkedModels = linked;
@@ -226,12 +237,17 @@ export class LintEngine {
       const k = before.elements[id]?.kind ?? after.elements[id]?.kind;
       return k === "part_type" || k === "element_type";
     });
-    if (types.length === 0 || !this.state) return ids;
+    const levelChange = ids.some(id => before.elements[id]?.kind === "level" || after.elements[id]?.kind === "level");
+    if (!this.state) return ids;
+    if (!types.length && !levelChange) return this.state.withHostedOpenings(ids, before.elements, after.elements);
     const out = new Set(ids);
+    if (levelChange) {
+      for (const el of this.state.levelDependents(before.elements, after.elements, ids)) out.add(el.id);
+    }
     for (const typeId of types) {
       for (const instId of this.state.instancesOfType(typeId)) out.add(instId);
     }
-    return [...out];
+    return this.state.withHostedOpenings([...out], before.elements, after.elements);
   }
 
   /**
@@ -305,7 +321,7 @@ export class LintEngine {
       const s = elementShape(model.elements, el, levelElevation);
       if (s) {
         out.push(s.box);
-        if (el.kind !== "slab" && el.kind !== "room") obstacles?.push(s.box);
+        if (el.kind !== "room") obstacles?.push(s.box);
       }
       // An opening's void changes what passes its wall there (a duct, a girder through a pocket), solid or not.
       const cut = openingVoidBox(model.elements, el, levelElevation);
@@ -336,7 +352,7 @@ export class LintEngine {
     // The firm's and the project's rule settings travel with the model: merged here, under the caller's own, so every caller checks alike.
     const config = effectiveLintConfig(model, given.config);
     const opts = config === given.config ? given : { ...given, config };
-    const avail = { model, linked: this.linkedFor(config), hasNativeCeilings: state.hasNativeCeilings() };
+    const avail = { model, scopedEdit: scope.pairsFrom !== undefined, linked: this.linkedFor(config), hasNativeCeilings: state.hasNativeCeilings() };
     const only = opts.onlyRules ? new Set(opts.onlyRules) : null;
     if (only) {
       const known = new Set(this.rules.map((r) => r.id));
@@ -414,8 +430,8 @@ export class LintEngine {
     if (zoneRules.length > 0 && obstacleBoxes) {
       for (const id of state.clearanceOwnersReaching(obstacleBoxes)) {
         if (inScope.has(id)) continue;
-        const part = model.elements[id];
-        if (part?.kind === "part") for (const r of zoneRules) r.run(ctx, part);
+        const owner = model.elements[id];
+        if (owner) for (const r of zoneRules) if (r.kinds?.some(kind => kind === owner.kind)) r.run(ctx, owner);
         tick();
       }
     }
