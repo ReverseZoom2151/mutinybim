@@ -50,6 +50,10 @@ export function fallbackSummary(applies: readonly AgentApply[], library: readonl
 }
 
 const SAVE_CLAIM = /\b(?:saved|applied|landed|committed|added|created|placed|moved|deleted|removed|renamed|updated|changed)\b/gi;
+// Separate independent actions ("saved a part and added a wall") so a
+// library receipt cannot support a model claim. Keep a shared object
+// ("created and saved a part") with both verbs.
+const NEXT_ACTION = new RegExp(String.raw`(?<!${SAVE_CLAIM.source}\s)\band\s+(?=(?:(?:I|we)\s+)?${SAVE_CLAIM.source})`, "i");
 const DENIAL = /\b(?:not|never|no|nothing|none|nobody|without|unable|cannot|failed)\b|n['\u2019]t\b/i;
 const REVISION = /\brev(?:ision)?\.?\s*#?\s*(\d+)\b/gi;
 
@@ -57,7 +61,8 @@ const REVISION = /\brev(?:ision)?\.?\s*#?\s*(\d+)\b/gi;
 export function overstatesSaves(summary: string, applies: readonly AgentApply[], library: readonly LibraryWrite[] = []): boolean {
   const revisions = new Set(applies.flatMap(revisionOf));
   const anyLanded = applies.some((a) => a.landed);
-  for (const clause of summary.split(/[!?;,\n]|\.(?=\s|$)(?<!\brev\.)|\b(?:but|however|yet|although)\b/i)) {
+  const sentences = summary.split(/[!?;,\n]|\.(?=\s|$)(?<!\brev\.)|\b(?:but|however|yet|although)\b/i);
+  for (const clause of sentences.flatMap((sentence) => sentence.split(NEXT_ACTION))) {
     let start = 0;
     let claimed = false;
     for (const claim of clause.matchAll(SAVE_CLAIM)) {

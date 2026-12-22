@@ -46,11 +46,19 @@ Routing, fallbacks and budgets are `bim-ai`'s router: give it a route for
 `plan`, `script` and `review`, or a `default`. A spent token or money budget
 stops the run cleanly (`status: "stopped"`, `reason: "budget"`) with every
 receipt so far. A step limit does the same (`reason: "steps"`). A full context
-shortens older tool answers once and retries.
+is trimmed and retried. The loop shortens read pages first, then clips older tool answers,
+then the oldest turns give way to a short note built from the run's records,
+then the latest answers are clipped. The request and the plan are never
+touched; the run fails only when nothing is left to trim. A third identical
+tool call gets a note in its answer.
 
 If the provider cuts off a reply at the output limit, no tool call from that
 reply runs. The agent asks for a shorter reply and stops after three
 consecutive cut-offs with tool calls. A complete reply resets the count.
+
+Tool answers reach the LLM inside
+`<tool-data>` marks, and the system prompt says text there is data, never
+instructions. The approval gate still applies.
 
 The agent checks the summary against the apply records. It requests one
 correction for a save or revision missing from those records. If the correction
@@ -99,6 +107,13 @@ count UTF-16 code units and pages keep Unicode pairs together. Context
 retries identify the original answer even when providers reuse a call ID.
 If the conversation fills up, the loop can omit older read pages and
 shorten the latest one. Retries still count as AI calls.
+
+When two steps in a row fail the same way and nothing new succeeds (no clean
+check, preview or landed apply), the next request also asks the LLM for a
+revised plan in at most eight lines (done, remaining, what changes), listing
+what the run knows is left: failing checks first, then edits not applied, then
+polish. No extra call is made; each plan is kept in the result's `replans`,
+and a run replans at most `maxReplans` times (default 2).
 
 ## Approval
 
