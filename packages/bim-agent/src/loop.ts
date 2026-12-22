@@ -19,6 +19,7 @@ import { verificationOf, type AgentScript } from "./approval";
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
+import { DEFAULT_KEEP_BYTES, KeptAnswers, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP } from "./kept";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
 export const AGENT_TASK_CLASSES = Object.freeze({ plan: "plan", script: "script", review: "review" } as const);
@@ -37,11 +38,13 @@ How to work:
 4. To save it, call bim_apply_output with the preview's apply_with.args unchanged. A person, or MutinyBIM's own checks, decide whether it lands. If the answer is not "saved", it did not land: say so, and never claim it did.
 5. When the task is done, or cannot be done, answer without calling a tool: what changed (or why nothing did), the revision, and anything left open.
 
-Units in the kit are explicit (units.mm, units.m, units.ft). Level arguments are level ids from ctx.model.levels().`;
+Units in the kit are explicit (units.mm, units.m, units.ft). Level arguments are level ids from ctx.model.levels().
+
+${READ_INSTRUCTION}`;
 }
 
 export interface AgentEvent {
-  readonly type: "llm" | "tool" | "apply" | "text" | "stopped";
+  readonly type: "llm" | "tool" | "read" | "apply" | "text" | "stopped";
   readonly step: number;
   /** One line a person reads. */
   readonly line: string;
@@ -93,6 +96,13 @@ export interface AgentOptions {
   readonly maxOutputTokens?: number;
   /** Longest tool answer passed to the LLM, in characters (default 12,000). */
   readonly resultChars?: number;
+  /**
+   * Memory for the full text of clipped tool answers, in bytes (UTF-16, default 8 MiB). The LLM reads the hidden part
+   * with a `read` reply instead of running the tool again; past the cap the oldest are dropped. 0 keeps nothing.
+   */
+  readonly keepBytes?: number;
+  /** Reads of kept answers per run at most (default 10); past it the loop says the limit is reached. */
+  readonly maxReads?: number;
   readonly signal?: AbortSignal;
   /** Live answer text only. Tool arguments and reasoning stay out of progress output. */
   readonly onText?: (delta: string) => void;
@@ -102,25 +112,42 @@ export interface AgentOptions {
 const DEFAULT_MAX_STEPS = 24;
 const DEFAULT_RESULT_CHARS = 12_000;
 const DEFAULT_MAX_OUTPUT_TOKENS = 16_000;
+const DEFAULT_MAX_READS = 10;
 const MAX_NUDGES = 2;
 const CUT_KEEP = 1_000;
 
 const user = (text: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text }] });
-function clip(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max)}\n[... ${text.length - max} more characters cut; ask the tool for less]`;
+/** The note after a cut answer: where the rest is kept, or that it is not. */
+function cutNote(more: number, at: number, id: string | null, why = "cut"): string {
+  return id
+    ? `[... ${more} more characters ${why}; the full answer is kept as ${id}: to read on, reply with only: read ${id} ${at}]`
+    : `[... ${more} more characters ${why}; the full answer was not kept (too large for this run's memory), so ask the tool for less]`;
 }
 
-/** Shortens the older half of long tool answers when the context is full; the number cut (0: nothing left to cut). */
-export function shortenToolResults(messages: LlmMessage[]): number {
+function clip(text: string, max: number, keep: (text: string) => string | null): string {
+  return text.length <= max ? text : `${text.slice(0, max)}\n${cutNote(text.length - max, max, keep(text))}`;
+}
+
+/**
+ * Shortens the older half of long tool answers when the context is full; the number cut (0: nothing left to cut).
+ * `keptAs` names where an answer's full text is kept (or keeps it now), so the note can point there.
+ */
+export function shortenToolResults(messages: LlmMessage[], keptAs?: (callId: string, output: string) => string | null): number {
   const long = messages.flatMap((m, i) => (m.role === "tool" && m.parts.some((p) => p.type === "tool-result" && p.output.length > 2 * CUT_KEEP) ? [i] : []));
   const cut = long.slice(0, Math.max(1, Math.floor(long.length / 2)));
   if (!long.length) return 0;
   for (const i of cut) {
     const m = messages[i] as LlmMessage;
     messages[i] = { role: "tool", parts: m.parts.map((p): Part => (p.type === "tool-result" && p.output.length > 2 * CUT_KEEP
-      ? { ...p, output: `${p.output.slice(0, CUT_KEEP)}\n[... cut to save context; call the tool again if needed]` } : p)) };
+      ? { ...p, output: shortened(p.callId, p.output) } : p)) };
   }
   return cut.length;
+
+  function shortened(callId: string, output: string): string {
+    if (!keptAs) return `${output.slice(0, CUT_KEEP)}\n[... cut to save context; call the tool again if needed]`;
+    const id = keptAs(callId, output);
+    return `${output.slice(0, CUT_KEEP)}\n${cutNote(output.length - CUT_KEEP, CUT_KEEP, id, "cut to save context")}`;
+  }
 }
 
 // Tool arguments are JSON. Object key order can change when a provider echoes the preview.
@@ -160,6 +187,11 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   const { ai, tools, state, modelId } = options;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const resultChars = options.resultChars ?? DEFAULT_RESULT_CHARS;
+  const kept = new KeptAnswers(options.keepBytes ?? DEFAULT_KEEP_BYTES);
+  /** The kept id of each clipped tool answer, by call id. */
+  const keptByCall = new Map<string, string>();
+  const maxReads = options.maxReads ?? DEFAULT_MAX_READS;
+  let reads = 0;
   const emit = (e: AgentEvent) => options.onEvent?.(e);
   const system = agentSystemPrompt(modelId);
   const messages: LlmMessage[] = [user(options.task)];
@@ -192,12 +224,15 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
       if (steps >= maxSteps) return end("stopped", "steps", `Stopped after ${steps} AI calls.`);
       steps++;
+      // A reply that is only read lines is for the loop, not the person: its text is held back and dropped.
+      const gate = readGate(options.onText);
       try {
         const reply = await ai.complete({
           task, system, messages: extra.messages ?? messages, tools: specs, toolChoice: extra.toolChoice ?? "auto",
           maxOutputTokens: options.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
           ...(options.signal ? { signal: options.signal } : {}), tag: { purpose: `agent:${task}`, runId: state.runId },
-        }, options.onText);
+        }, gate.onText);
+        gate.end(!reply.toolCalls.length && reply.finish !== "length" && readRequestsIn(reply.text) !== null);
         if (!state.receipts.some((r) => r.id === reply.receipt.id)) state.addReceipt(reply.receipt);
         const u = reply.usage;
         emit({ type: "llm", step: steps, receipt: reply.receipt,
@@ -208,9 +243,10 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         }
         return reply;
       } catch (err) {
+        gate.end(false);
         if (isLlmError(err) && err.kind === "context_overflow" && !shortened) {
           shortened = true;
-          if (shortenToolResults(messages) > 0) continue;
+          if (shortenToolResults(messages, (callId, output) => keptByCall.get(callId) ?? kept.keep(output)) > 0) continue;
         }
         if (isLlmError(err) && err.kind === "budget") return end("stopped", "budget", `Stopped: ${err.message}`);
         if (options.signal?.aborted || (isLlmError(err) && err.kind === "aborted")) return end("stopped", "aborted", "Stopped: the run was cancelled.");
@@ -235,6 +271,19 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     messages.push(reply.message);
 
     if (!reply.toolCalls.length) {
+      const readsAsked = reply.finish === "length" ? null : readRequestsIn(reply.text);
+      if (readsAsked) {
+        // A read of kept answers: answered here, from memory. No tool runs.
+        nudges = 0;
+        const answers = readsAsked.map((r) => {
+          if (reads >= maxReads) return READS_USED_UP(maxReads);
+          reads++;
+          emit({ type: "read", step: steps, line: `reading more of ${r.id}` });
+          return readKept(kept, r, resultChars);
+        });
+        messages.push(user([...new Set(answers)].join("\n\n")));
+        continue;
+      }
       if (reply.text && reply.finish !== "length") {
         emit({ type: "text", step: steps, line: reply.text });
         return end("done", "finished", reply.text);
@@ -293,7 +342,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: toolLine(tc.name, answer) });
       const text = answer.text || JSON.stringify(answer.body);
-      results.push({ type: "tool-result", callId: tc.id, output: clip(text, resultChars), ...(answer.isError ? { isError: true } : {}) });
+      const output = clip(text, resultChars, (full) => {
+        const id = kept.keep(full);
+        if (id) keptByCall.set(tc.id, id);
+        return id;
+      });
+      results.push({ type: "tool-result", callId: tc.id, output, ...(answer.isError ? { isError: true } : {}) });
     }
     messages.push({ role: "tool", parts: results });
   }
