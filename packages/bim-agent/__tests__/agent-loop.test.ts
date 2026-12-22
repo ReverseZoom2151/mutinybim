@@ -414,6 +414,16 @@ describe("overstatesSaves", () => {
     expect(savedOutcome([], ["partly_saved"])).toContain("partial");
   });
 
+  it("checks a model claim separately from the library receipt in the same sentence", () => {
+    const library = "saved the part type to the firm library";
+    expect(overstatesSaves(`${library} and added Level 2.`, [], ["saved"])).toBe(true);
+    expect(overstatesSaves(`Added Level 2 and ${library}.`, [], ["saved"])).toBe(true);
+    expect(overstatesSaves(`${library} and I updated the model at Rev 8.`, [apply(true, 7)], ["saved"])).toBe(true);
+    expect(overstatesSaves(`${library} and I updated the model at Rev 7.`, [apply(true, 7)], ["saved"])).toBe(false);
+    expect(overstatesSaves("Created and saved a part type to the firm library.", [], ["saved"])).toBe(false);
+    expect(overstatesSaves("Updated the model and saved no library changes.", [apply(true, 7)], ["unconfirmed"])).toBe(false);
+  });
+
   it("states the records in one line", () => {
     expect(savedOutcome([])).toBe("Recorded outcome: no apply was made, so nothing was saved.");
     expect(savedOutcome([apply(false)])).toBe("Recorded outcome: nothing was saved (not_approved).");

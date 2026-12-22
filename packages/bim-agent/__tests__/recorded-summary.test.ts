@@ -61,3 +61,13 @@ it("keeps an internal read request out of a terminal summary correction", async 
   expect(result.message).toBe("Recorded outcome: no apply was made, so nothing was saved.");
   expect(result.toolCalls).toEqual([]);
 });
+
+it("corrects an unsupported model claim without losing the confirmed library save", async () => {
+  const text = "Saved the part type to the firm library and added Level 2.";
+  const result = await run([{ tool: "bim_save_part_type", args: {} }, { text }, { text }], { status: "saved" });
+  expect(result.applies).toEqual([]);
+  expect(result.toolCalls.map((call) => call.name)).toEqual(["bim_save_part_type"]);
+  expect(result.message).toContain("no model apply was made");
+  expect(result.message).toContain("Firm library: 1 of 1 requests confirmed in full");
+  expect(result.message).not.toContain("Level 2");
+});
