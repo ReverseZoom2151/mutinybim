@@ -30,10 +30,17 @@ export interface AgentPromptSize {
   readonly estimatedTokens: number;
 }
 
+// This estimate runs before routing. Include opaque blocks that can be replayed
+// by the provider, even if another endpoint may strip them. Never put their
+// contents in sizes, warnings, or the searchable transcript.
 function partChars(part: Part): number {
+  const opaque = ("opaque" in part && part.opaque) ? (JSON.stringify(part.opaque.data) ?? "").length : 0;
   switch (part.type) {
-    case "text": case "reasoning": return part.text.length;
-    case "tool-call": return part.name.length + (JSON.stringify(part.input) ?? "").length;
+    case "text": return part.text.length;
+    case "reasoning":
+      // Anthropic stores the readable text inside its replayed thinking block.
+      return opaque && part.opaque?.kind === "anthropic-thinking" ? opaque : opaque + part.text.length;
+    case "tool-call": return opaque + part.name.length + (JSON.stringify(part.input) ?? "").length;
     case "tool-result": return part.output.length;
     case "image": return part.data?.length ?? part.url?.length ?? 0;
     case "file": return part.data.length;

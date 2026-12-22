@@ -206,6 +206,26 @@ describe("prompt size", () => {
     expect(JSON.stringify(replies.sent.map((s) => s.body.messages))).not.toContain("Note from the loop");
   });
 
+  it("counts opaque data and tool signatures without copying them into a warning", () => {
+    const watch = new PromptWatch("s", [], { ratio: 3 });
+    const opaque = { stack: "test", upstreamId: "model", kind: "reasoning_details", data: [{ data: "opaque-marker".repeat(2500) }] };
+    const signature = { ...opaque, kind: "thought_signature", data: { signature: "signature-marker" } };
+    const turns: LlmMessage[] = [{ role: "assistant", parts: [
+      { type: "reasoning", text: "", opaque },
+      { type: "tool-call", name: "lookup", id: "1", input: {}, opaque: signature },
+    ] }];
+    watch.see(1, "script", []);
+    const warning = watch.see(2, "script", turns);
+    expect(warning).not.toBeNull();
+    expect(messagesChars(turns)).toBe(JSON.stringify(opaque.data).length + JSON.stringify(signature.data).length + "lookup{}".length);
+    expect(watch.sizes[1]?.chars).toBeGreaterThan(30000);
+    expect(JSON.stringify([watch.sizes, watch.warnings, warning])).not.toMatch(/opaque-marker|signature-marker/);
+    const block = { thinking: "one copy", signature: "marker" };
+    expect(messagesChars([{ role: "assistant", parts: [
+      { type: "reasoning", text: block.thinking, opaque: { ...opaque, kind: "anthropic-thinking", data: block } },
+    ] }])).toBe(JSON.stringify(block).length);
+  });
+
   it("warns once a run", () => {
     const watch = new PromptWatch("s", [], { ratio: 2 });
     expect(watch.see(1, "script", [{ role: "user", parts: [{ type: "text", text: "a" }] }])).toBeNull();

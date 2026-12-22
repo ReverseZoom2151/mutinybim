@@ -119,7 +119,10 @@ turns the search off.
 Every call sends the whole prompt again: the system prompt, the tool
 definitions and the conversation so far. The result's `promptSizes` records
 that size for each call, in characters, with tokens estimated at four
-characters a token. The first call sets the baseline. Starting with the
+characters a token. The estimate includes replayable provider data and tool
+signatures before routing. A provider can strip those blocks, so the count
+can exceed what it sends. Only sizes appear in the report.
+The first call sets the baseline. Starting with the
 second call, the loop warns once when a prompt reaches three times that size
 or a configured character limit. Set `promptGrowthAlert: { ratio, chars }`
 to change either threshold. The loop records the warning in `promptWarnings`,
