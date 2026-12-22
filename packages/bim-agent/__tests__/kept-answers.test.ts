@@ -102,7 +102,7 @@ describe("kept tool answers", () => {
     expect(called).toEqual(["bim_run_script"]);
     expect(result.applies).toEqual([]);
     const clipped = String(lastSent(1)?.content);
-    expect(clipped.slice(0, 12_000)).toBe(text.slice(0, offset) + suffix);
+    expect(clipped.split("\n[... ")[0]).toBe(`<tool-data tool="bim_run_script">\n${text.slice(0, offset)}${suffix}\n</tool-data>`);
     expect(clipped).toContain(`read r1 ${offset}]`);
     expect(clipped).not.toContain("FIRST-OMITTED");
     expect(String(lastSent(2)?.content)).toContain("FIRST-OMITTED");
