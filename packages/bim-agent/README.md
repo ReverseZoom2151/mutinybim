@@ -51,6 +51,10 @@ then the latest answers are clipped. The request and the plan are never
 touched; the run fails only when nothing is left to trim. A third identical
 tool call gets a note in its answer.
 
+If the provider cuts off a reply at the output limit, no tool call from that
+reply runs. The agent asks for a shorter reply and stops after three
+consecutive cut-offs with tool calls. A complete reply resets the count.
+
 ## Approval
 
 The agent never approves its own edits. The host owns the gate; the loop's
