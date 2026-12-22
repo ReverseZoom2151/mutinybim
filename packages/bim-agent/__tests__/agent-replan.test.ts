@@ -144,3 +144,22 @@ it("does not mistake different tools reporting the same failure for a repeated s
   });
   expect(result.replans).toEqual([]);
 });
+
+it("replans after repeated stopped scripts even when the MCP transport succeeded", async () => {
+  const script: Turn = { tool: "bim_run_script", args: { model_id: MODEL, script: { source: LEVEL_SCRIPT } } };
+  const body = { status: "stopped", code: "step_refused", message: "Untrusted model comment.", nothing_changed: true };
+  let calls = 0;
+  const { result, replies } = await run([{ text: "Plan." }, script, script, { text: PLAN }, { text: "Nothing changed." }], {
+    ...agent.tools,
+    async call() {
+      calls++;
+      return { body, text: JSON.stringify(body), isError: false };
+    },
+  });
+  expect(calls).toBe(2);
+  expect(result.applies).toEqual([]);
+  expect(result.replans).toHaveLength(1);
+  const prompt = lastUserText(replies.sent[3]!.body);
+  expect(prompt).toContain("Failing bim_run_script: Review the latest tool failure.");
+  expect(prompt).not.toContain(body.message);
+});

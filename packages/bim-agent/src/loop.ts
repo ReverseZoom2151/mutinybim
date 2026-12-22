@@ -149,7 +149,7 @@ function failureOf(name: string, answer: ToolAnswer): string | null {
   const b = answer.body;
   if (answer.isError) return failureWords(typeof b.message === "string" ? b.message : answer.text || JSON.stringify(b));
   // MCP reports script findings and refusals as ordinary JSON answers.
-  if (typeof b.status === "string" && ["has_issues", "refused", "failed", "invalid", "blocked", "stale_preview", "conflict"].includes(b.status)) {
+  if (typeof b.status === "string" && ["has_issues", "refused", "failed", "stopped", "invalid", "blocked", "stale_preview", "conflict"].includes(b.status)) {
     return failureWords(b.status + ": " + (typeof b.message === "string" ? b.message : JSON.stringify(b.findings ?? b.checks ?? [])));
   }
   if (name === AGENT_TOOLS.check && Array.isArray(b.findings) && b.findings.length) {
