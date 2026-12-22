@@ -998,6 +998,16 @@ describe("examples: every showcase script runs through the core tools", () => {
     } }]);
   }, 120_000);
 
+  it("condensate-stack names CD-1 on a blank model and lists Showcase stacks without edits", async () => {
+    const fresh = await run("condensate-stack");
+    expect(fresh.report?.[0]?.value).toMatchObject([{ number: "CD-1", tag: '1-1/2"//CD//CD-1' }]);
+    const demo = await runExample(KIT_EXAMPLE_SOURCES["condensate-stack"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(demo.steps).toBe(0);
+    expect(demo.report?.[0]?.value).toEqual(expect.arrayContaining([expect.objectContaining({ pipe_id: expect.any(String) })]));
+  }, 120_000);
+
   it("undo-delete-keeps-phase inspects the untouched Showcase fixture without saving", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["undo-delete-keeps-phase"] ?? "", {
       repoRoot: REPO_ROOT, start: freshShowcase(),
