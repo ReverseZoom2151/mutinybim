@@ -998,6 +998,14 @@ describe("examples: every showcase script runs through the core tools", () => {
     } }]);
   }, 120_000);
 
+  it("track-supply saves two heads with one shared branch", async () => {
+    const { model } = await run("track-supply");
+    expect(model.elements["sample-track"]).toMatchObject({ members: [{ elementId: "sample-rail" }] });
+    for (const id of ["sample-head-1", "sample-head-2"]) {
+      expect(model.elements[id]).toMatchObject({ host: { kind: "part", elementId: "sample-rail" }, values: { "electrical.supply_from_host": true } });
+    }
+  });
+
   it("bollard-reader moves the device with its post", async () => {
     const { model } = await run("bollard-reader");
     expect(model.elements["demo-reader"]).toMatchObject({
