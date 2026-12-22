@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Read what an apply would really do before it is offered for approval. ctx.consequences() reads the
 // staged steps and the working copy, never the label: added, changed and deleted elements by family
-// (delete, export, sign-off, geometry, property, create), a short sample (a move in words such as
-// "moved 609.6 mm in y", other values before → after), and flags for deletes, file exports and bulk
+// (delete, export, sign-off, geometry, property, create), a short sample (moves with
+// lengths in the model’s units, other values before → after), and flags for deletes, file exports and bulk
 // changes. The preview's `consequences` and the person's approval show
 // the same summary. Run it once to draw two sample walls; run it again with rework to move the first
 // wall and delete the second, and read the delete flag before you ask for approval. With showcase on, it

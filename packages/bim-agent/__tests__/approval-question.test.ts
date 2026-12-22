@@ -47,7 +47,7 @@ describe("approvalQuestion", () => {
       "  - EXPORTS 1 file after saving",
       "    - Export \"Coordination model\" as ifc (whole model).",
       "  - Moves, reshapes or resizes: 1 element (move_elements)",
-      "    - wall wall-a moved 610 mm in y",
+      "    - wall wall-a moved 24.016\" in y",
       "  - It deletes 1 element.",
       "Apply it?",
     ]);
