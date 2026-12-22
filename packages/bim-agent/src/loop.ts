@@ -24,7 +24,7 @@ import { applyEvidence, outcomeLine, readBackOutcome, type AgentOutcome, type Ap
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
-import { DEFAULT_MAX_REPLANS, failureWords, planOf, remainingWork, replanInstruction, StallWatch, type AgentReplan } from "./replan";
+import { DEFAULT_MAX_REPLANS, failureLabel, failureWords, planOf, remainingWork, replanInstruction, StallWatch, type AgentReplan } from "./replan";
 import { boundary, excerpt, toolDataBlock, DEFAULT_KEEP_BYTES, KeptAnswers, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest } from "./kept";
 import { problemNote, ProblemList, redactSecrets, SAME_ERROR_LIMIT, type AgentProblem } from "./problems";
 
@@ -146,6 +146,9 @@ const toolLabel = (name: string) => knownTools.has(name) ? name : "tool";
 
 export const CUT_OFF_CALLS =
   "Your last reply hit the output limit, so its tool calls were cut off and none of them ran. Send them again, shorter: one call at a time, and a smaller script if it was long.";
+
+export const NOT_RUN_AFTER_REPEAT =
+  "Not run: an earlier call in the same reply failed the same way again. Write the revised plan first, then send the calls you still need.";
 
 const user = (text: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text }] });
 
@@ -390,7 +393,9 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   const sameCalls = new Map<string, number>();
   let preview: { args: Record<string, unknown>; script: AgentScript | null } | undefined;
   const problems = new ProblemList();
-  let repeat: { tool: string; error: string; count: number } | undefined;
+  // replanned: this streak already had its one revised plan, so the next identical failure stops the run.
+  let repeat: { tool: string; error: string; count: number; replanned: boolean } | undefined;
+  const maxReplans = options.maxReplans ?? DEFAULT_MAX_REPLANS;
   const stalls = new StallWatch();
   const replans: AgentReplan[] = [];
   let replanAsked: { stalledOn: string; remaining: string[] } | undefined;
@@ -599,7 +604,10 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
     nudges = 0;
 
     const results: Part[] = [];
-    for (const tc of reply.toolCalls) {
+    // Set when a tool reached the same-error limit for the first time: the run asks for one revised plan instead of
+    // stopping, and runs nothing after the failing call in this reply.
+    let lastChance: { tool: string; error: string; times: number } | undefined;
+    for (const [index, tc] of reply.toolCalls.entries()) {
       if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
       const args = isObject(tc.input) ? tc.input : null;
       // A replacement preview supersedes the prior one even if rejected before dispatch.
@@ -646,7 +654,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         if (answer.isError) {
           const error = errorOf(answer);
           if (repeat?.tool === tc.name && repeat.error === error) repeat.count++;
-          else repeat = { tool: tc.name, error, count: 1 };
+          else repeat = { tool: tc.name, error, count: 1, replanned: false };
         } else repeat = undefined;
         if (tc.name === AGENT_TOOLS.apply) {
           const apply = recordApply(steps, args, answer, meta?.[AGENT_RUN_META_KEY] as AgentRun);
@@ -667,10 +675,16 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status: status && redactSecrets(status) });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: redactSecrets(toolLine(tc.name, answer)) });
       if (repeat && repeat.count >= SAME_ERROR_LIMIT) {
-        // Stop at the failed call. Never run a later edit from the same batch.
         const { tool, error } = repeat;
-        problems.add(tool === AGENT_TOOLS.reference ? "reference" : "tool", `${tool} failed ${SAME_ERROR_LIMIT} times in a row with the same error (${error})`);
-        return end("stopped", "problem", `Stopped: ${tool} kept failing the same way, so trying again would not help.`);
+        if (repeat.replanned || replans.length >= maxReplans) {
+          // Stop at the failed call. Never run a later edit from the same batch.
+          problems.add(tool === AGENT_TOOLS.reference ? "reference" : "tool", `${tool} failed ${repeat.count} times in a row with the same error (${error})`);
+          const after = repeat.replanned ? ", even after a revised plan," : ",";
+          return end("stopped", "problem", `Stopped: ${tool} kept failing the same way${after} so trying again would not help.`);
+        }
+        // One revised plan before the stop. The failing answer goes back as usual; later calls in this reply do not run.
+        repeat.replanned = true;
+        lastChance = { tool, error, times: repeat.count };
       }
       const raw = answer.text || JSON.stringify(answer.body);
       const text = answer.isError ? redactSecrets(raw) : raw;
@@ -687,15 +701,30 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         originals.set(part, { tool: tc.name, text: cut ? excerpt(text, 0, boundary(text, CUT_KEEP)) : text, cut, contextHint: hintForClip(text, answer, CUT_KEEP) });
       }
       results.push(part);
+      if (lastChance) {
+        // Every call needs an answer to keep the conversation valid; these were never sent to a tool.
+        for (const skipped of reply.toolCalls.slice(index + 1)) {
+          toolCalls.push({ step: steps, name: skipped.name, ok: false, status: "not_run" });
+          emit({ type: "tool", step: steps, tool: skipped.name, line: `${toolLabel(skipped.name)}: not run, an earlier call in the reply kept failing` });
+          results.push({ type: "tool-result", callId: skipped.id, output: NOT_RUN_AFTER_REPEAT, isError: true });
+        }
+        break;
+      }
     }
     messages.push({ role: "tool", parts: results });
     const stalledOn = stalls.endStep();
-    if (stalledOn !== null && replans.length < (options.maxReplans ?? DEFAULT_MAX_REPLANS)) {
-      // A previous apply may be declined or still running. It is never
-      // an instruction to resubmit the edit. Only a current preview is open.
-      const unapplied = preview ? ["the latest preview, with its apply_with.args unchanged"] : [];
-      replanAsked = { stalledOn, remaining: remainingWork(stalls.failures(), unapplied) };
+    // A previous apply may be declined or still running. It is never
+    // an instruction to resubmit the edit. Only a current preview is open.
+    const unapplied = () => preview ? ["the latest preview, with its apply_with.args unchanged"] : [];
+    if (lastChance) {
+      const on = failureLabel(lastChance.error);
+      replanAsked = { stalledOn: on, remaining: remainingWork(stalls.failures(), unapplied()) };
+      messages.push(user(replanInstruction(on, replanAsked.remaining, { tool: lastChance.tool, times: lastChance.times })));
+    } else if (stalledOn !== null && replans.length < maxReplans) {
+      replanAsked = { stalledOn, remaining: remainingWork(stalls.failures(), unapplied()) };
       messages.push(user(replanInstruction(stalledOn, replanAsked.remaining)));
+      // The streak in progress has had its revised plan: if it reaches the same-error limit, the run stops.
+      if (repeat) repeat.replanned = true;
     }
   }
 
