@@ -237,7 +237,6 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     if (steps >= maxSteps) return end("stopped", "steps", `Stopped after ${steps} AI calls, the most this run may make. ${applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed."}`);
     const reply = await call(afterApply ? AGENT_TASK_CLASSES.review : AGENT_TASK_CLASSES.script);
     if ("status" in reply) return reply;
-    afterApply = false;
 
     // A reply cut off at the output limit may hold a half-written call (or a whole one after a cut one): run none of
     // them. Its tool calls are dropped from the conversation, which keeps it valid, and the LLM is told to resend.
@@ -249,11 +248,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       if (++cutOff > MAX_CUT_OFF) {
         return end("stopped", "steps", `Stopped: the AI's reply was cut off at its output limit ${cutOff} times, so its tool calls never ran. ${applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed."}`);
       }
-      const said = reply.message.parts.filter((p) => p.type === "text" || p.type === "reasoning");
-      messages.push({ role: "assistant", parts: said.some((p) => (p.type === "text" && p.text) || (p.type === "reasoning" && p.opaque)) ? said : [{ type: "text", text: "(reply cut off)" }] });
-      messages.push(user(CUT_OFF_CALLS));
+      // Do not replay a partial answer or provider-specific reasoning without
+      // its associated calls. A retry of an apply review stays on that route.
+      messages.push({ role: "assistant", parts: [{ type: "text", text: "(reply cut off)" }] }, user(CUT_OFF_CALLS));
       continue;
     }
+    afterApply = false;
     messages.push(reply.message);
 
     if (!reply.toolCalls.length) {

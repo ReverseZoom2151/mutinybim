@@ -29,6 +29,7 @@ export type Turn =
     readonly usage?: Usage;
     /** The vendor's finish_reason (default "tool_calls"). */
     readonly finish?: string;
+    readonly secondCall?: { readonly name: string; readonly args: string };
   };
 
 async function* bytes(text: string, size = 64): AsyncGenerator<Uint8Array> {
@@ -57,6 +58,9 @@ export function turnChunks(turn: Turn, ctx: TurnContext, n: number): unknown[] {
     { model: "served-model", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: `call_${n}`, type: "function", function: { name: turn.tool, arguments: args.slice(0, cut) } }] } }] },
     { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(cut, 2 * cut) } }] } }] },
     { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: args.slice(2 * cut) } }] } }] },
+    ...(turn.secondCall ? [{ choices: [{ index: 0, delta: { tool_calls: [
+      { index: 1, id: `second_${n}`, type: "function", function: { name: turn.secondCall.name, arguments: turn.secondCall.args } },
+    ] } }] }] : []),
     { choices: [{ index: 0, delta: {}, finish_reason: turn.finish ?? "tool_calls" }], usage },
   ];
 }

@@ -237,6 +237,23 @@ describe("bim-agent loop", () => {
     } finally { await teardown(s); }
   });
 
+  it("discards an entire interrupted multi-call review, even if the first call was complete", async () => {
+    const s = await setup(() => askPerson(async () => "yes"));
+    try {
+      const turns = addLevelTurns(MODEL);
+      turns.splice(5, 0, { tool: "bim_script_reference", args: {}, finish: "max_tokens",
+        secondCall: { name: "bim_check_output", args: '{"script":' } });
+      const { result, replies, lines } = await run(s, turns);
+      expect(result.status).toBe("done");
+      expect(result.toolCalls.slice(-2).map((c) => c.status)).toEqual(["cut_off", "cut_off"]);
+      expect(lines.filter((line) => line.startsWith("review:"))).toHaveLength(2);
+      expect(result.applies.filter((a) => a.landed)).toHaveLength(1);
+      const retry = JSON.stringify(replies.sent[6]?.body.messages);
+      expect(retry).toContain("hit the output limit");
+      expect(retry).not.toMatch(/call_6|second_6/);
+    } finally { await teardown(s); }
+  });
+
   it("never applies from a cut-off reply, even with whole arguments, and stops after repeated cut-offs", async () => {
     const s = await setup(() => askPerson(async () => "yes"));
     try {
