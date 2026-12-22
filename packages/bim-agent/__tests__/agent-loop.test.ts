@@ -12,7 +12,7 @@ import { CORE_TOOLS } from "@permitzip/bim-mcp";
 import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import {
   agentAiClient, askPerson, checksGated, DECLINED, EXPORTS_ASK, localRehearsal, NO_VERIFICATION, NOBODY_TO_ASK, runAgent,
-  startLocalAgent, overstatesSaves, savedOutcome, AGENT_RUN_META_KEY, type AgentApply, type AgentApproval, type ApplyRehearsal, type ApplyReview, type LocalAgent, type PersonAsker,
+  startLocalAgent, overstatesSaves, savedOutcome, AGENT_RUN_META_KEY, type AgentApply, type AgentApproval, type AgentResult, type ApplyRehearsal, type ApplyReview, type LocalAgent, type PersonAsker,
 } from "../src";
 import { addLevelTurns, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn, type TurnContext } from "./recorded";
 
@@ -49,6 +49,17 @@ async function run(s: Setup, turns: readonly Turn[], budget?: { maxTotalTokens?:
   return { result, replies, lines };
 }
 
+function expectLevelSummary(result: AgentResult) {
+  expect(result.status).toBe("done");
+  expect(result.applies).toHaveLength(1);
+  const { revision, evidence } = result.applies[0]!;
+  expect(revision).toBeGreaterThan(0);
+  const id = evidence?.changedIds[0];
+  expect(id).toMatch(/^level-\w+$/);
+  expect(result.outcome.readBack).toMatchObject({ status: "confirmed", revision, ids: 1 });
+  expect(result.message).toBe(`Added Level 2 at 3.5 m.\n\nRead back at Rev ${revision}, verified: Rev ${revision} is in the model; 1 changed element present (${id}).`);
+}
+
 async function teardown(s: Setup) {
   await s.agent.close();
   await s.server.close();
@@ -63,18 +74,14 @@ describe("bim-agent loop", () => {
       expect(await levels(s.server)).toEqual(["Level 1"]);
       const { result, replies, lines } = await run(s, addLevelTurns(MODEL));
 
-      expect(result.status).toBe("done");
-      // The LLM's summary, then what one read of the model back confirmed.
-      expect(result.message).toMatch(/^Added Level 2 at 3\.5 m\.\n\nRead back at Rev (\d+), verified: Rev \1 is in the model; 1 changed element present \(level-\w+\)\.$/);
+      expectLevelSummary(result);
       expect(await levels(s.server)).toEqual(["Level 1", "Level 2"]);
       expect(result.toolCalls.map((c) => [c.name, c.ok])).toEqual([
         ["bim_script_reference", true], ["bim_check_output", true], ["bim_run_script", true], ["bim_apply_output", true]]);
 
       // One apply, saved, approved by the person who was asked, carrying the run's provenance so far.
-      expect(result.applies).toHaveLength(1);
       const apply = result.applies[0]!;
       expect(apply).toMatchObject({ status: "saved", landed: true, approvedBy: "ask:person", modelId: MODEL });
-      expect(apply.revision).toBeGreaterThan(0);
       expect(apply.agentRun).toMatchObject({
         runId: "run-test-1", agentName: "test agent", endpointId: "recorded", llmModel: "served-model", upstreamId: "recorded-model",
         aiVendor: "recorded", calls: 5, verified: true, cost: { usd: null, source: "unknown", unpricedCalls: 5 },
@@ -272,7 +279,7 @@ describe("bim-agent loop", () => {
       // The check call stops mid-script, the way a reply that hit max_tokens does.
       turns.splice(2, 0, { tool: "bim_check_output", args: '{"script":{"source":"import { defineScript', finish: "length" });
       const { result, replies } = await run(s, turns);
-      expect(result).toMatchObject({ status: "done", message: "Added Level 2 at 3.5 m." });
+      expectLevelSummary(result);
       expect(result.toolCalls.map((c) => [c.name, c.ok])).toEqual([
         ["bim_script_reference", true], ["bim_check_output", false], ["bim_check_output", true], ["bim_run_script", true], ["bim_apply_output", true]]);
       expect(result.toolCalls[1]?.status).toBe("cut_off");
