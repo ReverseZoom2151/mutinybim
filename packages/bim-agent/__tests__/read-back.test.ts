@@ -9,7 +9,7 @@
 import path from "node:path";
 import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
 import {
-  agentAiClient, applyEvidence, askPerson, outcomeLine, READ_BACK_TOOL, readBackOutcome, runAgent, startLocalAgent,
+  agentAiClient, applyEvidence, askPerson, outcomeLine, READ_BACK_MAX_IDS, READ_BACK_MAX_PAGES, READ_BACK_TOOL, readBackOutcome, runAgent, startLocalAgent,
   type AgentTools, type ApplyEvidence, type LocalAgent, type ToolAnswer,
 } from "../src";
 import { addLevelTurns, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
@@ -100,7 +100,7 @@ describe("read-back after the last apply", () => {
       applied: [`Rev ${apply.revision}: 1 create, 0 edits, 0 deletes (${id})`],
       verified: [`Rev ${apply.revision} is in the model`, `1 changed element present (${id})`],
       unverified: [],
-      readBack: { tool: READ_BACK_TOOL, status: "confirmed", revision: apply.revision, ids: 1, note: null },
+      readBack: { tool: READ_BACK_TOOL, status: "confirmed", revision: apply.revision, ids: 1, pages: 1, unread: 0, note: null },
     });
     expect(result.message).toBe(`Added Level 2 at 3.5 m.\n\nRead back at Rev ${apply.revision}, verified: Rev ${apply.revision} is in the model; 1 changed element present (${id}).`);
     expect(events.filter((e) => e.startsWith("verify:"))).toHaveLength(1);
@@ -141,10 +141,10 @@ describe("read-back after the last apply", () => {
     expect(reads).toEqual([{ project_id: "local", model_id: MODEL, branch: "main", ids: named, limit: 50 }]);
     expect(result.outcome).toMatchObject({
       verified: [`Rev ${apply.revision} is in the model`, expect.stringMatching(/^50 changed elements present \(level-\w+, .* and 45 more\)$/)],
-      unverified: [`Rev ${apply.revision}: 10 more changed elements not listed by the save, so not read back`],
-      readBack: { status: "partial", ids: 50 },
+      unverified: [`Rev ${apply.revision}: only the first 50 of 60 changed elements were read back; the save listed no more ids, so 10 were not checked`],
+      readBack: { status: "partial", ids: 50, pages: 1, unread: 10 },
     });
-    expect(result.message).toMatch(/\n\nRead back at Rev \d+, verified: .*\. Not verified: Rev \d+: 10 more changed elements not listed by the save, so not read back\.$/);
+    expect(result.message).toMatch(/\n\nRead back at Rev \d+, verified: .*\. Not verified: Rev \d+: only the first 50 of 60 changed elements were read back; the save listed no more ids, so 10 were not checked\.$/);
   });
 
   it("is served by a read tool that refuses broad queries: it asks only for the changed ids", async () => {
@@ -192,7 +192,7 @@ describe("readBackOutcome", () => {
     expect(outcomeLine(o)).toBe("Read back at Rev 5, verified: Rev 4 is in the model (read at Rev 5); Rev 5 is in the model; 1 changed element present (a); 1 removed element gone (b).");
   });
 
-  it("reads at most 200 ids, by id, in the area the previews ran on, and marks the rest unverified", async () => {
+  it("reads every listed id, in pages of 200, by id, in the area the previews ran on", async () => {
     const ids = Array.from({ length: 260 }, (_, i) => `e${i}`);
     const sent: Record<string, unknown>[] = [];
     const tools: AgentTools = {
@@ -204,16 +204,63 @@ describe("readBackOutcome", () => {
     };
     const big = { landed: true, modelId: "m", revision: 9, evidence: evidence({ projectId: "p", level: "L2", zone: "east", changes: { creates: 260, edits: 0, deletes: 0 }, changedIds: ids, changedIdCount: 260 }) };
     const o = await readBackOutcome([big], tools, { offered });
-    expect(sent).toEqual([{ project_id: "p", model_id: "m", level: "L2", zone: "east", ids: ids.slice(0, 200), limit: 200 }]);
-    expect(o.verified).toEqual(["Rev 9 is in the model", "200 changed elements present (e0, e1, e2, e3, e4 and 195 more)"]);
-    expect(o.unverified).toEqual(["60 changed elements not read back (one read-back reads at most 200)"]);
-    expect(o.readBack).toMatchObject({ status: "partial", ids: 200 });
+    expect(READ_BACK_MAX_IDS).toBe(200);
+    expect(sent).toEqual([
+      { project_id: "p", model_id: "m", level: "L2", zone: "east", ids: ids.slice(0, 200), limit: 200 },
+      { project_id: "p", model_id: "m", level: "L2", zone: "east", ids: ids.slice(200), limit: 60 },
+    ]);
+    expect(o.verified).toEqual(["Rev 9 is in the model", "260 changed elements present (e0, e1, e2, e3, e4 and 255 more)"]);
+    expect(o.unverified).toEqual([]);
+    expect(o.readBack).toMatchObject({ status: "confirmed", ids: 260, pages: 2, unread: 0 });
 
     // Applies on different areas: the ids are read across the model, never in one apply's area alone.
     sent.length = 0;
     const other = { ...big, revision: 8, evidence: evidence({ projectId: "p", level: "L3", changedIds: ["f"], changedIdCount: 1 }) };
     await readBackOutcome([other, big], tools, { offered });
     expect(sent[0]).not.toHaveProperty("level");
+  });
+
+  it("stops paging at the page bound, and says how many it did not check", async () => {
+    const applies = Array.from({ length: 45 }, (_, n) => ({
+      landed: true, modelId: "m", revision: 10 + n,
+      evidence: evidence({ changes: { creates: 50, edits: 0, deletes: 0 }, changedIds: Array.from({ length: 50 }, (_, i) => `a${n}-${i}`), changedIdCount: 50 }),
+    }));
+    const pages: number[] = [];
+    const tools: AgentTools = {
+      list: async () => [], close: async () => {},
+      call: async (_name, args) => {
+        pages.push(strings(args.ids).length);
+        return { body: { revision: 54, rows: strings(args.ids).map((id) => ({ id })) }, text: "", isError: false };
+      },
+    };
+    const o = await readBackOutcome(applies, tools, { offered });
+    const most = READ_BACK_MAX_IDS * READ_BACK_MAX_PAGES;
+    expect(pages).toEqual(Array.from({ length: READ_BACK_MAX_PAGES }, () => READ_BACK_MAX_IDS));
+    expect(o.unverified).toEqual([`only the first ${most} of 2250 changed elements the saves listed were read back (${READ_BACK_MAX_PAGES} reads of ${READ_BACK_MAX_IDS}); ${2250 - most} were not checked`]);
+    expect(o.readBack).toMatchObject({ status: "partial", ids: most, pages: READ_BACK_MAX_PAGES, unread: 2250 - most });
+    expect(o.verified.at(-1)).toMatch(new RegExp(`^${most} changed elements present`));
+  });
+
+  it("fails when the pages answer at different revisions, and stops at the first bad page", async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => `e${i}`);
+    const a = { landed: true, modelId: "m", revision: 5, evidence: evidence({ changedIds: ids, changedIdCount: 450 }) };
+    let call = 0;
+    const tools: AgentTools = {
+      list: async () => [], close: async () => {},
+      call: async (_name, args) => {
+        call++;
+        return { body: { revision: call === 1 ? 5 : 6, rows: strings(args.ids).map((id) => ({ id })) }, text: "", isError: false };
+      },
+    };
+    const o = await readBackOutcome([a], tools, { offered });
+    expect(call).toBe(2);
+    expect(o.verified).toEqual([]);
+    expect(o.readBack).toMatchObject({ status: "failed", revision: null, ids: 450, pages: 2, note: "the model moved from Rev 5 to Rev 6 between reads" });
+    expect(outcomeLine(o)).toBe("Not verified: the edit was saved, but the model was not read back (the model moved from Rev 5 to Rev 6 between reads). Check the model before relying on it.");
+
+    // A page with an id from another page is as wrong as an unknown id.
+    const crossed: AgentTools = { ...tools, call: async (_name, args) => ({ body: { revision: 5, rows: [...strings(args.ids), "e0"].map((id) => ({ id })) }, text: "", isError: false }) };
+    expect((await readBackOutcome([a], crossed, { offered })).readBack).toMatchObject({ status: "failed", note: "the read returned unexpected element ids" });
   });
 
   it("counts deletes the save did not name, and never claims what it could not read", async () => {
@@ -225,8 +272,9 @@ describe("readBackOutcome", () => {
 
     const cut = { landed: true, modelId: "m", revision: 3, evidence: evidence({ changes: { creates: 300, edits: 0, deletes: 0 }, changedIds: ["x"], changedIdCount: 300 }) };
     const partial = await readBackOutcome([cut], reading(3, ["x"]), { offered });
-    expect(partial.unverified).toEqual(["Rev 3: 299 more changed elements not listed by the save, so not read back"]);
-    expect(partial.readBack?.status).toBe("partial");
+    expect(partial.unverified).toEqual(["Rev 3: only the first 1 of 300 changed elements were read back; the save listed no more ids, so 299 were not checked"]);
+    expect(partial.readBack).toMatchObject({ status: "partial", unread: 299 });
+    expect(outcomeLine(partial)).toBe("Read back at Rev 3, verified: Rev 3 is in the model; 1 changed element present (x). Not verified: Rev 3: only the first 1 of 300 changed elements were read back; the save listed no more ids, so 299 were not checked.");
     const old = await readBackOutcome([cut], reading(2, ["x"]), { offered });
     expect(old.verified).toEqual([]);
     expect(old.unverified).toContain("Rev 3: the read returned Rev 2, an older revision");

@@ -16,7 +16,7 @@ export {
 } from "./loop";
 export { DEFAULT_MAX_REPLANS, REPLAN_LINES, remainingWork, type AgentReplan } from "./replan";
 export {
-  applyEvidence, outcomeLine, READ_BACK_MAX_IDS, READ_BACK_TIMEOUT_MS, READ_BACK_TOOL, readBackOutcome, type AgentOutcome, type AgentReadBack, type ApplyEvidence,
+  applyEvidence, outcomeLine, READ_BACK_MAX_IDS, READ_BACK_MAX_PAGES, READ_BACK_TIMEOUT_MS, READ_BACK_TOOL, readBackOutcome, type AgentOutcome, type AgentReadBack, type ApplyEvidence,
 } from "./outcome";
 export {
   DEFAULT_KEEP_BYTES, KeptAnswers, mayBeReadRequest, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest,
