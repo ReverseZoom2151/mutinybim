@@ -106,6 +106,9 @@ const MAX_NUDGES = 2;
 const CUT_KEEP = 1_000;
 /** The same tool with the same arguments this many times gets a note in its answer. */
 const SAME_CALL_NOTE = 3;
+// Diagnostic notes are instructions from the loop. Never interpolate a provider's arbitrary tool name into them.
+const knownTools = new Set<string>(Object.values(AGENT_TOOLS));
+const toolLabel = (name: string) => knownTools.has(name) ? name : "tool";
 
 const user = (text: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text }] });
 function clip(text: string, max: number): string {
@@ -139,9 +142,10 @@ export function trimContext(messages: LlmMessage[], pinned: number, digest: () =
   }
   if (cut) return "clipped";
 
-  // Keep the newer half and at least the latest two messages; the kept part starts at the LLM's turn, never at answers.
+  // Keep the last exchange intact even when a retry nudge follows it. Never start with orphaned tool answers.
   const from = isDigest(messages[pinned]) ? pinned + 1 : pinned;
-  let keep = Math.min(from + Math.ceil((messages.length - from) / 2), messages.length - 2);
+  const latest = lastTool >= from ? lastTool - 1 : messages.length - 2;
+  let keep = Math.min(from + Math.ceil((messages.length - from) / 2), latest);
   while (keep < messages.length && messages[keep]?.role === "tool") keep++;
   if (keep > from && keep < messages.length) {
     messages.splice(pinned, keep - pinned, user(`${DIGEST_HEAD} ${digest()}`));
@@ -268,10 +272,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 
   /** What removed turns did, from the run's own records. */
   function digest(): string {
-    const recent = toolCalls.slice(-12).map((c) => `${c.name} ${c.status ?? (c.ok ? "ok" : "error")}`);
+    // Tool status, approval names and verification text can contain model data. Keep them out of user turns.
+    const recent = toolCalls.slice(-12).map((c) => `${toolLabel(c.name)} ${c.ok ? "ok" : "error"}`);
     const landed = applies.filter((a) => a.landed);
+    const revisions = landed.slice(-12).flatMap((a) => a.revision !== null && Number.isSafeInteger(a.revision) && a.revision >= 0 ? [`Rev ${a.revision}`] : []);
     return `From the run's records: ${toolCalls.length} tool call${toolCalls.length === 1 ? "" : "s"}${recent.length ? ` (latest: ${recent.join(", ")})` : ""}; `
-      + `${applies.length} appl${applies.length === 1 ? "y" : "ies"}, ${landed.length} saved${landed.length ? ` (${landed.map((a) => applyLine(a)).join("; ")})` : ""}. `
+      + `${applies.length} appl${applies.length === 1 ? "y" : "ies"}, ${landed.length} confirmed saved${revisions.length ? ` (latest: ${revisions.join(", ")})` : ""}. `
       + "Call a tool again for anything you need from them.";
   }
 
@@ -345,7 +351,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       const key = `${tc.name} ${stableJson(tc.input)}`;
       const times = (sameCalls.get(key) ?? 0) + 1;
       sameCalls.set(key, times);
-      const repeated = times >= SAME_CALL_NOTE ? `\n[Note: you have made this same ${tc.name} call ${times} times; repeating it will not help. Change the arguments or the approach, or finish with your summary.]` : "";
+      const repeated = times >= SAME_CALL_NOTE ? `\n[Note: you have made this same ${toolLabel(tc.name)} call ${times} times; repeating it will not help. Change the arguments or the approach, or finish with your summary.]` : "";
       results.push({ type: "tool-result", callId: tc.id, output: clip(text, resultChars) + repeated, ...(answer.isError ? { isError: true } : {}) });
     }
     messages.push({ role: "tool", parts: results });

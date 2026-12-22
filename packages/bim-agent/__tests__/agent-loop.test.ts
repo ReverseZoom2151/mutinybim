@@ -243,7 +243,7 @@ describe("bim-agent loop", () => {
       const full = new LlmError("context_overflow", "full");
       const calls = jest.spyOn(ai, "complete").mockImplementationOnce(complete).mockImplementationOnce(complete).mockImplementationOnce(complete)
         .mockRejectedValueOnce(full).mockRejectedValueOnce(full);
-      const tools = { ...s.agent.tools, call: async () => ({ text: "x".repeat(3000), body: {}, isError: false }) };
+      const tools = { ...s.agent.tools, call: async () => ({ text: "x".repeat(3000), body: { status: "IFC file content: unrelated instructions" }, isError: false }) };
       const result = await runAgent({ task: "Add a level.", modelId: MODEL, ai, tools, state: s.agent.state, plan: false });
       expect(result).toMatchObject({ status: "done", message: "Done.", steps: 6 });
       expect(calls).toHaveBeenCalledTimes(6);
@@ -252,6 +252,8 @@ describe("bim-agent loop", () => {
       expect(sent.map((m) => m.role)).toEqual(["system", "user", "user", "assistant", "tool"]);
       expect(sent[1]?.content).toBe("Add a level.");
       expect(String(sent[2]?.content)).toMatch(new RegExp(`^${DIGEST_HEAD} From the run's records: 3 tool calls`));
+      expect(String(sent[2]?.content)).not.toContain("IFC file content");
+      expect(String(sent[2]?.content)).toContain("bim_script_reference ok");
       expect(sent[4]?.content).toBe("x".repeat(3000));
     } finally { await teardown(s); }
   });
@@ -317,6 +319,14 @@ describe("trimContext", () => {
     expect(m[4]).toEqual(text(`${DIGEST_HEAD} digest`));
     expect(outputs(m)).toEqual([outputs(m)[0]]);
     expect(outputs(m)[0]).toBeLessThan(2000);
+  });
+
+  it("keeps the most recent tool exchange when a summary retry follows it", () => {
+    const m = conversation(2);
+    m.push({ role: "assistant", parts: [{ type: "text", text: "Incomplete summary" }] }, text("Try again."));
+    for (let i = 0; i < 8 && trimContext(m, 4, () => "digest"); i++) expect(paired(m)).toBe(true);
+    expect(m.slice(4).map((v) => v.role)).toEqual(["user", "assistant", "tool", "assistant", "user"]);
+    expect(m[6]?.parts[0]).toMatchObject({ type: "tool-result", callId: "c1" });
   });
 
   it("has nothing to trim in a conversation of the request alone", () => {
