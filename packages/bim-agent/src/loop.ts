@@ -413,6 +413,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   try {
     if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) return end("failed", "error", "maxSteps must be a positive whole number.");
     if (!Number.isSafeInteger(resultChars) || resultChars < 1) return end("failed", "error", "resultChars must be a positive whole number.");
+    if (!Number.isSafeInteger(maxReplans) || maxReplans < 0) return end("failed", "error", "maxReplans must be a non-negative whole number.");
     if (!Number.isSafeInteger(maxReads) || maxReads < 0) return end("failed", "error", "maxReads must be a non-negative whole number.");
     if (!Number.isSafeInteger(keepBytes) || keepBytes < 0) return end("failed", "error", "keepBytes must be a non-negative whole number.");
     specs = await tools.list();
@@ -613,6 +614,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       // A replacement preview supersedes the prior one even if rejected before dispatch.
       if (tc.name === AGENT_TOOLS.run) preview = undefined;
       let answer: ToolAnswer;
+      let dispatched = false;
       if (!offered.has(tc.name)) {
         answer = { body: { message: `There is no tool ${tc.name} here. Use one of: ${[...offered].join(", ")}.` }, text: "", isError: true };
       } else if (!args) {
@@ -629,6 +631,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
           meta = { [AGENT_RUN_META_KEY]: state.agentRun() };
         }
         try {
+          dispatched = true;
           answer = await tools.call(tc.name, args, meta);
           // The MCP script machine returns runner failures as normal JSON. Normalize
           // once so receipts, redaction, retry limits and progress agree. A refused
@@ -674,7 +677,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       ));
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status: status && redactSecrets(status) });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: redactSecrets(toolLine(tc.name, answer)) });
-      if (repeat && repeat.count >= SAME_ERROR_LIMIT) {
+      // A local refusal leaves the previous streak intact but cannot trigger its stop.
+      if (dispatched && repeat && repeat.count >= SAME_ERROR_LIMIT) {
         const { tool, error } = repeat;
         if (repeat.replanned || replans.length >= maxReplans) {
           // Stop at the failed call. Never run a later edit from the same batch.

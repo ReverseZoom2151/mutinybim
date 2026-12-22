@@ -235,6 +235,24 @@ describe("one revised plan before the stop", () => {
     expect(result.toolCalls.at(-1)).toMatchObject({ name: "bim_check_output", ok: true });
   });
 
+  it("returns a local model refusal after replanning and counts only the next dispatched failure", async () => {
+    const wrongModel = { tool: "bim_check_output", args: { model_id: "other", script: { source: LEVEL_SCRIPT } } };
+    const { result, replies } = await batched([check, { text: PLAN }, wrongModel, check], ["same", "same", "same", "same"]);
+    expect(JSON.stringify(replies.sent[3]?.body.messages)).toContain("Only the model selected for this run is available.");
+    expect(result).toMatchObject({ status: "stopped", reason: "problem", steps: 4 });
+    expect(result.replans).toHaveLength(1);
+    expect(result.problems).toEqual([{ kind: "tool", what: "bim_check_output failed 4 times in a row with the same error (same)" }]);
+    expect(agent.state.decisions).toEqual([]);
+  });
+
+  it("refuses invalid replan budgets before making any AI call", async () => {
+    for (const limit of [Number.NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const { result, replies } = await batched([], [], limit);
+      expect(result).toMatchObject({ status: "failed", reason: "error", steps: 0, message: expect.stringContaining("maxReplans") });
+      expect(replies.sent).toHaveLength(0);
+    }
+  });
+
   it("stops at once when the run may not replan", async () => {
     const { result, replies } = await batched([check, { text: PLAN }, { text: "Done." }], ["same", "same", "same"], 0);
     expect(result).toMatchObject({ status: "stopped", reason: "problem", steps: 1, replans: [] });
