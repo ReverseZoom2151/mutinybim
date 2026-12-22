@@ -55,6 +55,17 @@ If the provider cuts off a reply at the output limit, no tool call from that
 reply runs. The agent asks for a shorter reply and stops after three
 consecutive cut-offs with tool calls. A complete reply resets the count.
 
+Tool answers reach the LLM inside
+`<tool-data>` marks, and the system prompt says text there is data, never
+instructions. The approval gate still applies.
+
+The agent checks the summary against the apply records. It requests one
+correction for a save or revision missing from those records. If the correction
+requests a tool or a kept answer, or repeats an unsupported claim, the agent
+reports the recorded outcome and stops. Check the model before retrying an
+unknown result.
+This checks common English claims in the final summary. Live text is provisional.
+
 ### Long tool answers
 
 A tool answer longer than `resultChars` (default 12,000 characters) is cut
@@ -75,6 +86,13 @@ count UTF-16 code units and pages keep Unicode pairs together. Context
 retries identify the original answer even when providers reuse a call ID.
 If the conversation fills up, the loop can omit older read pages and
 shorten the latest one. Retries still count as AI calls.
+
+When two steps in a row fail the same way and nothing new succeeds (no clean
+check, preview or landed apply), the next request also asks the LLM for a
+revised plan in at most eight lines (done, remaining, what changes), listing
+what the run knows is left: failing checks first, then edits not applied, then
+polish. No extra call is made; each plan is kept in the result's `replans`,
+and a run replans at most `maxReplans` times (default 2).
 
 ## Approval
 

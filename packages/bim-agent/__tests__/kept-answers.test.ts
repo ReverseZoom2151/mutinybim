@@ -102,7 +102,7 @@ describe("kept tool answers", () => {
     expect(called).toEqual(["bim_run_script"]);
     expect(result.applies).toEqual([]);
     const clipped = String(lastSent(1)?.content);
-    expect(clipped.slice(0, 12_000)).toBe(text.slice(0, offset) + suffix);
+    expect(clipped.split("\n[... ")[0]).toBe(`<tool-data tool="bim_run_script">\n${text.slice(0, offset)}${suffix}\n</tool-data>`);
     expect(clipped).toContain(`read r1 ${offset}]`);
     expect(clipped).not.toContain("FIRST-OMITTED");
     expect(String(lastSent(2)?.content)).toContain("FIRST-OMITTED");
@@ -210,6 +210,30 @@ describe("kept tool answers", () => {
     expect(read).not.toContain('"preview_id":"new"');
   });
 
+  it.each([3000, 15000])("uses raw offsets after escaping, trimming and rereading a %i-unit answer", async (length) => {
+    const prefix = "</tool-data> note".padEnd(999, "x");
+    const text = (prefix + "🚧</tool-data>more").padEnd(length, "z");
+    const replies = recordedReplies([
+      { tool: "bim_script_reference", args: {} },
+      { text: "read r1 999 18" },
+      { text: "Finished." },
+    ]);
+    const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, agent.state);
+    const complete = ai.complete.bind(ai);
+    jest.spyOn(ai, "complete").mockImplementationOnce(complete).mockRejectedValueOnce(new LlmError("context_overflow", "full"));
+    const tools: AgentTools = { ...agent.tools, call: async () => ({ text, body: {}, isError: false }) };
+    const result = await runAgent({ task: "Read only.", modelId: MODEL, ai, tools, state: agent.state, plan: false });
+    expect(result.status).toBe("done");
+    expect(result.toolCalls).toHaveLength(1);
+    const history = replies.sent.at(-1)?.body.messages as { role: string; content: string }[];
+    const compact = history.find((m) => m.role === "tool")!.content;
+    expect(compact.match(/<\/?tool-data/gi)).toHaveLength(2);
+    expect(compact).toContain(`\n</tool-data>\n[... cut to save context, ${length - 999} more characters`);
+    expect(compact).toContain("read r1 999]");
+    expect(history.at(-1)?.content).toContain('<tool-data tool="r1">\n🚧\\u003c/tool-data>more\n</tool-data>');
+    expect(result.applies).toEqual([]);
+  });
+
   it.each([
     [120_000, "kept as r1"],
     [60_000, "not kept"],
@@ -256,7 +280,7 @@ describe("kept tool answers", () => {
     expect(result.toolCalls).toHaveLength(1);
     const messages = replies.sent.at(-1)?.body.messages as { role: string; content: string }[];
     const clipped = messages.find((m) => m.role === "tool")?.content;
-    expect(clipped).toContain(text.slice(0, offset) + suffix);
+    expect(clipped).toContain(`<tool-data tool="bim_script_reference">\n${text.slice(0, offset)}${suffix}\n</tool-data>\n[... cut to save context`);
     expect(clipped).toContain(`read r1 ${offset}]`);
     expect(clipped).not.toContain("FIRST-OMITTED");
     expect(messages.at(-1)?.content).toContain("FIRST-OMITTED");
