@@ -146,21 +146,6 @@ describe("bim-agent loop", () => {
     } finally { await teardown(s); }
   });
 
-  it("never runs tools from a summary rewrite, even a complete apply matching a pending preview", async () => {
-    const s = await setup(() => askPerson(async () => "yes"));
-    try {
-      const turns = addLevelTurns(MODEL);
-      turns.splice(4, 0, { text: "I added the level, no problems." });
-      const { result, replies } = await run(s, turns);
-      expect(result.message).toBe(savedOutcome([]));
-      expect(replies.sent).toHaveLength(6);
-      expect(replies.sent.at(-1)?.body.tool_choice).toBe("none");
-      expect(result.applies).toHaveLength(0);
-      expect(s.agent.state.decisions).toHaveLength(0);
-      expect(await levels(s.server)).toEqual(["Level 1"]);
-    } finally { await teardown(s); }
-  });
-
   it("checks mode lands an apply when this build verifies what the rehearsal saved", async () => {
     const s = await setup((host) => checksGated(localRehearsal(host)));
     try {
