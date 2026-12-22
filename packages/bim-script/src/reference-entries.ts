@@ -1309,6 +1309,22 @@ export default defineScript({
     topics: ["anchor rod schedule", "base plate schedule", "schedule", "anchorage"],
   },
   {
+    name: "parts.typeChangeImpact",
+    summary: "Before changing a part type's values (`set_parameters` with `scope: \"type\"`): every placed part of the type, with each parameter and connector flow, voltage or size that part would read differently, and the parts that would read the same. Stages nothing. Refuses an instance parameter, a formula parameter or a value the parameter doesn't take.",
+    signature: "typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact",
+    example: layout(`    const b = parts.part("Unit heater", { type: "UH-A", category: "mechanical_equipment" });
+    b.box({ length: units.mm(600), width: units.mm(400), height: units.mm(450) });
+    const airflow = b.param("airflow", { label: "Airflow", value: 400, unit: "cfm" });
+    b.connector("front", { id: "discharge", label: "Discharge", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.mm(300), height: units.mm(200), flow: airflow, role: "source" });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "demo.uh-a", definition: b.build() }] });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    equipment.place(ctx, { level, type: "demo.uh-a", mark: "H1", at: { x: units.m(2), y: units.m(2) } });
+    equipment.place(ctx, { level, type: "demo.uh-a", mark: "H2", at: { x: units.m(8), y: units.m(2) } });
+    const impact = parts.typeChangeImpact(ctx, { typeId: "demo.uh-a", values: { airflow: 600 } });
+    ctx.report("Heaters the change reaches", impact.changed.map((p) => p.mark));`, '{ levels: true, kinds: ["part", "part_type"] }'),
+    topics: ["part type", "type parameter", "shared type", "instance impact", "every instance", "which instances", "edit type", "set_parameters", "type values", "change type value", "preview type change"],
+  },
+  {
     name: "parts.part",
     summary: "Build a part such as a rooftop unit with optional sizes, plan graphics and an assembly of components. Define internal ports, section links, a schematic, performance curves and an operating schedule in assembly. See the equipment-assembly example. Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`\"wall_face\"` snaps flush onto walls and auto-rotates, `\"ceiling\"`, `\"floor\"`, `\"free\"`), add bodies, connectors and annotative plan symbols, then build(). The runnable `inverse-trig-part-formulas` example reads formula results in degrees: atan2 45°/135°, asin 30°, acos 60°, atan 45°.",
     signature: "part(name: string, start: { type: string; category: PartCategory; typeMark?: string; description?: string; hosting?: \"free\" | \"wall_face\" | \"ceiling\" | \"floor\"; tagFields?: string[]; sizes?: {name: string; values: Record<string, number | string | boolean>}[]; planDisplay?: \"model\" | \"symbol\" | \"both\"; visualAsset?: PartTypeDefinition[\"visualAsset\"]; assembly?: Pick<PartTypeDefinition, \"sections\" | \"sectionLinks\" | \"schematic\" | \"curves\" | \"scheduleKey\"> }): PartBuilder",
