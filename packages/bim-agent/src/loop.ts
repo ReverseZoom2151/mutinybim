@@ -253,6 +253,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       messages.push({ role: "assistant", parts: [{ type: "text", text: "(reply cut off)" }] }, user(CUT_OFF_CALLS));
       continue;
     }
+    if (reply.finish !== "length") cutOff = 0;
     afterApply = false;
     messages.push(reply.message);
 

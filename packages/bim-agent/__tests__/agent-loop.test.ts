@@ -254,6 +254,18 @@ describe("bim-agent loop", () => {
     } finally { await teardown(s); }
   });
 
+  it("resets the consecutive cut-off count after a complete tool turn", async () => {
+    const s = await setup(() => askPerson());
+    try {
+      const call = { tool: "bim_script_reference", args: { search: "level" } };
+      const cut = { ...call, finish: "length" };
+      const { result } = await run(s, [{ text: "Look up levels." }, cut, cut, call, cut, { text: "Nothing was saved." }]);
+      expect(result).toMatchObject({ status: "done", steps: 6 });
+      expect(result.toolCalls.map((c) => c.ok)).toEqual([false, false, true, false]);
+      expect(await levels(s.server)).toEqual(["Level 1"]);
+    } finally { await teardown(s); }
+  });
+
   it("never applies from a cut-off reply, even with whole arguments, and stops after repeated cut-offs", async () => {
     const s = await setup(() => askPerson(async () => "yes"));
     try {
