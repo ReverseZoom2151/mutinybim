@@ -234,6 +234,34 @@ describe("kept tool answers", () => {
     expect(first).not.toContain("read r2");
   });
 
+  it.each([3000, 18000])("retains next and the original read offset after a context cut of a %i-character message", async (length) => {
+    const next = 'reads: { ids: ["level-2"] }';
+    const suffix = `\n${JSON.stringify({ next })}`;
+    const offset = 1000 - suffix.length;
+    const prefix = '{"status":"refused","message":"';
+    const message = "x".repeat(offset - prefix.length) + "FIRST-OMITTED";
+    const body = { status: "refused", message: message.padEnd(length, "y"), next };
+    const text = JSON.stringify(body);
+    const replies = recordedReplies([
+      { tool: "bim_script_reference", args: { search: "level" } },
+      { text: `read r1 ${offset}` },
+      { text: "Finished." },
+    ]);
+    const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, agent.state);
+    const complete = ai.complete.bind(ai);
+    jest.spyOn(ai, "complete").mockImplementationOnce(complete).mockRejectedValueOnce(new LlmError("context_overflow", "full"));
+    const tools: AgentTools = { ...agent.tools, call: async () => ({ body, text, isError: false }) };
+    const result = await runAgent({ task: "Read the refusal.", modelId: MODEL, ai, tools, state: agent.state, plan: false });
+    expect(result.status).toBe("done");
+    expect(result.toolCalls).toHaveLength(1);
+    const messages = replies.sent.at(-1)?.body.messages as { role: string; content: string }[];
+    const clipped = messages.find((m) => m.role === "tool")?.content;
+    expect(clipped).toContain(text.slice(0, offset) + suffix);
+    expect(clipped).toContain(`read r1 ${offset}]`);
+    expect(clipped).not.toContain("FIRST-OMITTED");
+    expect(messages.at(-1)?.content).toContain("FIRST-OMITTED");
+  });
+
   it("keeps a repeated answer without its warning when context trimming saves it for later", async () => {
     const call = { tool: "bim_script_reference", args: { search: "level" } } as const;
     const replies = recordedReplies([call, call, call, call, { text: "read r1 2994" }, { text: "Done." }]);

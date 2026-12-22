@@ -154,6 +154,8 @@ function cutNote(more: number, at: number, id: string | null | undefined, why = 
 }
 
 interface ClippedAnswer {
+  /** Bounded, quoted next field for another cut. Never counted in source offsets. */
+  readonly contextHint?: string;
   readonly id: string | null | undefined;
   readonly length: number;
 }
@@ -197,7 +199,7 @@ function shortenPart(part: Part, keptAs?: KeepAnswer): Part {
   if (!keptAs) return { ...part, output: `${excerpt(output, 0, boundary(output, CUT_KEEP))}\n[... cut to save context; call the tool again if needed]` };
   const answer = keptAs(callId, output, part);
   const info = typeof answer === "object" && answer !== null ? answer : { id: answer, length: output.length };
-  return { ...part, output: clip(output, CUT_KEEP, info, "cut to save context") };
+  return { ...part, output: clip(output, CUT_KEEP, info, "cut to save context", info.contextHint) };
 }
 
 const isLong = (m: LlmMessage | undefined) => m?.role === "tool" && m.parts.some((p) => p.type === "tool-result" && p.output.length > 2 * CUT_KEEP);
@@ -290,8 +292,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   const resultChars = options.resultChars ?? DEFAULT_RESULT_CHARS;
   const keepBytes = options.keepBytes ?? DEFAULT_KEEP_BYTES;
   // Providers can reuse call ids in later turns. Track the actual message part, including failed keeps.
-  const clipped = new WeakMap<Part, ClippedAnswer>();
-  const repeatedAt = new WeakMap<Part, number>();
+  const originals = new WeakMap<Part, { length: number; cut: ClippedAnswer | null; contextHint: string }>();
   const maxReads = options.maxReads ?? DEFAULT_MAX_READS;
   let reads = 0;
   // No string matching on a person's messages. Only pages the loop itself wrote can be reclaimed.
@@ -385,11 +386,12 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         if (isLlmError(err) && err.kind === "context_overflow" && !extra.messages) {
           if (compactReads()) continue;
           if (trimContext(messages, pinned, digest, (_callId, output, part) => {
-            const original = clipped.get(part);
-            if (original) return original.id && kept.get(original.id) === undefined ? { ...original, id: undefined } : original;
-            // The loop's repeat warning is not part of the answer and must never appear on a read.
-            const length = repeatedAt.get(part) ?? output.length;
-            return { id: kept.keep(output.slice(0, length)), length };
+            const original = originals.get(part);
+            const length = original?.length ?? output.length;
+            const cut = original?.cut;
+            // Reuse a kept answer. Otherwise keep only the source text, without the repeat warning.
+            const id = cut ? (cut.id && kept.get(cut.id) === undefined ? undefined : cut.id) : kept.keep(output.slice(0, length));
+            return { id, length, contextHint: original?.contextHint ?? "" };
           })) continue;
         }
         if (isLlmError(err) && err.kind === "budget") return end("stopped", "budget", `Stopped: ${err.message}`);
@@ -524,8 +526,9 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       const cut = text.length > resultChars ? { id: kept.keep(text), length: text.length } : null;
       const output = cut ? toolResultText(answer, resultChars, cut, text) : text;
       const part: Part = { type: "tool-result", callId: tc.id, output: output + repeated, ...(answer.isError ? { isError: true } : {}) };
-      if (cut) clipped.set(part, cut);
-      else if (repeated) repeatedAt.set(part, text.length);
+      if (part.output.length > 2 * CUT_KEEP) {
+        originals.set(part, { length: text.length, cut, contextHint: hintForClip(text, answer, CUT_KEEP) });
+      }
       results.push(part);
     }
     messages.push({ role: "tool", parts: results });
