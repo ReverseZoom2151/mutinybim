@@ -478,3 +478,59 @@ export function consequencePreview(c: ApplyConsequences): ConsequencePreview {
     ...(c.unmappedOperations?.length ? { unmappedOperations: c.unmappedOperations } : {}),
   };
 }
+
+/** The line that opens the consequences on an approval: what follows is read from the staged steps, not from the agent's words. */
+export const CONSEQUENCES_HEADING = "What it does (read from the staged steps, not the agent's description):";
+
+/** One family's lines as {@link consequenceLines} wrote them. */
+export interface ConsequenceLinesGroup {
+  readonly family: ConsequenceFamily;
+  readonly heading: string;
+  readonly items: readonly string[];
+}
+
+/** The consequences block of an approval's lines, read back for a screen that draws it as a card. */
+export interface ConsequenceLinesBlock {
+  readonly bulk?: string;
+  readonly groups: readonly ConsequenceLinesGroup[];
+  /** Settings changed, steps that can't be classified, or "changes nothing". */
+  readonly notes: readonly string[];
+}
+
+const NOTE_PREFIXES = ["Changes model settings: ", "Steps MutinyBIM can't classify: ", "Changes nothing in the model."];
+
+function headingFamily(line: string): ConsequenceFamily | null {
+  if (/^DELETES \d+ elements?\b/.test(line)) return "delete";
+  if (/^EXPORTS \d+ files? after saving\b/.test(line)) return "export";
+  for (const family of CONSEQUENCE_FAMILIES) {
+    const label = CONSEQUENCE_FAMILY_LABELS[family];
+    if (line === label || line.startsWith(`${label}: `) || line.startsWith(`${label} (`)) return family;
+  }
+  return null;
+}
+
+/**
+ * Reads back an approval's lines (as `proposalLines` lists them) around the
+ * block that follows {@link CONSEQUENCES_HEADING}: the lines before it, the
+ * block as families with their items, and the lines after it. `block` is
+ * null when there is no heading, so a screen falls back to the plain lines.
+ */
+export function readConsequenceLines(lines: readonly string[]): { readonly before: readonly string[]; readonly block: ConsequenceLinesBlock | null; readonly after: readonly string[] } {
+  const at = lines.indexOf(CONSEQUENCES_HEADING);
+  if (at < 0) return { before: lines, block: null, after: [] };
+  let bulk: string | undefined;
+  const groups: { family: ConsequenceFamily; heading: string; items: string[] }[] = [];
+  const notes: string[] = [];
+  let i = at + 1;
+  for (; i < lines.length; i++) {
+    const line = lines[i] ?? "";
+    const family = headingFamily(line);
+    const current = groups.at(-1);
+    if (line.startsWith("BULK CHANGE: ") && bulk === undefined && groups.length === 0) bulk = line;
+    else if (family) groups.push({ family, heading: line, items: [] });
+    else if (line.startsWith("  - ") && current && notes.length === 0) current.items.push(line.slice(4));
+    else if (NOTE_PREFIXES.some((p) => line.startsWith(p))) notes.push(line);
+    else break;
+  }
+  return { before: lines.slice(0, at), block: { ...(bulk ? { bulk } : {}), groups, notes }, after: lines.slice(i) };
+}

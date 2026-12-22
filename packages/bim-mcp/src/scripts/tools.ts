@@ -5125,7 +5125,7 @@ function editsProposal(
     summary: (change.branchApprovalChange === "none"
       ? "Allow unattended agent edits, deletes, merges and rebases on eligible development branches of this model. Main still requires approval. "
       : change.branchApprovalChange === "each_step" ? "Require approval for every agent edit on this model’s branches. " : "") +
-      `land "${label}" in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${postSteps.length ? `, then ${postSteps.join(" and ")}` : ""}`,
+      `land "${label}" (the agent's description) in model ${args.model_id} as one undo step: ${s.creates} new, ${s.edits} changed, ${s.deletes} deleted${postSteps.length ? `, then ${postSteps.join(" and ")}` : ""}`,
     tier: exports.length > 0 || hasAnalysisWriteback ? "ask_every_time" : change.tier.tier,
     outputEvidence,
     ...(planReview ? { planReview } : {}),

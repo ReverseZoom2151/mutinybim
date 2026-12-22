@@ -10,7 +10,7 @@ import { COMMAND_POINT, commandSchema, DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, 
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
-  BULK_CHANGE_LIMIT, CONSEQUENCE_FAMILIES, CONSEQUENCE_SAMPLE_ELEMENTS, OPERATION_FAMILIES, applyConsequences, building, consequenceLines, consequencePreview,
+  BULK_CHANGE_LIMIT, CONSEQUENCE_FAMILIES, CONSEQUENCE_FAMILY_LABELS, CONSEQUENCE_SAMPLE_ELEMENTS, OPERATION_FAMILIES, applyConsequences, building, consequenceHeading, consequenceLines, consequencePreview, CONSEQUENCES_HEADING, readConsequenceLines,
   defineScript, operationFamily, runScript, scriptCommands, sliceModel, units,
 } from "../src";
 
@@ -132,6 +132,19 @@ describe("applyConsequences", () => {
     expect(lines.at(-1)).toMatch(/can't classify: pack\.future_command/);
     expect(consequenceLines(c, { sample: false }).some((l) => l.startsWith("  - Extra"))).toBe(false);
     expect(consequenceLines(c, { fileLines: ["Export \"Coordination model\" as ifc (whole model)."] })).toContain("  - Export \"Coordination model\" as ifc (whole model).");
+    // A screen reads the lines back as families: the bulk line, each heading with its items, the notes, and what follows.
+    const read = readConsequenceLines(["land it", CONSEQUENCES_HEADING, ...lines, "It exports files."]);
+    expect(read.before).toEqual(["land it"]);
+    expect(read.after).toEqual(["It exports files."]);
+    expect(read.block?.bulk).toBe(lines[0]);
+    expect(read.block?.groups.map((g) => [g.family, g.items.length])).toEqual([["export", 1], ["create", CONSEQUENCE_SAMPLE_ELEMENTS + 1]]);
+    expect(read.block?.notes).toEqual([lines.at(-1)]);
+    expect(readConsequenceLines(["no heading"])).toEqual({ before: ["no heading"], block: null, after: [] });
+    // Every family's heading reads back as that family, with elements or not.
+    for (const family of CONSEQUENCE_FAMILIES) for (const elements of [0, 2]) {
+      const heading = consequenceHeading({ family, label: CONSEQUENCE_FAMILY_LABELS[family], elements, operations: [{ type: "x", count: 1 }], ...(family === "export" ? { files: ["a", "b"] } : {}), sample: [], more: 0 });
+      expect(readConsequenceLines([CONSEQUENCES_HEADING, heading]).block?.groups[0]?.family).toBe(family);
+    }
     // A preview carries the same reading compactly: counts, flags, elements per family and the lines.
     expect(consequencePreview(c)).toEqual({
       added: BULK_CHANGE_LIMIT + 1, changed: 0, deleted: 0, deletes: false, exportsFiles: true, bulk: true,

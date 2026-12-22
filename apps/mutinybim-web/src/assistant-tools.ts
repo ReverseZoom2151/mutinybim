@@ -47,7 +47,7 @@ import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServ
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
 import { localDrawingSetToolsHost } from "@permitzip/bim-mcp-packs/drawings/local";
-import { consequenceLines, scriptPullRequestSchema, type MergeProposalChecks } from "@permitzip/bim-script";
+import { CONSEQUENCES_HEADING, consequenceLines, scriptPullRequestSchema, type MergeProposalChecks } from "@permitzip/bim-script";
 import type { ModelStore } from "./models";
 import type { AgentEditResult, AgentSocketFactory } from "@permitzip/bim-sync";
 import { agentActorId } from "@permitzip/bim-sync";
@@ -756,7 +756,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           // What it does is the tool's own reading of the staged steps and the model diff: the page lists it with samples, the box by family.
           modelId, modelName: where, summary: proposal.summary, details: proposalLines(proposal).slice(1),
           ...(proposal.consequences
-            ? { elicitationDetails: [...consequenceLines(proposal.consequences, { sample: false }), ...(proposal.exportDetails ?? [])] }
+            ? { elicitationDetails: [CONSEQUENCES_HEADING, ...consequenceLines(proposal.consequences, { sample: false }), ...(proposal.exportDetails ?? [])] }
             : proposal.exportDetails ? { elicitationDetails: proposal.exportDetails } : {}),
           kind: "retry", key,
           ...(proposal.planReview && proposal.outputEvidence ? { plan: { format: "script-plan/v1", baseRevision: proposal.outputEvidence.baseRevision, plan: proposal.planReview, recipientGrant: grant.grantId, ...(proposal.touchedIds ? { touchedIds: proposal.touchedIds } : {}) } } : {}),

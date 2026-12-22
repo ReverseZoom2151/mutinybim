@@ -115,7 +115,8 @@ describe("approve-ask-preview: the preview says what this server asks, and --app
       expect(made).toMatchObject({ status: "previewed", consequences: { added: 1, deleted: 0, deletes: false, exportsFiles: false, families: { create: 1 }, lines: ["Creates: 1 element (create_level)", '  - level level-9 "Level 9"'] } });
       await call("bim_apply_output", (made.apply_with as { args: Body }).args);
       expect(asked.length).toBe(madeAsked + 1);
-      expect(asked.at(-1)).toContain("What it does:\nCreates: 1 element (create_level)");
+      expect(asked.at(-1)).toContain("(the agent's description) in model ask-consequences");
+      expect(asked.at(-1)).toContain("What it does (read from the staged steps, not the agent's description):\nCreates: 1 element (create_level)");
       asked.length = 0;
       // A label that understates the work: the rename of Level 1 still shows, with its before → after value.
       const source = [

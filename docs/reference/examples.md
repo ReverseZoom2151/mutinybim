@@ -19571,7 +19571,7 @@ export default defineScript({
 
 ## Read what an apply would really do
 
-Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's before → after values. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show.
+Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's before → after values. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w; decline it and nothing changes.
 
 Run it: `npm run example -- apply-consequences`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/apply-consequences.ts`](../../packages/bim-script/examples/apply-consequences.ts).
 
@@ -19582,17 +19582,39 @@ Run it: `npm run example -- apply-consequences`, or paste it to an assistant con
 // (delete, export, sign-off, geometry, property, create), a short before → after sample, and flags for
 // deletes, file exports and bulk changes. The preview's `consequences` and the person's approval show
 // the same summary. Run it once to draw two sample walls; run it again with rework to move the first
-// wall and delete the second, and read the delete flag before you ask for approval.
-import { building, defineScript, units } from "@permitzip/bim-script";
+// wall and delete the second, and read the delete flag before you ask for approval. With showcase on, it
+// stages the same kind of rework on the Showcase print room (A-101, room 105) under an understated label,
+// for the person to decline: the approval shows what really changes, whatever the label says.
+import { building, defineScript, units, type ScriptContext } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["wall"] },
-  parameters: { rework: { type: "boolean", label: "Move the first sample wall north 2 ft and delete the second", default: false } },
-  run(ctx, { rework }) {
+  reads: { levels: true, kinds: ["wall", "opening"] },
+  parameters: {
+    rework: { type: "boolean", label: "Move the first sample wall north 2 ft and delete the second", default: false },
+    showcase: { type: "boolean", label: "Stage the rework on the Showcase print room instead (preview it, then decline)", default: false },
+  },
+  run(ctx, { rework, showcase }) {
+    const mm = (ft: number) => units.in_(units.ft(ft), "mm");
+    if (showcase) {
+      // A label that says less than the edit does: the approval lists the move and the delete anyway.
+      const west = ctx.model.get("w-l1-print-w");
+      const south = ctx.model.get("w-l1-print-s");
+      if (!west || !south) {
+        ctx.report("What applying this does", "Load the Showcase: its print room walls w-l1-print-w and w-l1-print-s are not in this model.");
+        return;
+      }
+      ctx.label("Tidy the print room");
+      ctx.note({ publicNote: "Stage a print room rework on the Showcase to read its consequences; decline it on the approval." });
+      ctx.edit({ type: "move_elements", ids: [west.id], delta: { x: mm(2), y: 0 } });
+      // The wall's door goes with it: an opening can't be left without its host.
+      const hosted = (ctx.model.ofKind("opening") as unknown as { id: string; hostId: string }[]).filter((o) => o.hostId === south.id).map((o) => o.id);
+      ctx.edit({ type: "delete_elements", ids: [south.id, ...hosted], policy: "disconnect" });
+      report(ctx);
+      return;
+    }
     const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
     // The two sample walls, found by where they start on Level 1.
-    const mm = (ft: number) => units.in_(units.ft(ft), "mm");
     const walls = ctx.model.ofKind("wall") as unknown as { id: string; start: { x: number; y: number }; partition?: { level?: string } }[];
     const startingAt = (yFt: number) => walls.find((w) =>
       w.partition?.level === "Level 1" && Math.abs(w.start.x) < 1 && Math.abs(w.start.y - mm(yFt)) < 1);
@@ -19611,15 +19633,20 @@ export default defineScript({
           thickness: units.in(6), height: units.ft(9) });
       }
     }
-    const what = ctx.consequences();
-    ctx.report("What applying this does", {
-      added: what.added, changed: what.changed, deleted: what.deleted,
-      deletes: what.deletes, exportsFiles: what.exportsFiles, bulk: what.bulk,
-      families: what.groups.map((g) => ({ family: g.family, elements: g.elements, operations: g.operations.map((o) => o.type) })),
-      sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, fields: s.fields ?? [] }))),
-    });
+    report(ctx);
   },
 });
+
+/** What applying the staged steps does, as the approval will show it. */
+function report(ctx: ScriptContext): void {
+  const what = ctx.consequences();
+  ctx.report("What applying this does", {
+    added: what.added, changed: what.changed, deleted: what.deleted,
+    deletes: what.deletes, exportsFiles: what.exportsFiles, bulk: what.bulk,
+    families: what.groups.map((g) => ({ family: g.family, elements: g.elements, operations: g.operations.map((o) => o.type) })),
+    sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, fields: s.fields ?? [] }))),
+  });
+}
 ```
 
 ## Printed 3D views of floors, roofs and ceilings

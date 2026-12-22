@@ -33,22 +33,22 @@ describe("approvalQuestion", () => {
     });
     const proposal: ApprovalProposal = {
       tool: "bim_apply_output", projectId: "p", modelId: "m",
-      summary: "land \"Tidy up\" in model m as one undo step: 0 new, 1 changed, 1 deleted, then export 1 file(s)",
+      summary: "land \"Tidy up\" (the agent's description) in model m as one undo step: 0 new, 1 changed, 1 deleted, then export 1 file(s)",
       tier: "ask_every_time", reasons: ["It deletes 1 element."],
       exportDetails: ["Export \"Coordination model\" as ifc (whole model)."],
       consequences,
     };
     const review: ApplyReview = { proposal, script: null, agentRun: null, extra: {} };
     expect(approvalQuestion(review).split("\n")).toEqual([
-      "The agent wants to apply to m: land \"Tidy up\" in model m as one undo step: 0 new, 1 changed, 1 deleted, then export 1 file(s)",
-      "  - It deletes 1 element.",
-      "  - What it does:",
+      "The agent wants to apply to m: land \"Tidy up\" (the agent's description) in model m as one undo step: 0 new, 1 changed, 1 deleted, then export 1 file(s)",
+      "  - What it does (read from the staged steps, not the agent's description):",
       "  - DELETES 1 element (delete_elements)",
       "    - wall wall-b",
       "  - EXPORTS 1 file after saving",
       "    - Export \"Coordination model\" as ifc (whole model).",
       "  - Moves, reshapes or resizes: 1 element (move_elements)",
       "    - wall wall-a: end {\"x\":6096,\"y\":0} → {\"x\":6096,\"y\":610}; start {\"x\":0,\"y\":0} → {\"x\":0,\"y\":610}",
+      "  - It deletes 1 element.",
       "Apply it?",
     ]);
   });

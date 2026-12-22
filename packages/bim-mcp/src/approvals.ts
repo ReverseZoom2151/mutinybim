@@ -17,7 +17,7 @@
  */
 
 import { parseBranchModelId } from "@permitzip/bim-kernel";
-import { consequenceLines, type ApplyConsequences } from "@permitzip/bim-script";
+import { CONSEQUENCES_HEADING, consequenceLines, type ApplyConsequences } from "@permitzip/bim-script";
 
 /** Bounded linework for an exact, checked edit. Coordinates are normalized for the review canvas. */
 export interface ScriptApprovalPlan {
@@ -94,11 +94,12 @@ export function proposalLines(proposal: ApprovalProposal, extra: readonly string
   // With consequences, each exported file is described under their export heading; without, the export lines stand alone.
   const fileLines = proposal.exportDetails ?? [];
   const exportsShown = proposal.consequences?.exportsFiles === true;
+  // The agent's description first, marked as such in the summary; what the apply really does directly under it.
   return [
     proposal.summary,
+    ...(proposal.consequences ? [CONSEQUENCES_HEADING, ...consequenceLines(proposal.consequences, { fileLines })] : []),
     ...(proposal.reasons ?? []),
     ...extra,
-    ...(proposal.consequences ? ["What it does:", ...consequenceLines(proposal.consequences, { fileLines })] : []),
     ...(exportsShown ? [] : fileLines),
   ];
 }
