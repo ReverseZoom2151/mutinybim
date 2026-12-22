@@ -13,6 +13,8 @@
 // Every apply carries the run's AgentRun in its request `_meta`; the host's approval gate decides (see approval.ts).
 // The loop never approves anything itself.
 
+import { fallbackSummary, overstatesSaves, savedOutcome, uncertainApply } from "./summary";
+export { overstatesSaves, savedOutcome } from "./summary";
 import { isObject } from "./record";
 import { isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
 import { verificationOf, type AgentScript } from "./approval";
@@ -105,31 +107,6 @@ const DEFAULT_MAX_OUTPUT_TOKENS = 16_000;
 const MAX_NUDGES = 2;
 const CUT_KEEP = 1_000;
 
-// A summary claims a save when a sentence says something was saved or changed and does not deny it.
-const SAVE_CLAIM = /\b(?:saved|applied|landed|committed|added|created|placed|moved|deleted|removed|renamed|updated|changed)\b/i;
-const DENIAL = /\b(?:not|never|no|nothing|none|nobody|without|unable|cannot|failed)\b|n['\u2019]t\b/i;
-const REVISION = /\brev(?:ision)?\.?\s*#?\s*(\d+)\b/gi;
-
-/** What the apply records say was saved, in one line a person reads. */
-export function savedOutcome(applies: readonly AgentApply[]): string {
-  if (!applies.length) return "Recorded outcome: no apply was made, so nothing was saved.";
-  const landed = applies.filter((a) => a.landed);
-  if (!landed.length) return `Recorded outcome: nothing was saved (${applies.map((a) => a.status).join(", ")}).`;
-  const revisions = landed.flatMap((a) => (a.revision === null ? [] : [`Rev ${a.revision}`]));
-  return `Recorded outcome: ${landed.length} of ${applies.length} ${applies.length === 1 ? "apply" : "applies"} saved${revisions.length ? ` (${revisions.join(", ")})` : ""}.`;
-}
-
-/**
- * Whether a summary says more was saved than the apply records show: a revision no apply landed at, or a save or
- * change when nothing landed. Errs toward true; the cost is one nudge and a factual line, never a hidden overclaim.
- */
-export function overstatesSaves(summary: string, applies: readonly AgentApply[]): boolean {
-  const revisions = new Set(applies.flatMap((a) => (a.landed && a.revision !== null ? [a.revision] : [])));
-  for (const m of summary.matchAll(REVISION)) if (!revisions.has(Number(m[1]))) return true;
-  if (applies.some((a) => a.landed)) return false;
-  return summary.split(/(?<=[.!?;\n])\s+/).some((sentence) => SAVE_CLAIM.test(sentence) && !DENIAL.test(sentence));
-}
-
 const user = (text: string): LlmMessage => ({ role: "user", parts: [{ type: "text", text }] });
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n[... ${text.length - max} more characters cut; ask the tool for less]`;
@@ -194,7 +171,6 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   let specs: readonly ToolSpec[] = [];
   let steps = 0;
   let nudges = 0;
-  let checkedSummary = false;
   let afterApply = false;
   let shortened = false;
   let preview: { args: Record<string, unknown>; script: AgentScript | null } | undefined;
@@ -262,21 +238,29 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 
     if (!reply.toolCalls.length) {
       if (reply.text && reply.finish !== "length") {
-        // The summary is checked against the apply records: one chance to correct it, then the records are added.
-        const overstated = overstatesSaves(reply.text, applies);
-        if (overstated && !checkedSummary && steps < maxSteps) {
-          checkedSummary = true;
-          messages.push(user(`Your summary does not match the apply records. ${savedOutcome(applies)} Rewrite the summary to say only what was saved, without calling a tool.`));
-          continue;
+        let message = reply.text;
+        if (overstatesSaves(message, applies)) {
+          const facts = savedOutcome(applies);
+          message = fallbackSummary(applies);
+          if (steps < maxSteps) {
+            messages.push(user(`Your summary does not match the apply records. ${facts} Rewrite the summary to say only what was saved, without calling a tool.`));
+            // A correction is terminal. Providers can ignore tool_choice, so
+            // never dispatch calls (even a previously previewed apply) here.
+            const rewrite = await call(AGENT_TASK_CLASSES.review, { toolChoice: "none" });
+            if ("status" in rewrite) return { ...rewrite, message: `${rewrite.message}\n\n${message}` };
+            if (!rewrite.toolCalls.length && rewrite.finish === "stop" && rewrite.text.trim() && !overstatesSaves(rewrite.text, applies)) {
+              message = rewrite.text;
+            }
+          }
         }
-        const message = overstated ? `${reply.text}\n\n${savedOutcome(applies)}` : reply.text;
+        // A partial or unconfirmed result matters even when the prose is silent about it.
+        if ((applies.some(uncertainApply) || (applies.some((a) => a.landed) && applies.some((a) => !a.landed))) && !message.startsWith(savedOutcome(applies))) {
+          message += `\n\n${savedOutcome(applies)}`;
+        }
         emit({ type: "text", step: steps, line: message });
         return end("done", "finished", message);
       }
-      if (nudges >= MAX_NUDGES) {
-        const text = reply.text || "The AI stopped without a summary.";
-        return end("done", "finished", overstatesSaves(text, applies) ? `${text}\n\n${savedOutcome(applies)}` : text);
-      }
+      if (nudges >= MAX_NUDGES) return end("done", "finished", fallbackSummary(applies));
       nudges++;
       messages.push(user(reply.finish === "length" ? "Your answer was cut off; continue where it stopped." : "Continue the task, and finish with your summary."));
       continue;

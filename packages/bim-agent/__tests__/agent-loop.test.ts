@@ -129,11 +129,11 @@ describe("bim-agent loop", () => {
       expect(await levels(s.server)).toEqual(["Level 1"]);
     } finally { await teardown(s); }
 
-    // It says so again: the records are added to the summary, and the run ends there.
+    // It says so again: the records replace the incorrect summary, and the run ends there.
     s = await setup(() => askPerson(async () => "no"));
     try {
       const { result, replies } = await run(s, [...addLevelTurns(MODEL, "Added Level 2 at 3.5 m."), { text: "Added Level 2 at 3.5 m." }]);
-      expect(result).toMatchObject({ status: "done", message: "Added Level 2 at 3.5 m.\n\nRecorded outcome: nothing was saved (not_approved)." });
+      expect(result).toMatchObject({ status: "done", message: `Recorded outcome: nothing was saved (not_approved). ${DECLINED}` });
       expect(replies.sent).toHaveLength(7);
     } finally { await teardown(s); }
 
@@ -143,6 +143,21 @@ describe("bim-agent loop", () => {
       const { result } = await run(s, [...addLevelTurns(MODEL, "Added Level 2 at 3.5 m., saved as Rev 999."), { text: "Added Level 2 at 3.5 m." }]);
       expect(result).toMatchObject({ status: "done", message: "Added Level 2 at 3.5 m." });
       expect(result.applies[0]?.landed).toBe(true);
+    } finally { await teardown(s); }
+  });
+
+  it("never runs tools from a summary rewrite, even a complete apply matching a pending preview", async () => {
+    const s = await setup(() => askPerson(async () => "yes"));
+    try {
+      const turns = addLevelTurns(MODEL);
+      turns.splice(4, 0, { text: "I added the level, no problems." });
+      const { result, replies } = await run(s, turns);
+      expect(result.message).toBe(savedOutcome([]));
+      expect(replies.sent).toHaveLength(6);
+      expect(replies.sent.at(-1)?.body.tool_choice).toBe("none");
+      expect(result.applies).toHaveLength(0);
+      expect(s.agent.state.decisions).toHaveLength(0);
+      expect(await levels(s.server)).toEqual(["Level 1"]);
     } finally { await teardown(s); }
   });
 
@@ -175,6 +190,21 @@ describe("bim-agent loop", () => {
     } finally {
       await teardown(s);
     }
+  });
+
+  it("never runs tools from a summary rewrite, even a complete apply matching a pending preview", async () => {
+    const s = await setup(() => askPerson(async () => "yes"));
+    try {
+      const turns = addLevelTurns(MODEL);
+      turns.splice(4, 0, { text: "I added the level, no problems." });
+      const { result, replies } = await run(s, turns);
+      expect(result.message).toBe(savedOutcome([]));
+      expect(replies.sent).toHaveLength(6);
+      expect(replies.sent.at(-1)?.body.tool_choice).toBe("none");
+      expect(result.applies).toHaveLength(0);
+      expect(s.agent.state.decisions).toHaveLength(0);
+      expect(await levels(s.server)).toEqual(["Level 1"]);
+    } finally { await teardown(s); }
   });
 
   it("checks mode lands an apply only when the rehearsal's verdict is verified", async () => {
@@ -290,6 +320,20 @@ describe("overstatesSaves", () => {
   it("accepts a summary that says nothing was saved", () => {
     for (const text of ["It was not applied; nobody approved it.", "Nothing was saved.", "The apply wasn't approved, so Level 2 was never added.", "I could not find a wall to move."]) {
       expect(overstatesSaves(text, [apply(false)])).toBe(false);
+    }
+  });
+
+  it("does not let unrelated negatives hide a claim or promote untrusted status text", () => {
+    expect(overstatesSaves("The edit was not approved but I saved it anyway.", [])).toBe(true);
+    expect(overstatesSaves("Saved without errors.", [])).toBe(true);
+    expect(overstatesSaves("No change was saved at Rev. 12.", [])).toBe(false);
+    expect(overstatesSaves("Saved as Rev. 12.", [apply(true, 7)])).toBe(true);
+    expect(overstatesSaves("I saved nothing.", [])).toBe(false);
+    for (const status of ["not_saved_yet", "error", "saved", "invented response"]) {
+      const message = savedOutcome([{ ...apply(false), status }]);
+      expect(message).toContain("unconfirmed");
+      expect(message).not.toContain("invented response");
+      expect(message).not.toContain("nothing was saved");
     }
   });
 

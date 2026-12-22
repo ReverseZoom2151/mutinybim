@@ -47,7 +47,9 @@ stops the run cleanly (`status: "stopped"`, `reason: "budget"`) with every
 receipt so far. A step limit does the same (`reason: "steps"`). A full context
 shortens older tool answers once and retries. The summary is checked against
 the apply records: a save or revision they do not show gets one request to
-correct it, and if it stands the recorded outcome is added to the summary.
+correct it. The rewrite cannot call tools. If the claim stands, the recorded
+outcome replaces it. Unknown results require checking the model before retrying.
+This checks common English claims in the final summary. Live text is provisional.
 
 ## Approval
 
