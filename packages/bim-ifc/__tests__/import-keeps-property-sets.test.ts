@@ -204,7 +204,11 @@ describe("a converted element keeps the file's property and quantity sets", () =
     expect(keptSetsCurrent(now, edited.model.elements)).toBe(false);
     expect(keptSetsOf(now, edited.model.elements).map((s) => s.name)).toContain("Qto_WallBaseQuantities");
     const exported = exportIfc({ model: edited.model, project: PROJECT, timeStamp: STAMP });
-    expect(exported.text).not.toContain("'Qto_WallBaseQuantities'");
+    // The file's own set describes a shape the wall no longer has: what goes out instead is the set measured from the
+    // wall as it is now (#2118), which has the gross side area and width the file's set never gave.
+    expect(exported.text.match(/'Qto_WallBaseQuantities'/g)).toHaveLength(1);
+    expect(exported.text).toContain("IFCQUANTITYAREA('GrossSideArea'");
+    expect(exported.text).toContain("IFCQUANTITYLENGTH('Width'");
     expect(exported.text).toContain("'Pset_Survey'");
     expect(exported.report.warnings.join("\n")).toMatch(/quantity set/);
   });
@@ -263,6 +267,10 @@ describe("kept sets an export can trust", () => {
     const exported = exportIfc({ model, project: PROJECT, timeStamp: STAMP });
     expect(exported.text).toContain("'Qto_DoorBaseQuantities'");
     expect(exported.text).toContain("'Qto_WallBaseQuantities'");
+    // A kept set goes out as the file gave it: the exporter's own measures don't join it (#2118).
+    expect(exported.text.match(/'Qto_WallBaseQuantities'/g)).toHaveLength(1);
+    expect(exported.text).toContain("IFCQUANTITYAREA('NetSideArea',$,$,13.11,$)");
+    expect(exported.text).not.toContain("'GrossSideArea'");
     expect(exported.report.warnings.join("\n")).not.toMatch(/imported/);
   });
 
@@ -274,7 +282,10 @@ describe("kept sets an export can trust", () => {
     if (!added.ok) throw new Error(JSON.stringify(added.error));
     expect(keptSetsCurrent(added.model.elements[wall.id] as BimElement, added.model.elements)).toBe(false);
     const exported = exportIfc({ model: added.model, project: PROJECT, timeStamp: STAMP });
-    expect(exported.text).not.toContain("'Qto_WallBaseQuantities'");
+    // The file's 13.11 m² no longer describes the wall: its set goes out measured from the wall as it is now (#2118).
+    expect(exported.text).not.toContain("'NetSideArea',$,$,13.11");
+    expect(exported.text.match(/'Qto_WallBaseQuantities'/g)).toHaveLength(1);
+    expect(exported.text).toContain("IFCQUANTITYAREA('GrossSideArea'");
     expect(exported.text).toContain("'Qto_DoorBaseQuantities'");
     expect(exported.report.warnings.join("\n")).toMatch(/1 quantity set kept from imported files left out/);
   });

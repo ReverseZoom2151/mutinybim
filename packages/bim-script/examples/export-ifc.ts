@@ -2,7 +2,10 @@
 /**
  * Write the saved model as one IFC 4.3 file for Revit, Navisworks and
  * contractors: levels, spaces, zones, systems, circuits and every building
- * element with its parameters.
+ * element with its parameters. Walls, slabs, beams, columns and footings carry
+ * their IFC 4.3 base quantities (`Qto_WallBaseQuantities` and the like): the
+ * same lengths, areas and volumes the kit's takeoff gives for them, so an
+ * estimating tool can take quantities off the file.
  *
  * The answer's `exported_files[0].metadata` says what is in the file
  * (`counts`, `summary`) and what is not: `skipped` lists each kind of record

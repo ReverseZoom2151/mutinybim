@@ -16,6 +16,7 @@ import {
   hostLineOf,
   rolledLineSection,
   hostVoidsOf,
+  measureElement,
   openingCutOf,
   openingFillOffsetMm,
   ifcRelationRowsFor,
@@ -208,6 +209,18 @@ export interface IfcExportReport<Schema extends string = typeof IFC_SCHEMA> {
   /** The GlobalId each exported model record got, by its id. */
   readonly globalIds: Readonly<Record<string, string>>;
 }
+
+/**
+ * The standard base quantity set of each building element entity the writer measures, and which of its measure
+ * rule's values (`qto.*`, SI) goes out under which quantity name.
+ */
+const BASE_QUANTITIES: Readonly<Record<string, { readonly set: string; readonly measures: Readonly<Record<string, string>> }>> = {
+  IfcWall: { set: "Qto_WallBaseQuantities", measures: { "qto.length": "Length", "qto.area_gross": "GrossSideArea", "qto.area_net": "NetSideArea", "qto.volume": "NetVolume" } },
+  IfcSlab: { set: "Qto_SlabBaseQuantities", measures: { "qto.area": "NetArea", "qto.volume": "NetVolume" } },
+  IfcBeam: { set: "Qto_BeamBaseQuantities", measures: { "qto.length": "Length", "qto.volume": "NetVolume" } },
+  IfcColumn: { set: "Qto_ColumnBaseQuantities", measures: { "qto.length": "Length", "qto.volume": "NetVolume" } },
+  IfcFooting: { set: "Qto_FootingBaseQuantities", measures: { "qto.volume": "NetVolume" } },
+};
 
 export interface IfcExportResult<Schema extends string = typeof IFC_SCHEMA> {
   readonly text: string;
@@ -1032,6 +1045,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       }
       if (sizes.length > 0) staleSizes.push({ id: element.id, names: sizes });
     }
+    // The IFC4 architecture profile writes the model's own fields only, and no quantity entities.
+    if (element && entity && schema !== IFC4_ARCHITECTURE_SCHEMA) baseQuantities(bag, element, entity);
     if (bag.empty) return [];
     const written = writeSets(g, units, bag, (name) => guids.derived(`set:${key}:${name}`));
     for (const w of written) {
@@ -1041,6 +1056,31 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     counts.propertySets += bag.propertySetCount;
     counts.quantitySets += bag.quantitySetCount;
     return written;
+  };
+  /**
+   * A building element's IFC 4.3 base quantities, the values the kit's takeoff gives for it (`measureElement`), by the
+   * entity it is written as. Only what its measure rule gives, and its own stated sizes: no value, no quantity. A set
+   * kept from an imported file stays as the file gave it, and a value a field's IFC home already put there stays.
+   */
+  const baseQuantities = (bag: PropertyBag, el: BimElement, entity: string): void => {
+    const base = BASE_QUANTITIES[entity];
+    if (!base || bag.keptQtos.has(base.set)) return;
+    const own = bag.qtos.get(base.set);
+    const put = (name: string, value: number | null | undefined, unit: string) => {
+      if (typeof value === "number" && Number.isFinite(value) && value > 0 && !own?.has(name)) bag.quantity(base.set, { kind: "number", name, value, unit });
+    };
+    const measure = measureElement(els, el);
+    if (measure) {
+      for (const [key, name] of Object.entries(base.measures)) {
+        const unit = measure.rule.measures.find((d) => d.key === key)?.unit;
+        if (unit) put(name, measure.values[key], unit);
+      }
+    }
+    // Its own stated sizes: a wall's thickness and, on a wall of one height, that height; a slab's thickness.
+    if (el.kind === "wall" && entity === "IfcWall") {
+      put("Width", el.thickness, "mm");
+      if (!el.bodyProfile || el.bodyProfile.length < 2) put("Height", el.height, "mm");
+    } else if (el.kind === "slab" && entity === "IfcSlab") put("Depth", el.thickness, "mm");
   };
   const organizationSets = (bag: PropertyBag, el: BimElement) => {
     const props = ifcOrganizationProperties(model, el);
