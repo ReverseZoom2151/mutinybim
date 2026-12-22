@@ -45,7 +45,7 @@ Routing, fallbacks and budgets are `bim-ai`'s router: give it a route for
 `plan`, `script` and `review`, or a `default`. A spent token or money budget
 stops the run cleanly (`status: "stopped"`, `reason: "budget"`) with every
 receipt so far. A step limit does the same (`reason: "steps"`). A full context
-is trimmed and retried, smallest loss first: older tool answers are clipped,
+is trimmed and retried. The loop shortens read pages first, then clips older tool answers,
 then the oldest turns give way to a short note built from the run's records,
 then the latest answers are clipped. The request and the plan are never
 touched; the run fails only when nothing is left to trim. A third identical
@@ -54,6 +54,27 @@ tool call gets a note in its answer.
 If the provider cuts off a reply at the output limit, no tool call from that
 reply runs. The agent asks for a shorter reply and stops after three
 consecutive cut-offs with tool calls. A complete reply resets the count.
+
+### Long tool answers
+
+A tool answer longer than `resultChars` (default 12,000 characters) is cut
+before it goes to the LLM, and its full text is kept for the rest of the run.
+The cut note names it (`r3`); to see more, the LLM replies with only the line
+`read r3 12000` (answer id, character offset, optional length). The loop
+answers that from memory as the next turn: no tool runs, nothing is
+re-previewed, and it is not a tool. The system prompt says how. A read
+reply is never shown to the person (`onText` holds it back); progress shows
+only a `read` event ("reading more of r3"). A run may read at most
+`maxReads` times (default 10); past that the loop says the limit is reached,
+and that turn still counts as a step. Kept answers
+share a per-run cap, `keepBytes` (default 8 MiB); past it the oldest are
+dropped, and an answer bigger than the cap is not kept, which its cut note
+says. An excerpt contains untrusted historical tool data, delimited by
+`<tool-data>` marks. It never restores a preview or grants approval. Offsets
+count UTF-16 code units and pages keep Unicode pairs together. Context
+retries identify the original answer even when providers reuse a call ID.
+If the conversation fills up, the loop can omit older read pages and
+shorten the latest one. Retries still count as AI calls.
 
 ## Approval
 
