@@ -1354,6 +1354,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "export ifc", "ifc 4.3", "ifc4x3", "openbim", "revit", "navisworks", "coordination", "skipped", "left out", "download"],
   },
   {
+    name: "fixture-symbols",
+    title: "Plumbing fixtures and lockers on a staff room plan",
+    builds: "Recognise a double sink, lavatory, WC, shower and floor drain from calibrated vectors. Connect five fixtures to a sanitary branch and report six lockers separately.",
+    topics: ["plumbing", "fixtures", "sink", "lockers", "furniture", "symbols", "pdf", "plan read", "ifc", "shower", "floor drain"],
+  },
+  {
     name: "plumbing-plan-tags",
     title: "Fixtures from plumbing plan tags",
     builds: "A synthetic 1:50 vector PDF plumbing plan linked onto a level. Its four fixture tags are read with their marks, counts and model positions, and a fixture is placed at each using a second linked schedule. A model schedule checks the resulting marks. A tag prefix not asked for is reported, not counted.",
