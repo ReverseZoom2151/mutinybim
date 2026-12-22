@@ -13,12 +13,15 @@
 // Every apply carries the run's AgentRun in its request `_meta`; the host's approval gate decides (see approval.ts).
 // The loop never approves anything itself.
 
+import { fallbackSummary, overstatesSaves, savedOutcome, uncertainApply, type LibraryWrite } from "./summary";
+export { overstatesSaves, savedOutcome } from "./summary";
 import { isObject } from "./record";
 import { isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
 import { verificationOf, type AgentScript } from "./approval";
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
+import { DEFAULT_MAX_REPLANS, failureWords, planOf, remainingWork, replanInstruction, StallWatch, type AgentReplan } from "./replan";
 import { boundary, excerpt, toolDataBlock, DEFAULT_KEEP_BYTES, KeptAnswers, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest } from "./kept";
 
 /** The task classes a run routes by; give the router a route for each, or a "default". */
@@ -81,6 +84,8 @@ export interface AgentResult {
   readonly toolCalls: readonly { readonly step: number; readonly name: string; readonly ok: boolean; readonly status: string | null }[];
   readonly receipts: readonly Receipt[];
   readonly agentRun: AgentRun;
+  /** The revised plans the run asked for after it stalled, in order. */
+  readonly replans: readonly AgentReplan[];
 }
 
 export interface AgentOptions {
@@ -98,6 +103,8 @@ export interface AgentOptions {
   readonly maxOutputTokens?: number;
   /** Longest tool answer passed to the LLM, in characters (default 12,000). */
   readonly resultChars?: number;
+  /** Revised plans asked for after a stall, at most (default 2; 0: never). */
+  readonly maxReplans?: number;
   /**
    * Memory for the full text of clipped tool answers, in bytes (UTF-16, default 8 MiB). The LLM reads the hidden part
    * with a `read` reply instead of running the tool again; past the cap the oldest are dropped. 0 keeps nothing.
@@ -228,6 +235,22 @@ function valuesOf(args: Record<string, unknown>): AgentScript["values"] | undefi
   return out;
 }
 
+/** Why a tool answer did not move the task on (null: it did not fail). Findings count as a failing check. */
+function failureOf(name: string, answer: ToolAnswer): string | null {
+  const b = answer.body;
+  if (answer.isError) return failureWords(typeof b.message === "string" ? b.message : answer.text || JSON.stringify(b));
+  // MCP reports script findings and refusals as ordinary JSON answers.
+  if (typeof b.status === "string" && ["has_issues", "refused", "failed", "stopped", "invalid", "blocked", "stale_preview", "conflict"].includes(b.status)) {
+    return failureWords(b.status + ": " + (typeof b.message === "string" ? b.message : JSON.stringify(b.findings ?? b.checks ?? [])));
+  }
+  if (name === AGENT_TOOLS.check && Array.isArray(b.findings) && b.findings.length) {
+    const first: unknown = b.findings[0];
+    const words = isObject(first) && typeof first.message === "string" ? first.message : JSON.stringify(first);
+    return failureWords(`${b.findings.length} finding${b.findings.length === 1 ? "" : "s"}: ${words}`);
+  }
+  return null;
+}
+
 const statusOf = (a: ToolAnswer) => (typeof a.body.status === "string" ? a.body.status : null);
 
 function toolLine(name: string, answer: ToolAnswer): string {
@@ -262,6 +285,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   const system = agentSystemPrompt(modelId);
   const messages: LlmMessage[] = [user(options.task)];
   const applies: AgentApply[] = [];
+  const library: LibraryWrite[] = [];
   const toolCalls: { step: number; name: string; ok: boolean; status: string | null }[] = [];
   const offered = new Set<string>();
   let specs: readonly ToolSpec[] = [];
@@ -271,10 +295,16 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   let afterApply = false;
   let shortened = false;
   let preview: { args: Record<string, unknown>; script: AgentScript | null } | undefined;
+  const stalls = new StallWatch();
+  const replans: AgentReplan[] = [];
+  let replanAsked: { stalledOn: string; remaining: string[] } | undefined;
+
+  const stopOutcome = () => library.length || applies.some((a) => uncertainApply(a) || a.status === "pending")
+    ? savedOutcome(applies, library) : applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed.";
 
   const end = (status: AgentResult["status"], reason: AgentResult["reason"], message: string): AgentResult => {
     if (status !== "done") emit({ type: "stopped", step: steps, line: message });
-    return { status, reason, message, steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun() };
+    return { status, reason, message, steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun(), replans };
   };
 
   try {
@@ -372,7 +402,9 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
 
   for (;;) {
     if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
-    if (steps >= maxSteps) return end("stopped", "steps", `Stopped after ${steps} AI calls, the most this run may make. ${applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed."}`);
+    if (steps >= maxSteps) {
+      return end("stopped", "steps", `Stopped after ${steps} AI calls, the most this run may make. ${stopOutcome()}`);
+    }
     const reply = await call(afterApply ? AGENT_TASK_CLASSES.review : AGENT_TASK_CLASSES.script);
     if ("status" in reply) return reply;
 
@@ -384,7 +416,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         emit({ type: "tool", step: steps, tool: tc.name, line: `${tc.name}: not run, the reply was cut off at the output limit` });
       }
       if (++cutOff > MAX_CUT_OFF) {
-        return end("stopped", "steps", `Stopped: the AI's reply was cut off at its output limit ${cutOff} times, so its tool calls never ran. ${applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed."}`);
+        return end("stopped", "steps", `Stopped: the AI's reply was cut off at its output limit ${cutOff} times, so its tool calls never ran. ${stopOutcome()}`);
       }
       // Do not replay a partial answer or provider-specific reasoning without
       // its associated calls. A retry of an apply review stays on that route.
@@ -394,9 +426,21 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     if (reply.finish !== "length") cutOff = 0;
     afterApply = false;
     messages.push(reply.message);
+    // Reading details of a failure from memory does not answer a pending
+    // plan request. Wait for a complete reply before recording the plan.
+    const readsAsked = !reply.toolCalls.length && reply.finish !== "length" ? readRequestsIn(reply.text) : null;
+    if (replanAsked && !readsAsked && reply.finish !== "length") {
+      const plan = planOf(reply.text);
+      replans.push({ step: steps, ...replanAsked, plan });
+      replanAsked = undefined;
+      emit({ type: "text", step: steps, line: `revised plan: ${plan}` });
+      if (!reply.toolCalls.length) {
+        messages.push(user("Continue within the original task and its approval requirements."));
+        continue;
+      }
+    }
 
     if (!reply.toolCalls.length) {
-      const readsAsked = reply.finish === "length" ? null : readRequestsIn(reply.text);
       if (readsAsked) {
         // A read of kept answers: answered here, from memory. No tool runs.
         nudges = 0;
@@ -409,10 +453,32 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         continue;
       }
       if (reply.text && reply.finish !== "length") {
-        emit({ type: "text", step: steps, line: reply.text });
-        return end("done", "finished", reply.text);
+        let message = reply.text;
+        if (overstatesSaves(message, applies, library)) {
+          const facts = savedOutcome(applies, library);
+          message = fallbackSummary(applies, library);
+          if (steps < maxSteps) {
+            messages.push(user(`Your summary does not match the apply records. ${facts} Rewrite the summary to say only what was saved, without calling a tool.`));
+            // A correction is terminal. Providers can ignore tool_choice, so
+            // never dispatch calls (even a previously previewed apply) here.
+            const rewrite = await call(AGENT_TASK_CLASSES.review, { toolChoice: "none" });
+            if ("status" in rewrite) return { ...rewrite, message: `${rewrite.message}\n\n${message}` };
+            if (!rewrite.toolCalls.length && rewrite.finish === "stop" && rewrite.text.trim() &&
+                !readRequestsIn(rewrite.text) && !overstatesSaves(rewrite.text, applies, library)) {
+              message = rewrite.text;
+            }
+          }
+        }
+        // A partial or unconfirmed result matters even when the prose is silent about it.
+        const incomplete = applies.some((a) => uncertainApply(a) || a.status === "pending") ||
+          library.some((status) => status !== "saved") || (applies.some((a) => a.landed) && applies.some((a) => !a.landed));
+        if (incomplete && !message.startsWith(savedOutcome(applies, library))) {
+          message += `\n\n${savedOutcome(applies, library)}`;
+        }
+        emit({ type: "text", step: steps, line: message });
+        return end("done", "finished", message);
       }
-      if (nudges >= MAX_NUDGES) return end("done", "finished", reply.text || "The AI stopped without a summary.");
+      if (nudges >= MAX_NUDGES) return end("done", "finished", fallbackSummary(applies, library));
       nudges++;
       messages.push(user(reply.finish === "length" ? "Your answer was cut off; continue where it stopped." : "Continue the task, and finish with your summary."));
       continue;
@@ -465,6 +531,14 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
         }
       }
       const status = statusOf(answer);
+      if (tc.name === "bim_save_part_type") {
+        library.push(!answer.isError && (status === "saved" || status === "partly_saved") ? status : "unconfirmed");
+      }
+      const failure = failureOf(tc.name, answer);
+      stalls.see(tc.name, failure, failure === null && (
+        (tc.name === AGENT_TOOLS.apply && applies.at(-1)?.landed === true) || (tc.name === AGENT_TOOLS.check && status === "ok") ||
+        (tc.name === AGENT_TOOLS.run && status === "previewed")
+      ));
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: toolLine(tc.name, answer) });
       const text = answer.text || JSON.stringify(answer.body);
@@ -477,12 +551,21 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       results.push(part);
     }
     messages.push({ role: "tool", parts: results });
+    const stalledOn = stalls.endStep();
+    if (stalledOn !== null && replans.length < (options.maxReplans ?? DEFAULT_MAX_REPLANS)) {
+      // A previous apply may be declined or still running. It is never
+      // an instruction to resubmit the edit. Only a current preview is open.
+      const unapplied = preview ? ["the latest preview, with its apply_with.args unchanged"] : [];
+      replanAsked = { stalledOn, remaining: remainingWork(stalls.failures(), unapplied) };
+      messages.push(user(replanInstruction(stalledOn, replanAsked.remaining)));
+    }
   }
 
   function recordApply(step: number, args: Record<string, unknown>, answer: ToolAnswer, agentRun: AgentRun): AgentApply {
     const b = answer.body;
     const status = statusOf(answer) ?? (answer.isError ? "error" : "unknown");
-    const landed = !answer.isError && status === "saved";
+    // The apply ledger enters rendering only after the edit was saved.
+    const landed = !answer.isError && (status === "saved" || (status === "pending" && b.waiting_for === "rendering"));
     const decision = state.decisions.at(-1);
     const approvedBy = landed && decision?.decision.approved ? `${decision.mode}:${decision.decision.by}` : null;
     const revision = typeof b.revision === "number" ? b.revision : typeof b.saved_revision === "number" ? b.saved_revision : null;

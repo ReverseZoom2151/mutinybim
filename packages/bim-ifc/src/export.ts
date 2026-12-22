@@ -8,6 +8,7 @@ import {
   classSolidsOf,
   componentBaseMm,
   componentHeightMm,
+  rectCorners,
   keepsOwnHeight,
   drawnWidth,
   tradeSizeEnvelope,
@@ -1894,6 +1895,13 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         if (parts) {
           body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ }, rotation);
           if (!body) warn(`${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
+        } else if (el.category === "floor_finish" && el.placement?.kind === "point") {
+          // Without a class solid, only the sample footprint is known. Its
+          // placement carries the turn and elevation. Keep the face open.
+          if ([el.size.x, el.size.y].every((span) => Number.isFinite(span) && span >= 0.01)) {
+            const corners = rectCorners({ x: 0, y: 0 }, el.size);
+            body = geo.mesh(corners.flatMap(({ x, y }) => [x, y, 0]), [0, 1, 2, 0, 2, 3], false);
+          } else warn(`${el.id}: its finish footprint has no usable dimensions. The file keeps the component without a body.`);
         }
       }
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
