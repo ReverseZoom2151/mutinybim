@@ -11,7 +11,7 @@ export {
   type ApplyVerification, type PersonAsker, type Rehearsal,
 } from "./approval";
 export {
-  AGENT_TASK_CLASSES, agentSystemPrompt, CUT_OFF_CALLS, overstatesSaves, PLAN_INSTRUCTION, runAgent, savedOutcome, shortenToolResults, type AgentApply, type AgentEvent,
+  AGENT_TASK_CLASSES, agentSystemPrompt, CUT_OFF_CALLS, overstatesSaves, PLAN_INSTRUCTION, runAgent, savedOutcome, shortenToolResults, toolResultText, type AgentApply, type AgentEvent,
   type AgentOptions, type AgentResult,
 } from "./loop";
 export {
