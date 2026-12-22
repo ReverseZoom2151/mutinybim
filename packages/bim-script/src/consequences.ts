@@ -16,7 +16,8 @@ import type { ScriptExportRequest } from "./output";
  * - The elements that actually differ between the model before and after
  *   the staged edits: added, deleted, moved or resized (geometry), changed
  *   in a lock or sign-off field, or changed in any other field (property).
- *   Each family carries a bounded sample with before → after values.
+ *   Each family carries a bounded sample: moves and turns in words (mm),
+ *   other values as before → after, never raw object JSON.
  *
  * Cost: one pass over the changed ids (the preview passes the ids the
  * kernel reported), comparing only the fields of those records.
@@ -159,11 +160,15 @@ export function operationFamily(type: string): OperationFamily | null {
   return Object.hasOwn(OPERATION_FAMILIES, type) ? (OPERATION_FAMILIES[type] ?? null) : null;
 }
 
-/** One changed field of a sampled element, as short text. */
+/** One changed field of a sampled element, as short text: never raw object JSON. */
 export interface ConsequenceFieldChange {
+  /** The field, with a dotted path into a nested record (`placement.start`, `values.cfm`). */
   readonly field: string;
+  /** A number, a quoted string, a point as `(x, y)`, or a count such as `3 points` or `2 items`. */
   readonly before: string;
   readonly after: string;
+  /** `point`: the value is one point. `object`: a list or record a person reads by name only. Absent: a plain value. */
+  readonly shape?: "point" | "object";
 }
 
 /** One sampled element of a family. */
@@ -171,6 +176,13 @@ export interface ConsequenceSample {
   readonly id: string;
   readonly kind: string;
   readonly name?: string;
+  /**
+   * Changed elements only, when its points changed: what happened to them in
+   * words, lengths in mm (`moved 609.6 mm in x`, `moved by (300, -150) mm`,
+   * `rotated 90°`, `resized: length 6096 → 6705.6 mm (end moved 609.6 mm in x)`,
+   * `reshaped`). The point fields it describes are left out of `fields`.
+   */
+  readonly summary?: string;
   /** Changed elements only: the first fields that differ, the ones that put it in its family first. */
   readonly fields?: readonly ConsequenceFieldChange[];
   /** Changed fields past the ones shown. */
@@ -254,8 +266,10 @@ type ElementFamily = "signoff" | "geometry" | "property";
 
 function fieldFamily(field: string, before: unknown, after: unknown): ElementFamily {
   if (isSignoffField(field)) return "signoff";
-  const leaf = field.slice(field.lastIndexOf(".") + 1);
-  if (GEOMETRY_FIELDS.has(leaf) || /Mm$/.test(leaf) || hasPoint(before) || hasPoint(after)) return "geometry";
+  // The element's own field decides (`placement` for `placement.start`); an add-on value is read by its key (`values.widthMm`).
+  const [first = field, second] = field.split(".");
+  const head = first === "values" && second !== undefined ? second : first;
+  if (GEOMETRY_FIELDS.has(head) || /Mm$/.test(head) || hasPoint(before) || hasPoint(after)) return "geometry";
   return "property";
 }
 
@@ -273,10 +287,48 @@ function clip(text: string): string {
   return text.length > VALUE_CHARS ? `${text.slice(0, VALUE_CHARS - 1)}…` : text;
 }
 
+/** A length or angle as a person reads it: to 0.1, without a trailing ".0" or a "-0". */
+function round1(n: number): string {
+  const r = Math.round(n * 10) / 10;
+  return String(Object.is(r, -0) ? 0 : r);
+}
+
+interface Point { readonly x: number; readonly y: number; readonly z?: number }
+
+function asPoint(value: unknown): Point | null {
+  if (!isPlain(value) || typeof value.x !== "number" || typeof value.y !== "number") return null;
+  return typeof value.z === "number" ? { x: value.x, y: value.y, z: value.z } : { x: value.x, y: value.y };
+}
+
+function pointText(p: Point): string {
+  return `(${round1(p.x)}, ${round1(p.y)}${p.z !== undefined ? `, ${round1(p.z)}` : ""})`;
+}
+
+/** A field value as short text. Records and lists are counted, never printed as JSON. */
 function shortText(value: unknown): string {
   if (value === undefined) return "(none)";
   if (typeof value === "number") return String(Math.round(value * 1000) / 1000);
-  return clip(typeof value === "string" ? JSON.stringify(value) : canonicalJson(value));
+  if (typeof value === "string") return clip(JSON.stringify(value));
+  if (value === null || typeof value === "boolean") return String(value);
+  const point = asPoint(value);
+  if (point) return pointText(point);
+  if (Array.isArray(value)) {
+    const points = value.length > 0 && value.every((v) => asPoint(v) !== null);
+    return plural(value.length, points ? "point" : "item");
+  }
+  return isPlain(value) ? plural(Object.keys(value).length, "field") : "(value)";
+}
+
+function valueShape(value: unknown): ConsequenceFieldChange["shape"] {
+  if (value === undefined || value === null || typeof value !== "object") return undefined;
+  return asPoint(value) ? "point" : "object";
+}
+
+function fieldShape(before: unknown, after: unknown): ConsequenceFieldChange["shape"] {
+  const b = valueShape(before);
+  const a = valueShape(after);
+  if (b === "object" || a === "object") return "object";
+  return b ?? a;
 }
 
 interface FieldChange {
@@ -285,26 +337,154 @@ interface FieldChange {
   readonly after: unknown;
 }
 
-/** Fields of a changed element that differ; its add-on `values` are read key by key (`values.cfm`). */
+/** Nested records are read this deep (`placement.start`), so a changed record names its changed fields. */
+const FIELD_DEPTH = 3;
+
+function pushChanges(out: FieldChange[], path: string, bv: unknown, av: unknown, depth: number): void {
+  const nested = depth < FIELD_DEPTH && (bv === undefined || (isPlain(bv) && !asPoint(bv))) && (av === undefined || (isPlain(av) && !asPoint(av))) && (bv !== undefined || av !== undefined);
+  if (!nested) {
+    out.push({ field: path, before: bv, after: av });
+    return;
+  }
+  const bo = (bv ?? {}) as Record<string, unknown>;
+  const ao = (av ?? {}) as Record<string, unknown>;
+  for (const k of [...new Set([...Object.keys(bo), ...Object.keys(ao)])].sort()) {
+    if (!same(bo[k], ao[k])) pushChanges(out, `${path}.${k}`, bo[k], ao[k], depth + 1);
+  }
+}
+
+/** Fields of a changed element that differ; a nested record (its add-on `values`, its `placement`) is read key by key (`values.cfm`). */
 function changedFields(before: BimElement, after: BimElement): FieldChange[] {
   const b: Record<string, unknown> = Object.fromEntries(Object.entries(before));
   const a: Record<string, unknown> = Object.fromEntries(Object.entries(after));
   const out: FieldChange[] = [];
   for (const key of [...new Set([...Object.keys(b), ...Object.keys(a)])].sort()) {
     if (BOOKKEEPING.has(key) || same(b[key], a[key])) continue;
-    const bv = b[key];
-    const av = a[key];
-    if (key === "values" && (bv === undefined || isPlain(bv)) && (av === undefined || isPlain(av))) {
-      const bo = bv ?? {};
-      const ao = av ?? {};
-      for (const k of [...new Set([...Object.keys(bo), ...Object.keys(ao)])].sort()) {
-        if (!same(bo[k], ao[k])) out.push({ field: `values.${k}`, before: bo[k], after: ao[k] });
-      }
-      continue;
-    }
-    out.push({ field: key, before: bv, after: av });
+    pushChanges(out, key, b[key], a[key], 1);
   }
   return out;
+}
+
+/** Every point in a value, in a fixed order (record keys sorted). */
+function pointsIn(value: unknown, out: Point[] = [], depth = 0): Point[] {
+  if (depth > 6 || typeof value !== "object" || value === null) return out;
+  const point = asPoint(value);
+  if (point) {
+    out.push(point);
+    return out;
+  }
+  if (Array.isArray(value)) for (const v of value) pointsIn(v, out, depth + 1);
+  else for (const k of Object.keys(value).sort()) pointsIn((value as Record<string, unknown>)[k], out, depth + 1);
+  return out;
+}
+
+const SAME_MM = 0.05;
+
+function deltaOf(b: Point, a: Point): Point {
+  return { x: a.x - b.x, y: a.y - b.y, ...(a.z !== undefined || b.z !== undefined ? { z: (a.z ?? 0) - (b.z ?? 0) } : {}) };
+}
+
+function isZero(d: Point): boolean {
+  return Math.abs(d.x) < SAME_MM && Math.abs(d.y) < SAME_MM && Math.abs(d.z ?? 0) < SAME_MM;
+}
+
+function sameDelta(d: Point, e: Point): boolean {
+  return Math.abs(d.x - e.x) < SAME_MM && Math.abs(d.y - e.y) < SAME_MM && Math.abs((d.z ?? 0) - (e.z ?? 0)) < SAME_MM;
+}
+
+/** A shift in words: `609.6 mm in x` along one axis, else `by (300, -150) mm`. */
+function shiftWords(d: Point): string {
+  const axes = (["x", "y", "z"] as const).filter((k) => Math.abs(d[k] ?? 0) >= SAME_MM);
+  const [only] = axes;
+  if (axes.length === 1 && only) return `${round1(d[only] ?? 0)} mm in ${only}`;
+  return `by (${round1(d.x)}, ${round1(d.y)}${d.z !== undefined && Math.abs(d.z) >= SAME_MM ? `, ${round1(d.z)}` : ""}) mm`;
+}
+
+function centreOf(ps: readonly Point[]): Point {
+  return { x: ps.reduce((s, p) => s + p.x, 0) / ps.length, y: ps.reduce((s, p) => s + p.y, 0) / ps.length };
+}
+
+interface PointPair { readonly before: Point; readonly after: Point }
+
+/** The turn about the points' centre when the points keep their shape, in degrees; null when they don't. */
+function rotationDeg(pairs: readonly PointPair[]): number | null {
+  if (pairs.some((p) => Math.abs((p.before.z ?? 0) - (p.after.z ?? 0)) >= SAME_MM)) return null;
+  const cb = centreOf(pairs.map((p) => p.before));
+  const ca = centreOf(pairs.map((p) => p.after));
+  let turn: number | null = null;
+  for (const p of pairs) {
+    const vb = { x: p.before.x - cb.x, y: p.before.y - cb.y };
+    const va = { x: p.after.x - ca.x, y: p.after.y - ca.y };
+    const rb = Math.hypot(vb.x, vb.y);
+    if (Math.abs(rb - Math.hypot(va.x, va.y)) > 0.5) return null;
+    if (rb < 1) continue;
+    let t = Math.atan2(va.y, va.x) - Math.atan2(vb.y, vb.x);
+    while (t <= -Math.PI) t += 2 * Math.PI;
+    while (t > Math.PI) t -= 2 * Math.PI;
+    if (turn === null) turn = t;
+    else if (Math.abs(t - turn) > 0.001) return null;
+  }
+  return turn === null || Math.abs(turn) < 0.0005 ? null : (turn * 180) / Math.PI;
+}
+
+/** A line element's two ends, from its top-level `start` and `end`. */
+function lineEnds(el: BimElement): { readonly start: Point; readonly end: Point } | null {
+  const fields: Record<string, unknown> = Object.fromEntries(Object.entries(el));
+  const start = asPoint(fields.start);
+  const end = asPoint(fields.end);
+  return start && end ? { start, end } : null;
+}
+
+function lengthOf(line: { readonly start: Point; readonly end: Point }): number {
+  const { start: s, end: e } = line;
+  return Math.hypot(e.x - s.x, e.y - s.y, (e.z ?? 0) - (s.z ?? 0));
+}
+
+/**
+ * What happened to an element's points, in words, from the point-valued
+ * fields that changed: a move, a turn, a resize of a line, or a reshape.
+ * Null when no point changed.
+ */
+function geometrySummary(before: BimElement, after: BimElement, changes: readonly FieldChange[]): string | null {
+  const pointFields = changes.filter((f) => pointsIn(f.before).length > 0 || pointsIn(f.after).length > 0);
+  if (pointFields.length === 0) return null;
+  const b = pointFields.flatMap((f) => pointsIn(f.before));
+  const a = pointFields.flatMap((f) => pointsIn(f.after));
+  // A point that appears or goes is listed as a field: (none) → (x, y).
+  if (b.length === 0 || a.length === 0) return null;
+  if (b.length !== a.length) return `reshaped (${plural(b.length, "point")} → ${a.length})`;
+  const pairs = b.flatMap((p, i) => { const q = a[i]; return q ? [{ before: p, after: q }] : []; });
+  const lb = lineEnds(before);
+  const la = lineEnds(after);
+  // A line whose ends moved apart is resized, even when only one end's fields changed.
+  const ends = lb && la ? [{ name: "start", before: lb.start, after: la.start }, { name: "end", before: lb.end, after: la.end }] as const : null;
+  const endDeltas = ends?.map((e) => deltaOf(e.before, e.after)) ?? null;
+  const [first] = pairs;
+  if (!first) return null;
+  const shift = deltaOf(first.before, first.after);
+  if (pairs.every((p) => sameDelta(deltaOf(p.before, p.after), shift))) {
+    if (isZero(shift)) return null;
+    if (!endDeltas || endDeltas.every((d) => sameDelta(d, shift))) return `moved ${shiftWords(shift)}`;
+    // The line stays put; only another point of it (a tag, an anchor) moved.
+    if (endDeltas.every(isZero)) return `${pointFields.map((f) => f.field).join(", ")} moved ${shiftWords(shift)}`;
+  }
+  // A line turns with its two ends, whichever of its fields changed.
+  const turnPairs = ends ?? pairs;
+  const turn = turnPairs.length > 1 ? rotationDeg(turnPairs) : null;
+  const fixedEnd = ends?.find((e) => isZero(deltaOf(e.before, e.after)));
+  if (turn !== null && fixedEnd) return `rotated ${round1(turn)}° about its ${fixedEnd.name}`;
+  if (turn !== null) {
+    const centreShift = deltaOf(centreOf(turnPairs.map((p) => p.before)), centreOf(turnPairs.map((p) => p.after)));
+    return `rotated ${round1(turn)}°${isZero(centreShift) ? "" : ` and moved ${shiftWords(centreShift)}`}`;
+  }
+  if (lb && la && ends) {
+    const moved = ends.flatMap((e) => { const d = deltaOf(e.before, e.after); return isZero(d) ? [] : [`${e.name} moved ${shiftWords(d)}`]; });
+    const lengthB = lengthOf(lb);
+    const lengthA = lengthOf(la);
+    const what = Math.abs(lengthB - lengthA) >= SAME_MM ? `resized: length ${round1(lengthB)} → ${round1(lengthA)} mm` : "reshaped";
+    return `${what}${moved.length ? ` (${moved.join(", ")})` : ""}`;
+  }
+  return "reshaped";
 }
 
 function nameOf(el: BimElement): string | undefined {
@@ -381,11 +561,21 @@ export function applyConsequences(input: ConsequenceInput): ApplyConsequences {
       const families = new Set(fields.map((f) => f.family));
       const family: ElementFamily = families.has("signoff") ? "signoff" : families.has("geometry") ? "geometry" : "property";
       if (!visible) { note(family); continue; }
+      // Point fields read as one summary in words; the rest are listed.
+      const geometry = fields.filter((f) => f.family === "geometry");
+      const summary = geometrySummary(publicBefore, publicAfter, geometry);
+      const listed = summary ? fields.filter((f) => !geometry.includes(f) || (pointsIn(f.before).length === 0 && pointsIn(f.after).length === 0)) : fields;
       // The fields that put it in its family first, so the sample shows why.
-      const ordered = [...fields.filter((f) => f.family === family), ...fields.filter((f) => f.family !== family)];
-      const shown = ordered.slice(0, CONSEQUENCE_SAMPLE_FIELDS).map((f) => ({ field: f.field, before: shortText(f.before), after: shortText(f.after) }));
+      const ordered = [...listed.filter((f) => f.family === family), ...listed.filter((f) => f.family !== family)];
+      const shown = ordered.slice(0, CONSEQUENCE_SAMPLE_FIELDS).map((f) => {
+        const shape = fieldShape(f.before, f.after);
+        return { field: f.field, before: shortText(f.before), after: shortText(f.after), ...(shape ? { shape } : {}) };
+      });
       const name = nameOf(after) ?? nameOf(before);
-      note(family, { id, kind: after.kind, ...(name ? { name } : {}), fields: shown, ...(fields.length > shown.length ? { moreFields: fields.length - shown.length } : {}) });
+      note(family, {
+        id, kind: after.kind, ...(name ? { name } : {}), ...(summary ? { summary } : {}),
+        ...(shown.length ? { fields: shown } : {}), ...(listed.length > shown.length ? { moreFields: listed.length - shown.length } : {}),
+      });
     }
   }
   const unmapped = new Set<string>();
@@ -424,11 +614,19 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
+/**
+ * One sampled element in words: who it is, what happened to its points, then
+ * plain values as before → after, and lists or records by name only
+ * (`changed: placement.kind, tags`). Never raw object JSON.
+ */
 function sampleWords(s: ConsequenceSample): string {
   const who = `${s.kind} ${s.id}${s.name ? ` "${s.name}"` : ""}`;
-  if (!s.fields?.length) return who;
-  const fields = s.fields.map((f) => `${f.field} ${f.before} → ${f.after}`).join("; ");
-  return `${who}: ${fields}${s.moreFields ? `; +${s.moreFields} more` : ""}`;
+  const fields = s.fields ?? [];
+  const valued = fields.filter((f) => f.shape !== "object").map((f) => `${f.field} ${f.before} → ${f.after}`);
+  const named = fields.filter((f) => f.shape === "object").map((f) => f.field);
+  const parts = [...valued, ...(named.length ? [`changed: ${named.join(", ")}`] : []), ...(s.moreFields ? [`+${s.moreFields} more`] : [])];
+  const head = s.summary ? `${who} ${s.summary}` : who;
+  return parts.length ? `${head}${s.summary ? ";" : ":"} ${parts.join("; ")}` : head;
 }
 
 /** The heading of one family's lines: deletes, exports and bulk changes in capitals, so plain text still stands out. */

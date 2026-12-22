@@ -92,17 +92,15 @@ describe("applyConsequences", () => {
     expect(c.groups.map((g) => g.family)).toEqual(["delete", "geometry"]);
     const geometry = c.groups.find((g) => g.family === "geometry")!;
     expect(geometry.operations).toEqual([{ type: "move_elements", count: 1 }]);
-    expect(geometry.sample[0]).toMatchObject({ id: first!.id, kind: "wall" });
-    expect(geometry.sample[0]!.fields!.map((f) => f.field)).toEqual(expect.arrayContaining(["start", "end"]));
-    const start = geometry.sample[0]!.fields!.find((f) => f.field === "start")!;
-    expect(start.before).toContain(`"y":0`);
-    expect(start.after).toContain(`"y":${TWO_FT_MM}`);
+    // The move reads in words, in mm; the point fields it describes aren't listed again.
+    expect(geometry.sample[0]).toMatchObject({ id: first!.id, kind: "wall", summary: `moved ${TWO_FT_MM} mm in y` });
+    expect((geometry.sample[0]!.fields ?? []).map((f) => f.field)).not.toEqual(expect.arrayContaining(["start"]));
     expect(c.groups[0]).toMatchObject({ family: "delete", elements: 1, sample: [{ id: second!.id, kind: "wall" }] });
     const lines = consequenceLines(c);
     expect(lines[0]).toBe("DELETES 1 element (delete_elements)");
     expect(lines).toContain("Moves, reshapes or resizes: 1 element (move_elements)");
-    expect(lines.join("\n")).toContain("start {");
-    expect(lines.join("\n")).toContain("→");
+    expect(lines).toContain(`  - wall ${first!.id} moved ${TWO_FT_MM} mm in y`);
+    expect(lines.join("\n")).not.toContain("{");
   });
 
   it("counts only the net change: a delete staged on an element the run created reads as a staged delete, not a deleted element", async () => {
@@ -169,7 +167,7 @@ describe("applyConsequences", () => {
       elements: 2, operations: [{ type: "update_level", count: 1 }],
       sample: [
         { id: level.id, kind: "level", name: "Ground", fields: [{ field: "name", before: '"Level 1"', after: '"Ground"' }] },
-        { id: second!.id, kind: "wall", fields: [{ field: "partition", before: expect.stringContaining('"level":"Level 1"'), after: expect.stringContaining('"level":"Ground"') }] },
+        { id: second!.id, kind: "wall", fields: [{ field: "partition.level", before: '"Level 1"', after: '"Ground"' }] },
       ],
     });
   });
@@ -225,6 +223,80 @@ describe("visible consequences", () => {
       expect(JSON.stringify(c)).not.toMatch(/secret-|company|privateNote/);
       if (status === "accepted") expect(consequenceLines(c).join(" ")).toContain("accepted");
     }
+  });
+});
+
+describe("readable samples", () => {
+  const record = (id: string, fields: Record<string, unknown>) => ({ id, version: 1, kind: "wall", ...fields }) as unknown as BimElement;
+  const model = (elements: Record<string, BimElement>) => ({ settings: DEFAULT_SETTINGS, elements });
+  const wall = (start: { x: number; y: number }, end: { x: number; y: number }, extra: Record<string, unknown> = {}) =>
+    ({ start, end, placement: { kind: "line", start, end, endOffsetMm: 0 }, ...extra });
+  const sampleLine = (before: Record<string, unknown>, after: Record<string, unknown>, operation = "move_elements") => {
+    const c = applyConsequences({ before: model({ w: record("w", before) }), after: model({ w: record("w", { ...after, version: 2 }) }), operations: [operation] });
+    const lines = consequenceLines(c);
+    expect(lines.join("\n")).not.toMatch(/[{}]/);
+    return { c, line: lines.find((l) => l.startsWith("  - wall w")) ?? "" };
+  };
+
+  it("says a move in words, along one axis or both, in mm to 0.1", () => {
+    expect(sampleLine(wall({ x: 14326, y: 8534 }, { x: 14326, y: 12000 }), wall({ x: 14935.6, y: 8534 }, { x: 14935.6, y: 12000 })).line)
+      .toBe("  - wall w moved 609.6 mm in x");
+    expect(sampleLine(wall({ x: 0, y: 0 }, { x: 1000, y: 0 }), wall({ x: 300.04, y: -150 }, { x: 1300.04, y: -150 })).line)
+      .toBe("  - wall w moved by (300, -150) mm");
+  });
+
+  it("says a turn in degrees, and a line's resize as its new length", () => {
+    expect(sampleLine(wall({ x: 0, y: 0 }, { x: 2000, y: 0 }), wall({ x: 1000, y: -1000 }, { x: 1000, y: 1000 }), "rotate_elements").line)
+      .toBe("  - wall w rotated 90°");
+    expect(sampleLine(wall({ x: 0, y: 0 }, { x: 2000, y: 0 }), wall({ x: 0, y: 0 }, { x: 0, y: -2000 }), "rotate_elements").line)
+      .toBe("  - wall w rotated -90° about its start");
+    expect(sampleLine(wall({ x: 14326, y: 8534 }, { x: 20422, y: 8534 }), wall({ x: 14326, y: 8534 }, { x: 21031.6, y: 8534 }), "resize_stretch").line)
+      .toBe("  - wall w resized: length 6096 → 6705.6 mm (end moved 609.6 mm in x)");
+  });
+
+  it("lists other changed fields beside the move: plain values before → after, records by name only", () => {
+    const { c, line } = sampleLine(
+      wall({ x: 0, y: 0 }, { x: 1000, y: 0 }, { heightMm: 2743.2, tags: ["a"], partition: { level: "Level 1" } }),
+      wall({ x: 0, y: 500 }, { x: 1000, y: 500 }, { heightMm: 3048, tags: ["a", "b"], partition: { level: "Ground" } }),
+    );
+    expect(line).toBe('  - wall w moved 500 mm in y; heightMm 2743.2 → 3048; partition.level "Level 1" → "Ground"; changed: tags');
+    const sample = c.groups.find((g) => g.family === "geometry")!.sample[0]!;
+    expect(sample.fields).toContainEqual({ field: "tags", before: "1 item", after: "2 items", shape: "object" });
+  });
+
+  it("names a changed record or list it can't put in words, and shows a lone point as (x, y)", () => {
+    expect(sampleLine({ boundary: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }] }, { boundary: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }, { x: 0, y: 20 }] }, "set_element_placement").line)
+      .toBe("  - wall w reshaped (3 points → 4)");
+    expect(sampleLine({ style: { pattern: ["dash", 2] } }, { style: { pattern: ["dot", 1] } }, "set_parameters").line)
+      .toBe("  - wall w: changed: style.pattern");
+    const point = applyConsequences({ before: model({ w: record("w", { label: { at: { x: 1, y: 2 } } }) }), after: model({ w: record("w", { label: { at: { x: 1, y: 2 } }, anchor: { x: 5, y: 6 } }) }), operations: ["set_element_anchor"] });
+    expect(point.groups[0]!.sample[0]).toMatchObject({ fields: [{ field: "anchor", before: "(none)", after: "(5, 6)", shape: "point" }] });
+    expect(consequenceLines(point)).toContain("  - wall w: anchor (none) → (5, 6)");
+    expect(sampleLine(wall({ x: 0, y: 0 }, { x: 1000, y: 0 }, { tagAt: { x: 500, y: 200 } }), wall({ x: 0, y: 0 }, { x: 1000, y: 0 }, { tagAt: { x: 500, y: 450 } }), "move_tag").line)
+      .toBe("  - wall w tagAt moved 250 mm in y");
+  });
+
+  it("never prints raw object JSON in any family's sample", () => {
+    const c = applyConsequences({
+      before: model({
+        g: record("g", wall({ x: 0, y: 0 }, { x: 1000, y: 0 })),
+        p: record("p", { meta: { a: { b: { c: { d: 1 } } } }, values: { cfg: { mode: "x" } } }),
+        s: record("s", { locks: { state: "none" } }),
+      }),
+      after: model({
+        g: record("g", { ...wall({ x: 100, y: 0 }, { x: 1100, y: 0 }), version: 2 }),
+        p: record("p", { meta: { a: { b: { c: { d: 2 } } } }, values: { cfg: { mode: "y" } }, version: 2 }),
+        s: record("s", { locks: { state: "existing", by: { user: "u" } }, version: 2 }),
+      }),
+      operations: ["move_elements", "set_parameters", "lock_elements"],
+    });
+    expect(c.groups.map((g) => g.family)).toEqual(["signoff", "geometry", "property"]);
+    const text = consequenceLines(c).join("\n");
+    expect(text).not.toMatch(/[{}]/);
+    expect(JSON.stringify(c.groups.flatMap((g) => g.sample.flatMap((s) => (s.fields ?? []).flatMap((f) => [f.before, f.after]))))).not.toMatch(/[{}]/);
+    expect(text).toContain("wall g moved 100 mm in x");
+    expect(text).toContain("changed: meta.a.b");
+    expect(text).toContain('locks.state "none" → "existing"');
   });
 });
 

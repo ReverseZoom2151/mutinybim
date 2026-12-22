@@ -21702,7 +21702,7 @@ export default defineScript({
 
 ## Read what an apply would really do
 
-Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's before → after values. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w; decline it and nothing changes.
+Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's sample, the move in words (`moved 609.6 mm in y`). The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w as `moved 609.6 mm in x`; decline it and nothing changes.
 
 Run it: `npm run example -- apply-consequences`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/apply-consequences.ts`](../../packages/bim-script/examples/apply-consequences.ts).
 
@@ -21710,8 +21710,9 @@ Run it: `npm run example -- apply-consequences`, or paste it to an assistant con
 // SPDX-License-Identifier: Apache-2.0
 // Read what an apply would really do before it is offered for approval. ctx.consequences() reads the
 // staged steps and the working copy, never the label: added, changed and deleted elements by family
-// (delete, export, sign-off, geometry, property, create), a short before → after sample, and flags for
-// deletes, file exports and bulk changes. The preview's `consequences` and the person's approval show
+// (delete, export, sign-off, geometry, property, create), a short sample (a move in words such as
+// "moved 609.6 mm in y", other values before → after), and flags for deletes, file exports and bulk
+// changes. The preview's `consequences` and the person's approval show
 // the same summary. Run it once to draw two sample walls; run it again with rework to move the first
 // wall and delete the second, and read the delete flag before you ask for approval. With showcase on, it
 // stages the same kind of rework on the Showcase print room (A-101, room 105) under an understated label,
@@ -21779,7 +21780,7 @@ function report(ctx: ScriptContext): void {
     added: what.added, changed: what.changed, deleted: what.deleted,
     deletes: what.deletes, exportsFiles: what.exportsFiles, bulk: what.bulk,
     families: what.groups.map((g) => ({ family: g.family, elements: g.elements, operations: g.operations.map((o) => o.type) })),
-    sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, fields: s.fields ?? [] }))),
+    sample: what.groups.flatMap((g) => g.sample.slice(0, 1).map((s) => ({ family: g.family, id: s.id, ...(s.summary ? { summary: s.summary } : {}), fields: s.fields ?? [] }))),
   });
 }
 ```

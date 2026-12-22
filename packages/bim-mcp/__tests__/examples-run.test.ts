@@ -125,7 +125,8 @@ describe("examples: every showcase script runs through the core tools", () => {
     const lines = (rework.preview?.consequences as { lines: string[] }).lines;
     expect(lines[0]).toBe("DELETES 1 element (delete_elements)");
     expect(lines).toContain("Moves, reshapes or resizes: 1 element (move_elements)");
-    expect(lines.find((l) => l.startsWith("  - wall ") && l.includes("start {\"x\":0,\"y\":0} → {\"x\":0,\"y\":609.6}"))).toBeDefined();
+    expect(lines).toContain("  - wall example-apply-consequences-wall-0-1 moved 609.6 mm in y");
+    expect(lines.join("\n")).not.toContain("{");
     expect(lines).toContain("Creates: 1 element (record_determination)");
     const report = (rework.preview?.report as { value: unknown }[] | undefined)?.[0]?.value;
     expect(report).toMatchObject({ added: 0, changed: 1, deleted: 1, deletes: true, families: [{ family: "delete", elements: 1 }, { family: "geometry", elements: 1 }] });
@@ -142,7 +143,8 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(preview.lines[0]).toMatch(/^DELETES \d+ elements? \(delete_elements\)$/);
     expect(preview.lines).toContain("  - wall w-l1-print-s");
     expect(preview.lines.some((l) => l.startsWith("  - opening d-106"))).toBe(true);
-    expect(preview.lines.some((l) => l.startsWith("  - wall w-l1-print-w") && l.includes("→"))).toBe(true);
+    expect(preview.lines).toContain("  - wall w-l1-print-w moved 609.6 mm in x");
+    expect(preview.lines.join("\n")).not.toContain("{");
     // Previewed only: the Showcase keeps both walls where they were.
     expect(run.model.elements["w-l1-print-s"]).toEqual(start.elements["w-l1-print-s"]);
     expect(run.model.elements["w-l1-print-w"]).toEqual(start.elements["w-l1-print-w"]);
