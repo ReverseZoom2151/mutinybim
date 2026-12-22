@@ -163,6 +163,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     }]);
   }, 120_000);
 
+  it("follow-next-step reports the next step each refused edit names on the native Showcase without applying edits", async () => {
+    const result = await runExample(KIT_EXAMPLE_SOURCES["follow-next-step"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
+    expect(result.steps).toBe(0);
+    expect(result.report).toEqual([{ label: "Next steps", value: {
+      level: "L1",
+      steps: [
+        { refused: "A level ID already in use", kernel_code: "already_exists", next: 'ctx.id("<prefix>") as the id of a new element' },
+        { refused: "A level that isn't there", kernel_code: "element_not_found", next: expect.stringMatching(/^(reads: \{ ids: \["level-not-in-showcase"\] \}|ctx\.model\.find\("level-not-in-showcase"\))$/) },
+      ],
+      freshId: expect.any(String),
+    } }]);
+  }, 120_000);
+
   it("refusal-repair-hints reads one scoped hint on the native Showcase without applying edits", async () => {
     const result = await runExample(KIT_EXAMPLE_SOURCES["refusal-repair-hints"] ?? "", { repoRoot: REPO_ROOT, start: "showcase" });
     expect(result.steps).toBe(0);

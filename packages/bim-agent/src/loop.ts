@@ -110,6 +110,19 @@ function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n[... ${text.length - max} more characters cut; ask the tool for less]`;
 }
 
+/**
+ * A tool answer as the model reads it. A long answer is cut, but its `next`
+ * (the one call that fixes a refusal, set by the tool) is kept whole after
+ * the cut, so the model still reads the step the tool named.
+ */
+export function toolResultText(answer: ToolAnswer, max: number): string {
+  const text = answer.text || JSON.stringify(answer.body);
+  const clipped = clip(text, max);
+  const next = answer.body.next;
+  if (clipped === text || typeof next !== "string" || clipped.includes(JSON.stringify(next))) return clipped;
+  return `${clipped}\nnext: ${next}`;
+}
+
 /** Shortens the older half of long tool answers when the context is full; the number cut (0: nothing left to cut). */
 export function shortenToolResults(messages: LlmMessage[]): number {
   const long = messages.flatMap((m, i) => (m.role === "tool" && m.parts.some((p) => p.type === "tool-result" && p.output.length > 2 * CUT_KEEP) ? [i] : []));
@@ -150,7 +163,8 @@ function toolLine(name: string, answer: ToolAnswer): string {
   if (name === AGENT_TOOLS.run) {
     const status = statusOf(answer) ?? (answer.isError ? "error" : "answered");
     const why = status !== "previewed" && status !== "reported" && typeof b.message === "string" ? `: ${b.message.slice(0, 300)}` : "";
-    return `${name}: ${status}${typeof b.label === "string" ? ` (${b.label})` : ""}${why}`;
+    const next = status !== "previewed" && status !== "reported" && typeof b.next === "string" ? ` Next: ${b.next.slice(0, 300)}` : "";
+    return `${name}: ${status}${typeof b.label === "string" ? ` (${b.label})` : ""}${why}${next}`;
   }
   return `${name}: ${statusOf(answer) ?? (answer.isError ? "error" : "answered")}`;
 }
@@ -256,9 +270,9 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       } else if (!args) {
         answer = { body: { message: "The arguments are not a JSON object; send the call again." }, text: "", isError: true };
       } else if (args.model_id !== undefined && args.model_id !== modelId) {
-        answer = { body: { message: "Only the model selected for this run is available." }, text: "", isError: true };
+        answer = { body: { message: "Only the model selected for this run is available.", next: `model_id: ${JSON.stringify(modelId)}` }, text: "", isError: true };
       } else if (tc.name === AGENT_TOOLS.apply && (!preview || !sameArgs(args, preview.args))) {
-        answer = { body: { message: "Preview the script first, then send the latest apply_with.args unchanged." }, text: "", isError: true };
+        answer = { body: { message: "Preview the script first, then send the latest apply_with.args unchanged.", next: `${AGENT_TOOLS.run} with the script, then ${AGENT_TOOLS.apply} with its apply_with.args unchanged` }, text: "", isError: true };
       } else {
         let meta: Record<string, unknown> | undefined;
         if (tc.name === AGENT_TOOLS.apply) {
@@ -292,8 +306,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       const status = statusOf(answer);
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: toolLine(tc.name, answer) });
-      const text = answer.text || JSON.stringify(answer.body);
-      results.push({ type: "tool-result", callId: tc.id, output: clip(text, resultChars), ...(answer.isError ? { isError: true } : {}) });
+      results.push({ type: "tool-result", callId: tc.id, output: toolResultText(answer, resultChars), ...(answer.isError ? { isError: true } : {}) });
     }
     messages.push({ role: "tool", parts: results });
   }

@@ -20,6 +20,7 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { nativeFirstOutputWarnings, type NativeFirstWarning } from "./native-first-check";
 import { landingOf, parseScriptOutput, type ScriptBranchAction, type ScriptOutput } from "./output";
 import { kernelRefusalFields, type ScriptRefusal } from "./refusal";
+import { UNSEEN_EXISTING_ID_WORDS } from "./next-step";
 import { sliceHoldsAll, type ModelSlice } from "./slice";
 
 /**
@@ -70,7 +71,7 @@ function unseenExistingWords(model: ModelState, slice: CheckOptions["slice"], re
     if (!request || !refusal.element_ids.includes(request.id) || !Object.hasOwn(model.elements, request.id)
         || Object.hasOwn(slice.elements, request.id) || sliceHoldsAll(slice, request.kind)) continue;
     const next = request.kind === "level" ? "set reads.levels to true" : `add "${request.kind}" to reads.kinds`;
-    return ` This ID wasn't in the script's reads. Check the ID with reads.ids or ${next} for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`;
+    return ` ${UNSEEN_EXISTING_ID_WORDS} Check the ID with reads.ids or ${next} for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`;
   }
   return "";
 }

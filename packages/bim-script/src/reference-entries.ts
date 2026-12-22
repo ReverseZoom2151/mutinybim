@@ -619,10 +619,10 @@ export default defineScript({
   {
     name: "scriptRefusalOf",
     summary:
-      "Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message. Pass { repairHint: true } to also get a scoped repair_hint for a confirmed create ID collision or a missing record. Its revision identifies the run's saved starting point, not what exists outside the script's reads. Nothing retries or edits for you.",
+      "Returns { kernel_code, element_ids } from an error thrown when the kernel refuses ctx.edit, or undefined for other errors. A script can catch a refused edit and branch on its kernel_code. If the refusal stops the script, bim_run_script returns step_refused with the same fields beside the message. Pass { repairHint: true } to also get a scoped repair_hint for a confirmed create ID collision or a missing record; its next is the kit call or argument that fixes it (ctx.id(...), reads: { ids }, ctx.model.find(...)), the same next bim_run_script gives. Its revision identifies the run's saved starting point, not what exists outside the script's reads. Nothing retries or edits for you.",
     signature: "function scriptRefusalOf(err: unknown, options?: { readonly repairHint?: boolean }): ScriptRefusal | undefined",
     example: REFUSAL_SCRIPT,
-    topics: ["refused", "refusal", "error", "catch", "code", "already exists", "element ids", "branch", "repair hint"],
+    topics: ["refused", "refusal", "error", "catch", "code", "already exists", "element ids", "branch", "repair hint", "next"],
   },
   {
     name: "units.mm",
@@ -5931,9 +5931,10 @@ const authoredRecipes = defineRecipes([
       "A refusal during full-model preflight appears as has_issues with the same fields. When bim_check_output returns a refused batch, that batch also includes kernel_code and element_ids. For a creation ID left out of the reads, already_exists suggests reads.ids or the read for the kind the script requested. It does not print the existing element's kind.",
       "Inside a script, call scriptRefusalOf(err) in a catch. A refused edit leaves the script's model unchanged, so the script can recover and continue.",
       "For a known refusal, scriptRefusalOf(err, { repairHint: true }).repair_hint gives one fixed next step and the saved revision the run started from. It does not confirm whether an omitted record exists or grant access to it. Nothing retries for you.",
+      "The next convention: a finding, warning or refusal from bim_check_output, bim_run_script, bim_apply_output or the kit that one call or argument fixes carries next, the exact kit call, argument or bim_script_reference lookup to send (repair_hint.next inside a script). The same refusal always names the same step. An answer without next has no single fixed step: read its message. Example follow-next-step.",
     ],
     uses: ["scriptRefusalOf", "ctx.edit", "ctx.id"],
-    topics: ["refused", "refusal", "refusals", "stopped", "step_refused", "kernel_code", "script_error", "error code", "already exists", "element ids", "why did it stop", "branch"],
+    topics: ["refused", "refusal", "refusals", "stopped", "step_refused", "kernel_code", "script_error", "error code", "already exists", "element ids", "why did it stop", "branch", "next", "next step", "how do I fix"],
     example: REFUSAL_SCRIPT,
   },
   {

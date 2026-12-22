@@ -1311,6 +1311,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["refusal", "repair hint", "saved revision", "reads", "Showcase"],
   },
   {
+    name: "follow-next-step",
+    title: "Next step",
+    fixture: "showcase",
+    builds: "Probes two refused edits on the synthetic Showcase and reports the next step each names (repair_hint.next). Saves no edits.",
+    topics: ["next", "next step", "error", "refusal", "fix", "repair hint", "Showcase"],
+  },
+  {
     name: "insulation-fit",
     title: "Roof insulation fit and penetration",
     builds: "Check two explicit Showcase A-201 proxies for solid overlap, an intended air gap and a contact mismatch without changing the model.",

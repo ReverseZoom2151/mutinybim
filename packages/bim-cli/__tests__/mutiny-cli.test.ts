@@ -227,6 +227,17 @@ describe("mutiny run: check, preview, then --apply", () => {
     expect(readFileSync(at("run.model.json"), "utf8")).toBe(before);
   }, 60_000);
 
+  it("a check finding prints the one step that fixes it (next)", async () => {
+    writeFileSync(at("no-kind.ts"), ONE_WALL.replace('  kind: "layout",\n', ""));
+    const before = readFileSync(at("run.model.json"), "utf8");
+    const r = await mutiny("run", at("no-kind.ts"), "--model", at("run.model.json"));
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('next: kind: "part" | "layout" | "route"');
+    const j = await mutiny("run", at("no-kind.ts"), "--model", at("run.model.json"), "--json");
+    expect(json(j)).toMatchObject({ status: "failed", stage: "bim_check_output", checked: { next: 'kind: "part" | "layout" | "route"' } });
+    expect(readFileSync(at("run.model.json"), "utf8")).toBe(before);
+  }, 60_000);
+
   it("takes an example by name", async () => {
     await mutiny("new", at("riser.model.json"));
     const r = await mutiny("run", "plumbing-riser", "--model", at("riser.model.json"), "--apply", "--json");

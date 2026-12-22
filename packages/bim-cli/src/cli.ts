@@ -283,14 +283,21 @@ async function readScript(io: MutinyIo, p: Parsed) {
   }
 }
 
-/** What a stage said, in words: its message, or its findings. */
+/** "\n    next: …" when an answer names the one step that fixes it (the kit's `next` convention). */
+function nextLine(value: unknown): string {
+  const next = typeof value === "object" && value !== null ? (value as { next?: unknown }).next : undefined;
+  return typeof next === "string" && next.length > 0 ? `\n    next: ${next}` : "";
+}
+
+/** What a stage said, in words: its message, or its findings, each with its `next` step when it has one. */
 function stageMessage(run: CoreToolRun): string {
   if (run.stage === "bim_check_output") {
     const findings = Array.isArray(run.checked.findings) ? run.checked.findings : [];
-    return findings.map((f) => (typeof f === "object" && f !== null && "message" in f ? String((f as { message: unknown }).message) : JSON.stringify(f))).join("\n  ");
+    if (findings.length === 0) return `${String(run.checked.message ?? JSON.stringify(run.checked))}${nextLine(run.checked)}`;
+    return findings.map((f) => `${typeof f === "object" && f !== null && "message" in f ? String((f as { message: unknown }).message) : JSON.stringify(f)}${nextLine(f)}`).join("\n  ");
   }
   const body = run.stage === "bim_run_script" ? run.preview : run.applied;
-  return String(body?.message ?? JSON.stringify(body));
+  return `${String(body?.message ?? JSON.stringify(body))}${nextLine(body)}`;
 }
 
 /** A preview's counts: " (creates 1, edits 0, deletes 0)". */
@@ -312,8 +319,10 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const file = p.named.get("model") ?? "";
   const model = await readModel(io, file);
   const run = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply, values, acceptReports: true });
-  // apply_with and next tell an agent which tool to call; here --apply is that step.
-  const { apply_with: _applyWith, next: _next, ...preview } = run.preview ?? {};
+  // apply_with and a preview's next tell an agent which tool to call; here --apply is that step.
+  // A refused run keeps next: the step that fixes it.
+  const { apply_with: _applyWith, next: previewNext, ...previewed } = run.preview ?? {};
+  const preview = run.preview?.status === "previewed" || run.preview?.status === "reported" || previewNext === undefined ? previewed : { ...previewed, next: previewNext };
   if (preview.kind === "part_types" && preview.status === "previewed") {
     const message = "This script creates library parts. Open Library → New part → Script to review and save them. The model file is unchanged.";
     out({ ...preview, status: apply ? "refused" : "previewed", file, message, nothing_changed: true }, message);

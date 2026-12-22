@@ -3,6 +3,7 @@ import { guardKitNamespaces } from "./kit-ctx";
 export * from "./define";
 export * from "./determinism";
 export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal, type ScriptRepairHint } from "./refusal";
+export * from "./next-step";
 export {
   SLICE_FORMAT,
   MAX_SLICE_LIBRARY_PARTS,

@@ -285,6 +285,8 @@ describe("script-refusal-codes: bim_run_script says what kind of refusal stopped
         excerpt: expect.stringContaining("> 7|"),
         fix_with: expect.any(String),
         fix_hint: expect.stringContaining("bim_script_reference"),
+        // No kernel code to go on: next is only the lines around the error.
+        next: `bim_script_reference({ script_id: ${JSON.stringify(scriptId)}, lines: { start: 4, end: 10 } })`,
         nothing_changed: true,
       });
       expect(rest).not.toHaveProperty("refusal");
