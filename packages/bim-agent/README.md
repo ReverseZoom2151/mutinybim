@@ -11,9 +11,9 @@ tool call.
   their public exports (`__tests__/layer-guard.test.ts`).
 - **No new MCP tool.** It is a caller of the core pack. It never offers the
   legacy pack switch, and refuses a server with more than the core budget.
-- **Published with the other packages.** Tagged releases put it on GitHub
-  Packages like every other `@permitzip/bim-*` package
-  ([docs/RELEASING.md](../../docs/RELEASING.md)).
+- **Installation.** Releases with publishing enabled include this package.
+  Follow the [GitHub Packages setup](https://github.com/permitzip/mutinybim/blob/main/docs/RELEASING.md#installing-the-packages)
+  and use a TypeScript loader such as `tsx` or a bundler.
 
 ## Use
 
