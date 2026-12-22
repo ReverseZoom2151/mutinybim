@@ -64,7 +64,8 @@ describe("bim-agent loop", () => {
       const { result, replies, lines } = await run(s, addLevelTurns(MODEL));
 
       expect(result.status).toBe("done");
-      expect(result.message).toBe("Added Level 2 at 3.5 m.");
+      // The LLM's summary, then what one read of the model back confirmed.
+      expect(result.message).toMatch(/^Added Level 2 at 3\.5 m\.\n\nRead back at Rev (\d+), verified: Rev \1 is in the model; 1 changed element present \(level-\w+\)\.$/);
       expect(await levels(s.server)).toEqual(["Level 1", "Level 2"]);
       expect(result.toolCalls.map((c) => [c.name, c.ok])).toEqual([
         ["bim_script_reference", true], ["bim_check_output", true], ["bim_run_script", true], ["bim_apply_output", true]]);
@@ -141,7 +142,8 @@ describe("bim-agent loop", () => {
     s = await setup(() => askPerson(async () => "yes"));
     try {
       const { result } = await run(s, [...addLevelTurns(MODEL, "Added Level 2 at 3.5 m., saved as Rev 999."), { text: "Added Level 2 at 3.5 m." }]);
-      expect(result).toMatchObject({ status: "done", message: "Added Level 2 at 3.5 m." });
+      expect(result.status).toBe("done");
+      expect(result.message).toMatch(/^Added Level 2 at 3\.5 m\.\n\nRead back at Rev \d+, verified: /);
       expect(result.applies[0]?.landed).toBe(true);
     } finally { await teardown(s); }
   });

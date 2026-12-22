@@ -40,6 +40,7 @@ The phases:
 | work | the LLM calls the core tools; each answer goes back as a tool result | `script` |
 | after an apply | the call that reads what landed | `review` |
 | done | the LLM answers without a tool call: that answer is the summary | |
+| check | when an edit was saved: one read of the model back, no LLM call | |
 
 Routing, fallbacks and budgets are `bim-ai`'s router: give it a route for
 `plan`, `script` and `review`, or a `default`. A spent token or money budget
@@ -50,6 +51,27 @@ the apply records: a save or revision they do not show gets one request to
 correct it. The rewrite cannot call tools. If the claim stands, the recorded
 outcome replaces it. Unknown results require checking the model before retrying.
 This checks common English claims in the final summary. Live text is provisional.
+
+## Evidence for a saved edit
+
+A run reports an edit as done only with evidence. After the run ends, if any
+apply was saved, the loop reads the model back once through the core read tool
+`bim_query_elements` (a fresh call, not the apply's own answer). It asks only
+for the changed element ids, by its `ids` filter: every id the saved answers
+name (`changedIds`, the confirmed writes and the action receipt), in the level
+and zone the previews ran on when they all ran on one. It checks each saved revision is in the
+model, each changed element is present, and each element the save reported
+removed is gone (when the save did not say which ids it removed, the count of
+missing ids must match the preview's deletes). The read is built from the apply
+records alone: no extra LLM call. It is bounded: one read per run, at most 200
+ids (the tool's own limit), and a timeout (`readBackMs`, default 15 s). Ids
+past the bound, and changes a saved answer counts but does not name (it lists
+at most 50), are reported as not verified (`readBack.status: "partial"`).
+
+The result carries `outcome: { applied, verified, unverified, readBack }`, and
+the summary ends with one line: `Read back at Rev 8, verified: …`, or what was
+not verified and why. A read that fails, times out or disagrees is said
+plainly; it never undoes or blocks the person's applied change.
 
 ## Approval
 

@@ -9,6 +9,8 @@
 //   limits  steps, and the router's token and money budgets, checked before every call; a spent budget stops the run
 //           cleanly with what was done so far
 //   done    the LLM answers without a tool call: that answer is the summary
+//   check   when an edit was saved, one read of the model through the core read tool confirms what the saved answers
+//           named (outcome.ts); the summary ends with what was verified, or why it could not be
 //
 // Every apply carries the run's AgentRun in its request `_meta`; the host's approval gate decides (see approval.ts).
 // The loop never approves anything itself.
@@ -18,6 +20,7 @@ export { overstatesSaves, savedOutcome } from "./summary";
 import { isObject } from "./record";
 import { isLlmError, PLAIN_WORDS, type AiClient, type LlmMessage, type LlmReply, type LlmRequest, type Part, type Receipt, type TaskClass, type ToolSpec } from "@permitzip/bim-ai";
 import { verificationOf, type AgentScript } from "./approval";
+import { applyEvidence, outcomeLine, readBackOutcome, type AgentOutcome, type ApplyEvidence } from "./outcome";
 import { AGENT_RUN_META_KEY, type AgentRun } from "./provenance";
 import type { AgentRunState } from "./state";
 import { AGENT_TOOLS, type AgentTools, type ToolAnswer } from "./tools";
@@ -43,7 +46,7 @@ Units in the kit are explicit (units.mm, units.m, units.ft). Level arguments are
 }
 
 export interface AgentEvent {
-  readonly type: "llm" | "tool" | "apply" | "text" | "stopped";
+  readonly type: "llm" | "tool" | "apply" | "text" | "verify" | "stopped";
   readonly step: number;
   /** One line a person reads. */
   readonly line: string;
@@ -64,6 +67,8 @@ export interface AgentApply {
   readonly approvedBy: string | null;
   /** MutinyBIM's verdict on what landed, when the build reports one. */
   readonly verdict: string | null;
+  /** What a saved apply said it changed, for the read-back; null when it did not land. */
+  readonly evidence: ApplyEvidence | null;
   readonly agentRun: AgentRun;
 }
 
@@ -71,13 +76,15 @@ export interface AgentResult {
   /** done: the LLM finished; stopped: a limit or a cancel ended it; failed: an error did. */
   readonly status: "done" | "stopped" | "failed";
   readonly reason: "finished" | "budget" | "steps" | "aborted" | "refused" | "error";
-  /** The LLM's final answer, or why the run ended. */
+  /** The LLM's final answer, or why the run ended; when an edit was saved, it ends with what the read-back verified. */
   readonly message: string;
   readonly steps: number;
   readonly applies: readonly AgentApply[];
   readonly toolCalls: readonly { readonly step: number; readonly name: string; readonly ok: boolean; readonly status: string | null }[];
   readonly receipts: readonly Receipt[];
   readonly agentRun: AgentRun;
+  /** What was saved, and what one independent read of the model after the last apply confirmed. */
+  readonly outcome: AgentOutcome;
 }
 
 export interface AgentOptions {
@@ -95,6 +102,8 @@ export interface AgentOptions {
   readonly maxOutputTokens?: number;
   /** Longest tool answer passed to the LLM, in characters (default 12,000). */
   readonly resultChars?: number;
+  /** How long the read-back after the last apply may take, in milliseconds (default 15,000). */
+  readonly readBackMs?: number;
   readonly signal?: AbortSignal;
   /** Live answer text only. Tool arguments and reasoning stay out of progress output. */
   readonly onText?: (delta: string) => void;
@@ -157,8 +166,30 @@ function toolLine(name: string, answer: ToolAnswer): string {
   return `${name}: ${statusOf(answer) ?? (answer.isError ? "error" : "answered")}`;
 }
 
-/** Runs one task to its end. Never throws for an LLM or tool failure: the result says how the run ended. */
+/**
+ * Runs one task to its end. Never throws for an LLM or tool failure: the result says how the run ended. When an edit
+ * was saved, the model is read back once and the result's outcome says what that read confirmed.
+ */
 export async function runAgent(options: AgentOptions): Promise<AgentResult> {
+  const result = await runLoop(options);
+  if (!result.applies.some((a) => a.landed)) return { ...result, outcome: { applied: [], verified: [], unverified: [], readBack: null } };
+  let offered: ReadonlySet<string>;
+  try {
+    offered = new Set((await options.tools.list()).map((t) => t.name));
+  } catch {
+    offered = new Set();
+  }
+  const outcome = await readBackOutcome(result.applies, options.tools, {
+    offered, ...(options.readBackMs !== undefined ? { timeoutMs: options.readBackMs } : {}), ...(options.signal ? { signal: options.signal } : {}),
+  });
+  const line = outcomeLine(outcome);
+  if (line) options.onEvent?.({ type: "verify", step: result.steps, line });
+  return { ...result, outcome, message: line ? `${result.message}\n\n${line}` : result.message };
+}
+
+type LoopResult = Omit<AgentResult, "outcome">;
+
+async function runLoop(options: AgentOptions): Promise<LoopResult> {
   const { ai, tools, state, modelId } = options;
   const maxSteps = options.maxSteps ?? DEFAULT_MAX_STEPS;
   const resultChars = options.resultChars ?? DEFAULT_RESULT_CHARS;
@@ -176,7 +207,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   let shortened = false;
   let preview: { args: Record<string, unknown>; script: AgentScript | null } | undefined;
 
-  const end = (status: AgentResult["status"], reason: AgentResult["reason"], message: string): AgentResult => {
+  const end = (status: AgentResult["status"], reason: AgentResult["reason"], message: string): LoopResult => {
     if (status !== "done") emit({ type: "stopped", step: steps, line: message });
     return { status, reason, message, steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun() };
   };
@@ -190,7 +221,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
   for (const s of specs) offered.add(s.name);
 
   /** One LLM call; an LlmError becomes the run's end. */
-  async function call(task: TaskClass, extra: Pick<LlmRequest, "toolChoice"> & { readonly messages?: readonly LlmMessage[] } = {}): Promise<LlmReply | AgentResult> {
+  async function call(task: TaskClass, extra: Pick<LlmRequest, "toolChoice"> & { readonly messages?: readonly LlmMessage[] } = {}): Promise<LlmReply | LoopResult> {
     for (;;) {
       if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
       if (steps >= maxSteps) return end("stopped", "steps", `Stopped after ${steps} AI calls.`);
@@ -340,7 +371,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     return {
       step, modelId: typeof args.model_id === "string" ? args.model_id : modelId, status, landed, revision,
       message: typeof b.message === "string" ? b.message : null, approvedBy,
-      verdict: verificationOf(b)?.verdict ?? null, agentRun,
+      verdict: verificationOf(b)?.verdict ?? null, evidence: landed ? applyEvidence(args, b) : null, agentRun,
     };
   }
 }

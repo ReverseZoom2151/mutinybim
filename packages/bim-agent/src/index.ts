@@ -14,6 +14,9 @@ export {
   AGENT_TASK_CLASSES, agentSystemPrompt, overstatesSaves, PLAN_INSTRUCTION, runAgent, savedOutcome, shortenToolResults, type AgentApply, type AgentEvent,
   type AgentOptions, type AgentResult,
 } from "./loop";
+export {
+  applyEvidence, outcomeLine, READ_BACK_MAX_IDS, READ_BACK_TIMEOUT_MS, READ_BACK_TOOL, readBackOutcome, type AgentOutcome, type AgentReadBack, type ApplyEvidence,
+} from "./outcome";
 export { AGENT_RUN_META_KEY, agentRunFrom, agentRunOf, type AgentRun, type AgentRunCost, type AgentRunTokens } from "./provenance";
 export { rehearseOnCopy, type BuildingModel, type CopyRehearsalOptions } from "./rehearsal";
 export { createAgentRunState, type AgentRunState } from "./state";
