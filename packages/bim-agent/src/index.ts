@@ -17,6 +17,9 @@ export {
 export {
   applyEvidence, outcomeLine, READ_BACK_MAX_IDS, READ_BACK_TIMEOUT_MS, READ_BACK_TOOL, readBackOutcome, type AgentOutcome, type AgentReadBack, type ApplyEvidence,
 } from "./outcome";
+export {
+  DEFAULT_KEEP_BYTES, KeptAnswers, mayBeReadRequest, READ_INSTRUCTION, readGate, readKept, readRequestsIn, READS_USED_UP, type ReadRequest,
+} from "./kept";
 export { AGENT_RUN_META_KEY, agentRunFrom, agentRunOf, type AgentRun, type AgentRunCost, type AgentRunTokens } from "./provenance";
 export { rehearseOnCopy, type BuildingModel, type CopyRehearsalOptions } from "./rehearsal";
 export { createAgentRunState, type AgentRunState } from "./state";
