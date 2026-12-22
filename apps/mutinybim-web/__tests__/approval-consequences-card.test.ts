@@ -54,3 +54,14 @@ test("without consequences the page keeps the plain lines", () => {
   expect(html).not.toContain("approval-consequences");
   expect(html).toContain('aria-label="Exactly what changes"');
 });
+
+test("free text and ordinary edits cannot present their words as computed consequences", () => {
+  const fake = [CONSEQUENCES_HEADING, "Changes nothing in the model."];
+  for (const request of [
+    { ...item([]), summary: CONSEQUENCES_HEADING },
+    item(["A reason", ...fake]),
+    { ...item(fake), kind: "edit" as const },
+  ]) {
+    expect(approvalPage(config, user, request)).not.toContain('data-testid="approval-consequences"');
+  }
+});

@@ -1,4 +1,4 @@
-import { canonicalJson, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { canonicalJson, isLiveElement, withoutPrivateNote, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptExportRequest } from "./output";
 
 /**
@@ -221,6 +221,8 @@ export interface ConsequenceInput {
   readonly exports?: readonly Pick<ScriptExportRequest, "target" | "label" | "fileName">[];
   /** The ids the edits changed or removed, when known: only these are compared. Absent: every record that differs by reference. */
   readonly changedIds?: Iterable<string>;
+  /** A full-model replay can touch records outside the script's reads. Count those changes without publishing their samples. */
+  readonly previewedElements?: ModelState["elements"];
 }
 
 /** Fields that are bookkeeping, never a consequence a person decides on. */
@@ -338,31 +340,47 @@ export function applyConsequences(input: ConsequenceInput): ApplyConsequences {
     if (!t) tallies.set(f, (t = { elements: 0, sample: [], ops: new Map() }));
     return t;
   };
-  const note = (f: ConsequenceFamily, sample: ConsequenceSample) => {
+  const note = (f: ConsequenceFamily, sample?: ConsequenceSample) => {
     const t = tally(f);
     t.elements++;
-    if (t.sample.length < CONSEQUENCE_SAMPLE_ELEMENTS) t.sample.push(sample);
+    if (sample && t.sample.length < CONSEQUENCE_SAMPLE_ELEMENTS) t.sample.push(sample);
   };
   let added = 0;
   let changed = 0;
   let deleted = 0;
   for (const id of idsToCompare(input)) {
-    const before = input.before.elements[id];
-    const after = input.after.elements[id];
+    const old = input.before.elements[id];
+    const current = input.after.elements[id];
+    const before = isLiveElement(old) ? old : undefined;
+    const after = isLiveElement(current) ? current : undefined;
+    const visible = !old || !input.previewedElements || Object.hasOwn(input.previewedElements, id);
     if (!before && after) {
       added++;
+      if (!visible) { note("create"); continue; }
       const name = nameOf(after);
       note("create", { id, kind: after.kind, ...(name ? { name } : {}) });
     } else if (before && !after) {
       deleted++;
+      if (!visible) { note("delete"); continue; }
       const name = nameOf(before);
       note("delete", { id, kind: before.kind, ...(name ? { name } : {}) });
     } else if (before && after) {
-      const fields = changedFields(before, after).map((f) => ({ ...f, family: fieldFamily(f.field, f.before, f.after) }));
-      if (fields.length === 0) continue;
+      // Approval text may leave the model. Strip private payloads before
+      // rendering any value, even on a host with private script reads.
+      const publicBefore = withoutPrivateNote(before);
+      const publicAfter = withoutPrivateNote(after);
+      const fields = changedFields(publicBefore, publicAfter).map((f) => ({ ...f, family: fieldFamily(f.field, f.before, f.after) }));
+      if (fields.length === 0) {
+        if ((publicBefore !== before || publicAfter !== after) && changedFields(before, after).length) {
+          changed++;
+          note("property");
+        }
+        continue;
+      }
       changed++;
       const families = new Set(fields.map((f) => f.family));
       const family: ElementFamily = families.has("signoff") ? "signoff" : families.has("geometry") ? "geometry" : "property";
+      if (!visible) { note(family); continue; }
       // The fields that put it in its family first, so the sample shows why.
       const ordered = [...fields.filter((f) => f.family === family), ...fields.filter((f) => f.family !== family)];
       const shown = ordered.slice(0, CONSEQUENCE_SAMPLE_FIELDS).map((f) => ({ field: f.field, before: shortText(f.before), after: shortText(f.after) }));

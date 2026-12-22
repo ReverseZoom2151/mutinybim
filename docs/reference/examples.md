@@ -19598,38 +19598,42 @@ export default defineScript({
     const mm = (ft: number) => units.in_(units.ft(ft), "mm");
     if (showcase) {
       // A label that says less than the edit does: the approval lists the move and the delete anyway.
-      const west = ctx.model.get("w-l1-print-w");
-      const south = ctx.model.get("w-l1-print-s");
-      if (!west || !south) {
-        ctx.report("What applying this does", "Load the Showcase: its print room walls w-l1-print-w and w-l1-print-s are not in this model.");
+      const west = ctx.model.ofKind("wall").find((w) => w.id === "w-l1-print-w");
+      const south = ctx.model.ofKind("wall").find((w) => w.id === "w-l1-print-s");
+      const hosted = ctx.model.ofKind("opening").filter((o) => o.hostId === south?.id);
+      if (!west || !south || hosted.length !== 1 || hosted[0]?.id !== "d-106") {
+        ctx.report("What applying this does", "Load the original Showcase print room with walls w-l1-print-w and w-l1-print-s and door D106.");
         return;
       }
       ctx.label("Tidy the print room");
       ctx.note({ publicNote: "Stage a print room rework on the Showcase to read its consequences; decline it on the approval." });
       ctx.edit({ type: "move_elements", ids: [west.id], delta: { x: mm(2), y: 0 } });
       // The wall's door goes with it: an opening can't be left without its host.
-      const hosted = (ctx.model.ofKind("opening") as unknown as { id: string; hostId: string }[]).filter((o) => o.hostId === south.id).map((o) => o.id);
-      ctx.edit({ type: "delete_elements", ids: [south.id, ...hosted], policy: "disconnect" });
+      ctx.edit({ type: "delete_elements", ids: [south.id, "d-106"], policy: "disconnect" });
       report(ctx);
       return;
     }
-    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
-    // The two sample walls, found by where they start on Level 1.
-    const walls = ctx.model.ofKind("wall") as unknown as { id: string; start: { x: number; y: number }; partition?: { level?: string } }[];
-    const startingAt = (yFt: number) => walls.find((w) =>
-      w.partition?.level === "Level 1" && Math.abs(w.start.x) < 1 && Math.abs(w.start.y - mm(yFt)) < 1);
-    const first = startingAt(0);
-    const second = startingAt(10);
-    if (rework && first && second) {
+    // Use only walls this example identified. Matching coordinates alone
+    // could select unrelated walls in someone's project.
+    const prefix = (yFt: number) => "example-apply-consequences-wall-" + yFt;
+    if (rework) {
+      const walls = ctx.model.ofKind("wall");
+      const first = walls.find((w) => w.id === prefix(0) + "-1");
+      const second = walls.find((w) => w.id === prefix(10) + "-1");
+      if (!first || !second) {
+        ctx.report("What applying this does", "Draw the two sample walls with rework off before trying to change them.");
+        return;
+      }
       ctx.label("Shift a sample wall and remove its neighbour");
       ctx.note({ publicNote: "Move one sample wall and delete the other, to read the apply's consequences." });
       ctx.edit({ type: "move_elements", ids: [first.id], delta: { x: 0, y: mm(2) } });
       ctx.edit({ type: "delete_elements", ids: [second.id], policy: "disconnect" });
     } else {
+      const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
       ctx.label("Two sample walls");
       ctx.note({ publicNote: "Draw two sample walls whose apply consequences can be read." });
       for (const yFt of [0, 10]) {
-        building.wall(ctx, { level, from: { x: units.ft(0), y: units.ft(yFt) }, to: { x: units.ft(20), y: units.ft(yFt) },
+        building.wall(ctx, { id: prefix(yFt), level, from: { x: units.ft(0), y: units.ft(yFt) }, to: { x: units.ft(20), y: units.ft(yFt) },
           thickness: units.in(6), height: units.ft(9) });
       }
     }

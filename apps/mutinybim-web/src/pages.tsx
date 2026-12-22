@@ -18,7 +18,7 @@ import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescriptio
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
 import { ConsequencesCard } from "./consequences-card";
-import { readConsequenceLines } from "@permitzip/bim-script";
+import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
 import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
 import type { LinkedProvider, LinkedView } from "./linked-hosts";
 import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
@@ -1879,7 +1879,11 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
   // The request word for word, as the assistant sent it, under the plain title.
   const details = item.summary === title ? item.details : [item.summary, ...item.details];
   // What the apply really does (read from its staged steps) is drawn as a card between the assistant's words and anything after.
-  const read = readConsequenceLines(details);
+  // Only the server's leading retry details carry computed consequences.
+  // An assistant summary or a trailing free-text line cannot start a card.
+  const read = item.kind === "retry" && item.details[0] === CONSEQUENCES_HEADING
+    ? { ...readConsequenceLines(item.details), before: item.summary === title ? [] : [item.summary] }
+    : { before: details, block: null, after: [] };
   return page(
     <Card>
       <CardHeader>

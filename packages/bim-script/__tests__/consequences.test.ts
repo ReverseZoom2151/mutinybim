@@ -8,9 +8,10 @@
  */
 import { COMMAND_POINT, commandSchema, DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, ELEMENTS_CREATE_LONG_VALUES_FEATURE, ELEMENT_TYPES_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
+import example from "../examples/apply-consequences";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
-  BULK_CHANGE_LIMIT, CONSEQUENCE_FAMILIES, CONSEQUENCE_FAMILY_LABELS, CONSEQUENCE_SAMPLE_ELEMENTS, OPERATION_FAMILIES, applyConsequences, building, consequenceHeading, consequenceLines, consequencePreview, CONSEQUENCES_HEADING, readConsequenceLines,
+  BULK_CHANGE_LIMIT, CONSEQUENCE_FAMILIES, CONSEQUENCE_FAMILY_LABELS, CONSEQUENCE_SAMPLE_ELEMENTS, OPERATION_FAMILIES, applyConsequences, branches, building, consequenceHeading, consequenceLines, consequencePreview, CONSEQUENCES_HEADING, readConsequenceLines,
   defineScript, operationFamily, runScript, scriptCommands, sliceModel, units,
 } from "../src";
 
@@ -189,4 +190,60 @@ describe("applyConsequences", () => {
     expect(reported).toMatchObject({ added: 0, changed: 1, deleted: 1, deletes: true });
     expect(reported.groups.map((g) => g.family)).toEqual(["delete", "geometry"]);
   });
+});
+
+describe("visible consequences", () => {
+  const record = (id: string, fields: Record<string, unknown>) => ({ id, version: 1, kind: "wall", ...fields }) as unknown as BimElement;
+  const model = (elements: Record<string, BimElement>) => ({ settings: DEFAULT_SETTINGS, elements });
+  it("counts tombstones as deletes and restores as additions, without sampling records outside the preview", () => {
+    const a = record("a", { name: "Removed" });
+    const b = record("b", { name: "Restored" });
+    const hidden = record("outside", { name: "Hidden detail" });
+    const c = applyConsequences({
+      before: model({ a, b: record("b", { deleted: true }), outside: hidden }),
+      after: model({ a: record("a", { deleted: true }), b }),
+      operations: ["delete_elements", "restore_document_elements"],
+      previewedElements: { a, b },
+    });
+    expect(c).toMatchObject({ deleted: 2, added: 1, changed: 0, deletes: true });
+    expect(c.groups[0]).toMatchObject({ family: "delete", sample: [{ id: "a" }], more: 1 });
+    expect(JSON.stringify(c)).not.toMatch(/outside|Hidden detail/);
+  });
+
+  it("keeps party and legacy private notes out of samples, even if they are the only changed fields", () => {
+    const decision = (text: string, status: string) => record("d", { kind: "determination", determination: {
+      privateNote: text, privateNotes: [{ partyId: "company", text }], status,
+    } });
+    for (const status of ["proposed", "accepted"]) {
+      const c = applyConsequences({
+        before: model({ d: decision("secret-before", "proposed") }), after: model({ d: decision("secret-after", status) }),
+        operations: ["set_record_notes"],
+      });
+      expect(c.changed).toBe(1);
+      expect(JSON.stringify(c)).not.toMatch(/secret-|company|privateNote/);
+      if (status === "accepted") expect(consequenceLines(c).join(" ")).toContain("accepted");
+    }
+  });
+});
+
+it("does not promise zero deletions for a discard the host has yet to resolve", async () => {
+  const script = defineScript({
+    kind: "layout", reads: { levels: true }, parameters: {},
+    run(ctx) {
+      branches.discardChanges(ctx, { ids: ["branch-only"] });
+      ctx.report("Consequences", ctx.consequences());
+    },
+  });
+  await expect(runScript(script, { slice: sliceModel(empty(), script.manifest.reads, [], FEATURES), values: {}, scriptHash: "sha256:discard" }))
+    .rejects.toThrow("review the host preview");
+});
+
+it("does not rework project walls simply because their coordinates match the example", async () => {
+  const existing = await twoWalls();
+  const output = await runScript(example, {
+    slice: sliceModel(existing, example.manifest.reads, [], FEATURES),
+    values: { rework: true }, scriptHash: "sha256:foreign-walls",
+  });
+  expect(output).toMatchObject({ kind: "edits", steps: 0, batches: [] });
+  expect(output.report?.[0]?.value).toContain("Draw the two sample walls");
 });

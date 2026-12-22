@@ -271,7 +271,8 @@ export interface ScriptContext {
    * flags for deletes, file exports and bulk changes. The same summary the
    * preview (`consequences`) and the person's approval show; covers what
    * the script's reads brought in. The run's work note, recorded when the
-   * output is built, shows in the preview only.
+   * output is built, shows in the preview only. A deferred branch discard
+   * requires the host preview and cannot be summarized inside this run.
    */
   consequences(): ApplyConsequences;
   /** Use the exact-input model action review. File exports are listed but never written by this run. */
@@ -819,6 +820,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       reportBytes += bytes;
     },
     consequences() {
+      if (steps[0]?.type === "discard_branch_changes") {
+        throw new ScriptRunError("The branch base is available only to the host. Omit ctx.consequences() for a discard and review the host preview for deletions and restorations.");
+      }
       return applyConsequences({ before: initialModel, after: working, operations: steps.map((step) => step.type), exports: exportsList });
     },
     reviewActions() {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { branchApprovalsOf, type BranchApprovals, canonicalJson, executeCommand, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, type BranchApprovals, canonicalJson, executeCommand, isLiveElement, withUpgradePolicy, type BranchBase, type CommandContext, type ModelState, type StoryRead } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { applyConsequences, landingOf, type ApplyConsequences, type ModelSlice, type ScriptOutput } from "@permitzip/bim-script";
 import { scriptApprovalTier, type ScriptApprovalTier, type ScriptChangeSummary } from "./tier";
@@ -121,12 +121,12 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
     let deletes = 0;
     let outside = false;
     for (const id of changed) {
-      const before = head.elements[id];
-      const after = model.elements[id];
+      const before = isLiveElement(head.elements[id]);
+      const after = isLiveElement(model.elements[id]);
       if (!before && after) creates++;
       else if (before && !after) deletes++;
       else if (before && after) edits++;
-      if (before && !slice.elements[id]) outside = true;
+      if (head.elements[id] && !Object.hasOwn(slice.elements, id)) outside = true;
     }
     const nextRule = branchApprovalsOf(model.settings);
     const policyChanged = nextRule !== branchApprovalsOf(head.settings);
@@ -137,7 +137,7 @@ export function editsChange(head: ModelState, output: Extract<ScriptOutput, { ki
       return "after" in other ? other.after : undefined;
     };
     const consequences = applyConsequences({
-      before: head, after: model, changedIds: changed, exports: output.exports ?? [],
+      before: head, after: model, changedIds: changed, previewedElements: slice.elements, exports: output.exports ?? [],
       operations: output.batches.flatMap((b) => b.commands.map((c) => c.type)),
     });
     return { summary, tier: scriptApprovalTier(summary), changedIds: [...changed], consequences, after: model, alternate, ...(policyChanged ? { branchApprovalChange: nextRule } : {}), ...(resolvedStoreys.length ? { resolvedStoreys } : {}) };
