@@ -122,6 +122,16 @@ it("distinguishes a detached ceiling, an unknown record in a partial read, and a
   });
 });
 
+it("keeps the measured ceiling height but refuses material from an incompatible stored type", async () => {
+  const type = model.elements["ceiling-type"];
+  if (type?.kind !== "element_type") throw new Error("Expected the native ceiling type");
+  const bad = { ...model, elements: { ...model.elements, [type.id]: { ...type, forKinds: ["slab"] } } };
+  expect(await run(bad, { ...probe, ceilingId: "typed-ceiling" })).toMatchObject({
+    ceiling: { status: "measured", elevation: units.mm(2700),
+      material: { status: "not_checked", sourceId: type.id }, layerSet: { status: "not_checked", sourceId: type.id } },
+  });
+});
+
 it("does not promote a datum to a floor, infer a material or ignore ceiling and slab openings", async () => {
   expect(await run(model, { spaceId: "room", at: at(2, 2) })).toMatchObject({
     floorSlab: { status: "not_requested" }, ceiling: { status: "not_requested" }, structureSlab: { status: "not_requested" },

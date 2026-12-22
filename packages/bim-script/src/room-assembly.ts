@@ -132,6 +132,12 @@ function statedHeight(spaceId: string, value: number | undefined, label: string)
   return known(spaceId, mm(value));
 }
 
+/** The same native element types accepted when authoring the surface. A stored
+ * reference may be stale, even when a record still exists under that ID. */
+export function assemblyTypeFits(type: BimElement | undefined, kind: "ceiling" | "slab" | "component"): type is Extract<BimElement, { kind: "element_type" }> {
+  return type?.kind === "element_type" && (!type.forKinds || type.forKinds.includes(kind));
+}
+
 function authoredRef(elements: Elements, el: Slab | Ceiling | Component, key: string, complete: boolean): RoomAssemblyValue<string> | RoomAssemblyUnavailable {
   // Read only the explicit value and its real type. The material resolver can
   // supply a ceiling hatch material by form, which isn't an authored finish.
@@ -146,7 +152,9 @@ function authoredRef(elements: Elements, el: Slab | Ceiling | Component, key: st
   if (el.typeId) {
     const type = elements[el.typeId];
     if (!type) return unseen(complete, el.typeId);
-    if (type.kind !== "element_type" && type.kind !== "part_type") return unavailable("not_checked", "The linked record is not a supported element type.", el.typeId);
+    if (!assemblyTypeFits(type, el.kind) && !(el.kind !== "ceiling" && type.kind === "part_type")) {
+      return unavailable("not_checked", "The linked record is not a compatible type for this element.", el.typeId);
+    }
     const ref = type.kind === "element_type" ? type.values?.[key] : type.definition.typeValues[key];
     if (ref !== undefined) return found(type.id, ref);
   }

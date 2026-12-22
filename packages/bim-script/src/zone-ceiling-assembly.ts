@@ -3,7 +3,7 @@ import { measure, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import type { PlanPoint } from "./kit-building";
 import { jsonBytes, MAX_SCRIPT_REPORT_BYTES } from "./output";
-import { readRoomAssembly, type RoomAssemblyUnavailable, type RoomAssemblyValue } from "./room-assembly";
+import { assemblyTypeFits, readRoomAssembly, type RoomAssemblyUnavailable, type RoomAssemblyValue } from "./room-assembly";
 import { onWorkingWithTouched, sliceOf } from "./working";
 
 export interface ZoneCeilingAssemblySpec {
@@ -106,17 +106,13 @@ function readRoom(elements: Elements, id: ElementId): ZoneCeilingAssemblyRoom {
   const statement = pinnedFact(elements, found.statedCeilingHeight);
   const type = ceiling.typeId ? own(elements, ceiling.typeId) : undefined;
   const ceilingType: ZoneAssemblyFact<string> = !ceiling.typeId ? { status: "not_stored", sourceId: ceiling.id, reason: "This ceiling has no authored type reference." }
-    : type?.kind === "element_type" && (!type.forKinds || type.forKinds.includes("ceiling")) ? { status: "read", source: source(type), value: type.id }
+    : assemblyTypeFits(type, "ceiling") ? { status: "read", source: source(type), value: type.id }
       : { status: type ? "not_checked" : "missing", sourceId: ceiling.typeId, reason: "The authored ceiling type's native definition is not readable." };
-  const assignment = (fact: RoomAssemblyUnavailable | RoomAssemblyValue<string>): ZoneAssemblyFact<string> =>
-    fact.status === "read" && fact.sourceId === ceiling.typeId && ceilingType.status !== "read"
-      ? { status: "not_checked", sourceId: fact.sourceId, reason: "The inherited reference does not come from a readable native ceiling type." }
-      : pinnedFact(elements, fact);
   return {
     status: "read_at_seed", roomId: id, room: pin, level: source(level), ceiling: source(ceiling), at: point, heightAboveLevel: height,
     statedHeight: statement, statementComparison: statement.status !== "read" ? "not_read"
       : quantizedHeight(statement.value) === quantizedHeight(height) ? "agrees_at_seed" : "differs_at_seed",
-    ceilingType, material: assignment(found.ceiling.material), layerSet: assignment(found.ceiling.layerSet),
+    ceilingType, material: pinnedFact(elements, found.ceiling.material), layerSet: pinnedFact(elements, found.ceiling.layerSet),
   };
 }
 
