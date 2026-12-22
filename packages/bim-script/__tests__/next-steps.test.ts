@@ -112,6 +112,8 @@ describe("next-steps: kernel refusals outside the script", () => {
     expect(kernelRefusalNext("element_not_found", ["L1"], { action: "add_to_reads", element_ids: ["private"] })).toBeUndefined();
     expect(kernelRefusalNext("already_exists", ["already exists; choose a new id"])).toBeUndefined();
     expect(kernelRefusalNext("element_not_found", [])).toBeUndefined();
+    expect(kernelRefusalNext("element_not_found", ["tag", "target"])).toBeUndefined();
+    expect(kernelRefusalNext("element_not_found", ["tag", "target"], { action: "check_id", element_ids: ["target"] })).toBe('ctx.model.find("target")');
   });
 
   it("element_not_found looks the ID up and never replaces it", () => {

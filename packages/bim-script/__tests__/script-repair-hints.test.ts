@@ -92,6 +92,18 @@ describe("script-repair-hints: one fixed next step for a known refusal, only whe
     });
   });
 
+  it("identifies the missing tag target without treating the live annotation as missing", async () => {
+    const err = await caught((ctx) => {
+      ctx.edit({ type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", props: { level: "L1", scale: 48 } });
+      ctx.edit({ type: "add_drawing_item", itemId: "tag", ownerId: "plan", shape: "tag", points: [{ x: 600, y: 700 }], tag: { elementId: "w-1", template: "mark", leader: true } });
+      ctx.edit({ type: "update_drawing_item", itemId: "tag", tag: { elementId: "gone", template: "mark", leader: true } });
+    }, { all: true });
+    expect(scriptRefusalOf(err, { repairHint: true })).toMatchObject({
+      kernel_code: "element_not_found", element_ids: ["tag", "gone"],
+      repair_hint: { action: "check_id", element_ids: ["gone"], next: 'ctx.model.find("gone")' },
+    });
+  });
+
   it("does not mistake the existing ID named by a duplicate-name refusal for the requested ID", async () => {
     const err = await caught((ctx) => ctx.edit({ type: "create_level", levelId: "free-id", name: "Level 1", elevationMm: 3000 }), { levels: true, kinds: ["wall"] });
     expect(scriptRefusalOf(err, { repairHint: true })).toEqual({ kernel_code: "already_exists", element_ids: ["L1"] });

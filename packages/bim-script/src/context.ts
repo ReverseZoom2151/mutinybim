@@ -1043,7 +1043,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           result.error.elementIds.length === 1 && result.error.elementIds[0] === requestedId && Object.hasOwn(working.elements, requestedId)
           ? requestedId : undefined;
         const outsideReadIds = !input.slice.reads.all && outside?.typedIds.length ? outside.typedIds : undefined;
-        const site = { revision: input.slice.revision, duplicateId, outsideReadIds };
+        const missingInputIds = missingInputsOf(result.error)?.map(input => input.id);
+        const site = { revision: input.slice.revision, duplicateId, outsideReadIds, missingInputIds };
         if (outside?.message) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${outside.message}`), result.error, site);
         const nearest = nearestRunReadWords(input.slice, step, result.error);
         if (nearest) throw markScriptRefusal(new ScriptRunError(`Step ${n} (${command.type}) was refused: ${nearest}`), result.error, site);

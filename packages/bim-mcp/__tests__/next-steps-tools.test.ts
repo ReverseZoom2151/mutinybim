@@ -80,6 +80,19 @@ describe("next-steps-tools: refusals name the call that fixes them", () => {
     expect(String(stopped.next)).not.toContain("ctx.id(");
   });
 
+  it("looks up the missing dependency, never the live drawing item", async () => {
+    const source = script(`    ctx.edit({ type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", props: { level: "level-1", scale: 48 } });
+    ctx.edit({ type: "add_drawing_item", itemId: "tag", ownerId: "plan", shape: "tag", points: [{ x: 600, y: 700 }], tag: { elementId: "level-1", template: "mark", leader: true } });
+    ctx.edit({ type: "update_drawing_item", itemId: "tag", tag: { elementId: "gone", template: "mark", leader: true } });`).replace("levels: true", "all: true");
+    const before = await models.head("demo");
+    const stopped = await call("bim_run_script", { model_id: "demo", script: { source, reads: { all: true } } });
+    expect(stopped).toMatchObject({
+      status: "stopped", kernel_code: "element_not_found", element_ids: ["tag", "gone"],
+      next: 'ctx.model.find("gone")', nothing_changed: true,
+    });
+    expect(await models.head("demo")).toEqual(before);
+  });
+
   it("bim_run_script: a script error in a kept script names the lines around it", async () => {
     const stopped = await call("bim_run_script", { model_id: "demo", script: { source: script("    const missing: { at?: { x: number } } = {};\n    void missing.at!.x;"), reads: { levels: true } } });
     expect(stopped).toMatchObject({ status: "stopped", code: "script_error", script_id: expect.any(String) });

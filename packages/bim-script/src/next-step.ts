@@ -116,7 +116,7 @@ export function kernelRefusalNext(code: string | undefined, elementIds: readonly
     if (!ids.length || !ids.every(id => elementIds.includes(id))) return undefined;
     if (repair.action === "add_to_reads" && (code === "already_exists" || code === "element_not_found")) return readIdsNext(ids);
     if (repair.action === "use_fresh_id" && code === "already_exists" && ids.length === 1 && elementIds.length === 1) return freshIdNext();
-    if (repair.action !== "check_id") return undefined;
+    return repair.action === "check_id" && code === "element_not_found" && ids.length === 1 ? findIdNext(ids) : undefined;
   }
-  return code === "element_not_found" && elementIds.length ? findIdNext(elementIds) : undefined;
+  return code === "element_not_found" && elementIds.length === 1 ? findIdNext(elementIds) : undefined;
 }

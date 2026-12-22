@@ -37,6 +37,8 @@ export interface ScriptRefusalSite {
   readonly duplicateId?: string;
   /** Only typed refusal IDs outside the read request, never IDs inferred from older prose. */
   readonly outsideReadIds?: readonly string[];
+  /** Dependencies explicitly identified by the kernel, excluding context records. */
+  readonly missingInputIds?: readonly string[];
 }
 
 interface StoredRefusal {
@@ -77,8 +79,10 @@ function repairHintOf(refusal: StoredRefusal): ScriptRepairHint | undefined {
     return { action: "add_to_reads", element_ids: ids, revision,
       text: `This run did not request that ID explicitly. ${basis} If you have access, add the ID to reads.ids to check it. It may still be unavailable.`, next: readIdsNext(ids) };
   }
-  return { action: "check_id", element_ids: [...refusal.element_ids], revision,
-    text: `The edit could not find a record in what this script can see. ${basis} Check the requested ID without guessing a replacement.`, next: findIdNext(refusal.element_ids) };
+  const ids = site.missingInputIds ?? refusal.element_ids;
+  if (ids.length !== 1 || !ids[0] || !refusal.element_ids.includes(ids[0])) return undefined;
+  return { action: "check_id", element_ids: [...ids], revision,
+    text: `The edit could not find a record in what this script can see. ${basis} Check the requested ID without guessing a replacement.`, next: findIdNext(ids) };
 }
 
 /**
