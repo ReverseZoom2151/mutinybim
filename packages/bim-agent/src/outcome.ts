@@ -62,8 +62,8 @@ export interface AgentReadBack {
   /** How many reads it made (pages of at most READ_BACK_MAX_IDS ids). */
   readonly pages: number;
   /**
-   * Changed elements the read-back could not ask for: the saves did not list them (a saved answer lists only its
-   * first ids) or they were past READ_BACK_MAX_PAGES pages. 0 when every changed element was asked for.
+   * Changed elements never requested. Includes omitted ids, other destinations, skipped pages and ids beyond the
+   * page limit. A failed request counts as asked, even though it could not verify those elements.
    */
   readonly unread: number;
   readonly note: string | null;
@@ -173,10 +173,14 @@ function plan(landed: readonly Landed[]) {
   const unverified: string[] = [];
   let eitherDeletes = 0;
   let unlisted = 0;
+  const otherTargets = new Set<string>();
   for (const a of landed) {
     const e = a.evidence;
     const rev = a.revision === null ? "A saved apply" : `Rev ${a.revision}`;
+    if (e) unlisted += Math.max(0, e.changedIdCount - e.changedIds.length);
     if (!e || !onTarget(a)) {
+      // The same id can name different elements across destinations. Never send these ids to the last target.
+      if (e) for (const id of e.changedIds) otherTargets.add(JSON.stringify([e.projectId, a.modelId, e.branch, id]));
       unverified.push(`${rev}: not read back (it landed on another model or branch than the last apply)`);
       continue;
     }
@@ -184,10 +188,6 @@ function plan(landed: readonly Landed[]) {
     if (a.revision === null || !Number.isSafeInteger(a.revision) || a.revision < 0) unverified.push("The save gave no usable revision");
     if (!e.changedIds.length) unverified.push(`${rev}: the save named no changed element ids`);
 
-    if (e.changedIdCount > e.changedIds.length) {
-      unlisted += e.changedIdCount - e.changedIds.length;
-      unverified.push(`${rev}: only the first ${e.changedIds.length} of ${e.changedIdCount} changed elements were read back; the save listed no more ids, so ${e.changedIdCount - e.changedIds.length} were not checked`);
-    }
     const removed = new Set(e.removedIds ?? []);
     const deletes = e.changes?.deletes ?? 0;
     if (e.removedIds === null && deletes > 0) eitherDeletes += deletes;
@@ -200,7 +200,19 @@ function plan(landed: readonly Landed[]) {
     unverified.push(`only the first ${most} of ${ids.length} changed elements the saves listed were read back (${READ_BACK_MAX_PAGES} reads of ${READ_BACK_MAX_IDS}); ${ids.length - most} were not checked`);
     for (const id of ids.slice(most)) expect.delete(id);
   }
-  return { target, expect, unverified, eitherDeletes, sameLine, unread: unlisted + Math.max(0, ids.length - most) };
+  // A save can omit ids and also straddle the page limit. Count the ids that survived the limit, including
+  // any ids already covered by an earlier save. A failed page discards this plan's verification statements.
+  for (const a of sameLine) {
+    const e = a.evidence;
+    if (!e || e.changedIdCount <= e.changedIds.length) continue;
+    const rev = a.revision === null ? "A saved apply" : `Rev ${a.revision}`;
+    const covered = e.changedIds.filter(id => expect.has(id)).length;
+    const omitted = e.changedIdCount - e.changedIds.length;
+    unverified.push(covered === e.changedIds.length
+      ? `${rev}: only the first ${covered} of ${e.changedIdCount} changed elements were read back; the save listed no more ids, so ${omitted} were not checked`
+      : `${rev}: ${covered} of ${e.changedIdCount} changed elements were read back. The save omitted ${omitted} ids and the page limit left ${e.changedIds.length - covered} listed ids unchecked`);
+  }
+  return { target, expect, unverified, eitherDeletes, sameLine, unread: unlisted + otherTargets.size + Math.max(0, ids.length - most) };
 }
 
 class ReadTimeout extends Error {}
@@ -238,9 +250,11 @@ export async function readBackOutcome(applies: readonly (Landed & { readonly lan
   const pages: string[][] = [];
   for (let i = 0; i < ids.length; i += READ_BACK_MAX_IDS) pages.push(ids.slice(i, i + READ_BACK_MAX_IDS));
   let reads = 0;
+  let requestedIds = 0;
+  const counts = () => ({ ids: requestedIds, pages: reads, unread: unread + (ids.length - requestedIds) });
   const skip = (status: "failed" | "skipped", why: string): AgentOutcome => ({
     applied, verified: [], unverified: landed.map((a) => `${a.revision === null ? "A saved apply" : `Rev ${a.revision}`}: not read back (${why})`),
-    readBack: { tool: READ_BACK_TOOL, status, revision: null, ids: ids.length, pages: reads, unread, note: why },
+    readBack: { tool: READ_BACK_TOOL, status, revision: null, ...counts(), note: why },
   });
   if (options.signal?.aborted) return skip("skipped", "the run was cancelled");
   if (!options.offered.has(READ_BACK_TOOL)) return skip("skipped", `this tool server does not offer ${READ_BACK_TOOL}`);
@@ -260,6 +274,7 @@ export async function readBackOutcome(applies: readonly (Landed & { readonly lan
   const readPage = async (page: readonly string[], signal: AbortSignal, at: number | null): Promise<Page> => {
     const args = argsFor(page);
     reads++;
+    requestedIds += page.length;
     const answer = await tools.call(READ_BACK_TOOL, args, undefined, signal);
     if (signal.aborted) return { failed: "" };
     if (answer.isError) return { failed: "the read tool refused or failed" };
@@ -310,7 +325,7 @@ export async function readBackOutcome(applies: readonly (Landed & { readonly lan
   // element with the same id happened to exist before it.
   if (contradicts.length) return {
     applied, verified: [], unverified: [...contradicts, ...unverified],
-    readBack: { tool: READ_BACK_TOOL, status: "disagrees", revision, ids: ids.length, pages: reads, unread, note: null },
+    readBack: { tool: READ_BACK_TOOL, status: "disagrees", revision, ...counts(), note: null },
   };
   const by = (want: Expect, there: boolean) => ids.filter((id) => expect.get(id) === want && present.has(id) === there);
   const [found, missing, gone, still] = [by("present", true), by("present", false), by("absent", false), by("absent", true)];
@@ -332,7 +347,7 @@ export async function readBackOutcome(applies: readonly (Landed & { readonly lan
   return {
     applied, verified,
     unverified: [...contradicts, ...unverified],
-    readBack: { tool: READ_BACK_TOOL, status: contradicts.length ? "disagrees" : unverified.length ? "partial" : "confirmed", revision, ids: ids.length, pages: reads, unread, note: null },
+    readBack: { tool: READ_BACK_TOOL, status: contradicts.length ? "disagrees" : unverified.length ? "partial" : "confirmed", revision, ...counts(), note: null },
   };
 }
 

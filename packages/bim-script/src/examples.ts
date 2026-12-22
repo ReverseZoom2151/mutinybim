@@ -438,7 +438,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "verify-saved-edit",
     title: "Verify a saved script edit",
-    builds: "Add a draft note on Showcase G-025 or a new exercise sheet. After approval, compare the saved revision with verification.evidence and inspect any mismatch or new findings.",
+    builds: "Add a draft note on Showcase G-025 or a new exercise sheet. Compare the saved revision with verification.evidence. Set largeEdit to true for 60 notes and a partial agent read.",
     topics: ["verify saved edit", "post-apply verification", "readback", "preservation", "bim_apply_output"],
   },
   {

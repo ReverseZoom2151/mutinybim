@@ -241,6 +241,27 @@ describe("readBackOutcome", () => {
     expect(o.verified.at(-1)).toMatch(new RegExp(`^${most} changed elements present`));
   });
 
+  it("reports each truncated save's actual coverage after the page limit, including repeated ids", async () => {
+    const applies = Array.from({ length: 41 }, (_, n) => ({
+      landed: true, modelId: "m", revision: n + 1,
+      evidence: evidence({ changedIds: Array.from({ length: 50 }, (_, i) => `a${n}-${i}`), changedIdCount: 60 }),
+    }));
+    const tools: AgentTools = {
+      ...reading(41, []),
+      call: async (_name, args) => reading(41, strings(args.ids)).call(_name, args),
+    };
+    const o = await readBackOutcome(applies, tools, { offered });
+    expect(o.readBack).toMatchObject({ status: "partial", ids: 2000, pages: 10, unread: 460 });
+    expect(o.unverified).toContain("Rev 41: 0 of 60 changed elements were read back. The save omitted 10 ids and the page limit left 50 listed ids unchecked");
+    expect(o.unverified).toContain("Rev 40: only the first 50 of 60 changed elements were read back; the save listed no more ids, so 10 were not checked");
+
+    const last = applies[40]!;
+    const repeat = { ...last, evidence: { ...last.evidence, changedIds: ["a0-2", ...last.evidence.changedIds.slice(1)] } };
+    const shared = await readBackOutcome([...applies.slice(0, 40), repeat], tools, { offered });
+    expect(shared.readBack?.unread).toBe(459);
+    expect(shared.unverified).toContain("Rev 41: 1 of 60 changed elements were read back. The save omitted 10 ids and the page limit left 49 listed ids unchecked");
+  });
+
   it("fails when the pages answer at different revisions, and stops at the first bad page", async () => {
     const ids = Array.from({ length: 450 }, (_, i) => `e${i}`);
     const a = { landed: true, modelId: "m", revision: 5, evidence: evidence({ changedIds: ids, changedIdCount: 450 }) };
@@ -255,12 +276,41 @@ describe("readBackOutcome", () => {
     const o = await readBackOutcome([a], tools, { offered });
     expect(call).toBe(2);
     expect(o.verified).toEqual([]);
-    expect(o.readBack).toMatchObject({ status: "failed", revision: null, ids: 450, pages: 2, note: "the model moved from Rev 5 to Rev 6 between reads" });
+    expect(o.readBack).toMatchObject({ status: "failed", revision: null, ids: 400, pages: 2, unread: 50, note: "the model moved from Rev 5 to Rev 6 between reads" });
     expect(outcomeLine(o)).toBe("Not verified: the edit was saved, but the model was not read back (the model moved from Rev 5 to Rev 6 between reads). Check the model before relying on it.");
 
     // A page with an id from another page is as wrong as an unknown id.
     const crossed: AgentTools = { ...tools, call: async (_name, args) => ({ body: { revision: 5, rows: [...strings(args.ids), "e0"].map((id) => ({ id })) }, text: "", isError: false }) };
-    expect((await readBackOutcome([a], crossed, { offered })).readBack).toMatchObject({ status: "failed", note: "the read returned unexpected element ids" });
+    expect((await readBackOutcome([a], crossed, { offered })).readBack).toMatchObject({ status: "failed", ids: 200, pages: 1, unread: 250, note: "the read returned unexpected element ids" });
+  });
+
+  it("counts only dispatched pages on timeout or cancellation, including ids the save omitted", async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => `e${i}`);
+    const a = { landed: true, modelId: "m", revision: 5, evidence: evidence({ changedIds: ids, changedIdCount: 460 }) };
+    const call = jest.fn<ReturnType<AgentTools["call"]>, Parameters<AgentTools["call"]>>()
+      .mockImplementationOnce(reading(5, ids.slice(0, 200)).call)
+      .mockImplementationOnce(() => new Promise(() => {}));
+    const tools = { ...reading(5, []), call };
+    const skipped = await readBackOutcome([a], tools, { offered, signal: AbortSignal.abort() });
+    expect(skipped.readBack).toMatchObject({ status: "skipped", ids: 0, pages: 0, unread: 460 });
+    expect(call).not.toHaveBeenCalled();
+
+    const failed = await readBackOutcome([a], tools, { offered, timeoutMs: 20 });
+    expect(failed.readBack).toMatchObject({ status: "failed", ids: 400, pages: 2, unread: 60 });
+    expect(failed.verified).toEqual([]);
+    expect(call).toHaveBeenCalledTimes(2);
+    expect(call.mock.calls[1]?.[3]?.aborted).toBe(true);
+  });
+
+  it("counts a named element once per destination without sending other destinations to the tool", async () => {
+    const other = { landed: true, modelId: "m", revision: 5, evidence: evidence({ branch: "design", changedIds: ["x"], changedIdCount: 1 }) };
+    const more = { ...other, revision: 6, evidence: evidence({ branch: "design", changedIds: ["x", "y"], changedIdCount: 3 }) };
+    const last = { ...other, revision: 7, evidence: evidence({ branch: "main", changedIds: ["x"], changedIdCount: 1 }) };
+    const call = jest.fn(reading(7, ["x"]).call);
+    const result = await readBackOutcome([other, more, last], { ...reading(7, []), call }, { offered });
+    expect(result.readBack).toMatchObject({ status: "partial", ids: 1, pages: 1, unread: 3 });
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls[0]?.[1]).toEqual({ model_id: "m", branch: "main", ids: ["x"], limit: 1 });
   });
 
   it("counts deletes the save did not name, and never claims what it could not read", async () => {
@@ -280,7 +330,7 @@ describe("readBackOutcome", () => {
     expect(old.unverified).toContain("Rev 3: the read returned Rev 2, an older revision");
 
     const none = await readBackOutcome([cut], reading(3, []), { offered: new Set() });
-    expect(none.readBack).toMatchObject({ status: "skipped", note: `this tool server does not offer ${READ_BACK_TOOL}` });
+    expect(none.readBack).toMatchObject({ status: "skipped", ids: 0, pages: 0, unread: 300, note: `this tool server does not offer ${READ_BACK_TOOL}` });
     expect(outcomeLine(none)).toMatch(/^Not verified: the edit was saved, but the model was not read back/);
   });
 
@@ -288,7 +338,7 @@ describe("readBackOutcome", () => {
     const a = { landed: true, modelId: "m", revision: 3, evidence: evidence({ branch: "one", changedIds: ["x"], changedIdCount: 1 }) };
     const b = { ...a, revision: 4, evidence: evidence({ branch: "two", level: "L1", changedIds: ["x"], removedIds: ["x"], changedIdCount: 1 }) };
     const o = await readBackOutcome([a, b], reading(4, []), { offered });
-    expect(o.readBack?.status).toBe("partial");
+    expect(o.readBack).toMatchObject({ status: "partial", ids: 1, pages: 1, unread: 1 });
     expect(o.verified).toEqual(["Rev 4 is in the model"]);
     expect(o.unverified).toEqual([expect.stringContaining("Rev 3: not read back"), expect.stringContaining("does not prove removal")]);
   });
@@ -303,7 +353,7 @@ describe("readBackOutcome", () => {
       { action_receipt: { expected: { model: { records: { ids: ["only-predicted"] } } } } },
     ]) {
       const a = { landed: true, modelId: "m", revision: 2, evidence: applyEvidence(args, saved) };
-      expect((await readBackOutcome([a], tools, { offered })).readBack?.status).toBe("skipped");
+      expect((await readBackOutcome([a], tools, { offered })).readBack).toMatchObject({ status: "skipped", ids: 0, pages: 0, unread: a.evidence.changedIdCount });
     }
     expect(call).not.toHaveBeenCalled();
     const saved = { changedIds: ["a"], landed_on: { model_id: "m~one", branch: { id: "one" } } };
@@ -337,7 +387,7 @@ describe("readBackOutcome", () => {
       },
     };
     const o = await readBackOutcome([a], tools, { offered, signal: abort.signal });
-    expect(o.readBack?.status).toBe("skipped");
+    expect(o.readBack).toMatchObject({ status: "skipped", ids: 1, pages: 1, unread: 0 });
     expect(o.verified).toEqual([]);
     expect(calls).toBe(1);
     expect(propagated).toBe(true);
