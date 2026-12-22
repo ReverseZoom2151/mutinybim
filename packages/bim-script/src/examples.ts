@@ -1480,6 +1480,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["3d view", "annotate 3d view", "annotated isometric", "isometric detail", "equipment detail", "axonometric", "lock view", "locked view", "tag 3d view", "dimension 3d view", "note on 3d view", "leader", "true length", "rooftop unit", "roof curb", "remove viewport", "place again at another scale", "construction documents"],
   },
   {
+    name: "apply-consequences",
+    title: "Read what an apply would really do",
+    builds: "Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's before → after values. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show.",
+    topics: ["consequences", "what an apply does", "approval", "review before apply", "delete", "bulk change", "export", "before and after", "preview", "staged edits", "diff"],
+  },
+  {
     name: "printed-3d-floors",
     title: "Printed 3D views of floors, roofs and ceilings",
     builds: "Draws a two-storey building with a Level 2 floor that overhangs the walls and has a stair hole, a gable roof, a Level 1 ceiling and two partitions, then saves and renders two 3D views: from the south-west, and Level 2 cut 4 ft above its floor from above. The floor, roof and ceiling print as solids: their edges print and they hide what is behind them, so the partition under the floor is hidden and the one under the stair hole shows through it.",

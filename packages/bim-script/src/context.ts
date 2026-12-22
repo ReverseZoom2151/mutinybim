@@ -49,6 +49,7 @@ import { FIRST_PARTY_PACK_IDS, PACK_READ_POINT, activePackSet, firstPartyPackNam
 import { scriptSourceIssues, type ScriptKind, type ScriptValue } from "@permitzip/bim-library";
 import { activeLintRules, ruleSettingsEntryProblem } from "@permitzip/bim-lint";
 import { CalcModelKey } from "./calc-model-key";
+import { applyConsequences, type ApplyConsequences } from "./consequences";
 import type { ScriptDefinition } from "./define";
 import { deterministicId, seededRandom, type RunSeed } from "./determinism";
 import {
@@ -262,6 +263,17 @@ export interface ScriptContext {
    * apply. If the run stops, what it reported so far is in the message.
    */
   report(label: string, value: unknown): void;
+  /**
+   * What applying this run's edits so far would do, read from the staged
+   * steps and the working copy, never from the label: added, changed and
+   * deleted elements grouped by family (delete, export, sign-off, geometry,
+   * property, create, revert) with a bounded before → after sample, and
+   * flags for deletes, file exports and bulk changes. The same summary the
+   * preview (`consequences`) and the person's approval show; covers what
+   * the script's reads brought in. The run's work note, recorded when the
+   * output is built, shows in the preview only.
+   */
+  consequences(): ApplyConsequences;
   /** Use the exact-input model action review. File exports are listed but never written by this run. */
   reviewActions(): void;
   /**
@@ -805,6 +817,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       }
       reports.push(entry);
       reportBytes += bytes;
+    },
+    consequences() {
+      return applyConsequences({ before: initialModel, after: working, operations: steps.map((step) => step.type), exports: exportsList });
     },
     reviewActions() {
       readsOnly("ctx.reviewActions");

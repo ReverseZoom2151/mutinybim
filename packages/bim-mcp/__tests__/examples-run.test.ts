@@ -108,6 +108,26 @@ describe("examples: every showcase script runs through the core tools", () => {
     for (const f of files) expect(OPT_IN_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(optIn, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
 
+  it("apply-consequences: the script's ctx.consequences() and the preview's consequences agree, and a delete is flagged", async () => {
+    const drawn = await run("apply-consequences");
+    expect(ofKind(drawn.model, "wall")).toHaveLength(2);
+    expect(drawn.report?.[0]?.value).toMatchObject({ changed: 0, deleted: 0, deletes: false, exportsFiles: false, bulk: false });
+    expect((drawn.report?.[0]?.value as { families: { family: string }[] }).families.map((f) => f.family)).toEqual(["create"]);
+    const rework = await runScriptThroughCoreTools(drawn.model, KIT_EXAMPLE_SOURCES["apply-consequences"] ?? "", { repoRoot: REPO_ROOT, apply: false, values: { rework: true } });
+    // The tool sees what the script's own reading can't yet: the run's work note, recorded as a determination when the output is built.
+    expect(rework.preview).toMatchObject({
+      status: "previewed",
+      consequences: { added: 1, changed: 1, deleted: 1, deletes: true, exportsFiles: false, families: { delete: 1, geometry: 1, create: 1 } },
+    });
+    const lines = (rework.preview?.consequences as { lines: string[] }).lines;
+    expect(lines[0]).toBe("DELETES 1 element (delete_elements)");
+    expect(lines).toContain("Moves, reshapes or resizes: 1 element (move_elements)");
+    expect(lines.find((l) => l.startsWith("  - wall ") && l.includes("start {\"x\":0,\"y\":0} → {\"x\":0,\"y\":609.6}"))).toBeDefined();
+    expect(lines).toContain("Creates: 1 element (record_determination)");
+    const report = (rework.preview?.report as { value: unknown }[] | undefined)?.[0]?.value;
+    expect(report).toMatchObject({ added: 0, changed: 1, deleted: 1, deletes: true, families: [{ family: "delete", elements: 1 }, { family: "geometry", elements: 1 }] });
+  }, 120_000);
+
   it("aav-trap-arm refuses to overwrite an existing project library type", async () => {
     const typeId = "example.aav.valve";
     const existing = builtinPartType("builtin:lavatory-wall@1");
