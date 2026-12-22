@@ -207,6 +207,9 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   let shortened = false;
   let preview: { args: Record<string, unknown>; script: AgentScript | null } | undefined;
 
+  const stopOutcome = () => library.length || applies.some((a) => uncertainApply(a) || a.status === "pending")
+    ? savedOutcome(applies, library) : applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed.";
+
   const end = (status: AgentResult["status"], reason: AgentResult["reason"], message: string): LoopResult => {
     if (status !== "done") emit({ type: "stopped", step: steps, line: message });
     return { status, reason, message, steps, applies, toolCalls, receipts: [...state.receipts], agentRun: state.agentRun() };
@@ -263,9 +266,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   for (;;) {
     if (options.signal?.aborted) return end("stopped", "aborted", "Stopped: the run was cancelled.");
     if (steps >= maxSteps) {
-      const outcome = library.length || applies.some((a) => uncertainApply(a) || a.status === "pending")
-        ? savedOutcome(applies, library) : applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed.";
-      return end("stopped", "steps", `Stopped after ${steps} AI calls, the most this run may make. ${outcome}`);
+      return end("stopped", "steps", `Stopped after ${steps} AI calls, the most this run may make. ${stopOutcome()}`);
     }
     const reply = await call(afterApply ? AGENT_TASK_CLASSES.review : AGENT_TASK_CLASSES.script);
     if ("status" in reply) return reply;
@@ -278,7 +279,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         emit({ type: "tool", step: steps, tool: tc.name, line: `${tc.name}: not run, the reply was cut off at the output limit` });
       }
       if (++cutOff > MAX_CUT_OFF) {
-        return end("stopped", "steps", `Stopped: the AI's reply was cut off at its output limit ${cutOff} times, so its tool calls never ran. ${applies.some((a) => a.landed) ? "Some edits landed; see applies." : "Nothing landed."}`);
+        return end("stopped", "steps", `Stopped: the AI's reply was cut off at its output limit ${cutOff} times, so its tool calls never ran. ${stopOutcome()}`);
       }
       // Do not replay a partial answer or provider-specific reasoning without
       // its associated calls. A retry of an apply review stays on that route.
