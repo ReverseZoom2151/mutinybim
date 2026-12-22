@@ -74,9 +74,10 @@ export class TrimmedHistory {
    * What the loop sends back for one search: the newest turns that hold every word of `query` (case ignored), at most
    * HISTORY_MATCHES, each an excerpt around its first hit, inside data marks.
    */
-  search(query: string): string {
+  search(query: string, position = 1): string {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const head = `[history search ${JSON.stringify(query)}`;
+    // Identify the search by its order. Never echo model text as a user instruction.
+    const head = `[history search ${position}`;
     if (!words.length) return `${head}: no words to look for]`;
     const hits = this.entries.filter((e) => {
       const lower = e.text.toLowerCase();
@@ -121,7 +122,7 @@ const SEARCH_PREFIX = /^`?(?:s(?:e(?:a(?:r(?:c(?:h(?:\s+(?:h(?:i(?:s(?:t(?:o(?:r
 export function mayBeHistorySearch(text: string): boolean {
   const lines = text.split("\n").map((l) => l.trim());
   const last = lines.pop() ?? "";
-  return lines.every((l) => !l || SEARCH_LINE.test(l)) && last.length <= HISTORY_QUERY_CHARS + 20 && SEARCH_PREFIX.test(last);
+  return lines.every((l) => !l || SEARCH_LINE.test(l)) && (SEARCH_LINE.test(last) || (last.replace(/\s+/g, " ").length <= HISTORY_QUERY_CHARS + 20 && SEARCH_PREFIX.test(last)));
 }
 
 /** What the loop answers once a run has used all its history searches. */

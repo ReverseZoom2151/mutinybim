@@ -119,10 +119,12 @@ turns the search off.
 Every call sends the whole prompt again: the system prompt, the tool
 definitions and the conversation so far. The result's `promptSizes` records
 that size for each call, in characters, with tokens estimated at four
-characters a token. When a call's prompt reaches three times the first call's
-(`promptGrowthAlert: { ratio, chars }`; `chars` adds an absolute limit), the
-run warns once: a line in `promptWarnings`, a `prompt` progress event, and one
-note to the LLM, after its next tool answer, to ask the tools for less.
+characters a token. The first call sets the baseline. Starting with the
+second call, the loop warns once when a prompt reaches three times that size
+or a configured character limit. Set `promptGrowthAlert: { ratio, chars }`
+to change either threshold. The loop records the warning in `promptWarnings`,
+emits a `prompt` progress event and asks the LLM for shorter requests after
+a tool answer.
 `promptGrowthAlert: false` turns the warning off; sizes are still recorded.
 
 When two steps in a row fail the same way and nothing new succeeds (no clean

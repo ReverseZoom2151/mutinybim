@@ -502,14 +502,16 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
       steps++;
       // A reply that is only read lines is for the loop, not the person: its text is held back and dropped.
       const gate = readGate(options.onText, historyOn ? (t) => mayBeReadRequest(t) || mayBeHistorySearch(t) : mayBeReadRequest);
-      const warning = (prompts as PromptWatch).see(steps, task, extra.messages ?? messages);
-      if (warning) {
-        emit({ type: "prompt", step: steps, line: warning.line });
-        promptNote = warning.note;
-      }
-      if (promptNote !== null && !extra.messages && messages.at(-1)?.role === "tool") {
+      const canAttach = !extra.messages && messages.at(-1)?.role === "tool";
+      if (promptNote !== null && canAttach) {
         messages.push(user(promptNote));
         promptNote = null;
+      }
+      const warning = (prompts as PromptWatch).see(steps, task, extra.messages ?? messages, canAttach);
+      if (warning) {
+        emit({ type: "prompt", step: steps, line: warning.line });
+        if (canAttach) messages.push(user(warning.note));
+        else promptNote = warning.note;
       }
       try {
         const reply = await ai.complete({
@@ -553,7 +555,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
   if (options.plan !== false && maxSteps > 1) {
     const reply = await call(AGENT_TASK_CLASSES.plan, { toolChoice: "none", messages: [...messages, user(PLAN_INSTRUCTION)] });
     if ("status" in reply) return reply;
-    const plan = readRequestsIn(reply.text) ? "" : reply.text;
+    const plan = forLoop(reply.text) ? "" : reply.text;
     if (plan) emit({ type: "text", step: steps, line: plan });
     messages.push(user(PLAN_INSTRUCTION), { role: "assistant", parts: [{ type: "text", text: plan || "(no plan)" }] }, user("Go ahead."));
     pinned = messages.length;
@@ -631,7 +633,7 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
         searches += allowed.length;
         // The query is LLM text: keep it out of progress lines.
         for (let i = 0; i < allowed.length; i++) emit({ type: "read", step: steps, line: "searching the removed turns" });
-        const answers = allowed.map((q) => history.search(q));
+        const answers = allowed.map((q, index) => history.search(q, index + 1));
         if (searches >= maxHistorySearches) answers.push(HISTORY_SEARCHES_USED_UP(maxHistorySearches));
         const page = user([...new Set(answers)].join("\n\n"));
         // Older search pages are omitted first when the context fills; they cannot be re-read smaller.

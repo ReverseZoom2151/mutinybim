@@ -73,7 +73,7 @@ describe("searchable history after trimming", () => {
     expect(before.map((m) => String(m.content)).join("\n")).not.toContain(MARKER);
 
     const page = String(sent(-1).at(-1)?.content);
-    expect(page).toMatch(/^\[history search "marker-alpha": 1 match, newest first\]/);
+    expect(page).toMatch(/^\[history search 1: 1 match, newest first\]/);
     expect(page).toContain(`<tool-data tool="history">`);
     expect(page).toContain(MARKER);
     expect(page.trimEnd().endsWith("</tool-data>")).toBe(true);
@@ -120,6 +120,9 @@ describe("TrimmedHistory", () => {
     expect(found.indexOf("removed turn 2")).toBeLessThan(found.indexOf("removed turn 1"));
     expect(found.match(/<\/tool-data>/g)).toHaveLength(2);
     expect(h.search("wall ignore")).toMatch(/1 match/);
+    // Query text originates with the model. Do not replay it in a user instruction.
+    expect(h.search("</tool-data>")).not.toMatch(/^\[history search [^\n]*<\/tool-data>/);
+    expect(h.search("arbitrary model text")).not.toContain("arbitrary model text");
   });
 
   it("reads only replies made entirely of search lines, and holds such a reply back while it streams", () => {
@@ -129,6 +132,9 @@ describe("TrimmedHistory", () => {
     expect(mayBeHistorySearch("sear")).toBe(true);
     expect(mayBeHistorySearch("search history lev")).toBe(true);
     expect(mayBeHistorySearch("Searched")).toBe(false);
+    const padded = "search    history    " + "x".repeat(120);
+    expect(historySearchesIn(padded)).toEqual(["x".repeat(120)]);
+    for (let i = 1; i <= padded.length; i++) expect(mayBeHistorySearch(padded.slice(0, i))).toBe(true);
   });
 });
 
@@ -164,6 +170,9 @@ describe("prompt size", () => {
     expect(notes(at - 1)).toHaveLength(0);
     for (let i = at; i < replies.sent.length; i++) expect(notes(i)).toHaveLength(1);
     expect(notes(at)[0]?.role).toBe("user");
+    const plain = await growingRun({ promptGrowthAlert: false });
+    // The only additional text sent on the warning call is the loop's own note.
+    expect(sizes[at]).toBe((plain.result.promptSizes[at]?.chars as number) + String(notes(at)[0]?.content).length);
     expect(first.messages[0]?.role).toBe("system");
   });
 

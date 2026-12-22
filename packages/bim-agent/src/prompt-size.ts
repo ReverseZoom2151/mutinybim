@@ -60,20 +60,22 @@ export class PromptWatch {
   }
 
   /** Records one call's prompt. The first time it passes the threshold: the warning line and the note for the LLM. */
-  see(step: number, task: string, messages: readonly LlmMessage[]): { readonly line: string; readonly note: string } | null {
-    const chars = this.fixed + messagesChars(messages);
+  see(step: number, task: string, messages: readonly LlmMessage[], attachNote = false): { readonly line: string; readonly note: string } | null {
+    const content = this.fixed + messagesChars(messages);
+    const first = this.sizes[0];
+    const warn = this.alert && !this.warnings.length && first && (
+      content >= first.chars * this.alert.ratio || (this.alert.chars !== undefined && content >= this.alert.chars)
+    );
+    // Trigger on the original prompt, then account for the reminder only on the call that sends it.
+    const note = "Note from the loop: the prompt has grown. The whole conversation is sent again on every call. "
+      + "Ask the tools for less (ids, a level, filters, limits), send script patches instead of whole scripts, and finish with your summary when the task is done.";
+    const chars = content + (warn && attachNote ? note.length : 0);
     this.sizes.push({ step, task, chars, estimatedTokens: tokensOf(chars) });
-    const first = this.sizes[0] as AgentPromptSize;
-    if (!this.alert || this.warnings.length || this.sizes.length < 2) return null;
-    const grown = chars >= first.chars * this.alert.ratio;
-    const big = this.alert.chars !== undefined && chars >= this.alert.chars;
-    if (!grown && !big) return null;
+    if (!warn || !first) return null;
     const times = Math.round((chars / first.chars) * 10) / 10;
     const line = `prompt size: call ${step} sends ${chars} characters (about ${tokensOf(chars)} tokens), ${times} times the first call's ${first.chars}; `
       + "the whole conversation is sent again on every call";
     this.warnings.push(line);
-    const note = `Note from the loop: each call now sends about ${tokensOf(chars)} tokens, ${times} times as many as the first, because the whole conversation is sent again every time. `
-      + "Keep it short from here: ask the tools for less (ids, a level, filters, limits), send script patches instead of whole scripts, and finish with your summary when the task is done.";
     return { line, note };
   }
 }
