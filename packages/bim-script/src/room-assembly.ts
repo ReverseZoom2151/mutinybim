@@ -1,5 +1,5 @@
 import {
-  MATERIAL_ID_KEY, MATERIAL_LAYER_SET_KEY, ceilingCovers, ceilingHeightAtPoint, ceilingRoleId, containsPoint,
+  MATERIAL_ID_KEY, MATERIAL_LAYER_SET_KEY, areaPlacementMatchesOutline, ceilingCovers, ceilingHeightAtPoint, ceilingRoleId, containsPoint,
   isProjectAssetRef, layerSetIn, outlineProblem, projectLayerSetRecordId, readMaterialLayerSet, spaceAreaM2, surfaceFaceRow, type BimElement, type Ceiling, type Component, type ModelState, type Slab, type Vec2,
 } from "@permitzip/bim-kernel";
 import { measure, type Measure } from "@permitzip/bim-units";
@@ -249,15 +249,17 @@ function slabAt(
   if (!el) return unseen(complete, id);
   if (el.kind !== "slab") return unavailable("not_checked", "This source is not a slab.", id);
   const placement = el.placement;
-  // The native slab face reader currently places the top at its level.
-  // Do not present that simplified face as an offset or sloped slab's face.
+  // Limit this report to flat slabs whose top is at the level datum.
   if (placement?.kind !== "area" || placement.slope || placement.offsetMm !== 0 || placement.vertical !== "top") {
     return unavailable("not_checked", "This read supports placed flat slabs whose tops are at their levels.", id);
   }
   const slabLevel = elements[placement.levelId];
   if (!slabLevel) return unseen(complete, placement.levelId);
   if (slabLevel.kind !== "level") return unavailable("not_checked", "The slab's level reference does not name a level.", placement.levelId);
-  if (!containsPoint(placement.outline, point) || placement.holes?.some((ring) => containsPoint(ring, point))) {
+  if (!areaPlacementMatchesOutline(el.outline, placement)) {
+    return unavailable("not_checked", "The slab outline and saved placement disagree. Check the slab boundary before using its assembly.", id);
+  }
+  if (!containsPoint(el.outline, point) || placement.holes?.some((ring) => containsPoint(ring, point))) {
     return unavailable("not_checked", "This slab does not cover the probe point.", id);
   }
   const face = surfaceFaceRow("slab")?.faceAt(el, elements, point);

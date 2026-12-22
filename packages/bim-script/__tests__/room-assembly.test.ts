@@ -149,6 +149,20 @@ it("does not promote a datum to a floor, infer a material or ignore ceiling and 
   });
 });
 
+it("withholds floor and overhead evidence from a stale placement after the slab moves", async () => {
+  const moved = (id: string) => {
+    const slab = model.elements[id];
+    if (slab?.kind !== "slab") throw new Error("Expected a native slab");
+    return { ...slab, outline: slab.outline.map(({ x, y }) => ({ x: x + 10000, y })) };
+  };
+  const edited = { ...model, elements: { ...model.elements, floor: moved("floor"), structure: moved("structure") } };
+  expect(await run(edited, probe)).toMatchObject({
+    floorSlab: { status: "not_checked", sourceId: "floor", reason: expect.stringContaining("outline") },
+    structureSlab: { status: "not_checked", sourceId: "structure", reason: expect.stringContaining("outline") },
+    ceiling: { status: "measured" },
+  });
+});
+
 it("refuses a point outside the current room and never measures a remembered outline after it opens", async () => {
   expect(await run(model, { ...probe, at: at(8, 2) })).toMatchObject({ status: "not_checked", sourceId: "room", reason: expect.stringContaining("inside") });
   const room = model.elements.room;

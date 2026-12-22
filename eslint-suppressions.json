@@ -2969,7 +2969,7 @@
   },
   "packages/bim-script/src/floor-finish-coverage.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
+      "count": 2
     }
   },
   "packages/bim-script/src/kit-anchorage.ts": {
