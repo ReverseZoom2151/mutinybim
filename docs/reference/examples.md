@@ -16843,7 +16843,7 @@ export default defineScript({
 
 ## Coil load with a ceiling plenum return
 
-An open office served by a rooftop unit whose type says where its cooling coil is. As placed, the unit asks where its return air comes from. Once its return port is marked open to the ceiling plenum with parts.setConnectorDisposition, mechanical.designDayLoads gives its coil load: rooms, outdoor air and fan heat at one hour. Ducting the return to grilles gives the same load.
+An open office served by a rooftop unit whose type says where its cooling coil is. As placed, the unit asks where its return air comes from. Once its return port is marked open to the ceiling plenum with parts.setConnectorDisposition, mechanical.designDayLoads gives its coil load: rooms, outdoor air and fan heat at one hour. Ducting the return to grilles gives the same load. Compare dedicated outdoor air to the room and to the return.
 
 Run it: `npm run example -- plenum-return-coil-load --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/plenum-return-coil-load.ts`](../../packages/bim-script/examples/plenum-return-coil-load.ts).
 
@@ -16925,6 +16925,25 @@ export default defineScript({
     read("As placed");
     parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "Open to the ceiling plenum" });
     read("With the return open to the ceiling plenum");
+
+    // Alternative to the RTU intake, with no outdoor air counted a second time.
+    // Room air equal to the fresh dry-air mass leaves the building.
+    const day = building.siteLocation(ctx).designConditions.find(d => d.id === "summer-0.4-enth");
+    if (day) {
+      for (const destination of ["room", "return"] as const) {
+        const study = mechanical.outdoorAirDelivery(ctx, {
+          spaceId: office, conditionId: day.id, destination,
+          room: { dryBulbC: 24, relativeHumidity: 0.5 }, primaryDryAirKgPerS: 1, fanHeatW: 600,
+          supply: { dryAirKgPerS: 0.2, leaving: { dryBulbC: 17, relativeHumidity: 0.65 } },
+        });
+        const row = study.netPeak;
+        ctx.report("Fixed-flow alternative, dedicated outdoor air to " + destination, {
+          primaryDryAirKgPerS: 1, outdoorDryAirKgPerS: row.exhaustKgPerS, fanHeatW: study.fanHeatW,
+          hour: row.hour, roomW: row.spaceLoad.totalW, residualW: row.residual.totalW,
+          warnings: row.warnings, inletC: row.inletDryBulbC, coilW: row.coil.totalW, upstreamW: row.upstream.totalW, netW: row.netW,
+        });
+      }
+    }
   },
 });
 ```
@@ -19656,6 +19675,30 @@ export default defineScript({
 });
 ```
 
+## Resolve sheet numbers before titles
+
+Previews two temporary sheets. DEMO-B selects the numbered sheet even when the first title matches.
+
+Run it: `npm run example -- resolve-sheet-number --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/resolve-sheet-number.ts`](../../packages/bim-script/examples/resolve-sheet-number.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Demonstrate sheet lookup with two temporary sheets." },
+  run(ctx) {
+    const title = documents.sheet(ctx, { number: "DEMO-A", name: "DEMO-B" });
+    const number = documents.sheet(ctx, { number: "DEMO-B", name: "Number wins" });
+    const selected = documents.renderSheet(ctx, " demo-b ");
+    ctx.report("Sheet number before title", { title, number, selected: selected.targetId });
+  },
+});
+```
+
 ## Wall-to-roof junctions
 
 Checks an uncovered span in plan with checks.clashReport({ types: ["junctions"] }) and verifies the repair, then shows a wall bound to a gable roof peaking under its off-centre ridge.
@@ -21702,7 +21745,7 @@ export default defineScript({
 
 ## Read what an apply would really do
 
-Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's sample, the move in words (`moved 609.6 mm in y`). The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w as `moved 609.6 mm in x`; decline it and nothing changes.
+Draws two sample walls on Level 1. Run again with `rework` on, it moves the first wall 2 ft and deletes the second, then reports `ctx.consequences()`: added, changed and deleted counts, the families (DELETES first, then the move as geometry) and each changed element's sample, the move along y in the model’s units. The same reading comes from the staged steps and the model, not the run's label, and is what the preview's `consequences` and the person's approval show. With `showcase` on, it stages a rework of the Showcase print room under the label "Tidy the print room" (G-705): the preview still lists DELETES for wall w-l1-print-s and its door, and the move of w-l1-print-w along x; decline it and nothing changes.
 
 Run it: `npm run example -- apply-consequences`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/apply-consequences.ts`](../../packages/bim-script/examples/apply-consequences.ts).
 
@@ -21710,8 +21753,8 @@ Run it: `npm run example -- apply-consequences`, or paste it to an assistant con
 // SPDX-License-Identifier: Apache-2.0
 // Read what an apply would really do before it is offered for approval. ctx.consequences() reads the
 // staged steps and the working copy, never the label: added, changed and deleted elements by family
-// (delete, export, sign-off, geometry, property, create), a short sample (a move in words such as
-// "moved 609.6 mm in y", other values before → after), and flags for deletes, file exports and bulk
+// (delete, export, sign-off, geometry, property, create), a short sample (moves with
+// lengths in the model’s units, other values before → after), and flags for deletes, file exports and bulk
 // changes. The preview's `consequences` and the person's approval show
 // the same summary. Run it once to draw two sample walls; run it again with rework to move the first
 // wall and delete the second, and read the delete flag before you ask for approval. With showcase on, it

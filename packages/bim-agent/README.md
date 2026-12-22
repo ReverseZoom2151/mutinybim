@@ -11,7 +11,9 @@ tool call.
   their public exports (`__tests__/layer-guard.test.ts`).
 - **No new MCP tool.** It is a caller of the core pack. It never offers the
   legacy pack switch, and refuses a server with more than the core budget.
-- **Private for now** (`"private": true`).
+- **Installation.** Releases with publishing enabled include this package.
+  Follow the [GitHub Packages setup](https://github.com/permitzip/mutinybim/blob/main/docs/RELEASING.md#installing-the-packages)
+  and use a TypeScript loader such as `tsx` or a bundler.
 
 ## Use
 
@@ -111,20 +113,28 @@ shorten the latest one. Retries still count as AI calls.
 When two steps in a row fail the same way and nothing new succeeds (no clean
 check, preview or landed apply), the next request also asks the LLM for a
 revised plan in at most eight lines (done, remaining, what changes), listing
-what the run knows is left: failing checks first, then edits not applied, then
-polish. No extra call is made; each plan is kept in the result's `replans`,
-and a run replans at most `maxReplans` times (default 2).
-A problem the LLM cannot fix by writing a better script (a core tool returning the same error
-on three consecutive calls, an AI endpoint it cannot reach, a kit
-reference that is not there) stops the run (`reason: "problem"`, or `"error"`
-for the AI or `"refused"` for a declined request) instead of retrying until the step limit: the result lists it in
-`problems: [{ kind, what }]` (deduplicated, at most five, keys and tokens cut
-out) and the summary ends with one plain line, "The agent hit a problem: …".
-A script runner failure counts even when the server returns ordinary JSON.
-A refused script step can still be corrected.
-The third failure stops the rest of that batch. Any successful tool call,
-different tool or changed error interrupts the count. Common credentials
-are redacted in diagnostics before they enter the transcript.
+what the run knows is left. Failing checks come first, then unapplied edits,
+then polish. Each revised plan appears in the result’s `replans`. The run
+allows up to `maxReplans` revised plans (default 2, zero disables replanning).
+Every AI call still counts toward `maxSteps`.
+
+Three consecutive calls to the same core tool with the same error stop the
+rest of that batch. If that streak has already prompted a revised plan or
+the replan budget is spent, the run stops. Otherwise the next request asks
+for one revised plan and the next identical failure stops the run. A success,
+different tool or changed error breaks the streak. Only calls sent to a tool
+count. A local refusal, such as a request for another model, leaves the
+streak unchanged. A script runner failure counts even when the server returns
+ordinary JSON. A refused script step can still be corrected.
+
+Persistent tool failures and missing kit references stop the run with reason
+`problem`. An unavailable AI endpoint returns `error`, and a provider refusal
+returns `refused`. The result’s `problems` list keeps up to five distinct
+entries with `kind` and `what` fields. The loop removes common credentials
+from diagnostics before they enter the transcript and adds a short explanation
+to the summary when a problem stops the run. If the run ends before a tool
+succeeds after three identical failures, the summary keeps that diagnostic
+even if the AI ran out of steps or budget while revising its plan.
 
 ## Approval
 
