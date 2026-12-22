@@ -6,7 +6,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA, Ifc4ArchitectureRefusal, exportIfc, exportIfc4Architecture } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, canonicalJson, compareSheetNumbers, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
-import { renderScriptRequests } from "@permitzip/bim-mcp";
+import { extractErrorLineNumber, renderScriptRequests } from "@permitzip/bim-mcp";
 import { runExample, runScriptThroughCoreTools, type CoreToolRun } from "@permitzip/bim-mcp/examples";
 import { parseArgs as parseMcpArgs, startCli, starterModel, startInMemoryModelServer, type LocalPacksFactory } from "@permitzip/bim-mcp/local";
 import { evaluateClashReport, KIT_EXAMPLES, kitExample } from "@permitzip/bim-script";
@@ -283,6 +283,16 @@ async function readScript(io: MutinyIo, p: Parsed) {
   }
 }
 
+/** The local host and its script store close before this output is read.
+ * Keep kit advice, but point session-specific lookups at the user's source. */
+function localStage(body: CoreToolRun["checked"], target: string): CoreToolRun["checked"] {
+  const { script_id: id, fix_hint: _hint, fix_with: _fix, retry_with: _retry, next, ...rest } = body;
+  if (body.status === "ok" || body.status === "previewed" || body.status === "reported" || typeof next !== "string") return rest;
+  if (typeof id !== "string" || !next.includes(JSON.stringify(id))) return { ...rest, next };
+  const line = typeof body.message === "string" ? extractErrorLineNumber(body.message) : null;
+  return { ...rest, next: `Inspect ${JSON.stringify(target)}${line ? ` at line ${line}` : ""}.` };
+}
+
 /** "\n    next: …" when an answer names the one step that fixes it (the kit's `next` convention). */
 function nextLine(value: unknown): string {
   const next = typeof value === "object" && value !== null ? (value as { next?: unknown }).next : undefined;
@@ -318,11 +328,16 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const { source, values, apply } = await readScript(io, p);
   const file = p.named.get("model") ?? "";
   const model = await readModel(io, file);
-  const run = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply, values, acceptReports: true });
-  // apply_with and a preview's next tell an agent which tool to call; here --apply is that step.
-  // A refused run keeps next: the step that fixes it.
-  const { apply_with: _applyWith, next: previewNext, ...previewed } = run.preview ?? {};
-  const preview = run.preview?.status === "previewed" || run.preview?.status === "reported" || previewNext === undefined ? previewed : { ...previewed, next: previewNext };
+  const result = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply, values, acceptReports: true });
+  const target = p.positional[0] ?? "the local script";
+  const run = {
+    ...result,
+    checked: localStage(result.checked, target),
+    preview: result.preview && localStage(result.preview, target),
+    applied: result.applied && localStage(result.applied, target),
+  };
+  // apply_with tells an MCP caller which tool to call. Locally --apply is that step.
+  const { apply_with: _applyWith, ...preview } = run.preview ?? {};
   if (preview.kind === "part_types" && preview.status === "previewed") {
     const message = "This script creates library parts. Open Library → New part → Script to review and save them. The model file is unchanged.";
     out({ ...preview, status: apply ? "refused" : "previewed", file, message, nothing_changed: true }, message);

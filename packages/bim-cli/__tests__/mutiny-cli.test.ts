@@ -240,6 +240,22 @@ describe("mutiny run: check, preview, then --apply", () => {
     expect(readFileSync(file, "utf8")).toBe(before);
   }, 60_000);
 
+  it("points runtime refusals to the local source line after the script host closes", async () => {
+    const file = at("runtime.model.json");
+    const source = at("runtime.ts");
+    expect((await mutiny("new", file)).code).toBe(0);
+    writeFileSync(source, ONE_WALL.replace('ctx.label("One wall on Level 1");', 'throw new Error("Inspect this line");'));
+    const before = readFileSync(file, "utf8");
+    const advice = `Inspect ${JSON.stringify(source)} at line 7.`;
+    const human = await mutiny("run", source, "--model", file);
+    expect(human.code).toBe(1);
+    expect(human.out).toContain(`next: ${advice}`);
+    const structured = await mutiny("run", source, "--model", file, "--json");
+    expect(json(structured)).toMatchObject({ status: "failed", preview: { next: advice }, nothing_changed: true });
+    expect(human.out + structured.out).not.toMatch(/script_id|bim_script_reference/);
+    expect(readFileSync(file, "utf8")).toBe(before);
+  }, 60_000);
+
   it("takes an example by name", async () => {
     await mutiny("new", at("riser.model.json"));
     const r = await mutiny("run", "plumbing-riser", "--model", at("riser.model.json"), "--apply", "--json");
