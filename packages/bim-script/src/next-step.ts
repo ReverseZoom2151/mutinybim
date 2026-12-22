@@ -34,11 +34,11 @@ export const NEXT_STEP = {
   /** A library script the caller can't find. */
   listLibrary: 'bim_script_reference({ library: "list" })',
   /** An apply with nothing previewed. */
-  previewFirst: "bim_run_script with the script, then bim_apply_output with its apply_with.args unchanged",
+  previewFirst: "Preview with bim_run_script and review its output. Before saving, follow the preview’s approval requirements and use the tool it names.",
   /** A part-library script sent to bim_apply_output. */
-  savePartTypes: "bim_save_part_type with the preview's apply_with.args unchanged",
+  savePartTypes: "After review and approval, use bim_save_part_type with the preview's apply_with.args. For an inline script, also fill save_as (key, name, version).",
   /** A model-editing script sent to bim_save_part_type. */
-  applyEdits: "bim_apply_output with the preview's apply_with.args unchanged",
+  applyEdits: "After review and approval, use bim_apply_output with the preview's apply_with.args unchanged",
   /** An outside client's output without provenance. */
   outsideProvenance: "provenance: { script_hash, kit_version, client }",
   /** An outside client's output asks every time. */
@@ -62,7 +62,7 @@ export function runValuesNext(ctx: string, values: string): string {
 
 /** A parameter with no default and no value. */
 export function parameterValueNext(name: string): string {
-  return `bim_run_script values: { ${JSON.stringify(name)}: <value> }, or a default for ${name} in parameters`;
+  return `bim_run_script values: { ${JSON.stringify(name)}: <value> }, or a default in parameters`;
 }
 
 /** Send the reads the script declares. */
@@ -100,29 +100,23 @@ export function findIdNext(ids: readonly string[]): string {
   return first === undefined ? "ctx.model.find(<id>)" : `ctx.model.find(${JSON.stringify(first)})`;
 }
 
-/** The kernel's words for a requested ID that is taken (`<id> already exists; choose a new id`). */
-export const ID_TAKEN_WORDS = "already exists; choose a new id";
+/** Why the script runner or the full-model check refused a specific requested ID.
+ * Never infer a remedy from prose: names, notes and rethrown messages are editable. */
+export interface RefusalRepair {
+  /** `use_fresh_id`: a requested ID collides in this script. `add_to_reads`: the request omitted the target. `check_id`: the script could not find a record. */
+  readonly action: "use_fresh_id" | "add_to_reads" | "check_id";
+  readonly element_ids: readonly string[];
+}
 
-/** What a creation refusal adds when the existing ID was outside the script's reads (check.ts). */
-export const UNSEEN_EXISTING_ID_WORDS = "This ID wasn't in the script's reads.";
-
-/**
- * The `next` step for a kernel refusal outside the script (bim_run_script,
- * bim_check_output, bim_apply_output), from the refusal's code, IDs and
- * message. Only refusals with one fixed step have one, as in the in-script
- * repair hint: a taken requested ID the script could see takes a fresh ID,
- * and one it could not see is checked through reads.ids first (a taken
- * name or a copy collision, also already_exists, gets none);
- * element_not_found is looked up by ID, never replaced. wrong_kind,
- * invalid_value, unsupported_geometry and the others say what the request
- * needs in their message, and get no `next`.
- */
-export function kernelRefusalNext(code: string | undefined, elementIds: readonly string[], message = ""): string | undefined {
-  if (code === "already_exists") {
-    // A taken name, a removed element's id or a copy collision is also already_exists: only a taken requested ID has a fixed step.
-    if (!message.includes(ID_TAKEN_WORDS)) return undefined;
-    return message.includes(UNSEEN_EXISTING_ID_WORDS) && elementIds.length > 0 ? readIdsNext(elementIds) : freshIdNext();
+/** Produce advice from the refusal's typed evidence only. Ignore unrelated
+ * IDs, incompatible actions and unknown refusals from older runner versions. */
+export function kernelRefusalNext(code: string | undefined, elementIds: readonly string[], repair?: RefusalRepair): string | undefined {
+  if (repair) {
+    const ids = repair.element_ids;
+    if (!ids.length || !ids.every(id => elementIds.includes(id))) return undefined;
+    if (repair.action === "add_to_reads" && (code === "already_exists" || code === "element_not_found")) return readIdsNext(ids);
+    if (repair.action === "use_fresh_id" && code === "already_exists" && ids.length === 1 && elementIds.length === 1) return freshIdNext();
+    if (repair.action !== "check_id") return undefined;
   }
-  if (code === "element_not_found") return findIdNext(elementIds);
-  return undefined;
+  return code === "element_not_found" && elementIds.length ? findIdNext(elementIds) : undefined;
 }

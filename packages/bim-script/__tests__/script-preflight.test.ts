@@ -53,7 +53,7 @@ describe("scriptPreflight: the manifest, checked from the source with defineScri
     expect(low.findings).toEqual([{ line: 5, rule: "parameters", message: expect.stringMatching(/^Width \(width\) is 0\.0508, below the minimum 0\.152\d* \(SI\)\.$/) }]);
     const required = scriptPreflight(script('{ name: { type: "text", label: "Name" } }', '    ctx.report("n", values.name);'));
     expect(required.findings).toEqual([]);
-    expect(required.warnings).toEqual([{ line: 5, rule: "parameters", message: "Name (name) needs a value: it has no default. Give it in bim_run_script's values, or give it a default.", next: 'bim_run_script values: { "name": <value> }, or a default for name in parameters' }]);
+    expect(required.warnings).toEqual([{ line: 5, rule: "parameters", message: "Name (name) needs a value: it has no default. Give it in bim_run_script's values, or give it a default.", next: 'bim_run_script values: { "name": <value> }, or a default in parameters' }]);
   });
 
   it("parameters written as anything but plain values are left for the run (no false finding)", () => {

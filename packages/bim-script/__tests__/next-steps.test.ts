@@ -10,7 +10,6 @@ import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type M
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
   NEXT_STEP,
-  UNSEEN_EXISTING_ID_WORDS,
   defineScript,
   kernelRefusalNext,
   kitUseWarnings,
@@ -87,7 +86,7 @@ describe("next-steps: parameters and provenance", () => {
   it("a parameter with no default names the values to send, by name", () => {
     const source = script("").replace("  parameters: {},", '  parameters: { floors: { type: "number", label: "Floors" } },');
     const { warnings } = scriptPreflight(source);
-    expect(nextOf(warnings, "no default")).toBe('bim_run_script values: { "floors": <value> }, or a default for floors in parameters');
+    expect(nextOf(warnings, "no default")).toBe('bim_run_script values: { "floors": <value> }, or a default in parameters');
   });
 
   it("an edit with no Storybook note on a strict-provenance model names ctx.note", () => {
@@ -98,15 +97,21 @@ describe("next-steps: parameters and provenance", () => {
 
 describe("next-steps: kernel refusals outside the script", () => {
   it("already_exists on an ID the script could see takes a fresh ID", () => {
-    expect(kernelRefusalNext("already_exists", ["level-1"], "level-1 already exists; choose a new id")).toBe('ctx.id("<prefix>") as the id of a new element');
+    expect(kernelRefusalNext("already_exists", ["level-1"], { action: "use_fresh_id", element_ids: ["level-1"] })).toBe('ctx.id("<prefix>") as the id of a new element');
   });
 
   it("already_exists on an ID outside the reads checks it through reads.ids first", () => {
-    expect(kernelRefusalNext("already_exists", ["w-1"], `w-1 already exists; choose a new id. ${UNSEEN_EXISTING_ID_WORDS} Check the ID with reads.ids`)).toBe('reads: { ids: ["w-1"] }');
+    expect(kernelRefusalNext("already_exists", ["w-1"], { action: "add_to_reads", element_ids: ["w-1"] })).toBe('reads: { ids: ["w-1"] }');
   });
 
   it("a taken name is already_exists too, and has no next: a fresh ID would not fix it", () => {
-    expect(kernelRefusalNext("already_exists", ["level-1"], "There is already a level named Level 1")).toBeUndefined();
+    expect(kernelRefusalNext("already_exists", ["level-1"])).toBeUndefined();
+  });
+
+  it("never discloses an unrelated ID or infers a fix from words in a name", () => {
+    expect(kernelRefusalNext("element_not_found", ["L1"], { action: "add_to_reads", element_ids: ["private"] })).toBeUndefined();
+    expect(kernelRefusalNext("already_exists", ["already exists; choose a new id"])).toBeUndefined();
+    expect(kernelRefusalNext("element_not_found", [])).toBeUndefined();
   });
 
   it("element_not_found looks the ID up and never replaces it", () => {
@@ -149,6 +154,6 @@ describe("next-steps: the in-script repair hint carries the same next", () => {
     const err = await caught((ctx) => ctx.edit({ type: "create_level", levelId: "L1", name: "Again", elevationMm: 3000 }));
     const hint = scriptRefusalOf(err, { repairHint: true })?.repair_hint;
     expect(hint?.action).toBe("use_fresh_id");
-    expect(hint?.next).toBe(kernelRefusalNext("already_exists", ["L1"], "L1 already exists; choose a new id"));
+    expect(hint?.next).toBe(kernelRefusalNext("already_exists", ["L1"], { action: "use_fresh_id", element_ids: ["L1"] }));
   });
 });

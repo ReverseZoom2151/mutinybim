@@ -1,20 +1,22 @@
 import { z } from "zod";
-import { findIdNext, freshIdNext, readIdsNext } from "./next-step";
+import { findIdNext, freshIdNext, readIdsNext, type RefusalRepair } from "./next-step";
 
 /** The kernel's refusal code and named element IDs, beside the original message. */
 export const scriptRefusalSchema = z.object({
   kernel_code: z.string().min(1),
   element_ids: z.array(z.string()),
+  // The child can identify a remedy, never provide arbitrary instructions to the host.
+  repair: z.object({
+    action: z.enum(["use_fresh_id", "add_to_reads", "check_id"]),
+    element_ids: z.array(z.string()).min(1).max(8),
+  }).optional(),
 });
 
 /**
  * One fixed next step for a known refusal, at the saved revision the script read.
  * A hint is advice for the script's author. Nothing retries or edits on its behalf.
  */
-export interface ScriptRepairHint {
-  /** `use_fresh_id`: a requested ID collides in this script. `add_to_reads`: the request omitted the target. `check_id`: the script could not find a record. */
-  readonly action: "use_fresh_id" | "add_to_reads" | "check_id";
-  readonly element_ids: readonly string[];
+export interface ScriptRepairHint extends RefusalRepair {
   /** The saved model revision the script read when the edit was refused. */
   readonly revision: number;
   readonly text: string;

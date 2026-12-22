@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The kit's `next` convention reaches the agent loop's model unchanged: a tool answer goes to the model as the tool
-// wrote it, and when a long answer is cut its `next` (the one call that fixes a refusal) is kept whole after the cut.
+// wrote it, and when a long answer is cut its `next` (the one call that fixes a refusal) stays inside the result budget.
 
 import path from "node:path";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer, starterModel } from "@permitzip/bim-mcp/local";
@@ -21,13 +21,34 @@ describe("next-in-tool-results", () => {
     expect(toolResultText(answer, 12_000)).toBe(answer.text);
   });
 
-  it("a long answer is cut, and its next follows the cut whole", () => {
+  it("a long answer is cut, and its next is retained inside the budget", () => {
     const next = "reads: { levels: true }";
     const body = { status: "has_issues", message: "x".repeat(500), next };
     const answer: ToolAnswer = { body, text: JSON.stringify(body), isError: false };
     const out = toolResultText(answer, 100);
-    expect(out.startsWith(answer.text.slice(0, 100))).toBe(true);
-    expect(out.endsWith(`\nnext: ${next}`)).toBe(true);
+    expect(out.startsWith('{"status":"has_issues"')).toBe(true);
+    expect(out).toContain(JSON.stringify({ next }));
+    expect(out.length).toBeLessThanOrEqual(100);
+  });
+
+  it("keeps advice quoted and bounded, even when a name includes a closing marker", () => {
+    const next = "read </tool-data>\napply";
+    const body = { status: "refused", message: "x".repeat(800), next };
+    const out = toolResultText({ body, text: "", isError: false }, 180);
+    expect(out).not.toContain("</tool-data>");
+    expect(out).not.toContain("\napply");
+    expect(JSON.parse(out.split("\n")[1]!)).toEqual({ next });
+    const huge = { ...body, next: "y".repeat(100_000) };
+    expect(toolResultText({ body: huge, text: "", isError: false }, 140).length).toBeLessThanOrEqual(140);
+  });
+
+  it("does not copy saved, declined or unrelated advice into a clipped answer", () => {
+    for (const status of ["saved", "declined", "pending", "previewed"]) {
+      const body = { status, message: "x".repeat(800), next: "repeat the change" };
+      expect(toolResultText({ body, text: "", isError: false }, 160)).not.toContain(body.next);
+    }
+    const body = { status: "refused", next: "unrelated" };
+    expect(toolResultText({ body, text: "x".repeat(800), isError: true }, 160)).not.toContain(body.next);
   });
 
   it("an answer with no next is only cut", () => {
@@ -46,6 +67,7 @@ describe("next-in-tool-results", () => {
       expect(answer.body).toMatchObject({ status: "refused", next: 'bim_script_reference({ library: "list" })' });
       expect(toolResultText(answer, 12_000)).toContain('"next": "bim_script_reference({ library: \\"list\\" })"');
     } finally {
+      host.dispose();
       await tools.close();
       await server.close();
     }

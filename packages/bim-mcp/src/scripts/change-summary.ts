@@ -87,6 +87,7 @@ export function branchActionChange(output: Extract<ScriptOutput, { kind: "branch
 /** A batch the kernel refuses on the head: its words, and beside them its code and the elements it named. */
 export interface ScriptChangeRefusal {
   readonly refused: string;
+  readonly next?: string;
   readonly kernel_code: string;
   readonly element_ids: readonly string[];
 }

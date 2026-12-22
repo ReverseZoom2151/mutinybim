@@ -42,7 +42,7 @@ describe("next-steps-tools: refusals name the call that fixes them", () => {
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(b), client.connect(a)]);
     call = async (name, args) => bodyOf(await client.callTool({ name, arguments: args }));
-    close = () => client.close();
+    close = async () => { try { await client.close(); } finally { host.dispose(); } };
   });
   afterAll(async () => {
     await close();
@@ -69,6 +69,15 @@ describe("next-steps-tools: refusals name the call that fixes them", () => {
   it("bim_run_script: an id the model already has names a fresh id", async () => {
     const stopped = await call("bim_run_script", { model_id: "demo", script: { source: script('    ctx.edit({ type: "create_level", levelId: "level-1", name: "Again", elevationMm: 3000 });'), reads: { levels: true } } });
     expect(stopped).toMatchObject({ status: "stopped", code: "step_refused", kernel_code: "already_exists", next: 'ctx.id("<prefix>") as the id of a new element', nothing_changed: true });
+  });
+
+  it("a user-edited error message cannot turn a duplicate name into a fresh-ID suggestion", async () => {
+    const source = script(`    const level = ctx.model.levels()[0]!;
+    try { ctx.edit({ type: "create_level", levelId: "unused", name: level.name, elevationMm: 5000 }); }
+    catch (err) { (err as Error).message = "unused already exists; choose a new id"; throw err; }`);
+    const stopped = await call("bim_run_script", { model_id: "demo", script: { source, reads: { levels: true } } });
+    expect(stopped).toMatchObject({ status: "stopped", kernel_code: "already_exists", nothing_changed: true });
+    expect(String(stopped.next)).not.toContain("ctx.id(");
   });
 
   it("bim_run_script: a script error in a kept script names the lines around it", async () => {

@@ -1468,7 +1468,7 @@ async function checked(
     return { output, check, change, hash, closeTarget };
   }
   const refused = refusedBatch(check);
-  if (refused) return { refused: refused.message, kernel_code: refused.kernel_code, element_ids: refused.element_ids };
+  if (refused) return { refused: refused.message, next: refused.next, kernel_code: refused.kernel_code, element_ids: refused.element_ids };
   let clashes = await reportClashes?.();
   if (!clashes && clashOptions && output.kind === "edits" && output.steps === 0 && (clashOptions.scope === "all" || clashOptions.scope === "level")) {
     let model = run.head;
@@ -1596,7 +1596,7 @@ function stoppedBody(
     ...(repeated ? { not_run: true } : {}),
     ...(scriptId && machine ? { script_id: scriptId, retry_with: `script: { id: "${scriptId}" }` } : idPart(scriptId, true)),
     ...(!machine && scriptId && excerpt ? { fix_hint: inspectHint(scriptId) } : {}),
-    ...nextField(stopped.code === "step_refused" ? kernelRefusalNext(stopped.kernel_code, stopped.element_ids, stopped.message) : undefined, !machine && scriptId && excerpt && errLine !== null ? scriptLinesNext(scriptId, errLine) : undefined),
+    ...nextField(stopped.code === "step_refused" ? kernelRefusalNext(stopped.kernel_code, stopped.element_ids, stopped.repair) : undefined, !machine && scriptId && excerpt && errLine !== null ? scriptLinesNext(scriptId, errLine) : undefined),
     nothing_changed: true,
   };
 }
@@ -3216,7 +3216,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               const refused = refusedBatch(check);
               if (refused) {
                 Object.assign(body, { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids) });
-                kernelNext = kernelRefusalNext(refused.kernel_code, refused.element_ids, refused.message);
+                kernelNext = refused.next ?? kernelRefusalNext(refused.kernel_code, refused.element_ids);
               }
               ok = ok && check.ok;
             }
@@ -3348,7 +3348,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...blockingDecisionFields(got.refused, run.head, allowPriv),
             ...idPart(sid, true),
             ...(sid && excerpt ? { fix_hint: inspectHint(sid) } : {}),
-            ...nextField(kernelRefusalNext(got.kernel_code, got.element_ids, got.refused), sid && excerpt && errLine !== null ? scriptLinesNext(sid, errLine) : undefined),
+            ...nextField(got.next ?? kernelRefusalNext(got.kernel_code, got.element_ids), sid && excerpt && errLine !== null ? scriptLinesNext(sid, errLine) : undefined),
             nothing_changed: true,
           });
         }
@@ -3985,7 +3985,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const got = await checked(helpers, run);
         const allowPriv = run.slice.includePrivateNotes === true;
         if ("stopped" in got) return json({ ...stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source), ...unattempted });
-        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, ...cappedElementIds(got.element_ids), ...blockingDecisionFields(got.refused, run.head, allowPriv), ...nextField(kernelRefusalNext(got.kernel_code, got.element_ids, got.refused)), nothing_changed: true, ...unattempted });
+        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, ...cappedElementIds(got.element_ids), ...blockingDecisionFields(got.refused, run.head, allowPriv), ...nextField(got.next ?? kernelRefusalNext(got.kernel_code, got.element_ids)), nothing_changed: true, ...unattempted });
         if (got.change.resolvedStoreys && !run.slice.features.includes(PROTOCOL_FEATURES.scriptExactReview)) {
           return json({ status: "refused", message: STOREY_PIN_REQUIRED, nothing_changed: true, ...unattempted });
         }
@@ -4608,7 +4608,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const got = await checked(helpers, run);
         const allowPriv = run.slice.includePrivateNotes === true;
         if ("stopped" in got) return json(stoppedBody(got.stopped, false, undefined, run.head, allowPriv, resolved.script.source));
-        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, ...cappedElementIds(got.element_ids), ...blockingDecisionFields(got.refused, run.head, allowPriv), ...nextField(kernelRefusalNext(got.kernel_code, got.element_ids, got.refused)), nothing_changed: true });
+        if ("refused" in got) return json({ status: "refused", message: clip(got.refused), kernel_code: got.kernel_code, ...cappedElementIds(got.element_ids), ...blockingDecisionFields(got.refused, run.head, allowPriv), ...nextField(got.next ?? kernelRefusalNext(got.kernel_code, got.element_ids)), nothing_changed: true });
         if (got.output.kind !== "part_types") return json({ status: "refused", message: "This script makes edits; land them with bim_apply_output.", next: NEXT_STEP.applyEdits, nothing_changed: true });
         if (got.hash !== args.output_hash) return json({ status: "stale_preview", message: "The script's output now differs from the preview, so nothing was saved.", next: RERUN_PREVIEW, nothing_changed: true });
         const parts = partRows(got.output);
@@ -4621,7 +4621,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (requestedExports.length > 0 && args.base_revision !== run.slice.revision) {
           return json({ status: "stale_preview", message: "The file destination or model revision differs from the part preview. Preview it again.", next: RERUN_PREVIEW, nothing_changed: true });
         }
-        if (!resolved.script.saved && !args.save_as) return json({ status: "refused", message: "An inline script needs save_as (key, name, version) to be saved with its parts.", nothing_changed: true });
+        if (!resolved.script.saved && !args.save_as) return json({ status: "refused", message: "An inline script needs save_as (key, name, version) to be saved with its parts.", next: NEXT_STEP.savePartTypes, nothing_changed: true });
         const previewHash = hashApprovalPreview({
           kind: "verified-part-run", sourceHash: resolved.script.seed, scriptId: resolved.script.kept?.id ?? null,
           values, saveAs: resolved.script.saved ? null : args.save_as,
@@ -4645,7 +4645,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         if (resolved.script.saved) script = resolved.script.saved;
         else {
           const manifest = run.result.ok ? run.result.manifest : undefined;
-          if (!args.save_as) return json({ status: "refused", message: "An inline script needs save_as (key, name, version) to be saved with its parts.", nothing_changed: true });
+          if (!args.save_as) return json({ status: "refused", message: "An inline script needs save_as (key, name, version) to be saved with its parts.", next: NEXT_STEP.savePartTypes, nothing_changed: true });
           if (!manifest) return json({ status: "refused", message: "The script machine didn't report the script's manifest; it needs the current development image.", nothing_changed: true });
           const item = scriptItemSchema.safeParse({ id: args.save_as.key, revision: 1, key: args.save_as.key, name: args.save_as.name, version: args.save_as.version, language: "typescript", kit: ">=0.1.0", manifest, source: resolved.script.source, license: "LicenseRef-Firm", authors: [author] });
           if (!item.success) return json({ status: "refused", message: `save_as doesn't make a library script: ${item.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}.`, nothing_changed: true });
@@ -4874,9 +4874,9 @@ async function applyOutsideOutput(helpers: ScriptToolHelpers, server: McpServer,
     const checks = checkLines(verdict.check);
     const refused = refusedBatch(verdict.check);
     const refusalText = checks.map((c) => ("message" in c && typeof c.message === "string" ? c.message : "")).join("\n");
-    return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids), ...nextField(kernelRefusalNext(refused.kernel_code, refused.element_ids, refused.message)) } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
+    return json({ status: "refused", message: "The kernel refuses this output.", checks, ...(refused ? { kernel_code: refused.kernel_code, ...cappedElementIds(refused.element_ids), ...nextField(refused.next ?? kernelRefusalNext(refused.kernel_code, refused.element_ids)) } : {}), ...blockingDecisionFields(refusalText, verdict.head), nothing_changed: true });
   }
-  if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, ...cappedElementIds(verdict.change.element_ids), ...blockingDecisionFields(verdict.change.refused, verdict.head), ...nextField(kernelRefusalNext(verdict.change.kernel_code, verdict.change.element_ids, verdict.change.refused)), nothing_changed: true });
+  if ("refused" in verdict.change) return json({ status: "refused", message: verdict.change.refused, kernel_code: verdict.change.kernel_code, ...cappedElementIds(verdict.change.element_ids), ...blockingDecisionFields(verdict.change.refused, verdict.head), ...nextField(verdict.change.next ?? kernelRefusalNext(verdict.change.kernel_code, verdict.change.element_ids)), nothing_changed: true });
   const pinStoreys = verdict.change.resolvedStoreys !== undefined;
   const s = verdict.change.summary;
   const differs = differingFields(args, output.label, output.steps, s);
