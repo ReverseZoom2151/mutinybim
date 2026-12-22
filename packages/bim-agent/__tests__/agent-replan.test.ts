@@ -1,0 +1,114 @@
+/**
+ * @jest-environment node
+ */
+// SPDX-License-Identifier: Apache-2.0
+//
+// Stall and replan: two steps in a row that fail the same way with nothing new succeeding make the run ask, inside its
+// next request, for a short revised plan; the plan is kept in the result, and a run replans a bounded number of times.
+
+import path from "node:path";
+import { startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
+import { agentAiClient, askPerson, remainingWork, runAgent, startLocalAgent, type AgentTools, type LocalAgent } from "../src";
+import { LEVEL_SCRIPT, RECORDED_ENDPOINT, recordedReplies, resolveSecret, ROUTES, type Turn } from "./recorded";
+
+jest.setTimeout(180_000);
+
+const REPO = path.resolve(__dirname, "../../..");
+const MODEL = "agent-test";
+const ERROR = "The script runner timed out.";
+
+let server: LocalModelServer;
+let agent: LocalAgent;
+
+beforeEach(async () => {
+  server = startInMemoryModelServer();
+  await server.seed(starterModel(MODEL));
+  agent = await startLocalAgent({ server, repoRoot: REPO, approval: () => askPerson(async () => "yes"), runId: "run-replan", agentName: "test agent" });
+});
+
+afterEach(async () => {
+  await agent.close();
+  await server.close();
+});
+
+/** The real core tools, except that the first `times` calls of bim_check_output fail with ERROR. */
+function checkFails(times: number): AgentTools {
+  let left = times;
+  return {
+    ...agent.tools,
+    async call(tool, args, meta) {
+      if (tool === "bim_check_output" && left > 0) {
+        left--;
+        return { body: { message: ERROR }, text: ERROR, isError: true };
+      }
+      return agent.tools.call(tool, args, meta);
+    },
+  };
+}
+
+async function run(turns: readonly Turn[], tools: AgentTools, maxReplans?: number) {
+  const replies = recordedReplies(turns);
+  const ai = agentAiClient({ endpoints: [RECORDED_ENDPOINT], router: { routes: ROUTES }, fetch: replies.fetch, resolveSecret }, agent.state);
+  const result = await runAgent({
+    task: "Add a level called Level 2 at 3.5 m.", modelId: MODEL, ai, tools, state: agent.state, ...(maxReplans !== undefined ? { maxReplans } : {}),
+  });
+  return { result, replies };
+}
+
+/** The text of the last user message in a request. */
+function lastUserText(body: Record<string, unknown>): string {
+  const user = [...(body.messages as { role: string; content: unknown }[])].reverse().find((m) => m.role === "user");
+  return typeof user?.content === "string" ? user.content : JSON.stringify(user?.content);
+}
+
+const check: Turn = { tool: "bim_check_output", args: { script: { source: LEVEL_SCRIPT } } };
+const PLAN = "Done: the script is written.\nRemaining: the check keeps timing out.\nWhat changes: check a smaller script first.";
+
+describe("stall and replan", () => {
+  it("asks for a revised plan inside the next request after two stalled steps, keeps it, and goes on", async () => {
+    const turns: Turn[] = [{ text: "I will check a level script." }, check, check, { text: PLAN }, check, { text: "Checked it." }];
+    const { result, replies } = await run(turns, checkFails(2));
+
+    expect(result).toMatchObject({ status: "done", reason: "finished", message: "Checked it." });
+    // No extra AI call: the plan rode on the request after the second stall.
+    expect(replies.sent).toHaveLength(turns.length);
+    expect(result.steps).toBe(turns.length);
+    const asked = lastUserText(replies.sent[3]!.body);
+    expect(asked).toMatch(/^You are not making progress: the last two steps failed the same way \(The script runner timed out\.\)/);
+    expect(asked).toContain("at most 8 lines");
+    expect(lastUserText(replies.sent[2]!.body)).not.toContain("not making progress");
+
+    expect(result.replans).toEqual([{
+      step: 4, stalledOn: ERROR, plan: PLAN,
+      remaining: [`Failing check: ${ERROR}`, "Polish: finish with a summary of what changed, the revision, and anything left open."],
+    }]);
+    expect(result.toolCalls.map((c) => c.ok)).toEqual([false, false, true]);
+  });
+
+  it("replans at most maxReplans times, and cuts a long plan to eight lines", async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join("\n");
+    const turns: Turn[] = [{ text: "Plan." }, check, check, { text: long }, check, check, check, check, { text: "The checker keeps timing out; nothing changed." }];
+    const { result, replies } = await run(turns, checkFails(99), 1);
+
+    expect(result).toMatchObject({ status: "done", message: "The checker keeps timing out; nothing changed." });
+    expect(result.replans).toHaveLength(1);
+    expect(result.replans[0]!.plan.split("\n")).toHaveLength(8);
+    expect(replies.sent.filter((s) => lastUserText(s.body).startsWith("You are not making progress"))).toHaveLength(1);
+  });
+
+  it("does not replan when steps fail differently or something succeeds between them", async () => {
+    const turns: Turn[] = [{ text: "Plan." }, check, check, check, check, { text: "Checked it." }];
+    const { result } = await run(turns, checkFails(1));
+    expect(result).toMatchObject({ status: "done", message: "Checked it.", replans: [] });
+  });
+
+  it("orders what is left: failing checks, then other failing calls, then edits not applied, then polish", () => {
+    expect(remainingWork(
+      [{ tool: "bim_run_script", failure: "stale" }, { tool: "bim_check_output", failure: "2 findings: no level" }],
+      ["the latest preview"],
+    )).toEqual([
+      "Failing check: 2 findings: no level", "Failing bim_run_script: stale", "Apply the edit: the latest preview",
+      "Polish: finish with a summary of what changed, the revision, and anything left open.",
+    ]);
+  });
+});
