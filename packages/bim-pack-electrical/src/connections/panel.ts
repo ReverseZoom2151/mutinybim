@@ -1,6 +1,7 @@
 import { spaceOf } from "@permitzip/bim-kernel/spaces";
 import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
 import { electricalLinkDesign } from "../catalog/feeder-types";
+import { electricalLoadOf } from "./loads";
 import { electricalAdapter } from "./adapter";
 import { distributionOf, electricalConnectorIds, electricalConnectorOf, electricalName, feedsDistribution, phaseOfSlot, voltageSystemLabel, PHASE_NAMES, type DistributionKind } from "./systems";
 
@@ -99,6 +100,13 @@ export function connectorLoadVa(elements: Elements, part: PartInstance, connecto
   if (!type) return null;
   const c = resolveConnectors(type.definition, part.values).find((x) => x.id === connector);
   return typeof c?.flow === "number" && Number.isFinite(c.flow) && c.flow > 0 ? c.flow : null;
+}
+
+/** Use the circuit's member load once linked, otherwise the connector's declared VA. */
+export function deviceLoadVa(elements: Elements, part: PartInstance, connector: string, link: ServiceLink | null): number | null {
+  if (!link) return connectorLoadVa(elements, part, connector);
+  const load = electricalLoadOf(elements, link, { elementId: part.id, connector }, memberName(elements, part));
+  return load.va > 0 ? load.va : null;
 }
 
 /** How a device or piece of equipment is named in circuit lists: its mark, else its family. */
@@ -293,7 +301,7 @@ export function electricalConnections(elements: Elements, partId: string): Elect
       voltage: demand?.voltage ?? null,
       ...(demand?.ratings ? { ratedVoltages: demand.ratings } : {}),
       poles: demand?.poles ?? null,
-      loadVa: d ? null : connectorLoadVa(elements, part, connector),
+      loadVa: d ? null : deviceLoadVa(elements, part, connector, link),
       circuit: link ? { linkId: link.id, name: serviceLinkName(elements, link), sourceId: link.source.elementId, sourceName: src ? electricalName(elements, src) : link.source.elementId } : null,
     };
   });
