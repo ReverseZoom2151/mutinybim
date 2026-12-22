@@ -399,7 +399,8 @@ async function runLoop(options: AgentOptions, offered: Set<string>): Promise<Loo
             // never dispatch calls (even a previously previewed apply) here.
             const rewrite = await call(AGENT_TASK_CLASSES.review, { toolChoice: "none" });
             if ("status" in rewrite) return { ...rewrite, message: `${rewrite.message}\n\n${message}` };
-            if (!rewrite.toolCalls.length && rewrite.finish === "stop" && rewrite.text.trim() && !overstatesSaves(rewrite.text, applies, library)) {
+            if (!rewrite.toolCalls.length && rewrite.finish === "stop" && rewrite.text.trim() &&
+                !readRequestsIn(rewrite.text) && !overstatesSaves(rewrite.text, applies, library)) {
               message = rewrite.text;
             }
           }

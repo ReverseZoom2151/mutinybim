@@ -55,3 +55,9 @@ it("keeps earlier library and unconfirmed save receipts after three cut-off repl
   expect(pending.message).toContain("unconfirmed");
   expect(pending.message).not.toContain("Nothing landed");
 });
+
+it("keeps an internal read request out of a terminal summary correction", async () => {
+  const result = await run([{ text: "Added Level 2." }, { text: "read r1 12000" }], {});
+  expect(result.message).toBe("Recorded outcome: no apply was made, so nothing was saved.");
+  expect(result.toolCalls).toEqual([]);
+});
