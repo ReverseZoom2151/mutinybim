@@ -23,24 +23,35 @@ export const DEFAULT_MAX_REPLANS = 2;
 export const REPLAN_LINES = 8;
 const FAILURE_CHARS = 300;
 
-/** Plain words for one failure, short enough to repeat in a request. */
+/** Bounded comparison key only. Never promote tool text into a user instruction. */
 export function failureWords(text: string): string {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > FAILURE_CHARS ? `${t.slice(0, FAILURE_CHARS - 1)}…` : t;
+}
+
+// The detailed error is already available in the tool response. Keep only
+// fixed descriptions in replans, even for an unknown tool supplied by the model.
+function label(failure: string): string {
+  return /\b(?:timeout|timed out)\b/i.test(failure)
+    ? "The tool timed out." : "Review the latest tool failure.";
+}
+
+function knownTool(tool: string): string {
+  return Object.values(AGENT_TOOLS).find((name) => name === tool) ?? "tool";
 }
 
 /** Watches each step for progress: a step stalls when a tool failed and nothing new succeeded. */
 export class StallWatch {
   private readonly failing = new Map<string, string>();
   private previous: string | null = null;
-  private failure: string | null = null;
+  private failure: { tool: string; key: string } | null = null;
   private progress = false;
 
   /** One tool answer of the current step: its failure (null: it did not fail), and whether it moved the task on. */
   see(tool: string, failure: string | null, progress: boolean): void {
     if (failure !== null) {
       this.failing.set(tool, failure);
-      this.failure = failure;
+      this.failure = { tool, key: failure };
     } else {
       this.failing.delete(tool);
     }
@@ -50,8 +61,9 @@ export class StallWatch {
   /** Ends a step: the repeated failure when this step and the one before both failed the same way with no progress. */
   endStep(): string | null {
     const stalled = !this.progress && this.failure !== null ? this.failure : null;
-    const repeated = stalled !== null && stalled === this.previous ? stalled : null;
-    this.previous = repeated === null ? stalled : null; // a replan starts the count again
+    const key = stalled && JSON.stringify([stalled.tool, stalled.key]);
+    const repeated = stalled && key === this.previous ? label(stalled.key) : null;
+    this.previous = repeated === null ? key : null; // a replan starts the count again
     this.failure = null;
     this.progress = false;
     return repeated;
@@ -59,7 +71,7 @@ export class StallWatch {
 
   /** The tools whose latest answer failed. */
   failures(): { readonly tool: string; readonly failure: string }[] {
-    return [...this.failing].map(([tool, failure]) => ({ tool, failure }));
+    return [...this.failing].map(([tool, failure]) => ({ tool: knownTool(tool), failure: label(failure) }));
   }
 }
 
@@ -69,7 +81,7 @@ export function remainingWork(failures: readonly { readonly tool: string; readon
   return [
     ...checks.map((f) => `Failing check: ${f.failure}`),
     ...failures.filter((f) => f.tool !== AGENT_TOOLS.check).map((f) => `Failing ${f.tool}: ${f.failure}`),
-    ...unapplied.map((u) => `Apply the edit: ${u}`),
+    ...unapplied.map((u) => `Unapplied preview: ${u}`),
     "Polish: finish with a summary of what changed, the revision, and anything left open.",
   ];
 }
@@ -83,6 +95,7 @@ export function replanInstruction(stalledOn: string, remaining: readonly string[
     "What changes: what you will do differently this time.",
     "What this run knows is left:",
     ...remaining.map((r, i) => `${i + 1}. ${r}`),
+    "Respect all access limits. Do not retry a declined, pending or unconfirmed edit. Review a preview before deciding whether to apply it.",
     "Then carry on with the tools.",
   ].join("\n");
 }

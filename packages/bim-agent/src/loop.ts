@@ -148,6 +148,10 @@ function valuesOf(args: Record<string, unknown>): AgentScript["values"] | undefi
 function failureOf(name: string, answer: ToolAnswer): string | null {
   const b = answer.body;
   if (answer.isError) return failureWords(typeof b.message === "string" ? b.message : answer.text || JSON.stringify(b));
+  // MCP reports script findings and refusals as ordinary JSON answers.
+  if (typeof b.status === "string" && ["has_issues", "refused", "failed", "invalid", "blocked", "stale_preview", "conflict"].includes(b.status)) {
+    return failureWords(b.status + ": " + (typeof b.message === "string" ? b.message : JSON.stringify(b.findings ?? b.checks ?? [])));
+  }
   if (name === AGENT_TOOLS.check && Array.isArray(b.findings) && b.findings.length) {
     const first: unknown = b.findings[0];
     const words = isObject(first) && typeof first.message === "string" ? first.message : JSON.stringify(first);
@@ -259,7 +263,7 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       replanAsked = undefined;
       emit({ type: "text", step: steps, line: `revised plan: ${plan}` });
       if (!reply.toolCalls.length) {
-        messages.push(user("Go ahead."));
+        messages.push(user("Continue within the original task and its approval requirements."));
         continue;
       }
     }
@@ -321,7 +325,10 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
       }
       const status = statusOf(answer);
       const failure = failureOf(tc.name, answer);
-      stalls.see(tc.name, failure, failure === null && (tc.name === AGENT_TOOLS.apply ? status === "saved" : tc.name === AGENT_TOOLS.check || tc.name === AGENT_TOOLS.run));
+      stalls.see(tc.name, failure, failure === null && (
+        (tc.name === AGENT_TOOLS.apply && status === "saved") || (tc.name === AGENT_TOOLS.check && status === "ok") ||
+        (tc.name === AGENT_TOOLS.run && status === "previewed")
+      ));
       toolCalls.push({ step: steps, name: tc.name, ok: !answer.isError, status });
       if (tc.name !== AGENT_TOOLS.apply) emit({ type: "tool", step: steps, tool: tc.name, line: toolLine(tc.name, answer) });
       const text = answer.text || JSON.stringify(answer.body);
@@ -330,8 +337,9 @@ export async function runAgent(options: AgentOptions): Promise<AgentResult> {
     messages.push({ role: "tool", parts: results });
     const stalledOn = stalls.endStep();
     if (stalledOn !== null && replans.length < (options.maxReplans ?? DEFAULT_MAX_REPLANS)) {
-      const unapplied = [...(preview ? ["the latest preview, with its apply_with.args unchanged"] : []),
-        ...applies.filter((a) => !a.landed).slice(-1).map((a) => `the last apply was ${a.status}${a.message ? ` (${failureWords(a.message)})` : ""}`)];
+      // A previous apply may be declined or still running. It is never
+      // an instruction to resubmit the edit. Only a current preview is open.
+      const unapplied = preview ? ["the latest preview, with its apply_with.args unchanged"] : [];
       replanAsked = { stalledOn, remaining: remainingWork(stalls.failures(), unapplied) };
       messages.push(user(replanInstruction(stalledOn, replanAsked.remaining)));
     }

@@ -74,13 +74,13 @@ describe("stall and replan", () => {
     expect(replies.sent).toHaveLength(turns.length);
     expect(result.steps).toBe(turns.length);
     const asked = lastUserText(replies.sent[3]!.body);
-    expect(asked).toMatch(/^You are not making progress: the last two steps failed the same way \(The script runner timed out\.\)/);
+    expect(asked).toMatch(/^You are not making progress: the last two steps failed the same way \(The tool timed out\.\)/);
     expect(asked).toContain("at most 8 lines");
     expect(lastUserText(replies.sent[2]!.body)).not.toContain("not making progress");
 
     expect(result.replans).toEqual([{
-      step: 4, stalledOn: ERROR, plan: PLAN,
-      remaining: [`Failing check: ${ERROR}`, "Polish: finish with a summary of what changed, the revision, and anything left open."],
+      step: 4, stalledOn: "The tool timed out.", plan: PLAN,
+      remaining: [`Failing check: The tool timed out.`, "Polish: finish with a summary of what changed, the revision, and anything left open."],
     }]);
     expect(result.toolCalls.map((c) => c.ok)).toEqual([false, false, true]);
   });
@@ -107,8 +107,40 @@ describe("stall and replan", () => {
       [{ tool: "bim_run_script", failure: "stale" }, { tool: "bim_check_output", failure: "2 findings: no level" }],
       ["the latest preview"],
     )).toEqual([
-      "Failing check: 2 findings: no level", "Failing bim_run_script: stale", "Apply the edit: the latest preview",
+      "Failing check: 2 findings: no level", "Failing bim_run_script: stale", "Unapplied preview: the latest preview",
       "Polish: finish with a summary of what changed, the revision, and anything left open.",
     ]);
   });
+});
+
+it("keeps findings and declined apply text out of user instructions and does not resubmit an edit", async () => {
+  const secret = "untrusted failure comment";
+  const args = { model_id: MODEL, script: { source: LEVEL_SCRIPT } };
+  const preview = { tool: "bim_run_script", args };
+  const apply = { tool: "bim_apply_output", args };
+  let saves = 0;
+  const { result, replies } = await run([{ text: "Plan." }, preview, apply, check, check, { text: PLAN }, { text: "Stopped." }], {
+    ...agent.tools,
+    async call(tool) {
+      if (tool === apply.tool) saves++;
+      const body = tool === preview.tool ? { status: "previewed", apply_with: apply }
+        : { status: tool === apply.tool ? "not_approved" : "has_issues", message: secret };
+      return { body, text: JSON.stringify(body), isError: false };
+    },
+  });
+  expect(saves).toBe(1);
+  expect(result.applies).toHaveLength(1);
+  expect(result.replans).toHaveLength(1);
+  const prompt = lastUserText(replies.sent[5]!.body);
+  expect(prompt).toContain("Failing check");
+  expect(prompt).not.toContain(secret);
+  expect(prompt).not.toContain("Apply the edit");
+  expect(JSON.stringify(result.replans)).not.toContain(secret);
+});
+
+it("does not mistake different tools reporting the same failure for a repeated stall", async () => {
+  const { result } = await run([{ text: "Plan." }, check, { tool: "bim_run_script", args: { model_id: MODEL } }, { text: "Stopped." }], {
+    ...agent.tools, async call() { return { body: { message: ERROR }, text: ERROR, isError: true }; },
+  });
+  expect(result.replans).toEqual([]);
 });
