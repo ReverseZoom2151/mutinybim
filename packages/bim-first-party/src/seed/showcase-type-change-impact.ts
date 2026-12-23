@@ -29,7 +29,7 @@ export function showcaseTypeChangeImpactNote(model: ModelState): Command {
     byLevel.set(p.levelId, marks);
   }
   const first = impact.changed[0];
-  const reads = first ? first.changes.map((c) => `${c.label} ${String(c.before)} to ${String(c.after)}`).join(", ") : "nothing";
+  const reads = first ? first.changes.map((c) => `${c.label} ${String(c.before)} to ${String(c.after)}${c.unit ? ` ${c.unit}` : ""}`).join(", ") : "nothing";
   const where = [...byLevel].map(([level, marks]) => `${levelName(level)}: ${marks.join(", ")}`).join("; ");
   return {
     type: "create_text_note", itemId: TYPE_CHANGE_IMPACT_NOTE, ownerId: "sheet-e102", at: { x: 45, y: 40 }, width: 720, textSize: 2.8,

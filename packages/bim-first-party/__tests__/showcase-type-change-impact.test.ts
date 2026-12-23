@@ -26,8 +26,8 @@ describe("Showcase E-102: what a shared type change reaches", () => {
     expect(impact.unchanged).toEqual([]);
     for (const p of impact.changed) {
       expect(p.changes).toEqual([
-        { name: "watts", label: "Input power", before: 36, after: 40 },
-        { name: "connector:power.flow", label: "Power flow", before: 36, after: 40 },
+        { name: "watts", label: "Input power", kind: "power_real", unit: "W", before: 36, after: 40 },
+        { name: "connector:power.flow", label: "Power flow", kind: "power_apparent", unit: "VA", before: 36, after: 40 },
       ]);
     }
     // A read, not an edit: the type still has its 36 W.
@@ -43,7 +43,7 @@ describe("Showcase E-102: what a shared type change reaches", () => {
     const text = JSON.stringify(item.note?.paragraphs);
     expect(text).toContain("would reach 7 of 7 placed pendants");
     expect(text).toContain("Level 2: F3-1, F3-2, F3-3, F3-4");
-    expect(text).toContain("Input power 36 to 40, Power flow 36 to 40");
+    expect(text).toContain("Input power 36 to 40 W, Power flow 36 to 40 VA");
     // Give F3-1 its own input power: the type change no longer reaches it.
     const part = model.elements["lt-201"];
     if (part?.kind !== "part") throw new Error("missing F3-1");

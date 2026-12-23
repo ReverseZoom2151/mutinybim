@@ -88,7 +88,8 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
-import { onWorking, onWorkingIfAny } from "./working";
+import { onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
 export type { PartConnectorRead, PartPlacementRead, PlanPointRead } from "./kit-part-reads";
@@ -2201,6 +2202,11 @@ export const parts = {
    */
   typeChangeImpact(ctx: ScriptContext, spec: TypeChangeImpactSpec): TypeChangeImpact {
     assertKnownOptions(spec, TYPE_CHANGE_IMPACT_OPTIONS, "parts.typeChangeImpact");
+    // Every placed part of the type, or the report would understate what the change reaches.
+    const slice = sliceOf(ctx);
+    if (slice && !slice.complete && !sliceHoldsAll(slice, "part")) {
+      throw new ScriptReadError('parts.typeChangeImpact lists every placed part of the type, but this script reads only some parts. Add "part" to reads.kinds (or set reads.all) and run it again.');
+    }
     return onWorking(ctx, "parts.typeChangeImpact", (model) => previewTypeChangeImpact(model, spec, "parts.typeChangeImpact"));
   },
   /** Search the starter library across disciplines, keeping literal matches ahead of the word fallback. */

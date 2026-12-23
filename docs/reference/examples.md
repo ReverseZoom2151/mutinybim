@@ -7113,7 +7113,8 @@ import { defineScript, units, parts, building, equipment } from "@permitzip/bim-
 export default defineScript({
   kind: "layout",
   notes: { publicNote: "Placed two unit heaters of one type and listed what raising the type's airflow would change on each." },
-  reads: { levels: true },
+  // The impact lists every placed part of the type, so the script reads all parts.
+  reads: { levels: true, kinds: ["part", "part_type"] },
   parameters: {},
   run(ctx) {
     // One unit heater type: its airflow is a type value, and its discharge connector's flow reads it.
@@ -7133,7 +7134,7 @@ export default defineScript({
     const impact = parts.typeChangeImpact(ctx, { typeId: type, values: { airflow: 600 } });
     ctx.report("Raising UH-A airflow to 600 cfm", {
       instances: impact.instanceCount,
-      changed: impact.changed.map((p) => ({ mark: p.mark, changes: p.changes.map((c) => `${c.label}: ${String(c.before)} -> ${String(c.after)}`) })),
+      changed: impact.changed.map((p) => ({ mark: p.mark, changes: p.changes.map((c) => `${c.label}: ${String(c.before)} -> ${String(c.after)}${c.unit ? ` ${c.unit}` : ""}`) })),
     });
     ctx.label("List every heater a type airflow change reaches");
   },

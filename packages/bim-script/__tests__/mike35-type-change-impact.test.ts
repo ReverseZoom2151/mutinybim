@@ -17,14 +17,16 @@ const TYPE = "demo.unit-heater";
 
 function baseModel(): ModelState {
   const level = { id: "L1", version: 1, authoredRev: {}, kind: "level", name: "Level 1", elevationMm: 0 } as unknown as BimElement;
-  return { modelId: "mike35", revision: 1 as Revision, elements: { L1: level }, connections: [], settings: DEFAULT_SETTINGS };
+  // Saved work a partial read leaves out.
+  const grid = { id: "G1", version: 1, authoredRev: {}, kind: "grid", name: "A", start: { x: 0, y: 0 }, end: { x: 0, y: 10000 } } as unknown as BimElement;
+  return { modelId: "mike35", revision: 1 as Revision, elements: { L1: level, G1: grid }, connections: [], settings: DEFAULT_SETTINGS };
 }
 
 /** Saves the heater type, places H1, H2 (and an unrelated part), then runs `body` and reports what it returns. */
-async function run(body: (ctx: Parameters<typeof parts.typeChangeImpact>[0]) => unknown) {
+async function run(body: (ctx: Parameters<typeof parts.typeChangeImpact>[0]) => unknown, reads: Parameters<typeof sliceModel>[1] = { all: true }) {
   const script = defineScript({
     kind: "layout",
-    reads: { all: true },
+    reads,
     parameters: {},
     run(ctx) {
       const b = parts.part("Unit heater", { type: "UH-A", category: "mechanical_equipment" });
@@ -45,7 +47,7 @@ async function run(body: (ctx: Parameters<typeof parts.typeChangeImpact>[0]) => 
       ctx.report("out", body(ctx));
     },
   });
-  const out = await runScript(script, { slice: sliceModel(baseModel(), { all: true }, [], FEATURES), values: {}, scriptHash: "sha256:mike35" });
+  const out = await runScript(script, { slice: sliceModel(baseModel(), reads, [], FEATURES), values: {}, scriptHash: "sha256:mike35" });
   if (out.kind !== "edits") throw new Error(`unexpected ${out.kind}`);
   return out.report?.find((r) => r.label === "out")?.value;
 }
@@ -57,7 +59,7 @@ describe("idea #35: parts.typeChangeImpact", () => {
     const impact = (await run((ctx) => parts.typeChangeImpact(ctx, { typeId: TYPE, values: { load_kw: 7.5 } }))) as TypeChangeImpact;
     expect(impact.instanceCount).toBe(2);
     expect(impact.changed.map((p) => p.mark)).toEqual(["H1", "H2"]);
-    for (const p of impact.changed) expect(p.changes).toEqual([{ name: "load_kw", label: "Heating load", before: 5, after: 7.5 }]);
+    for (const p of impact.changed) expect(p.changes).toEqual([{ name: "load_kw", label: "Heating load", kind: "power_real", unit: "kW", before: 5, after: 7.5 }]);
     expect(impact.unchanged).toEqual([]);
   });
 
@@ -65,8 +67,8 @@ describe("idea #35: parts.typeChangeImpact", () => {
     const impact = (await run((ctx) => parts.typeChangeImpact(ctx, { typeId: TYPE, values: { airflow: 600 } }))) as TypeChangeImpact;
     const h1 = impact.changed.find((p) => p.mark === "H1");
     expect(h1?.changes).toEqual([
-      { name: "airflow", label: "Airflow", before: 400, after: 600 },
-      { name: "connector:discharge.flow", label: "Discharge flow", before: 400, after: 600 },
+      { name: "airflow", label: "Airflow", kind: "flow_air", unit: "cfm", before: 400, after: 600 },
+      { name: "connector:discharge.flow", label: "Discharge flow", kind: "flow_air", unit: "cfm", before: 400, after: 600 },
     ]);
   });
 
@@ -90,6 +92,12 @@ describe("idea #35: parts.typeChangeImpact", () => {
     [{ load_kw: "lots" }, /Heating load/],
   ])("refuses %j in words", async (values, why) => {
     await expect(run((ctx) => parts.typeChangeImpact(ctx, { typeId: TYPE, values }))).rejects.toThrow(why);
+  });
+
+  it("refuses a read that holds only some parts, rather than understate the reach", async () => {
+    await expect(run((ctx) => parts.typeChangeImpact(ctx, { typeId: TYPE, values: { load_kw: 7.5 } }), { levels: true })).rejects.toThrow(/reads only some parts\. Add "part" to reads\.kinds/);
+    const impact = (await run((ctx) => parts.typeChangeImpact(ctx, { typeId: TYPE, values: { load_kw: 7.5 } }), { levels: true, kinds: ["part", "part_type"] })) as TypeChangeImpact;
+    expect(impact.instanceCount).toBe(2);
   });
 
   it("the reference finds it for the question people ask", () => {
