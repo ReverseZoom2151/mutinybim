@@ -14,6 +14,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { elementsOfKind, storybookIndex } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
 
@@ -198,6 +199,21 @@ describe("#275 private notes and strict provenance through the core tools", () =
       // Shared-only narrows the script alone: the same host still gives the person's own reads the note.
       const { text: summaryText } = await callJson(env.client, "bim_model_summary", { model_id: env.modelId });
       expect(summaryText).toContain("Internal QA:");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("SH-25: the shared-only-draft example runs as sent, with the reads it declares, and drafts without the private note", async () => {
+    const env = await openShowcase({ includePrivateNotes: true });
+    try {
+      const { text, body: run } = await callJson(env.client, "bim_run_script", { model_id: env.modelId, script: { source: KIT_EXAMPLE_SOURCES["shared-only-draft"] ?? "" } });
+      expect(run.status).toBe("reported");
+      expect(text).not.toContain(RPZ_PRIVATE);
+      expect(text).toContain("IPC 608.15.2");
+      const reports = run.report as Array<{ label: string; value: unknown }>;
+      expect(Number(reports.find((r) => r.label === "Private notes this draft could not see")?.value)).toBeGreaterThan(0);
+      expect(reports.find((r) => r.label === "Private notes in the draft")?.value).toBe(0);
     } finally {
       await env.close();
     }

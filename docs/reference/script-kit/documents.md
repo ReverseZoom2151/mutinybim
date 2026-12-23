@@ -5638,11 +5638,12 @@ Topics: privacy, private notes, audience, share, issue, export, fork, multi-firm
 /**
  * Draft for an outside reader from the shared view only.
  *
- * `reads: { sharedOnly: true }` asks the host to leave every private note out
- * of what this script reads, the way an owner or a permit reviewer sees the
- * model. It does so even when the person running the script may read private
- * notes. The draft quotes each recorded decision's public note. It counts the
- * private notes the shared view leaves out, but never quotes them.
+ * Declaring `sharedOnly: true` in its reads asks the host to leave every
+ * private note out of what this script reads, the way an owner or a permit
+ * reviewer sees the model. It does so even when the person running the
+ * script may read private notes. The draft quotes each recorded decision's
+ * public note. It counts the private notes the shared view leaves out, but
+ * never quotes them.
  *
  * On the Showcase, sheet G-925 shows this for the backflow preventer RPZ-1.
  * On a new model there are no decisions yet, and the draft says so.
