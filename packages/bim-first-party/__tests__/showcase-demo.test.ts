@@ -1253,6 +1253,7 @@ describe("createShowcaseDemoModel", () => {
       "G-918",
       "G-921",
       "G-923",
+      "G-930",
       "M-101",
       "M-152",
       "M-201",
@@ -1582,6 +1583,10 @@ describe("createShowcaseDemoModel", () => {
         // Three small imported meshes in a plan and a section, their table and the note: a sparse sheet.
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("MESH FILE");
+      } else if (sh.number === "G-930") {
+        // One table of what an IFC export reports for four chosen records, plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("RECORD_EVIDENCE STATE");
       } else if (sh.number === "G-923") {
         // One table of what the advice for a linked element with no properties says, file by file, plus the note: no drawn views.
         expect(scene.primitives.length).toBeGreaterThan(50);
