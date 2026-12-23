@@ -392,7 +392,7 @@ that drops or blurs a check can't make a run complete.
   Both run and gate controls validate the entire bank before selecting requests
   or starting agents. Invalid rules stop execution with exit code 2 and list
   line numbers, request IDs and accepted forms. Only the exact historical pilot,
-  v2 and v3 banks (SHA-256 after CRLF normalization) can continue with warnings.
+  v2 and v3 banks (SHA-384 after CRLF normalization) can continue with warnings.
   Changing those files removes the exception. Lint still rejects their invalid
   rules. Run lint locally because it prints the rule text.
 

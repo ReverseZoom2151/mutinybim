@@ -1,3 +1,4 @@
+import { ELEMENT_KINDS } from "@permitzip/bim-kernel/registry";
 import { diffFingerprints, fingerprintElement, fingerprintModel, IGNORED_ELEMENT_FIELDS, stableJson, type ElementEntry, type ModelDiff } from "./fingerprint";
 import { V34_PROFILE, v34Checks } from "./case-checks-v34";
 import { appliedScriptTexts } from "./trace-scripts";
@@ -1322,9 +1323,10 @@ export interface UnreadableMayChange {
 }
 
 /**
- * Whether a `may_change` piece has a form `parseMayChange` reads, before any model is loaded. Kinds are the ones
- * the checker always knows. A NAME or SYSTEM is only looked up in the run's model, so a piece read here can still
- * be unchecked on a model that has no element by that name.
+ * Whether a `may_change` piece has a form `parseMayChange` reads, before any model is loaded. A KIND is any kind a
+ * stored model of this release may hold (the run adds its models' kinds the same way), so "slabs" passes here even
+ * though no common kind is a slab. A NAME or SYSTEM is only looked up in the run's model, so a piece read here can
+ * still be unchecked on a model that has no element by that name.
  */
 function mayChangeReadable(text: string, kinds: KindSet): boolean {
   const t = stripNote(text.trim());
@@ -1341,7 +1343,7 @@ function mayChangeReadable(text: string, kinds: KindSet): boolean {
  * the bank is written, not after the runs. A `may_change` that isn't text is listed whole. Pure.
  */
 export function unreadableMayChange(requests: readonly { readonly id: string; readonly [field: string]: unknown }[]): UnreadableMayChange[] {
-  const kinds: KindSet = new Set(COMMON_KINDS);
+  const kinds: KindSet = new Set<string>([...COMMON_KINDS, ...ELEMENT_KINDS]);
   const out: UnreadableMayChange[] = [];
   for (const r of requests) {
     const spec = r.nothing_else_changed;

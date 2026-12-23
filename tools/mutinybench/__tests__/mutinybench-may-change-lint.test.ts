@@ -47,6 +47,18 @@ describe("the may_change bank lint", () => {
     expect(unreadableMayChange([line("B", "the LP-1 part")])).toEqual([]);
   });
 
+  it("reads a kind only a model holds (a slab) as the run does, and still lists an unknown kind", () => {
+    const model = { revision: 1, elements: { "s-1": { id: "s-1", kind: "slab", name: "S-1" } } };
+    const view = new ModelView(model);
+    const diff = { added: [], removed: [], changed: [], unchanged: 1, by_kind: {}, settings_changed: false } as unknown as Parameters<typeof evaluateNothingElse>[1];
+    const mayChange = (text: string) => evaluateNothingElse({ may_add: "nothing", may_remove: "nothing", may_change: text }, diff, view, view).find((i) => i.id.endsWith("may_change"))?.status;
+    for (const text of ["slabs", "the S-1 slab"]) {
+      expect(mayChange(text)).toBe("pass");
+      expect(unreadableMayChange([line("S", text)])).toEqual([]);
+    }
+    expect(unreadableMayChange([line("T", "the S-1 slabb")])).toHaveLength(1);
+  });
+
   it("reports physical line numbers and accepted forms without copying private text", () => {
     const row = { ...line("A", "nothing except private project data"), task: "edit", model: "empty", request: "private" };
     const text = "\r\n\r\n" + JSON.stringify(row);

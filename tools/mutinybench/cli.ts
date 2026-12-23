@@ -18,12 +18,12 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { GATE_USAGE, gateControls } from "./gate";
-import { MAY_CHANGE_FORMS, unreadableMayChange } from "./check";
 import { checkReport, checkRunFolder, passKOf } from "./check-run";
 import { pairedFeedbackReport } from "./feedback-report";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
+import { MAY_CHANGE_FORMS, unreadableMayChange } from "./check";
 import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, checkoutRoots, readSummaries, runCommand } from "./runner";
 import { isInside, physicalPath, sealedRunProblem } from "./sealed";
 
