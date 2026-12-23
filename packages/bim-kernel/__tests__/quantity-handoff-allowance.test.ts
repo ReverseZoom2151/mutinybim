@@ -31,40 +31,30 @@ it('does not pair different contributors, report an unreviewed basis, or infer u
   expect(quantityHandoff(model, { allowance: { ...allowance, packageArea: measure('length', 5, 'm') } }).planning).toMatchObject({ status: 'not_checked', reason: 'invalid_assumption' });
 });
 
-it('freezes two policy versions against the same measured quantities without rewriting the earlier receipt', () => {
+it('freezes two waste assumptions against the same measured quantities without rewriting the earlier handoff', () => {
   const model = threeOffices();
   const plain = quantityHandoff(model);
   const [basis] = handoffAreaBases(plain.modelQuantities);
   const allowance = { modelKey: basis!.modelKey, expectedGross: basis!.gross, expectedNet: basis!.net,
     expectedContributors: basis!.contributors, waste: measure('ratio', 10, '%'), packageArea: measure('area', 5, 'm2') };
-  const old = freezeQuantityHandoff(quantityHandoff(model, { allowance: { ...allowance, policy: { label: ' Interior takeoff ', version: 'v1' } } }));
-  const newer = freezeQuantityHandoff(quantityHandoff(model, { allowance: {
-    ...allowance, waste: measure('ratio', 30, '%'), policy: { label: 'Interior takeoff', version: 'v2' },
-  } }));
-  const oldReceipt = JSON.parse(old);
-  const newReceipt = JSON.parse(newer);
-  expect(oldReceipt.planning).toMatchObject({
-    policy: { label: 'Interior takeoff', version: 'v1' }, basis: { contributors: basis!.contributors },
-    packaging: { orderArea: measure('area', 75, 'm2') },
-  });
-  expect(newReceipt.planning).toMatchObject({
-    policy: { label: 'Interior takeoff', version: 'v2' }, basis: { contributors: basis!.contributors },
-    packaging: { orderArea: measure('area', 85, 'm2') },
-  });
-  expect(oldReceipt.modelQuantities).toEqual(newReceipt.modelQuantities);
-  expect(oldReceipt.modelQuantities).toEqual(plain.modelQuantities);
-  expect(quantityHandoff(model, { allowance: { ...allowance, policy: { label: 'Test', version: 'v 2' } } }).planning)
+  const old = JSON.parse(freezeQuantityHandoff(quantityHandoff(model, { allowance })));
+  const newer = JSON.parse(freezeQuantityHandoff(quantityHandoff(model, { allowance: { ...allowance, waste: measure('ratio', 30, '%') } })));
+  expect(old.planning).toMatchObject({ basis: { contributors: basis!.contributors }, packaging: { orderArea: measure('area', 75, 'm2') } });
+  expect(newer.planning).toMatchObject({ basis: { contributors: basis!.contributors }, packaging: { orderArea: measure('area', 85, 'm2') } });
+  expect(old.modelQuantities).toEqual(newer.modelQuantities);
+  expect(old.modelQuantities).toEqual(plain.modelQuantities);
+  expect(quantityHandoff(model, { allowance: { ...allowance, waste: measure('ratio', -1, '%') } }).planning)
     .toMatchObject({ status: 'not_checked', reason: 'invalid_assumption' });
 });
 
-it('does not silently carry reviewed policy assumptions to a changed contribution with the same aggregate totals', () => {
+it('does not silently carry reviewed assumptions to a changed contribution with the same aggregate totals', () => {
   const model = threeOffices();
   const [basis] = handoffAreaBases(quantityHandoff(model).modelQuantities);
   const replacement = basis!.contributors.map((row, i) => i === 0 ? { ...row, elementId: 'old-wall' } : row);
   const shifted = basis!.contributors.map((row, i) => i === 0 ? { ...row, netM2: row.netM2 + 1 } : i === 1 ? { ...row, netM2: row.netM2 - 1 } : row);
   expect(shifted).not.toEqual(basis!.contributors);
   const input = { modelKey: basis!.modelKey, expectedGross: basis!.gross, expectedNet: basis!.net,
-    waste: measure('ratio', 10, '%'), policy: { label: 'Interior takeoff', version: 'v1' } };
+    waste: measure('ratio', 10, '%') };
   for (const expectedContributors of [replacement, shifted]) {
     expect(quantityHandoff(model, { allowance: { ...input, expectedContributors } }).planning)
       .toEqual({ status: 'not_checked', modelKey: basis!.modelKey, reason: 'basis_changed' });

@@ -1,15 +1,6 @@
 import { measure, type Measure } from "@permitzip/bim-units";
 
 type AreaContributor = { readonly elementId: string; readonly grossM2: number; readonly netM2: number };
-type AllowancePolicy = { readonly label: string; readonly version: string };
-const POLICY_VERSION = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}$/;
-
-/** A user-supplied policy reference, not a lookup or a claim that a project adopted it. */
-export function validAllowancePolicy(policy: AllowancePolicy): boolean {
-  return typeof policy?.label === "string" && policy.label.trim().length > 0 && policy.label.trim().length <= 100 &&
-    typeof policy.version === "string" && POLICY_VERSION.test(policy.version.trim());
-}
-
 /** Planning assumptions belong to this working handoff, not to measured geometry or an order. */
 export interface HandoffAllowanceInput {
   readonly modelKey: string;
@@ -18,7 +9,6 @@ export interface HandoffAllowanceInput {
   readonly expectedContributors: readonly AreaContributor[];
   readonly waste: Measure;
   readonly packageArea?: Measure;
-  readonly policy?: AllowancePolicy;
 }
 
 interface AreaRow {
@@ -79,6 +69,11 @@ export function handoffAreaBases(rows: readonly AreaRow[]): readonly HandoffArea
   return result;
 }
 
+/**
+ * Waste and full packages on one native gross/net face-area pair. The expected basis must match the current one
+ * exactly, contributor by contributor, or the result is `not_checked`: assumptions reviewed against one set of walls
+ * never carry over to another with the same totals.
+ */
 export function quantityAllowance(basis: HandoffAreaBasis | undefined, input: HandoffAllowanceInput) {
   const unchecked = (reason: "basis_changed" | "invalid_assumption") => ({ status: "not_checked" as const, modelKey: input.modelKey, reason });
   if (!basis || input.expectedGross?.kind !== "area" || input.expectedNet?.kind !== "area" ||
@@ -90,9 +85,7 @@ export function quantityAllowance(basis: HandoffAreaBasis | undefined, input: Ha
       })) return unchecked("basis_changed");
   const w = input.waste;
   const pack = input.packageArea;
-  const policy = input.policy;
   if (w?.kind !== "ratio" || !Number.isFinite(w.value) || w.value < 0 || w.value > 10 ||
-      (policy !== undefined && !validAllowancePolicy(policy)) ||
       (pack !== undefined && (pack?.kind !== "area" || !Number.isFinite(pack.value) || pack.value <= 0))) return unchecked("invalid_assumption");
   const wasteArea = basis.net.value * w.value;
   const required = basis.net.value + wasteArea;
@@ -108,7 +101,6 @@ export function quantityAllowance(basis: HandoffAreaBasis | undefined, input: Ha
   }
   return {
     status: "planned" as const, basis, waste: measure("ratio", w.value, "1"), wasteArea: area(wasteArea), requiredArea: area(required),
-    ...(policy ? { policy: { label: policy.label.trim(), version: policy.version.trim() } } : {}),
     ...(packaging ? { packaging } : {}),
   };
 }
