@@ -197,6 +197,7 @@ import { showcasePlenumRooftopSheet } from "./showcase-plenum-rooftop";
 import { showcaseSchoolVentilationSheet } from "./showcase-school-ventilation";
 import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 import { showcaseSheetScripting } from "./showcase-sheet-scripting";
+import { showcaseSharedOnlySheet } from "./showcase-shared-only";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
 import { showcaseCeilingPlanHeaders } from "./showcase-ceiling-plan-headers";
 import { showcaseDoorHoles } from "./showcase-door-holes";
@@ -9356,6 +9357,9 @@ function buildShowcase(modelId: string): ModelState {
   for (const stage of SEQUENCE_STAGES) m = runCmds(m, stage(m));
   // M-305: the zone each HVAC unit goes to in the energy export, and every unit it can't map, from the finished model.
   m = runCmds(m, showcaseHvacZonesSheet(m));
+  // G-925: what a shared-only script reads of the RPZ-1 decision, and how many private notes the shared view leaves out,
+  // counted on the finished model.
+  m = runCmds(m, showcaseSharedOnlySheet(m));
   // BA-105: RTU-1's recorded EnergyPlus run. Last, so it is the run of the finished campus.
   return runCmds(m, showcaseUnitEnergy(m));
 }

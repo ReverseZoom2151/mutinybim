@@ -1,10 +1,14 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { scriptReadsSchema } from "@permitzip/bim-library";
+import { audienceWithheld } from "@permitzip/bim-kernel";
 import { defineScript, runScript, sliceModel } from "../src";
+import example from "../examples/shared-only-draft";
 
 /** SH-25: a script that drafts from the shared view only never runs on a slice carrying private notes. */
 describe("reads: { sharedOnly: true }", () => {
   const model = createShowcaseDemoModel("shared-only-reads-test");
+  /** What the shared view leaves out of the decisions, the only kind the example reads. */
+  const decisionNotes = () => audienceWithheld({ ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([, e]) => e.kind === "determination")) });
   const kinds = ["determination", "part_instance"];
   const script = defineScript({
     kind: "layout",
@@ -38,4 +42,27 @@ describe("reads: { sharedOnly: true }", () => {
     expect(ran.report?.[0]?.value).toBe(false);
   });
 
+  test("the shared-only-draft example drafts RPZ-1 from its public note and counts what it could not see", async () => {
+    const reads = example.manifest.reads;
+    expect(reads).toMatchObject({ sharedOnly: true });
+    const ran = await runScript(example, { slice: sliceModel(model, reads, [], [], {}, { includePrivateNotes: false }), values: {}, scriptHash: "shared-only-draft" });
+    const report = Object.fromEntries((ran.report ?? []).map((r) => [r.label, r.value]));
+    expect(JSON.stringify(report)).toContain("IPC 608.15.2");
+    expect(JSON.stringify(report)).not.toContain("Internal QA");
+    expect(report["Private notes this draft could not see"]).toBe(decisionNotes().notes);
+    expect(report["Private notes in the draft"]).toBe(0);
+    await expect(runScript(example, { slice: sliceModel(model, reads, [], [], {}, { includePrivateNotes: true }), values: {}, scriptHash: "shared-only-draft" }))
+      .rejects.toThrow("Nothing was run.");
+  });
+
+  test("Showcase G-925 quotes what a shared-only script reads and counts what the shared view leaves out", () => {
+    const sheet = Object.values(model.elements).find((e) => e.kind === "sheet" && (e as { number?: string }).number === "G-925");
+    expect(sheet?.id).toBe("sheet-g925-shared-only");
+    const note = JSON.stringify(model.elements["note-g925-shared-only"] ?? Object.values(model.elements).find((e) => JSON.stringify(e).includes("note-g925-shared-only")));
+    expect(note).toContain("IPC 608.15.2");
+    expect(note).not.toContain("Internal QA");
+    const withheld = decisionNotes();
+    expect(withheld.notes).toBeGreaterThan(0);
+    expect(note).toContain(`${withheld.notes} private notes on ${withheld.records} decisions`);
+  });
 });
