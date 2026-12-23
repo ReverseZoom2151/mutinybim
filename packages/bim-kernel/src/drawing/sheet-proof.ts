@@ -722,6 +722,22 @@ function scheduleLayout(model: ModelState, view: ViewElement): ScheduleTable | n
 const CELL_SLACK_MM = 0.01;
 
 /**
+ * The first span that holds `v` (within `slack`), or -1. The spans run end to end in order, as a table's rows or
+ * columns do, so a binary search finds it: a long schedule reads each printed line in O(log rows), not O(rows).
+ */
+export function spanIndex(v: number, spans: ReadonlyArray<readonly [number, number]>, slack = 0): number {
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((spans[mid]?.[1] ?? Infinity) + slack < v) lo = mid + 1;
+    else hi = mid;
+  }
+  const span = spans[lo];
+  return span && span[0] - slack <= v ? lo : -1;
+}
+
+/**
  * Every value a list schedule holds prints in its own cell on the paper (word for word, any case, across the lines a
  * wrapped cell prints on), and each printed cell is traced to its row's elements. A value printed in another row's cell
  * is a mismatch in both rows: two doors with each other's ratings print every number, but neither in its own row
@@ -742,7 +758,7 @@ export function scheduleTextProof(model: ModelState, view: ViewElement, frame: V
   };
   const columns = spans(x0, table.columnWidths);
   const rows = spans(y0 + table.titleHeight + table.headingHeight, ev.rows.map((_, r) => table.rowHeights[r] ?? table.rowHeight));
-  const band = (v: number, at: ReadonlyArray<readonly [number, number]>): number => at.findIndex(([lo, hi]) => v >= lo - CELL_SLACK_MM && v <= hi + CELL_SLACK_MM);
+  const band = (v: number, at: ReadonlyArray<readonly [number, number]>): number => spanIndex(v, at, CELL_SLACK_MM);
   // The words printed in each cell, by "row:column"; a group row prints across the table, as column 0.
   const printed = new Map<string, Set<string>>();
   texts.forEach((t, i) => {

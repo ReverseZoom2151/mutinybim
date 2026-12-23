@@ -5,6 +5,7 @@
  * number somewhere in the table, so a check against all of the schedule's words passed them; read cell by cell,
  * both cells are wrong and both rows are named. The schedule as drawn passes, wrapped cells included.
  */
+import { spanIndex } from "../src/drawing/sheet-proof";
 import { DEFAULT_SETTINGS, buildViewScene, commandSchema, executeCommand, exampleFloorDrain, scheduleTextProof, sheetProof, type ModelState, type Primitive, type ScheduleDefinition, type ViewElement } from "../src";
 
 const FT = 304.8;
@@ -80,5 +81,29 @@ describe("Print Proof: a schedule value prints in its own row (#1585)", () => {
     const ownerOf = (s: string) => owners[texts.findIndex((t) => t.text === s)];
     expect(ownerOf("D1")).toEqual(["d1"]);
     expect(ownerOf("60")).toEqual(["d2"]);
+  });
+});
+
+describe("Print Proof finds a printed line's row by binary search", () => {
+  // Rows end to end, some of them empty, as a schedule lays them out.
+  const sizes = [5, 5, 0, 7.5, 5, 0, 0, 12, 5];
+  let y = 40;
+  const rows = sizes.map((s) => [y, (y += s)] as const);
+  const linear = (v: number, slack: number) => rows.findIndex(([lo, hi]) => v >= lo - slack && v <= hi + slack);
+
+  it("picks the same row as a scan from the top, at every edge and between them", () => {
+    const probes = [0, 39.98, 39.995, 40, 42.5, 45, 45.005, 50, 50.01, 57.5, 62.4, 62.5, 69, 74.5, 79.5, 79.51, 79.52, 200];
+    for (const slack of [0, 0.01])
+      for (const v of probes) expect([v, slack, spanIndex(v, rows, slack)]).toEqual([v, slack, linear(v, slack)]);
+  });
+
+  it("reads a 20,000-row table in a bounded walk", () => {
+    let at = 0;
+    const many = Array.from({ length: 20_000 }, () => [at, (at += 4.5)] as const);
+    const t0 = Date.now();
+    let hits = 0;
+    for (let i = 0; i < 160_000; i++) if (spanIndex((i % 20_000) * 4.5 + 2, many, 0.01) === i % 20_000) hits++;
+    expect(hits).toBe(160_000);
+    expect(Date.now() - t0).toBeLessThan(2_000);
   });
 });
