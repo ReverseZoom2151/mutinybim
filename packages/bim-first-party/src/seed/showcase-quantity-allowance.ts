@@ -52,7 +52,7 @@ export function showcaseQuantityAllowanceSheet(model: ModelState): Command[] {
           filters: [], sort: [], groups: [], grandTotals: false, itemize: true,
           presentation: { kind: "list" },
           display: { textSizeMm: 2.2, emptyText: "—" },
-          footerNotes: [`Read from the takeoff's gross and net face area of ${basis.label}. cost.areaAllowance in a script.`],
+          footerNotes: ["Read from the takeoff's gross and net face area of the acoustic partitions. cost.areaAllowance in a script."],
         },
       },
     },

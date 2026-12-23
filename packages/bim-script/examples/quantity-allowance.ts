@@ -7,9 +7,11 @@
  * deducted, 13 m² net. With 10 % waste that needs 14.3 m², and in boxes of
  * 2.88 m² that is 5 full boxes (14.4 m²), 0.1 m² of rounding.
  * `cost.areaAllowance` returns one row per gross/net pair; the script picks
- * the row its own wall is in. Model quantities are not changed.
+ * the row its own wall is in. That row also holds any other wall of the same
+ * kind and type, so in a model that already has untyped walls its totals are
+ * larger than this wall's. Model quantities are not changed.
  *
- * On Showcase, sheet G-931 shows the same allowance for the core walls. The
+ * On Showcase, sheet G-931 shows the same allowance for the acoustic partitions. The
  * editor's quantity handoff (Schedules › Quantity handoff) has the same preview.
  * Run it: `npm run example -- quantity-allowance`.
  */
@@ -35,6 +37,7 @@ export default defineScript({
       rowNetM2: mine.basis.net.value, wasteM2: mine.wasteArea.value, requiredM2: mine.requiredArea.value,
       boxes: mine.packaging?.packageCount, orderM2: mine.packaging?.orderArea.value,
     });
+    ctx.note({ publicNote: "Example wall and door to show a waste and full-box plan on their net face area." });
     ctx.label("Plan waste and full boxes on a wall's net face area");
   },
 });
