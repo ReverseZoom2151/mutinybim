@@ -9,7 +9,7 @@
  * resolution from the Code Map and the kernel accepting the pack's design.
  */
 import { pipeDesignSchema } from "@permitzip/bim-kernel";
-import { GAS_IN_WC_PER_PSI, builtinCalcRegistry, bundledGasTables, findGasTable, lowPressureCfh, ipcEdition, parseGasCapacityTable, proposeCodeTableFromCsv, VFGC_2021_GAS_TABLES, type CalcRun } from "@permitzip/bim-calc";
+import { GAS_IN_WC_PER_PSI, gasPressurePair, builtinCalcRegistry, bundledGasTables, findGasTable, lowPressureCfh, ipcEdition, parseGasCapacityTable, proposeCodeTableFromCsv, VFGC_2021_GAS_TABLES, type CalcRun } from "@permitzip/bim-calc";
 import { ASHRAE_CURVES, plumbingDesignFromPack, readCurve, resolveDemandCurve, resolveSizingMode } from "../src";
 
 const registry = builtinCalcRegistry();
@@ -33,6 +33,15 @@ describe("fuel gas pressure inputs", () => {
   it.each([16.7, 20, 40])("refuses a %i psi drop before the equation can square a non-positive pressure", drop => {
     const result = calculate(drop);
     expect(result).toEqual({ ok: false, reason: expect.stringMatching(/drop: .*non-positive absolute outlet pressure/) });
+  });
+
+  it.each([[17.6, 32.3], [32.2, 46.9]])("refuses a decimal zero absolute outlet with %s psig and %s psi drop", (gauge, value) => {
+    const inlet = { value: gauge, unit: "psi" } as const;
+    for (const drop of [{ value, unit: "psi" }, { value: value * GAS_IN_WC_PER_PSI, unit: "in_wc" }] as const) {
+      expect(gasPressurePair(inlet, drop)).toMatchObject({ ok: false, input: "drop" });
+      expect(calculate(value, { inlet, drop })).toMatchObject({ ok: false, reason: expect.stringMatching(/drop: .*absolute outlet/) });
+    }
+    expect(gasPressurePair(inlet, { value: value - 0.000001, unit: "psi" })).toMatchObject({ ok: true });
   });
 
   it("checks mixed units before table lookup and rejects numerically indistinguishable pressures", () => {

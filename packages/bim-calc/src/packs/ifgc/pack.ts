@@ -136,11 +136,15 @@ export function gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput)
     }
   }
   const inletPsig = gasPressurePsi(inlet);
-  const outletPsig = inletPsig - gasPressurePsi(drop);
-  if (outletPsig + PSIA <= 0) {
+  const inletPsia = inletPsig + PSIA;
+  const dropPsi = gasPressurePsi(drop);
+  const outletPsig = inletPsig - dropPsi;
+  // A zero outlet can look positive after decimal input, unit conversion and addition.
+  // Allow for rounding of both pressures before subtracting them.
+  if (inletPsia - dropPsi <= 4 * Number.EPSILON * inletPsia || outletPsig + PSIA <= 0) {
     return { ok: false, input: "drop", reason: "The allowable drop leaves a non-positive absolute outlet pressure. Check inlet and drop, including their units." };
   }
-  if (outletPsig + PSIA >= inletPsig + PSIA) {
+  if (outletPsig + PSIA >= inletPsia) {
     return { ok: false, input: "drop", reason: "The drop is too small to resolve a pressure difference at this inlet." };
   }
   return { ok: true, inletPsig, outletPsig };
