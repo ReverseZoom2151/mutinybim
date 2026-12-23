@@ -19,6 +19,7 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 - [Repository map](REPOSITORY-MAP.md): what works today, package by package
 - [Scripting](SCRIPTING.md) and the [script reference](reference/README.md)
 - [Writing an add-on](ADD-ON-CONTRACT.md) and [your first add-on](YOUR-FIRST-ADD-ON.md)
+- [Conformance suite](CONFORMANCE.md): show a pack, a build or an IFC export behaves
 - [Performance](PERFORMANCE.md): the budgets and how they are measured
 
 ## The project
