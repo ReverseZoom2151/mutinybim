@@ -4,7 +4,8 @@
  * Changing a placed part's type keeps the part: its place, its mark and its
  * feeder. The new type supplies the parameters and the single-line symbol.
  */
-import { applyChangeset, builtinPartTypes, canonicalJson, planCommit, type BimElement, type Changeset, type Command, type CommandRequest, type LibraryEntry, type ModelState } from "../src";
+import { commandSchema, withUpgradePolicy, applyChangeset, builtinPartTypes, canonicalJson, planCommit, type BimElement, type Changeset, type Command, type CommandRequest, type LibraryEntry, type ModelState } from "../src";
+import { convertRevitType } from "../src/library/revit-convert";
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { electricalDiagramGraph } from "@permitzip/bim-pack-electrical";
 import type { DiagramNode } from "../src/diagrams/graph";
@@ -27,7 +28,7 @@ function libraryType(pred: (t: LibraryEntry) => boolean): LibraryEntry {
 }
 
 const DISCONNECT = libraryType((t) => t.id === "builtin:disconnect-fused-60-480@1");
-const PANEL = libraryType((t) => t.id === "builtin:panelboard-225-mcb@1");
+const PANEL = libraryType((t) => t.id === "builtin:panelboard-225-mcb@3");
 const TRANSFORMER = libraryType((t) => t.id === "builtin:transformer-75kva@1");
 const DIFFUSER = libraryType((t) => t.definition.category === "air_terminal");
 
@@ -77,6 +78,14 @@ function placed(): Model {
   return m;
 }
 
+function withoutRevision({ version: _version, authoredRev: _authoredRev, ...values }: BimElement) {
+  return values;
+}
+
+function modelValues(elements: ModelState["elements"]) {
+  return Object.fromEntries(Object.entries(elements).map(([id, element]) => [id, withoutRevision(element)]));
+}
+
 describe("set_part_type", () => {
   it("turns a fused disconnect into a main-breaker panelboard and keeps the part", () => {
     const m = placed();
@@ -109,5 +118,116 @@ describe("set_part_type", () => {
     m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
     expect(() => m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id })).toThrow(/already/);
     expect(() => m.ok({ type: "set_part_type", partIds: ["p2"], typeId: DIFFUSER.id, partType: DIFFUSER.definition })).toThrow(/same category/);
+  });
+
+  it("undoes a change that brought in a new type: the part goes back and the new type goes away", () => {
+    const m = placed();
+    const before = m.head.elements;
+    expect(m.head.elements[PANEL.id]).toBeUndefined();
+    const change = m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
+    expect(m.el(PANEL.id).kind).toBe("part_type");
+    m.ok({ type: "undo", revision: change.revision });
+    expect(m.head.elements[PANEL.id]).toBeUndefined();
+    expect(modelValues(m.head.elements)).toEqual(modelValues(before));
+    const was = (id: string) => {
+      const element = before[id];
+      if (!element) throw new Error(`${id} was not on the model before the change`);
+      return element;
+    };
+    expect(m.el("p2").version).toBeGreaterThan(was("p2").version);
+    expect(m.el("feed-p2").version).toBeGreaterThan(was("feed-p2").version);
+    for (const [id, element] of Object.entries(before)) {
+      if (id !== "p2" && id !== "feed-p2") expect(m.el(id)).toEqual(element);
+    }
+  });
+
+  it("keeps a type that existed before the change", () => {
+    const m = placed();
+    m.ok({ type: "place_part", partId: "other-panel", typeId: PANEL.id, partType: PANEL.definition,
+      levelId: "lvl-1", position: { x: 4200, y: 1200 }, mark: "P3" });
+    const before = m.head.elements;
+    const change = m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id });
+    m.ok({ type: "undo", revision: change.revision });
+    expect(modelValues(m.head.elements)).toEqual(modelValues(before));
+    expect(m.el(PANEL.id)).toEqual(before[PANEL.id]);
+    expect(m.el("other-panel")).toEqual(before["other-panel"]);
+  });
+
+  it("refuses to remove an introduced type an unrelated part now uses", () => {
+    const m = placed();
+    const change = m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
+    m.ok({ type: "place_part", partId: "other-panel", typeId: PANEL.id,
+      levelId: "lvl-1", position: { x: 4200, y: 1200 }, mark: "P3" });
+    const before = canonicalJson(m.head);
+    const decision = planCommit(m.head, [], request(m.head.revision, { type: "undo", revision: change.revision }), NOW, m.log);
+    expect(decision).toMatchObject({ ok: false, error: {
+      code: "undo_refused", elementIds: ["other-panel"], message: expect.stringMatching(/1 other part now uses/),
+    } });
+    expect(canonicalJson(m.head)).toBe(before);
+  });
+});
+
+describe("connector capacity across type changes and import", () => {
+  function connectedPanel() {
+    const m = placed();
+    m.ok({ type: "set_part_type", partIds: ["p2"], typeId: PANEL.id, partType: PANEL.definition });
+    return m;
+  }
+
+  function cabinet(count: number) {
+    const definition = PANEL.definition;
+    const entries = Array.from({ length: count - definition.connectors.length }, (_, i) => ({
+      id: "entry" + i, label: "Entry " + i, domain: "electrical", systemKind: "power",
+      position: [(i % 12 - 5.5) * 35, (Math.floor(i / 12) - 3.5) * 15, 0],
+      direction: [0, 0, -1], shape: "round", diameter: 12, role: "passthrough",
+    } as const));
+    return { type: "set_part_type", partIds: ["p2"], typeId: "wide", partType: {
+      ...definition, connectors: [...definition.connectors, ...entries],
+    } };
+  }
+
+  it("accepts a 96-port type, keeps the service link and rejects a 97th port", () => {
+    const m = connectedPanel();
+    withUpgradePolicy((feature) => feature === "parts:extended_connectors", () => m.ok(commandSchema.parse(cabinet(96))));
+    const t = m.el("wide");
+    expect(t.kind === "part_type" && t.definition.connectors.length).toBe(96);
+    expect(m.el("feed-p2")).toMatchObject({ members: [{ elementId: "p2", connector: "feeder" }] });
+    expect(commandSchema.safeParse(cabinet(97)).success).toBe(false);
+  });
+
+  it("retains the 24-port write limit on older connections", () => {
+    const m = connectedPanel();
+    const edit = (n: number) => withUpgradePolicy((feature) => feature !== "parts:extended_connectors",
+      () => planCommit(m.head, [], request(m.head.revision, commandSchema.parse(cabinet(n))), NOW));
+    expect(edit(24).ok).toBe(true);
+    const refused = edit(25);
+    expect(refused.ok ? "" : refused.error.message).toContain("24 connectors");
+    expect(m.head.elements.wide).toBeUndefined();
+  });
+
+  it("accepts 256 solids, refuses a 257th and keeps older connections at 64", () => {
+    const solids = (n: number) => ({ type: "set_part_type", partIds: ["p2"], typeId: "many", partType: {
+      ...PANEL.definition, geometry: Array.from({ length: n }, (_, i) => ({ kind: "box", center: [0, 0, i * 10 + 5], size: [10, 10, 10] })),
+    } });
+    const m = connectedPanel();
+    const edit = (n: number, extended: boolean) => withUpgradePolicy((feature) => extended || feature !== "parts:extended_geometry",
+      () => planCommit(m.head, [], request(m.head.revision, commandSchema.parse(solids(n))), NOW));
+    expect(edit(256, true).ok).toBe(true);
+    expect(commandSchema.safeParse(solids(257)).success).toBe(false);
+    expect(edit(64, false).ok).toBe(true);
+    const refused = edit(65, false);
+    expect(refused.ok ? "" : refused.error.message).toContain("64 simple solids");
+  });
+
+  it("retains a dense pipe manifold on Revit import and reports overflow", () => {
+    const converted = convertRevitType({ id: 1, family: "Manifold", category: "Pipe Accessories", typeName: "Test", parameters: [] }, {
+      point: [0, 0, 0], connectors: Array.from({ length: 97 }, (_, i) => ({
+        domain: "Piping", shape: "Round", radius: 0.05, origin: [i / 4, 0, 0], direction: [0, 0, 1],
+      })),
+    });
+    if (!converted.ok) throw new Error("Manifold import refused");
+    expect(converted.definition.connectors).toHaveLength(96);
+    expect(converted.definition.connectors.at(-1)?.id).toBe("c96");
+    expect(converted.warnings.join(" ")).toContain("96 connectors");
   });
 });

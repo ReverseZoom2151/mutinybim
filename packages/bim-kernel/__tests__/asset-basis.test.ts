@@ -69,6 +69,14 @@ function assertClosedNormalSweep(member: GeneratedAssetBasis["members"][number],
 }
 
 describe("asset-neutral design basis", () => {
+  it("allows contact on a common floor and rejects overlap regardless of zone order", () => {
+    const basis = grow();
+    const hall = basis.zones[0]!;
+    const above = { ...hall, id: "above", label: "Upper hall", floor: hall.top, top: hall.top + 2 };
+    expect(generateAssetBasis({ ...basis, zones: [above, ...basis.zones] }).zones).toHaveLength(3);
+    expect(() => generateAssetBasis({ ...basis, zones: [{ ...above, floor: hall.top - 0.001 }, ...basis.zones] })).toThrow(/overlap/);
+  });
+
   it("uses supplied eave slope, annex footprint, vertical extents and independent registered controls", () => {
     const r = generateAssetBasis(grow());
     expect(r.grids).toHaveLength(8);

@@ -3,7 +3,7 @@ import { registerRevisionCarry } from "../revision-carry";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Room, Vec2 } from "../types";
 import type { SpaceLocator } from "../requirements/locator";
-import { boxOf, containsPoint, inBox, spaceAreaM2, spaceOutlines, type Box } from "./space-geometry";
+import { boxOf, containsPoint, inBox, spaceAreaM2, spaceOutlines, underlayHostLevelId, type Box } from "./space-geometry";
 import { designOccupants } from "./space-use";
 import type { DrawingUnderlay, Space, Zone } from "./types";
 import { zoneSpaceIds } from "./zone-bounds";
@@ -102,14 +102,15 @@ function grid(state: SpaceIndexState, levelId: ElementId): LevelGrid {
   return g;
 }
 
-function unplace(state: SpaceIndexState, entry: SpaceEntry): void {
+/** `staysOnLevel`: an edited space keeps its place among its level's spaces, so they print in the order a reload gives. */
+function unplace(state: SpaceIndexState, entry: SpaceEntry, staysOnLevel = false): void {
   const id = entry.space.id;
   state.planned.delete(id);
   for (const r of entry.rooms) state.spacesOfRoom.get(r.id)?.delete(id);
   if (entry.space.bounds.kind === "rooms") for (const r of entry.space.bounds.roomIds) state.spacesOfRoom.get(r)?.delete(id);
   if (entry.space.bounds.kind === "bounded") state.boundedByLevel.get(entry.space.bounds.levelId)?.delete(id);
   if (!entry.levelId) return;
-  state.byLevel.get(entry.levelId)?.delete(id);
+  if (!staysOnLevel) state.byLevel.get(entry.levelId)?.delete(id);
   const g = state.grids.get(entry.levelId);
   if (!g) return;
   g.wide.delete(id);
@@ -118,7 +119,7 @@ function unplace(state: SpaceIndexState, entry: SpaceEntry): void {
 
 function place(state: SpaceIndexState, elements: Elements, space: Space): void {
   const prior = state.spaces.get(space.id);
-  if (prior) unplace(state, prior);
+  if (prior) unplace(state, prior, prior.levelId === (space.levelId ?? null));
   state.measured += 1;
   const outlines = spaceOutlines(elements, space).filter((o) => o.length >= 3);
   const rooms: Room[] = [];
@@ -388,7 +389,7 @@ export function allUnderlays(elements: Elements): DrawingUnderlay[] {
 }
 
 export function underlaysOnLevel(elements: Elements, levelId: ElementId): DrawingUnderlay[] {
-  return [...indexFor(elements).underlays.values()].filter((u) => u.levelId === levelId);
+  return [...indexFor(elements).underlays.values()].filter((u) => underlayHostLevelId(u) === levelId);
 }
 
 /** Levels that hold a space bounded by walls. */

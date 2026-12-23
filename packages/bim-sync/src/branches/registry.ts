@@ -4,6 +4,7 @@ import {
   UNSIGNED_PROVIDER_ID,
   type BranchRef,
   type BranchState,
+  type ModelSettings,
   type SavedVersion,
 } from "@permitzip/bim-kernel";
 import {
@@ -28,7 +29,7 @@ export interface BranchRegistry {
   /** One branch by its model id (`<base>~<branch>`), or null when there is none. */
   get(branchModelId: string): Promise<BranchRef | null>;
   /** Record a branch and pin the base's history at `baseRevision` against retention. O(1): nothing is copied. */
-  create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef>;
+  create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string; readonly settings?: ModelSettings }): Promise<BranchRef>;
   /** Close an open branch (nothing reaches Main); releases its history pin. */
   close(branchModelId: string, closedBy: string): Promise<BranchRef>;
   /** Advance an open branch's base revision (and its history pin) after a clean rebase onto its parent. */
@@ -171,8 +172,13 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
     return [...this.branches.values()].filter((b) => b.baseModelId === baseModelId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async get(id: string): Promise<BranchRef | null> {
+  /** The current record without an await between reading it and subscribing to changes. */
+  getNow(id: string): BranchRef | null {
     return this.branches.get(id) ?? null;
+  }
+
+  async get(id: string): Promise<BranchRef | null> {
+    return this.getNow(id);
   }
 
   async create(input: { readonly baseModelId: string; readonly name: string; readonly baseRevision: number; readonly createdBy: string }): Promise<BranchRef> {
@@ -181,6 +187,11 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
 
   /** Every copy of a base: the first copy, then each branch row read as a copy (any depth). */
   async rows(baseModelId: string): Promise<readonly LineageRow[]> {
+    return this.rowsNow(baseModelId);
+  }
+
+  /** `rows`, read without a round trip (the in-memory host resolves where a copy merges into inside a decision). */
+  rowsNow(baseModelId: string): readonly LineageRow[] {
     const own = [...this.branches.values()].filter((b) => b.baseModelId === baseModelId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return [{ lineage: firstLineage(this.createdAt), editScope: "named" }, ...own.map((ref) => lineageRowOf(ref, this.meta.get(ref.modelId)))];
   }
@@ -265,6 +276,30 @@ export class InMemoryBranchRegistry implements BranchRegistry, LineageStore, Chi
     const updated: BranchRef = { ...ref, baseRevision };
     this.branches.set(id, updated);
     this.pin(this.pinnedOn.get(id) ?? ref.baseModelId, `branch:${id}`, baseRevision);
+    this.emit(updated);
+    return updated;
+  }
+
+  /**
+   * Move an open copy under another copy of its chain at `baseRevision` of that
+   * copy's line, after a clean rebase onto it (its parent already merged there:
+   * "re-parent on merge"). The history pin moves with it. `parent.modelId` is the
+   * new parent's model id (the base model for the first copy).
+   */
+  async reparent(id: string, parent: { readonly lineageId: string; readonly modelId: string }, baseRevision: number): Promise<BranchRef> {
+    const ref = this.branches.get(id);
+    if (!ref) throw new BranchRefusal(NO_SUCH_BRANCH);
+    if (ref.state !== "open" && ref.state !== "merge_proposed") throw new BranchRefusal(BRANCH_NOT_OPEN);
+    const meta = this.meta.get(id);
+    if (!meta) throw new BranchRefusal(`Branch "${ref.name}" already starts from Main.`);
+    if (!Number.isInteger(baseRevision) || baseRevision < 0) throw new BranchRefusal(`Cannot move branch "${ref.name}" to version ${baseRevision}.`);
+    const { parentBranchId: _parent, ...rest } = ref;
+    const updated: BranchRef = { ...rest, baseRevision };
+    this.branches.set(id, updated);
+    this.meta.set(id, { ...meta, parentLineageId: parent.lineageId });
+    this.pins.get(this.pinnedOn.get(id) ?? ref.baseModelId)?.delete(`branch:${id}`);
+    this.pinnedOn.set(id, parent.modelId);
+    this.pin(parent.modelId, `branch:${id}`, baseRevision);
     this.emit(updated);
     return updated;
   }

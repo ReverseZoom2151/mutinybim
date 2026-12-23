@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { schemaOnce, schemaOnce2 } from "../support/edit-schemas";
 import { createHash } from "node:crypto";
-import { ALLOCATION_POLICIES, CATALOG_TRADES, ELECTRICAL_LOAD_CLASSES, LOAD_SERVICES, QUANTITY_KEYS, canonicalJson, connectionTypeQuantityWarnings, loadAnchorSchema, loadPointId, loadPointPlacementRows, loadPointSystemFit, quantityBagInputSchema, readQuantityBag, type Command, type ModelState, type QuantityBag, type QuantityBagInput } from "@permitzip/bim-kernel";
+import { ALLOCATION_POLICIES, CATALOG_TRADES, MARK_MAX_LENGTH, LOAD_SERVICES, QUANTITY_KEYS, canonicalJson, connectionTypeQuantityWarnings, loadAnchorSchema, loadPointId, loadPointPlacementRows, loadPointSystemFit, quantityBagInputSchema, readQuantityBag, type Command, type ModelState, type QuantityBag, type QuantityBagInput } from "@permitzip/bim-kernel";
 import { tradeBaseRevision as baseRevision, failure, runEdit, tradeTarget as target, type Extra, type ResolveBimCaller } from "../runtime";
 import { BIM_PLUMBING_EDIT_TOOL_NAMES, type BimPlumbingEditToolName } from "../support/tool-names";
 
@@ -28,7 +28,7 @@ const pointArgs = z.object({
   ...pipeEnd,
   connection_type: z.string().trim().max(20).optional().describe('Designator in the catalog ("P01"), or a starter one (WC-FT, LAV, FD…), added with it.'),
   values: quantities.optional().describe("Values that differ from the connection type's (units as in quantities)."),
-  mark: z.string().trim().max(40).optional().describe('The fixture this point is ("K01-2"); a fixture\'s cold and hot points share it.'),
+  mark: z.string().trim().max(MARK_MAX_LENGTH).optional().describe('The fixture this point is ("K01-2"); a fixture\'s cold and hot points share it.'),
   schematic: z.boolean().optional().describe("A lump to break out later."),
   note: z.string().trim().max(200).optional(),
 });
@@ -44,9 +44,9 @@ export const PLUMBING_EDIT_ARGS = {
     connection_type: z.string().trim().max(20).optional(),
     values: quantities.optional().describe("edit: merged onto the point's own values."),
     reset: z.array(z.enum(QUANTITY_KEYS)).max(QUANTITY_KEYS.length).optional().describe("edit: own values to drop."),
-    mark: z.string().trim().max(40).optional(),
+    mark: z.string().trim().max(MARK_MAX_LENGTH).optional(),
     into: z
-      .array(z.object({ ...pipeEnd, values: quantities, mark: z.string().trim().max(40).optional(), connection_type: z.string().trim().max(20).optional() }))
+      .array(z.object({ ...pipeEnd, values: quantities, mark: z.string().trim().max(MARK_MAX_LENGTH).optional(), connection_type: z.string().trim().max(20).optional() }))
       .min(1)
       .max(100)
       .optional()
@@ -61,7 +61,7 @@ export const PLUMBING_EDIT_ARGS = {
           connection_type: z.string().trim().max(20).optional(),
           values: quantities.optional(),
           service: z.enum(LOAD_SERVICES).optional(),
-          mark: z.string().trim().max(40).optional(),
+          mark: z.string().trim().max(MARK_MAX_LENGTH).optional(),
           note: z.string().trim().max(200).optional(),
         }),
       )
@@ -82,7 +82,7 @@ export const PLUMBING_EDIT_ARGS = {
         loadVa: z.number().min(0).max(5_000_000).optional(),
         voltage: z.number().positive().max(1000).optional(),
         poles: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
-        loadClass: z.enum(ELECTRICAL_LOAD_CLASSES).optional(),
+        loadClass: z.string().trim().min(1).max(40).optional().describe("A registered load class (lighting, receptacle, kitchen, motor, hvac, heating, cooling, other, or one an add-on registers); the save refuses any other."),
         continuous: z.boolean().optional(),
         connection: z.string().trim().max(60).optional(),
         comments: z.string().trim().max(200).optional(),

@@ -121,8 +121,12 @@ export function generateAssetBasis(input: unknown) {
   const mm = (value: number) => rounded(convert(value, basis.unit, "mm"));
   const p = (x: number, y: number, z = 0): AssetBasisPoint => ({ x, y, z });
   const axes = { x: ordered(basis.grid.x, "x-axis", basis.unit), y: ordered(basis.grid.y, "y-axis", basis.unit) };
+  const stations = {
+    x: new Map(axes.x.map((line, index) => [line.id, { ...line, index }])),
+    y: new Map(axes.y.map((line, index) => [line.id, { ...line, index }])),
+  };
   const lookup = (axis: "x" | "y", name: string) => {
-    const stored = axes[axis].find((line) => line.id === name);
+    const stored = stations[axis].get(name);
     if (!stored) throw new Error(`Unrecognized ${axis} station ${name} in the design basis.`);
     return stored.atMm;
   };
@@ -138,9 +142,22 @@ export function generateAssetBasis(input: unknown) {
     return { id: `${key}-zone-${item.id}`, label: item.label, min, max, reference: item.reference,
       footprint: [p(min.x, min.y, min.z), p(max.x, min.y, min.z), p(max.x, max.y, min.z), p(min.x, max.y, min.z)] };
   });
-  for (const [i, a] of zones.entries()) for (const b of zones.slice(i + 1)) {
-    if (a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y && a.min.z < b.max.z && b.min.z < a.max.z) {
-      throw new Error(`The extents of zones ${a.label} and ${b.label} overlap in three dimensions.`);
+  // Zone edges lie on grid lines. Sweep upwards, tracking the last volume above each
+  // occupied cell (at most 79 by 79). Half-open ranges allow shared faces and edges.
+  const tops = new Map<number, (typeof zones)[number]>();
+  for (const [i, current] of [...zones.entries()].sort((a, b) => a[1].min.z - b[1].min.z)) {
+    const item = basis.zones[i]!;
+    const xEnd = stations.x.get(item.x1)!.index;
+    const yEnd = stations.y.get(item.y1)!.index;
+    for (let x = stations.x.get(item.x0)!.index; x < xEnd; x++) {
+      for (let y = stations.y.get(item.y0)!.index; y < yEnd; y++) {
+        const cell = x * axes.y.length + y;
+        const previous = tops.get(cell);
+        if (previous && previous.max.z > current.min.z) {
+          throw new Error(`The extents of zones ${previous.label} and ${current.label} overlap in three dimensions.`);
+        }
+        tops.set(cell, current);
+      }
     }
   }
   const members = basis.members.map((item) => {

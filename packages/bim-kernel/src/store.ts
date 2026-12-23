@@ -448,7 +448,7 @@ const storeOfPlain = new WeakMap<object, ElementStore>();
 const IMMUTABLE = "Committed element records are immutable; build changes with draftElements()";
 
 const storeHandler: ProxyHandler<Elements> = {
-  get(target, key) {
+  get(target, key): unknown {
     if (typeof key === "string") {
       const v = storeOfTarget.get(target)?.get(key);
       if (v !== undefined) return v;
@@ -479,7 +479,7 @@ const storeHandler: ProxyHandler<Elements> = {
 };
 
 const draftHandler: ProxyHandler<Elements> = {
-  get(target, key) {
+  get(target, key): unknown {
     if (typeof key === "string") {
       const v = draftOfTarget.get(target)?.get(key);
       if (v !== undefined) return v;
@@ -761,6 +761,39 @@ function draftValues(draft: Draft): BimElement[] | null {
   return out;
 }
 
+/**
+ * The selected elements in record order, including tombstones. A committed
+ * revision already has a slot for each id. Read only those slots, ignoring
+ * holes and keys from other revisions. Preserve plain and draft key order
+ * without sealing the draft or caching a mutable record.
+ */
+export function elementsById(record: Readonly<Elements>, ids: ReadonlySet<string>): BimElement[] {
+  if (!ids.size) return [];
+  const store = iterableStore(record);
+  const out: BimElement[] = [];
+  if (!store) {
+    // A fresh snapshot has no index. One id needs no ordering. For more,
+    // walk the keys in order without loading any unrelated elements.
+    for (const key of ids.size === 1 ? ids : elementKeys(record)) {
+      if (!ids.has(key) || !Object.prototype.propertyIsEnumerable.call(record, key)) continue;
+      const el = record[key];
+      if (el !== undefined) out.push(el);
+    }
+    return out;
+  }
+  const slots: number[] = [];
+  for (const id of ids) {
+    const slot = store.slot(id);
+    if (slot !== undefined) slots.push(slot);
+  }
+  slots.sort((a, b) => a - b);
+  for (const slot of slots) {
+    const el = store.at(slot);
+    if (el !== undefined) out.push(el);
+  }
+  return out;
+}
+
 /** The record's values in key order; identical to `Object.values(record)`, without per-key proxy traps. */
 export function elementValues(record: Readonly<Elements>): BimElement[] {
   const asStore = iterableStore(record);
@@ -900,6 +933,11 @@ export function elementEntries(record: Readonly<Elements>): Array<[string, BimEl
     return out;
   }
   return Object.entries(record);
+}
+
+/** True when `el` is present and has not been soft-deleted (`deleted: true`). */
+export function isLiveElement(el: BimElement | undefined): el is BimElement {
+  return el !== undefined && !("deleted" in el && (el as { deleted?: boolean }).deleted === true);
 }
 
 /** A real plain-object copy, for code that must hold its own mutable record. */

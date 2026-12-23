@@ -72,7 +72,7 @@ export default defineScript({
     ctx.report("Proposed revision, not applied", building.compareAssetBases(greenhouse, revised));
     if (!regenerateOnly) {
       const plan = documents.planView(ctx, { level, name: "Two design bases", scale: 100 });
-      const sheet = documents.sheet(ctx, { number: "G-058", name: "Asset generation proof" });
+      const sheet = documents.sheet(ctx, { number: "G-059", name: "Asset generation proof" });
       documents.place(ctx, sheet, plan, { x: units.mm(370), y: units.mm(310) });
     }
     ctx.note({ publicNote: regenerateOnly ? "Regenerate only the reviewed candidate member. Retain the datum lines, leg and annex." :

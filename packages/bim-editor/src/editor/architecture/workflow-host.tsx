@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { elementsOfKind, OPENING_SILL_KEY, WALLS_SURFACE_BINDING_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, type ElementId, type ModelState, type Vec2 } from '@permitzip/bim-kernel'
+import { elementsOfKind, OPENING_SILL_KEY, WALLS_SURFACE_BINDING_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, unitSystemOf, type ElementId, type ModelState, type UnitSystem, type Vec2 } from '@permitzip/bim-kernel'
 import { usePublishWorkflow } from '../contributions/host-slots'
 import type { WorkflowHostProps } from '../contributions/types'
 import { feetInches } from '../placement'
@@ -10,8 +10,11 @@ import { ToolHintBar } from '../ToolHintBar'
 import { newId } from '../views-sheets/types'
 import { levelButton, type ArchitectureRibbon } from './architecture-tab'
 import { ArchitectureProperties } from './ArchitectureProperties'
+import { ReflectionOverlay } from './ReflectionOverlay'
 import { DraftOverlay } from './DraftOverlay'
 import { EditTypeDialog } from './EditTypeDialog'
+import { BeamEndGrips } from './BeamEndGrips'
+import { beamLine } from './beam-ends'
 import { WallEndGrips, wallEnds } from './WallEndGrips'
 import { WallHeightEntry } from './WallHeightEntry'
 import { toolById, type ArchitectureToolId } from './tools/catalog'
@@ -40,10 +43,10 @@ export function levelOf(model: ModelState, levelId: string): { readonly name: st
  * to the level above (U unties them), untied ones say their height (U ties
  * them back). No level above: always a typed height, and U says why.
  */
-export function wallTopWords(level: { readonly wallHeightMm: number; readonly upTo: string | null }, tied: boolean, typedMm: number | null = null): string {
-  if (typedMm !== null) return `walls ${feetInches(typedMm)} tall (typed) · H: change it${level.upTo ? ` · U: up to ${level.upTo}` : ''}`
-  if (!level.upTo) return `walls ${feetInches(level.wallHeightMm)} tall (no level above to run up to) · H: type a height`
-  return tied ? `walls up to ${level.upTo} (${feetInches(level.wallHeightMm)}), following it if it moves · U: a set height instead · H: type a height` : `walls ${feetInches(level.wallHeightMm)} tall, not tied to a level · U: up to ${level.upTo} · H: type a height`
+export function wallTopWords(level: { readonly wallHeightMm: number; readonly upTo: string | null }, tied: boolean, typedMm: number | null = null, units: UnitSystem = 'imperial'): string {
+  if (typedMm !== null) return `walls ${feetInches(typedMm, units)} tall (typed) · H: change it${level.upTo ? ` · U: up to ${level.upTo}` : ''}`
+  if (!level.upTo) return `walls ${feetInches(level.wallHeightMm, units)} tall (no level above to run up to) · H: type a height`
+  return tied ? `walls up to ${level.upTo} (${feetInches(level.wallHeightMm, units)}), following it if it moves · U: a set height instead · H: type a height` : `walls ${feetInches(level.wallHeightMm, units)} tall, not tied to a level · U: up to ${level.upTo} · H: type a height`
 }
 
 /**
@@ -56,12 +59,12 @@ export function wallDrawHeight(level: { readonly wallHeightMm: number; readonly 
   return { heightMm: level.wallHeightMm, topLevelId: tied ? level.upToId : null }
 }
 
-/** The sill the next door or window gets: its type's sill, else 0 for a door and 900 mm for a window (the model's defaults). */
+/** The next opening uses its type sill, otherwise passages and doors start on the floor. */
 export function openingToolSillMm(model: ModelState, typeId: string | null, kind: string): number {
   const type = typeId ? model.elements[typeId] : undefined
   const v = type?.kind === 'element_type' ? type.values?.[OPENING_SILL_KEY] : undefined
   if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v
-  return kind === 'door' ? 0 : 900
+  return kind === 'door' || kind === 'opening' ? 0 : 900
 }
 
 function faceFor(model: ModelState, levelId: string, p: Vec2, room: boolean): FaceAt {
@@ -288,15 +291,25 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
 
   const editTypeWhy = editBlocked ?? (selectedType ? null : 'Select one wall, door or window that has a type (pick one in Properties)')
   const level = levelButton({ editBlocked, modelToolsOff, ...(services.requestLevel ? { requestLevel: services.requestLevel } : {}) })
-  const ribbon: ArchitectureRibbon = { tool: draft?.tool.id ?? null, setTool, blocked, editType, editTypeWhy, ...level }
+  const [showPaths, setShowPaths] = useState(false)
+  const closePaths = useRef<(() => void) | null>(null)
+  const reflections = {
+    pressed: showPaths && !!services.view3d,
+    toggle: () => {
+      if (closePaths.current) closePaths.current()
+      else setShowPaths(true)
+    },
+    blocked: services.view3d ? null : 'Open a live 3D view to trace reflection paths.',
+  }
+  const ribbon: ArchitectureRibbon = { reflections, tool: draft?.tool.id ?? null, setTool, blocked, editType, editTypeWhy, ...level }
 
   usePublishWorkflow(outlet, {
     data: { ribbon, autoTab: null, shared: {} },
     properties: <ArchitectureProperties model={model} selectedIds={services.selectedIds} submit={submit} editBlocked={editBlocked} notify={notify} tiesStored={tiesStored} surfacesStored={surfacesStored} />,
   })
 
-  const sillWords = model && draft && (draft.tool.kind === 'window' || draft.tool.kind === 'door') ? `sill ${feetInches(openingToolSillMm(model, toolType?.typeId ?? null, draft.tool.kind))} (change it in Properties after placing)` : null
-  const where = drawLevel ? `${drawLevel.name}${toolType ? ` · ${toolType.name}` : ''}${draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle' ? ` · ${wallTopWords(drawLevel, wallsTied, typedHeightMm)}` : ''}${sillWords ? ` · ${sillWords}` : ''}` : null
+  const sillWords = model && draft && (draft.tool.kind === 'window' || draft.tool.kind === 'door' || draft.tool.kind === 'opening') ? `sill ${feetInches(openingToolSillMm(model, toolType?.typeId ?? null, draft.tool.kind), unitSystemOf(model))} (change it in Properties after placing)` : null
+  const where = drawLevel ? `${drawLevel.name}${toolType ? ` · ${toolType.name}` : ''}${draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle' ? ` · ${wallTopWords(drawLevel, wallsTied, typedHeightMm, unitSystemOf(model))}` : ''}${sillWords ? ` · ${sillWords}` : ''}` : null
   const refused = (draft?.aim && !draft.aim.ok) || (draft?.tool.mode === 'room' && draft.face && !draft.face.ok)
   const linkedWords = linkedReferenceWords(linkedReference)
   const hintText = draft ? [where, draftHint(draft), draft.tool.mode === 'chain' || draft.tool.mode === 'rectangle' ? linkedWords : null].filter((t): t is string => Boolean(t)).join(' · ') : ''
@@ -304,13 +317,21 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
   // One wall selected and no tool in hand: a grip at each end drags that end.
   const endWall = !draft && editBlocked === null && !modelToolsOff && model && services.selectedIds.length === 1 ? wallEnds(model, services.selectedIds[0], levelId) : null
 
+  // One straight beam selected and no tool in hand: a grip at each end stretches or shortens it.
+  const endBeam = !draft && editBlocked === null && !modelToolsOff && model && services.selectedIds.length === 1 ? beamLine(model.elements, services.selectedIds[0], levelId) : null
+
   return (
     <>
+      {model && services.view3d && showPaths && (
+        <ReflectionOverlay key={model.modelId} closeRequest={closePaths} viewer={services.view3d} model={model} services={services} close={() => setShowPaths(false)} />
+      )}
+      {endBeam && model && levelId && planPointOnScreen ? <BeamEndGrips model={model} levelId={levelId} beam={endBeam} toScreen={planPointOnScreen} pickPlanPointAt={pickPlanPointAt} submit={submit} notify={notify} hintClassName={services.propertiesOpen ? 'right-[21.5rem]' : undefined} /> : null}
       {endWall && model && levelId && planPointOnScreen ? <WallEndGrips model={model} levelId={levelId} wall={endWall} toScreen={planPointOnScreen} pickPlanPointAt={pickPlanPointAt} submit={submit} notify={notify} hintClassName={services.propertiesOpen ? 'right-[21.5rem]' : undefined} /> : null}
       {draft && model && planPointOnScreen ? <DraftOverlay draft={draft} pointer={aimed?.point ?? null} snap={aimed?.snap ?? null} elements={model.elements} toScreen={planPointOnScreen} /> : null}
       {heightEntryOpen && drawHeight && (draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle') ? (
         <WallHeightEntry
           currentMm={drawHeight.heightMm}
+          units={unitSystemOf(model)}
           onSet={(mm) => {
             setTypedHeight(mm)
             setHeightEntryOpen(false)

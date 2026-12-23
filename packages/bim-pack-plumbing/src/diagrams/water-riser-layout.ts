@@ -1,5 +1,6 @@
 import { oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
 import type { DiagramEdge, DiagramNode, ElementId, OneLineItem, OneLineTextLine, Pen, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { edgeLengthText } from "./edge-text";
 import { waterReportOf } from "../fields/water";
 import { ASHRAE_CURVE_POINTS, isAshraeCurveId } from "../routing/pipe/demand-curves";
 import { hunterStyleGpm, interpolateTable, type WaterReport } from "../routing/pipe/hydraulics";
@@ -13,6 +14,7 @@ import {
   tightTextWidth,
   type RectBox,
 } from "./crossing-breaks";
+import { riserBandOf, RISER_EQUIPMENT_TOLERANCE_MM } from "./riser-bands";
 import { classifyPlumbingDevice, classifyPlumbingFixture, type PlumbingDeviceKind } from "./plumbing-topology";
 import type { PipeRef, PipingLayout, PipingLayoutOptions } from "./piping-layout";
 
@@ -52,13 +54,8 @@ export function isDomesticWaterKind(kind: string): boolean {
   return kind === "domestic_cold_water" || kind === "domestic_hot_water" || kind === "domestic_hot_water_return";
 }
 
-function bandOf(levels: readonly RiserLevel[], z: number | undefined, levelId: string | null): number {
-  if (z === undefined) {
-    const i = levels.findIndex((l) => l.id === levelId);
-    return i >= 0 ? i : levels.length;
-  }
-  for (let i = 0; i < levels.length; i++) if ((levels[i] as RiserLevel).elevationMm <= z + TOLERANCE_MM) return i;
-  return Math.max(0, levels.length - 1);
+function bandOf(levels: readonly RiserLevel[], z: number | undefined, levelId: string | null, toleranceMm: number = TOLERANCE_MM): number {
+  return riserBandOf(levels, z, levelId, toleranceMm);
 }
 
 function parseLoadNumber(load: string | undefined): number {
@@ -206,7 +203,13 @@ function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], e
     if (b >= levels.length) usedUnknown = true;
     return b;
   };
-  const rootBand = band(root);
+  /** Equipment (the service entry, heaters, tanks) draws on the floor it is on: the lowest, or the basement, when it is below grade, and never on the floor above when it hangs under that floor. */
+  const equipmentBand = (n: DiagramNode): number => {
+    const b = bandOf(levels, n.at?.z, n.levelId, RISER_EQUIPMENT_TOLERANCE_MM);
+    if (b >= levels.length) usedUnknown = true;
+    return b;
+  };
+  const rootBand = equipmentBand(root);
   const entryDevices: DiagramNode[] = [];
   let entryEdge: DiagramEdge | undefined;
   let serviceSize: string | undefined;
@@ -264,7 +267,7 @@ function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], e
     const key = n.elementId ?? n.id;
     if (seenAuxTankIds.has(key)) return;
     seenAuxTankIds.add(key);
-    auxiliaryTanks.push({ kind, node: n, band: band(n), service: isHot ? "hw" : "cw", edge, devices: dropDevices });
+    auxiliaryTanks.push({ kind, node: n, band: equipmentBand(n), service: isHot ? "hw" : "cw", edge, devices: dropDevices });
   };
 
   const addHwrDevice = (s: DiagramNode) => {
@@ -436,7 +439,7 @@ function extractWaterNetwork(root: DiagramNode, levels: readonly RiserLevel[], e
           const hwKids = s.children.filter((c) => c.service === "domestic_hot_water");
           const hwrKids = s.children.filter((c) => c.service === "domestic_hot_water_return");
           const hwFirstEdge = hwKids[0]?.feed;
-          heaters.push({ node: s, band: b, cwEdge: effectiveFeed, hwRootEdge: hwFirstEdge, cwDevices: pendingDropDevices });
+          heaters.push({ node: s, band: equipmentBand(s), cwEdge: effectiveFeed, hwRootEdge: hwFirstEdge, cwDevices: pendingDropDevices });
           pendingDropDevices = [];
           if (hwKids.length > 0) {
             hasHot = true;
@@ -1021,6 +1024,62 @@ function teeDot(items: OneLineItem[], at: Vec2, nodeId: string): void {
   });
 }
 
+interface WaterTree {
+  readonly root: DiagramNode;
+  readonly extraHwr: DiagramNode[];
+  returnHeaterId?: ElementId;
+}
+
+/** A pump can root its own tree. Join only at a shared physical heater, never by system sort order. */
+function waterTrees(roots: readonly DiagramNode[]): WaterTree[] {
+  const trees: WaterTree[] = [];
+  const returns: DiagramNode[] = [];
+  for (const root of roots) {
+    if (root.service === "domestic_hot_water_return") returns.push(root);
+    else trees.push({ root, extraHwr: [] });
+  }
+  if (!returns.length) return trees;
+
+  const owners = new Map<ElementId, WaterTree | null>();
+  const visit = (node: DiagramNode, fn: (node: DiagramNode) => void): void => {
+    fn(node);
+    for (const child of node.children) visit(child, fn);
+  };
+  for (const tree of trees) {
+    visit(tree.root, (node) => {
+      if (node.role !== "terminal" || !node.elementId || !isHeaterNode(node)) return;
+      if (node.children.some((child) => child.service === "domestic_hot_water_return")) tree.returnHeaterId = node.elementId;
+      owners.set(node.elementId, owners.has(node.elementId) ? null : tree);
+    });
+  }
+  const ties = new Map<WaterTree, { id: ElementId; root: DiagramNode }[]>();
+  for (const root of returns) {
+    const matches = new Set<ElementId>();
+    visit(root, (node) => {
+      if (node.role === "terminal" && node.elementId && owners.has(node.elementId)) matches.add(node.elementId);
+    });
+    const [id] = matches;
+    const owner = id && matches.size === 1 ? owners.get(id) : undefined;
+    if (!owner || !id || owner.returnHeaterId) {
+      trees.push({ root, extraHwr: [] });
+      continue;
+    }
+    const candidates = ties.get(owner) ?? [];
+    candidates.push({ id, root });
+    ties.set(owner, candidates);
+  }
+  // A network can draw only one loop. Never collapse distinct pumps or choose one by order.
+  for (const [tree, candidates] of ties) {
+    if (candidates.length === 1) {
+      tree.returnHeaterId = candidates[0]!.id;
+      tree.extraHwr.push(candidates[0]!.root);
+    } else {
+      for (const { root } of candidates) trees.push({ root, extraHwr: [] });
+    }
+  }
+  return trees;
+}
+
 export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly RiserLevel[], opts: PipingLayoutOptions = {}): PipingLayout {
   const effectiveLevels = filterRiserLevels(levels, roots);
   const items: OneLineItem[] = [];
@@ -1117,6 +1176,9 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       { x: xLeft - 20, y: lineY + h + extraGap, displaced: forceLeader },
       { x: xLeft + 34, y: lineY + h + extraGap, displaced: forceLeader },
       { x: xLeft - 34, y: lineY + h + extraGap, displaced: forceLeader },
+      // Stack a crowded header above the first callout before using the space
+      // below the pipe, where its fixture drop and size label will be drawn.
+      { x: xLeft + 8, y: lineY + 2 * h + extraGap + 1, displaced: true },
       { x: xLeft, y: lineY - 2.0, displaced: true },
       { x: xLeft + 10, y: lineY - 2.0, displaced: true },
       { x: xLeft, y: lineY + h + extraGap + 4.0, displaced: true },
@@ -1229,7 +1291,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
 
   const lengthSuffix = (edge: DiagramEdge | undefined): string => {
     if (!showLength || !edge?.lengthFt) return "";
-    return `${edge.lengthFt} LF`;
+    return edgeLengthText(edge, opts.units);
   };
 
   /** Draws a clean, continuous PE-grade critical-path overlay: bold heavy mitered solid line from entry through critical fixture. */
@@ -1244,19 +1306,13 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     items.push({ shape: "polyline", points: clean, weight: "heavy", nodeId: `${nodeId}:crit-main` });
   };
 
-  // Group sibling DHWR roots onto the primary CW/HW water root when present so the recirculation loop returns to the heater cleanly.
-  const primaryRoots = roots.filter((r) => r.service !== "domestic_hot_water_return");
-  const siblingHwrRoots = roots.filter((r) => r.service === "domestic_hot_water_return");
-  const effectiveRoots: Array<{ readonly root: DiagramNode; readonly extraHwr: readonly DiagramNode[] }> =
-    primaryRoots.length > 0
-      ? primaryRoots.map((root, idx) => ({ root, extraHwr: idx === 0 ? siblingHwrRoots : [] }))
-      : siblingHwrRoots.map((root) => ({ root, extraHwr: [] }));
-
   let originX = LEFT + 6;
+  let previousStart = 0;
+  const sourceGap = 2.5;
   let anyHot = false;
   let anyHwr = false;
 
-  for (const { root, extraHwr } of effectiveRoots) {
+  for (const { root, extraHwr, returnHeaterId } of waterTrees(roots)) {
     const net = extractWaterNetwork(root, effectiveLevels, extraHwr);
     if (net.usedUnknown) usedUnknown = true;
     if (net.hasHot) anyHot = true;
@@ -1283,27 +1339,45 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       maxHotGroup = Math.max(maxHotGroup, hotGrp);
     });
 
-    // Horizontal layout coordinates (zero overlaps!)
+    const rootLines = root.lines.slice(0, 3);
+    const rootW = tightTextWidth(
+      rootLines.map((l) => l.text),
+      18,
+      LEFT - 4,
+    );
+    // A short hot-water header can put its callout beyond the last fixture.
+    // Leave room for the new source caption to the left of its connection.
+    // Each completed tree is measured once, including its leaders and text.
+    if (items.length > 0) {
+      const right = oneLineItemsExtent(items.slice(previousStart)).max.x;
+      originX = Math.max(originX, right + sourceGap + rootW + 2);
+    }
+    previousStart = items.length;
+
     let cursorX = originX;
     const serviceX = cursorX;
     cursorX += 14;
 
+    const deviceStep = opts.compact ? 16 : DEVICE_STEP;
+    const heaterStep = opts.compact ? 19 : 26;
+    const auxTankStep = opts.compact ? 16 : 22;
+
     const deviceXs: number[] = [];
     for (let i = 0; i < net.entryDevices.length; i++) {
       deviceXs.push(cursorX + 6);
-      cursorX += DEVICE_STEP;
+      cursorX += deviceStep;
     }
 
     const heaterXs: number[] = [];
     for (let i = 0; i < net.heaters.length; i++) {
       heaterXs.push(cursorX + 10);
-      cursorX += 26;
+      cursorX += heaterStep;
     }
 
     const auxTankXs: number[] = [];
     for (let i = 0; i < net.auxiliaryTanks.length; i++) {
       auxTankXs.push(cursorX + 10);
-      cursorX += 22;
+      cursorX += auxTankStep;
     }
 
     const col = opts.compact ? 16 : COL;
@@ -1324,8 +1398,8 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     const hotGroupStartX = cursorX + col / 2;
     cursorX += maxHotGroup * col;
     // Reserve room for inline HWR loop devices (RP, CV, BV) when returning on a single-floor or narrow riser
-    const minHwrSpan = net.hasHwr ? Math.max(net.hwrDevices.length * 22 + 24, 54) : 54;
-    const rightEndX = Math.max(cursorX + 12, originX + minHwrSpan);
+    const minHwrSpan = net.hasHwr ? Math.max(net.hwrDevices.length * (opts.compact ? 16 : 22) + (opts.compact ? 18 : 24), opts.compact ? 44 : 54) : opts.compact ? 44 : 54;
+    const rightEndX = Math.max(cursorX + (opts.compact ? 8 : 12), originX + minHwrSpan);
 
     // 1. Source entry node & label on rootBand
     const rootBaseY = rootIsHwrOnly ? hwrHeaderY(net.rootBand) : rootIsHotOnly ? hwHeaderY(net.rootBand) : cwHeaderY(net.rootBand);
@@ -1340,16 +1414,10 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
       weight: "medium",
       nodeId: root.id,
     });
-    const rootLines = root.lines.slice(0, 3);
-    const rootW = tightTextWidth(
-      rootLines.map((l) => l.text),
-      18,
-      LEFT - 4,
-    );
     const rootH = oneLineTextHeight(rootLines, rootW);
     items.push({
       shape: "text",
-      at: round({ x: rootX - rootW - 2.5, y: rootY + rootH / 2 }),
+      at: round({ x: rootX - rootW - sourceGap, y: rootY + rootH / 2 }),
       widthMm: rootW,
       lines: rootLines,
       nodeId: root.id,
@@ -1522,7 +1590,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
         hwStartPt = hwJoin;
         hwMainEdge = h.hwRootEdge;
       }
-      if (net.hasHwr && !heaterReturnPt) {
+      if (net.hasHwr && !heaterReturnPt && (!returnHeaterId || h.node.elementId === returnHeaterId)) {
         // Low-right side connection port cleanly below the centered WH-1 tank text
         heaterReturnPt = { x: hx + TANK_W / 2, y: hy + 2.4 };
       }
@@ -1792,7 +1860,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
           if (isCritFix) critDropGeo = { x: dropX, hdrY: cy, fixTopY: botPt.y };
           const cwDropLbl: string[] = [];
           if (showSize && f.cw.edge?.label) cwDropLbl.push(f.cw.edge.label);
-          if (showLength && f.cw.edge?.lengthFt) cwDropLbl.push(`${f.cw.edge.lengthFt} LF`);
+          if (showLength && f.cw.edge?.lengthFt) cwDropLbl.push(edgeLengthText(f.cw.edge, opts.units));
           if (cwDropLbl.length > 0) {
             // Keep CW drop size/length label cleanly in the upper corridor between CW and HW headers (never down on HWR!)
             const lblY = cy - 3.0;
@@ -1826,7 +1894,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
           }
           const hwDropLbl: string[] = [];
           if (showSize && f.hw.edge?.label) hwDropLbl.push(f.hw.edge.label);
-          if (showLength && f.hw.edge?.lengthFt) hwDropLbl.push(`${f.hw.edge.lengthFt} LF`);
+          if (showLength && f.hw.edge?.lengthFt) hwDropLbl.push(edgeLengthText(f.hw.edge, opts.units));
           if (hwDropLbl.length > 0) {
             // Keep HW drop size/length label cleanly in the upper corridor strictly ABOVE the HWR return line!
             labelSide(dropSegId, hwDropLbl, dropX, hy - 3.0, "right", showLength ? 18 : 14);
@@ -1870,7 +1938,7 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
             align: "center",
           });
         }
-        const fixLines = primary.lines.slice(0, 2);
+        const fixLines = primary.lines.slice(0, opts.showFixtureLoads === false ? 1 : 2);
         const fixW = tightTextWidth(
           fixLines.map((l) => l.text),
           12,
@@ -2086,13 +2154,14 @@ export function layoutWaterRiser(roots: readonly DiagramNode[], levels: readonly
     originX = rightEndX + COL;
   }
 
-  const extentX = Math.max(originX, oneLineItemsExtent(items).max.x + 8, LEFT + 80);
+  const waterExtent = oneLineItemsExtent(items);
+  const extentX = Math.max(originX, waterExtent.max.x + 8, LEFT + 80);
 
   if (anyHot || anyHwr) {
     const legW = 47;
     const legX = extentX - (legW + 18);
-    // Lift legend cleanly above top datum line (ROOF) so bottom legend row clears ROOF by >= 8 mm!
-    const legY = floorY(0) + (anyHwr ? 22 : 16);
+    // The top datum may be occupied by fixtures when there is no roof level.
+    const legY = Math.max(floorY(0), waterExtent.max.y) + (anyHwr ? 22 : 16);
     items.push(
       { shape: "line", points: [round({ x: legX, y: legY }), round({ x: legX + 12, y: legY })], weight: "medium", nodeId: "legend:cw" },
       { shape: "text", at: round({ x: legX + 14, y: legY + 1.5 }), widthMm: legW, lines: [{ text: "COLD WATER (CW)" }], nodeId: "legend:cw", role: "note" },

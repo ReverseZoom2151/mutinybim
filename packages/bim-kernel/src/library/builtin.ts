@@ -1,6 +1,6 @@
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
-import type { Dim, ParamDef, PartConnector, PartTypeDefinition } from "../parts";
+import { WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type Dim, type ParamDef, type PartConnector, type PartTypeDefinition } from "../parts";
 
 /**
  * The starter library shipped in git: generic, made-up types in every
@@ -39,8 +39,21 @@ function source(): PartTypeDefinition["source"] {
 }
 
 function power(id: string, z: Dim, voltage: Dim, poles: number, load: Dim): PartConnector {
-  return { id, label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
+  return { id, label: "Power", domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
 }
+
+/** The mounting pocket follows the inset body. The plate stays proud of the face. */
+const inset = { kind: "box", center: [0, -10, 60], size: [55, 20, 95] } satisfies PartTypeDefinition["geometry"][number];
+export const STARTER_WALL_BOX_GEOMETRY = [
+  inset,
+  { kind: "box", center: [0, 3, 60], size: [70, 6, 115] },
+] satisfies PartTypeDefinition["geometry"];
+export const STARTER_WALL_BOX_PARAMS = [
+  { ...WALL_RECESS_PARAMS[0], default: inset.size[0] },
+  { ...WALL_RECESS_PARAMS[1], default: inset.size[2] },
+  { ...WALL_RECESS_PARAMS[2], default: inset.size[1] },
+  { ...WALL_RECESS_OFFSET, default: inset.center[2] },
+] as const satisfies readonly ParamDef[];
 
 const DUPLEX: LibraryEntry = {
   id: "builtin:duplex-receptacle@1",
@@ -48,15 +61,13 @@ const DUPLEX: LibraryEntry = {
     familyName: "Receptacle, duplex",
     typeName: "20A 125V NEMA 5-20R",
     category: "electrical_device",
-    typeParams: [num("voltage", "Voltage", "v", { min: 0 }), num("rating", "Rating", "a", { min: 0 }), text("nema", "NEMA configuration")],
+    hosting: "wall_face",
+    typeParams: [num("voltage", "Voltage", "v", { min: 0 }), num("rating", "Rating", "a", { min: 0 }), text("nema", "NEMA configuration"), ...STARTER_WALL_BOX_PARAMS],
     typeValues: { voltage: 120, rating: 20, nema: "5-20R" },
     instanceParams: [text("circuit", "Circuit"), num("load", "Load", "va", { min: 0, default: 180 }), { name: "gfci", label: "GFCI", kind: "boolean", default: false }],
     connectors: [{ ...power("power", 60, p("voltage"), 1, p("load")), position: [0, -20, 60], direction: [0, -1, 0] }],
     // Recessed device box inside the wall (-20..0) + 6 mm proud faceplate (0..+6) so wall-face hosting has zero Z-fighting and unhosted wallMountOf keeps its 20 mm back depth.
-    geometry: [
-      { kind: "box", center: [0, -10, 60], size: [55, 20, 95] },
-      { kind: "box", center: [0, 3, 60], size: [70, 6, 115] },
-    ],
+    geometry: STARTER_WALL_BOX_GEOMETRY,
     symbol: [
       { kind: "circle", center: [0, 2.0], radius: 1.5, fill: "mask", pen: "medium", units: "paper" },
       { kind: "line", from: [-0.6, 0], to: [-0.6, 3.35], pen: "medium", units: "paper" },
@@ -73,6 +84,7 @@ const JBOX: LibraryEntry = {
     familyName: "Junction box",
     typeName: '4" square',
     category: "electrical_device",
+    hosting: "wall_face",
     typeParams: [length("size", "Size"), length("depth", "Depth"), num("voltage", "Voltage", "v", { min: 0 })],
     typeValues: { size: 4 * IN, depth: 2.125 * IN, voltage: 120 },
     instanceParams: [text("circuit", "Circuit"), text("serves", "Serves")],
@@ -93,6 +105,7 @@ const PANEL: LibraryEntry = {
     familyName: "Panelboard, surface",
     typeName: "225A 208Y/120V 42 circuit",
     category: "electrical_equipment",
+    hosting: "wall_face",
     typeParams: [
       length("width", "Width"),
       length("height", "Height"),
@@ -111,7 +124,17 @@ const PANEL: LibraryEntry = {
       num("aic", "Short-circuit rating", "a", { min: 0, default: 10000 }),
     ],
     connectors: [power("feeder", p("height"), p("voltage"), 3, 0)],
-    geometry: [{ kind: "box", center: [0, half("depth"), { param: "height", scale: 0.5, add: 300 }], size: [p("width"), p("depth"), p("height")] }],
+    // The back sits on the wall at y = 0. Reserve the front 12 mm (+Y) for the trim,
+    // door and hardware and 8 mm at each end for hubs inside the nominal envelope.
+    geometry: [
+      { kind: "box", center: [0, { param: "depth", scale: 0.5, add: -6 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), { param: "depth", add: -12 }, { param: "height", add: -16 }] },
+      { kind: "box", center: [0, { param: "depth", add: -11 }, { param: "height", scale: 0.5, add: 300 }], size: [p("width"), 2, { param: "height", add: -16 }] },
+      { kind: "box", center: [0, { param: "depth", add: -8 }, { param: "height", scale: 0.5, add: 300 }], size: [{ param: "width", scale: 0.84 }, 4, { param: "height", scale: 0.88 }] },
+      { kind: "box", center: [{ param: "width", scale: 0.36 }, { param: "depth", add: -3 }, { param: "height", scale: 0.5, add: 300 }], size: [16, 6, 64] },
+      { kind: "box", center: [0, { param: "depth", add: -4.5 }, { param: "height", scale: 0.86, add: 300 }], size: [{ param: "width", scale: 0.42 }, 3, 28] },
+      { kind: "cylinder", center: [0, half("depth"), { param: "height", add: 296 }], radius: 24, height: 8, axis: "z" },
+      { kind: "cylinder", center: [0, half("depth"), 304], radius: 24, height: 8, axis: "z" },
+    ],
     symbol: [
       { kind: "rect", center: [0, half("depth")], size: [p("width"), p("depth")], fill: "mask", pen: "medium", minPaperMm: 4.5 },
       { kind: "rect", center: [0, { param: "depth", scale: 0.75 }], size: [p("width"), { param: "depth", scale: 0.5 }], fill: "solid", pen: "medium" },

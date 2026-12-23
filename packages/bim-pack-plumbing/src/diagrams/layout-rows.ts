@@ -28,11 +28,13 @@ function labelsOf(input: DiagramGraphLayoutInput) {
 function riserOptionsOf(input: DiagramGraphLayoutInput) {
   return {
     ...labelsOf(input),
+    showFixtureLoads: input.hints.showLoads ?? input.hints.detail !== "schematic",
     ...(input.hints.pins ? { pins: input.hints.pins } : {}),
     ...(input.hints.showCapacity ? { showCapacity: true } : {}),
     ...(input.hints.highlightCriticalPath ? { highlightCriticalPath: true } : {}),
     ...(input.hints.maxWidthMm !== undefined ? { maxWidthMm: input.hints.maxWidthMm } : {}),
     ...(input.hints.compact ? { compact: true } : {}),
+    ...(input.units ? { units: input.units } : {}),
     elements: input.elements,
   };
 }
@@ -49,7 +51,9 @@ function isometricOptionsOf(input: DiagramGraphLayoutInput): IsometricOptions {
   return {
     ...labelsOf(input),
     ...(az ? { azimuth: az } : {}),
+    ...(input.units ? { units: input.units } : {}),
     ...(showFloorDatums ? { levels: riserLevels(input.elements), showFloorDatums: true } : {}),
+    ...(input.hints.maxWidthMm !== undefined ? { maxWidthMm: input.hints.maxWidthMm } : {}),
   };
 }
 

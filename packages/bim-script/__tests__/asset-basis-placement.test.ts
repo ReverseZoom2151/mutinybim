@@ -1,5 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
+import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { MeshCache } from "@permitzip/bim-geometry";
 import {
   DEFAULT_SETTINGS, GEOMETRY_SOLID_PROGRAM_2_FEATURE, asElementId, asRevision, executeCommand, generateAssetBasis, partMesh, partToWorld, setPartMeshProvider, withUpgradePolicy,
@@ -7,7 +8,8 @@ import {
 } from "@permitzip/bim-kernel";
 import { extractExportScene } from "@permitzip/bim-kernel/formats";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
-import { defineScript, parts, runScript, sliceModel, units } from "../src";
+import { building, defineScript, parts, runScript, searchReference, sliceModel, units } from "../src";
+import assetGeneration from "../examples/asset-generation";
 import { placeAssetMembers } from "../src/asset-basis-placement";
 
 const LEVEL = "candidate-level";
@@ -63,6 +65,28 @@ function run(model: ModelState, proof: GeneratedAssetBasis) {
     run(ctx) { ctx.report("placement", placeAssetMembers(ctx, proof, LEVEL)); },
   });
   return runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: PIN });
+}
+
+function alignedBasis(): AssetDesignBasis {
+  const input = basis();
+  for (const line of [...input.grid.x, ...input.grid.y]) line.at = Math.round(line.at);
+  return input;
+}
+
+function runPlacement(model: ModelState, input: AssetDesignBasis) {
+  const script = defineScript({
+    kind: "layout", reads: { levels: true, kinds: ["grid", "part", "part_type"] }, parameters: {},
+    run(ctx) {
+      const proof = building.previewAssetBasis(input);
+      try {
+        const { gridIds, placed, referenceOnly } = building.placeAssetBasis(ctx, input, { level: LEVEL, reviewedSha256: proof.sha256 });
+        ctx.report("placed", { gridIds, placed, referenceOnly });
+      } catch (error) {
+        ctx.report("refused", error instanceof Error ? error.message : String(error));
+      }
+    },
+  });
+  return runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: PIN });
 }
 
 type P3 = { x: number; y: number; z: number };
@@ -141,6 +165,46 @@ describe("native asset candidate placement", () => {
       partType: existing, levelId: LEVEL, position: { x: 0, y: 0 } });
     const snapshot = JSON.stringify(model);
     await expect(run(model, proof)).rejects.toThrow(/already has a placement or part type/);
+    const out = await runPlacement(model, alignedBasis());
+    expect(out).toMatchObject({ kind: "edits", steps: 0, batches: [],
+      report: [{ label: "refused", value: expect.stringMatching(/already has a placement or part type/) }] });
     expect(JSON.stringify(model)).toBe(snapshot);
   });
+
+  it("leaves no grid edits in the preview when the script catches a duplicate final grid label", async () => {
+    const input = alignedBasis();
+    input.grid.y[1]!.label = input.grid.x[0]!.label;
+    const out = await runPlacement(base(), input);
+    expect(out).toMatchObject({ kind: "edits", steps: 0, batches: [],
+      report: [{ label: "refused", value: expect.stringMatching(/already a grid line X1/) }] });
+  });
+
+  it("stages all five grids and only the three specified members for a fresh candidate", async () => {
+    const initial = base();
+    const out = await runPlacement(initial, alignedBasis());
+    if (out.kind !== "edits") throw new Error("expected edit preview");
+    expect(out.steps).toBe(8);
+    const final = out.batches.reduce((model, cmd) => apply(model, cmd), initial);
+    const gridIds = ["x-x1", "x-x2", "x-x3", "y-y1", "y-y2"].map((id) => `mesh-case-axis-${id}`);
+    const placed = ["slope", "reverse-level", "plumb-down"].map((id) => `asset-candidate:mesh-case-member-${id}`);
+    expect(out.report).toEqual([{ label: "placed", value: { gridIds, placed,
+      referenceOnly: ["mesh-case-member-unplaced", "mesh-case-member-provisional"] } }]);
+    for (const id of gridIds) expect(final.elements[id]?.kind).toBe("grid");
+    for (const id of placed) expect(final.elements[id]?.kind).toBe("part");
+  });
+});
+
+it("finds the read-only preview when looking for candidate dimensions", () => {
+  expect(searchReference("candidate dimensions", 3).map((hit) => hit.name)).toContain("building.previewAssetBasis");
+});
+
+it("places the asset example alongside the Showcase native subsystem sheet without replacing it", async () => {
+  const initial = apply(base(), { type: "create_sheet", sheetId: "sheet-g058", number: "G-058", name: "NATIVE SUBSYSTEM INTERFACES", discipline: "general" });
+  const out = await runScript(assetGeneration, {
+    slice: sliceModel(initial, assetGeneration.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: PIN,
+  });
+  if (out.kind !== "edits") throw new Error("expected asset edit preview");
+  const final = out.batches.reduce((model, cmd) => apply(model, cmd), initial);
+  expect(final.elements["sheet-g058"]).toEqual(initial.elements["sheet-g058"]);
+  expect(Object.values(final.elements).filter((el) => el.kind === "sheet" && el.title === "Asset generation proof")).toHaveLength(1);
 });

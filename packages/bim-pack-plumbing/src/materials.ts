@@ -1,6 +1,25 @@
 import type { MaterialDef } from "@permitzip/bim-kernel";
 
 /**
+ * Canonical Plumbing & fuel-gas PBR material IDs (`plumbing_gas.*`), matching
+ * the `plumbing_gas` first-party pack namespace.
+ */
+export const PLUMBING_MATERIAL = {
+  copperTypeL: "plumbing_gas.copper_type_l",
+  castIronDwv: "plumbing_gas.cast_iron_dwv",
+  pvcDwv: "plumbing_gas.pvc_white",
+  pexHot: "plumbing_gas.pex_red",
+  pexCold: "plumbing_gas.pex_blue",
+  blackIronGas: "plumbing_gas.black_steel",
+  castBrass: "plumbing_gas.brass_bronze",
+  vitreousChina: "plumbing_gas.vitreous_china",
+  stainless304: "plumbing_gas.stainless_304",
+  stainless316: "plumbing_gas.stainless_316",
+  hdpe: "plumbing_gas.hdpe",
+  chromeFixture: "plumbing_gas.chrome_fixture",
+} as const;
+
+/**
  * First-party MEP plumbing & fuel-gas materials contributed to `kernel.material`.
  * Each material defines physically based 3D surface appearance (color, roughness,
  * metalness, procedural pattern) and 2D plan/section poché fill & hatch.
@@ -75,6 +94,28 @@ export const PLUMBING_MATERIALS: readonly MaterialDef[] = [
     thermalConductivityWPerMK: 16.2,
     densityKgPerM3: 8000,
     specificHeatJPerKgK: 500,
+  },
+  {
+    id: PLUMBING_MATERIAL.stainless316,
+    name: "316 Stainless Steel",
+    category: "equipment",
+    color: "#b7bec5",
+    roughness: 0.3,
+    metalness: 0.9,
+    pattern: "metal",
+    planCutFill: "#aeb6bc",
+    planCutHatch: "solid",
+  },
+  {
+    id: PLUMBING_MATERIAL.hdpe,
+    name: "Black High-Density Polyethylene",
+    category: "equipment",
+    color: "#343b40",
+    roughness: 0.56,
+    metalness: 0,
+    pattern: "solid",
+    planCutFill: "#464d53",
+    planCutHatch: "solid",
   },
   {
     id: "plumbing_gas.pvc_white",
@@ -191,6 +232,8 @@ export const PLUMBING_MATERIALS: readonly MaterialDef[] = [
     color: "#f7f8fa",
     roughness: 0.12,
     metalness: 0.02,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.12,
     pattern: "solid",
     planCutFill: "#e4e6e8",
     planCutHatch: "solid",

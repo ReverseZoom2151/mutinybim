@@ -3,7 +3,6 @@ import {
   evaluateCrossingClearances,
   evaluateRunCoverDepth,
   findRunCrossings,
-  querySurfaceElevation,
   resolveServiceHandoffs,
   siteOf,
   type ModelState,
@@ -14,15 +13,19 @@ import { unitSystemOf } from "@permitzip/bim-kernel";
 import { CIVIL_STORM_SERVICE } from "./ids";
 import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { generateGradingAnnotations } from "./grading-annotations";
+import { civilElevationReferenceOf } from "./vertical-datum";
 import { evaluateGradingChecks } from "./grading-checks";
 import { solveStormHydraulics } from "./hec22";
 import { exportLandXmlPipeNetworks } from "./landxml-networks";
 import { solveStormNetwork, stormOptionsIn } from "./network";
-import { GRADING_SURFACE_KIND, gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
-import { analyzeSiteUtilities } from "./utility-checks";
+import { gradingSurfaceStats, readGradingSurfaces } from "./surfaces";
+import { analyzeSiteUtilities, resolveGradingSurfaceEvaluator } from "./utility-checks";
 import { evaluateSiteStatistics } from "./site-zoning";
 import { evaluateEscPlan } from "./esc";
 import { evaluateLandscaping } from "./landscaping";
+import { CIVIL_SITE_CONSTRAINTS_READ, CIVIL_SITE_EVIDENCE_PINS_READ } from "./site-constraints";
+import { readTerrainWallContact, TERRAIN_WALL_CONTACT_KIND } from "./terrain-wall-intent";
+import { evaluateTerrainWallContact, terrainWallReadIssue } from "./wall-terrain-checks";
 
 /**
  * Pure model reads contributed by the Civil add-on (`PACK_READ_POINT`),
@@ -196,21 +199,16 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
     const minHorizontalFt = typeof opts.minHorizontalClearanceFt === "number" && Number.isFinite(opts.minHorizontalClearanceFt) ? opts.minHorizontalClearanceFt : 10;
 
     const site = siteOf(model);
-    const { surfaces } = readGradingSurfaces(model.elements);
-    const proposedIds = new Set(surfaces.filter((s) => s.role === "proposed").map((s) => s.id));
-    const surfaceElevationAt = (xMm: number, yMm: number): number | null => {
-      const sample = querySurfaceElevation(model.elements, xMm, yMm, {
-        kinds: [GRADING_SURFACE_KIND],
-        ...(proposedIds.size > 0 ? { filter: (el) => proposedIds.has(el.id) } : {}),
-      });
-      return sample ? sample.elevationMm : null;
-    };
+    const ground = resolveGradingSurfaceEvaluator(model.elements);
+    const surfaceElevationAt = ground.elevationAt ?? (() => null);
 
     const solved = solveStormNetwork(model.elements);
     const coverChecks = solved.site.pipes.map((p) => {
       const seg = model.elements[p.id];
       if (!seg || seg.kind !== "run_segment") return null;
+      const surfaceProfile = ground.profileAlong?.(seg.start, seg.end);
       const res = evaluateRunCoverDepth(seg, surfaceElevationAt, {
+        ...(surfaceProfile ? { surfaceProfile } : {}),
         minCoverMm: to(qty("length", minCoverFt, "ft"), "mm"),
       });
       return {
@@ -220,6 +218,7 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
         max_cover_ft: res.maxCoverMm === null ? null : round(res.maxCoverMm / 304.8, 2),
         min_trench_ft: res.minTrenchDepthMm === null ? null : round(res.minTrenchDepthMm / 304.8, 2),
         max_trench_ft: res.maxTrenchDepthMm === null ? null : round(res.maxTrenchDepthMm / 304.8, 2),
+        ground_missing_ft: round(res.uncoveredLengthMm / 304.8, 2),
         meets_min_cover: res.meetsMinCover,
       };
     }).filter((row): row is NonNullable<typeof row> => row !== null);
@@ -236,7 +235,7 @@ export const CIVIL_SITE_DIAGNOSTICS_READ: PackReadDef = {
 
     return {
       crs: site.crs ?? null,
-      proposed_surface_ids: [...proposedIds],
+      proposed_surface_ids: ground.proposedIds,
       min_cover_threshold_ft: minCoverFt,
       cover_checks: coverChecks,
       crossings: crossings.map((c) => ({
@@ -352,11 +351,15 @@ export const CIVIL_GRADING_DIAGNOSTICS_READ: PackReadDef = {
   id: "civil.grading_diagnostics",
   label: "Civil feature lines, live grading spot/slope annotations, and ADA/drainage slope findings",
   run(model: ModelState, input: unknown) {
-    const opts = typeof input === "object" && input !== null ? (input as { surfaceId?: unknown }) : {};
+    const opts = typeof input === "object" && input !== null ? (input as { surfaceId?: unknown; elevations?: unknown }) : {};
     const surfaceId = typeof opts.surfaceId === "string" && opts.surfaceId.trim() ? opts.surfaceId.trim() : undefined;
     const { featureLines, problems } = readFeatureLines(model.elements);
     const findings = evaluateGradingChecks(model.elements, { units: unitSystemOf(model) });
-    const annotations = generateGradingAnnotations(model.elements, { ...(surfaceId ? { surfaceId } : {}) });
+    const annotations = generateGradingAnnotations(model.elements, {
+      units: unitSystemOf(model),
+      elevations: civilElevationReferenceOf(opts.elevations),
+      ...(surfaceId ? { surfaceId } : {}),
+    });
     return {
       feature_lines: featureLines.map((fl) => {
         const pts = resolveFeatureLinePoints(fl, model.elements);
@@ -372,6 +375,11 @@ export const CIVIL_GRADING_DIAGNOSTICS_READ: PackReadDef = {
         };
       }),
       spot_count: annotations.spots.length,
+      /** The vertical datum spot labels print in, or null for project elevations. */
+      elevation_datum: annotations.datum,
+      spot_units: unitSystemOf(model) === "metric" ? "m" : "ft",
+      feature_line_elevations: "project",
+      spot_labels: annotations.spots.slice(0, 200).map((spot) => spot.label),
       slope_arrow_count: annotations.slopeArrows.length,
       findings: findings.map((f) => ({
         rule: f.rule,
@@ -410,6 +418,7 @@ export const CIVIL_SITE_UTILITIES_READ: PackReadDef = {
         slope_pct: round(p.slopePct, 2),
         min_cover_ft: p.minCoverFt === null ? null : round(p.minCoverFt, 2),
         max_trench_ft: p.maxTrenchDepthFt === null ? null : round(p.maxTrenchDepthFt, 2),
+        ground_missing_ft: p.groundMissingFt === null ? null : round(p.groundMissingFt, 2),
         meets_min_cover: p.meetsMinCover,
         velocity_fps: p.velocityFps === null ? null : round(p.velocityFps, 2),
       })),
@@ -519,10 +528,32 @@ export const CIVIL_ESC_SUMMARY_READ: PackReadDef = {
   },
 };
 
+const CIVIL_TERRAIN_WALL_FINDINGS_READ: PackReadDef = {
+  id: "civil.terrain_wall_findings",
+  label: "Terrain contact and design grade along a named wall face",
+  run(model, input, scope) {
+    const { id, toleranceMm } = (input ?? {}) as { id?: unknown; toleranceMm?: unknown };
+    const unavailable = (reason: string) => ({ status: "unavailable", reason });
+    if (typeof id !== "string" || typeof toleranceMm !== "number" || !Number.isFinite(toleranceMm) || toleranceMm < 0) {
+      return unavailable("Provide a contact ID and a finite, nonnegative tolerance in millimetres.");
+    }
+    const record = model.elements[id];
+    const contact = record && readTerrainWallContact(record);
+    if (!contact) return unavailable(`Cannot read contact "${id}". Include its ID or "${TERRAIN_WALL_CONTACT_KIND}" in the script's reads.`);
+
+    const issue = scope && terrainWallReadIssue(model, contact, scope);
+    if (issue) return unavailable(issue);
+    return { status: "checked", findings: evaluateTerrainWallContact(model, contact, toleranceMm) };
+  },
+};
+
 export const CIVIL_PACK_READS: readonly PackReadDef[] = [
+  CIVIL_TERRAIN_WALL_FINDINGS_READ,
   CIVIL_STORM_NETWORK_READ,
   CIVIL_GRADING_SURFACES_READ,
   CIVIL_SITE_DIAGNOSTICS_READ,
+  CIVIL_SITE_CONSTRAINTS_READ,
+  CIVIL_SITE_EVIDENCE_PINS_READ,
   CIVIL_STORM_HYDRAULICS_READ,
   CIVIL_GRADING_DIAGNOSTICS_READ,
   CIVIL_SITE_UTILITIES_READ,

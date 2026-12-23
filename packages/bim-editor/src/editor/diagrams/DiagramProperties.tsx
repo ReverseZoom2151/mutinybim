@@ -2,16 +2,28 @@
 
 import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, EyeOff, RotateCcw, TriangleAlert } from 'lucide-react'
-import { DIAGRAM_KIND_LABELS, elementsOfKind, evaluateDiagram, resolveField, type DiagramHints, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { diagramGraphDef, diagramKindLabel, elementsOfKind, evaluateDiagram, unitSystemOf, resolveField, type DiagramHints, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
+import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Separator } from '../../ui/separator'
 import { Switch } from '../../ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
+import { DiagramDetailField } from './DiagramDetailField'
 import type { SubmitCommand } from '../views-sheets/types'
-import { hintsCommand, isPipingDiagram, reorderCommand, siblingsOf, movedCount } from './diagram-commands'
+import {
+  diagramEmptyMessage,
+  hintsCommand,
+  isComposableSchematicDiagram,
+  isPipingDiagram,
+  isTreeOrderingDiagram,
+  movedCount,
+  reorderCommand,
+  scopePresetsForDiagramKind,
+  siblingsOf,
+} from './diagram-commands'
 import { PipingDiagramProperties } from './PipingDiagramProperties'
 
 interface Props {
@@ -34,10 +46,14 @@ interface Props {
 export function DiagramProperties({ model, view, selectedIds, canEdit, blockedReason, submit, onSelect }: Props) {
   const [error, setError] = useState<string | null>(null)
   const def = view.props?.diagram
-  const evaluation = useMemo(() => evaluateDiagram(model.elements, view), [model.elements, view])
+  const units = unitSystemOf(model)
+  const evaluation = useMemo(() => evaluateDiagram(model.elements, view, units), [model.elements, view, units])
   if (!def || !evaluation) return null
   const hints: DiagramHints = def.hints ?? {}
   const isOneLine = def.kind === 'one_line'
+  const isTreeDiagram = isTreeOrderingDiagram(view)
+  const isSchematic = isComposableSchematicDiagram(view)
+  const scopePresets = scopePresetsForDiagramKind(def.kind)
   const piping = isPipingDiagram(view)
   if (piping) return <PipingDiagramProperties model={model} view={view} selectedIds={selectedIds} canEdit={canEdit} blockedReason={blockedReason} submit={submit} />
   const disabledReason = canEdit ? null : blockedReason
@@ -57,13 +73,40 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
     if (command) setError(submit(command, `move ${selectedBox.name} ${step < 0 ? 'earlier' : 'later'} on ${view.name}`))
   }
 
+  const emptyMessage = diagramEmptyMessage(def.kind)
+
+  const resetPositions = (
+    <>
+      <Button variant="outline" size="sm" className="self-start" disabled={!canEdit || pins === 0} title={pins === 0 ? 'Nothing has been moved on this diagram' : (disabledReason ?? undefined)} onClick={() => set({ pins: undefined, textOffsets: undefined }, `reset positions on ${view.name}`)} data-testid="diagram-reset-pins">
+        <RotateCcw data-icon="inline-start" />
+        Reset positions{pins > 0 ? ` (${pins} moved)` : ''}
+      </Button>
+      {error && <FieldDescription className="text-danger-600">{error}</FieldDescription>}
+    </>
+  )
+  const instructions = diagramGraphDef(def.kind)?.ui?.drawingSetInstructions
+  if (instructions) return (
+    <section className="flex flex-col gap-3" aria-label="Diagram" data-testid="diagram-properties">
+      <Separator />
+      <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{diagramKindLabel(def.kind)}</span>
+      <p className="text-xs text-muted-foreground" data-testid="diagram-summary">
+        {evaluation.equipment.length ? instructions : emptyMessage}
+      </p>
+      {resetPositions}
+    </section>
+  )
+
+  const currentScope = hints.systemScope?.trim() ?? ''
+  const matchedPreset = scopePresets.find((p) => (p.scope ?? '') === currentScope)
+  const selectScopeValue = matchedPreset ? matchedPreset.id : currentScope ? '__custom__' : 'all'
+
   return (
     <section className="flex flex-col gap-3" aria-label="Diagram" data-testid="diagram-properties">
       <Separator />
       <div className="flex flex-col gap-1">
-        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{DIAGRAM_KIND_LABELS[def.kind]}</span>
+        <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{diagramKindLabel(def.kind)}</span>
         <p className="text-xs text-muted-foreground" data-testid="diagram-summary">
-          Drawn from the model: {evaluation.equipment.length === 0 ? 'nothing to draw yet. Place and feed panels from the Electrical tab.' : `${evaluation.equipment.length} piece${evaluation.equipment.length === 1 ? '' : 's'} of equipment, redrawn whenever the model changes.`} Click equipment to select it; drag it to move it on this diagram.
+          Drawn from the model: {evaluation.equipment.length === 0 ? emptyMessage : `${evaluation.equipment.length} piece${evaluation.equipment.length === 1 ? '' : 's'} of equipment, redrawn whenever the model changes.`} Click equipment to select it; drag it to move it on this diagram.
         </p>
       </div>
 
@@ -120,27 +163,14 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
             </SelectContent>
           </Select>
         </Field>
-        <Field>
-          <FieldLabel htmlFor="diagram-detail">Detail</FieldLabel>
-          <Select value={hints.detail ?? 'full'} onValueChange={(v) => set({ detail: v === 'schematic' ? 'schematic' : undefined }, v === 'schematic' ? 'show the diagram schematic' : 'show every rating')} disabled={!canEdit}>
-            <SelectTrigger id="diagram-detail" size="sm" data-testid="diagram-detail">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="full">Every rating</SelectItem>
-                <SelectItem value="schematic">Schematic</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
+        <DiagramDetailField hints={hints} canEdit={canEdit} set={set} fullLabel="Every rating" />
       </div>
 
       {(
         [
           ...(isOneLine ? ([['utility', 'Utility source above each service', hints.utility !== false]] as const) : []),
           ['showWarnings', 'Warnings on the drawing', hints.showWarnings !== false],
-          ...(def.kind !== 'plumbing_riser' ? ([['showLoads', 'Equipment loads (motors, units)', hints.showLoads === true]] as const) : []),
+          ...(isTreeDiagram ? ([['showLoads', 'Equipment loads (motors, units)', hints.showLoads === true]] as const) : []),
           ...(isOneLine ? ([['showLinkLoads', 'Link demand loads', hints.showLinkLoads === true]] as const) : []),
         ] as ReadonlyArray<readonly ['utility' | 'showWarnings' | 'showLoads' | 'showLinkLoads', string, boolean]>
       ).map(([key, label, on]) => (
@@ -149,6 +179,86 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
           <FieldLabel htmlFor={`diagram-${key}`}>{label}</FieldLabel>
         </Field>
       ))}
+
+      {isSchematic && (
+        <>
+          <Field orientation="horizontal">
+            <Switch
+              id="diagram-show-internal-sections"
+              checked={hints.showInternalSections !== false}
+              disabled={!canEdit}
+              onCheckedChange={(next) =>
+                set(
+                  { showInternalSections: next ? undefined : false },
+                  `${next ? 'show' : 'hide'} internal equipment cutaway sections on ${view.name}`,
+                )
+              }
+              data-testid="diagram-show-internal-sections"
+            />
+            <FieldLabel htmlFor="diagram-show-internal-sections">Internal cutaway sections (coils, fans, filters)</FieldLabel>
+          </Field>
+          <Field orientation="horizontal">
+            <Switch
+              id="diagram-show-controls"
+              checked={hints.showControls !== false}
+              disabled={!canEdit}
+              onCheckedChange={(next) =>
+                set(
+                  { showControls: next ? undefined : false },
+                  `${next ? 'show' : 'hide'} control and interlock links on ${view.name}`,
+                )
+              }
+              data-testid="diagram-show-controls"
+            />
+            <FieldLabel htmlFor="diagram-show-controls">Control &amp; signal links (DDC / VFD interlocks)</FieldLabel>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="diagram-system-scope">System scope</FieldLabel>
+            {scopePresets.length > 0 ? (
+              <Select
+                value={selectScopeValue}
+                disabled={!canEdit}
+                onValueChange={(val) => {
+                  const p = scopePresets.find((item) => item.id === val)
+                  if (p) {
+                    set({ systemScope: p.scope }, p.scope ? `filter ${view.name} to ${p.label}` : `show all systems on ${view.name}`)
+                  }
+                }}
+              >
+                <SelectTrigger id="diagram-system-scope" size="sm" data-testid="diagram-system-scope" title={disabledReason ?? undefined}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {scopePresets.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.label}
+                      </SelectItem>
+                    ))}
+                    {selectScopeValue === '__custom__' ? (
+                      <SelectItem value="__custom__">Focus: {currentScope}</SelectItem>
+                    ) : null}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            ) : null}
+            <Input
+              id="diagram-system-scope-custom"
+              placeholder="Optional equipment mark or subsystem (e.g. AHU-1, CHW)"
+              value={currentScope}
+              disabled={!canEdit}
+              maxLength={40}
+              onChange={(e) => {
+                const trimmed = e.target.value.trim()
+                set({ systemScope: trimmed.length > 0 ? trimmed : undefined }, trimmed ? `filter ${view.name} to ${trimmed}` : `clear system scope on ${view.name}`)
+              }}
+              className="h-7 text-xs"
+              data-testid="diagram-system-scope-custom"
+            />
+            <FieldDescription>Isolate a loop (CHW / HW / air-side) or a single equipment mark.</FieldDescription>
+          </Field>
+        </>
+      )}
 
       {isOneLine && (
         <div className="grid grid-cols-2 gap-2">
@@ -341,11 +451,7 @@ export function DiagramProperties({ model, view, selectedIds, canEdit, blockedRe
         </Field>
       )}
 
-      <Button variant="outline" size="sm" className="self-start" disabled={!canEdit || pins === 0} title={pins === 0 ? 'Nothing has been moved on this diagram' : (disabledReason ?? undefined)} onClick={() => set({ pins: undefined, textOffsets: undefined }, `reset positions on ${view.name}`)} data-testid="diagram-reset-pins">
-        <RotateCcw data-icon="inline-start" />
-        Reset positions{pins > 0 ? ` (${pins} moved)` : ''}
-      </Button>
-      {error && <FieldDescription className="text-danger-600">{error}</FieldDescription>}
+      {resetPositions}
     </section>
   )
 }
