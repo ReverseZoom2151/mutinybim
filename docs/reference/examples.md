@@ -20600,7 +20600,7 @@ Draws a cold-water main with an extension, removes the extension, and caps, leav
 Run it: `npm run example -- delete-open-ends`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/delete-open-ends.ts`](../../packages/bim-script/examples/delete-open-ends.ts).
 
 ```ts
-/** Take an extension off a cold-water main and say what happens to the end it opens. See Showcase P-101. */
+/** Take an extension off a cold-water main and say what happens to the end it opens. See Showcase P-116. */
 import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
 
 export default defineScript({

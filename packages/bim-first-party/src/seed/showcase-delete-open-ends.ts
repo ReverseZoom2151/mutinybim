@@ -8,15 +8,15 @@ const IN = 25.4;
 const X0 = 720_000;
 const Y0 = 520_000;
 
-export const OPEN_ENDS_SYSTEM = "sys-p114-open-ends";
-export const OPEN_ENDS_SHEET = "sheet-p114";
-export const OPEN_ENDS_PLAN = "view-p114-open-ends";
+export const OPEN_ENDS_SYSTEM = "sys-p116-open-ends";
+export const OPEN_ENDS_SHEET = "sheet-p116";
+export const OPEN_ENDS_PLAN = "view-p116-open-ends";
 /** Main A: its extension removed with `openEnds: "cap"`, so its end is capped. */
-export const OPEN_ENDS_CAPPED = "p114-cw-a";
+export const OPEN_ENDS_CAPPED = "p116-cw-a";
 /** Main B: its extension removed with `openEnds: "leave"`, so its end stays open on purpose. */
-export const OPEN_ENDS_LEFT = "p114-cw-b";
+export const OPEN_ENDS_LEFT = "p116-cw-b";
 /** Main C: removing its extension with `openEnds: "refuse"` is refused, so the extension stays. */
-export const OPEN_ENDS_REFUSED = "p114-cw-c";
+export const OPEN_ENDS_REFUSED = "p116-cw-c";
 /** Each main's station north of the first (ft). */
 const MAINS: readonly (readonly [string, number])[] = [
   [OPEN_ENDS_CAPPED, 0],
@@ -24,7 +24,7 @@ const MAINS: readonly (readonly [string, number])[] = [
   [OPEN_ENDS_REFUSED, 12],
 ];
 
-const CW = { id: OPEN_ENDS_SYSTEM, kind: "domestic_cold_water" as const, name: "Cold water (P-114 demo)" };
+const CW = { id: OPEN_ENDS_SYSTEM, kind: "domestic_cold_water" as const, name: "Cold water (P-116 demo)" };
 const PIPE = { levelId: "L1", domain: "pipe" as const, size: { shape: "pipe" as const, nominalMm: 1 * IN, material: "copper" as const }, system: CW, elevationMm: 9 * FT };
 
 /** The extension's pieces: everything the extension route drew. */
@@ -33,7 +33,7 @@ export function openEndsExtension(model: ModelState, prefix: string): string[] {
 }
 
 /**
- * P-114 (idea 191): three 1-inch cold-water mains on Level 1, each 20 ft long
+ * P-116 (idea 191): three 1-inch cold-water mains on Level 1, each 20 ft long
  * with a 10 ft extension routed on from its east end. Synthetic, on its own
  * system, far outside the campus and hidden in every other view.
  */
@@ -62,12 +62,12 @@ export function showcaseDeleteOpenEnds(model: ModelState): readonly Command[] {
 
 /** The sheet, its plan and its note, with every piece kept to that view. Run after `showcaseDeleteOpenEnds`. */
 export function showcaseDeleteOpenEndsSheet(model: ModelState): readonly Command[] {
-  const groupId = "group-p114-open-ends";
+  const groupId = "group-p116-open-ends";
   const ids = Object.values(model.elements)
-    .filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && /^p114-/.test(el.id))
+    .filter((el) => (el.kind === "run_segment" || el.kind === "run_fitting") && /^p116-/.test(el.id))
     .map((el) => el.id);
   return [
-    { type: "create_group", groupId, name: "P-114 Open Ends After A Removal", description: "Three cold-water mains whose extensions were removed with openEnds cap, leave and refuse; shown only on P-114.", defaultVisibility: "hide" },
+    { type: "create_group", groupId, name: "P-116 Open Ends After A Removal", description: "Three cold-water mains whose extensions were removed with openEnds cap, leave and refuse; shown only on P-116.", defaultVisibility: "hide" },
     { type: "assign_elements_to_group", ids, groupId },
     {
       type: "create_view",
@@ -77,11 +77,11 @@ export function showcaseDeleteOpenEndsSheet(model: ModelState): readonly Command
       crop: { min: pt(X0 - 3 * FT, Y0 - 3 * FT), max: pt(X0 + 33 * FT, Y0 + 15 * FT) },
       props: { level: "Level 1", discipline: "plumbing", scale: 24, groupDisplay: { [groupId]: "show" } },
     },
-    { type: "create_sheet", sheetId: OPEN_ENDS_SHEET, number: "P-114", name: "OPEN ENDS LEFT BY A REMOVAL", discipline: "plumbing", group: "Plumbing", sortOrder: 614 },
-    { type: "place_viewport", viewportId: "vp-p114-open-ends", sheetId: OPEN_ENDS_SHEET, viewId: OPEN_ENDS_PLAN, center: { x: 330, y: 380 }, scale: 24 },
+    { type: "create_sheet", sheetId: OPEN_ENDS_SHEET, number: "P-116", name: "OPEN ENDS LEFT BY A REMOVAL", discipline: "plumbing", group: "Plumbing", sortOrder: 616 },
+    { type: "place_viewport", viewportId: "vp-p116-open-ends", sheetId: OPEN_ENDS_SHEET, viewId: OPEN_ENDS_PLAN, center: { x: 330, y: 380 }, scale: 24 },
     {
       type: "create_text_note",
-      itemId: "note-p114-open-ends",
+      itemId: "note-p116-open-ends",
       ownerId: OPEN_ENDS_SHEET,
       at: { x: 45, y: 55 },
       width: 520,

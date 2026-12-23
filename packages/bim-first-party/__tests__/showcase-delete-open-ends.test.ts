@@ -1,10 +1,10 @@
 /**
  * @jest-environment node
  *
- * Idea 191 on Showcase sheet P-114: three cold-water mains whose extensions
+ * Idea 191 on Showcase sheet P-116: three cold-water mains whose extensions
  * were removed with the kernel's own delete and its `openEnds` choice. A's
  * end is capped, B's is left open on purpose, and C's removal is refused, so
- * its extension stays. The note on P-114 says the same.
+ * its extension stays. The note on P-116 says the same.
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { asElementId, executeCommand, openEndsOf, validateModel, type RunFitting, type RunSegment } from "@permitzip/bim-kernel";
@@ -17,7 +17,7 @@ import {
   openEndsExtension,
 } from "../src/seed/showcase-delete-open-ends";
 
-describe("Showcase P-114: the end a removal opens (idea 191)", () => {
+describe("Showcase P-116: the end a removal opens (idea 191)", () => {
   const m = createShowcaseDemoModel();
   const main = (prefix: string) => m.elements[`${prefix}-s1`] as RunSegment;
   const eastIsOpen = (prefix: string) => openEndsOf(m.elements, { ids: [asElementId(`${prefix}-s1`)] }).some((e) => e.port === "end");
@@ -43,9 +43,9 @@ describe("Showcase P-114: the end a removal opens (idea 191)", () => {
     if (!r.ok) expect(r.error.message).toMatch(new RegExp(`^Nothing deleted: this would leave 1 open end: .*\\(${OPEN_ENDS_REFUSED}-s1\\) at its end\\.`));
   });
 
-  it("the model holds the three mains and P-114 shows their plan and note", () => {
-    expect(validateModel(m).filter((i) => i.elementIds.some((id) => String(id).startsWith("p114-")))).toEqual([]);
-    expect(m.elements[OPEN_ENDS_SHEET]).toMatchObject({ number: "P-114" });
-    expect(m.elements["vp-p114-open-ends"]).toMatchObject({ kind: "viewport", sheetId: OPEN_ENDS_SHEET, viewId: OPEN_ENDS_PLAN });
+  it("the model holds the three mains and P-116 shows their plan and note", () => {
+    expect(validateModel(m).filter((i) => i.elementIds.some((id) => String(id).startsWith("p116-")))).toEqual([]);
+    expect(m.elements[OPEN_ENDS_SHEET]).toMatchObject({ number: "P-116" });
+    expect(m.elements["vp-p116-open-ends"]).toMatchObject({ kind: "viewport", sheetId: OPEN_ENDS_SHEET, viewId: OPEN_ENDS_PLAN });
   });
 });
