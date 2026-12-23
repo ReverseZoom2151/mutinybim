@@ -274,9 +274,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "view-annotations",
     title: "View annotations",
-    builds: "Read annotation IDs and shapes on one view or sheet. On Showcase compare view-plan-l1 with its A-101 sheet using sheet-a101.",
+    builds: "Read annotation IDs and shapes on one view or sheet, in pages of at most 100 with the total count and the start of the next page. On Showcase compare view-plan-l1 with its A-101 sheet using sheet-a101.",
     fixture: "showcase",
-    topics: ["list view annotations", "drawing items", "ownerId", "sheet annotations", "detail lines", "tags", "dimensions", "notes", "bim_list_view_annotations"],
+    topics: ["list view annotations", "drawing items", "ownerId", "sheet annotations", "detail lines", "tags", "dimensions", "notes", "page", "paging", "bim_list_view_annotations"],
   },
   { name: "short-pipe-takeoff", title: "Short pipe takeoff", builds: "Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.",
     topics: ["pipe", "branch", "takeoff", "short gap", "open end"] },
