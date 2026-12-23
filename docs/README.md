@@ -19,6 +19,7 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 - [Repository map](REPOSITORY-MAP.md): what works today, package by package
 - [Scripting](SCRIPTING.md) and the [script reference](reference/README.md)
 - [Writing an add-on](ADD-ON-CONTRACT.md) and [your first add-on](YOUR-FIRST-ADD-ON.md)
+- [Release a data pack](PACK-SDK.md): scaffold, test, build, sign and publish with `mutiny pack`
 - [Performance](PERFORMANCE.md): the budgets and how they are measured
 
 ## The project
