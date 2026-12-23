@@ -43,6 +43,7 @@ import { renderBackendFactory, type RenderBackend, type RenderBackendProgress } 
 import type { RenderStyleDef } from "./render-style-point";
 import type { VisualAssetDecoderConfig, VisualAssetManager } from "./visual-assets";
 import type { PhysicalSkyController, SunCsmController } from "./realistic-pipeline";
+import { tieOffset, tieStepPx } from "./depth-ties";
 import { updateDeviceGpuProfile, type DeviceResourceBudgets } from "./device-profile";
 import { PlanFootprintGrid } from "./plan-near-miss";
 import { kernelToScene, MM, sceneToKernel, type Mat4Rows, type Vec3Tuple } from "./coords";
@@ -52,7 +53,7 @@ import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
 import { DrawMeshes } from "./draw-meshes";
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
-import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals } from "./procedural-textures";
+import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals, proceduralPatternsOverLimit } from "./procedural-textures";
 import { isProjectAssetRef, materialFingerprint, materialIn, parseHexColor } from "@permitzip/bim-kernel";
 import { readAuthoringTool, readReferenceItem, type ReferenceItemProperties } from "./item-properties";
 import { nearestTurn, type Orientation, type PlanRectMm } from "./orientation";
@@ -76,6 +77,7 @@ import { matchCamera, orthoZoomFor, type Projection, type ViewCamera } from "./p
 import { makeCameraControls, pinOrbitPoint, zoomFloorFor, type PointZoomControls, type ZoomAnchorQuery } from "./navigation";
 import { cameraRouteGuide } from "./camera-route-guide";
 import { releaseWalkOnBlur, WALK_SPEED_SCALE_MAX, WALK_SPEED_SCALE_MIN, WALK_SPEED_WHEEL_LOG_STEP, WalkMotion } from "./walk";
+import { WalkTogether, type Walker, type WalkPose } from "./walk-together";
 import { walkKeyOf } from "./walk-keys";
 import { NORMAL_REFERENCE_TONE, baseMaterials, overlayMaterial, referenceMayWinPick, sameReferenceTone, setReferencePlanFaces, toneMaterial, type ReferenceTone } from "./reference-tone";
 import { NO_REPLACED, replacedGlobalIds, replacedItems, sameReplaced, type ReplacedBySource } from "./reference-replaced";
@@ -403,6 +405,7 @@ export class ModelViewer3D {
   private shadowsEnabled = true;
   private renderQuality: "draft" | "standard" | "high" = "standard";
   private readonly deviceBudgets: DeviceResourceBudgets;
+  private readonly tieStep: number;
   private studioEnv: THREE.Texture | null = null;
   /** Lazily loaded physical sky + post-process / progressive studio render backends (`realistic` style). */
   private realisticStyle: RenderStyleDef | null = null;
@@ -447,8 +450,11 @@ export class ModelViewer3D {
   /** Grounded first-person walkthrough controller (gravity, stair-stepping, wall collision, pointer lock). */
   private gameWalk = new GameWalkController();
   private gameWalkOn = false;
+  private together: WalkTogether | null = null;
+
   private pendingTeleport: { readonly eye: THREE.Vector3; readonly target: THREE.Vector3 } | null = null;
   private releaseGameWalkMode: (() => void) | null = null;
+  private readonly gameFlightListeners = new Set<(active: boolean) => void>();
   private readonly gameWalkListeners = new Set<(active: boolean) => void>();
   private paused = false;
   private contextLost = false;
@@ -564,7 +570,9 @@ export class ModelViewer3D {
   private readonly instanceLookup = new Map<THREE.InstancedMesh, ElementId[]>();
   /** Instance matrices for one id, so private previews never walk unrelated slots. */
   private readonly instanceSlotsByElement = new Map<ElementId, NativeInstanceSlot[]>();
-  private readonly materials = new Map<string, { group: RenderGroup; tint?: number; material: THREE.MeshStandardMaterial }>();
+  /** `drawnIn` is the authored draw that last used the material (`authoredDraw`). */
+  private readonly materials = new Map<string, { group: RenderGroup; tint?: number; material: THREE.MeshStandardMaterial; drawnIn: number }>();
+  private authoredDraw = 0;
   private readonly hiddenGroups = new Set<RenderGroup>();
   /** Phase, phase filter and group settings of what is open (null: everything shows). */
   private displayContext: DisplayContext | null = null;
@@ -673,6 +681,7 @@ export class ModelViewer3D {
     }
     const gpu = probeWebGLGpu(this.renderer);
     const softwareGpu = gpu.isSoftwareGpu;
+    this.tieStep = tieStepPx(gpu.renderer);
     this.deviceBudgets = updateDeviceGpuProfile(gpu);
     if (softwareGpu) {
       this.renderQuality = "draft";
@@ -890,6 +899,7 @@ export class ModelViewer3D {
     const delta = this.nextFrameDelta();
     if (this.gameWalkOn) {
       if (this.gameWalk.step(delta)) this.renderDirty = true;
+      if (this.together?.step(this.gameWalk, this.perspective, delta)) this.renderDirty = true;
     } else {
       this.stepWalk(delta);
       this.controls.update(delta);
@@ -936,6 +946,8 @@ export class ModelViewer3D {
     if (this.mode === "3d" && cam instanceof THREE.PerspectiveCamera && this.planarReflectionController.activePlaneCount() > 0) {
       this.planarReflectionController.render(this.renderer, this.scene, cam);
     }
+    // Only the interactive frame sees people. Still captures and exports share this scene.
+    if (this.together) this.together.group.visible = true;
     let handled = false;
     if (realisticFrame && this.activeBackend && this.realisticStyle) {
       handled = this.activeBackend.render({
@@ -953,6 +965,7 @@ export class ModelViewer3D {
     if (!handled) {
       this.renderer.render(this.scene, cam);
     }
+    if (this.together) this.together.group.visible = false;
     if (this.cropOutline.object.visible) {
       // The outline sits exactly on the clipping planes; draw it in its own pass with clipping off.
       const planes = this.renderer.clippingPlanes;
@@ -1416,6 +1429,7 @@ export class ModelViewer3D {
     this.clearTravelGhost();
     this.clearPositionPreview(false);
     this.lastAuthored = { accepted, view };
+    this.authoredDraw++;
     const disposed = new Set<THREE.BufferGeometry>();
     for (const entry of this.nativeEntries) {
       this.nativeRoot.remove(entry.object);
@@ -1541,6 +1555,7 @@ export class ModelViewer3D {
     this.drawCadUnderlays();
     this.applyTerrainVisibility();
     this.syncCropCaps();
+    this.releaseUndrawnMaterials();
     if (this.planarReflectionController) {
       this.planarReflectionController.syncFromRoot(this.nativeRoot);
     }
@@ -2107,6 +2122,7 @@ export class ModelViewer3D {
       const roughness = matDef?.roughness ?? style.roughness;
       const metalness = matDef?.metalness ?? style.metalness;
       const opacity = matDef?.opacity ?? style.opacity;
+      const tie = tieOffset(group, this.tieStep);
       const mat = buildPbrMaterial({
         group,
         color,
@@ -2118,21 +2134,31 @@ export class ModelViewer3D {
         physical,
         ...(depthM !== undefined ? { depthM } : {}),
         doubleSide: group === "duct" || group === "duct_fitting" || group === "pipe" || group === "insulation",
-        // Push coplanar slab edges and roof/column faces subtly behind exterior wall cladding so flush wall-to-slab/parapet joints never z-fight.
-        ...(group === "slab"
-          ? { polygonOffset: { factor: 2, units: 2 } }
-          : group === "structure"
-            ? { polygonOffset: { factor: 1, units: 1 } }
-            : {}),
+        ...(tie ? { polygonOffset: tie } : {}),
         onTextureLoaded: () => {
           this.renderDirty = true;
         },
       });
-      entry = { group, material: mat, ...(tint !== undefined ? { tint } : matDef ? { tint: color } : {}) };
+      entry = { group, material: mat, drawnIn: this.authoredDraw, ...(tint !== undefined ? { tint } : matDef ? { tint: color } : {}) };
       this.styleMaterial(entry);
       this.materials.set(key, entry);
     }
+    entry.drawnIn = this.authoredDraw;
     return entry.material;
+  }
+
+  /**
+   * Dispose the materials the last authored draw did not use (an old color,
+   * the other visual style), so their patterns can be released. Below the
+   * pattern limit they stay, ready to draw again.
+   */
+  private releaseUndrawnMaterials() {
+    if (!proceduralPatternsOverLimit()) return;
+    for (const [key, { material, drawnIn }] of this.materials) {
+      if (drawnIn === this.authoredDraw) continue;
+      this.materials.delete(key);
+      material.dispose();
+    }
   }
 
   /**
@@ -3684,9 +3710,31 @@ export class ModelViewer3D {
     return () => this.walkSpeedListeners.delete(listener);
   }
 
+  /** Attach a single live connection for the current first-person walk. */
+  shareWalk(publish: (pose: WalkPose | null) => void, count: (n: number) => void) {
+    this.endSharedWalk();
+    if (!this.gameWalkOn) return;
+    const walk = new WalkTogether(this.scene, publish, count);
+    this.together = walk;
+    return () => { if (this.together === walk) this.endSharedWalk(); };
+  }
+
+  updateWalker(connection: string, person: Walker | null) {
+    if (!this.together) return;
+    this.together.receive(connection, person);
+    this.renderDirty = true;
+  }
+
+  private endSharedWalk() {
+    this.together?.dispose();
+    this.together = null;
+    this.renderDirty = true;
+  }
+
   private finishGameWalk(): void {
     if (!this.gameWalkOn) return;
     this.gameWalkOn = false;
+    this.endSharedWalk();
     this.releaseGameWalkMode = null;
     this.gameWalk.stop();
     // Sync orbit controls smoothly to wherever the eye ended up so exiting never snaps back.
@@ -3746,6 +3794,13 @@ export class ModelViewer3D {
           rel?.();
         },
         (direction) => this.setWalkSpeed(Math.pow(10, Math.log10(this.walk.speedScale) + direction * WALK_SPEED_WHEEL_LOG_STEP)),
+        (fovDeg, settle) => {
+          this.setFovDeg(fovDeg, { settle });
+          this.renderDirty = true;
+        },
+        (active) => {
+          for (const listener of this.gameFlightListeners) listener(active);
+        },
       );
       this.renderDirty = true;
       for (const listener of this.gameWalkListeners) listener(true);
@@ -3758,6 +3813,12 @@ export class ModelViewer3D {
 
   gameWalking(): boolean {
     return this.gameWalkOn;
+  }
+
+  /** Only flight mode transitions, independent of position updates. */
+  onGameFlightChange(listener: (active: boolean) => void): () => void {
+    this.gameFlightListeners.add(listener);
+    return () => this.gameFlightListeners.delete(listener);
   }
 
   onGameWalkChange(listener: (active: boolean) => void): () => void {
@@ -5141,7 +5202,7 @@ export const READS: ReadonlySet<string> = new Set([
   "hitElementId", "batchOf", "planSymbolCount", "cadUnderlaySegmentCount", "getMode", "getProjection", "getFovDeg", "getOrthoHeightMm",
   "getRenderQuality", "getLightingPreset", "getAtmosphere", "getCameraEnclosure", "levelElevationMm", "canvasPointOf", "workRectMm",
   "onAtmosphereChange", "onCameraChange", "onCameraSettled", "onCameraModeChange", "onWalkChange", "onWalkSpeedChange", "onGameWalkChange",
-  "onPassThroughChange", "onSurfaceHit", "cameraMode", "walking", "walkSpeed", "gameWalking", "isCameraAerial", "pickWalkDropPoint",
+  "onGameFlightChange", "onPassThroughChange", "onSurfaceHit", "cameraMode", "walking", "walkSpeed", "gameWalking", "isCameraAerial", "pickWalkDropPoint",
   "cropGrips", "sceneExtentMm", "camera3dState", "planCameraState", "sceneBox", "referencesBox", "orbitsAboutModel", "hasOrbitPoint",
   "orbitPointScreen", "orbiting", "nativeAlong", "linkedAlong", "castLinked", "authoredBox", "workBox", "planFitHolds", "orientation",
   "sceneRectMm", "usesDepthAwareOriginAxes", "originGizmoScreen", "originHandleAt", "screenPointOf", "clientPointOf", "orbitPoint",

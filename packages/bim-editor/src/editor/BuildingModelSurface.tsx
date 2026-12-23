@@ -274,6 +274,7 @@ import { proposedSystemName } from './system-name'
 import { runCreateSimilar, useCreateSimilar } from './create-similar'
 import { ToolReadinessNotice } from './ToolReadinessNotice'
 import { ZoomThroughNotice } from './ZoomThroughNotice'
+import { NewVersionNotice, reloadWaitReason } from './page-build/NewVersionNotice'
 import { toolBlocker } from './tool-readiness'
 import { escapeLeavesField, leftFieldHint } from './escape-step'
 import { drawingToolStopsModelTool, stoppedByModelTool } from './tool-switch'
@@ -643,6 +644,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const openQuestion = useCallback((questionId: ElementId) => {
     setQuestionFocus({ questionId })
     setCoordinationOpen(true)
+  }, [])
+  const closeCoordination = useCallback(() => {
+    setCoordinationOpen(false)
+    setQuestionFocus(null)
   }, [])
   /** One loads engine per open model, advanced from each edit (k2-loads). */
   const [loadsLayer] = useState(() => new LoadsLayer())
@@ -1354,6 +1359,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const [walkDropMode, setWalkDropMode] = useState(false)
   const [gameWalking, setGameWalking] = useState(false)
+  const [flying, setFlying] = useState(false)
+  useEffect(() => {
+    setFlying(false)
+    return viewer?.onGameFlightChange?.(setFlying)
+  }, [viewer])
 
   useEffect(() => {
     if (!viewer) {
@@ -4237,6 +4247,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       toast.error(`Couldn't select ${label}. It may have nothing drawn yet; find it in the Loads list.`)
     })
   }
+  /** Asked when the person presses Reload on the new version notice: the newest state, not the last render's. */
+  const reloadWait = () => reloadWaitReason({
+    status,
+    save: sessionRef.current?.syncChannel()?.saveState() ?? save,
+    midTool: tool !== 'select' || drawingTool !== 'select' || inPlacePick || clickClaimerRef.current !== null,
+  })
   const headerStatus = (
     <div className="flex shrink-0 items-center gap-2">
       {others.length > 0 && (
@@ -4622,6 +4638,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       </WorkspaceBand>
 
       <Workspace className="relative flex min-h-0 flex-1">
+        <NewVersionNotice port={host.data.pageBuild} connected={socketLive || status === 'read_only'} sendPaused={() => sessionRef.current?.flushNudge()} waitReason={reloadWait} />
         {studio && <ToolDock libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
         {libraryOpen && (
           <PartLibrary
@@ -5051,6 +5068,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onOpen3dView={(id) => openItem({ kind: 'view', id })}
               walkDropActive={walkDropMode}
               onWalkToggle={handleWalkToggle}
+              walkSession={socketLive && (onBranch?.branchId ?? null) === pageBranch && !problem ? live : null}
             />
           )}
           {walkDropMode && viewer && live3dOpen && (
@@ -5082,7 +5100,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     size="sm"
                     variant="default"
                     className="h-6 px-2.5 text-xs"
-                    onClick={dropAtGroundFloor}
+                    onClick={(e) => {
+                      if (e.detail > 0) e.currentTarget.blur()
+                      dropAtGroundFloor()
+                    }}
                     data-testid="walk-drop-ground-floor"
                   >
                     Drop at Ground Floor
@@ -5604,21 +5625,25 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {gameWalking && !showDrawing && !planOpen && (
             <div
-              className="pointer-events-none absolute bottom-3 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full border bg-background/95 px-3.5 py-1.5 text-xs text-foreground shadow-md backdrop-blur-sm"
+              className="pointer-events-none absolute bottom-3 left-1/2 z-20 flex w-max max-w-[95%] -translate-x-1/2 flex-wrap justify-center gap-x-3 gap-y-1 whitespace-nowrap rounded-xl border bg-background/95 px-3.5 py-1.5 text-xs text-foreground shadow-md backdrop-blur-sm"
               data-testid="walk-controls-hud"
               style={propertiesOpen ? { marginLeft: -(propertiesWidth / 2) } : undefined}
             >
-              <span className="font-semibold">WASD / Arrows</span> Move
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Click or Drag</span> Look
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Shift</span> Sprint
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">C</span> Crouch
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Scroll</span> Speed
-              <span className="mx-2 text-muted-foreground">·</span>
-              <span className="font-semibold">Esc</span> Exit
+              <span><strong>WASD / Arrows</strong> Move</span>
+              <span><strong>Move pointer or swipe</strong> Look</span>
+              <span><strong>Click</strong> Lock cursor</span>
+              <span><strong>Pinch</strong> Zoom</span>
+              <span><strong>Wheel</strong> Speed</span>
+              {flying ? (
+                <span role="status"><strong>Flying</strong> · Space rise · Shift descend · Double-tap Space to land</span>
+              ) : (
+                <>
+                  <span><strong>Space</strong> Jump · Double-tap to fly</span>
+                  <span><strong>Shift</strong> Sprint</span>
+                </>
+              )}
+              <span><strong>C</strong> Crouch</span>
+              <span><strong>Esc</strong> Exit</span>
             </div>
           )}
           {!gameWalking && toolHint && !dragHint && !blocker && (
@@ -5976,9 +6001,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       }
                     }}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
-                    onClose={() => setCoordinationOpen(false)}
+                    onClose={closeCoordination}
                     onReviewMerge={connectedBranch && !mergeBlocked ? () => {
-                      setCoordinationOpen(false)
+                      closeCoordination()
                       openMergeReview()
                     } : undefined}
                     questions={{

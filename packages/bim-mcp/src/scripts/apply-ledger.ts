@@ -60,6 +60,8 @@ export interface ApplyAccess {
   readonly branch: string | null;
   readonly script: boolean;
   readonly privateNotes: boolean;
+  /** Other lines of the model whose questions the call read (`reads.branchQuestions`), by id. */
+  readonly lines?: readonly string[];
 }
 
 interface Running {
@@ -84,6 +86,12 @@ const current = new AsyncLocalStorage<Running>();
 export function pinApplyAccess(access: ApplyAccess): void {
   const running = current.getStore();
   if (running) running.access ??= access;
+}
+
+/** The call also read questions on these lines: a replay needs them readable too. */
+export function pinApplyLines(lines: readonly string[]): void {
+  const running = current.getStore();
+  if (running?.access && !running.access.lines) running.access = { ...running.access, lines };
 }
 
 /** Inside an apply: what it waits for now (the gate and the edit say it). */
@@ -188,7 +196,7 @@ function onlyARetry(result: ToolResult, call: ApplyCall): boolean {
   return status === "saved" && (kind !== "branch_action" || (call.distinctCreation === true && action === "create"));
 }
 
-const READ_AGAIN = "Call bim_apply_output again with exactly the same apply_with.args to read this apply's result. While the server retains the apply, this joins it or reads its ending. Do not preview it again or split the script. After a restart, sign-in change or long delay, check the model before retrying.";
+const READ_AGAIN = "Call bim_apply_output again with exactly the same apply_with.args to read this apply's result. While the server retains the apply, this joins it or reads its ending. Do not preview it again or split the script, unless it answers stale_preview: then the model changed while it waited and only a new preview can be approved. After a restart, sign-in change or long delay, check the model before retrying.";
 const READ_RUN_AGAIN = "Call bim_run_script again with exactly the same arguments to read this run's answer. The render or print goes on on the server and runs once: while it runs the answer is pending again; once it ends you get the run's whole answer with its exported_files, once. Changing the script, values or model starts a new render.";
 
 interface ToolWords {

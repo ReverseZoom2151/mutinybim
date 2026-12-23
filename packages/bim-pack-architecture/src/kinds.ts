@@ -1,6 +1,6 @@
 import { areaConvexPieces, clipPolygonToConvex, clipSegmentToPolygon, decomposePolygonConvex, pointInPolygon, elementsOfKind, isConvexRing, nextStoryLevel, planHostHoles, planRings, signedPolygonArea, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidContext, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
 import { creationOnlyValueRefusal } from "./creation-only";
-import { SLOPE_ZONE_KEY_PREFIX, isSlopeZoneKey, parseSlopeZones, slopeZoneValues, storedZones, translatedZones, zoneBlocks, zonedRiseAt, type RoofSlopeZone } from "./roof-zones";
+import { SLOPE_ZONE_KEY_PREFIX, isSlopeZoneKey, parseSlopeZones, slopeZoneValues, storedZones, translatedZones, zoneBlocks, zonedRiseAt, zonePlane, type RoofSlopeZone } from "./roof-zones";
 
 /**
  * The Architecture add-on's own kinds: roofs and stairs.
@@ -557,6 +557,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
   },
   nature: "physical",
   newForOlderPeers: true,
+  hiddenAboveCut: true,
   shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "holes", form: "architecture.rings", optional: true }, { name: "typeId", form: "id", optional: true }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }, { name: "zones", form: "architecture.slope_zones", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
   validateValues(el, incoming) {
     const zoneKey = Object.keys(incoming).find((k) => isSlopeZoneKey(k) && incoming[k] !== null);
@@ -849,9 +850,10 @@ export interface RoofFacet {
 
 /**
  * The faces a roof's body is drawn as, before any void: one for a flat or shed roof, two for a gable, four for a
- * hip. Each face's underside is `baseOffsetMm` above the level at `low` and rises `rise` per unit run from there.
+ * hip, or one per slope zone. Each face's underside is `baseOffsetMm` above the level at `low` and rises `rise` per unit run from there.
  */
 export function roofFacets(r: RoofRecord): readonly RoofFacet[] {
+  if (r.zones) return r.zones.map(zone => ({ outline: zone.outline, ...zonePlane(zone) }));
   const form = roofFormOf(r);
   const gable = form === "gable" ? gableSpec(r) : null;
   if (gable) return [gable.negHalf, gable.posHalf].map((h) => ({ outline: h.poly, low: h.low, rise: h.rise }));
