@@ -991,7 +991,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
     // Values set explicitly, one per key (`values.<key>`): a competing write to the same key conflicts, other keys merge.
     const valueWrites: AuthoredWrite[] = [];
     const authorValues = (id: string, changes: Readonly<Record<string, ParamValue | null>>): void => {
-      for (const [k, v] of Object.entries(changes)) if (v !== null) valueWrites.push({ elementId: asElementId(id), field: `values.${k}`, value: v });
+      for (const [k, v] of Object.entries(changes)) valueWrites.push({ elementId: asElementId(id), field: `values.${k}`, value: v });
     };
     if (command.type === "create_element_type") return createElementType(reader, working, command);
     if (isCreateCommand(command)) return executeCreateCommand(reader, working, command);
