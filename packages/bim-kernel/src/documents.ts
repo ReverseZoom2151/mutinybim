@@ -271,6 +271,9 @@ export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
 /** Peers that store and draw a plan's grid head settings (`ViewProps.gridHeads`: automatic jogs and hand-placed heads). */
 export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
 
+/** Peers whose plans store and draw furniture and casework footprints (`ViewProps.componentFootprints`, an add-on's record). */
+export const VIEW_COMPONENT_FOOTPRINTS_FEATURE = "views:component_footprints";
+
 /**
  * Peers that store a locked saved 3D view (`ViewProps.locked`) and the notes,
  * tags and dimensions it owns, whose anchors are model points
@@ -649,6 +652,7 @@ export interface ViewProps extends ViewGraphicsHints {
    * Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view).
    * In a plan drawn for one discipline, also the other disciplines whose members (beams, columns, walls, slabs, footings) print their
    * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
+   * A floor plan also shows a listed discipline's framing above its cut, which it otherwise leaves out (`planCutLeavesOut`).
    */
   readonly showReferenceDisciplines?: readonly string[];
   /** Per-plan paper offsets keyed by grid ID. Positive is right looking from start to end. */

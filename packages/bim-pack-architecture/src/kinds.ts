@@ -534,6 +534,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
   label: "Roof",
   nature: "physical",
   newForOlderPeers: true,
+  hiddenAboveCut: true,
   shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "holes", form: "architecture.rings", optional: true }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }, { name: "zones", form: "architecture.slope_zones", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
   validateValues(el, incoming) {
     const zoneKey = Object.keys(incoming).find((k) => isSlopeZoneKey(k) && incoming[k] !== null);
