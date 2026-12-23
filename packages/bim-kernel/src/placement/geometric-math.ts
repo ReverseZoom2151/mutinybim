@@ -1,5 +1,6 @@
+import { roundVec } from "../geometry";
 import type { Vec2 } from "../types";
-import type { AreaPlacement, LinePlacement, PathPlacement, PathSegment } from "./geometric";
+import type { AreaPlacement, GeometricPlacement, LinePlacement, PathPlacement, PathSegment } from "./geometric";
 
 /**
  * Measuring the geometric placements (`geometric.ts`): path length, the point
@@ -206,6 +207,64 @@ export interface PlacedPoint {
   readonly z: number;
 }
 
+/** Edit one plan station, retaining both heights, justification, bindings and roll. */
+export function withMovedLineEnd(line: LinePlacement, end: "start" | "end", point: Vec2): LinePlacement | string {
+  if (end !== "start" && end !== "end") return "Choose the start or end of the line.";
+  const to = roundVec(point);
+  if (!Number.isFinite(to.x) || !Number.isFinite(to.y)) return "Choose a finite point on the plan.";
+  const fixed = end === "start" ? line.end : line.start;
+  if (fixed.x === to.x && fixed.y === to.y) return "That would leave the line with no length in plan.";
+  if (line[end].x === to.x && line[end].y === to.y) return "The end is where it was. Nothing moved.";
+  return { ...line, [end]: to };
+}
+
+/**
+ * Length along a member and distance between its plumb end planes. Sweeping
+ * a vertical profile through a rise adds length but no material to the solid.
+ */
+export function lineLengthsMm(line: { readonly start: Vec2; readonly end: Vec2; readonly placement?: GeometricPlacement }): { readonly planMm: number; readonly lengthMm: number } {
+  const planMm = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
+  const p = line.placement;
+  const rise = p?.kind === "line" && Number.isFinite(p.startOffsetMm) && Number.isFinite(p.endOffsetMm) ? p.endOffsetMm - p.startOffsetMm : 0;
+  return { planMm, lengthMm: rise === 0 ? planMm : Math.hypot(planMm, rise) };
+}
+
+/** The local (left, up) offset from the line to the section centre. */
+function sectionOffset(placement: LinePlacement, widthMm: number, depthMm: number): Vec2 {
+  return {
+    x: placement.lateral === "left" ? -widthMm / 2 : placement.lateral === "right" ? widthMm / 2 : 0,
+    y: placement.vertical === "top" ? -depthMm / 2 : placement.vertical === "bottom" ? depthMm / 2 : 0,
+  };
+}
+
+/** Rotate the plumb section's (left, up, outward) axes about the actual rising line.
+ * The section stays oblique to the sweep. Its placement line stays fixed. */
+export function rolledLineSection(placement: LinePlacement, widthMm: number, depthMm: number) {
+  const angle = placement.rollDeg;
+  if (angle === undefined || !Number.isFinite(angle) || angle % 360 === 0) return null;
+  const dx = placement.end.x - placement.start.x, dy = placement.end.y - placement.start.y;
+  const dz = placement.endOffsetMm - placement.startOffsetMm;
+  const run = Math.hypot(dx, dy);
+  if (run < 1e-6) return null;
+  const length = Math.hypot(run, dz);
+  const a = dx / length, b = dy / length, c = dz / length;
+  const rad = angle * Math.PI / 180;
+  const cos = Math.cos(rad), sin = Math.sin(rad);
+  // Rodrigues rotation about the unit start-to-end axis (a,b,c).
+  const rotate = (x: number, y: number, z: number) => {
+    const along = (a * x + b * y + c * z) * (1 - cos);
+    return {
+      x: x * cos + (b * z - c * y) * sin + a * along,
+      y: y * cos + (c * x - a * z) * sin + b * along,
+      z: z * cos + (a * y - b * x) * sin + c * along,
+    };
+  };
+  return {
+    across: rotate(-dy / run, dx / run, 0), up: rotate(0, 0, 1), normal: rotate(dx / run, dy / run, 0),
+    centre: sectionOffset(placement, widthMm, depthMm),
+  };
+}
+
 /**
  * A line placement's centreline once justification is applied, for an
  * element `widthMm` wide (across the line, plan) and `depthMm` deep: a wall
@@ -218,10 +277,32 @@ export function lineCentreline(placement: LinePlacement, widthMm: number, depthM
   const len = Math.hypot(dx, dy);
   const nx = len === 0 ? 0 : -dy / len;
   const ny = len === 0 ? 0 : dx / len;
-  // The described line is the left face: the centre is to its right.
-  const lateral = placement.lateral === "left" ? -widthMm / 2 : placement.lateral === "right" ? widthMm / 2 : 0;
-  const vertical = placement.vertical === "top" ? -depthMm / 2 : placement.vertical === "bottom" ? depthMm / 2 : 0;
-  const start = { x: placement.start.x + nx * lateral, y: placement.start.y + ny * lateral, z: placement.startOffsetMm + vertical };
-  const end = { x: placement.end.x + nx * lateral, y: placement.end.y + ny * lateral, z: placement.endOffsetMm + vertical };
+  const frame = rolledLineSection(placement, widthMm, depthMm);
+  const across = frame?.across ?? { x: nx, y: ny, z: 0 };
+  const up = frame?.up ?? { x: 0, y: 0, z: 1 };
+  const { x, y } = frame?.centre ?? sectionOffset(placement, widthMm, depthMm);
+  const at = (p: Vec2, z: number) => ({
+    x: p.x + across.x * x + up.x * y, y: p.y + across.y * x + up.y * y, z: z + across.z * x + up.z * y,
+  });
+  const start = at(placement.start, placement.startOffsetMm);
+  const end = at(placement.end, placement.endOffsetMm);
   return { start, end, lengthMm: Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z) };
+}
+
+/**
+ * Area between two piecewise linear edges at matching stations. Equal stations
+ * are steps. Import uses exact elevations before rounding to the model's mm.
+ */
+export function profileAreaMm2<T extends { readonly atMm: number }>(stations: readonly T[], height: (s: T) => number): number | null {
+  let area = 0;
+  for (let i = 1; i < stations.length; i++) {
+    const a = stations[i - 1]!;
+    const b = stations[i]!;
+    const run = b.atMm - a.atMm;
+    const left = height(a);
+    const right = height(b);
+    if (run < 0 || left < 0 || right < 0) return null;
+    area += run * (left + right) / 2;
+  }
+  return Number.isFinite(area) && area > 0 ? area : null;
 }

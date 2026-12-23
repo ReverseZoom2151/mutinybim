@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { asElementId, siteOf, type Command, type ModelState, type WeatherAssetData } from "@permitzip/bim-kernel";
+import { asElementId, isReadonlyArray, siteOf, type Command, type ModelState, type WeatherAssetData } from "@permitzip/bim-kernel";
 import {
   HttpThermalSolver,
-  buildThermalLoadWritebackCommands,
+  planThermalLoadWriteback,
+  thermalLoadBasisOf,
+  unitAirStatesCommands,
   findBuiltInWeatherStation,
+  resolveSiteClimate,
   registerEpJsonExportTarget,
   synthesizeClimateZoneEpw,
   type AnnualRunPeriodOptions,
@@ -219,16 +222,18 @@ function resolveAnnualAndEpw(
   let synthesizedWeather: WeatherAssetData | undefined;
   if (annualRequested && explicitEpw === undefined) {
     const site = siteOf(model);
+    // The site's own zone, its pinned station, or the nearest reference station to its location;
+    // resolveSiteClimate says when the zone is only assumed.
+    const climate = resolveSiteClimate(model);
     const weatherRefCandidate =
       readNonEmptyString(annualObj, "weatherRef") ??
       weatherId ??
       site.climate?.weatherAssetRef ??
-      site.climate?.climateZone ??
-      "4A";
+      climate.stationRef ??
+      climate.climateZone;
     const station =
       findBuiltInWeatherStation(weatherRefCandidate) ??
-      (site.climate?.climateZone ? findBuiltInWeatherStation(site.climate.climateZone) : null) ??
-      findBuiltInWeatherStation("4A");
+      findBuiltInWeatherStation(climate.climateZone);
     if (station) {
       synthesizedWeather = synthesizeClimateZoneEpw(station);
     }
@@ -278,6 +283,11 @@ function resolveAnnualAndEpw(
  * with Bearer auth when set) via `HttpThermalSolver` (which compiles epJSON once),
  * builds deterministic per-space load writeback commands tagged with
  * `energyplus_native`, and fails closed when no worker is configured.
+ *
+ * Each space in the summary says what its loads cover (`loadBasis`) and names
+ * the values EnergyPlus did not report (`unavailable`) instead of filling them
+ * in. Only coil-side loads with outdoor air are proposed for writeback; the
+ * spaces left out are listed in `writebackSkipped` with the reason.
  */
 export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandlerConfig = {}): AnalysisEngineHandler {
   return {
@@ -315,17 +325,35 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         typeof opts?.designDayOnly === "boolean"
           ? opts.designDayOnly
           : !annualRequested && runPeriod === undefined && !weatherId && resolvedEpwText === undefined;
+      if (designDayOnly && annualCompileOptions !== undefined) {
+        return {
+          engine: ENERGYPLUS_NATIVE_ENGINE,
+          ...(request.label ? { label: request.label } : {}),
+          status: "failed",
+          error: "An annual run or a calendar period needs weather data. Remove designDayOnly or set it to false.",
+        };
+      }
       const levelIdRaw = readNonEmptyString(opts, "levelId");
       const indoorCoolingTempC = readFiniteNumber(opts, "indoorCoolingTempC");
       const indoorHeatingTempC = readFiniteNumber(opts, "indoorHeatingTempC");
       const indoorRelativeHumidity = readFiniteNumber(opts, "indoorRelativeHumidity");
       const supplyAirDeltaTC = readFiniteNumber(opts, "supplyAirDeltaTC");
+      const supplyAirHeatingDeltaTC = readFiniteNumber(opts, "supplyAirHeatingDeltaTC");
       const infiltrationAch = readFiniteNumber(opts, "infiltrationAch");
       const timeoutMs = readFiniteNumber(opts, "timeoutMs") ?? config.timeoutMs;
 
+      if (indoorRelativeHumidity !== undefined && !(indoorRelativeHumidity > 0 && indoorRelativeHumidity < 1)) {
+        return {
+          engine: ENERGYPLUS_NATIVE_ENGINE,
+          ...(request.label ? { label: request.label } : {}),
+          status: "failed",
+          error: `indoorRelativeHumidity must be a fraction between 0 and 1 (0.5 is 50 %); got ${indoorRelativeHumidity}.`,
+        };
+      }
+
       const compileOptions: EpJsonCompileOptions = {
         ...(levelIdRaw ? { levelId: asElementId(levelIdRaw) } : {}),
-        ...(designDayOnly === false || annualCompileOptions !== undefined ? { runWeatherFilePeriod: true } : {}),
+        runWeatherFilePeriod: !designDayOnly,
         ...(indoorCoolingTempC !== undefined ? { coolingSetpointC: indoorCoolingTempC } : {}),
         ...(indoorHeatingTempC !== undefined ? { heatingSetpointC: indoorHeatingTempC } : {}),
         ...(hvacMode !== undefined ? { hvacMode } : {}),
@@ -354,6 +382,7 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(indoorHeatingTempC !== undefined ? { indoorHeatingTempC } : {}),
         ...(indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity } : {}),
         ...(supplyAirDeltaTC !== undefined ? { supplyAirDeltaTC } : {}),
+        ...(supplyAirHeatingDeltaTC !== undefined ? { supplyAirHeatingDeltaTC } : {}),
         ...(infiltrationAch !== undefined ? { infiltrationAch } : {}),
       });
 
@@ -379,7 +408,9 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         };
       }
 
-      const writebackCommands = buildThermalLoadWritebackCommands(model, solved);
+      const writebackPlan = planThermalLoadWriteback(model, solved);
+      // The saved air states go last: they are stamped with the inputs as the batch leaves them.
+      const writebackCommands = [...writebackPlan.commands, ...unitAirStatesCommands(model, solved, { ranAt: new Date().toISOString() })];
       const wantsWriteback = request.writeback === true;
 
       const summary: Record<string, unknown> = {
@@ -395,12 +426,17 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
         ...(weatherId ? { weatherId } : {}),
         ...(syntheticWeatherRef !== undefined ? { syntheticWeatherRef } : {}),
         ...(runPeriod ? { runPeriod } : {}),
+        // What the loads cover: the coil (room plus outdoor air) or the room alone. "mixed" when spaces differ.
+        ...(solved.totals.loadBasis !== undefined ? { loadBasis: solved.totals.loadBasis } : {}),
         totals: solved.totals,
+        sizingNote: "Totals sum individual space peaks, which can occur at different times. Native coil loads exclude sizing factors. Supply flow is from the zone sizing tables and can occur at another time.",
         spaces: solved.spaces.map((s) => ({
           spaceId: s.spaceId,
           zoneName: s.zoneName,
           calculationMethod: ENERGYPLUS_NATIVE_ENGINE,
+          loadBasis: thermalLoadBasisOf(s),
           coolingSensibleW: s.coolingSensibleW,
+          // null = EnergyPlus did not report it; `unavailable` says why. Never a share of the sensible load.
           coolingLatentW: s.coolingLatentW,
           coolingTotalW: s.coolingTotalW,
           heatingTotalW: s.heatingTotalW,
@@ -408,9 +444,27 @@ export function createEnergyPlusAnalysisHandler(config: EnergyPlusAnalysisHandle
           outdoorAirM3PerS: s.outdoorAirM3PerS,
           peakCoolingConditionId: s.peakCoolingConditionId,
           peakHeatingConditionId: s.peakHeatingConditionId,
+          ...(s.peakCoolingAt !== undefined ? { peakCoolingAt: s.peakCoolingAt } : {}),
+          ...(s.peakHeatingAt !== undefined ? { peakHeatingAt: s.peakHeatingAt } : {}),
+          ...(s.unavailable !== undefined ? { unavailable: s.unavailable } : {}),
         })),
+        // Each packaged unit's coil load, published capacity, air states and unmet hours, as EnergyPlus reported them.
+        ...(solved.hvacSystems ? { hvacSystems: solved.hvacSystems } : {}),
+        // Which modes each unit ran in. The air states themselves are saved in the model by the writeback.
+        ...(solved.unitAirStates
+          ? {
+              unitAirStates: solved.unitAirStates.map((u) => ({
+                equipmentId: u.equipmentId,
+                equipmentMark: u.equipmentMark,
+                modes: u.modes,
+                values: u.values.length,
+                mismatches: u.mismatches.map((m) => m.message),
+              })),
+            }
+          : {}),
         writebackRequested: wantsWriteback,
         proposedWritebackCommandCount: writebackCommands.length,
+        writebackSkipped: writebackPlan.skipped,
       };
 
       if (!dryRun && wantsWriteback) {
@@ -474,13 +528,13 @@ export function createAnalysisRunner(
   handlers: readonly AnalysisEngineHandler[] | ReadonlyMap<string, AnalysisEngineHandler>,
 ): ScriptAnalysisRunner {
   const byEngine = new Map<string, AnalysisEngineHandler>();
-  if (handlers instanceof Map) {
+  if (!isReadonlyArray(handlers)) {
     for (const [key, handler] of handlers.entries()) {
       const normalized = String(key).trim().toLowerCase();
       if (normalized) byEngine.set(normalized, handler);
     }
   } else {
-    for (const handler of handlers as readonly AnalysisEngineHandler[]) {
+    for (const handler of handlers) {
       const normalized = handler.engine.trim().toLowerCase();
       if (normalized) byEngine.set(normalized, handler);
     }

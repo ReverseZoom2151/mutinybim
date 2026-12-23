@@ -4,6 +4,7 @@ import {
   allMaterialLayerSets,
   allMaterials,
   allVisualAssets,
+  assemblyMissingLayerWords,
   assemblyThermalSummary,
   layerSetThicknessMm,
   materialOf,
@@ -15,8 +16,20 @@ import {
 } from '@permitzip/bim-kernel'
 import { withPackSet, type PackSet } from '@permitzip/bim-kernel/packs'
 import { getCachedVisualAssetThumbnail, renderVisualAssetThumbnail } from '@permitzip/bim-viewer-3d'
-import { Box, Download, Layers, Palette, Search, Sparkles, Star, Trees, X } from 'lucide-react'
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { Box, Download, Layers, Palette, Plus, Search, Sparkles, Star, Trees, Upload, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { GlbUploadSection, type GlbAssetSubmission } from './GlbUploadSection'
+import { MaterialAuthorDialog, type AuthoredMaterialSubmission } from './MaterialAuthorDialog'
+import { UnsavedLibraryAlert } from './UnsavedLibraryAlert'
+import {
+  libraryItemKey,
+  libraryItemName,
+  useAddedLibraryItems,
+  type LibrarySubmission,
+  type UnsavedLibraryItem,
+} from './added-library-items'
+import { LibrarySaveError, loadLibraryAssets, loadLibraryMaterials, saveLibraryAsset, saveLibraryMaterial, uploadLibraryFile } from '../../contracts/bim/library/definitions-client'
+import { useOptionalEditorHost } from '../../host/context'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '../../ui/card'
@@ -34,6 +47,8 @@ export type AssetLibraryDiscipline = string
 const MM_PER_FOOT = 304.8
 
 export interface AssetLibraryPanelProps {
+  /** The workspace library supplies one tab bar shared with the part browser. */
+  readonly integrated?: boolean
   /** Controlled active tab. When omitted, the panel manages its own tab state. */
   readonly activeTab?: AssetLibraryTab
   /** Initial active tab when uncontrolled (defaults to `'assets'`). */
@@ -70,6 +85,12 @@ export interface AssetLibraryPanelProps {
   readonly onApplyMaterial?: (material: MaterialDef) => void
   /** Called when the user clicks "Apply Assembly" on a layer assembly card. */
   readonly onApplyLayerSet?: (layerSet: MaterialLayerSet) => void
+  /** Optional base URL for the hosted/local library REST endpoints (defaults to `'/api/library'`). Set to `null` to disable HTTP sync. */
+  readonly libraryApiBase?: string | null
+  /** Optional callback when the user authors a new custom PBR material. */
+  readonly onCreateMaterial?: (submission: AuthoredMaterialSubmission) => Promise<void> | void
+  /** Optional callback when the user uploads a new `.glb` visual asset. */
+  readonly onUploadVisualAsset?: (submission: GlbAssetSubmission) => Promise<void> | void
   /** Optional container className. */
   readonly className?: string
 }
@@ -324,6 +345,7 @@ function VisualAssetPreview({ asset }: { readonly asset: VisualAssetDef }): Reac
  * community catalog feeds (`extraAssets`, `extraMaterials`, `extraLayerSets`).
  */
 export function AssetLibraryPanel({
+  integrated = false,
   activeTab,
   defaultTab = 'assets',
   onTabChange,
@@ -342,14 +364,131 @@ export function AssetLibraryPanel({
   onScatterAsset,
   onApplyMaterial,
   onApplyLayerSet,
+  libraryApiBase = '/api/library',
+  onCreateMaterial,
+  onUploadVisualAsset,
   className,
 }: AssetLibraryPanelProps): ReactNode {
   const [internalTab, setInternalTab] = useState<AssetLibraryTab>(defaultTab)
   const [searchQuery, setSearchQuery] = useState('')
   const [discipline, setDiscipline] = useState<AssetLibraryDiscipline>('all')
   const [featuredOnly, setFeaturedOnly] = useState(false)
-
+  const [hostedAssets, setHostedAssets] = useState<readonly VisualAssetDef[]>([])
+  const [hostedMaterials, setHostedMaterials] = useState<readonly MaterialDef[]>([])
+  const [authorMaterialOpen, setAuthorMaterialOpen] = useState(false)
+  const [showGlbUpload, setShowGlbUpload] = useState(false)
+  const host = useOptionalEditorHost()
+  const server = libraryApiBase && typeof fetch === 'function' ? libraryApiBase : null
+  const added = useAddedLibraryItems(host, server)
+  /** The refused item each form still holds. Saving that form again replaces it, whatever it's called by then. */
+  const refusedInForm = useRef<Partial<Record<LibrarySubmission['kind'], string>>>({})
   const currentTab: AssetLibraryTab = activeTab ?? internalTab
+
+  // Another tab, or hiding the upload, throws the form away. What it held is an item of its own from then on.
+  useEffect(() => () => {
+    refusedInForm.current = {}
+  }, [currentTab, showGlbUpload, server])
+
+  const [loadError, setLoadError] = useState<string | null>(null)
+  useEffect(() => {
+    setHostedAssets([])
+    setHostedMaterials([])
+    setLoadError(null)
+    if (!server) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const failed = (err: unknown) => {
+      if (!signal.aborted) setLoadError(err instanceof Error ? err.message : "Couldn't load the library. Reopen it to try again.")
+    }
+    // A late list must not replace a newer save. A failed list must not hide the other kind.
+    const before = added.store.get()
+    void loadLibraryAssets(server, signal)
+      .then(({ assets }) => {
+        if (signal.aborted) return
+        setHostedAssets((saved) => mergeById(assets, saved))
+        added.store.listed('assets', assets, before)
+      })
+      .catch(failed)
+    void loadLibraryMaterials(server, signal)
+      .then(({ materials }) => {
+        if (signal.aborted) return
+        setHostedMaterials((saved) => mergeById(materials, saved))
+        added.store.listed('materials', materials, before)
+      })
+      .catch(failed)
+    return () => controller.abort()
+  }, [server, added.store])
+
+  /** Null once the library server has it. Otherwise the item stays in the list, marked as not saved. */
+  const saveToLibrary = (base: string, item: LibrarySubmission): Promise<UnsavedLibraryItem | null> =>
+    added.store.save(libraryItemKey(item), async () => {
+      let sent = item
+      const key = libraryItemKey(item)
+      try {
+        if (sent.kind === 'material') {
+          const { material, license, tags, scope } = sent.submission
+          const saved = await saveLibraryMaterial(base, scope, { ...material, license, tags })
+          added.store.saved(key, { kind: 'material', submission: { ...sent.submission, material: saved } })
+        } else {
+          const { scope, bytes, filename } = sent.submission
+          const file = await uploadLibraryFile(base, bytes, filename)
+          const asset = { ...sent.submission.asset, uri: file.url }
+          // Show the uploaded file even if the next step fails, so a model never holds the whole file in the address.
+          sent = { kind: 'asset', submission: { ...sent.submission, asset } }
+          const saved = await saveLibraryAsset(base, scope, asset, file.sha256)
+          added.store.saved(key, { kind: 'asset', submission: { ...sent.submission, asset: saved } })
+        }
+        return null
+      } catch (err) {
+        const failed: UnsavedLibraryItem = {
+          ...sent,
+          reason: err instanceof Error ? err.message : "The library didn't save it.",
+          refused: err instanceof LibrarySaveError && err.refused,
+          forbidden: err instanceof LibrarySaveError && err.forbidden,
+        }
+        added.store.failed(failed)
+        return failed
+      }
+    })
+
+  /** Throws when the save is refused, so the form stays open with everything still filled in. */
+  const addToLibrary = async (base: string, item: LibrarySubmission) => {
+    const form = refusedInForm.current
+    const failed = await saveToLibrary(base, item)
+    const key = libraryItemKey(item)
+    const replaced = form[item.kind]
+    if (replaced && replaced !== key) added.store.remove(replaced)
+    form[item.kind] = failed?.refused ? key : undefined
+    if (failed?.forbidden) throw new Error(failed.reason)
+    if (failed?.refused) throw new Error(`${failed.reason} Correct it here and save again. Until then it's only available on this page.`)
+  }
+
+  const handleSaveMaterial = async (submission: AuthoredMaterialSubmission) => {
+    if (server && !onCreateMaterial) {
+      await addToLibrary(server, { kind: 'material', submission })
+    } else {
+      await onCreateMaterial?.(submission)
+      setHostedMaterials((prev) => [submission.material, ...prev.filter((m) => m.id !== submission.material.id)])
+    }
+    setAuthorMaterialOpen(false)
+  }
+
+  const handleUploadVisualAsset = async (submission: GlbAssetSubmission) => {
+    const form = refusedInForm.current
+    if (server && !onUploadVisualAsset) {
+      await addToLibrary(server, { kind: 'asset', submission })
+    } else {
+      await onUploadVisualAsset?.(submission)
+      setHostedAssets((prev) => [submission.asset, ...prev.filter((a) => a.id !== submission.asset.id)])
+    }
+    // By now the upload may have been hidden and opened again for another file.
+    if (refusedInForm.current === form) setShowGlbUpload(false)
+  }
+
+  const retryUnsaved = async (item: UnsavedLibraryItem) => {
+    if (!server || await saveToLibrary(server, item)) return
+    host?.notify.success(`Saved ${libraryItemName(item)} to the library.`)
+  }
 
   const handleTabChange = (value: string) => {
     if (value === 'assets' || value === 'materials' || value === 'assemblies') {
@@ -363,12 +502,12 @@ export function AssetLibraryPanel({
   const registeredLayerSets = allMaterialLayerSets(packSet)
 
   const mergedAssets = useMemo(
-    () => mergeById(registeredAssets, extraAssets),
-    [registeredAssets, extraAssets],
+    () => mergeById(mergeById(mergeById(registeredAssets, extraAssets), hostedAssets), [...added.assets.values()]),
+    [registeredAssets, extraAssets, hostedAssets, added.assets],
   )
   const mergedMaterials = useMemo(
-    () => mergeById(registeredMaterials, extraMaterials),
-    [registeredMaterials, extraMaterials],
+    () => mergeById(mergeById(mergeById(registeredMaterials, extraMaterials), hostedMaterials), [...added.materials.values()]),
+    [registeredMaterials, extraMaterials, hostedMaterials, added.materials],
   )
   const mergedLayerSets = useMemo(
     () => mergeById(registeredLayerSets, extraLayerSets),
@@ -584,6 +723,14 @@ export function AssetLibraryPanel({
 
       <Separator />
 
+      {loadError && <p role="alert" className="text-sm text-destructive">{loadError}</p>}
+      <UnsavedLibraryAlert
+        items={added.unsaved}
+        saving={added.saving}
+        onRetry={(item) => void retryUnsaved(item)}
+        onRemove={(key) => added.store.remove(key)}
+      />
+
       {/* 3-Tab catalog browser */}
       <Tabs
         value={currentTab}
@@ -591,7 +738,7 @@ export function AssetLibraryPanel({
         data-testid="asset-library-tabs"
         className="flex min-h-0 flex-1 flex-col"
       >
-        <TabsList className="grid w-full shrink-0 grid-cols-3">
+        <TabsList className={integrated ? 'hidden' : 'grid w-full shrink-0 grid-cols-3'}>
           <TabsTrigger value="assets" data-testid="asset-library-tab-assets" className="gap-1.5 text-xs">
             <Box className="size-3.5 shrink-0" />
             <span className="truncate">Visual Assets</span>
@@ -633,6 +780,30 @@ export function AssetLibraryPanel({
           data-testid="asset-library-content-assets"
           className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden"
         >
+          <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              Browse built-in and firm/community 3D .glb assets.
+            </span>
+            <Button
+              type="button"
+              size="xs"
+              variant={showGlbUpload ? 'secondary' : 'outline'}
+              disabled={Boolean(disabledReason)}
+              data-testid="asset-library-upload-glb-toggle"
+              onClick={() => setShowGlbUpload((v) => !v)}
+            >
+              <Upload className="size-3" />
+              {showGlbUpload ? 'Hide Upload' : 'Upload .glb'}
+            </Button>
+          </div>
+          {showGlbUpload ? (
+            <div className="mb-2.5 shrink-0">
+              <GlbUploadSection
+                disabled={Boolean(disabledReason)}
+                onUploadAsset={handleUploadVisualAsset}
+              />
+            </div>
+          ) : null}
           {filteredAssets.length > 0 ? (
             <div className="min-h-0 flex-1 overflow-y-auto pr-2" data-testid="asset-library-scroll-assets">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -835,6 +1006,29 @@ export function AssetLibraryPanel({
           data-testid="asset-library-content-materials"
           className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden data-[state=inactive]:hidden"
         >
+          <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground">
+              Built-in architectural/MEP materials and custom PBR finishes.
+            </span>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={Boolean(disabledReason)}
+              data-testid="asset-library-new-material-btn"
+              onClick={() => setAuthorMaterialOpen(true)}
+            >
+              <Plus className="size-3" />
+              New Material
+            </Button>
+          </div>
+          <MaterialAuthorDialog
+            open={authorMaterialOpen}
+            onOpenChange={setAuthorMaterialOpen}
+            showTrigger={false}
+            disabled={Boolean(disabledReason)}
+            onSaveMaterial={handleSaveMaterial}
+          />
           {filteredMaterials.length > 0 ? (
             <div className="min-h-0 flex-1 overflow-y-auto pr-2" data-testid="asset-library-scroll-materials">
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1069,12 +1263,24 @@ export function AssetLibraryPanel({
                               data-testid={`assembly-thermal-${set.id}`}
                               className="flex flex-wrap items-center gap-1"
                             >
-                              <Badge variant="secondary" className="px-1.5 py-0 text-[10px] tabular-nums">
-                                R-{thermal.rImperial.toFixed(1)}
-                              </Badge>
-                              <Badge variant="outline" className="px-1.5 py-0 text-[10px] tabular-nums">
-                                U {thermal.uValueWPerM2K.toFixed(2)} W/m²·K
-                              </Badge>
+                              {thermal.rImperial !== null && thermal.uValueWPerM2K !== null ? (
+                                <>
+                                  <Badge variant="secondary" className="px-1.5 py-0 text-[10px] tabular-nums">
+                                    R-{thermal.rImperial.toFixed(1)}
+                                  </Badge>
+                                  <Badge variant="outline" className="px-1.5 py-0 text-[10px] tabular-nums">
+                                    U {thermal.uValueWPerM2K.toFixed(2)} W/m²·K
+                                  </Badge>
+                                </>
+                              ) : (
+                                <Badge
+                                  variant="outline"
+                                  className="px-1.5 py-0 text-[10px]"
+                                  title={thermal.missingLayers.map(assemblyMissingLayerWords).join("; ")}
+                                >
+                                  R not known: no conductivity for {thermal.missingThermalMaterials.join(", ")}
+                                </Badge>
+                              )}
                             </div>
                           ) : null}
                         </div>

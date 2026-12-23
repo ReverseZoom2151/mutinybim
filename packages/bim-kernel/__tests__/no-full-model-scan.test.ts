@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Guard: no new full-model scans through the element record's proxy in hot
  * paths. `Object.values / entries / keys(x.elements)` and `for (… in
@@ -15,6 +16,7 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { hitsIn } from "./new-lines";
 
 const ROOT = path.resolve(__dirname, "../../..");
 const HOT_PATHS = [
@@ -58,6 +60,11 @@ function sourceFiles(dir: string): string[] {
   return out;
 }
 
+const SCAN_FIX = "Don't scan every element here: it takes 50-160 ms on a large model. Use `elementsOfKind(model.elements, \"wall\")` when only some kinds matter, else `elementValues`, `elementEntries`, `elementKeys` or `elementCount`, all from \"@permitzip/bim-kernel\" (store.ts inside the kernel). If this isn't a model's elements, end the line with `// full-scan-ok: <why>`.";
+const SPREAD_FIX = "Don't copy every element to change a few. Use `const next = draftElements(model.elements)` from store.ts, then set `next[id]`.";
+
+const failure = (fix: string, where: readonly string[]) => [fix, ...where.map((line) => `  ${line}`)].join("\n");
+
 describe("no full-model scans in hot paths", () => {
   it("uses the indexed element reads instead of Object.values/entries/keys or for-in on a model's elements", () => {
     const offenders: string[] = [];
@@ -71,6 +78,21 @@ describe("no full-model scans in hot paths", () => {
             offenders.push(`${file}:${i + 1}: ${line.trim()}`);
           });
       }
+    }
+    if (offenders.length > 0) throw new Error(failure(SCAN_FIX, offenders));
+    expect(offenders).toEqual([]);
+  });
+
+  it("routing commands update the element store without spreading the entire record", () => {
+    const spread = /\.\.\.\s*[\w$.?!]+\.elements\s*[,}]/;
+    expect(spread.test("{ ...m.elements, [id]: next }")).toBe(true);
+    expect(spread.test("{ ...m.elements[id], version: 1 }")).toBe(false);
+    const offenders = sourceFiles("packages/bim-kernel/src/routing").filter((file) =>
+      spread.test(readFileSync(path.join(ROOT, file), "utf8")),
+    );
+    if (offenders.length > 0) {
+      const hits = offenders.flatMap((file) => hitsIn(file.split(path.sep).join("/"), readFileSync(path.join(ROOT, file), "utf8"), [new RegExp(spread, "g")]));
+      throw new Error(failure(SPREAD_FIX, hits.map((h) => `${h.file}:${h.line}: ${h.text}`)));
     }
     expect(offenders).toEqual([]);
   });

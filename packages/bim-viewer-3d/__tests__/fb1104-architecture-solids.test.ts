@@ -103,12 +103,53 @@ describe("fb1104: the 3D model draws what Architecture makes", () => {
     expect(Math.min(...corners(ceiling as Solid).map((p) => p.z))).toBe(4000 + 2743);
   });
 
+  it("keeps a tile grid off an area open to structure even after editing an existing ceiling", () => {
+    const m = twoLevels("open");
+    const outline = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }];
+    m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "c", levelId: "L1", outline, heightMm: 2700, grid: { spacingXMm: 609.6, spacingYMm: 609.6 } }] });
+    expect(solidsOf(m, "c")).toHaveLength(1);
+    m.ok({ type: "edit_ceiling", ceilingId: "c", form: "open_to_structure" });
+    expect(solidsOf(m, "c")).toEqual([]);
+    m.ok({ type: "edit_ceiling", ceilingId: "c", form: "flat" });
+    expect(solidsOf(m, "c")).toHaveLength(1);
+  });
+
+  it("a ceiling is drawn as thick as it is, up from its underside; one with no thickness 20 mm as before", () => {
+    const m = twoLevels("thickness");
+    const room = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }];
+    m.ok({ type: "create_ceiling", ceilings: [{ ceilingId: "tile", levelId: "L1", outline: room, heightMm: 2700, thicknessMm: 52 }, { ceilingId: "old", levelId: "L1", outline: room, heightMm: 2400 }] });
+    const zs = (id: string) => solidsOf(m, id).flatMap((s) => corners(s).map((p) => p.z));
+    expect([Math.min(...zs("tile")), Math.max(...zs("tile"))]).toEqual([2700, 2752]);
+    expect([Math.min(...zs("old")), Math.max(...zs("old"))]).toEqual([2400, 2420]);
+  });
+
   it("an add-on kind with a body (the Architecture add-on's stair) draws that body", () => {
     const m = twoLevels("fb1104");
     m.ok({ type: "create_element", elementId: "s", kind: "architecture.stair", levelId: "L1", size: { widthMm: 1200 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6160, y: 0 } } });
     const [stair] = solidsOf(m, "s");
     expect(stair).toMatchObject({ group: "structure", shape: "mesh" });
     expect(stair?.center[1]).toBeGreaterThan(kernelToScene(0, 0, 0)[1]);
+  });
+
+  it("draws the top riser with the stair body and keeps the rails bronze", () => {
+    const m = twoLevels("stair-finish");
+    m.ok({ type: "update_level", levelId: "L2", elevationMm: 1800 });
+    m.ok({
+      type: "create_element", elementId: "s", kind: "architecture.stair", levelId: "L1",
+      size: { widthMm: 900 }, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 2400, y: 0 } },
+      values: { "architecture.top_level": "L2", "architecture.risers": 10 },
+    });
+    const [stair, rails] = solidsOf(m, "s");
+    expect(stair).toMatchObject({ group: "structure" });
+    expect(rails).toMatchObject({ group: "filler", materialId: "architecture.bronze_mullion" });
+    const body = corners(stair as Solid);
+    const bronze = corners(rails as Solid);
+    for (const y of [-450, 450]) {
+      const top = { x: 2340, y, z: 1800 };
+      expect(body).toContainEqual({ x: 2400, y, z: 1620 });
+      expect(body).toContainEqual(top);
+      expect(bronze).not.toContainEqual(top);
+    }
   });
 });
 

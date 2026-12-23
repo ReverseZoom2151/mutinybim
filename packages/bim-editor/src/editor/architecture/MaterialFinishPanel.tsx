@@ -3,6 +3,7 @@
 import {
   allMaterialLayerSets,
   allMaterials,
+  assemblyMissingLayerWords,
   assemblyThermalSummary,
   layerSetOf,
   layerSetThicknessMm,
@@ -12,10 +13,22 @@ import {
   MATERIAL_INTERIOR_ID_KEY,
   MATERIAL_LAYER_SET_KEY,
   MATERIAL_TOP_ID_KEY,
-  materialOf,
+  MATERIAL_UV_OFFSET_U_KEY,
+  MATERIAL_UV_OFFSET_V_KEY,
+  MATERIAL_UV_ROTATION_DEG_KEY,
+  MATERIAL_UV_SCALE_U_KEY,
+  MATERIAL_UV_SCALE_V_KEY,
+  isIdentityMaterialUvTransform,
+  isProjectAssetRef,
+  libraryMaterialBody,
+  materialIn,
   partVisualAssetSchema,
+  projectAssetProvenance,
+  projectLayerSets,
+  projectMaterials,
   resolveElementFaceMaterials,
   resolveElementMaterial,
+  resolveElementMaterialUvTransform,
   type BimElement,
   type MaterialDef,
   type MaterialLayerSet,
@@ -50,6 +63,8 @@ export interface MaterialFinishPanelProps {
   readonly submit: SubmitCommand
   readonly editBlocked: string | null
   readonly notify: (message: string, kind?: 'info' | 'error') => void
+  /** Material library API base for "Save to my library" (the hosted app's and the dev server's `/api/library`). */
+  readonly libraryApiBase?: string
 }
 
 interface FaceSpec {
@@ -249,9 +264,19 @@ export function MaterialFinishPanel({
   submit,
   editBlocked,
   notify,
+  libraryApiBase = '/api/library',
 }: MaterialFinishPanelProps): ReactNode {
-  const materials = allMaterials()
-  const layerSets = allMaterialLayerSets()
+  // The add-ons' materials and layer sets, then the model's own project ones (catalog records).
+  const registeredMaterials = allMaterials()
+  const registeredLayerSets = allMaterialLayerSets()
+  const materials = useMemo(() => {
+    const own = projectMaterials(model)
+    return own.length > 0 ? [...registeredMaterials, ...own] : registeredMaterials
+  }, [registeredMaterials, model])
+  const layerSets = useMemo(() => {
+    const own = projectLayerSets(model)
+    return own.length > 0 ? [...registeredLayerSets, ...own] : registeredLayerSets
+  }, [registeredLayerSets, model])
   const rawPartType = el.kind === 'part' ? model.elements[el.typeId] : undefined
   const partType: PartTypeElement | null = rawPartType?.kind === 'part_type' ? rawPartType : null
 
@@ -259,6 +284,8 @@ export function MaterialFinishPanel({
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>(ALL_CATEGORIES)
   const [facesOpen, setFacesOpen] = useState(false)
+  const [uvOpen, setUvOpen] = useState(false)
+  const [savingToLibrary, setSavingToLibrary] = useState(false)
 
   const currentAsset = partType?.definition.visualAsset
   const [draftKey, setDraftKey] = useState<string | null>(partType?.id ?? null)
@@ -296,21 +323,50 @@ export function MaterialFinishPanel({
     })
   }, [materials, searchQuery, selectedCategory])
 
+  const currentUv = useMemo(() => resolveElementMaterialUvTransform(model, el), [el, model])
+
   if (materials.length === 0 && !partType) return null
 
   const blocked = editBlocked !== null
   const directValues = directValuesOf(el)
   const ownPrimaryId = stringValue(directValues, MATERIAL_ID_KEY)
   const activeMaterial = resolveElementMaterial(model, el)
+  const ownProvenance = activeMaterial ? projectAssetProvenance(model.elements, activeMaterial.id) : null
+
+  // Promote a project material to the person's own library (all their projects). The click is the approval;
+  // the host decides which scopes a person may write, and shared scopes are refused until it allows them.
+  const saveToMyLibrary = async (mat: MaterialDef) => {
+    if (!libraryApiBase || typeof fetch !== 'function') {
+      notify('No material library is connected here.', 'error')
+      return
+    }
+    setSavingToLibrary(true)
+    try {
+      const body = libraryMaterialBody(mat, { scope: 'personal', provenance: projectAssetProvenance(model.elements, mat.id) })
+      const res = await fetch(`${libraryApiBase}/materials`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      if (res.ok) notify(`Saved ${mat.name} to your library.`)
+      else {
+        const answer = (await res.json().catch(() => null)) as { readonly error?: string } | null
+        notify(answer?.error ?? `The library didn't take ${mat.name} (${res.status}).`, 'error')
+      }
+    } catch {
+      notify('The material library could not be reached.', 'error')
+    } finally {
+      setSavingToLibrary(false)
+    }
+  }
 
   const showLayerSet = supportsLayerSet(el.kind) && layerSets.length > 0
   const ownLayerSetId = stringValue(directValues, MATERIAL_LAYER_SET_KEY)
   const activeLayerSet = showLayerSet ? layerSetOf(model.elements, el) : null
-  const layerSetThermal = activeLayerSet ? assemblyThermalSummary(activeLayerSet) : null
+  const layerSetThermal = activeLayerSet ? assemblyThermalSummary(activeLayerSet, { elements: model.elements }) : null
   const layerSetTotalMm = activeLayerSet ? layerSetThicknessMm(activeLayerSet) : 0
 
   const faceMaterials = resolveElementFaceMaterials(model, el)
-  const hasAssemblyFaces = activeLayerSet !== null && activeLayerSet.layers.length > 0
+  const hasAssemblyFaces =
+    activeLayerSet !== null &&
+    activeLayerSet.layers.length > 0 &&
+    !(ownPrimaryId !== null && ownLayerSetId === null)
   const faceSpecs: readonly FaceSpec[] =
     materials.length === 0
       ? []
@@ -359,6 +415,16 @@ export function MaterialFinishPanel({
   const submitElementValue = (key: string, value: string | null, label: string) => {
     const err = submit(
       { type: 'set_element_values', elementIds: [el.id], values: { [key]: value } },
+      label,
+    )
+    if (err) notify(err, 'error')
+  }
+
+  const hasCustomUv = !isIdentityMaterialUvTransform(currentUv)
+
+  const submitUvPatch = (patch: Readonly<Record<string, number | null>>, label: string) => {
+    const err = submit(
+      { type: 'set_element_values', elementIds: [el.id], values: patch },
       label,
     )
     if (err) notify(err, 'error')
@@ -602,6 +668,26 @@ export function MaterialFinishPanel({
               </div>
             </CollapsibleContent>
           </Collapsible>
+          {activeMaterial && isProjectAssetRef(activeMaterial.id) ? (
+            <div className="flex items-center justify-between gap-2" data-testid="material-project-row">
+              <FieldDescription className="min-w-0 truncate">
+                Saved in this model as <code>{activeMaterial.id}</code>
+                {ownProvenance?.author ? ` · by ${ownProvenance.author}` : ''}
+                {ownProvenance?.license ? ` · ${ownProvenance.license}` : ''}
+              </FieldDescription>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-testid="material-save-to-library"
+                disabled={savingToLibrary}
+                onClick={() => void saveToMyLibrary(activeMaterial)}
+              >
+                <Upload className="size-3" />
+                Save to my library
+              </Button>
+            </div>
+          ) : null}
           {el.kind === 'ceiling' ? (
             <FieldDescription>
               Form:{' '}
@@ -662,7 +748,7 @@ export function MaterialFinishPanel({
                 className="flex h-4 w-full overflow-hidden rounded border border-border bg-muted"
               >
                 {activeLayerSet.layers.map((layer, idx) => {
-                  const layerMat = materialOf(layer.materialId)
+                  const layerMat = materialIn(model.elements, layer.materialId)
                   const weight = Math.max(layer.thicknessMm, 2)
                   return (
                     <div
@@ -684,13 +770,25 @@ export function MaterialFinishPanel({
                   Total: <strong className="font-medium text-foreground">{Math.round(layerSetTotalMm)} mm</strong> (
                   {activeLayerSet.layers.length} layers)
                 </span>
-                <Badge variant="secondary" data-testid="material-layer-rvalue" className="px-1.5 py-0 text-[10px]">
-                  R-{layerSetThermal.rImperial.toFixed(1)}
-                </Badge>
+                {layerSetThermal.rImperial !== null ? (
+                  <Badge variant="secondary" data-testid="material-layer-rvalue" className="px-1.5 py-0 text-[10px]">
+                    R-{layerSetThermal.rImperial.toFixed(1)}
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    data-testid="material-layer-rvalue"
+                    className="px-1.5 py-0 text-[10px]"
+                    title={layerSetThermal.missingLayers.map(assemblyMissingLayerWords).join("; ")}
+                  >
+                    R not known: {layerSetThermal.missingThermalMaterials.length} material
+                    {layerSetThermal.missingThermalMaterials.length === 1 ? "" : "s"} without conductivity
+                  </Badge>
+                )}
               </div>
               <ul className="space-y-0.5 text-[10px] text-muted-foreground">
                 {activeLayerSet.layers.map((layer, idx) => {
-                  const layerMat = materialOf(layer.materialId)
+                  const layerMat = materialIn(model.elements, layer.materialId)
                   return (
                     <li key={`${layer.materialId}-legend-${idx}`} className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1.5">
@@ -956,6 +1054,151 @@ export function MaterialFinishPanel({
           </FieldDescription>
         </Field>
       ) : null}
+
+      <Collapsible open={uvOpen} onOpenChange={setUvOpen} className="border-t border-border pt-2">
+        <div className="flex items-center justify-between gap-2">
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              data-testid="uv-mapping-toggle"
+              className="h-6 px-1.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {uvOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+              Texture UV Mapping
+              {hasCustomUv ? (
+                <Badge variant="secondary" className="ml-1 px-1 py-0 text-[10px]">
+                  Custom
+                </Badge>
+              ) : null}
+            </Button>
+          </CollapsibleTrigger>
+          {hasCustomUv ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              disabled={blocked}
+              data-testid="uv-mapping-reset"
+              className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+              onClick={() =>
+                submitUvPatch(
+                  {
+                    [MATERIAL_UV_SCALE_U_KEY]: null,
+                    [MATERIAL_UV_SCALE_V_KEY]: null,
+                    [MATERIAL_UV_OFFSET_U_KEY]: null,
+                    [MATERIAL_UV_OFFSET_V_KEY]: null,
+                    [MATERIAL_UV_ROTATION_DEG_KEY]: null,
+                  },
+                  `Reset UV mapping on ${what}`,
+                )
+              }
+            >
+              <RotateCcw className="size-3" />
+              Reset
+            </Button>
+          ) : null}
+        </div>
+        <CollapsibleContent className="pt-2">
+          <div className="grid grid-cols-2 gap-2">
+            <Field>
+              <FieldLabel className="text-[11px]">Scale U</FieldLabel>
+              <Input
+                type="number"
+                step="0.1"
+                min="0.05"
+                max="100"
+                disabled={blocked}
+                data-testid="uv-scale-u"
+                value={String(currentUv.scaleU)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n) && n >= 0.05) {
+                    submitUvPatch({ [MATERIAL_UV_SCALE_U_KEY]: n }, `Scale U on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+            <Field>
+              <FieldLabel className="text-[11px]">Scale V</FieldLabel>
+              <Input
+                type="number"
+                step="0.1"
+                min="0.05"
+                max="100"
+                disabled={blocked}
+                data-testid="uv-scale-v"
+                value={String(currentUv.scaleV)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n) && n >= 0.05) {
+                    submitUvPatch({ [MATERIAL_UV_SCALE_V_KEY]: n }, `Scale V on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+            <Field>
+              <FieldLabel className="text-[11px]">Offset U</FieldLabel>
+              <Input
+                type="number"
+                step="0.05"
+                disabled={blocked}
+                data-testid="uv-offset-u"
+                value={String(currentUv.offsetU)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n)) {
+                    submitUvPatch({ [MATERIAL_UV_OFFSET_U_KEY]: n }, `Offset U on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+            <Field>
+              <FieldLabel className="text-[11px]">Offset V</FieldLabel>
+              <Input
+                type="number"
+                step="0.05"
+                disabled={blocked}
+                data-testid="uv-offset-v"
+                value={String(currentUv.offsetV)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n)) {
+                    submitUvPatch({ [MATERIAL_UV_OFFSET_V_KEY]: n }, `Offset V on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+            <Field className="col-span-2">
+              <FieldLabel className="text-[11px]">Rotation (°)</FieldLabel>
+              <Input
+                type="number"
+                step="15"
+                min="-180"
+                max="180"
+                disabled={blocked}
+                data-testid="uv-rotation-deg"
+                value={String(currentUv.rotationDeg)}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (Number.isFinite(n)) {
+                    submitUvPatch({ [MATERIAL_UV_ROTATION_DEG_KEY]: n }, `Rotate texture on ${what}`)
+                  }
+                }}
+                className="h-7 text-xs tabular-nums"
+              />
+            </Field>
+          </div>
+          <FieldDescription className="pt-1 text-[11px]">
+            Align brick courses, tile joints, or wood grain per element.
+          </FieldDescription>
+        </CollapsibleContent>
+      </Collapsible>
     </FieldGroup>
   )
 }

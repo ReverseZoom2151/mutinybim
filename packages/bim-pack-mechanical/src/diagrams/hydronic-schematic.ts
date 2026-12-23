@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  appendDiagramTitleAndNotes,
   composePartSchematic,
   elementsOfKind,
   oneLineItemsExtent,
@@ -35,6 +36,7 @@ import {
   type RunSegment,
   type Vec2,
 } from "@permitzip/bim-kernel";
+import type { DiagramBuildContext } from "@permitzip/bim-kernel";
 import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import {
   coilConnectorGpm,
@@ -44,9 +46,9 @@ import {
   isHydronicSupplyKind,
   isSchematicLoopKind,
   isSchematicCategory,
-  mechanicalLogicalLinks,
 } from "../connections/couplings";
 import { drawnRunSelects } from "./air-schematic";
+import { appendSchematicLinks, visibleSchematicLinks } from "./schematic-links";
 import {
   EDGE_LABEL_CHAR_MM,
   edgeLabelTopY,
@@ -483,7 +485,7 @@ function discoverRoutedHydronicEdges(
  * Build the live hydronic schematic graph from routed hydronic systems,
  * modular hydronic equipment parts, and mechanical `ServiceLink`s.
  */
-export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints = {}): DiagramGraph {
+export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints = {}, context: DiagramBuildContext = { units: "imperial" }): DiagramGraph {
   const hidden = new Set<string>(hints.hidden ?? []);
   const showControls = hints.showControls !== false;
   const reads = new Set<ElementId>();
@@ -497,15 +499,6 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
     liveGpmByPart.set(id, Math.max(liveGpmByPart.get(id) ?? 0, gpm));
   };
 
-  // Read logical links up front so a routed pipe system whose service is already logically linked
-  // on the plant does not emit a redundant "! NO PLANT" elbow placeholder alongside the live loop.
-  const logical = mechanicalLogicalLinks(elements);
-  const logicalServices = new Set<string>();
-  for (const entry of logical) {
-    if (hidden.has(entry.sourceId) || hidden.has(entry.targetId)) continue;
-    if (isSchematicLoopKind(entry.service)) logicalServices.add(entry.service);
-  }
-
   // 1. Walk routed hydronic piping systems
   const systems = hydronicSystems(elements, hints);
   const runIdsBySystem = new Map<ElementId, ElementId[]>();
@@ -518,12 +511,29 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
     }
     list.push(el.id);
   }
+  const routed = systems.map((sys) => ({
+    sys,
+    disc: discoverRoutedHydronicEdges(elements, sys, reads, runIdsBySystem.get(sys.id) ?? []),
+  }));
+  // A shared controller or logical link must not bring back equipment on a hidden
+  // system. Equipment also connected to a visible run stays on the drawing.
+  if (hidden.size > 0) {
+    const shown = new Set(routed.flatMap(({ disc }) => [...disc.partIds]));
+    for (const sys of elementsOfKind(elements, "mep_system")) {
+      if (!hidden.has(sys.id) || sys.domain !== "pipe" || !isSchematicLoopKind(sys.systemKind)) continue;
+      for (const id of discoverRoutedHydronicEdges(elements, sys, new Set(), runIdsBySystem.get(sys.id) ?? []).partIds) {
+        if (!shown.has(id)) hidden.add(id);
+      }
+    }
+  }
+  // Only a visible flow path can supply a run that would otherwise have no source.
+  const logical = visibleSchematicLinks(elements, hidden, showControls, context.units);
+  const logicalServices = new Set(logical.filter((link) => !link.control).map((link) => link.entry.service));
   const routedKeySet = new Set<string>();
   const orphanPlaceholders: DiagramNode[] = [];
 
-  for (const sys of systems) {
+  for (const { sys, disc } of routed) {
     reads.add(sys.id);
-    const disc = discoverRoutedHydronicEdges(elements, sys, reads, runIdsBySystem.get(sys.id) ?? []);
     for (const pId of disc.partIds) {
       if (!hidden.has(pId)) partIds.add(pId);
     }
@@ -535,9 +545,9 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
       const lastSeg = re.segments[re.segments.length - 1];
       const sizeStr =
         firstSeg && lastSeg
-          ? sizeLabel(firstSeg.size) === sizeLabel(lastSeg.size)
-            ? sizeLabel(firstSeg.size)
-            : `${sizeLabel(firstSeg.size)} to ${sizeLabel(lastSeg.size)}`
+          ? sizeLabel(firstSeg.size, context.units) === sizeLabel(lastSeg.size, context.units)
+            ? sizeLabel(firstSeg.size, context.units)
+            : `${sizeLabel(firstSeg.size, context.units)} to ${sizeLabel(lastSeg.size, context.units)}`
           : "";
       const code = hydronicCode(sys.systemKind);
       const label = sizeStr ? `${code} ${sizeStr}` : code;
@@ -593,47 +603,13 @@ export function hydronicSchematicGraph(elements: Elements, hints: DiagramHints =
     }
   }
 
-  // 3. Apply logical & control ServiceLinks (`adapter: "mechanical"` or `trade: "mechanical"`)
-  logical.forEach((entry, idx) => {
-    const isCtrl = entry.kind === "control" || entry.kind === "signal";
-    if (isCtrl && !showControls) return;
-    if (hidden.has(entry.sourceId) || hidden.has(entry.targetId)) return;
-
-    const touchesHydronicPart = partIds.has(entry.sourceId) || partIds.has(entry.targetId);
-    const serviceInScope =
+  // 3. Follow equipment links and their connected control networks.
+  appendSchematicLinks(logical, {
+    elements, partIds, reads, edges, routedKeySet, serviceCode: hydronicCode,
+    includesService: (entry) =>
       isSchematicLoopKind(entry.service) &&
       (!hints.systemKinds || hints.systemKinds.length === 0 || hints.systemKinds.includes(entry.service)) &&
-      (matchesHydronicScope(entry.service, "", "", hints.systemScope) || touchesHydronicPart);
-
-    if (!serviceInScope && !(isCtrl && touchesHydronicPart)) return;
-
-    const srcEl = elements[entry.sourceId];
-    const tgtEl = elements[entry.targetId];
-    if (srcEl?.kind !== "part" || tgtEl?.kind !== "part") return;
-
-    reads.add(entry.link.id);
-    partIds.add(entry.sourceId);
-    partIds.add(entry.targetId);
-
-    const dupKey = `${entry.sourceId}#${entry.sourcePort}->${entry.targetId}#${entry.targetPort}:${entry.service}`;
-    if (!isCtrl && routedKeySet.has(dupKey)) return;
-
-    const code = isCtrl ? "CTL" : hydronicCode(entry.service);
-    const label = entry.label ? (isCtrl ? entry.label : `${code} ${entry.label}`) : code;
-    edges.push({
-      id: `edge:link:${entry.link.id}:${idx}`,
-      fromNodeId: entry.sourceId,
-      fromPortId: entry.sourcePort,
-      toNodeId: entry.targetId,
-      toPortId: entry.targetPort,
-      service: entry.service,
-      kind: entry.kind,
-      label,
-      ...(entry.load ? { load: entry.load } : {}),
-      elementIds: [entry.link.id],
-      selects: entry.link.id,
-      ...(entry.dashed ? { dashed: true } : {}),
-    });
+      (matchesHydronicScope(entry.service, "", "", hints.systemScope) || partIds.has(entry.sourceId) || partIds.has(entry.targetId)),
   });
 
   // 4. Build deterministic DiagramNodes for every participating equipment part
@@ -1045,18 +1021,8 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
     }
   }
 
-  // Optional title banner above the schematic
-  if (hints.title) {
-    const baseExtent = oneLineItemsExtent(items);
-    items.push({
-      shape: "text",
-      at: pt(baseExtent.min.x, baseExtent.max.y + 10),
-      widthMm: Math.max(60, baseExtent.max.x - baseExtent.min.x),
-      lines: [{ text: hints.title.toUpperCase(), bold: true }],
-      nodeId: "title",
-      role: "note",
-    });
-  }
+  // The title prints where every diagram's does (the kernel's shared block).
+  if (hints.title) appendDiagramTitleAndNotes(items, { title: hints.title, titleMinWidthMm: 60 });
 
   return {
     items,
@@ -1081,7 +1047,7 @@ export const HYDRONIC_SCHEMATIC_GRAPH_ROW: DiagramGraphDef = {
     ],
     emptyMessage: "nothing to draw yet. Place HVAC equipment and route ducts or hydronic piping from the Mechanical tab.",
   },
-  build: (elements, hints) => hydronicSchematicGraph(elements, hints),
+  build: (elements, hints, context) => hydronicSchematicGraph(elements, hints, context),
 };
 
 export const HYDRONIC_SCHEMATIC_LAYOUT_ROW: DiagramLayoutRow = {

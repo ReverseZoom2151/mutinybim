@@ -1,4 +1,4 @@
-import { DIAGRAM_KINDS, PIPING_DIAGRAM_KINDS, diagramGraphDef, diagramKindLabel, diagramKinds, diagramNodes, documentIndex, type Command, type DiagramHints, type DiagramScopePreset, type ModelState, type PipeLabel, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
+import { DIAGRAM_KINDS, PIPING_DIAGRAM_KINDS, diagramGraphDef, diagramKindLabel, diagramKinds, diagramNodes, unitSystemOf, documentIndex, type Command, type DiagramHints, type DiagramScopePreset, type ModelState, type PipeLabel, type StoredDiagramKind, type ViewElement } from '@permitzip/bim-kernel'
 
 export type { DiagramScopePreset }
 
@@ -24,10 +24,10 @@ export function diagramEmptyMessage(kind: StoredDiagramKind): string {
   return diagramGraphDef(kind)?.ui?.emptyMessage ?? 'nothing to draw yet. Add connected equipment in the model to populate this diagram.'
 }
 
-/** Every live diagram kind available from active `DIAGRAM_GRAPH_POINT` packs (with built-in fallback). */
+/** Every standalone diagram kind available from active `DIAGRAM_GRAPH_POINT` packs (with built-in fallback). */
 export function availableDiagramKinds(): readonly { readonly kind: StoredDiagramKind; readonly label: string }[] {
   const registered = diagramKinds()
-  if (registered.length > 0) return registered
+  if (registered.length > 0) return registered.filter(item => !diagramGraphDef(item.kind)?.ui?.drawingSetInstructions)
   return DIAGRAM_KINDS.map((kind) => ({ kind, label: diagramKindLabel(kind) }))
 }
 
@@ -114,7 +114,7 @@ export function siblingsOf(model: ModelState, view: ViewElement, elementId: stri
   const def = view.props?.diagram
   const graphDef = def ? diagramGraphDef(def.kind) : null
   if (!def || !graphDef?.ui?.treeOrdering) return null
-  const graph = graphDef.build(model.elements, def.hints ?? {})
+  const graph = graphDef.build(model.elements, def.hints ?? {}, { units: unitSystemOf(model) })
   for (const n of diagramNodes(graph)) {
     const i = n.children.findIndex((c) => c.id === elementId)
     if (i >= 0 && n.elementId) return { parentId: n.elementId, ids: n.children.filter((c) => !c.placeholder && c.elementId).map((c) => c.id) }

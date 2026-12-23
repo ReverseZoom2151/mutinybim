@@ -26,7 +26,7 @@ export type LinkedReferenceState =
   | { readonly status: 'none' }
   | { readonly status: 'loading' }
   | { readonly status: 'error'; readonly message: string }
-  | { readonly status: 'ready'; readonly index: LinkedReferenceIndex }
+  | { readonly status: 'ready'; readonly index: LinkedReferenceIndex; readonly models: readonly LinkedReferenceModel[]; readonly hostId?: string }
 
 let state: LinkedReferenceState = { status: 'none' }
 const listeners = new Set<() => void>()
@@ -62,12 +62,12 @@ export function clearLinkedReference(): void {
 }
 
 /** Index these linked models (none: there is nothing linked). */
-export function setLinkedReferenceModels(models: readonly LinkedReferenceModel[], rules?: LinkedReferenceRules): void {
+export function setLinkedReferenceModels(models: readonly LinkedReferenceModel[], rules?: LinkedReferenceRules, hostId?: string): void {
   if (models.length === 0) {
     set({ status: 'none' })
     return
   }
-  set({ status: 'ready', index: rules ? buildLinkedReferenceIndex(models, rules) : buildLinkedReferenceIndex(models) })
+  set({ status: 'ready', models, hostId, index: rules ? buildLinkedReferenceIndex(models, rules) : buildLinkedReferenceIndex(models) })
 }
 
 /** The height a level's plan reads linked geometry at (its usual cut), or null when the level isn't in the model. */
@@ -77,11 +77,12 @@ export function linkedPlanHeight(model: Pick<ModelState, 'elements'> | null, lev
 }
 
 /** The linked snap candidates near a plan point on a level, or null when no linked geometry is loaded. */
-export function linkedSnapNear(model: Pick<ModelState, 'elements'> | null, levelId: string | null, at: Vec2, reachMm: number): ReferenceSnapCandidates | null {
+export function linkedSnapNear(model: Pick<ModelState, 'elements'> | null, levelId: string | null, at: Vec2, reachMm: number, cutHeightMm = REFERENCE_PLAN_HEIGHT_MM): ReferenceSnapCandidates | null {
   const s = state
   if (s.status !== 'ready') return null
-  const zMm = linkedPlanHeight(model, levelId)
-  if (zMm === null) return null
+  const level = levelId && model?.elements[levelId]
+  if (!level || level.kind !== 'level') return null
+  const zMm = level.elevationMm + cutHeightMm
   return linkedSnapCandidates(s.index, { at, reachMm, zMm })
 }
 

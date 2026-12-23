@@ -12,7 +12,7 @@
  * engine, so the drain read 30 DFU (not 260), the project counted 8 DFU for the
  * unit (not 192), and a typical's copies changing moved nothing.
  */
-import { builtinPartTypes, DEFAULT_SETTINGS, RequirementsEngine, allocate, asElementId, allocationPolicyOf, applyChangeset, canonicalJson, elementsOfKind, modelSpaceLocator, planCommit, requirementsEngineOf, sourceFiguresOf, type Changeset, type Command, type ModelState } from "../src";
+import { builtinPartTypes, DEFAULT_SETTINGS, RequirementsEngine, allocate, asElementId, allocationPolicyOf, applyChangeset, canonicalJson, elementsOfKind, fieldText, modelSpaceLocator, planCommit, requirementsEngineOf, sourceFiguresOf, type Changeset, type Command, type ModelState } from "../src";
 import { PipeHydraulicsEngine, PlumbingNetworkEngine, type DrainageReport } from "@permitzip/bim-pack-plumbing";
 import { STACK_TOTALS, stackLoadPointCommand, threeStoreyStack } from "./fixtures/three-storey-stack";
 
@@ -84,10 +84,13 @@ describe("pipe totals: a typical's branch counts once per instance where it join
   it("a fixture's value changing inside the typical moves the drain by 24× its change, incrementally", () => {
     const { m, net, step } = stackWithBathroom();
     step(array(24));
+    const drain = threeStoreyStack().ids.drain;
+    expect(fieldText(m.head.elements, drain, "pipe.carries.dfu")).toBe("260");
     const before = net.stats.rebuilds;
     step({ type: "edit_load_point", loadId: "lp:san-L1-1-s1:start", values: { dfu: 6 } });
     // WC-FT is 4 DFU; now 6: +2 per instance.
     expect(net.systemTotal(m.head, "sys-san")?.value).toBe(260 + 2 * 24);
+    expect(fieldText(m.head.elements, drain, "pipe.carries.dfu")).toBe("308");
     expect(net.carries(m.head, "san-L1-s1")?.value).toBe(12);
     expect(net.stats.rebuilds).toBe(before);
     expect(new PlumbingNetworkEngine().systemTotal(m.head, "sys-san")?.value).toBe(308);
@@ -110,7 +113,7 @@ function unitModel(): Model {
     m.ok({ type: "place_part", partId, typeId, ...(m.head.elements[typeId] ? {} : { partType: t.definition }), levelId: "lvl-1", position: { x, y }, values: { panel_name: panel } });
   };
   place("hp", "builtin:panelboard-225@1", -5000, 0, "HP");
-  place("a001", "builtin:panelboard-125-208-1ph@1", 2500, 2500, "A001");
+  place("a001", "builtin:panelboard-125-208-1ph@3", 2500, 2500, "A001");
   const at = (x: number, y = 1000) => ({ kind: "point" as const, levelId: "lvl-1", position: { x, y } });
   m.ok({
     type: "create_load",

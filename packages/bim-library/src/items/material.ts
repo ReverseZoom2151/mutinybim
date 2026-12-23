@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   MATERIAL_CUT_HATCHES,
   MATERIAL_PATTERNS,
+  MATERIAL_RIPPLES,
   MATERIAL_SURFACE_HATCHES,
   REGISTRY_ID_MAX_LENGTH,
   REGISTRY_ID_PATTERN,
@@ -70,6 +71,8 @@ export const materialItemSchema = z
     opacity: z.number().finite().gt(0).max(1).optional(),
     /** Procedural surface texture pattern for 3D rendering. */
     pattern: z.enum(MATERIAL_PATTERNS).optional(),
+    ripples: z.enum(MATERIAL_RIPPLES).optional(),
+    supportsPlacement: z.boolean().optional(),
     /** 2D plan/section cut poché fill: `#rrggbb` hex or greyscale shade in [0, 1]. */
     planCutFill: z.union([hexColor, z.number().finite().min(0).max(1)]).optional(),
     /** 2D cut hatch style (default `"solid"`). */
@@ -86,6 +89,8 @@ export const materialItemSchema = z
     shgc: z.number().finite().gt(0).max(1).optional(),
     /** Diffuse visible Light Reflectance Value (LRV) in [0, 1]. */
     reflectance: z.number().finite().min(0).max(1).optional(),
+    /** `true`: the colour is only how it looks, not a measured surface (`MaterialDef.displayColorOnly`). */
+    displayColorOnly: z.literal(true).optional(),
     /** Visible light transmittance (T_vis) in [0, 1]. */
     visibleTransmittance: z.number().finite().min(0).max(1).optional(),
     /** Optional physical PBR clearcoat layer strength in [0, 1]. */
@@ -143,6 +148,8 @@ export function materialDefFromItem(item: MaterialItem): MaterialDef {
     ...(item.metalness !== undefined ? { metalness: item.metalness } : {}),
     ...(item.opacity !== undefined ? { opacity: item.opacity } : {}),
     ...(item.pattern !== undefined ? { pattern: item.pattern } : {}),
+    ...(item.ripples !== undefined ? { ripples: item.ripples } : {}),
+    ...(item.supportsPlacement !== undefined ? { supportsPlacement: item.supportsPlacement } : {}),
     ...(item.planCutFill !== undefined ? { planCutFill: item.planCutFill } : {}),
     ...(item.planCutHatch !== undefined ? { planCutHatch: item.planCutHatch } : {}),
     ...(item.surfaceHatch !== undefined ? { surfaceHatch: item.surfaceHatch } : {}),
@@ -155,6 +162,7 @@ export function materialDefFromItem(item: MaterialItem): MaterialDef {
       : {}),
     ...(item.shgc !== undefined ? { shgc: item.shgc } : {}),
     ...(item.reflectance !== undefined ? { reflectance: item.reflectance } : {}),
+    ...(item.displayColorOnly === true ? { displayColorOnly: true as const } : {}),
     ...(item.visibleTransmittance !== undefined
       ? { visibleTransmittance: item.visibleTransmittance }
       : {}),
