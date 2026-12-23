@@ -202,8 +202,16 @@ export interface FixtureSymbol {
   readonly kind: "sink" | "locker_bank" | "water_closet" | "lavatory" | "shower" | "floor_drain";
   /** The outline's centre in the model, on the drawing's level. */
   readonly at: PlanPoint;
-  /** The outline's long side, counter-clockwise from the model's x axis, 0 to 180 degrees. */
+  /**
+   * The outline's long side, counter-clockwise from the model's x axis, 0 to 180 degrees. It says nothing of which
+   * way the fixture faces, and a part type's long side may be its local y: see `backDeg` for a water closet.
+   */
   readonly rotationDeg: number;
+  /**
+   * A water closet only: the way from its bowl to its tank (the fixture's back), counter-clockwise from the model's
+   * x axis, 0 to 360 degrees. A starter part type keeps its back on local +y, so place it at `backDeg - 90`.
+   */
+  readonly backDeg?: number;
   /** Along the long side. */
   readonly width: Measure;
   /** Across it. */
@@ -312,6 +320,49 @@ function mergeCollinear(lines: readonly Seg[], tol: number): Seg[] {
   return out;
 }
 
+/**
+ * The lines, plus each line's spans between the ends of other lines that meet it. A fixture drawn against a longer
+ * wall line on the same layer keeps its own back edge: the span between its two corners. Spans longer than
+ * `maxSpan` are left out, as no outline read uses them.
+ */
+function withJunctionSpans(lines: readonly Seg[], tol: number, maxSpan: number): Seg[] {
+  const cell = Math.max(tol, 50);
+  const endsNear = endIndex(lines, cell);
+  const out: Seg[] = [...lines];
+  lines.forEach((l, k) => {
+    const len = segLen(l);
+    if (len <= tol) return;
+    const ux = (l.bx - l.ax) / len;
+    const uy = (l.by - l.ay) / len;
+    const stops = new Set<number>();
+    // Other lines' ends lying on this line, strictly between its own ends. Look along it a grid cell at a time.
+    const steps = Math.ceil(len / cell);
+    const candidates = new Set<number>();
+    for (let t = 0; t <= steps; t++) for (const c of endsNear(l.ax + (ux * len * t) / steps, l.ay + (uy * len * t) / steps)) candidates.add(c);
+    for (const c of candidates) {
+      if (c === k) continue;
+      const o = itemAt(lines, c);
+      for (const [x, y] of [[o.ax, o.ay], [o.bx, o.by]] as const) {
+        const along = (x - l.ax) * ux + (y - l.ay) * uy;
+        const off = -(x - l.ax) * uy + (y - l.ay) * ux;
+        if (Math.abs(off) <= tol && along > tol && along < len - tol) stops.add(Math.round(along * 1000) / 1000);
+      }
+    }
+    if (stops.size === 0) return;
+    const at = [0, ...[...stops].sort((a, b) => a - b), len];
+    for (let p = 0; p < at.length; p++) {
+      for (let q = p + 1; q < at.length; q++) {
+        const from = itemAt(at, p);
+        const to = itemAt(at, q);
+        if ((p === 0 && q === at.length - 1) || to - from <= tol) continue;
+        if (to - from > maxSpan + tol) break;
+        out.push({ ax: l.ax + ux * from, ay: l.ay + uy * from, bx: l.ax + ux * to, by: l.ay + uy * to });
+      }
+    }
+  });
+  return out;
+}
+
 interface Outline {
   readonly cx: number;
   readonly cy: number;
@@ -323,25 +374,56 @@ interface Outline {
   readonly sides: readonly number[];
 }
 
-/** Rectangles: two parallel lines with the same extent, joined at both ends by lines across. */
-function rectangles(lines: readonly Seg[], tol: number): Outline[] {
+/** Line ends bucketed on a grid, so the lines meeting a point are found without scanning every line. */
+function endIndex(lines: readonly Seg[], cellSize: number): (x: number, y: number) => readonly number[] {
+  const cell = Math.max(cellSize, 1e-6);
+  const key = (gx: number, gy: number) => `${gx},${gy}`;
+  const grid = new Map<string, number[]>();
+  lines.forEach((l, k) => {
+    for (const [x, y] of [[l.ax, l.ay], [l.bx, l.by]] as const) {
+      const id = key(Math.floor(x / cell), Math.floor(y / cell));
+      const list = grid.get(id);
+      if (list) list.push(k);
+      else grid.set(id, [k]);
+    }
+  });
+  return (x, y) => {
+    const gx = Math.floor(x / cell);
+    const gy = Math.floor(y / cell);
+    const out = new Set<number>();
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const k of grid.get(key(gx + dx, gy + dy)) ?? []) out.add(k);
+    return [...out];
+  };
+}
+
+/**
+ * Rectangles: two parallel lines with the same extent, joined at both ends by lines across. Only sides from
+ * `minSide` to `maxSide` are tried, each line is paired only with lines of about its own length, and the lines
+ * across are looked up by their ends rather than by scanning every line.
+ */
+function rectangles(lines: readonly Seg[], tol: number, minSide: number, maxSide: number): Outline[] {
   const found: Outline[] = [];
   const near = (x: number, y: number, px: number, py: number) => Math.hypot(x - px, y - py) <= tol;
   const joins = (k: number, p: readonly [number, number], q: readonly [number, number]) => {
     const l = itemAt(lines, k);
     return (near(l.ax, l.ay, p[0], p[1]) && near(l.bx, l.by, q[0], q[1])) || (near(l.ax, l.ay, q[0], q[1]) && near(l.bx, l.by, p[0], p[1]));
   };
+  const endsNear = endIndex(lines, tol);
+  const joining = (i: number, j: number, p: readonly [number, number], q: readonly [number, number]) =>
+    endsNear(p[0], p[1]).filter((k) => k !== i && k !== j && joins(k, p, q)).sort((x, y) => x - y)[0] ?? -1;
+  const byLength = lines
+    .map((l, k) => ({ k, len: segLen(l) }))
+    .filter((e) => e.len > tol && e.len >= minSide - tol && e.len <= maxSide + tol)
+    .sort((x, y) => x.len - y.len || x.k - y.k);
   const seen = new Set<string>();
-  for (let i = 0; i < lines.length; i++) {
+  for (let m = 0; m < byLength.length; m++) {
+    const { k: i, len: la } = itemAt(byLength, m);
     const a = itemAt(lines, i);
-    const la = segLen(a);
-    if (la <= tol) continue;
     const ux = (a.bx - a.ax) / la;
     const uy = (a.by - a.ay) / la;
-    for (let j = i + 1; j < lines.length; j++) {
+    for (let n = m + 1; n < byLength.length && itemAt(byLength, n).len - la <= tol; n++) {
+      const { k: j, len: lb } = itemAt(byLength, n);
       const b = itemAt(lines, j);
-      const lb = segLen(b);
-      if (Math.abs(lb - la) > tol) continue;
       if (Math.abs(((b.bx - b.ax) / lb) * uy - ((b.by - b.ay) / lb) * ux) > 0.01) continue;
       // b's ends, matched to a's start and end by which lies across from which.
       const across = (x: number, y: number) => (x - a.ax) * ux + (y - a.ay) * uy;
@@ -349,10 +431,11 @@ function rectangles(lines: readonly Seg[], tol: number): Outline[] {
         Math.abs(across(b.ax, b.ay)) <= tol ? [[b.ax, b.ay], [b.bx, b.by]] : [[b.bx, b.by], [b.ax, b.ay]];
       if (Math.abs(across(bs[0], bs[1])) > tol || Math.abs(across(be[0], be[1]) - la) > tol) continue;
       const gap = Math.abs(-(bs[0] - a.ax) * uy + (bs[1] - a.ay) * ux);
-      if (gap <= tol) continue;
-      const start = lines.findIndex((_, k) => k !== i && k !== j && joins(k, [a.ax, a.ay], bs));
-      const end = lines.findIndex((_, k) => k !== i && k !== j && joins(k, [a.bx, a.by], be));
-      if (start < 0 || end < 0) continue;
+      if (gap <= tol || gap < minSide - tol || gap > maxSide + tol) continue;
+      const start = joining(i, j, [a.ax, a.ay], bs);
+      if (start < 0) continue;
+      const end = joining(i, j, [a.bx, a.by], be);
+      if (end < 0) continue;
       const key = [i, j, start, end].sort((x, y) => x - y).join(",");
       if (seen.has(key)) continue;
       seen.add(key);
@@ -418,8 +501,8 @@ export function readFixtureSymbols(model: ModelState, ref: string, spec: ReadFix
   }
 
   // 2. Outlines: rectangles of a fixture's size, outermost only (a bowl drawn inside a sink is part of the sink).
-  const lines = mergeCollinear(raw.filter((_, k) => !inCircle[k]), tol);
-  const sized = rectangles(lines, tol).filter((o) => (o.long >= LONG_MM[0] && o.long <= LONG_MM[1] && o.short >= SHORT_MM[0] && o.short <= SHORT_MM[1]) || (o.short >= 98 && o.long <= 202 && Math.abs(o.long - o.short) <= tol));
+  const lines = withJunctionSpans(mergeCollinear(raw.filter((_, k) => !inCircle[k]), tol), tol, LONG_MM[1]);
+  const sized = rectangles(lines, tol, 98, LONG_MM[1]).filter((o) => (o.long >= LONG_MM[0] && o.long <= LONG_MM[1] && o.short >= SHORT_MM[0] && o.short <= SHORT_MM[1]) || (o.short >= 98 && o.long <= 202 && Math.abs(o.long - o.short) <= tol));
   const outer = sized.filter((o) => !sized.some((p) => p !== o && p.long * p.short > o.long * o.short && inside(p, o.cx, o.cy)));
 
   const symbols: FixtureSymbol[] = [];
@@ -463,7 +546,8 @@ export function readFixtureSymbols(model: ModelState, ref: string, spec: ReadFix
     } else if (concentric && ring && cuts.length === 1 && tank !== undefined && !diagonals.length && o.long >= 550 && o.long <= 900 &&
       o.short >= 300 && o.short <= 550 && Math.abs(tank) >= o.long / 6 && Math.abs(tank) <= o.long / 3 &&
       local(o, ring.cx, ring.cy).u * Math.sign(tank) < 0 && Math.abs(local(o, ring.cx, ring.cy).u - tank) > ring.r) {
-      symbols.push({ kind: "water_closet", ...base, evidence: "A tank divider opposite a circular bowl and drain" });
+      const back = ((Math.atan2(o.uy * Math.sign(tank), o.ux * Math.sign(tank)) * 180) / Math.PI + 360) % 360;
+      symbols.push({ kind: "water_closet", ...base, backDeg: Math.round(back * 10) / 10 + 0, evidence: "A tank divider opposite a circular bowl and drain" });
     } else if (diagonals.length || rings.length || o.long < 250 || (held.length === 1 && o.short >= 748)) {
       notes.push("Unresolved fixture outline at " + where + ". Check the drawing legend.");
     } else if (held.length >= 1 && held.length <= 3) {

@@ -83,7 +83,10 @@ export default defineScript({
       if (s.kind === "locker_bank") return [];
       const [prefix, slug] = types[s.kind];
       const type = "builtin:plumbing-" + (s.kind === "sink" ? "sink-" + s.bowls : slug) + "@1";
-      const part = equipment.place(ctx, { level: read.levelId, type, at: s.at, rotationDeg: s.rotationDeg, mark: prefix + "-1" });
+      // A starter fixture keeps its back on local +y. A water closet's long side is its depth, so turn it to put
+      // its tank where the drawing shows it. The others' long side is their width (local x), as the outline's is.
+      const rotationDeg = s.kind === "water_closet" && s.backDeg !== undefined ? s.backDeg - 90 : s.rotationDeg;
+      const part = equipment.place(ctx, { level: read.levelId, type, at: s.at, rotationDeg, mark: prefix + "-1" });
       return [{ id: part.id, kind: s.kind }];
     });
     const branch = routes.along(ctx, {

@@ -6,7 +6,7 @@
  */
 import { DEFAULT_SETTINGS, UNDERLAYS_CAD_3D_FEATURE, asRevision, type ModelState } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import { building, defineScript, documents, plumbing, runScript, sliceModel, units, type FixtureSymbolRead, type ScriptContext } from "../src";
+import { building, defineScript, documents, equipment, plumbing, runScript, sliceModel, units, type FixtureSymbolRead, type ScriptContext } from "../src";
 
 const MM_PER_PT = (25.4 / 72) * 50;
 type Seg = { x1: number; y1: number; x2: number; y2: number; layer: string };
@@ -107,6 +107,42 @@ describe("plumbing.readFixtureSymbols", () => {
     const r = await read(symbols, { rotationDeg: 31 });
     expect(r.symbols.map((s) => s.kind)).toEqual(["water_closet", "lavatory", "shower", "floor_drain"]);
     expect(r.notes).toEqual([]);
+    // The tank is on the outline's -x end, turned 31 degrees with the sheet: its back faces 211 degrees.
+    expect(r.symbols.map((s) => s.backDeg)).toEqual([211, undefined, undefined, undefined]);
+  });
+
+  it("places a water closet with its tank where the drawing shows it", async () => {
+    let placed: { rotationDeg: number; width: number; depth: number } | undefined;
+    await read([...box(F, -350, -225, 700, 450), line(F, [-170, -225], [-170, 225]), ...circle(F, 100, 0, 160), ...circle(F, 100, 0, 35)], {
+      place(ctx, r) {
+        const wc = r.symbols[0];
+        if (wc?.kind !== "water_closet" || wc.backDeg === undefined) throw new Error("expected a water closet");
+        const part = equipment.place(ctx, { level: r.levelId, type: "builtin:plumbing-wc-flush-tank@1", at: wc.at, rotationDeg: wc.backDeg - 90 });
+        const el = ctx.model.find(part.id);
+        const type = ctx.model.find("builtin:plumbing-wc-flush-tank@1");
+        if (el?.kind !== "part" || type?.kind !== "part_type") throw new Error("expected the placed part and its type");
+        placed = { rotationDeg: el.rotationDeg ?? 0, width: Number(type.definition.typeValues.width), depth: Number(type.definition.typeValues.depth) };
+      },
+    });
+    // Its tank (local +y, the type's long side) points to -x, where the divider is drawn: a turn of 90 degrees.
+    expect(placed?.depth).toBeGreaterThan(placed?.width ?? Infinity);
+    expect(((placed?.rotationDeg ?? 0) % 360 + 360) % 360).toBe(90);
+  });
+
+  it("keeps a sink's own back edge when it is drawn against a longer wall line on the same layer", async () => {
+    // The sink's back edge lies on the room's 6000 mm wall line, and both are on the fixture layer.
+    const sinkOnWall = [...box(F, 0, 0, 6000, 4000), ...box(F, 1000, 0, 1200, 600), ...box(F, 1060, 100, 500, 400), ...box(F, 1640, 100, 500, 400), ...circle(F, 1310, 300, 30), ...circle(F, 1890, 300, 30)];
+    const r = await read(sinkOnWall);
+    expect(flat(r)).toEqual([{ kind: "sink", x: 1600, y: 300, width: 1200, depth: 600, rotationDeg: 0, bowls: 2, leaves: undefined }]);
+    expect(r.notes).toEqual([]);
+  });
+
+  it("reads a sheet of 2000 equal hatch lines quickly, without pairing every line with every join", async () => {
+    const hatch = Array.from({ length: 2000 }, (_, k) => line(F, [0, 10 * k], [1000, 10 * k]));
+    const started = Date.now();
+    const r = await read([...hatch, ...SINK]);
+    expect(Date.now() - started).toBeLessThan(10000);
+    expect(r.symbols.map((s) => s.kind)).toEqual(["sink"]);
   });
 
   it("leaves a missing tank divider, partial tray and off-centre grate unresolved", async () => {
