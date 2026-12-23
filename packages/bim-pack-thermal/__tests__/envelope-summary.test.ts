@@ -126,7 +126,8 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
 
   it("uses the roof instance thickness before its type and after detaching the type", () => {
     const roof = model.elements["roof-east-flat"];
-    if (roof?.kind !== "architecture.roof") throw new Error("Missing east roof");
+    if (!roof) throw new Error("Missing east roof");
+    expect(roof.kind).toBe("architecture.roof");
     for (const [thicknessMm, detached] of [[250, false], [203, true]] as const) {
       const edited = { ...roof, thicknessMm };
       if (detached) Reflect.deleteProperty(edited, "typeId");
