@@ -44,3 +44,38 @@ describe("previewTypeChangeImpact: units and unrounded numbers", () => {
     expect(connector).toEqual({ name: "connector:outlet.diameter", label: "Outlet diameter", kind: "length", unit: "mm", before: outlet, after });
   });
 });
+
+describe("type impact refuses incomplete results", () => {
+  const typeId = "test.fd";
+  const m = drains();
+  const type = m.elements[typeId];
+  if (type?.kind !== "part_type") throw new Error("missing test type");
+  const def = type.definition;
+  const withDefinition = (definition: typeof def) => ({ ...m, elements: { ...m.elements, [typeId]: { ...type, definition } } });
+
+  it("cannot clear a required value without a default, just like set_parameters", () => {
+    const model = withDefinition({ ...def, typeParams: def.typeParams.map(p => p.name === "outlet_diameter" ? { ...p, required: true } : p) });
+    const values = { outlet_diameter: null };
+    expect(() => run(model, { type: "set_parameters", id: typeId, scope: "type", values })).toThrow(/Outlet size needs a value/);
+    expect(() => previewTypeChangeImpact(model, { typeId, values })).toThrow(/Outlet size needs a value/);
+  });
+
+  it("keeps a valid default when clearing a required override", () => {
+    const model = withDefinition({ ...def, typeParams: def.typeParams.map(p => p.name === "outlet_diameter" ? { ...p, required: true, default: 100 } : p) });
+    const result = previewTypeChangeImpact(model, { typeId, values: { outlet_diameter: null } });
+    expect(result.changed.map(row => row.changes.map(c => c.after))).toEqual([[100, 100], [100, 100]]);
+  });
+
+  it("does not silently drop connector changes when another connector formula fails", () => {
+    const outlet = def.connectors[0];
+    if (!outlet) throw new Error("missing outlet");
+    const model = withDefinition({
+      ...def,
+      typeParams: [...def.typeParams, { name: "ratio", kind: "number", label: "Ratio", default: 1 }],
+      connectors: [...def.connectors, { ...outlet, id: "secondary", diameter: { formula: "100 / ratio" } }],
+    });
+    const preview = (ratio: number) => previewTypeChangeImpact(model, { typeId, values: { outlet_diameter: 100, ratio } });
+    expect(preview(2).changed[0]?.changes.map(c => c.name)).toContain("connector:outlet.diameter");
+    expect(() => preview(0)).toThrow(/division by zero/i);
+  });
+});

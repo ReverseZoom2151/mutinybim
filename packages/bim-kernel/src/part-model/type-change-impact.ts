@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { connectorFieldUnitBinding, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
-import { checkParamValue, paramValue, parameterOfParamDef, resolveConnectors, type ParamDef, type PartTypeDefinition } from "../parts";
+import { unitSystemOf } from "../display-units";
+import { checkParamValue, paramValue, partTypeIssues, parameterOfParamDef, resolveConnectors, type ParamDef, type PartTypeDefinition } from "../parts";
 import { systemRules } from "../routing/rules";
 import { elementsOfKind } from "../store";
 import type { ModelState, ParamValue } from "../types";
@@ -61,22 +62,12 @@ function reads(def: PartTypeDefinition, values: Readonly<Record<string, ParamVal
   const out = new Map<string, Read>();
   for (const p of [...def.typeParams, ...def.instanceParams]) {
     if (out.has(p.name)) continue;
-    let v: ParamValue | undefined;
-    try {
-      v = paramValue(def, values, p.name);
-    } catch {
-      v = undefined;
-    }
+    const v = paramValue(def, values, p.name);
     const unit = typeof v === "number" ? paramUnit(p) : undefined;
     out.set(p.name, { label: p.label, value: v ?? null, ...(unit ? { unit } : {}) });
   }
-  let connectors: ReturnType<typeof resolveConnectors> = [];
-  try {
-    connectors = resolveConnectors(def, values);
-  } catch {
-    connectors = [];
-  }
-  for (const c of connectors) {
+  // A failed formula cannot establish that the affected connectors stayed unchanged.
+  for (const c of resolveConnectors(def, values)) {
     for (const [field, v] of Object.entries(c)) {
       if (typeof v !== "number") continue;
       // Compared and returned unrounded: a change smaller than any rounding is still a change.
@@ -93,7 +84,7 @@ function reads(def: PartTypeDefinition, values: Readonly<Record<string, ParamVal
  * model only. Refuses an unknown name, an instance parameter, a formula parameter and a value
  * the parameter doesn't take.
  */
-export function previewTypeChangeImpact(model: Pick<ModelState, "elements">, spec: TypeChangeImpactSpec, caller = "previewTypeChangeImpact"): TypeChangeImpact {
+export function previewTypeChangeImpact(model: Pick<ModelState, "elements"> & Partial<Pick<ModelState, "settings">>, spec: TypeChangeImpactSpec, caller = "previewTypeChangeImpact"): TypeChangeImpact {
   const type = model.elements[spec.typeId];
   if (!type || type.kind !== "part_type") throw new Error(`${caller}: there is no part type ${spec.typeId} in the model. Pass a part_type id (a placed part's typeId).`);
   const def = type.definition;
@@ -117,6 +108,8 @@ export function previewTypeChangeImpact(model: Pick<ModelState, "elements">, spe
     typeValues[key] = v;
   }
   const after: PartTypeDefinition = { ...def, typeValues };
+  const first = partTypeIssues(after, unitSystemOf(model))[0];
+  if (first) throw new Error(`${caller}: ${after.typeName}: ${first.message}`);
   const changed: TypeChangeInstance[] = [];
   const unchanged: { partId: string; mark: string | null; levelId: string }[] = [];
   const placed = elementsOfKind(model.elements, "part")
