@@ -3,7 +3,7 @@
  *
  * Follow-ups to #285, reported by @5hyycjb77y from a fire-station model:
  *  - A fixture discharging into a one-storey stack that goes on up through the roof as a stack vent
- *    is stack-vented (IPC 910 / 913). The trap check never accepted it.
+ *    is stack-vented (IPC 913). The trap check never accepted it.
  *  - A fitting on a fixture's vent port is not a vent by itself: only a vent pipe beyond it vents the trap.
  *  - A "Lavatory" with no DFU value of its own counts 1 DFU, as a lavatory does (IPC Table 709.1), not the default 2.
  */
@@ -181,13 +181,49 @@ describe("trap-vent-check: a fitting on the vent port is not a vent by itself", 
     expect(trapFindingsOn(b.head)).toEqual([]);
   });
 
-  it("the reducer left on the vent port after its vent pipe is deleted does not vent the trap", () => {
+  it("a dangling reducer on the vent port does not vent the trap, and delete_elements auto-prunes it", () => {
     const b = ventedLavatory();
+    // Simulate a legacy model where a reducer sits on the vent port with its pipe port unlinked.
+    const reducer = b.head.elements["v-f2"];
+    if (reducer?.kind !== "run_fitting") throw new Error("Missing vent reducer v-f2");
+    const legacyElements = { ...b.head.elements };
+    for (const seg of elementsOfKind(b.head.elements, "run_segment")) {
+      if (seg.id.startsWith("v-")) delete legacyElements[seg.id];
+    }
+    legacyElements["v-f2"] = {
+      ...reducer,
+      ports: reducer.ports.map((p) => {
+        if (p.link?.elementId === "lav-1") return p;
+        const { link: _drop, ...open } = p;
+        return open;
+      }),
+    };
+    const legacyModel = { ...b.head, elements: legacyElements };
+    expect(legacyModel.elements["v-f2"]?.kind).toBe("run_fitting");
+    expect(trapFindingsOn(legacyModel)).toEqual(["lav-1"]);
+
+    // Live delete_elements on the vent pipes now auto-prunes the dangling reducer and frees the vent port.
     const ventPipes = elementsOfKind(b.head.elements, "run_segment").filter((s) => s.id.startsWith("v-")).map((s) => s.id);
     b.ok({ type: "delete_elements", ids: ventPipes, policy: "disconnect" });
-    // The reducer is still on the port, joined to nothing else.
-    expect(b.head.elements["v-f2"]?.kind).toBe("run_fitting");
+    expect(b.head.elements["v-f2"]).toBeUndefined();
     expect(trapFindingsOn(b.head)).toEqual(["lav-1"]);
+  });
+  it.each([
+    ["Air Admittance Valve", []],
+    ["Vent Plug", ["lav-1"]],
+  ])("recognizes %s on a modeled vent connector by type rather than mark", (familyName, expected) => {
+    const b = new OneStoreyBuilding();
+    const lav = fixtureType("Lavatory", 1, 1.25);
+    b.ok({ type: "place_part", partId: "lav-1", typeId: "pt-lav", partType: lav, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 0, rotationDeg: 0, mark: "L-1", values: {} });
+    b.ok({ type: "route_run", idPrefix: "d", levelId: "lvl-1", domain: "pipe", size: PVC(1.5), elevationMm: -2 * FT, system: SAN, from: { kind: "part", partId: "lav-1", connectorId: "waste" }, points: [{ x: 0, y: 0, elevationMm: -2 * FT }, { x: 10 * FT, y: 0, elevationMm: -2 * FT }] });
+    const valve: PartTypeDefinition = {
+      ...fixtureType(familyName, undefined, 1.25),
+      category: "generic",
+      connectors: [{ id: "inlet", label: "Vent inlet", domain: "pipe", systemKind: "vent", position: [0, 0, 0], direction: [0, 0, -1], shape: "round", diameter: 1.25 * IN, flowDirection: "in" }],
+    };
+    b.ok({ type: "place_part", partId: "valve", typeId: "pt-vent-device", partType: valve, levelId: "lvl-1", position: { x: 0, y: 0 }, offsetMm: 400, rotationDeg: 0, mark: "AAV-1", values: {} });
+    b.ok({ type: "connect_runs", a: { elementId: "lav-1", port: "v" }, b: { elementId: "valve", port: "inlet" } });
+    expect(trapFindingsOn(b.head)).toEqual(expected);
   });
 });
 
@@ -209,6 +245,8 @@ describe("stack-vent-check: a lavatory with no DFU value counts as one", () => {
     const tight = { ...rules, venting: { ...rules.venting, stackVentMaxDfu: 1 } };
     const over = checkStackVenting(b.head, tight).filter((f) => f.code === "stack_vent_over_dfu" && f.anchorId === vert!.id);
     expect(over.map((f) => f.message.match(/carries ([\d.]+) DFU/)?.[1])).toEqual(["2"]);
+    expect(over[0]!.cite).toContain("venting.stackVentMaxDfu");
+    expect(over[0]!.message).not.toMatch(/IPC/);
     // At the IPC Table 913.4 limit for a 1-1/4" stack (2 DFU), two lavatories fit.
     expect(checkStackVenting(b.head).filter((f) => f.code === "stack_vent_over_dfu")).toEqual([]);
   });

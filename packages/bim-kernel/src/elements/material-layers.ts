@@ -1,6 +1,6 @@
 import { convert } from "@permitzip/bim-units";
 import { KNOWN_MATERIAL_LAYER_FUNCTIONS, type BimElement, type MaterialLayer, type MaterialLayerSet } from "../types";
-import { materialOf } from "../materials";
+import { MATERIAL_EXTERIOR_SIDE_KEY, layerSetIn, materialIn, materialLayerSetCatalogue } from "../materials";
 import { isCoreElement } from "./feature";
 import { elementTypeValue } from "./types";
 
@@ -44,65 +44,151 @@ export function layerSetThicknessMm(set: MaterialLayerSet): number {
 /**
  * The layer set an element uses: its own `material.layer_set` value, else its
  * type's (an element-core type, or a part type's type values), looked up in
- * `catalogue`. Null when it names none or the catalogue doesn't have it.
+ * `catalogue`, then among the model's own project layer sets
+ * (`materials/project.ts`). Null when it names none or neither has it.
  */
-export function layerSetOf(elements: Readonly<Record<string, BimElement>>, el: BimElement, catalogue: ReadonlyMap<string, MaterialLayerSet>): MaterialLayerSet | null {
-  if (!isCoreElement(el)) return null;
-  let ref = elementTypeValue(elements, el, MATERIAL_LAYER_SET_KEY);
-  if (ref === undefined && el.typeId !== undefined) {
-    const type = elements[el.typeId];
-    if (isCoreElement(type)) ref = type.values?.[MATERIAL_LAYER_SET_KEY];
+export function layerSetOf(
+  elements: Readonly<Record<string, BimElement>>,
+  el: BimElement,
+  catalogue: ReadonlyMap<string, MaterialLayerSet> = materialLayerSetCatalogue(),
+): MaterialLayerSet | null {
+  const directValues = (el as { readonly values?: Readonly<Record<string, unknown>> }).values;
+  let ref: unknown = directValues?.[MATERIAL_LAYER_SET_KEY];
+  if (ref === undefined && isCoreElement(el)) {
+    ref = elementTypeValue(elements, el, MATERIAL_LAYER_SET_KEY);
+    if (ref === undefined && el.typeId !== undefined) {
+      const type = elements[el.typeId];
+      if (isCoreElement(type)) ref = type.values?.[MATERIAL_LAYER_SET_KEY];
+    }
   }
-  return typeof ref === "string" ? (catalogue.get(ref) ?? null) : null;
+  return layerSetIn(elements, ref, undefined, catalogue);
+}
+
+/** Layers fit an element when they and it differ by at most this, mm… */
+export const LAYER_TOLERANCE_MM = 10;
+/** …or this share of its thickness, whichever is more. */
+export const LAYER_TOLERANCE_SHARE = 0.02;
+
+/** How far an element's layers may be from its body: 10 mm, or 2 % of its thickness when that is more. */
+export function layerToleranceMm(thicknessMm: number): number {
+  return Math.max(LAYER_TOLERANCE_MM, LAYER_TOLERANCE_SHARE * Math.abs(thicknessMm));
+}
+
+/** Two layer thicknesses this close (mm) are the same. */
+const SAME_THICKNESS_MM = 0.01;
+
+/**
+ * Where a wall's material layers meet, as distances from its centre line, positive to the left of start → end, the
+ * exterior (first) layer's joint first. The one place that says which way a wall's layers run on a drawing: plans
+ * and sections both read it.
+ *
+ * Empty when it can't be said without guessing: the wall names no layer set, the layers don't add up to `widthMm`
+ * (within `layerToleranceMm`, the check IFC import and export make), or neither the wall nor its type says which
+ * face the first layer is on (`material.exterior_side`). Layers that read the same from both faces need no side.
+ */
+export function layerJointOffsetsMm(elements: Readonly<Record<string, BimElement>>, el: BimElement, widthMm: number): readonly number[] {
+  const layers = layerSetOf(elements, el)?.layers.filter((l) => l.thicknessMm > 0) ?? [];
+  if (layers.length < 2) return [];
+  const total = layers.reduce((sum, l) => sum + l.thicknessMm, 0);
+  if (Math.abs(total - widthMm) > layerToleranceMm(widthMm)) return [];
+  const side = elementTypeValue(elements, el, MATERIAL_EXTERIOR_SIDE_KEY);
+  const known = side === "left" || side === "right";
+  const inwards = [...layers].reverse();
+  if (!known && layers.some((l, i) => Math.abs(l.thicknessMm - (inwards[i]?.thicknessMm ?? 0)) > SAME_THICKNESS_MM)) return [];
+  const towards = side === "right" ? -1 : 1;
+  // From the stated face inward; with no side, the layers sit centred, so they read the same either way round.
+  let from = known ? widthMm / 2 : total / 2;
+  return layers.slice(0, -1).map((l) => {
+    from -= l.thicknessMm;
+    return towards * from;
+  }).filter((offset) => Math.abs(offset) < widthMm / 2);
 }
 
 /** ISO 6946 / ASHRAE steady-state thermal summary for a layered building-envelope assembly. */
 export interface AssemblyThermalSummary {
   readonly totalThicknessMm: number;
-  /** Total thermal resistance including indoor (0.13) and outdoor (0.04) air films, m²·K/W. */
-  readonly rSiM2KPerW: number;
-  /** Imperial R-value, hr·ft²·°F/Btu. */
-  readonly rImperial: number;
-  /** Overall thermal transmittance U-value, W/(m²·K). */
-  readonly uValueWPerM2K: number;
-  /** Imperial U-factor, Btu/(hr·ft²·°F). */
-  readonly uValueImperial: number;
-  /** Layer material ids missing thermal conductivity data. */
+  /**
+   * True when every layer thicker than 0 mm names a registered material with a
+   * thermal conductivity. When false the resistances below are null: a sum
+   * over the layers that do have one would understate R and is never reported.
+   */
+  readonly complete: boolean;
+  /** Total thermal resistance including indoor (0.13) and outdoor (0.04) air films, m²·K/W. Null when `complete` is false. */
+  readonly rSiM2KPerW: number | null;
+  /** Imperial R-value, hr·ft²·°F/Btu. Null when `complete` is false. */
+  readonly rImperial: number | null;
+  /** Overall thermal transmittance U-value, W/(m²·K). Null when `complete` is false. */
+  readonly uValueWPerM2K: number | null;
+  /** Imperial U-factor, Btu/(hr·ft²·°F). Null when `complete` is false. */
+  readonly uValueImperial: number | null;
+  /** Layer material ids missing thermal conductivity data (or not registered at all). */
   readonly missingThermalMaterials: readonly string[];
+  /** Each layer that stops the sum, in layer order, with what it lacks. */
+  readonly missingLayers: readonly AssemblyMissingLayer[];
+}
+
+/** One layer of an assembly whose thermal data is not there. */
+export interface AssemblyMissingLayer {
+  /** 1-based position from the exterior face. */
+  readonly layer: number;
+  readonly materialId: string;
+  readonly thicknessMm: number;
+  /** `"material"` when the id is not a registered material, else the missing property. */
+  readonly missing: "material" | "thermalConductivityWPerMK";
 }
 
 const R_SI_INTERIOR = 0.13;
 const R_SE_EXTERIOR = 0.04;
 
-/** Compute steady-state R-value and U-value of a material layer set from registered `kernel.material` conductivities, converting via `@permitzip/bim-units` (`thermal_resistance_area`). */
+/**
+ * Compute steady-state R-value and U-value of a material layer set from
+ * registered `kernel.material` conductivities, converting via
+ * `@permitzip/bim-units` (`thermal_resistance_area`). A layer with no
+ * conductivity makes the result incomplete: R and U are null and the layer is
+ * listed, so no caller reports a resistance the layers do not support.
+ * Pass elements to include the project materials alongside registered materials.
+ */
 export function assemblyThermalSummary(
   set: MaterialLayerSet,
-  opts?: { readonly includeAirFilms?: boolean },
+  opts?: { readonly includeAirFilms?: boolean; readonly elements?: Readonly<Record<string, BimElement>> },
 ): AssemblyThermalSummary {
   const includeFilms = opts?.includeAirFilms ?? true;
   let rSi = includeFilms ? R_SI_INTERIOR + R_SE_EXTERIOR : 0;
   let totalThicknessMm = 0;
   const missingThermalMaterials: string[] = [];
-  for (const layer of set.layers) {
+  const missingLayers: AssemblyMissingLayer[] = [];
+  set.layers.forEach((layer, i) => {
     totalThicknessMm += layer.thicknessMm;
-    if (layer.thicknessMm <= 0) continue;
-    const mat = materialOf(layer.materialId);
+    if (layer.thicknessMm <= 0) return;
+    const mat = materialIn(opts?.elements, layer.materialId);
     const k = mat?.thermalConductivityWPerMK;
-    if (typeof k === "number" && k > 0) {
+    if (typeof k === "number" && Number.isFinite(k) && k > 0) {
       rSi += (layer.thicknessMm / 1000) / k;
     } else {
-      missingThermalMaterials.push(layer.materialId);
+      if (!missingThermalMaterials.includes(layer.materialId)) missingThermalMaterials.push(layer.materialId);
+      missingLayers.push({ layer: i + 1, materialId: layer.materialId, thicknessMm: layer.thicknessMm, missing: mat ? "thermalConductivityWPerMK" : "material" });
     }
+  });
+  if (missingLayers.length > 0 || rSi <= 0) {
+    return { totalThicknessMm, complete: false, rSiM2KPerW: null, rImperial: null, uValueWPerM2K: null, uValueImperial: null, missingThermalMaterials, missingLayers };
   }
   const rImp = convert(rSi, "m2.K/W", "h.ft2.degF/Btu");
-  const uSi = rSi > 0 ? 1 / rSi : 0;
-  const uImp = rImp > 0 ? 1 / rImp : 0;
+  const uSi = 1 / rSi;
+  const uImp = convert(uSi, "W/m2.K", "Btu/h.ft2.degF");
   return {
     totalThicknessMm,
+    complete: true,
     rSiM2KPerW: Math.round(rSi * 1000) / 1000,
     rImperial: Math.round(rImp * 100) / 100,
     uValueWPerM2K: Math.round(uSi * 1000) / 1000,
     uValueImperial: Math.round(uImp * 1000) / 1000,
     missingThermalMaterials,
+    missingLayers,
   };
+}
+
+/** Words for an incomplete assembly: "layer 3 <material id> has no thermal conductivity" (its thickness is in `thicknessMm`). */
+export function assemblyMissingLayerWords(m: AssemblyMissingLayer): string {
+  const what = m.missing === "material" ? "is not a registered material" : "has no thermal conductivity";
+  return `layer ${m.layer} ${m.materialId} ${what}`;
 }

@@ -43,8 +43,17 @@ describe("which plumbing / fuel gas edition", () => {
     expect(registry.run({ calc: "plumbing.size_drain", inputs: { role: "stack", dfu: 10 } })).toEqual({ ok: false, reason: expect.stringMatching(/^Say which plumbing code edition applies/) });
   });
 
+  it("a Code Study name that carries its year (the Showcase's \"IPC 2021\") is said with the year once", () => {
+    const r = run("plumbing.size_drain", { role: "stack", dfu: 10 }, { projectAdoptions: { plumbing: { codeName: "IPC 2021", edition: "2021", status: "confirmed" } } });
+    expect(r.steps[0]).toEqual(expect.objectContaining({ label: "Code edition", detail: "The project's Code Study lists IPC 2021" }));
+    expect(r.citations.map((c) => c.text)).toEqual(expect.arrayContaining(["IPC 2021: 2021 IPC (this project's Code Study, confirmed)"]));
+  });
+
   it("an edition the library doesn't hold is refused by name, and a non-Virginia 2021 IPC says its values are Virginia's", () => {
     expect(registry.run({ calc: "plumbing.size_drain", inputs: { role: "stack", dfu: 10 }, projectAdoptions: { plumbing: { codeName: "IPC", edition: "2018", status: "confirmed" } } })).toEqual({ ok: false, reason: expect.stringMatching(/2018 IPC; the code library holds the 2021 edition only/) });
+    // Proposing an individual table does not install another edition in this resolver.
+    expect(registry.run({ calc: "plumbing.size_drain", inputs: { role: "stack", dfu: 10 }, projectAdoptions: { plumbing: { codeName: "IPC 2018", edition: "2018", status: "confirmed" } } })).toEqual({ ok: false, reason: "This project's plumbing code (IPC 2018) is the 2018 IPC; the code library holds the 2021 edition only (Virginia's adoption). Give plumbing_edition: \"2021\" to run it under 2021 knowing it isn't the adopted edition." });
+    expect(registry.run({ calc: "plumbing.size_gas", inputs: registry.get("plumbing.size_gas")?.info.example, projectAdoptions: { fuel_gas: { codeName: "IFGC 2024", edition: "2024", status: "confirmed" } } })).toEqual({ ok: false, reason: 'This project\'s fuel gas code (IFGC 2024) is the 2024 IFGC; the code library holds the 2021 edition only (Virginia\'s adoption). Give fuel_gas_edition: "2021" to run it under 2021 knowing it isn\'t the adopted edition.' });
     const md = run("plumbing.size_drain", { role: "stack", dfu: 10 }, { state: "MD" });
     expect(md.citations.map((c) => c.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^MPC 2021 Table 710\.1\(2\) \(values from the Virginia adoption of the 2021 IPC .*check local amendments\)$/)]));
   });
@@ -210,6 +219,18 @@ describe("drains, heaters, interceptors, meters", () => {
     const r = run("plumbing.size_drain", { role: "building_drain", dfu: 88, slope_in_per_ft: 0.125, serves_water_closet: true, actual_in: 3 });
     expect(value(r, "size_in")).toBe("4");
     expect(value(r, "pass")).toBe(false);
+  });
+
+  it("never increases a specified slope to reach a capacity or size", () => {
+    const check = (grade: number) => run("plumbing.size_drain", { role: "building_drain", dfu: 200, slope_in_per_ft: grade, actual_in: 4 });
+    expect(value(check(0.25), "pass")).toBe(true);
+    for (const grade of [0.249, 0.249998]) {
+      expect(value(check(grade), "pass")).toBe(false);
+      expect(value(check(grade), "size_nominal_in")).toBeGreaterThan(4);
+    }
+    const short = run("plumbing.size_drain", { role: "building_drain", dfu: 100, slope_in_per_ft: 0.124998, actual_in: 4 });
+    expect(value(short, "pass")).toBe(false);
+    expect(value(short, "size_nominal_in")).toBeGreaterThan(4);
   });
 
   it("DFU from Table 709.1 names; a floor sink asks for its rating", () => {

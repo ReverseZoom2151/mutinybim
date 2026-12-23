@@ -10,7 +10,7 @@
  */
 import type { OAuthProviderConfig } from "./config";
 import type { Db } from "./db";
-import { pkcePair, randomToken } from "./secrets";
+import { bindOAuthState, pkcePair, randomToken } from "./secrets";
 
 export interface ProviderMetadata {
   readonly authorization_endpoint: string;
@@ -43,8 +43,8 @@ function url(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     return new URL(value).toString();
-  } catch (err) {
-    console.error("[mutinybim-web oauth] provider metadata has an unreadable address", { value, err });
+  } catch {
+    console.error("[mutinybim-web oauth] provider metadata has an unreadable address");
     return null;
   }
 }
@@ -54,8 +54,8 @@ async function readJson(response: Response, what: string): Promise<Record<string
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    console.error(`[mutinybim-web oauth] ${what} answered something that is not JSON`, { status: response.status, err });
+  } catch {
+    console.error(`[mutinybim-web oauth] ${what} answered something that is not JSON`, { status: response.status });
     throw new SignInError("The sign-in service answered in a way this app can't read. Try again in a minute.", `${what} ${response.status}`);
   }
   if (!isRecord(parsed)) throw new SignInError("The sign-in service answered in a way this app can't read. Try again in a minute.", `${what} ${response.status}`);
@@ -65,14 +65,15 @@ async function readJson(response: Response, what: string): Promise<Record<string
 const metadataCache = new Map<string, { at: number; metadata: ProviderMetadata }>();
 
 export async function discover(provider: OAuthProviderConfig, fetchImpl: Fetch = fetch): Promise<ProviderMetadata> {
-  const cached = metadataCache.get(provider.issuer);
+  const cacheKey = provider.models ? `linked:${provider.issuer}` : provider.issuer;
+  const cached = metadataCache.get(cacheKey);
   if (cached && Date.now() - cached.at < 10 * 60_000) return cached.metadata;
   for (const wellKnown of ["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"]) {
     let response: Response;
     try {
-      response = await fetchImpl(`${provider.issuer}${wellKnown}`, { headers: { accept: "application/json" } });
-    } catch (err) {
-      console.error("[mutinybim-web oauth] provider metadata unreachable", { provider: provider.id, wellKnown, err });
+      response = await fetchImpl(`${provider.issuer}${wellKnown}`, { redirect: provider.models ? "error" : "follow", headers: { accept: "application/json" } });
+    } catch {
+      console.error("[mutinybim-web oauth] provider metadata unreachable", { provider: provider.id, wellKnown });
       throw new SignInError(`${provider.label} can't be reached right now. Try again in a minute, or sign in with email.`);
     }
     if (response.status === 404) continue;
@@ -81,6 +82,9 @@ export async function discover(provider: OAuthProviderConfig, fetchImpl: Fetch =
       throw new SignInError(`${provider.label} sign-in is not answering right now. Try again in a minute, or sign in with email.`);
     }
     const body = await readJson(response, "metadata");
+    if (provider.models && body.issuer !== undefined && body.issuer !== provider.issuer && body.issuer !== provider.issuer + "/") {
+      throw new SignInError(`${provider.label} answered for a different sign-in provider.`);
+    }
     const authorization = url(body.authorization_endpoint);
     const token = url(body.token_endpoint);
     if (!authorization || !token) throw new SignInError(`${provider.label} sign-in is set up in a way this app can't use.`, "metadata has no authorize/token address");
@@ -90,7 +94,7 @@ export async function discover(provider: OAuthProviderConfig, fetchImpl: Fetch =
       userinfo_endpoint: url(body.userinfo_endpoint),
       registration_endpoint: url(body.registration_endpoint),
     };
-    metadataCache.set(provider.issuer, { at: Date.now(), metadata });
+    metadataCache.set(cacheKey, { at: Date.now(), metadata });
     return metadata;
   }
   throw new SignInError(`${provider.label} sign-in is set up in a way this app can't use.`, "no metadata document");
@@ -116,8 +120,8 @@ export async function clientIdFor(provider: OAuthProviderConfig, metadata: Provi
         scope: provider.scope ?? "openid email profile",
       }),
     });
-  } catch (err) {
-    console.error("[mutinybim-web oauth] client registration unreachable", { provider: provider.id, err });
+  } catch {
+    console.error("[mutinybim-web oauth] client registration unreachable", { provider: provider.id });
     throw new SignInError(`${provider.label} can't be reached right now. Try again in a minute, or sign in with email.`);
   }
   if (!response.ok) {
@@ -131,13 +135,14 @@ export async function clientIdFor(provider: OAuthProviderConfig, metadata: Provi
 }
 
 /** Where to send the person, plus the state saved to finish the sign-in when they come back. */
-export async function startSignIn(input: { provider: OAuthProviderConfig; redirectUri: string; returnTo: string; db: Db; fetchImpl?: Fetch }): Promise<string> {
+export async function startSignIn(input: { provider: OAuthProviderConfig; redirectUri: string; returnTo: string; db: Db; browserNonce?: string; fetchImpl?: Fetch }): Promise<string> {
   const fetchImpl = input.fetchImpl ?? fetch;
   const metadata = await discover(input.provider, fetchImpl);
   const clientId = await clientIdFor(input.provider, metadata, input.redirectUri, input.db, fetchImpl);
   const { verifier, challenge } = pkcePair();
   const state = randomToken();
-  await input.db.saveOAuthState({ state, provider: input.provider.id, codeVerifier: verifier, returnTo: input.returnTo });
+  const storedState = input.browserNonce ? bindOAuthState(state, input.browserNonce) : state;
+  await input.db.saveOAuthState({ state: storedState, provider: input.provider.id, codeVerifier: verifier, returnTo: input.returnTo });
   const target = new URL(metadata.authorization_endpoint);
   target.searchParams.set("response_type", "code");
   target.searchParams.set("client_id", clientId);
@@ -157,12 +162,13 @@ export async function finishSignIn(input: { provider: OAuthProviderConfig; redir
   let tokenResponse: Response;
   try {
     tokenResponse = await fetchImpl(metadata.token_endpoint, {
+      redirect: input.provider.models ? "error" : "follow",
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
       body: new URLSearchParams({ grant_type: "authorization_code", code: input.code, redirect_uri: input.redirectUri, client_id: clientId, code_verifier: input.codeVerifier }).toString(),
     });
-  } catch (err) {
-    console.error("[mutinybim-web oauth] token endpoint unreachable", { provider: input.provider.id, err });
+  } catch {
+    console.error("[mutinybim-web oauth] token endpoint unreachable", { provider: input.provider.id });
     throw new SignInError(`${input.provider.label} can't be reached right now. Try signing in again.`);
   }
   if (!tokenResponse.ok) {
@@ -176,9 +182,9 @@ export async function finishSignIn(input: { provider: OAuthProviderConfig; redir
   if (!metadata.userinfo_endpoint) throw new SignInError(`${input.provider.label} doesn't say who signed in (it has no UserInfo address), so this app can't use it yet.`);
   let infoResponse: Response;
   try {
-    infoResponse = await fetchImpl(metadata.userinfo_endpoint, { headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" } });
-  } catch (err) {
-    console.error("[mutinybim-web oauth] userinfo unreachable", { provider: input.provider.id, err });
+    infoResponse = await fetchImpl(metadata.userinfo_endpoint, { redirect: input.provider.models ? "error" : "follow", headers: { authorization: `Bearer ${accessToken}`, accept: "application/json" } });
+  } catch {
+    console.error("[mutinybim-web oauth] userinfo unreachable", { provider: input.provider.id });
     throw new SignInError(`${input.provider.label} can't be reached right now. Try signing in again.`);
   }
   if (!infoResponse.ok) {

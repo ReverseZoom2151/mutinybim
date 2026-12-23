@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
 import type { AuthoredWrite } from "../commands";
-import { DEFAULT_DETAIL_SCALE, DEFAULT_PLAN_SCALE, sheetPaperSize, type DrawingItem } from "../documents";
+import { DEFAULT_DETAIL_SCALE, DEFAULT_PLAN_SCALE, VIEW_3D_ANNOTATIONS_FEATURE, sheetPaperSize, type DrawingItem } from "../documents";
 import { round, roundVec } from "../geometry";
 import { KernelError, type TrackedReader } from "../model";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
@@ -22,6 +22,9 @@ import {
   type RichTextNote,
 } from "./rich-text";
 import { resolveNote } from "./text-note";
+import { view3dAnnotationProblem } from "./anchor3d";
+import { applyRichTextPatch, textReplaceOpsSchema } from "./text-patch";
+import { DETAIL_GROUP_MAX_LENGTH, ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Commands for rich text notes on a sheet (paper mm) or in a detail view
@@ -37,11 +40,17 @@ import { resolveNote } from "./text-note";
  * one wrote), and someone else moving or resizing the box meanwhile merges.
  */
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
 const width = z.number().finite().min(NOTE_LIMITS.minWidthMm).max(NOTE_LIMITS.maxWidthMm);
 const height = z.number().finite().min(NOTE_LIMITS.minHeightMm).max(NOTE_LIMITS.maxHeightMm).nullable();
 const rotation = z.number().finite().min(-360).max(360);
+/**
+ * Said when expectedContent is far too long to be a fingerprint: almost always
+ * the note's own text sent as the guard. The limit stays; the words say what to send.
+ */
+const EXPECTED_CONTENT_IS_A_FINGERPRINT =
+  "this is the note's content fingerprint (16 hex digits), not its text, so nothing was saved. Send noteContentFingerprint of the note as you read it (bim_list_views_and_sheets lists it as expected_content); from a script, edit the note with drafting.editNote, which reads it for you.";
 const size = z.number().finite().min(NOTE_LIMITS.minSizeMm).max(NOTE_LIMITS.maxSizeMm);
 
 export const textNoteCommandSchemas = [
@@ -67,13 +76,28 @@ export const textNoteCommandSchemas = [
     leader: vec2.nullable().optional(),
     /** Every leader (straight or with an elbow, any arrowhead); replaces `leader` when given. */
     leaders: z.array(noteLeaderSchema).max(9).optional(),
+    /** The detail group the note belongs to, so it is picked, moved, turned, copied and deleted with the rest of the detail. */
+    detailGroup: z.string().min(1).max(DETAIL_GROUP_MAX_LENGTH).optional(),
   }),
   z.object({
     type: z.literal("edit_text_note"),
     itemId: id,
     /** `noteContentFingerprint` of the note when editing started; refused if its words changed since. */
-    expectedContent: z.string().min(1).max(64),
-    paragraphs: noteParagraphsSchema,
+    expectedContent: z.string().min(1).max(64, EXPECTED_CONTENT_IS_A_FINGERPRINT),
+    /** Full replacement paragraphs (mutually exclusive with patch fields). */
+    paragraphs: noteParagraphsSchema.optional(),
+    /** Targeted find-and-replace ops preserving run styles (bold, italic, size, list levels). */
+    replace: textReplaceOpsSchema.optional(),
+    /** Insert paragraphs at 0-based indices without resending existing paragraphs. */
+    insertParagraphs: z
+      .array(z.object({ at: z.number().int().min(0).max(500), paragraphs: noteParagraphsSchema }).strict())
+      .min(1)
+      .max(50)
+      .optional(),
+    /** Remove paragraphs by 0-based index. */
+    removeParagraphs: z.array(z.number().int().min(0).max(500)).min(1).max(50).optional(),
+    /** Append paragraphs to the end of the note without resending existing paragraphs. */
+    appendParagraphs: noteParagraphsSchema.optional(),
     textSize: size.optional(),
     lineSpacing: lineSpacingSchema.optional(),
     mask: z.boolean().optional(),
@@ -167,7 +191,29 @@ function ownerOf(reader: TrackedReader, ownerId: string): { readonly owner: BimE
   if (owner.kind === "view" && owner.viewType === "detail") return { owner, space: "model", scale: owner.props?.scale ?? DEFAULT_DETAIL_SCALE, paper: null };
   // Plans and sections take notes too: the box stays paper-sized at any view scale.
   if (owner.kind === "view" && (owner.viewType === "floor_plan" || owner.viewType === "ceiling_plan" || owner.viewType === "section" || owner.viewType === "elevation")) return { owner, space: "model", scale: owner.props?.scale ?? DEFAULT_PLAN_SCALE, paper: null };
-  fail("Notes go on a sheet, a detail view, a plan or a section. To label an element with its own data, use a tag.", [ownerId], "wrong_kind");
+  // A saved 3D view: the note sits in its camera's picture, paper-sized at any scale (`view3d-anchors.ts`).
+  if (owner.kind === "view" && owner.viewType === "three_d") return { owner, space: "model", scale: owner.props?.scale ?? DEFAULT_PLAN_SCALE, paper: null };
+  fail("Notes go on a sheet, a detail view, a plan, a section or a locked 3D view. To label an element with its own data, use a tag.", [ownerId], "wrong_kind");
+}
+
+/** What only a 3D view's notes may store: leaders tied to model points. Refused elsewhere, and on a view that is not ready for them. */
+function checkOn3d(reader: TrackedReader, owner: BimElement, leaders: readonly NoteLeader[], itemId: string, adding: boolean): void {
+  const tied = leaders.filter((l) => l.anchor !== undefined);
+  const in3d = owner.kind === "view" && owner.viewType === "three_d";
+  if (!in3d) {
+    if (tied.length > 0) fail("Only a note on a locked 3D view ties its leader to a point in the model. Here, say where the leader points on the drawing.", [itemId]);
+    return;
+  }
+  if (!adding && tied.length === 0) return;
+  const problem = view3dAnnotationProblem(owner);
+  if (problem) fail(problem, [owner.id]);
+  if (!peerReads(VIEW_3D_ANNOTATIONS_FEATURE)) fail("Notes on a 3D view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [itemId]);
+  for (const l of tied) {
+    const ref = l.anchor?.elementId;
+    if (!ref) continue;
+    const el = reader.find(asElementId(ref));
+    if (!el || ("deleted" in el && el.deleted)) fail(`The element ${ref} this note's leader points at doesn't exist.`, [itemId, ref], "element_not_found");
+  }
 }
 
 function liveNote(reader: TrackedReader, itemId: string): DrawingItem {
@@ -209,7 +255,7 @@ function asRich(item: DrawingItem, space: "paper" | "model", scale: number): { n
 
 /** A note's leaders as stored: the first as `leader`, the rest as `leaders`, coordinates rounded. */
 function leaderFields(list: readonly NoteLeader[]): Pick<RichTextNote, "leader" | "leaders"> {
-  const clean = list.map((l) => ({ to: roundVec(l.to), ...(l.elbow ? { elbow: roundVec(l.elbow) } : {}), ...(l.arrow ? { arrow: l.arrow } : {}) }));
+  const clean = list.map((l) => ({ to: roundVec(l.to), ...(l.elbow ? { elbow: roundVec(l.elbow) } : {}), ...(l.arrow ? { arrow: l.arrow } : {}), ...(l.anchor ? { anchor: l.anchor } : {}) }));
   const [first, ...rest] = clean;
   return { ...(first ? { leader: first } : {}), ...(rest.length > 0 ? { leaders: rest } : {}) };
 }
@@ -233,6 +279,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
         fail("Note background masks and filled leader arrows can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [command.itemId]);
       }
       const { owner, space, paper } = ownerOf(reader, command.ownerId);
+      checkOn3d(reader, owner, command.leaders ?? [], command.itemId, true);
       const at = roundVec(command.at);
       checkOnSheet(paper, at, command.itemId);
       const paragraphs = checkContent(command.paragraphs, command.itemId);
@@ -254,6 +301,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
         points: [at],
         textSize: command.textSize ?? DEFAULT_NOTE_SIZE_MM,
         note,
+        ...(command.detailGroup ? { detailGroup: command.detailGroup } : {}),
         ...(owner.partition ? { partition: owner.partition } : {}),
       });
       return null;
@@ -273,7 +321,39 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
       if (command.mask !== undefined && !peerReads(DRAFTING_CAD_STANDARDS_FEATURE)) {
         fail("Note background masks can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [item.id]);
       }
-      const paragraphs = checkContent(command.paragraphs, item.id);
+      const hasPatch =
+        (command.replace && command.replace.length > 0) ||
+        (command.insertParagraphs && command.insertParagraphs.length > 0) ||
+        (command.removeParagraphs && command.removeParagraphs.length > 0) ||
+        (command.appendParagraphs && command.appendParagraphs.length > 0);
+      if (command.paragraphs !== undefined && hasPatch) {
+        fail("Pass either full paragraphs or targeted patch fields (replace, insertParagraphs, removeParagraphs, appendParagraphs), not both.", [item.id]);
+      }
+      if (
+        command.paragraphs === undefined &&
+        !hasPatch &&
+        command.textSize === undefined &&
+        command.lineSpacing === undefined &&
+        command.mask === undefined
+      ) {
+        fail("Nothing to change: pass paragraphs, a text patch (replace/appendParagraphs/insertParagraphs/removeParagraphs), or style changes.", [item.id]);
+      }
+      const nextRawParagraphs = command.paragraphs !== undefined
+        ? command.paragraphs
+        : hasPatch
+          ? applyRichTextPatch(
+              note.paragraphs,
+              {
+                ...(command.replace ? { replace: command.replace } : {}),
+                ...(command.insertParagraphs ? { insertParagraphs: command.insertParagraphs } : {}),
+                ...(command.removeParagraphs ? { removeParagraphs: command.removeParagraphs } : {}),
+                ...(command.appendParagraphs ? { appendParagraphs: command.appendParagraphs } : {}),
+              },
+              `text note "${item.id}"`,
+              [item.id],
+            )
+          : note.paragraphs;
+      const paragraphs = checkContent(nextRawParagraphs, item.id);
       const { text: _plain, ...rest } = item;
       const { mask: _oldMask, ...noteWithoutMask } = note;
       const nextMask = command.mask !== undefined ? command.mask : note.mask;
@@ -309,11 +389,14 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
       if (noteNeedsCadStandards({ mask: command.mask, leaders: command.leaders }) && !peerReads(DRAFTING_CAD_STANDARDS_FEATURE)) {
         fail("Note background masks and filled leader arrows can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [item.id]);
       }
-      const { space, scale, paper } = ownerOf(reader, item.ownerId);
+      const { owner, space, scale, paper } = ownerOf(reader, item.ownerId);
+      checkOn3d(reader, owner, command.leaders ?? [], item.id, false);
       const { note, at: oldAt } = asRich(item, space, scale);
       const at = command.at ? roundVec(command.at) : oldAt;
       checkOnSheet(paper, at, item.id);
       const { leader: _leader, leaders: _leaders, mask: _oldMask, ...withoutLeader } = note;
+      // Pointing the first leader at a place on the drawing lets go of the model point it followed.
+      const { anchor: _followed, ...firstLeader } = note.leader ?? { to: { x: 0, y: 0 } };
       const leaders: readonly NoteLeader[] =
         command.leaders !== undefined
           ? command.leaders
@@ -321,7 +404,7 @@ export function executeTextNoteCommand(ctx: NoteCommandContext, command: TextNot
             ? [...(note.leader ? [note.leader] : []), ...(note.leaders ?? [])]
             : command.leader === null
               ? []
-              : [{ ...note.leader, to: command.leader }, ...(note.leaders ?? [])];
+              : [{ ...(note.leader ? firstLeader : {}), to: command.leader }, ...(note.leaders ?? [])];
       const nextMask = command.mask !== undefined ? command.mask : note.mask;
       const nextNote: RichTextNote = {
         ...withoutLeader,

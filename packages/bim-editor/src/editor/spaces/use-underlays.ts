@@ -1,7 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
-import type { DrawingUnderlay } from '@permitzip/bim-kernel'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { visibleUnderlayLayerSet, type DrawingUnderlay } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
 import { EditorServiceUnavailableError, unavailableWords } from '@permitzip/bim-editor/host/unavailable'
@@ -16,6 +16,7 @@ import { underlayRoutes, type UnderlayCandidate, type UnderlayPageInfo, type Und
 
 type UnderlaysPort = EditorDataHost['underlays']
 const DRAWINGS = 'Drawings to trace over'
+const NO_LINES: readonly UnderlaySegment[] = []
 
 export type Loadable<T> = { readonly state: 'loading' } | { readonly state: 'error'; readonly message: string } | { readonly state: 'ready'; readonly value: T }
 
@@ -33,7 +34,7 @@ async function readJson<T>(url: string, request: () => Promise<EditorDataAnswer>
 export function underlayReplyMessage(status: number, body: unknown, what: string): string {
   if (status === 401) return 'You’re signed out. Sign in again, then reopen the drawings.'
   if (status === 403) return 'You can’t see this project’s drawings. Ask the project lead to add you to the project.'
-  const said = typeof body === 'object' && body !== null ? Reflect.get(body, 'error') : undefined
+  const said = typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined
   return typeof said === 'string' && said.trim() !== '' ? said : `${what} didn’t load (error ${status}). Try again in a moment.`
 }
 
@@ -60,38 +61,81 @@ export function useUnderlayCandidatesFrom(port: UnderlaysPort, projectId: string
   return { files: port ? files : { state: 'error', message: unavailableWords(DRAWINGS, capabilities) }, reload }
 }
 
+const UNDERLAY_CACHE_MAX = 24
 const infoCache = new Map<string, Promise<UnderlayPageInfo>>()
 const lineworkCache = new Map<string, Promise<readonly UnderlaySegment[]>>()
+
+function setLru<T>(map: Map<string, T>, key: string, value: T, max = UNDERLAY_CACHE_MAX): void {
+  map.delete(key)
+  map.set(key, value)
+  while (map.size > max) {
+    const oldest = map.keys().next()
+    if (oldest.done) break
+    map.delete(oldest.value)
+  }
+}
 
 export function underlayPageInfoFrom(port: UnderlaysPort, projectId: string, fileId: string, page: number, fresh = false): Promise<UnderlayPageInfo> {
   if (!port) return Promise.reject(new EditorServiceUnavailableError(DRAWINGS))
   const url = underlayRoutes(projectId, fileId, page).info
   if (fresh) return readJson<UnderlayPageInfo>(url, () => port.pageInfo({ projectId, fileId, page }), 'The drawing page')
-  let p = infoCache.get(url)
-  if (!p) {
-    p = readJson<UnderlayPageInfo>(url, () => port.pageInfo({ projectId, fileId, page }), 'The drawing page')
-    p.catch(() => infoCache.delete(url))
-    infoCache.set(url, p)
+  const cached = infoCache.get(url)
+  if (cached) {
+    setLru(infoCache, url, cached)
+    return cached
   }
+  const p = readJson<UnderlayPageInfo>(url, () => port.pageInfo({ projectId, fileId, page }), 'The drawing page')
+  p.catch(() => {
+    if (infoCache.get(url) === p) infoCache.delete(url)
+  })
+  setLru(infoCache, url, p)
   return p
 }
 
 export function underlayLineworkFrom(port: UnderlaysPort, url: string): Promise<readonly UnderlaySegment[]> {
   if (!port) return Promise.reject(new EditorServiceUnavailableError(DRAWINGS))
-  let p = lineworkCache.get(url)
-  if (!p) {
-    p = readJson<{ segments: UnderlaySegment[] }>(url, () => port.linework({ url }), 'The drawing linework').then((r) => r.segments)
-    p.catch(() => lineworkCache.delete(url))
-    lineworkCache.set(url, p)
+  const cached = lineworkCache.get(url)
+  if (cached) {
+    setLru(lineworkCache, url, cached)
+    return cached
   }
+  const p = readJson<{ segments: UnderlaySegment[] }>(url, () => port.linework({ url }), 'The drawing linework').then((r) => r.segments)
+  p.catch(() => {
+    if (lineworkCache.get(url) === p) lineworkCache.delete(url)
+  })
+  setLru(lineworkCache, url, p)
   return p
 }
 
-/** A placed underlay's page (size, picture link) and its linework once loaded. */
-export function useUnderlayPageFrom(port: UnderlaysPort, projectId: string, underlay: DrawingUnderlay | null): { readonly page: Loadable<UnderlayPageInfo>; readonly linework: readonly UnderlaySegment[] } {
+/** Vector imports already carry their geometry. Keep coordinates in source units
+ * so snapping and room detection apply calibration exactly once. */
+function embeddedLinework(underlay: DrawingUnderlay): readonly UnderlaySegment[] | null {
+  const { vectors } = underlay
+  if (!vectors) return null
+  const visible = visibleUnderlayLayerSet(underlay)
+  const lines: UnderlaySegment[] = []
+  for (const [x1, y1, x2, y2, layer] of vectors.segments) {
+    if (!vectors.layers.length || visible.has(layer)) lines.push([x1, y1, x2, y2])
+  }
+  for (const [x1, y1, , x2, y2, , layer] of vectors.segments3d ?? []) {
+    if (!vectors.layers.length || visible.has(layer)) lines.push([x1, y1, x2, y2])
+  }
+  return lines
+}
+
+export async function drawingLineworkFrom(port: UnderlaysPort, projectId: string, underlay: DrawingUnderlay): Promise<readonly UnderlaySegment[] | null> {
+  const embedded = embeddedLinework(underlay)
+  if (embedded) return embedded
+  const info = await underlayPageInfoFrom(port, projectId, underlay.source.ref, underlay.source.page ?? 1)
+  return info.lineworkUrl ? underlayLineworkFrom(port, info.lineworkUrl) : null
+}
+
+/** Embedded CAD and vector PDFs draw in the kernel's vector layer. They have no host page. */
+export function useUnderlayPageFrom(port: UnderlaysPort, projectId: string, underlay: DrawingUnderlay | null): { readonly page: Loadable<UnderlayPageInfo> | null; readonly linework: readonly UnderlaySegment[] } {
   const [page, setPage] = useState<Loadable<UnderlayPageInfo>>({ state: 'loading' })
   const [linework, setLinework] = useState<readonly UnderlaySegment[]>([])
-  const ref = underlay?.source.ref ?? null
+  const embedded = useMemo(() => underlay && embeddedLinework(underlay), [underlay])
+  const ref = embedded ? null : underlay?.source.ref ?? null
   const pageNo = underlay?.source.page ?? 1
   useEffect(() => {
     if (!ref) return
@@ -115,5 +159,5 @@ export function useUnderlayPageFrom(port: UnderlaysPort, projectId: string, unde
       live = false
     }
   }, [port, projectId, ref, pageNo])
-  return { page, linework }
+  return ref ? { page, linework } : { page: null, linework: embedded ?? NO_LINES }
 }

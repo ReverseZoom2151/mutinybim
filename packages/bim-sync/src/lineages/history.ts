@@ -36,5 +36,19 @@ export function lineageHistory(chain: HistoryChain, readerOf: (lineageId: string
       const parts = await Promise.all(lineageSegments(chain, from, to).map((s) => reader(s.lineageId).changesBetween(s.from, s.to)));
       return parts.flat();
     },
+    settingsAt: (revision) => {
+      const target = reader(owner(revision));
+      if (!target.settingsAt) {
+        throw new Error(`The history reader for "${owner(revision)}" does not support settingsAt.`);
+      }
+      return target.settingsAt(revision);
+    },
+    connectionsAt: (revision, ids) => {
+      const target = reader(owner(revision));
+      if (!target.connectionsAt) {
+        throw new Error(`The history reader for "${owner(revision)}" does not support connectionsAt.`);
+      }
+      return target.connectionsAt(revision, ids);
+    },
   };
 }

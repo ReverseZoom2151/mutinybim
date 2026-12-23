@@ -10,6 +10,7 @@ import { lineageRights, LINEAGE_RIGHTS_WORDS, rightsOn, type LineageGrantRecord,
  * Round 11 (W11): and which copies they are named on; the engine combines
  * that with the copy's parent chain into rights per copy. See AUTHORIZATION.md.
  */
+/** `model.issue` is the manager's: issuing, and changing records only a manager may (catalog rows marked `managedOnly`). */
 export type ModelCapability = "model.read" | "model.edit" | "model.issue";
 
 export type ModelGrant =
@@ -138,6 +139,8 @@ export interface ConnectionLineage {
 /** What a connection holds on the copy it serves and every copy above it. */
 export interface PrincipalLineage {
   readonly lineageId: string;
+  /** A host can supply the verified creator identity, separately from its per-run actor id. */
+  readonly personId?: string;
   readonly rights: LineageRights;
   /** The same person's rights down another chain of this model (grants read once, at admission). */
   readonly rightsOf: (chain: readonly LineageRow[]) => LineageRights;
@@ -188,7 +191,7 @@ export async function authorizeConnection(
   if (!input.lineage) {
     return {
       ok: true,
-      principal: { actorId: who.actorId, canWrite: grant.capabilities.has("model.edit") },
+      principal: { actorId: who.actorId, actorKind: who.actorKind, canWrite: grant.capabilities.has("model.edit"), canManage: grant.capabilities.has("model.issue") },
       capabilities: grant.capabilities,
     };
   }
@@ -200,7 +203,7 @@ export async function authorizeConnection(
   if (!mine.has("read")) return { ok: false, reason: LINEAGE_RIGHTS_WORDS.noRead };
   return {
     ok: true,
-    principal: { actorId: who.actorId, canWrite: mine.has("edit"), lineage: { lineageId: here.lineage.id, rights: decided.rights, rightsOf: decided.rightsOf } },
+    principal: { actorId: who.actorId, actorKind: who.actorKind, canWrite: mine.has("edit"), canManage: grant.capabilities.has("model.issue"), lineage: { lineageId: here.lineage.id, rights: decided.rights, rightsOf: decided.rightsOf } },
     capabilities: grant.capabilities,
   };
 }

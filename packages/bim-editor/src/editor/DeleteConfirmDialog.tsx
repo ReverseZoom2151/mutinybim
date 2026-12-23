@@ -27,11 +27,24 @@ export function DeleteConfirmDialog({ pending, onClose, onConfirm }: { readonly 
               {pending?.plan.kind === 'refused' && <p>{pending.plan.message}</p>}
               {pending?.plan.kind === 'dependents' && (
                 <>
-                  <p>
-                    {pending.plan.dependents.length > 0
-                      ? 'These depend on it and would be deleted too:'
-                      : `It has ${pending.plan.connections} connection${pending.plan.connections === 1 ? '' : 's'} that would be cut.`}
-                  </p>
+                  {(pending.plan.dependents.length > 0 || pending.plan.connections > 0 || !pending.plan.unlinked?.length) && (
+                    <p>
+                      {pending.plan.dependents.length > 0
+                        ? 'These depend on it and would be deleted too:'
+                        : `It has ${pending.plan.connections} connection${pending.plan.connections === 1 ? '' : 's'} that would be cut.`}
+                    </p>
+                  )}
+                  {pending.plan.dependents.length === 0 && pending.plan.unlinked && pending.plan.unlinked.length > 0 && (
+                    <>
+                      <p>{pending.plan.canTakeAll ? 'These belong to it. Delete them too, or keep them to give to something else:' : 'These stay but would stop naming it:'}</p>
+                      <ul className="list-disc pl-5" data-testid="delete-unlinked">
+                        {pending.plan.unlinked.slice(0, 8).map((d) => (
+                          <li key={d.id}>{d.label}</li>
+                        ))}
+                        {pending.plan.unlinked.length > 8 && <li>and {pending.plan.unlinked.length - 8} more</li>}
+                      </ul>
+                    </>
+                  )}
                   {pending.plan.dependents.length > 0 && (
                     <ul className="list-disc pl-5" data-testid="delete-dependents">
                       {pending.plan.dependents.slice(0, 8).map((d) => (
@@ -53,9 +66,14 @@ export function DeleteConfirmDialog({ pending, onClose, onConfirm }: { readonly 
               Delete
             </AlertDialogAction>
           )}
+          {pending?.plan.kind === 'dependents' && pending.plan.canTakeAll && (
+            <AlertDialogAction variant="destructive" onClick={() => onConfirm('cascade')} data-testid="delete-take-all">
+              Delete all of these
+            </AlertDialogAction>
+          )}
           {pending?.plan.kind === 'dependents' && (
-            <AlertDialogAction variant="destructive" onClick={() => onConfirm(pending.plan.kind === 'dependents' && pending.plan.dependents.length > 0 ? 'cascade' : 'disconnect')}>
-              {pending.plan.dependents.length > 0 ? 'Delete all of these' : 'Delete and cut connections'}
+            <AlertDialogAction variant={pending.plan.canTakeAll ? 'outline' : 'destructive'} onClick={() => onConfirm(pending.plan.kind === 'dependents' && pending.plan.dependents.length > 0 ? 'cascade' : 'disconnect')}>
+              {pending.plan.dependents.length > 0 ? 'Delete all of these' : pending.plan.canTakeAll ? 'Delete it, keep these' : 'Delete and cut connections'}
             </AlertDialogAction>
           )}
         </AlertDialogFooter>

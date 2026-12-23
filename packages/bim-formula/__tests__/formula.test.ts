@@ -1,4 +1,4 @@
-import { qty, type Kind, type Quantity } from "@permitzip/bim-units";
+import { fromSI, qty, type Kind, type Quantity } from "@permitzip/bim-units";
 import { findCycles, formulaEngine, inputsFromRows, rowFromRecord, type CompiledFormula, type FormulaSchema, type FormulaType, type NamedCalculationSignature, type RowValues } from "../src";
 
 const T = {
@@ -173,6 +173,16 @@ describe("formula language", () => {
     expect(formulaEngine.explain(f, rows[0] as RowValues).text).toBe('if("Motor" = "Motor", 10 A × 1.25, 10 A) = 12.5 A');
   });
 
+  it("whyEmpty names the empty fields a formula needed, and none that didn't matter", () => {
+    const why = (source: string, values: Parameters<typeof rowFromRecord>[0]) => formulaEngine.whyEmpty(compile(source), rowFromRecord(values)).fields;
+    const [length, load] = [qty("length", 5, "ft"), qty("current", 5, "A")];
+    expect(why("{length} > 10 ft or {load} > 10 A", {})).toEqual(["length", "load"]);
+    expect(why("{length} > 10 ft or {load} > 10 A", { length })).toEqual(["load"]);
+    expect(why("{length} > 1 ft or {load} > 10 A", { length })).toEqual([]);
+    expect(why('if({load_class} = "Motor", {load}, {capacity_a})', { load_class: "Motor" })).toEqual(["load"]);
+    expect(why('if({load_class} = "Motor", {load}, {capacity_a})', { load })).toEqual(["load_class"]);
+  });
+
   it("explain keeps grouping and prints empty cells", () => {
     const f = compile("({load} + 2 A) * 3 > 0.8 * {capacity_a}");
     const row = rowFromRecord({ load: qty("current", 10, "A"), capacity_a: null });
@@ -196,6 +206,31 @@ describe("formula language", () => {
     expect(quantityOf(formulaEngine.evaluateRow(f, rowFromRecord({ length: qty("length", 10.52, "ft") })))).toBeCloseTo(qty("length", 10.5, "ft"), 12);
     expect(quantityOf(formulaEngine.evaluateRow(compile("ceil({length}, 1 in)"), rowFromRecord({ length: qty("length", 10, "ft") })))).toBeCloseTo(qty("length", 10, "ft"), 12);
     expect(refuse("round({length})")[0]?.message).toBe("Rounding a length (ft) needs a step, like round({length}, 1 in)");
+  });
+
+  it.each([6, 42, -6, -42])("rounds %i inches to the nearest foot away from zero at a tie", (inches) => {
+    const row = rowFromRecord({ length: qty("length", inches, "in") });
+    const feet = Math.sign(inches) * Math.ceil(Math.abs(inches) / 12);
+    expect(quantityOf(formulaEngine.evaluateRow(compile("round({length}, 1 ft)"), row))).toBeCloseTo(qty("length", feet, "ft"), 12);
+  });
+
+  it("rounds each half step in a metric column, leaving nearby values on their own side", () => {
+    const f = compile("round({length}, 10 mm)");
+    const rows = Array.from({ length: 1000 }, (_, i) => rowFromRecord({ length: qty("length", 10 * i + 5, "mm") }));
+    const result = formulaEngine.evaluateColumn(f, inputsFromRows(f, rows));
+    for (let i = 0; i < rows.length; i++) expect(result.values[i]).toBeCloseTo(qty("length", 10 * (i + 1), "mm"), 12);
+    for (const mm of [144.99999999, -144.99999999]) {
+      expect(quantityOf(formulaEngine.evaluateRow(f, rowFromRecord({ length: qty("length", mm, "mm") })))).toBeCloseTo(qty("length", Math.sign(mm) * 140, "mm"), 12);
+    }
+  });
+
+  it("keeps large negative ties away from zero even when the whole-step tolerance exceeds a half", () => {
+    expect(quantityOf(formulaEngine.evaluateRow(compile("round(-500000000.5)"), rowFromRecord({})))).toBe(-500000001);
+  });
+
+  it.each([1, -1])("rounds decimal ties away from zero for sign %i", (sign) => {
+    const row = rowFromRecord({ "own.mbh_raw": sign * 1.005 as Quantity<Kind> });
+    expect(quantityOf(formulaEngine.evaluateRow(compile("round({own.mbh_raw}, 2)"), row))).toBeCloseTo(sign * 1.01, 12);
   });
 
   it("calls named library calculations and refuses calculations that use themselves", () => {
@@ -240,6 +275,35 @@ describe("formula language", () => {
     expect(findCycles(graph)).toEqual([["a", "b"], ["c"]]);
   });
 
+  it("keeps explicit zero, an absent required input, and a reachable cycle distinct through named calculations", () => {
+    const graph: Record<string, NamedCalculationSignature> = {
+      ...calculations,
+      "PZ.Inner": { id: "PZ.Inner", params: [{ name: "s", type: T.ft }], result: T.ft, expression: "s * 2" },
+      "PZ.Outer": { id: "PZ.Outer", params: [{ name: "s", type: T.ft }], result: T.ft, expression: "PZ.Inner(s) + 1 in" },
+      "PZ.Broken": { id: "PZ.Broken", params: [{ name: "s", type: T.ft }], result: T.ft, expression: "PZ.Missing(s)" },
+      "PZ.Cyclic": { id: "PZ.Cyclic", params: [], result: T.number, expression: "PZ.A()" },
+    };
+    const graphSchema: FormulaSchema = { ...schema, calculation: (id) => graph[id] };
+    const compiled = formulaEngine.compile("PZ.Outer({length})", graphSchema, { expect: T.ft });
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.errors));
+    const f = compiled.formula;
+    expect(f.dependencies.fields).toEqual(["length"]);
+    expect(f.dependencies.calculations).toEqual(expect.arrayContaining(["PZ.Inner", "PZ.Outer"]));
+    const inputRows = [rowFromRecord({ length: qty("length", 0, "ft") }), rowFromRecord({}), rowFromRecord({ length: qty("length", 1, "ft") })];
+    const evaluated = inputRows.map((row) => formulaEngine.evaluateRow(f, row));
+    expect(evaluated[0]).toEqual({ type: "quantity", kind: "length", value: qty("length", 1, "in") });
+    expect(evaluated[1]).toEqual({ type: "empty" });
+    expect(quantityOf(evaluated[2]!)).toBeCloseTo(qty("length", 25, "in"), 13);
+    const column = formulaEngine.evaluateColumn(f, inputsFromRows(f, inputRows));
+    if (column.type !== "quantity") throw new Error("Expected a length column");
+    expect(Array.from(column.values)).toEqual([evaluated[0], evaluated[1], evaluated[2]].map((cell) => cell?.type === "quantity" ? cell.value : NaN));
+
+    const broken = formulaEngine.compile("PZ.Broken({length})", graphSchema, { expect: T.ft });
+    expect(broken).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "unknown_calculation", message: expect.stringContaining("PZ.Missing") })] });
+    const cycle = formulaEngine.compile("PZ.Cyclic()", graphSchema, { expect: T.number });
+    expect(cycle).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "cycle", message: expect.stringContaining("PZ.A uses PZ.B uses PZ.A") })] });
+  });
+
   it("refuses input columns that disagree with the schema and handles it did not compile", () => {
     const f = compile("{length} * 2");
     expect(() => formulaEngine.evaluateColumn(f, { rowCount: 1, fields: new Map([["length", { type: "quantity", kind: "area", values: new Float64Array([1]) }]]), relations: new Map() })).toThrow("Formula input {length} should hold length quantities, got area");
@@ -262,5 +326,86 @@ describe("formula language", () => {
       if (col.type !== "quantity") throw new Error("expected quantities");
       expect(Buffer.from(col.values.buffer).toString("base64")).toBe(bytes);
     }
+  });
+
+  it("evaluates negative temperature literals on their stated scale and rounds temperatures from scale zero (#960)", () => {
+    const degC: FormulaType = { type: "quantity", kind: "temperature", unit: "degC" };
+    const tempSchema: FormulaSchema = {
+      field: (path) =>
+        ({
+          outdoor: { type: T.degF },
+          outdoor_c: { type: degC },
+          supply: { type: T.degF },
+          room_c: { type: degC },
+        })[path],
+      relationship: () => undefined,
+    };
+    const row = rowFromRecord({
+      outdoor: qty("temperature", -20.6, "degF"),
+      outdoor_c: qty("temperature", -20, "degC"),
+      supply: qty("temperature", 72.4, "degF"),
+      room_c: qty("temperature", 21.6, "degC"),
+    });
+    const evalTemp = (src: string, unit: "degF" | "degC") => {
+      const r = formulaEngine.compile(src, tempSchema);
+      if (!r.ok) throw new Error(`${src}: ${r.errors[0]?.message}`);
+      const v = formulaEngine.evaluateRow(r.formula, row);
+      if (v.type !== "quantity") throw new Error(`${src}: got ${v.type}`);
+      return fromSI(v.value, unit);
+    };
+    const evalBool = (src: string) => {
+      const r = formulaEngine.compile(src, tempSchema);
+      if (!r.ok) throw new Error(`${src}: ${r.errors[0]?.message}`);
+      const v = formulaEngine.evaluateRow(r.formula, row);
+      if (v.type !== "boolean") throw new Error(`${src}: got ${v.type}`);
+      return v.value;
+    };
+
+    expect(evalBool("{outdoor} < -10 °F")).toBe(true);
+    expect(evalBool("{outdoor_c} < -5 °C")).toBe(true);
+    expect(evalTemp("if({outdoor} < 0 °F, -10 °F, {outdoor})", "degF")).toBeCloseTo(-10, 9);
+    expect(evalTemp("{supply} + -10 °F", "degF")).toBeCloseTo(62.4, 9);
+    expect(formulaEngine.compile("-{outdoor}", tempSchema)).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "unit_mismatch" })] });
+
+    expect(evalTemp("round({supply}, 1 °F)", "degF")).toBeCloseTo(72, 9);
+    expect(evalTemp("ceil({supply}, 1 °F)", "degF")).toBeCloseTo(73, 9);
+    expect(evalTemp("round({supply}, if(true, 1 delta_degF, 2 delta_degF))", "degF")).toBeCloseTo(72, 9);
+    expect(formulaEngine.compile("round({supply}, if(true, 1 °F, 2 °F))", tempSchema)).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "unit_mismatch" })] });
+    expect(evalTemp("round({supply}, 5 °F)", "degF")).toBeCloseTo(70, 9);
+    expect(evalTemp("round({supply}, 1 delta_degF)", "degF")).toBeCloseTo(72, 9);
+    expect(evalTemp("floor({room_c}, 1 °C)", "degC")).toBeCloseTo(21, 9);
+    expect(evalTemp("round({room_c}, 0.5 °C)", "degC")).toBeCloseTo(21.5, 9);
+    expect(evalTemp("round({outdoor}, 1 °F)", "degF")).toBeCloseTo(-21, 9);
+    expect(evalTemp("ceil({outdoor}, 1 °F)", "degF")).toBeCloseTo(-20, 9);
+    expect(formulaEngine.compile("round({supply}, 1 degF)", tempSchema)).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "unit_mismatch" })] });
+    expect(formulaEngine.compile("round({supply}, 1)", tempSchema)).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "unit_mismatch" })] });
+    expect(formulaEngine.compile("round({supply}, 1 in)", tempSchema)).toMatchObject({ ok: false, errors: [expect.objectContaining({ code: "unit_mismatch" })] });
+  });
+
+  it("rounds Fahrenheit half steps away from zero without moving nearby values", () => {
+    const formula = compile("round({supply_temp}, 1 °F)");
+    for (const [input, want] of [[72.5, 73], [-20.5, -21], [0.5, 1], [-0.5, -1], [72.49999999, 72], [-20.49999999, -20]] as const) {
+      const row = rowFromRecord({ supply_temp: qty("temperature", input, "degF") });
+      expect(quantityOf(formulaEngine.evaluateRow(formula, row))).toBeCloseTo(qty("temperature", want, "degF"), 9);
+    }
+  });
+
+  it("binds rounded literals as temperatures or differences according to context", () => {
+    const row = rowFromRecord({ supply_temp: qty("temperature", 70, "degF") });
+    const absolute = compile("if(true, round(72.4 °F, 1 °F), {supply_temp})");
+    const relative = compile("{supply_temp} + round(2.4 °F, 1 °F)");
+    const mixed = compile("round(72.4 °F, 1 °C)", T.degF);
+    expect(quantityOf(formulaEngine.evaluateRow(absolute, row))).toBeCloseTo(qty("temperature", 72, "degF"), 9);
+    expect(quantityOf(formulaEngine.evaluateRow(relative, row))).toBeCloseTo(qty("temperature", 72, "degF"), 9);
+    expect(quantityOf(formulaEngine.evaluateRow(mixed, row))).toBeCloseTo(qty("temperature", 22, "degC"), 9);
+  });
+
+  it("applies nested signs to literals before conversion and only negates differences otherwise", () => {
+    const row = rowFromRecord({ supply_temp: qty("temperature", 70, "degF") });
+    const twice = compile("if(true, -(-10 °F), {supply_temp})");
+    expect(quantityOf(formulaEngine.evaluateRow(twice, row))).toBeCloseTo(qty("temperature", 10, "degF"), 9);
+    expect(refuse("-round(2.4 °F, 1 °F)", T.degF)[0]?.code).toBe("unit_mismatch");
+    const difference = compile("{supply_temp} + -round(2.4 °F, 1 °F)");
+    expect(quantityOf(formulaEngine.evaluateRow(difference, row))).toBeCloseTo(qty("temperature", 68, "degF"), 9);
   });
 });

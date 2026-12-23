@@ -120,7 +120,8 @@ describe("p10-old-models-open-identically", () => {
 
   it("every family offers the same joints, and on every product picks the same joint and judges every joint the same", () => {
     // Families added since round 9 (new rows; every round 9 row keeps its place and joints).
-    const added = new Set(["dwv.sixth_bend", "pipe.water.elbow_22"]);
+    // #1176: the double fittings (two branches from opposite sides at one point).
+    const added = new Set(["dwv.sixth_bend", "pipe.water.elbow_22", "dwv.double_sanitary_tee", "dwv.double_fixture_fitting", "dwv.double_wye", "dwv.double_combo_wye_eighth", "dwv.double_vent_tee", "dwv.transition_coupling", "pipe.water.cross"]);
     const families = fittingFamilies().filter((f) => f.domain === "pipe" && !added.has(f.id));
     expect(families.map((f) => f.id)).toEqual(Object.keys(R9.familyJoints));
     for (const f of families) {
@@ -145,14 +146,16 @@ describe("p10-old-models-open-identically", () => {
   });
 
   it("the firm's starting pipe types read the same, except GAS-PE, which round 9 wrongly judged by CPVC's SDR 11", () => {
+    const ADDED_KINDS_AFTER_R9 = new Set(["compressed_air", "vacuum", "process_water"]);
+    const r9Kinds = SYSTEM_KINDS.filter((k) => !ADDED_KINDS_AFTER_R9.has(k));
     for (const was of R9.types) {
       const t = BUILTIN_PIPE_TYPES.find((x) => x.name === was.name);
       if (!t) throw new Error(was.name);
       expect(pipeTypeSummary(t)).toBe(was.summary);
-      const mismatch = Object.fromEntries(SYSTEM_KINDS.map((k) => [k, pipeTypeMismatch(t, k)]));
+      const mismatch = Object.fromEntries(r9Kinds.map((k) => [k, pipeTypeMismatch(t, k)]));
       const expected = was.name === "GAS-PE" ? { ...was.mismatch, natural_gas: null } : was.mismatch;
       expect({ name: t.name, mismatch }).toEqual({ name: t.name, mismatch: expected });
-      const fittings = Object.fromEntries(SYSTEM_KINDS.filter((k) => pipeTypeMismatch(t, k) === null && (was.name !== "GAS-PE" || k !== "natural_gas")).map((k) => [k, pipeTypeFittings(t, k)]));
+      const fittings = Object.fromEntries(r9Kinds.filter((k) => pipeTypeMismatch(t, k) === null && (was.name !== "GAS-PE" || k !== "natural_gas")).map((k) => [k, pipeTypeFittings(t, k)]));
       expect({ name: t.name, fittings: JSON.parse(JSON.stringify(fittings)) as unknown }).toEqual({ name: t.name, fittings: was.fittings });
     }
     // Round 9 found the first product stored as "sdr11" (CPVC, water) for a PE gas type; the product is now found by material and spec.

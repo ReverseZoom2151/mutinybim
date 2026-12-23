@@ -19,12 +19,12 @@ export const ELECTRICAL_PLACE_TYPES = {
   occ_sensor: 'builtin:occupancy-sensor-ceiling@1',
   daylight_sensor: 'builtin:daylight-sensor@1',
   junction_box: 'builtin:junction-box-4sq@1',
-  equipment_1p: 'builtin:equipment-connection-1p@1',
-  equipment_2p: 'builtin:equipment-connection-2p@1',
-  equipment_3p: 'builtin:equipment-connection-3p@1',
+  equipment_1p: 'builtin:equipment-connection-1p@2',
+  equipment_2p: 'builtin:equipment-connection-2p@2',
+  equipment_3p: 'builtin:equipment-connection-3p@2',
   panel_208: 'builtin:panelboard-225@1',
-  panel_480: 'builtin:panelboard-225-480@1',
-  switchboard: 'builtin:switchboard-800-480@1',
+  panel_480: 'builtin:panelboard-225-480@3',
+  switchboard: 'builtin:switchboard-800-480@3',
   transformer: 'builtin:transformer-75kva@1',
   receptacle_quad: 'builtin:quad-receptacle@1',
   receptacle_gfci: 'builtin:gfci-receptacle@1',
@@ -37,9 +37,9 @@ export const ELECTRICAL_PLACE_TYPES = {
   linear_pendant: 'builtin:linear-pendant-led@1',
   exit_combo: 'builtin:exit-combo-wall-pack@1',
   exterior_wall_pack: 'builtin:exterior-wall-pack-led@1',
-  panel_208_mcb: 'builtin:panelboard-225-mcb@1',
-  panel_480_mcb: 'builtin:panelboard-225-480-mcb@1',
-  panel_unit: 'builtin:panelboard-125-208-1ph@1',
+  panel_208_mcb: 'builtin:panelboard-225-mcb@3',
+  panel_480_mcb: 'builtin:panelboard-225-480-mcb@3',
+  panel_unit: 'builtin:panelboard-125-208-1ph@3',
   switchboard_sections: 'builtin:switchboard-sections-1600-480@1',
   transformer_45: 'builtin:transformer-45kva@1',
   transformer_112: 'builtin:transformer-112_5kva@1',
@@ -351,7 +351,9 @@ export function electricalTab(e: ElectricalRibbon, select: RibbonGroup): RibbonT
                         ? '3D: Simple fc'
                         : e.photometrics3d.mode === 'surfaces'
                           ? '3D: Surfaces'
-                          : '3D: Egress fc',
+                          : e.photometrics3d.mode === 'site'
+                            ? '3D: Site fc'
+                            : '3D: Egress fc',
                 icon: Sun,
                 description: 'Toggle 3D photometric heatmaps (Detailed, Simplified, Task Surfaces & 3D Stairs, Emergency Egress) or render live luminaire lighting in Evening, Night, and Blackout modes',
                 keywords: ['photometrics', 'heatmap', 'footcandles', 'egress', 'illuminance', 'ies', '3d', 'night', 'evening', 'blackout', 'surfaces', 'stairs'],
@@ -367,6 +369,7 @@ export function electricalTab(e: ElectricalRibbon, select: RibbonGroup): RibbonT
                   { id: 'photometrics-3d-simplified', label: 'Normal fc (Simplified space plane)', icon: LayoutGrid, description: 'Clean empty-room 30" workplane heatmap (80/50/20 defaults, ignores furniture)', pressed: e.photometrics3d.mode === 'normal_simplified', disabledReason: e.photometrics3d.blocked, run: () => e.photometrics3d?.setMode('normal_simplified'), testId: 'ribbon-electrical-photometrics-3d-simplified' },
                   { id: 'photometrics-3d-surfaces', label: 'Task surfaces & 3D stairs', icon: Layers, description: 'Fine 1 ft grid directly on kitchen countertops, islands, worktables, vanities & rising 3D stair treads', pressed: e.photometrics3d.mode === 'surfaces', disabledReason: e.photometrics3d.blocked, run: () => e.photometrics3d?.setMode('surfaces'), testId: 'ribbon-electrical-photometrics-3d-surfaces' },
                   { id: 'photometrics-3d-egress', label: 'Emergency egress (NFPA 101 + 3D stairs)', icon: BatteryCharging, description: 'Pass/fail floor-plane & 3D stair tread emergency egress heatmap per NFPA 101 §7.9.2.1', pressed: e.photometrics3d.mode === 'egress', disabledReason: e.photometrics3d.blocked, run: () => e.photometrics3d?.setMode('egress'), testId: 'ribbon-electrical-photometrics-3d-egress' },
+                  { id: 'photometrics-3d-site', label: 'Exterior site (IES RP-8 / Dark-Sky)', icon: Sun, description: 'Exterior parking lot, drive aisle & sidewalk footcandle heatmap with 3D building shadows', pressed: e.photometrics3d.mode === 'site', disabledReason: e.photometrics3d.blocked, run: () => e.photometrics3d?.setMode('site'), testId: 'ribbon-electrical-photometrics-3d-site' },
                   ...(e.photometrics3d.setLightingPreset
                     ? [
                         { id: 'photometrics-3d-render-evening', label: 'Render: Evening dusk (Normal lights)', icon: Sunset, description: 'Blue-hour twilight with normal luminaires ON (emergency-only combo heads OFF)', pressed: e.photometrics3d.lightingPreset === 'evening', disabledReason: e.photometrics3d.blocked, run: () => e.photometrics3d?.setLightingPreset?.('evening'), testId: 'ribbon-electrical-render-evening' },

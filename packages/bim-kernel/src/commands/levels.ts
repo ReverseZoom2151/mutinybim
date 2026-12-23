@@ -5,10 +5,11 @@ import { GLOBAL_PARTITION } from "../partition";
 import { draftElements, elementValues } from "../store";
 import { modelLevels, normalizeLevelName } from "../levels";
 import { asElementId, type BimElement, type ElementId, type Level, type LevelSource, type ModelState } from "../types";
-import { feetInches } from "../drawing/sheet";
+import { lengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { tiedHeightMm, tiedToAny, topTieOf, withTiedHeight } from "../placement/top-tie";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { peerReads } from "../elements/feature";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /** How a refusal names an element: its kind and id (wall arch-wall-3). */
 const elementLabel = (el: BimElement): string => `${el.kind.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())} ${el.id}`;
@@ -19,7 +20,8 @@ const elementLabel = (el: BimElement): string => `${el.kind.replace(/_/g, " ").r
  * - update_level: rename a level and/or move its elevation. Everything on the
  *   level goes with it (parts and runs store their heights relative to it),
  *   and every element, plan and schedule that names the level follows a
- *   rename.
+ *   rename. It also marks a level a building story or a datum
+ *   (`buildingStory`), over what its name says.
  * - sync_levels: make the model's levels match a linked model's storeys in
  *   one change. A storey already made into a level updates it (moved or
  *   renamed by the architect); a level a person made for the same floor (same
@@ -43,7 +45,7 @@ const SAME_FLOOR_MM = 5;
 /** Changes smaller than this are not moves (a storey's elevation is rounded to its export's unit). */
 const MOVE_EPS_MM = 0.5;
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const nameSchema = z.string().trim().min(1).max(40);
 const elevationSchema = z.number().finite().min(-1_000_000).max(1_000_000);
 
@@ -53,6 +55,13 @@ export const levelCommandSchemas = [
     levelId: idSchema,
     name: nameSchema.optional(),
     elevationMm: elevationSchema.optional(),
+    /**
+     * Whether the level is an occupied building story (true) or a reference
+     * datum (false: a ceiling, beam underside, top of steel, roof bearing);
+     * null goes back to reading it from the name. Risers are cut, and their
+     * pieces filed, at building stories only. Needs `levels:building-story`.
+     */
+    buildingStory: z.boolean().nullable().optional(),
   }),
   z.object({
     type: z.literal("sync_levels"),
@@ -89,6 +98,9 @@ export const levelCommandSchemas = [
 export type LevelCommand = z.infer<(typeof levelCommandSchemas)[number]>;
 export type SyncLevelsCommand = Extract<LevelCommand, { type: "sync_levels" }>;
 export type SyncStorey = SyncLevelsCommand["storeys"][number];
+
+/** Peers that take `buildingStory` on `update_level` (an older peer would drop it). */
+export const LEVELS_BUILDING_STORY_FEATURE = "levels:building-story";
 
 /** Peers that store a starter level (`ensure_starter_level`, `Level.starter`). */
 export const LEVELS_STARTER_FEATURE = "levels:starter";
@@ -255,7 +267,7 @@ function standsOn(el: BimElement, levelId: ElementId): boolean {
 }
 
 /** A copy of an element that named the level by `from`, naming it `to` instead; null when it doesn't name it. */
-function renamedOn(el: BimElement, from: string, to: string): BimElement | null {
+export function renameLevelReferences(el: BimElement, from: string, to: string): BimElement | null {
   let next: BimElement | null = null;
   if (el.partition && el.partition.level === from && el.partition !== GLOBAL_PARTITION) next = { ...el, partition: { ...el.partition, level: to } };
   if (el.kind === "view" && el.props) {
@@ -275,6 +287,8 @@ interface LevelChange {
   readonly name: string;
   readonly elevationMm: number;
   readonly source?: LevelSource;
+  /** Undefined: keep; null: back to the name; a boolean: set. */
+  readonly buildingStory?: boolean | null;
 }
 
 /**
@@ -342,7 +356,7 @@ function applyLevelChanges(reader: TrackedReader, working: Record<string, BimEle
       for (const el of all) {
         if (el.id === c.level.id) continue;
         const current = working[el.id] ?? el;
-        const next = renamedOn(current, from, c.name);
+        const next = renameLevelReferences(current, from, c.name);
         if (!next) continue;
         reader.get(el.id);
         working[el.id] = next;
@@ -350,12 +364,15 @@ function applyLevelChanges(reader: TrackedReader, working: Record<string, BimEle
       }
     }
     // A level a person renamed, moved or tied to the architect's floor is theirs now, no longer a starter.
-    const { starter: _starter, ...kept } = c.level;
-    const level: Level = { ...kept, name: c.name, elevationMm: round(c.elevationMm), ...(c.source ? { source: c.source } : {}) };
+    const { starter: _starter, buildingStory: storyBefore, ...kept } = c.level;
+    const story = c.buildingStory === undefined ? storyBefore : (c.buildingStory ?? undefined);
+    const level: Level = { ...kept, name: c.name, elevationMm: round(c.elevationMm), ...(c.source ? { source: c.source } : {}), ...(story !== undefined ? { buildingStory: story } : {}) };
     working[level.id] = level;
     touched.push(level.id);
     if (c.name !== from) authored.push({ elementId: level.id, field: "name", value: c.name });
     if (Math.abs(c.elevationMm - c.level.elevationMm) >= MOVE_EPS_MM) authored.push({ elementId: level.id, field: "elevationMm", value: level.elevationMm });
+    // Going back to the name (null) is no explicit value, so only a set story or datum is authored.
+    if (story !== storyBefore && story !== undefined) authored.push({ elementId: level.id, field: "buildingStory", value: story });
   }
   return { touched: [...new Set(touched)], authored };
 }
@@ -377,9 +394,16 @@ function updateLevel(model: ModelState, command: Extract<LevelCommand, { type: "
       refuse("already_exists", `There is already a level named ${clash.name}`, [clash.id]);
     }
   }
-  if (name === target.name && Math.abs(elevationMm - target.elevationMm) < MOVE_EPS_MM) refuse("invalid_value", `${target.name} is already called that, at that height`, [target.id]);
+  const story = command.buildingStory;
+  if (story !== undefined && !peerReads(LEVELS_BUILDING_STORY_FEATURE)) {
+    refuse("invalid_value", `${target.name} can't be marked a building story or a datum yet: the model server this model is open on is an older version. Try again once the server is updated`, [target.id]);
+  }
+  const storyChanges = story !== undefined && (story ?? undefined) !== target.buildingStory;
+  if (name === target.name && Math.abs(elevationMm - target.elevationMm) < MOVE_EPS_MM && !storyChanges) {
+    refuse("invalid_value", story !== undefined ? `${target.name} is already ${story === null ? "read from its name" : story ? "a building story" : "a datum"}, called that, at that height` : `${target.name} is already called that, at that height`, [target.id]);
+  }
   const working = draftElements(model.elements);
-  const { touched, authored } = applyLevelChanges(reader, working, [{ level: target, name, elevationMm }]);
+  const { touched, authored } = applyLevelChanges(reader, working, [{ level: target, name, elevationMm, ...(story !== undefined ? { buildingStory: story } : {}) }]);
   return finish(reader, working, touched, authored, intentsOf(authored));
 }
 
@@ -414,9 +438,10 @@ function syncLevels(model: ModelState, command: SyncLevelsCommand): ExecuteResul
     working[level.id] = level;
     touched.push(level.id);
   }
+  const units = unitSystemOf(model);
   const summary = [
-    ...plan.rows.filter((r) => r.action === "add").map((r) => `Added ${r.name} at ${levelHeightLabel(r.elevationMm)}`),
-    ...plan.rows.filter((r) => r.action === "update" || r.action === "match").map((r) => describeChange(r)),
+    ...plan.rows.filter((r) => r.action === "add").map((r) => `Added ${r.name} at ${levelHeightLabel(r.elevationMm, units)}`),
+    ...plan.rows.filter((r) => r.action === "update" || r.action === "match").map((r) => describeChange(r, units)),
     ...plan.orphaned.map((o) => `${o.name} is no longer in the linked model; it was kept`),
   ];
   return finish(reader, working, touched, authored, intentsOf(authored), summary.length > 0 ? { summary } : {});
@@ -462,12 +487,12 @@ function setLevelLinkedStorey(model: ModelState, command: Extract<LevelCommand, 
   return finish(reader, working, [level.id], authored, intentsOf(authored), { summary: [summary] });
 }
 
-function describeChange(row: LevelSyncRow): string {
+function describeChange(row: LevelSyncRow, units: UnitSystem): string {
   const before = row.before;
-  if (!before) return `${row.name} at ${levelHeightLabel(row.elevationMm)}`;
+  if (!before) return `${row.name} at ${levelHeightLabel(row.elevationMm, units)}`;
   const renamed = before.name !== row.name;
   const moved = Math.abs(before.elevationMm - row.elevationMm) >= MOVE_EPS_MM;
-  const move = `from ${levelHeightLabel(before.elevationMm)} to ${levelHeightLabel(row.elevationMm)}`;
+  const move = `from ${levelHeightLabel(before.elevationMm, units)} to ${levelHeightLabel(row.elevationMm, units)}`;
   if (renamed && moved) return `Renamed ${before.name} to ${row.name} and moved it ${move}`;
   if (renamed) return `Renamed ${before.name} to ${row.name}`;
   if (moved) return `Moved ${row.name} ${move}`;
@@ -475,8 +500,8 @@ function describeChange(row: LevelSyncRow): string {
 }
 
 /** A level height for summaries: 14'-6", and -4'-0" below project zero. */
-export function levelHeightLabel(mm: number): string {
-  return `${mm < 0 ? "-" : ""}${feetInches(mm)}`;
+export function levelHeightLabel(mm: number, units?: UnitSystem): string {
+  return lengthText(mm, units);
 }
 
 export function executeLevelCommand(model: ModelState, command: LevelCommand): ExecuteResult {

@@ -1,6 +1,7 @@
 import type { Measure } from "@permitzip/bim-units";
 import type { Changeset } from "../../changeset";
 import type { ModelState } from "../../types";
+import { cellAt, rebuildColumn } from "./column-values";
 import type { CellValue, ColumnId, ColumnValues, RowHighlight, RowKey, RowPatch, RowSet, ScheduleChange } from "./types";
 
 /**
@@ -9,22 +10,45 @@ import type { CellValue, ColumnId, ColumnValues, RowHighlight, RowKey, RowPatch,
  * `buildRowSet(after)`; the engine's property test holds it to that.
  */
 
-function cellAt(col: ColumnValues, i: number): CellValue {
-  if (col.type === "quantity") {
-    const v = col.values[i] ?? Number.NaN;
-    return Number.isNaN(v) ? null : v;
+function patchVaryingInPlace(
+  before: ReadonlyMap<ColumnId, ReadonlySet<RowKey>> | undefined,
+  upserts: readonly RowPatch["upserts"][number][],
+): Map<ColumnId, Set<RowKey>> | undefined {
+  if (!before && !upserts.some((u) => u.varying !== undefined && u.varying.length > 0)) return undefined;
+  let next: Map<ColumnId, Set<RowKey>> | undefined = before ? new Map([...before].map(([col, set]) => [col, new Set(set)])) : undefined;
+  for (const u of upserts) {
+    if (u.varying === undefined) continue;
+    if (next) for (const set of next.values()) set.delete(u.rowKey);
+    for (const col of u.varying) {
+      next ??= new Map();
+      let set = next.get(col);
+      if (!set) next.set(col, (set = new Set()));
+      set.add(u.rowKey);
+    }
   }
-  if (col.type === "boolean") {
-    const v = col.values[i] ?? -1;
-    return v === -1 ? null : v === 1;
-  }
-  return col.values[i] ?? null;
+  if (next) for (const [col, set] of next) if (set.size === 0) next.delete(col);
+  return next && next.size > 0 ? next : undefined;
 }
 
-function rebuildColumn(col: ColumnValues, cells: readonly CellValue[]): ColumnValues {
-  if (col.type === "quantity") return { type: "quantity", kind: col.kind, values: Float64Array.from(cells, (c) => (typeof c === "number" ? c : Number.NaN)) };
-  if (col.type === "boolean") return { type: "boolean", values: Int8Array.from(cells, (c) => (c === true ? 1 : c === false ? 0 : -1)) };
-  return { type: "text", values: cells.map((c) => (c === null ? null : String(c))) };
+function rebuildVarying(
+  before: ReadonlyMap<ColumnId, ReadonlySet<RowKey>> | undefined,
+  order: readonly RowKey[],
+  upserts: ReadonlyMap<RowKey, RowPatch["upserts"][number]>,
+): Map<ColumnId, Set<RowKey>> | undefined {
+  const cols = new Set<ColumnId>([...(before?.keys() ?? []), ...[...upserts.values()].flatMap((u) => u.varying ?? [])]);
+  if (cols.size === 0) return undefined;
+  const next = new Map<ColumnId, Set<RowKey>>();
+  for (const col of cols) {
+    const prev = before?.get(col);
+    const set = new Set<RowKey>();
+    for (const k of order) {
+      const u = upserts.get(k);
+      const isVarying = u ? (u.varying !== undefined ? u.varying.includes(col) : false) : (prev?.has(k) ?? false);
+      if (isVarying) set.add(k);
+    }
+    if (set.size > 0) next.set(col, set);
+  }
+  return next.size > 0 ? next : undefined;
 }
 
 /** Rows stay where they are (no order, no removes, every upsert already present): copy each column and write the upserted cells. */
@@ -92,7 +116,7 @@ function patchInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
     for (const u of patch.upserts) {
       for (const [col, h] of Object.entries(u.highlights ?? {})) {
         let m = next.get(col);
-        if (!m) next.set(col, (m = new Map()));
+        if (!m) next.set(col, (m = new Map<RowKey, RowHighlight>()));
         if (h && !m.has(u.rowKey)) return null;
         if (h) m.set(u.rowKey, h);
         else m.delete(u.rowKey);
@@ -110,6 +134,7 @@ function patchInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
   });
   const totals = patch.totals ? new Map<ColumnId, Measure | null>(Object.entries(patch.totals)) : rows.totals;
   const groups = patch.groups ?? rows.groups;
+  const varying = patchVaryingInPlace(rows.varying, patch.upserts);
   return {
     viewId: rows.viewId,
     revision: patch.toRevision,
@@ -123,6 +148,7 @@ function patchInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
     ...(totals ? { totals } : {}),
     ...(groups ? { groups } : {}),
     ...(rowElementIds ? { rowElementIds } : {}),
+    ...(varying ? { varying } : {}),
   };
 }
 
@@ -172,7 +198,7 @@ function applyInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
     for (const [col, h] of Object.entries(u.highlights ?? {})) {
       highlights ??= new Map();
       let m = highlights.get(col);
-      if (!m) highlights.set(col, (m = new Map()));
+      if (!m) highlights.set(col, (m = new Map<RowKey, RowHighlight>()));
       if (h) m.set(u.rowKey, h);
       else m.delete(u.rowKey);
     }
@@ -188,6 +214,7 @@ function applyInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
   });
   const totals = patch.totals ? new Map<ColumnId, Measure | null>(Object.entries(patch.totals)) : rows.totals;
   const groups = patch.groups ?? rows.groups;
+  const varying = patchVaryingInPlace(rows.varying, patch.upserts);
   return {
     viewId: rows.viewId,
     revision: patch.toRevision,
@@ -201,6 +228,7 @@ function applyInPlace(rows: RowSet, patch: RowPatch): RowSet | null {
     ...(totals ? { totals } : {}),
     ...(groups ? { groups } : {}),
     ...(rowElementIds ? { rowElementIds } : {}),
+    ...(varying ? { varying } : {}),
   };
 }
 
@@ -268,6 +296,7 @@ export function applyRowPatch(rows: RowSet, patch: RowPatch): RowSet {
   const rowElementIds = rows.rowElementIds ? order.map((k) => upserts.get(k)?.elementIds ?? rows.rowElementIds?.[indexOf.get(k) ?? -1] ?? [k]) : undefined;
   const totals = patch.totals ? new Map<ColumnId, Measure | null>(Object.entries(patch.totals)) : rows.totals;
   const groups = patch.groups ?? rows.groups;
+  const varying = rebuildVarying(rows.varying, order, upserts);
   return {
     viewId: rows.viewId,
     revision: patch.toRevision,
@@ -281,6 +310,7 @@ export function applyRowPatch(rows: RowSet, patch: RowPatch): RowSet {
     ...(totals ? { totals } : {}),
     ...(groups ? { groups } : {}),
     ...(rowElementIds ? { rowElementIds } : {}),
+    ...(varying ? { varying } : {}),
   };
 }
 

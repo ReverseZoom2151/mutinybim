@@ -31,6 +31,10 @@ export interface ModelEditBridge {
   selectBox(ids: readonly string[], mode: BoxMode): string
   /** One move in the model. `delta.z` moves parts up or down; returns the model's refusal, or null. */
   moveBy(ids: readonly string[], delta: RunPoint): string | null
+  /** Arrow-key / PageUp / PageDown nudge along a view-projected unit model axis. Returns the status hint. */
+  nudge?(ids: readonly string[], key: 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown', big: boolean, axis?: RunPoint): string
+  /** Cancel an in-flight arrow-key nudge preview (Esc). Returns true when one was active. */
+  cancelNudge?(): boolean
   /** Any other edit a drawing makes (a level dragged or renamed in a section), with an Undo toast. Returns the model's refusal, or null. */
   submit(command: Command, undoLabel: string): string | null
   /** Routed duct and pipe: drag a piece, an open end or an elbow, through the session's `drag_run`, as in the 3D view. */
@@ -39,6 +43,8 @@ export interface ModelEditBridge {
   readonly tools: RouteSplitBridge
   /** The status line under the ribbon. */
   hint(text: string | null): void
+  /** The status shared with other layers and the host, when available. */
+  readonly hintRef?: { current: string | null }
   /** Esc with nothing left to back out of: leave the model tool for Select, as the "Esc to stop" hint says. */
   stopTool?(): void
   /** The selected piece's "+" picked on the drawing: route on from that open end, make the elbow a tee, or start from a part's connector, as in the 3D view. */

@@ -2,11 +2,32 @@ import { defineExtensionPoint } from "../packs/contract";
 import { firstPartyStoredOwner } from "../packs/first-party/manifests";
 import { activePackSet } from "../packs/scope";
 import { packNotLoadedMessage } from "../packs/set";
-import type { ModelState } from "../types";
+import { elementsOfKind } from "../store";
+import type { ElementId, ModelSettings, ModelState } from "../types";
 import type { BlockTableKind, BlockTableSpec } from "./table-spec";
 import type { RenderedBlock } from "./types";
 import { renderKeynotesTable } from "../annotation/keynotes";
 import { renderLegendTable } from "../drawing/legend-block";
+import { renderSpecSheetBlock } from "../drawing/spec-sheet";
+
+/**
+ * Optional metadata linking a computed sheet table block to the editable
+ * schedule view(s) that back it, so double-clicking the table on a sheet or
+ * clicking its inspector action opens the live spreadsheet grid directly.
+ */
+export interface BlockTableEditableSchedule {
+  /** Candidate schedule view names to match in the model (case-insensitive, priority order). */
+  readonly matchNames: readonly string[];
+  /** Human-readable label shown in tooltips and action buttons. */
+  readonly label: string;
+}
+
+/**
+ * The model a computed table reads: its elements, and its settings, so the
+ * table prints in the model's units (`unitSystemOf(model)`, `displayProfileOf(model)`).
+ * A caller that holds only elements gets imperial, the default.
+ */
+export type BlockTableModel = Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> };
 
 /**
  * What renders one computed table kind on a field block (v1), from the pack
@@ -16,7 +37,9 @@ import { renderLegendTable } from "../drawing/legend-block";
 export interface BlockTableDef {
   readonly kind: string;
   readonly title: string;
-  render(model: Pick<ModelState, "elements">, table: BlockTableSpec): RenderedBlock;
+  /** Optional editable schedule view backing this sheet table (double-click / quick-edit target). */
+  readonly editableSchedule?: BlockTableEditableSchedule;
+  render(model: BlockTableModel, table: BlockTableSpec): RenderedBlock;
 }
 
 export const BLOCK_TABLE_POINT = defineExtensionPoint<BlockTableDef>({ id: "kernel.block_table", version: 1, label: "Block tables", idOf: (t) => t.kind, namespaced: false });
@@ -27,10 +50,11 @@ function tableDef(kind: string): BlockTableDef | null {
 }
 
 /** A computed table's value (table-spec.ts): its kind's renderer in the set in force; with none, it says which add-on is missing. */
-export function renderTableBlock(model: Pick<ModelState, "elements">, table: BlockTableSpec): RenderedBlock {
-  // Keynotes and live legends are the kernel's own (every trade's); the other kinds belong to their add-ons.
+export function renderTableBlock(model: BlockTableModel, table: BlockTableSpec): RenderedBlock {
+  // Keynotes, live legends, and multi-column spec sheets are the kernel's own (every trade's); the other kinds belong to their add-ons.
   if (table.kind === "keynotes") return renderKeynotesTable(model, table);
   if (table.kind === "legend") return renderLegendTable(model, table);
+  if (table.kind === "spec_sheet") return renderSpecSheetBlock(table);
   const def = tableDef(table.kind);
   if (def) return def.render(model, table);
   const owner = firstPartyStoredOwner("table", table.kind);
@@ -42,5 +66,31 @@ export function renderTableBlock(model: Pick<ModelState, "elements">, table: Blo
 export function blockTableTitle(kind: BlockTableKind): string {
   if (kind === "keynotes") return "KEYNOTES";
   if (kind === "legend") return "LEGEND";
+  if (kind === "spec_sheet") return "SPECIFICATIONS";
   return tableDef(kind)?.title ?? kind.toUpperCase();
+}
+
+/** Editable schedule metadata declared by the pack that owns `kind`, if any. */
+export function blockTableEditableSchedule(kind: string): BlockTableEditableSchedule | null {
+  return tableDef(kind)?.editableSchedule ?? null;
+}
+
+/**
+ * Resolves the live editable schedule view in `model` that backs a placed
+ * block table of `kind` (matching `editableSchedule.matchNames` in priority
+ * order, case-insensitively). Returns null when no schedule view matches.
+ */
+export function resolveBlockTableScheduleView(
+  model: Pick<ModelState, "elements">,
+  kind: string,
+): { readonly viewId: ElementId; readonly name: string; readonly label: string } | null {
+  const hint = blockTableEditableSchedule(kind);
+  if (!hint || hint.matchNames.length === 0) return null;
+  const schedules = elementsOfKind(model.elements, "view").filter((v) => !v.deleted && v.viewType === "schedule");
+  for (const targetName of hint.matchNames) {
+    const want = targetName.trim().toLowerCase();
+    const match = schedules.find((v) => v.name.trim().toLowerCase() === want);
+    if (match) return { viewId: match.id, name: match.name, label: hint.label };
+  }
+  return null;
 }

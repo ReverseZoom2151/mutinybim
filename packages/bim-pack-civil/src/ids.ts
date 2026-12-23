@@ -7,6 +7,9 @@
 export const CIVIL_PACK_ID = "civil";
 
 export const CIVIL_CLASS = {
+  waterBody: "civil.water_body",
+  siteSurface: "civil.site_surface",
+  basinBase: "civil.basin_base",
   stormInlet: "civil.storm_inlet",
   manhole: "civil.manhole",
   outfall: "civil.outfall",
@@ -20,6 +23,8 @@ export const CIVIL_CLASS = {
    * (parameters are scalars).
    */
   gradingSurface: "civil.grading_surface",
+  /** An authorable 3D grading breakline / curb / pad / ADA / daylight polyline. */
+  featureLine: "civil.feature_line",
 } as const;
 export type CivilClassId = (typeof CIVIL_CLASS)[keyof typeof CIVIL_CLASS];
 

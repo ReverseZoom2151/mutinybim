@@ -1,22 +1,52 @@
 import { elementValues, type BimElement, type ModelState, type PartInstance, linksFedFrom, type ServiceLink, fieldText, resolveField, roomOf, roomText, type FieldOptions, type FormScheduleDef, formScheduleKindLabel, type FormColumn, type ScheduleSource, type FormNote, type FormScheduleDefinition, type EvaluatedForm, type FormAlign, type FormGrid, formScheduleSupport } from "@permitzip/bim-kernel";
 import type { LinkLoad, NodeLoads } from "../connections/engine";
-import { parseLoadClass } from "../connections/loads";
+import { parseLoadClass } from "../catalog/load-classes";
 import { isCircuitableLoad, memberName, panelSchedule } from "../connections/panel";
 import { distributionOf, hotConductors, PHASE_NAMES, type DistributionInfo } from "../connections/systems";
 import { feederTypeField } from "../fields/electrical-resolver";
 import { feederTypeRows } from "../fields/feeder-types";
-import { electricalEngineFor } from "../fields/rules-registry";
+import { hasIncompleteLoad } from "../connections/engine";
+import { notTheRecordedCode } from "@permitzip/bim-calc";
+import { modelCodeOutsideNec } from "../connections/recorded-code";
+import { electricalEngineForNode, electricalNodeDisplayReport } from "../fields/rules-registry";
 import { CONNECTION_TYPES_TEMPLATE, EQUIPMENT_CONNECTIONS_TEMPLATE, FEEDER_TEMPLATE, LIGHTING_CONTROLS_TEMPLATE, PANEL_TEMPLATE, SWITCHBOARD_TEMPLATE } from "./distribution-templates";
 import { PHOTOMETRIC_FORM_ROWS } from "../photometrics/schedules";
+import { readControlEmergencyMode, readControlProtocol, readSwitchLeg } from "../controls/values";
 
 const { COLLATOR, cell, empty, headerOf, listForm, options, partOf, titleOf, typeOf } = formScheduleSupport;
+
+/** "Panel L1 schedule", or "MDP schedule" when there is no prefix. Blank equipment has no generated name. */
+function equipmentScheduleName(prefix: string | null): (equipmentName: string) => string | null {
+  return (equipmentName) => {
+    const name = equipmentName.trim();
+    if (!name) return null;
+    return prefix ? `${prefix} ${name} schedule` : `${name} schedule`;
+  };
+}
+
+/** The equipment token inside a generated view name, or null when the name is not one this kind made. */
+function equipmentInScheduleName(pattern: RegExp): (viewName: string) => string | null {
+  return (viewName) => {
+    const token = pattern.exec(viewName.trim())?.[1]?.trim() ?? "";
+    return token.length > 0 ? token : null;
+  };
+}
+
+const PANEL_VIEW_NAME = {
+  generated: equipmentScheduleName("Panel"),
+  equipmentIn: equipmentInScheduleName(/^panel (.+?) schedule(?: (\d+))?$/i),
+};
+const SWITCHBOARD_VIEW_NAME = {
+  generated: equipmentScheduleName(null),
+  equipmentIn: equipmentInScheduleName(/^(.+?) schedule(?: (\d+))?$/i),
+};
 
 /**
  * The distribution form schedules (panel, switchboard, feeder, connection
  * types, equipment connections): title, header values, the body grid, the
  * load summary, totals, the notes legend and the line naming the code rules
  * the demand figures come from. Loads are the aggregation engine's
- * (`electricalEngineFor(def.rules)`): connected and demand by load class from
+ * (`electricalEngineForNode`): connected and demand by load class from
  * the raw inventory below the panel, per phase, spares and spaces. Nothing
  * here adds up a load itself. Rows of `FORM_SCHEDULE_POINT` the Electrical
  * pack contributes.
@@ -81,13 +111,18 @@ function circuitDescription(elements: Elements, link: ServiceLink, fallbackToMem
 // ------------------------------------------------------------------ distribution (panel, switchboard)
 
 function summaryOf(model: Pick<ModelState, "elements">, def: FormScheduleDefinition, nodeId: string, spareCount: number, spaceCount: number) {
-  const engine = electricalEngineFor(def.rules);
-  const report = engine.report(model, nodeId);
+  // A panel that names its own demand profile, with a reason, is calculated under it whatever the schedule asks for.
+  const { report, override, refused } = electricalNodeDisplayReport(model, nodeId, def.rules);
   const s = def.template.summary;
   if (!report) return { summary: null, totals: [], footer: "" };
-  const summary = s?.loadClasses
+  // A profile can add allowances or replace modeled loads. Keep connected and phase totals physical.
+  const incomplete = hasIncompleteLoad(report);
+  const hold = report.demand.sizingHold;
+  const showDemand = !refused && !incomplete;
+  const separateBasis = kva(report.demand.connectedVa) !== kva(report.connectedVa);
+  const summary = showDemand && s?.loadClasses
     ? {
-        headings: ["LOAD CLASS", "CONNECTED (kVA)", "DEMAND FACTOR", "DEMAND (kVA)"],
+        headings: ["LOAD CLASS", separateBasis ? "BASIS (kVA)" : "CONNECTED (kVA)", hold ? "FACTOR" : "DEMAND FACTOR", hold ? "SUBTOTAL (kVA)" : "DEMAND (kVA)"],
         // An adder (largest motor +25%) has demand but no connected load of its own.
         rows: report.demand.lines.map((l) => [l.label.toUpperCase(), l.connectedVa > 0 ? kva(l.connectedVa) : "", l.connectedVa > 0 ? `${Math.round(l.factor * 1000) / 10}%` : "", kva(l.demandVa)]),
       }
@@ -95,13 +130,24 @@ function summaryOf(model: Pick<ModelState, "elements">, def: FormScheduleDefinit
   const totals: Array<{ label: string; value: string }> = [];
   if (s?.phaseTotals) for (const p of report.perPhase) totals.push({ label: `PHASE ${p.phase}`, value: `${kva(p.va)} kVA   ${amps(p.amps)}` });
   if (s?.totals) {
-    totals.push({ label: "TOTAL CONNECTED LOAD", value: `${kva(report.connectedVa)} kVA   ${amps(report.connectedA)}` });
-    totals.push({ label: "TOTAL DEMAND LOAD", value: `${kva(report.demand.demandVa)} kVA   ${amps(report.demandA)}` });
-    if (report.capacity.limitedBy) totals.push({ label: "AVAILABLE CAPACITY", value: `${amps(report.capacity.limitedBy.amps)} (${report.capacity.limitedBy.description})` });
+    totals.push({ label: incomplete ? "RECORDED LOAD ONLY" : "TOTAL CONNECTED LOAD", value: `${kva(report.connectedVa)} kVA   ${amps(report.connectedA)}` });
+    if (showDemand && separateBasis) totals.push({ label: "PROFILE BASIS", value: `${kva(report.demand.connectedVa)} kVA` });
+    if (showDemand) totals.push({ label: hold ? "INVENTORY SUBTOTAL" : "TOTAL DEMAND LOAD", value: `${kva(report.demand.demandVa)} kVA   ${amps(report.demandA)}` });
+    if (showDemand && report.capacity.limitedBy) totals.push({ label: "AVAILABLE CAPACITY", value: `${amps(report.capacity.limitedBy.amps)} (${report.capacity.limitedBy.description})` });
     totals.push({ label: "SPARES / SPACES", value: `${spareCount} / ${spaceCount}` });
   }
-  const footer = report.rules.placeholder ? "Connected loads only: no code edition chosen for demand factors" : `Demand: ${report.rules.label}`;
-  return { summary, totals, footer };
+  // A saved profile that can't be used keeps its own words (what is wrong with it), not the general no-edition line.
+  // A project recorded under a code MutinyBIM has no tables for: connected loads say so in the rules' own words, and NEC figures somebody asked for say they aren't that code's.
+  const outsideNec = modelCodeOutsideNec(model);
+  const footer = hold ? `${hold.message} ${report.rules.label}` : !report.rules.placeholder ? `Demand: ${report.rules.label}` : refused || outsideNec ? report.rules.label : "Connected loads only: no code edition chosen for demand factors";
+  const sentence = (text: string, next: string) => `${text}${/[.!?]$/.test(text) ? "" : "."} ${next}`;
+  const chosen = override ? sentence(footer, override.says) : footer;
+  const choice = outsideNec && !report.rules.placeholder
+    ? sentence(override?.used ? `Advisory comparison. ${chosen}` : chosen, notTheRecordedCode(outsideNec))
+    : chosen;
+  const warning = incomplete ? "INCOMPLETE LOADS. Verify circuits and feeders before sizing. " : "";
+  const area = report.demand.areaBasis;
+  return { summary, totals, footer: warning + (area ? `${choice} · ${area.review}` : choice) };
 }
 
 function evaluateDistribution(model: Pick<ModelState, "elements">, def: FormScheduleDefinition): EvaluatedForm {
@@ -115,7 +161,7 @@ function evaluateDistribution(model: Pick<ModelState, "elements">, def: FormSche
   if (!info) return empty(def, formScheduleKindLabel(def.kind).toUpperCase(), `${part.mark || "This part"} is not a panel, switchboard or transformer any more, so it has no schedule.`);
   const title = titleOf(model, def, id, opts);
   const header = headerOf(model, def, id, opts);
-  const loads = electricalEngineFor(def.rules).loads(model, id);
+  const loads = electricalEngineForNode(def.rules, model, id).engine.loads(model, id);
   // The engine hands back the same node loads while nothing on the panel's circuits changed, so neither did its body.
   const known = bodies.get(def);
   const body = known && loads && known.loads === loads ? known.body : distributionBody(model, def, id, info, loads);
@@ -140,6 +186,7 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
   const spareCount = links.filter((l) => l.role === "branch" && l.members.length === 0).length;
   const linkValue = (link: ServiceLink, path: string): string => {
     if (path === "notes") return noteMarks(model, link, def.template.notes, opts);
+    if ((path === "load" || path === "load_va" || path === "load_kva") && byLink.get(link.id)?.incomplete) return "?";
     if (path === "description") return circuitDescription(elements, link, def.template.body.layout === "slots");
     return resolveField(model.elements, link.id, path, opts).text;
   };
@@ -180,6 +227,7 @@ function distributionBody(model: Pick<ModelState, "elements">, def: FormSchedule
       if (!s || !circuit || s.phase !== name) return "";
       const l = byLink.get(circuit.linkId);
       if (!l) return "";
+      if (l.incomplete) return "?";
       const idx = PHASE_NAMES.indexOf(name);
       const onPhase = circuit.positions.filter((x) => schedule?.slots[x - 1]?.phase === name).length || 1;
       return kva((l.inventory.perPhase[idx] ?? 0) / onPhase);
@@ -302,7 +350,7 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
     if (!t) continue;
     const cat = t.definition.category;
     if (cat !== "lighting_fixture" && cat !== "electrical_device") continue;
-    const leg = typeof el.values.switch_leg === "string" ? el.values.switch_leg.trim().toLowerCase() : "";
+    const leg = readSwitchLeg(el);
     const isCtrl = cat === "electrical_device" && /(switch|dimmer|sensor|photocell|time clock|relay pack)/i.test(t.definition.familyName);
     if (leg) {
       const bucket = byLeg.get(leg) ?? { controllers: [], loads: [] };
@@ -310,9 +358,7 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
       else bucket.loads.push(el);
       byLeg.set(leg, bucket);
     } else if (cat === "lighting_fixture") {
-      const emMode = el.values.emergency_mode ?? t.definition.typeValues.emergency_mode;
-      const emFlag = el.values.emergency ?? t.definition.typeValues.emergency;
-      if (emMode === "unswitched" || (emMode !== "none" && emMode !== "switched" && emFlag === true)) {
+      if (readControlEmergencyMode(el, t) === "unswitched") {
         unswitchedEm.push(el);
       }
     }
@@ -351,15 +397,13 @@ function evaluateLightingControls(model: Pick<ModelState, "elements">, def: Form
       if (/daylight/i.test(fam)) hasDaylight = true;
       if (/dimmer/i.test(fam)) hasDimmer = true;
       if (/three-way|four-way/i.test(fam)) hasThreeWay = true;
-      const pr = p.values.control_type ?? t?.definition.typeValues.control_type;
-      if (typeof pr === "string" && pr.trim()) {
-        const norm = pr.trim().toLowerCase();
+      const norm = readControlProtocol(p, t);
+      if (norm) {
         if (!protocol || (protocol === "line_voltage" && norm !== "line_voltage")) protocol = norm;
       }
-      const emMode = p.values.emergency_mode ?? t?.definition.typeValues.emergency_mode;
-      const emFlag = p.values.emergency ?? t?.definition.typeValues.emergency;
+      const emMode = readControlEmergencyMode(p, t);
       if (emMode === "switched") hasSwitched = true;
-      else if (emMode === "unswitched" || (emMode !== "none" && emFlag === true)) hasUnswitched = true;
+      else if (emMode === "unswitched") hasUnswitched = true;
     }
     const protocolText = isUnswitchedEm ? "Constant Hot" : (CONTROL_PROTOCOL_NAMES[protocol || "line_voltage"] ?? (protocol || "Line Voltage"));
     const emText = hasSwitched ? "Switched EM (UL 924)" : hasUnswitched ? "Unswitched EM" : "Normal";
@@ -407,8 +451,8 @@ const LIGHTING_AND_CONTROLS: ScheduleSource = { kind: "classes", classes: ["mep.
 const DISTRIBUTION = "panel or switchboard";
 
 export const DISTRIBUTION_FORM_ROWS: readonly FormScheduleDef[] = [
-  { kind: "panel", evaluate: evaluateDistribution, label: "Panel schedule", template: PANEL_TEMPLATE, boundTo: DISTRIBUTION, source: CIRCUITS, order: 10 },
-  { kind: "switchboard", evaluate: evaluateDistribution, label: "Switchboard schedule", template: SWITCHBOARD_TEMPLATE, boundTo: DISTRIBUTION, source: CIRCUITS, order: 20 },
+  { kind: "panel", evaluate: evaluateDistribution, label: "Panel schedule", template: PANEL_TEMPLATE, boundTo: DISTRIBUTION, source: CIRCUITS, order: 10, viewName: PANEL_VIEW_NAME },
+  { kind: "switchboard", evaluate: evaluateDistribution, label: "Switchboard schedule", template: SWITCHBOARD_TEMPLATE, boundTo: DISTRIBUTION, source: CIRCUITS, order: 20, viewName: SWITCHBOARD_VIEW_NAME },
   { kind: "feeder", evaluate: evaluateFeeders, label: "Feeder schedule", template: FEEDER_TEMPLATE, source: CIRCUITS, order: 30 },
   { kind: "connection_types", evaluate: evaluateParts, label: "Electrical connection type schedule", template: CONNECTION_TYPES_TEMPLATE, source: { kind: "catalog", catalog: "part_types" }, order: 40 },
   { kind: "equipment_connections", evaluate: evaluateParts, label: "Equipment connection schedule", template: EQUIPMENT_CONNECTIONS_TEMPLATE, source: EQUIPMENT, order: 50 },

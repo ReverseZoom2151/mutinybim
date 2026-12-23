@@ -4,6 +4,9 @@
  * one, restart an interrupted one from clean). Pure: the caller reads files.
  */
 
+import { artifactExpectations, type ArtifactExpectation } from "./artifacts";
+import { requiredCheckIds } from "./reps";
+
 /** One line of the request set. Fields the runner doesn't read are carried as they are. */
 export interface BenchRequest {
   readonly id: string;
@@ -19,7 +22,20 @@ export interface BenchRequest {
   readonly expected_outcome?: string;
   readonly applies_edit?: boolean;
   readonly notes?: string;
+  readonly artifact_expectations?: readonly ArtifactExpectation[];
+  readonly require_unchanged_model?: boolean;
   readonly [field: string]: unknown;
+}
+
+/** Preserve the original output requirements when the first trace event cannot be read. */
+export function summaryRequest(request: BenchRequest) {
+  return {
+    id: request.id, task: request.task, discipline: String(request.discipline ?? ""), clarity: String(request.clarity ?? ""),
+    model: request.model, setup_script: request.setup_script, text: request.request,
+    ...(request.artifact_expectations !== undefined ? { artifact_expectations: request.artifact_expectations } : {}),
+    ...(request.require_unchanged_model !== undefined ? { require_unchanged_model: request.require_unchanged_model } : {}),
+    ...(request.artifact_expectations?.length || request.require_unchanged_model ? { required_checks: requiredCheckIds(request) } : {}),
+  } as const;
 }
 
 export class RequestSetError extends Error {}
@@ -53,6 +69,11 @@ export function parseRequestSet(text: string): BenchRequest[] {
     const key = id.toLowerCase();
     if (seen.has(key)) throw new RequestSetError(`The id ${id} is in the request set twice.`);
     seen.add(key);
+    try { artifactExpectations(r.artifact_expectations); }
+    catch (error) { throw new RequestSetError(`Line ${i + 1} has invalid artifact expectations: ${error instanceof Error ? error.message : String(error)}`); }
+    if (r.require_unchanged_model !== undefined && typeof r.require_unchanged_model !== "boolean") {
+      throw new RequestSetError(`Line ${i + 1}: require_unchanged_model must be true or false.`);
+    }
     requests.push({ ...r, setup_script: typeof r.setup_script === "string" ? r.setup_script : null } as BenchRequest);
   });
   return requests;
@@ -151,13 +172,17 @@ export interface RunOptions {
   readonly runId: string | null;
   readonly out: string | null;
   readonly requests: string | null;
+  /** What the manifest calls a request set kept outside the repository (only its hash and size are recorded otherwise). */
+  readonly requestsLabel: string | null;
   readonly approve: "auto" | "ask";
   readonly promptTemplateFile: string | null;
+  /** The folder of the wrong-element control scripts (default: controls/<version> next to the request set). */
+  readonly controls?: string | null;
 }
 
 export const RUN_USAGE =
   "usage: npm run mutinybench -- [run] --agent <noop|echo|reference|reference-stdio|name> [--agent-command '<shell command with {placeholders}>'] " +
-  "[--only <id,id>] [--task <task,task>] [--repeat N] [--jobs N] [--time-limit <seconds>] [--run-id <id>] [--out <dir>] [--requests <file.jsonl>] [--approve auto|ask] [--prompt-template <file>]";
+  "[--only <id,id>] [--task <task,task>] [--reps N] [--jobs N] [--time-limit <seconds>] [--run-id <id>] [--out <dir>] [--requests <file.jsonl>] [--requests-label <text>] [--approve auto|ask] [--prompt-template <file>] [--controls <dir>]";
 
 function list(value: string): string[] {
   return value.split(",").map((s) => s.trim()).filter(Boolean);
@@ -175,8 +200,10 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
   let runId: string | null = null;
   let out: string | null = null;
   let requests: string | null = null;
+  let requestsLabel: string | null = null;
   let approve: RunOptions["approve"] = "auto";
   let promptTemplateFile: string | null = null;
+  let controls: string | null = null;
   const whole = (name: string, text: string, min: number): number => {
     const n = Number(text);
     if (!Number.isSafeInteger(n) || n < min) throw new Error(`${name} is a whole number, ${min} or more, not ${text}.`);
@@ -194,7 +221,7 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
       else if (arg === "--agent-command") agentCommand = value();
       else if (arg === "--only") only.push(...list(value()));
       else if (arg === "--task") task.push(...list(value()));
-      else if (arg === "--repeat") repeat = whole("--repeat", value(), 1);
+      else if (arg === "--repeat" || arg === "--reps") repeat = whole(arg, value(), 1);
       else if (arg === "--jobs") jobs = whole("--jobs", value(), 1);
       else if (arg === "--time-limit") timeLimitS = whole("--time-limit", value(), 1);
       else if (arg === "--run-id") {
@@ -202,11 +229,13 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
         if (!validFolderName(runId)) throw new Error("--run-id must be a valid folder name.");
       } else if (arg === "--out") out = value();
       else if (arg === "--requests") requests = value();
+      else if (arg === "--requests-label") requestsLabel = value();
       else if (arg === "--approve") {
         const v = value();
         if (v !== "auto" && v !== "ask") throw new Error(`--approve is auto or ask, not ${v}.`);
         approve = v;
       } else if (arg === "--prompt-template") promptTemplateFile = value();
+      else if (arg === "--controls") controls = value();
       else throw new Error(`Unknown option ${arg}.`);
     }
     if (!agent) throw new Error("Name the agent with --agent.");
@@ -214,5 +243,5 @@ export function parseRunArgs(argv: readonly string[]): RunOptions | { readonly e
   } catch (err) {
     return { error: `${err instanceof Error ? err.message : String(err)} ${RUN_USAGE}` };
   }
-  return { agent: agent as string, agentCommand, only, task, repeat, jobs, timeLimitS, runId, out, requests, approve, promptTemplateFile };
+  return { agent: agent as string, agentCommand, only, task, repeat, jobs, timeLimitS, runId, out, requests, requestsLabel, approve, promptTemplateFile, controls };
 }

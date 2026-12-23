@@ -1,8 +1,10 @@
 import { payloadDigest } from "../authorship/canonical";
+import { projectModelForAudience } from "../graph/audience-projection";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { ElementId, ModelState } from "../types";
+import type { MeshArtifactManifest } from "./mesh-manifest";
 
 /**
  * Where a model is written out (contract 1.9.0, `kernel.export_target` v1):
@@ -20,7 +22,9 @@ import type { ElementId, ModelState } from "../types";
 export type ExportScope =
   | { readonly kind: "model" }
   | { readonly kind: "level"; readonly levelId: ElementId }
-  | { readonly kind: "elements"; readonly ids: readonly ElementId[] };
+  | { readonly kind: "elements"; readonly ids: readonly ElementId[] }
+  | { readonly kind: "view"; readonly viewId: ElementId }
+  | { readonly kind: "sheet"; readonly sheetId: ElementId };
 export type ExportScopeKind = ExportScope["kind"];
 
 export interface ExportTargetInput {
@@ -32,6 +36,17 @@ export interface ExportTargetInput {
   readonly fileName?: string;
   readonly author?: string;
   readonly organization?: string;
+  /** Optional format-specific settings (for example detail level, unit, or origin centering). */
+  readonly options?: Readonly<Record<string, unknown>>;
+}
+
+/** Records a writer left out of its file, one row per kind: how many, and why in words. */
+export interface ExportSkippedKind {
+  readonly kind: string;
+  /** The kind as a person reads it ("View"). */
+  readonly label: string;
+  readonly count: number;
+  readonly reason: string;
 }
 
 export interface ExportTargetOutput {
@@ -42,6 +57,10 @@ export interface ExportTargetOutput {
   readonly warnings: readonly string[];
   /** What it wrote, counted, for the artifact row. */
   readonly counts?: Readonly<Record<string, number>>;
+  /** Present for built-in mesh targets, measured during that writer's own extraction. */
+  readonly meshManifest?: MeshArtifactManifest;
+  /** Optional: records of the model the writer did not put in the file, by kind, with the reason. */
+  readonly skipped?: readonly ExportSkippedKind[];
 }
 
 export interface ExportTargetDef<Out extends ExportTargetOutput = ExportTargetOutput> {
@@ -71,9 +90,14 @@ export interface ExportArtifactRow {
   readonly summary: string;
   readonly warnings: readonly string[];
   readonly counts: Readonly<Record<string, number>>;
+  readonly meshManifest?: MeshArtifactManifest;
+  /** What the writer left out of the file and why, when it says. */
+  readonly skipped?: readonly ExportSkippedKind[];
 }
 
-const builtins: ExportTargetDef[] = [];
+// PackSet caches combined rows by the builtin array identity. Lazy imports
+// must publish a new snapshot without changing any previously returned list.
+let builtins: readonly ExportTargetDef[] = [];
 
 /** A writer the core packages ship (IFC), registered by its package when it loads. Same rules as the import formats. */
 export function registerBuiltinExportTarget(def: ExportTargetDef): void {
@@ -81,7 +105,7 @@ export function registerBuiltinExportTarget(def: ExportTargetDef): void {
   if (had === def) return;
   if (had) throw new Error(`Export format "${def.id}" is already registered by another writer`);
   if (def.id.includes(".")) throw new Error(`Export format "${def.id}": a built-in writer's id is bare; an add-on contributes "<pack>.<name>" through EXPORT_TARGET_POINT`);
-  builtins.push(def);
+  builtins = Object.freeze([...builtins, def]);
 }
 
 export const EXPORT_TARGET_POINT = defineExtensionPoint<ExportTargetDef>({
@@ -127,26 +151,40 @@ export function exportTo(target: string, input: ExportTargetInput): ExportedArti
     const def = exportTargets().find((d) => d.id === target);
     if (!def) throw new ExportTargetError(`No writer for "${target}" on this model (it writes ${exportTargets().map((d) => d.label).join(", ") || "nothing yet"}). Nothing was written.`);
     if (!def.scopes.includes(input.scope.kind)) throw new ExportTargetError(`${def.label} writes ${def.scopes.join(" or ")}, not one ${input.scope.kind}. Nothing was written.`);
-    const out = def.write(input);
-    return {
-      bytes: out.bytes,
-      row: {
-        target: def.id,
-        targetLabel: def.label,
-        modelId: input.model.modelId,
-        revision: input.model.revision,
-        scope: input.scope,
-        fileName: out.fileName,
-        mediaType: def.mediaType,
-        byteLength: out.bytes.byteLength,
-        digest: payloadDigest(out.bytes),
-        timeStamp: input.timeStamp,
-        summary: out.summary,
-        warnings: out.warnings,
-        counts: out.counts ?? {},
-      },
-    };
+    // A file can leave the model's audience. Apply the projection before any
+    // registered writer sees the model, including writers added by other packs.
+    const model = projectModelForAudience(input.model);
+    const out = def.write(model === input.model ? input : { ...input, model });
+    return describeExport(def, input, out);
   });
+}
+
+/** Give a host-rendered file the same provenance and payload digest as synchronous export targets. */
+export function describeExport(
+  def: Pick<ExportTargetDef, "id" | "label" | "mediaType">,
+  input: ExportTargetInput,
+  out: ExportTargetOutput,
+): ExportedArtifact {
+  return {
+    bytes: out.bytes,
+    row: {
+      target: def.id,
+      targetLabel: def.label,
+      modelId: input.model.modelId,
+      revision: input.model.revision,
+      scope: input.scope,
+      fileName: out.fileName,
+      mediaType: def.mediaType,
+      byteLength: out.bytes.byteLength,
+      digest: payloadDigest(out.bytes),
+      timeStamp: input.timeStamp,
+      summary: out.summary,
+      warnings: out.warnings,
+      counts: out.counts ?? {},
+      ...(out.meshManifest ? { meshManifest: out.meshManifest } : {}),
+      ...(out.skipped ? { skipped: out.skipped } : {}),
+    },
+  };
 }
 
 /** Conformance: a writer gives the same bytes twice for one input. The problem in words, or null. */

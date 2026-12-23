@@ -139,6 +139,7 @@ function forkTable(table: SlotTable, cut: number): SlotTable {
 
 class ElementStore {
   private liveKeys: readonly string[] | null = null;
+  private liveValues: readonly BimElement[] | null = null;
 
   constructor(
     readonly table: SlotTable,
@@ -169,6 +170,28 @@ class ElementStore {
 
   at(slot: number): BimElement | undefined {
     return this.chunks[slot >> CHUNK_BITS]?.[slot & MASK];
+  }
+
+  values(): readonly BimElement[] {
+    if (this.liveValues) return this.liveValues;
+    const total = this.size;
+    const live = total - this.holes;
+    const out = new Array<BimElement>(live);
+    let n = 0;
+    const chunks = this.chunks;
+    const chunkCount = Math.ceil(total / CHUNK);
+    for (let c = 0; c < chunkCount; c++) {
+      const chunk = chunks[c];
+      if (!chunk) continue;
+      const limit = Math.min(CHUNK, total - (c << CHUNK_BITS));
+      for (let i = 0; i < limit; i++) {
+        const el = chunk[i];
+        if (el !== undefined) out[n++] = el;
+      }
+    }
+    if (n !== live) out.length = n;
+    this.liveValues = out;
+    return out;
   }
 
   keys(): readonly string[] {
@@ -425,7 +448,7 @@ const storeOfPlain = new WeakMap<object, ElementStore>();
 const IMMUTABLE = "Committed element records are immutable; build changes with draftElements()";
 
 const storeHandler: ProxyHandler<Elements> = {
-  get(target, key) {
+  get(target, key): unknown {
     if (typeof key === "string") {
       const v = storeOfTarget.get(target)?.get(key);
       if (v !== undefined) return v;
@@ -456,7 +479,7 @@ const storeHandler: ProxyHandler<Elements> = {
 };
 
 const draftHandler: ProxyHandler<Elements> = {
-  get(target, key) {
+  get(target, key): unknown {
     if (typeof key === "string") {
       const v = draftOfTarget.get(target)?.get(key);
       if (v !== undefined) return v;
@@ -738,17 +761,56 @@ function draftValues(draft: Draft): BimElement[] | null {
   return out;
 }
 
-/** The record's values in key order; identical to `Object.values(record)`, without per-key proxy traps. */
-export function elementValues(record: Readonly<Elements>): BimElement[] {
-  const asStore = iterableStore(record);
-  if (asStore) {
-    const out: BimElement[] = [];
-    for (let s = 0; s < asStore.size; s++) {
-      const el = asStore.at(s);
+/**
+ * The selected elements in record order, including tombstones. A committed
+ * revision already has a slot for each id. Read only those slots, ignoring
+ * holes and keys from other revisions. Preserve plain and draft key order
+ * without sealing the draft or caching a mutable record.
+ */
+export function elementsById(record: Readonly<Elements>, ids: ReadonlySet<string>): BimElement[] {
+  if (!ids.size) return [];
+  const store = iterableStore(record);
+  const out: BimElement[] = [];
+  if (!store) {
+    // A fresh snapshot has no index. One id needs no ordering. For more,
+    // walk the keys in order without loading any unrelated elements.
+    for (const key of ids.size === 1 ? ids : elementKeys(record)) {
+      if (!ids.has(key) || !Object.prototype.propertyIsEnumerable.call(record, key)) continue;
+      const el = record[key];
       if (el !== undefined) out.push(el);
     }
     return out;
   }
+  const slots: number[] = [];
+  for (const id of ids) {
+    const slot = store.slot(id);
+    if (slot !== undefined) slots.push(slot);
+  }
+  slots.sort((a, b) => a - b);
+  for (const slot of slots) {
+    const el = store.at(slot);
+    if (el !== undefined) out.push(el);
+  }
+  return out;
+}
+
+/** The record's values in key order; identical to `Object.values(record)`, without per-key proxy traps. */
+export function elementValues(record: Readonly<Elements>): BimElement[] {
+  const asStore = iterableStore(record);
+  if (asStore) return asStore.values().slice();
+  const draft = draftOfRecord.get(record);
+  if (draft) return draftValues(draft) ?? [...draft.entries()].map(([, el]) => el);
+  return Object.values(record);
+}
+
+/**
+ * Shared read-only view of the record's values in key order. Reuses the cached
+ * array on frozen `ElementStore` revisions instead of allocating a fresh copy
+ * per scan; callers MUST NOT mutate the returned array.
+ */
+export function readonlyElementValues(record: Readonly<Elements>): readonly BimElement[] {
+  const asStore = iterableStore(record);
+  if (asStore) return asStore.values();
   const draft = draftOfRecord.get(record);
   if (draft) return draftValues(draft) ?? [...draft.entries()].map(([, el]) => el);
   return Object.values(record);
@@ -871,6 +933,11 @@ export function elementEntries(record: Readonly<Elements>): Array<[string, BimEl
     return out;
   }
   return Object.entries(record);
+}
+
+/** True when `el` is present and has not been soft-deleted (`deleted: true`). */
+export function isLiveElement(el: BimElement | undefined): el is BimElement {
+  return el !== undefined && !("deleted" in el && (el as { deleted?: boolean }).deleted === true);
 }
 
 /** A real plain-object copy, for code that must hold its own mutable record. */

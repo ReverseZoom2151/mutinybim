@@ -253,6 +253,19 @@ export function connectorDomainIds(registry: ServiceRegistry = activeServiceRegi
   return registry.connectorIds;
 }
 
+/** Stored add-on domains extend the legacy routed connector union. */
+export function isMemberPort(port: { readonly domain: string }): boolean {
+  return port.domain === "member";
+}
+
+/** A declared member service may join two bearing faces without becoming a routed system.
+ * Keep it out of the system/route views and require the declaring pack at write time. */
+export function isBearingPort(port: { readonly domain: string; readonly systemKind?: string; readonly shape?: string }, registry: ServiceRegistry = activeServiceRegistry()): boolean {
+  if (!isMemberPort(port) || port.shape !== "none" || !port.systemKind) return false;
+  const row = registry.byId.get(port.systemKind);
+  return row?.connector === "member" && !row.asSystem && !row.asLoad;
+}
+
 export function isKnownSystemKind(id: string, registry: ServiceRegistry = activeServiceRegistry()): boolean {
   return registry.byId.get(id)?.asSystem === true;
 }
@@ -285,7 +298,7 @@ const KINDS_BY_ADAPTER = new WeakMap<ServiceRegistry, Map<ServiceAdapterId, read
 /** The walked system kinds a trade adapter carries, in view order; the same array for the same registry, so a reader may key a cache on it. */
 export function systemKindsWithAdapter(adapter: ServiceAdapterId, registry: ServiceRegistry = activeServiceRegistry()): readonly ServiceId[] {
   let byAdapter = KINDS_BY_ADAPTER.get(registry);
-  if (!byAdapter) KINDS_BY_ADAPTER.set(registry, (byAdapter = new Map()));
+  if (!byAdapter) KINDS_BY_ADAPTER.set(registry, (byAdapter = new Map<ServiceAdapterId, readonly ServiceId[]>()));
   let kinds = byAdapter.get(adapter);
   if (!kinds) {
     kinds = registry.systemKindIds.filter((id) => {
@@ -334,7 +347,7 @@ export function primaryQuantityKeyOf(kind: string, registry: ServiceRegistry = a
 
 /** A system row's routing rules as plain data: what `routing/rules.ts` `systemRules(kind)` answers, derived from the row. */
 export interface ServiceRoutingRules {
-  readonly domain: "duct" | "pipe" | "conduit";
+  readonly domain: import("../routing/types").RunDomain;
   /** One of the six drawn disciplines. A row of another discipline routes under its nearest drawn ancestor, else as mechanical, as an unknown kind does. */
   readonly discipline: Discipline;
   readonly label: string;
@@ -366,7 +379,7 @@ export function serviceRoutingRules(kind: string, registry: ServiceRegistry = ac
   if (!row?.asSystem) return { domain: "pipe", discipline: "mechanical", label: rawServiceLabel(kind), branch: "tee", flowUnit: "", branchMayEqualTrunk: true };
   // Listed, not walked: a connector or regime this release doesn't route still reads, as Other pipe under its own label.
   if (!walkable(row) || (row.connector !== "duct" && row.connector !== "pipe" && row.connector !== "electrical")) return { domain: "pipe", discipline: drawnDiscipline(row.discipline), label: row.label, branch: "tee", flowUnit: "", branchMayEqualTrunk: true };
-  const domain = row.connector === "duct" ? "duct" : row.connector === "electrical" ? "conduit" : "pipe";
+  const domain = row.routeProfile ? "profile" : row.connector === "duct" ? "duct" : row.connector === "electrical" ? "conduit" : "pipe";
   return {
     domain,
     discipline: drawnDiscipline(row.discipline),

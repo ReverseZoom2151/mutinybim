@@ -76,9 +76,18 @@ const LIST: readonly KindDefinition[] = [
   kind("section_modulus", "Section modulus", dim({ L: 3 }), intensive, ["structural"]),
   /** Second moment of area I (AISC Manual Part 1 lists Ix, Iy in in⁴). */
   kind("second_moment_of_area", "Moment of inertia", dim({ L: 4 }), intensive, ["structural"]),
+  /** Warping constant Cw (AISC Manual Part 1 lists Cw in in⁶). Length to the sixth. */
+  kind("warping_constant", "Warping constant", dim({ L: 6 }), intensive, ["structural"]),
   kind("thermal_resistance", "Thermal resistance", dim({ M: -1, L: -2, T: 3, Th: 1 }), optional, ["mechanical", "architecture"]),
   kind("thermal_resistance_area", "Thermal insulance (R-value)", dim({ M: -1, T: 3, Th: 1 }), optional, ["mechanical", "architecture"]),
   kind("specific_heat", "Specific heat capacity", dim({ L: 2, T: -2, Th: -1 }), intensive, ["mechanical", "architecture"]),
+  kind("thermal_transmittance", "Thermal transmittance (U-value)", dim({ M: 1, T: -3, Th: -1 }), intensive, ["mechanical", "architecture"]),
+  kind("thermal_conductivity", "Thermal conductivity", dim({ M: 1, L: 1, T: -3, Th: -1 }), intensive, ["mechanical", "architecture"]),
+  kind("humidity_ratio", "Humidity ratio", DIMENSIONLESS, intensive, ["mechanical"]),
+  kind("specific_enthalpy", "Specific enthalpy", dim({ L: 2, T: -2 }), intensive, ["mechanical"]),
+  kind("specific_volume", "Specific volume", dim({ L: 3, M: -1 }), intensive, ["mechanical"]),
+  kind("energy_use_intensity", "Energy use intensity (EUI)", dim({ M: 1, T: -2 }), intensive, ["mechanical", "architecture"]),
+  kind("air_change_rate", "Air change rate", dim({ T: -1 }), intensive, ["mechanical"]),
 ];
 
 export const KINDS: Readonly<Record<Kind, KindDefinition>> = Object.freeze(Object.fromEntries(LIST.map((k) => [k.id, k])) as Record<Kind, KindDefinition>);

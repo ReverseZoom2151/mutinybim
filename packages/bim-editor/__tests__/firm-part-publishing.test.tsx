@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import * as kernel from '@permitzip/bim-kernel'
 import { asRevision, DEFAULT_SETTINGS, exampleRooftopUnit, executeCommand, type Command, type ModelState, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorPartPublishRequest } from '@permitzip/bim-editor-host'
+import { MutinyThemeProvider, mutinyDarkTheme, mutinyDefaultTheme } from '@permitzip/bim-ui'
 import { drawnPartItemId, newerLibraryVersions, partItemSizes, partUpdateCommand, partUpdateDiff, projectFamilyTable, projectPartTypesToSave, sizeHashes, type LibraryPartTypeEntry } from '../src/contracts/bim/firm-part-versions'
 import { EditorHostProvider } from '../src/host'
 import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
@@ -10,7 +11,7 @@ import PartEditorWindow from '../src/editor/part-editor/PartEditorWindow'
 import { blankDraft, draftDefinition, draftFromDefinition, setTypeValue } from '../src/editor/part-editor/draft'
 import { ModelSession } from '../src/editor/model-session'
 import { PartUpdateReview, type PartUpdateCommand } from '../src/editor/part-editor/PartUpdateReview'
-import { publishPartTypeFrom } from '../src/editor/part-editor/part-type-library'
+import { libraryErrorText, publishPartTypeFrom } from '../src/editor/part-editor/part-type-library'
 import { useFirmPartLibraryFrom } from '../src/editor/part-editor/use-firm-part-library'
 import { TooltipProvider } from '../src/ui/tooltip'
 
@@ -252,6 +253,51 @@ it('offers only RTU-10 for an airflow edit and applies the full family definitio
   }])
 })
 
+it.each(['light', 'dark'] as const)('shows selected instance reload evidence without submitting in %s mode', (colorScheme) => {
+  const baseline: PartTypeDefinition = { ...original, instanceParams: [
+    ...original.instanceParams, { name: 'review_tag', label: 'Review tag', kind: 'text', default: 'shop' },
+  ] }
+  const key = original.model!.id
+  const oldEntry = { ...entry(baseline, 1), revisions: [{ revision: 1, sizes: sizeHashes({ key, definition: baseline }) }] }
+  const size = partItemSizes(oldEntry).find((s) => s.typeId === 'rtu.rtu-10')!
+  const from = kernel.resolveConnectors(size.definition).find((port) => port.id === 'supply')!
+  const next: PartTypeDefinition = { ...baseline, connectors: baseline.connectors.map((port) =>
+    port.id === 'supply' ? { ...port, position: [from.position[0], from.position[1], from.position[2] + 25] } : port,
+  ) }
+  const latest = { ...entry(next, 2), revisions: [{ revision: 2, sizes: sizeHashes({ key, definition: next }) }, ...oldEntry.revisions] }
+  const empty: ModelState = { modelId: 'review-test', revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS }
+  let model = run(empty, { type: 'create_level', levelId: 'roof', name: 'Roof', elevationMm: 0 })
+  model = run(model, { type: 'place_part', partId: 'one-rtu', typeId: size.typeId, partType: size.definition, levelId: 'roof',
+    position: { x: 0, y: 0 }, values: { review_tag: 'installed' } })
+  const instance = model.elements['one-rtu']
+  if (instance?.kind !== 'part') throw new Error('Missing selected instance')
+  model = { ...model, elements: { ...model.elements, [instance.id]: {
+    ...instance, links: { supply: { elementId: kernel.asElementId('not-in-view'), port: 'start' } },
+  } } }
+  const snapshot = JSON.stringify(model)
+  const onApply = jest.fn(async (_command: PartUpdateCommand) => null)
+  const host = createLocalEditorHost({ authorityUrl })
+  render(<MutinyThemeProvider colorScheme={colorScheme}><EditorHostProvider host={host}>
+    <PartUpdateReview library={[latest]} modelTypes={[size]} focus={{ model, partId: instance.id }} canEdit
+      placedCopies={{ [size.typeId]: 1 }} onApply={onApply} />
+  </EditorHostProvider></MutinyThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Review update' }))
+  const dialog = screen.getByRole('dialog', { name: 'Review update' })
+  const surface = dialog.closest<HTMLElement>('[data-mutiny-root]')
+  const theme = colorScheme === 'dark' ? mutinyDarkTheme : mutinyDefaultTheme
+  expect(surface?.dataset.mutinyScheme).toBe(colorScheme)
+  expect(surface?.style.getPropertyValue('--mutiny-panel')).toBe(theme.colors.panel)
+  expect(within(dialog).getByText(/Selected instance one-rtu/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/Model review-test · revision/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/Review tag \(review_tag\): installed \(retained\)/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/Route not-in-view.*not verified/)).toBeInTheDocument()
+  expect(within(dialog).getByText('Connected route would block this update')).toBeInTheDocument()
+  expect(screen.getByTestId('part-update-apply')).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(onApply).not.toHaveBeenCalled()
+  expect(JSON.stringify(model)).toBe(snapshot)
+})
+
 it('preserves the accepted RTU-10 airflow when a designer saves an RTU-5 edit from an older family table', () => {
   const sizes = partItemSizes(entry(original, 1))
   const latest = entry(reviseRtu10({ airflow: 4500 }), 2)
@@ -362,4 +408,17 @@ it('places RTU-10 in another project and changes its copy only after Update is a
   await act(async () => { fireEvent.click(screen.getByTestId('part-update-apply')) })
   expect(onApply).toHaveBeenCalledTimes(1)
   expect(project.elements[size.typeId]).toMatchObject({ definition: { typeName: 'RTU-10', description: revised.description } })
+})
+
+test('library errors use the server message or fall back to HTTP status', async () => {
+  await expect(libraryErrorText(jsonAnswer({ error: 'Review required' }, 403))).resolves.toBe('Review required')
+  await expect(libraryErrorText(jsonAnswer({ error: 123 }, 409))).resolves.toBe('HTTP 409')
+  const unreadable = { ...jsonAnswer(null, 502), json: async () => { throw new SyntaxError('Invalid JSON') } }
+  const log = jest.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    await expect(libraryErrorText(unreadable)).resolves.toBe('HTTP 502')
+    expect(log).toHaveBeenCalled()
+  } finally {
+    log.mockRestore()
+  }
 })

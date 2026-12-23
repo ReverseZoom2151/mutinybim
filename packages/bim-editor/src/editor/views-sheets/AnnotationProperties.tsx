@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { DIMENSION_UNITS, TAG_TEMPLATES, TERMINATORS, clearSpotForTag, detailsLinkedToElement, dimensionLabels, documentIndex, formatSeeDetailRef, organizationOf, styleOf, tagHasLeader, tagLines, tagLinkedDetail, tagSituation, tagStyleCategoryOf, tagStyleName, type DimSpec, type DrawingItem, type ModelState, type TagSpec, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
+import { DIMENSION_UNITS, TAG_TEMPLATES, TERMINATORS, clearSpotForTag, detailsLinkedToElement, dimensionLabels, dimensionUnitStyle, dimensionUnitsOf, documentIndex, formatSeeDetailRef, organizationOf, styleOf, tagHasLeader, tagLines, tagLinkedDetail, tagSituation, tagStyleCategoryOf, tagStyleName, unitSystemOf, type DimSpec, type DrawingItem, type ModelState, type TagSpec, type UnitSystem, type Vec2, type ViewElement } from '@permitzip/bim-kernel'
 import { CopyPlus, ExternalLink } from 'lucide-react'
 import { Button } from '../../ui/button'
 import { Field, FieldDescription, FieldLabel } from '../../ui/field'
@@ -32,7 +32,7 @@ const TEMPLATE_LABEL: Record<(typeof TAG_TEMPLATES)[number], string> = {
   name_number: 'Room or space: name and number',
 }
 
-const UNIT_LABEL: Record<(typeof DIMENSION_UNITS)[number], string> = { ft_in: "Feet and inches (1'-6\")", in: 'Inches (18")', mm: 'Millimetres', m: 'Metres' }
+const UNIT_LABEL: Record<(typeof DIMENSION_UNITS)[number], string> = { ft_in: "Feet and inches (1'-6\")", ft: "Decimal feet (100.25')", in: 'Inches (18")', mm: 'Millimetres', m: 'Metres' }
 
 const KIND_LABEL: Record<DimSpec['kind'], string> = {
   linear: 'Linear dimension',
@@ -112,7 +112,7 @@ export function AnnotationProperties({
     <div className="flex flex-col gap-3" data-testid="annotation-properties">
       <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{dim ? KIND_LABEL[dim.kind] : 'Tag'}</span>
       {!canEdit && <span className="text-xs text-muted-foreground">{blockedReason}</span>}
-      {dim && <DimensionFields dim={dim} prints={dimensionLabels(model, view, item)} canEdit={canEdit} onDim={onDim} />}
+      {dim && <DimensionFields dim={dim} prints={dimensionLabels(model, view, item)} units={unitSystemOf(model)} canEdit={canEdit} onDim={onDim} />}
       {tag && <TagFields item={item} model={model} tag={tag} prints={tagLines(model, tag)} canEdit={canEdit} onTag={onTag} onTagsBatch={onTagsBatch} onOpenTagStyles={onOpenTagStyles} />}
       {tag && <TagLook model={model} tag={tag} canEdit={canEdit} onTag={onTag} onCreateSimilar={onCreateSimilar} onOpenView={onOpenView} />}
       {tag && view && onMoveTag && <TagPlacement item={item} model={model} view={view} canEdit={canEdit} onMoveTag={onMoveTag} />}
@@ -124,8 +124,9 @@ export function AnnotationProperties({
   )
 }
 
-function DimensionFields({ dim, prints, canEdit, onDim }: { dim: DimSpec; prints: readonly string[]; canEdit: boolean; onDim: (dim: DimSpec) => void }) {
-  const style = styleOf(dim)
+function DimensionFields({ dim, prints, units, canEdit, onDim }: { dim: DimSpec; prints: readonly string[]; units: UnitSystem; canEdit: boolean; onDim: (dim: DimSpec) => void }) {
+  // A style that names no units shows the model's (mm on a metric model), as the dimension prints.
+  const style = styleOf(dim, units)
   const follows = (dim.refs ?? []).filter((r) => r).length
   const set = (patch: Partial<DimSpec>) => onDim({ ...dim, ...patch })
   const without = (key: 'textOverride' | 'prefix' | 'suffix', value: string) => {
@@ -156,13 +157,16 @@ function DimensionFields({ dim, prints, canEdit, onDim }: { dim: DimSpec; prints
       </div>
       <Field>
         <FieldLabel htmlFor="dim-units">Units</FieldLabel>
-        <Select value={style.units} onValueChange={(v) => set({ style: { ...dim.style, units: DIMENSION_UNITS.find((u) => u === v) ?? style.units } })} disabled={!canEdit}>
+        <Select value={style.units} onValueChange={(v) => {
+          const next = dimensionUnitsOf(units).find((u) => u === v)
+          if (next && next !== style.units) set({ style: { ...dim.style, ...dimensionUnitStyle(next, style) } })
+        }} disabled={!canEdit}>
           <SelectTrigger id="dim-units" size="sm">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>
-              {DIMENSION_UNITS.map((u) => (
+              {dimensionUnitsOf(units).map((u) => (
                 <SelectItem key={u} value={u}>
                   {UNIT_LABEL[u]}
                 </SelectItem>

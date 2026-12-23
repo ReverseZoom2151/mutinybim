@@ -10,8 +10,9 @@
  * The public kit exposes the kernel's refusal and keeps its original words.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import type { ScriptReads } from "@permitzip/bim-library";
+import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
   ScriptReadError,
@@ -43,7 +44,6 @@ function modelWithLevel(): ModelState {
 }
 
 const READS: ScriptReads = { levels: true, kinds: ["wall", "opening", "part", "part_type", "service_link", "run_segment", "run_fitting"] };
-const RTU = "builtin:rtu-5-ton@1";
 
 interface Stopped {
   readonly err: unknown;
@@ -51,10 +51,9 @@ interface Stopped {
   readonly refusal: ScriptRefusal | undefined;
 }
 
-/** Runs `body` as a script on a one-level model and returns what stopped it. */
-async function stoppedBy(body: (ctx: ScriptContext) => void, reads: ScriptReads = READS): Promise<Stopped> {
+/** Runs `body` as a script and returns what stopped it. */
+async function stoppedBy(body: (ctx: ScriptContext) => void, reads: ScriptReads = READS, model = modelWithLevel()): Promise<Stopped> {
   const script = defineScript({ kind: "layout", reads, parameters: {}, run: (ctx) => body(ctx) });
-  const model = modelWithLevel();
   try {
     await withFeatures(() => runScript(script, { slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES), values: {}, scriptHash: "sha256:refusal-codes" }));
   } catch (err) {
@@ -66,6 +65,14 @@ async function stoppedBy(body: (ctx: ScriptContext) => void, reads: ScriptReads 
 const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
 
 describe("script-refusal-codes: a step the kernel refuses carries its code and element ids", () => {
+  it.each(["start", "end", "auto"] as const)("refuses keepSide %s before an axis edit can move the wrong end", async (keepSide) => {
+    const got = await stoppedBy((ctx) => routes.trimExtend(ctx, {
+      mode: "axis", primaryId: "riser", by: units.ft(1), keepSide,
+    }));
+    expect(got.err).toBeInstanceOf(ScriptRunError);
+    expect(got.message).toMatch(/end.*axis.*keepSide/);
+  });
+
   it("a duplicate id: already_exists, naming the element that has the id", async () => {
     const got = await stoppedBy((ctx) => {
       ctx.edit({ type: "create_level", levelId: "L1", name: "Again", elevationMm: 3000 });
@@ -86,27 +93,30 @@ describe("script-refusal-codes: a step the kernel refuses carries its code and e
     expect(got.refusal).toEqual({ kernel_code: "wrong_kind", element_ids: [sourceId] });
   });
 
-  it("a part with runs connected can't be rotated: anchored_would_move, naming the part", async () => {
+  it.each(["builtin:rtu-5-ton@1", "builtin:rtu-5-ton@3"])("%s with runs connected can't be rotated: anchored_would_move, naming the part", async (type) => {
     let unitId = "";
     let steps = 0;
     const got = await stoppedBy((ctx) => {
-      const unit = equipment.place(ctx, { level: "L1", type: RTU, at: at(30, 15), height: units.ft(14), mark: "RTU-1" });
+      const unit = equipment.place(ctx, { level: "L1", type, at: at(30, 15), height: units.ft(14), mark: "RTU-1" });
       unitId = unit.id;
       const counted: ScriptContext = { ...ctx, edit: (c) => (steps++, ctx.edit(c)) };
       routes.along(counted, { level: "L1", domain: "duct", size: routes.rect(units.in(20), units.in(12)), system: { id: "sa-1", kind: "supply_air", name: "Supply air" }, height: units.ft(11), from: unit.connector("supply"), points: [at(15, 15), at(8, 15)] });
       ctx.edit({ type: "rotate_elements", ids: [unit.id], angleDeg: 90 });
     });
-    expect(got.message).toMatch(/^Step \d+ \(rotate_elements\) was refused: RTU-1 has runs connected to it; disconnect them before rotating it$/);
+    const [reason, ...reports] = got.message.split(". What it reported before stopping: ");
+    expect(reason).toBe(`Step ${steps + 2} (rotate_elements) was refused: RTU-1 has runs connected to it; disconnect them before rotating it`);
+    if (type.endsWith("@1")) {
+      expect(reports).toHaveLength(1);
+      expect(reports[0]).toMatch(/^Earlier part type version: "builtin:rtu-5-ton@1 is an earlier version.*offers builtin:rtu-5-ton@3 /);
+    } else expect(reports).toEqual([]);
     expect(got.refusal).toEqual({ kernel_code: "anchored_would_move", element_ids: [unitId] });
-    // Steps count from 1 over everything the script sent: the placement, the route's own steps, then the rotation.
-    expect(got.message).toContain(`Step ${steps + 2} (`);
   });
 
-  it("conduit routing isn't available: unsupported_geometry, and no element to name", async () => {
+  it("a conduit bent past 360° between pull points: unsupported_geometry, and no element to name", async () => {
     const got = await stoppedBy((ctx) => {
-      routes.along(ctx, { level: "L1", domain: "conduit" as "duct", size: routes.round(units.in(1)), system: { id: "pw-1", kind: "power" as "supply_air" }, height: units.ft(9), points: [at(0, 0), at(10, 0)] });
+      routes.along(ctx, { level: "L1", domain: "conduit", size: routes.conduit(units.in(1), "emt"), system: { id: "pw-1", kind: "power" }, height: units.ft(9), points: [at(0, 0), at(20, 0), at(20, 20), at(0, 20), at(0, 5), at(10, 5), at(10, 15)] });
     });
-    expect(got.message).toBe("Step 1 (route_run) was refused: Conduit routing isn't available yet; duct and pipe are");
+    expect(got.message).toMatch(/^Step 1 \(route_run\) was refused: This run turns 450° in all, more than 360°: conduit may bend at most 360° between pull points/);
     expect(got.refusal).toEqual({ kernel_code: "unsupported_geometry", element_ids: [] });
   });
 
@@ -120,6 +130,40 @@ describe("script-refusal-codes: a step the kernel refuses carries its code and e
     expect(got.message).toBe(`Step 2 (create_hosted) was refused: The door is 3'-0" wide and doesn't fit there: the wall is 10'-0" long. Move it along the wall or make it narrower`);
     expect(got.refusal).toEqual({ kernel_code: "invalid_value", element_ids: [wallId] });
     expect(wallId).not.toBe("");
+  });
+
+  it.each([
+    { code: "locked", phaseId: "phase-new", words: /locked group "Existing to remain"/ },
+    { code: "invalid_value", phaseId: "phase-existing", words: /demolished in "Existing".*created in "New construction"/ },
+  ])("matches the kernel's $code refusal without saving an earlier script edit", async ({ code, phaseId, words }) => {
+    let head = createDemoModel("refusal-phases");
+    if (code === "locked") {
+      const setup: Command[] = [
+        { type: "assign_elements_to_group", ids: ["seg-trunk"], groupId: "grp-existing" },
+        { type: "lock_group", groupId: "grp-existing", locked: true },
+      ];
+      for (const command of setup) {
+        const result = withFeatures(() => executeCommand(head, command));
+        if (!result.ok) throw new Error(result.error.message);
+        head = result.model;
+      }
+    }
+    const command = { type: "demolish_elements", ids: ["seg-trunk"], phaseId } satisfies Command;
+    const direct = withFeatures(() => executeCommand(head, command));
+    if (direct.ok) throw new Error("expected the kernel to refuse demolition");
+    expect(direct.error).toMatchObject({ code, elementIds: ["seg-trunk"], message: expect.stringMatching(words) });
+
+    const before = JSON.stringify(head);
+    const got = await stoppedBy((ctx) => {
+      ctx.edit({ type: "create_level", levelId: "draft-level", name: "Draft level", elevationMm: 5000 });
+      expect(ctx.model.levels().map((level) => level.id)).toContain("draft-level");
+      ctx.edit(command);
+    }, { levels: true, kinds: ["duct_segment", "organization"] }, head);
+    expect(got.err).toBeInstanceOf(ScriptRunError);
+    expect(got.message).toBe(`Step 2 (demolish_elements) was refused: ${direct.error.message}`);
+    expect(got.refusal).toEqual({ kernel_code: direct.error.code, element_ids: direct.error.elementIds });
+    expect(head.elements["draft-level"]).toBeUndefined();
+    expect(JSON.stringify(head)).toBe(before);
   });
 
   it("a script may catch a refusal, branch on its code and go on: the refused step left no trace", async () => {

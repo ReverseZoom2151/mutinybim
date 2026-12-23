@@ -34,7 +34,7 @@ describe("lint block", () => {
     edit(engine, m, () => m.duct("ra", RETURN, [[30, 0], [30, 30]], 9));
     const crossed = edit(engine, m, () => m.duct("sa", SUPPLY, [[10, 10], [50, 10]], 9));
     expect(crossed.new.map((f) => f.rule)).toEqual(["clash-hard", "open-run-end"]);
-    expect(crossed.new[0]?.msg).toMatch(/Supply Air 1 .* passes 12 in\. into Return Air 1/);
+    expect(crossed.new[0]?.msg).toMatch(/Supply Air 1 .* passes 1'-0" into Return Air 1/);
     expect(crossed.near.level).toBe("Level 1");
     expect(crossed.near.within.some((w) => w.startsWith("Return Air 1"))).toBe(true);
     expect(crossed.open_errors).toBe(1);
@@ -49,6 +49,20 @@ describe("lint block", () => {
     const dropped = edit(engine, m, () => m.ok({ type: "change_elevation", idPrefix: "drop", segmentId: segment.id, fromMm: 5 * FT, toMm: 15 * FT, elevationMm: 6 * FT, style: "90" }));
     expect(dropped.resolved.some((r) => r.startsWith("clash-hard:"))).toBe(true);
     expect(dropped.new.filter((f) => f.sev === "error")).toEqual([]);
+  });
+
+  it("omits linked hosts and neighbours from edit feedback when linked checks are off", () => {
+    const m = new Model();
+    const before = m.head;
+    const changedIds = m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT });
+    const engine = new LintEngine();
+    engine.build(before, [linkedBuilding()]);
+    const block = lintEdit(engine, {
+      before, after: m.head, changedIds, options: { config: config({ include_linked: false }) }, budgetMs: Infinity,
+    });
+    expect(block.status).toBe("ok");
+    expect(block.near).toMatchObject({ level: "ROOF", host: null, room: null, within: [] });
+    expect(engine.near(changedIds, 10 * FT).host).toBe('linked ROOF top 24\'-6"');
   });
 
   it("stays under 2 KB and 8 findings, saying it was truncated", () => {
@@ -79,6 +93,10 @@ describe("lint block", () => {
     const changed = m.duct("sa", SUPPLY, [[0, 10], [45, 10]], 9);
     const block = lintEdit(engine, { before, after: m.head, changedIds: changed, options: { config: config() }, budgetMs: -1 });
     expect(block.status).toBe("deferred");
+    expect(block.reason).toContain(`checks.clashes(ctx, { ruleset: "${config().ruleset}" })`);
+    expect(block.reason).toContain("reads: { all: true }");
+    expect(block.reason?.length).toBeLessThanOrEqual(160);
+    expect(block.reason).not.toContain("bim_lint_check");
     expect(block.reason).toMatch(/budget/);
     expect(engine.revision).toBe(m.head.revision);
   });

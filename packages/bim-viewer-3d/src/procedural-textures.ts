@@ -1,10 +1,15 @@
 import * as THREE from "three";
+import { isMesh } from "./scene-objects";
 import type { MaterialPattern } from "@permitzip/bim-kernel";
+import { getDeviceBudgets } from "./device-profile";
 
 /**
  * Deterministic, zero-asset procedural PBR texture maps (`map` + `bumpMap`)
  * for architectural and building materials. Generated once per (pattern, color)
- * on an offscreen HTMLCanvasElement and cached for the lifetime of the viewer.
+ * on an offscreen HTMLCanvasElement. A pattern lasts as long as a material
+ * draws with it. Unused ones are kept for reuse up to a limit, oldest out
+ * first, so long multi-model sessions never accumulate GPU/canvas backing
+ * stores indefinitely.
  * Safe in headless/Node environments (returns null when `document` is absent).
  */
 
@@ -15,6 +20,63 @@ export interface ProceduralMaps {
 }
 
 const CACHE = new Map<string, ProceduralMaps | null>();
+/** How many materials, not yet disposed, draw with each pattern. */
+const USES = new WeakMap<ProceduralMaps, number>();
+
+/** A tile material laid as half-round roof courses (barrel, mission or Spanish tile), not a flat grid. */
+export const BARREL_TILE_ID = /(barrel|mission|spanish)[_ -]?(roof[_ -]?)?tile|clay[_ -]barrel/i;
+
+
+function disposeProceduralMaps(maps: ProceduralMaps | null): void {
+  if (!maps) return;
+  for (const tex of [maps.map, maps.bumpMap]) {
+    const img = tex.image as HTMLCanvasElement | undefined;
+    tex.dispose();
+    if (img && typeof img.width === "number" && typeof img.height === "number") {
+      img.width = 0;
+      img.height = 0;
+    }
+  }
+}
+
+/** Patterns kept before unused ones are released. Those in use are never released, even past it. */
+function patternLimit(): number {
+  return getDeviceBudgets().tier === "constrained" ? 32 : 64;
+}
+
+/** Release unused patterns, oldest first, until at most `limit` are left or the rest are in use. */
+function releaseUnusedPatterns(limit: number, keep?: ProceduralMaps): void {
+  if (CACHE.size <= limit) return;
+  for (const [key, maps] of CACHE) {
+    if (maps && (maps === keep || USES.has(maps))) continue;
+    CACHE.delete(key);
+    disposeProceduralMaps(maps);
+    if (CACHE.size <= limit) return;
+  }
+}
+
+/** Keep a pattern's images until `material`, which draws with them, is disposed. */
+export function holdProceduralMaps(maps: ProceduralMaps, material: THREE.Material): void {
+  USES.set(maps, (USES.get(maps) ?? 0) + 1);
+  const release = () => {
+    material.removeEventListener("dispose", release);
+    const left = (USES.get(maps) ?? 1) - 1;
+    if (left > 0) USES.set(maps, left);
+    else USES.delete(maps);
+    releaseUnusedPatterns(patternLimit());
+  };
+  material.addEventListener("dispose", release);
+}
+
+/** More patterns are kept than the limit allows, so materials that are no longer drawn should be disposed. */
+export function proceduralPatternsOverLimit(): boolean {
+  return CACHE.size > patternLimit();
+}
+
+/** Release every pattern that no material draws with. */
+export function clearProceduralTextureCache(): void {
+  releaseUnusedPatterns(0);
+}
 
 function hexToRgb(hex: string): [number, number, number] {
   const m = /^#([0-9a-fA-F]{6})$/.exec(hex);
@@ -95,12 +157,20 @@ function fillFineGrain(
 }
 
 export function proceduralMaterialMaps(pattern: MaterialPattern | undefined, colorHex: string, materialId?: string): ProceduralMaps | null {
-  if (!pattern || pattern === "solid" || pattern === "glass") return null;
+  if (!pattern || pattern === "solid" || pattern === "glass" || pattern === "water") return null;
   const isStandingSeam = pattern === "metal" && Boolean(materialId && /(standing|roof|cladding|zinc)/i.test(materialId));
-  const key = `${pattern}:${isStandingSeam ? "seam" : "flat"}:${colorHex.toLowerCase()}`;
-  if (CACHE.has(key)) return CACHE.get(key) ?? null;
+  const isBarrelTile = pattern === "tile" && Boolean(materialId && BARREL_TILE_ID.test(materialId));
+  const constrained = getDeviceBudgets().tier === "constrained";
+  const size = constrained ? 256 : 512;
+  const key = `${pattern}:${isStandingSeam ? "seam" : isBarrelTile ? "barrel" : "flat"}:${colorHex.toLowerCase()}:${size}`;
+  if (CACHE.has(key)) {
+    const existing = CACHE.get(key) ?? null;
+    // Touch LRU order.
+    CACHE.delete(key);
+    CACHE.set(key, existing);
+    return existing;
+  }
 
-  const size = 512;
   const albedo = makeCanvas(size);
   const bump = makeCanvas(size);
   if (!albedo || !bump) {
@@ -295,6 +365,44 @@ export function proceduralMaterialMaps(pattern: MaterialPattern | undefined, col
       break;
     }
     case "tile": {
+      if (isBarrelTile) {
+        // Half-round clay roof courses: six barrels across, four courses down, a shadow under each course's butt.
+        bumpScale = 0.02;
+        const cols = 6;
+        const rows = 4;
+        const cw = size / cols;
+        const rh = size / rows;
+        for (let row = 0; row < rows; row++) {
+          for (let col = 0; col < cols; col++) {
+            const x0 = col * cw;
+            const y0 = row * rh;
+            const tone = (hash2(col + 3, row + 41, 811) - 0.5) * 30;
+            const grad = ac.createLinearGradient(x0, 0, x0 + cw, 0);
+            grad.addColorStop(0, rgbCss(r * 0.45, g * 0.45, b * 0.45));
+            grad.addColorStop(0.18, rgbCss(r * 0.85, g * 0.85, b * 0.85, tone));
+            grad.addColorStop(0.5, rgbCss(r * 1.06, g * 1.06, b * 1.06, tone));
+            grad.addColorStop(0.82, rgbCss(r * 0.85, g * 0.85, b * 0.85, tone));
+            grad.addColorStop(1, rgbCss(r * 0.45, g * 0.45, b * 0.45));
+            ac.fillStyle = grad;
+            ac.fillRect(x0, y0, cw, rh);
+            const bgrad = bc.createLinearGradient(x0, 0, x0 + cw, 0);
+            bgrad.addColorStop(0, "rgb(40,40,40)");
+            bgrad.addColorStop(0.5, "rgb(230,230,230)");
+            bgrad.addColorStop(1, "rgb(40,40,40)");
+            bc.fillStyle = bgrad;
+            bc.fillRect(x0, y0, cw, rh);
+          }
+          // The next course laps over this one: a soft shadow along its top edge.
+          const shadow = ac.createLinearGradient(0, row * rh, 0, row * rh + rh * 0.12);
+          shadow.addColorStop(0, "rgba(0,0,0,0.42)");
+          shadow.addColorStop(1, "rgba(0,0,0,0)");
+          ac.fillStyle = shadow;
+          ac.fillRect(0, row * rh, size, rh * 0.12);
+          bc.fillStyle = "rgba(30,30,30,0.6)";
+          bc.fillRect(0, row * rh, size, 3);
+        }
+        break;
+      }
       bumpScale = 0.012;
       // Single canonical acoustic ceiling / architectural tile cell (1x1 so UV scaling matches exact real-world grid dimensions!)
       fillFineGrain(ac, bc, size, r, g, b, 7, 1.1, 113);
@@ -326,6 +434,7 @@ export function proceduralMaterialMaps(pattern: MaterialPattern | undefined, col
     bumpScale,
   };
   CACHE.set(key, maps);
+  releaseUnusedPatterns(patternLimit(), maps);
   return maps;
 }
 
@@ -384,6 +493,32 @@ export function ensureBoxUVs(geometry: THREE.BufferGeometry, tileMetres = 1.5): 
     }
   }
   geometry.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+}
+
+/** Apply per-element/type UV scale, offset, and rotation (degrees) in-place on a BufferGeometry's `uv` attribute. */
+export function applyMaterialUvTransform(
+  geometry: THREE.BufferGeometry,
+  uv: {
+    readonly scaleU: number;
+    readonly scaleV: number;
+    readonly offsetU: number;
+    readonly offsetV: number;
+    readonly rotationDeg: number;
+  },
+): void {
+  const attr = geometry.attributes.uv;
+  if (!attr) return;
+  const rad = (uv.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  for (let i = 0; i < attr.count; i++) {
+    const u0 = attr.getX(i);
+    const v0 = attr.getY(i);
+    const ru = u0 * cos - v0 * sin;
+    const rv = u0 * sin + v0 * cos;
+    attr.setXY(i, ru * uv.scaleU + uv.offsetU, rv * uv.scaleV + uv.offsetV);
+  }
+  attr.needsUpdate = true;
 }
 
 /**
@@ -577,7 +712,7 @@ const ENV_RENDER_TARGETS = new WeakMap<THREE.Texture, THREE.WebGLRenderTarget>()
 
 function disposeEnvScene(envScene: THREE.Scene): void {
   envScene.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
+    if (isMesh(obj)) {
       obj.geometry.dispose();
       if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
       else obj.material.dispose();

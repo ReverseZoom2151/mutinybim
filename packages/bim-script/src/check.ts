@@ -3,18 +3,25 @@ import {
   PartGeometryUnavailableError,
   PartModelError,
   executeCommand,
+  type BranchBase,
+  partConnectorServiceProblems,
   partTypeImportReport,
   partTypeIssues,
   partViewLinework,
   partViewSvg,
   previewEdit,
   withUpgradePolicy,
+  type Command,
   type ModelState,
   type PartTypeDefinition,
   type PartView,
 } from "@permitzip/bim-kernel";
-import { parseScriptOutput, type ScriptOutput } from "./output";
+import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
+import { nativeFirstOutputWarnings, type NativeFirstWarning } from "./native-first-check";
+import { landingOf, parseScriptOutput, type ScriptBranchAction, type ScriptOutput } from "./output";
 import { kernelRefusalFields, type ScriptRefusal } from "./refusal";
+import { kernelRefusalNext } from "./next-step";
+import { sliceHoldsAll, type ModelSlice } from "./slice";
 
 /**
  * The kit's checks (SCRIPTING-PROPOSAL §5.1), the same on a laptop, in a
@@ -42,6 +49,35 @@ export interface CheckOptions {
   readonly features?: readonly string[];
   /** Part types: draw a picture of each view (needs the geometry engine; absent pictures are noted). Default true. */
   readonly pictures?: boolean;
+  /**
+   * The slice the script ran on. For a creation refusal, it can say that the script did not read the requested ID.
+   */
+  readonly slice?: Pick<ModelSlice, "complete" | "reads" | "elements" | "undo">;
+  /** Main at the branch's start for a discard's ids, read by the host after the run (#1335). */
+  readonly branchBase?: BranchBase;
+}
+
+/**
+ * A hint for an explicitly requested creation ID that was not read. The suggested kind is the script's own
+ * requested kind, never the existing element's kind or properties. Check the original model and slice, not
+ * the working model advancing through batches: duplicates introduced by the script aren't missing reads.
+ */
+function refusedDetails(model: ModelState, { slice }: CheckOptions, message: string, refusal: ScriptRefusal, commands: readonly Command[]) {
+  if (refusal.kernel_code !== "already_exists" || refusal.element_ids.length !== 1) return { message };
+  for (const command of commands) {
+    const request = command.type === "create_element" ? { id: command.elementId, kind: command.kind }
+      : command.type === "create_level" ? { id: command.levelId, kind: "level" }
+        : null;
+    if (!request || request.id !== refusal.element_ids[0] || !Object.hasOwn(model.elements, request.id)) continue;
+    const unseen = slice && !slice.complete && !Object.hasOwn(slice.elements, request.id) && !sliceHoldsAll(slice, request.kind);
+    const next = kernelRefusalNext(refusal.kernel_code, refusal.element_ids, {
+      action: unseen ? "add_to_reads" : "use_fresh_id", element_ids: [request.id],
+    });
+    if (!unseen) return { message, next };
+    const alternative = request.kind === "level" ? "set reads.levels to true" : `add "${request.kind}" to reads.kinds`;
+    return { message: `${message.replace(/[.\s]*$/, ".")} This ID wasn't in the script's reads. Check the ID with reads.ids or ${alternative} for the kind you're creating. Then skip or edit the existing element, or choose a new id for a different one.`, next };
+  }
+  return { message };
 }
 
 export type BatchCheck = {
@@ -52,7 +88,7 @@ export type BatchCheck = {
   readonly lint: readonly LintFinding[];
   /** Round 8's preflight fingerprint: an Approve card re-asks when the head no longer gives it. */
   readonly fingerprint: string;
-} & ({ readonly status: "checked"; readonly message?: never } | ({ readonly status: "refused"; readonly message: string } & ScriptRefusal));
+} & ({ readonly status: "checked"; readonly message?: never } | ({ readonly status: "refused"; readonly message: string; readonly next?: string } & ScriptRefusal));
 
 export interface PartCheck {
   readonly typeId: string;
@@ -65,13 +101,20 @@ export interface PartCheck {
 }
 
 export type OutputCheck =
-  | { readonly kind: "edits"; readonly ok: boolean; readonly steps: number; readonly batches: readonly BatchCheck[] }
-  | { readonly kind: "part_types"; readonly ok: boolean; readonly types: readonly PartCheck[] };
+  | {
+      readonly kind: "edits";
+      readonly ok: boolean;
+      readonly steps: number;
+      readonly batches: readonly BatchCheck[];
+      readonly warnings?: readonly NativeFirstWarning[];
+    }
+  | { readonly kind: "part_types"; readonly ok: boolean; readonly types: readonly PartCheck[] }
+  | { readonly kind: "branch_action"; readonly ok: boolean; readonly action: ScriptBranchAction; readonly problems: readonly string[] };
 
 /** Checks a script's output (raw JSON from a runner, or the kit's own) against `model`. Never commits. */
 export function checkScriptOutput(model: ModelState, raw: unknown, options: CheckOptions = {}): OutputCheck {
   const features = new Set(options.features ?? []);
-  return withUpgradePolicy((f) => features.has(f), () => checkIn(model, raw, options));
+  return withModelStatePacks(model, () => withUpgradePolicy((f) => features.has(f), () => checkIn(model, raw, options)));
 }
 
 function checkIn(model: ModelState, raw: unknown, options: CheckOptions): OutputCheck {
@@ -80,36 +123,52 @@ function checkIn(model: ModelState, raw: unknown, options: CheckOptions): Output
     const types = output.types.map((t) => checkPart(t.typeId, t.definition, options.pictures ?? true));
     return { kind: "part_types", ok: types.every((t) => t.problems.length === 0), types };
   }
+  if (output.kind === "branch_action") {
+    const problems: string[] = [];
+    const action = output.branchAction;
+    if (action.action === "create" && action.fromRevision !== undefined && action.fromRevision > Number(model.revision)) {
+      problems.push(`fromRevision (${action.fromRevision}) is newer than the model's current revision (${Number(model.revision)}).`);
+    }
+    return { kind: "branch_action", ok: problems.length === 0, action, problems };
+  }
+  const warnings = nativeFirstOutputWarnings(output);
+  const warningsPart = warnings.length > 0 ? { warnings } : {};
   const batches: BatchCheck[] = [];
   const touched = new Set<string>();
   let head = model;
+  const scriptCheckCtx = { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" as const } };
   for (const [index, batch] of output.batches.entries()) {
-    const preview = previewEdit(head, batch, { label: batch.label });
+    // A one-step undo batch is decided as the bare `undo` it lands as, on the history the run read (#1335).
+    const landing = landingOf(batch, scriptCheckCtx, { ...(options.slice?.undo ? { undo: options.slice.undo } : {}), ...(options.branchBase ? { branchBase: options.branchBase } : {}) });
+    const preview = previewEdit(head, landing.command, { label: batch.label, context: landing.context });
     if (preview.status === "refused") {
-      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: preview.message, ...kernelRefusalFields(preview), reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
-      return { kind: "edits", ok: false, steps: output.steps, batches };
+      const refusal = kernelRefusalFields(preview);
+      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", ...refusedDetails(model, options, preview.message, refusal, batch.commands), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
+      return { kind: "edits", ok: false, steps: output.steps, batches, ...warningsPart };
     }
     // The next batch (or lint / post-edit clash check) needs the head after this one; the last batch without them doesn't.
     if (!options.lint && !options.onAfterEdits && index === output.batches.length - 1) {
       batches.push({ label: batch.label, steps: batch.commands.length, status: "checked", reopens: preview.reopens, quantityChanges: preview.quantityChanges, lint: [], fingerprint: preview.fingerprint });
       break;
     }
-    const applied = executeCommand(head, batch);
+    const applied = executeCommand(head, landing.command, landing.context);
     if (!applied.ok) {
-      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", message: applied.error.message, ...kernelRefusalFields(applied.error), reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
-      return { kind: "edits", ok: false, steps: output.steps, batches };
+      const refusal = kernelRefusalFields(applied.error);
+      batches.push({ label: batch.label, steps: batch.commands.length, status: "refused", ...refusedDetails(model, options, applied.error.message, refusal, batch.commands), ...refusal, reopens: [], quantityChanges: [], lint: [], fingerprint: preview.fingerprint });
+      return { kind: "edits", ok: false, steps: output.steps, batches, ...warningsPart };
     }
-    for (const id of applied.changedIds) touched.add(id);
-    const lint = options.lint ? options.lint(head, applied.model, applied.changedIds) : [];
+    const affected = [...applied.changedIds, ...applied.removedIds];
+    for (const id of affected) touched.add(id);
+    const lint = options.lint ? options.lint(head, applied.model, affected) : [];
     batches.push({ label: batch.label, steps: batch.commands.length, status: "checked", reopens: preview.reopens, quantityChanges: preview.quantityChanges, lint, fingerprint: preview.fingerprint });
     head = applied.model;
   }
   options.onAfterEdits?.(head, [...touched]);
-  return { kind: "edits", ok: true, steps: output.steps, batches };
+  return { kind: "edits", ok: true, steps: output.steps, batches, ...warningsPart };
 }
 
 function checkPart(typeId: string, def: PartTypeDefinition, pictures: boolean): PartCheck {
-  const problems = partTypeIssues(def).map((i) => `${i.field}: ${i.message}`);
+  const problems = [...partTypeIssues(def), ...partConnectorServiceProblems(def)].map((i) => `${i.field}: ${i.message}`);
   const report = partTypeImportReport(def);
   const warnings = report.problems.map((p) => `${p.connectorLabel}: ${p.message} (${p.nextStep}).`);
   const drawn: Partial<Record<PartView, string>> = {};
