@@ -364,14 +364,16 @@ reworded checks on runs made before the rewording.
 **Repairs as an overlay.** A fix to a case ships as a dated overlay file of
 the repaired lines, given to `check --requests`; the pinned bank stays as it
 was scored. Every score says what it was checked against: `check` prints it
-first ("Checked against bank … (sha256 …) and overlay … (sha256 …, 3
+first ("Checked against bank … (sha256 …) and overlay … (sha384 …, 3
 requests, 2 of them in these runs)", or "and no overlay"), `pass_k.json`
-keeps both under `sources`, and each `checks.json` whose checks came from the
-overlay has its `checks_from_sha256`. The overlay hash covers the exact file
-bytes, including line endings. The bank hash comes from the original run
-manifest. If the manifest records it twice, both values must agree before
-grading can replace any existing scores. Older runs without either value
-show “hash not recorded”.
+keeps both under `sources` as `<alg>:<hex>` digests, and each `checks.json`
+whose checks came from the overlay has its `checks_from_digest`. The overlay
+digest is SHA-384 of the exact file bytes, including line endings. The bank
+digest is the SHA-256 the original run manifest recorded. `check` reads the
+manifest's fields against a schema first; if one is the wrong type, or the
+manifest records the bank hash twice and the two disagree, it stops before
+replacing any existing scores. Older runs without either value show “hash
+not recorded”.
 
 `checks.json` also says, under `required`, which of the checks the run must
 answer were missing or unchecked. Those ids are the `required_checks` saved in

@@ -109,7 +109,7 @@ async function main(argv: readonly string[]): Promise<number> {
       return 2;
     }
     const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as {
-      agent_name: string; agent_builtin: boolean; request_set_sha256?: string; request_set: { external?: boolean; file: string | null; label?: string; sha256?: string; count?: number };
+      agent_name: string; agent_builtin: boolean; request_set: { external?: boolean; file: string | null };
       planned_reps?: Record<string, number>;
     };
     // The reader and check write artifacts, so also protect a previously external run moved into a checkout.
@@ -139,6 +139,7 @@ async function main(argv: readonly string[]): Promise<number> {
       }
       // The overlay: a set whose lines replace the bank's by id. Its hash goes beside the bank's in every score.
       const overlay = requestsFile ? { text: readFileSync(requestsFile), name: !outside ? path.relative(root, requestsFile).split(path.sep).join("/") : "external request set" } : null;
+      // scoreRunFolder checks the stored manifest itself before it replaces any score.
       const report = scoreRunFolder(dir, manifest, overlay);
       for (const line of report.lines) say(line);
       writeReader(dir);

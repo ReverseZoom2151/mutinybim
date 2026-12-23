@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import { parseRequestSet } from "./plan";
 import { effectiveAttribution } from "./attribution";
 import { artifactExpectations, checkArtifacts } from "./artifacts";
@@ -60,8 +61,8 @@ export interface CheckRunOptions {
   /** A request set whose lines replace the ones the runs were started with, by id; ids it lacks keep the trace's line. */
   readonly requests: readonly Record<string, unknown>[] | null;
   readonly requestsLabel: string | null;
-  /** The replacement set's sha256, saved in each `checks.json` whose checks came from it. */
-  readonly requestsSha256?: string | null;
+  /** The replacement set's digest (`sha384:<hex>`), saved in each `checks.json` whose checks came from it. */
+  readonly requestsDigest?: string | null;
 }
 
 /**
@@ -166,7 +167,7 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
     request_id: summary.request_id,
     rep: summary.rep,
     checks_from: fromSet ? (options.requestsLabel ?? "request set") : "trace",
-    ...(fromSet && options.requestsSha256 ? { checks_from_sha256: options.requestsSha256 } : {}),
+    ...(fromSet && options.requestsDigest ? { checks_from_digest: options.requestsDigest } : {}),
     attribution: effectiveAttribution(summary, events).attribution,
     verdict: ordinaryVerdict !== "fail" && requiredUnread ? "unchecked" : ordinaryVerdict,
     counts: counts(items),
@@ -240,19 +241,19 @@ export function checkReport(results: readonly CheckedRun[], agent: { readonly na
   return { lines, gateProblems };
 }
 
-/** One request set a score was checked against: where it is, its hash and its size. */
+/** One request set a score was checked against: where it is, its digest and its size. */
 export interface ScoreSource {
   /** The set's path in the repository, or the label of a set kept outside it. */
   readonly name: string;
-  /** Null when the run's manifest didn't record it: never assumed. */
-  readonly sha256: string | null;
+  /** `<alg>:<hex>`: the bank's is the manifest's sha256, an overlay's is sha384. Null when the manifest didn't record it: never assumed. */
+  readonly digest: string | null;
   readonly count: number | null;
 }
 
 /**
  * What a score was checked against: the bank the runs were started with (the
  * manifest's request set) and the overlay given to `check --requests`, whose
- * lines replace the bank's by id. Both hashes go in every score, so a score
+ * lines replace the bank's by id. Both digests go in every score, so a score
  * made with a repaired overlay stays apart from one made with the bank alone.
  */
 export interface ScoreSources {
@@ -261,75 +262,112 @@ export interface ScoreSources {
   readonly overlay: (ScoreSource & { readonly replaced: number }) | null;
 }
 
-function sha256Of(bytes: string | Buffer): string {
-  return createHash("sha256").update(bytes).digest("hex");
+/** An overlay's digest: sha384 of its exact bytes, line endings included. */
+function overlayDigest(bytes: string | Buffer): string {
+  return `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/i;
+const bankHash = z.string().regex(SHA256_HEX, "isn't a sha256 hash");
+
+/** The part of a run's `manifest.json` that `check` reads. Older manifests lack the hashes and the request set. */
+export interface ScoreManifest {
+  readonly agent_name: string;
+  readonly agent_builtin: boolean;
+  readonly request_set_sha256?: string | undefined;
+  readonly request_set?: { readonly file?: string | null | undefined; readonly label?: string | undefined; readonly sha256?: string | undefined; readonly count?: number | undefined } | undefined;
+  readonly planned_reps?: Record<string, number> | undefined;
+}
+
+const scoreManifest: z.ZodType<ScoreManifest> = z.looseObject({
+  agent_name: z.string(),
+  agent_builtin: z.boolean(),
+  request_set_sha256: bankHash.optional(),
+  request_set: z.looseObject({
+    file: z.string().nullable().optional(),
+    label: z.string().optional(),
+    sha256: bankHash.optional(),
+    count: z.number().int().nonnegative().optional(),
+  }).optional(),
+  planned_reps: z.record(z.string(), z.number().int().nonnegative()).optional(),
+});
+
+/** The run's stored manifest, checked before `check` replaces any score. Throws naming the field that's wrong. */
+export function readScoreManifest(value: unknown): ScoreManifest {
+  const parsed = scoreManifest.safeParse(value);
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  const field = issue?.path.length ? issue.path.join(".") : "the manifest";
+  const hash = issue?.path.some((p) => p === "sha256" || p === "request_set_sha256") ? " (bank hash)" : "";
+  throw new Error(`manifest.json can't be graded: ${field}${hash} ${issue?.message ?? "is malformed"}. Restore the original manifest before grading.`);
 }
 
 /** The score's sources from the manifest's request set and the overlay's lines; `replaced` counts the requests of these runs it replaced. */
 export function scoreSources(
-  bank: { readonly file?: string | null; readonly label?: string; readonly sha256?: string; readonly count?: number } | undefined,
-  overlay: { readonly name: string; readonly sha256: string; readonly ids: readonly string[] } | null,
+  bank: ScoreManifest["request_set"],
+  overlay: { readonly name: string; readonly digest: string; readonly ids: readonly string[] } | null,
   results: readonly CheckedRun[],
 ): ScoreSources {
   const ids = new Set(overlay?.ids ?? []);
   return {
     bank: {
       name: bank?.file ?? bank?.label ?? "request set not recorded in the manifest",
-      sha256: typeof bank?.sha256 === "string" ? bank.sha256 : null,
+      digest: typeof bank?.sha256 === "string" ? `sha256:${bank.sha256.toLowerCase()}` : null,
       count: typeof bank?.count === "number" ? bank.count : null,
     },
     overlay: overlay
-      ? { name: overlay.name, sha256: overlay.sha256, count: overlay.ids.length, replaced: new Set(results.filter((r) => ids.has(r.request_id)).map((r) => r.request_id)).size }
+      ? { name: overlay.name, digest: overlay.digest, count: overlay.ids.length, replaced: new Set(results.filter((r) => ids.has(r.request_id)).map((r) => r.request_id)).size }
       : null,
   };
 }
 
-const short = (sha: string | null) => (sha ? sha.slice(0, 12) : "hash not recorded");
+/** "sha384 0123456789ab": the algorithm and the first 12 hex digits. */
+function short(digest: string | null): string {
+  if (!digest) return "hash not recorded";
+  const [alg, hex] = digest.split(":");
+  return `${alg} ${(hex ?? "").slice(0, 12)}`;
+}
 
 /** The line `check` prints first: what the score was checked against. */
 export function scoreSourcesLine(s: ScoreSources): string {
   const size = (n: number | null) => (n === null ? "" : `, ${n} requests`);
-  const bank = `bank ${s.bank.name} (sha256 ${short(s.bank.sha256)}${size(s.bank.count)})`;
+  const bank = `bank ${s.bank.name} (${short(s.bank.digest)}${size(s.bank.count)})`;
   const overlay = s.overlay
-    ? `overlay ${s.overlay.name} (sha256 ${short(s.overlay.sha256)}, ${s.overlay.count} requests, ${s.overlay.replaced} of them in these runs)`
+    ? `overlay ${s.overlay.name} (${short(s.overlay.digest)}, ${s.overlay.count} requests, ${s.overlay.replaced} of them in these runs)`
     : "no overlay";
   return `Checked against ${bank} and ${overlay}.`;
 }
 
 /**
- * `check <run-id>` after its sealed-set guard: checks every run (with the
- * overlay's lines when one is given), writes each `checks.json` and
- * `pass_k.json` with both hashes, and returns the lines to print, the
- * sources first.
+ * `check <run-id>` after its sealed-set guard: checks the stored manifest,
+ * checks every run (with the overlay's lines when one is given), writes each
+ * `checks.json` and `pass_k.json` with both digests, and returns the lines to
+ * print, the sources first.
  */
 export function scoreRunFolder(
   dir: string,
-  manifest: { readonly agent_name: string; readonly agent_builtin: boolean; readonly request_set?: Parameters<typeof scoreSources>[0]; readonly request_set_sha256?: string; readonly planned_reps?: Record<string, number> },
+  stored: unknown,
   overlay: { readonly text: string | Buffer; readonly name: string } | null,
 ): { readonly lines: string[]; readonly gateProblems: string[]; readonly sources: ScoreSources } {
   // The runner records the same bank in its resume identity and request set.
-  // Reject inconsistent provenance before replacing any existing checks.
+  // Reject malformed or inconsistent provenance before replacing any existing checks.
+  const manifest = readScoreManifest(stored);
   const recorded = manifest.request_set?.sha256;
   const identity = manifest.request_set_sha256;
-  for (const hash of [recorded, identity]) {
-    if (hash != null && (typeof hash !== "string" || !/^[0-9a-f]{64}$/i.test(hash))) {
-      throw new Error("Invalid bank hash in manifest.json. Restore the original manifest before grading.");
-    }
-  }
   if (recorded && identity && recorded.toLowerCase() !== identity.toLowerCase()) {
     throw new Error("The bank hashes in manifest.json disagree. Restore the original manifest before grading.");
   }
   const bank = { ...manifest.request_set, sha256: recorded ?? identity };
   const set = overlay ? parseRequestSet(overlay.text.toString()) : null;
-  const sha = overlay ? sha256Of(overlay.text) : null;
-  const results = checkRunFolder(dir, { requests: set, requestsLabel: overlay?.name ?? null, requestsSha256: sha });
+  const digest = overlay ? overlayDigest(overlay.text) : null;
+  const results = checkRunFolder(dir, { requests: set, requestsLabel: overlay?.name ?? null, requestsDigest: digest });
   const lines = new Map<string, Record<string, unknown>>();
   for (const r of results) {
     const trace = path.join(dir, r.request_id, String(r.rep), "trace.jsonl");
     const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
     lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
   }
-  const sources = scoreSources(bank, overlay && sha ? { name: overlay.name, sha256: sha, ids: (set ?? []).map((x) => String(x.id)) } : null, results);
+  const sources = scoreSources(bank, overlay && digest ? { name: overlay.name, digest, ids: (set ?? []).map((x) => String(x.id)) } : null, results);
   const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines, manifest.planned_reps);
   writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify({ ...passKOf(results, lines, manifest.planned_reps), sources }, null, 2)}\n`);
   return { lines: [scoreSourcesLine(sources), ...report.lines], gateProblems: report.gateProblems, sources };
