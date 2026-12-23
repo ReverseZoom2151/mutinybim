@@ -9168,7 +9168,7 @@ export default defineScript({
   run(ctx) {
     // Asking for private notes changes nothing here: the shared view has none to give.
     const story = ctx.decisions.storybook({ includePublicNotes: true, includePrivateNotes: true, limit: 25 });
-    const draft = story.entries.map((entry) => `${entry.title}: ${entry.value}. ${entry.publicNote ?? "No public note recorded."}`);
+    const draft = story.entries.map((entry) => `${entry.title}. ${entry.publicNote ?? "No public note recorded."}`);
     ctx.report("Draft for an outside reader", draft.length > 0 ? draft : ["No decisions are recorded on this model yet."]);
     ctx.report("Private notes this draft could not see", documents.audienceWithheld(ctx).notes);
     ctx.report("Private notes in the draft", story.entries.filter((entry) => entry.privateNote !== undefined).length);
