@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { LINE_WEIGHTS, type LineWeight, type ReferenceCategoryDisplay, type ReferenceDisplay } from "./documents";
 import type { ReferenceStroke, SheetReference, Tone } from "./drawing/sheet";
+import type { ReferenceLayer } from "./reference";
 import type { ViewElement } from "./types";
 
 /**
@@ -14,6 +15,32 @@ import type { ViewElement } from "./types";
 export const MAX_REFERENCE_TRANSPARENCY_PCT = 90;
 export const MAX_REFERENCE_CATEGORY_OVERRIDES = 64;
 export const IFC_CATEGORY_PATTERN = /^IFC[A-Z0-9]{2,60}$/;
+/** Linked elements one view can hide one by one, per linked model. */
+export const MAX_REFERENCE_HIDDEN_ELEMENTS = 1000;
+/**
+ * Peers that store linked elements hidden one by one in a view
+ * (`ReferenceDisplay.hiddenElements`). An older peer's strict schema refuses
+ * the field, so writers refuse first.
+ */
+export const VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE = "views:linked_hidden_elements";
+/** The refusal while a peer can't read them. */
+export const LINKED_HIDDEN_ELEMENTS_UNREAD = "Hiding individual linked elements in a view can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.";
+
+/**
+ * A linked element's IFC GlobalId, as the host's linked index and linked
+ * hosts carry it (`LinkedSurfaceElement.globalId`, a linked slab host's
+ * `globalId`): 1 to 64 printable characters. IFC writes 22; a host may key
+ * an element it made up itself another way.
+ */
+export const linkedGlobalIdSchema = z.string().min(1).max(64).regex(/^[\x21-\x7e]+$/, "Use the element's IFC GlobalId.");
+
+const OVERHEAD_CATEGORIES = new Set(["IFCSLAB", "IFCROOF", "IFCCOVERING", "IFCPLATE"]);
+
+/** Base IFC categories that need an explicit opt-in above a printed 3D crop's midpoint. */
+export function isOverheadReferenceCategory(category: string): boolean {
+  return OVERHEAD_CATEGORIES.has(category);
+}
+
 /** What a view stores for one linked model (`set_view_properties`, `create_3d_view`). */
 export const referenceDisplaySchema = z
   .object({
@@ -27,8 +54,19 @@ export const referenceDisplaySchema = z
       .optional(),
     cutPen: z.enum(LINE_WEIGHTS).optional(),
     beyondPen: z.enum(LINE_WEIGHTS).optional(),
+    /** Linked elements hidden in this view one by one, by IFC GlobalId; the rest of their category still draws. */
+    hiddenElements: z
+      .array(linkedGlobalIdSchema)
+      .max(MAX_REFERENCE_HIDDEN_ELEMENTS, `At most ${MAX_REFERENCE_HIDDEN_ELEMENTS} hidden elements per linked model in one view.`)
+      .readonly()
+      .optional(),
   })
   .strict();
+
+/** True when any linked model in `references` hides elements one by one (`views:linked_hidden_elements`). */
+export function hidesLinkedElements(references: Readonly<Record<string, ReferenceDisplay>> | undefined): boolean {
+  return Object.values(references ?? {}).some((d) => (d?.hiddenElements?.length ?? 0) > 0);
+}
 
 /** 3D: halftone architecture is this see-through unless the view says otherwise. */
 export const DEFAULT_ARCHITECTURE_TRANSPARENCY_PCT = 30;
@@ -56,6 +94,8 @@ export interface ResolvedReferenceDisplay {
   /** Pens the view sets for the model's cut and beyond linework; null keeps the background's own. */
   readonly cutPen: LineWeight | null;
   readonly beyondPen: LineWeight | null;
+  /** IFC GlobalIds of the linked elements this view hides one by one, sorted, no repeats. */
+  readonly hiddenElements: readonly string[];
 }
 
 /** The one-click choices in the panels; "custom" is anything else (per-category overrides, a hand-set percentage). */
@@ -90,9 +130,44 @@ export function referencePresetDisplay(preset: ReferenceDisplayPreset): Referenc
   }
 }
 
-/** A preset's display carrying the pens the previous display set (pens are independent of the presets). */
+/** A preset's display carrying the pens and the hidden elements the previous display set (both are independent of the presets). */
 export function withPens(next: ReferenceDisplay, previous: ReferenceDisplay | undefined): ReferenceDisplay {
-  return { ...next, ...(previous?.cutPen ? { cutPen: previous.cutPen } : {}), ...(previous?.beyondPen ? { beyondPen: previous.beyondPen } : {}) };
+  return {
+    ...next,
+    ...(previous?.cutPen ? { cutPen: previous.cutPen } : {}),
+    ...(previous?.beyondPen ? { beyondPen: previous.beyondPen } : {}),
+    ...(previous?.hiddenElements?.length ? { hiddenElements: previous.hiddenElements } : {}),
+  };
+}
+
+/** Sorted, without repeats or blanks. */
+function globalIdList(ids: Iterable<string>): string[] {
+  return [...new Set([...ids].map((id) => id.trim()).filter((id) => id.length > 0))].sort();
+}
+
+/**
+ * A stored display with linked elements hidden (`hide: true`) or shown again
+ * (`hide: false`; `"all"` shows every one). With nothing stored yet the
+ * change starts from what the view draws by default for that model
+ * (`defaults`), so hiding one element changes nothing else about it.
+ */
+export function withHiddenLinkedElements(
+  stored: ReferenceDisplay | undefined,
+  globalIds: readonly string[] | "all",
+  hide: boolean,
+  defaults: { readonly surface: ReferenceSurface; readonly discipline: LinkedModelDiscipline },
+): ReferenceDisplay {
+  const base: ReferenceDisplay = stored ?? { visible: true, halftone: resolveReferenceDisplay(undefined, defaults.surface, defaults.discipline).halftone };
+  const current = new Set(base.hiddenElements ?? []);
+  if (globalIds === "all") current.clear();
+  else for (const id of globalIds) {
+    const key = id.trim();
+    if (hide) current.add(key);
+    else current.delete(key);
+  }
+  const { hiddenElements: _old, ...rest } = base;
+  const next = globalIdList(current);
+  return next.length > 0 ? { ...rest, hiddenElements: next } : rest;
 }
 
 /** The preset a stored display matches, or "custom". Absent counts as the view's default (halftone). */
@@ -126,7 +201,7 @@ export function resolveReferenceDisplay(stored: ReferenceDisplay | undefined, su
   for (const [category, c] of Object.entries(stored?.categories ?? {})) {
     categories[category] = { visible: c.visible ?? true, halftone: (c.halftone ?? halftone) || underlay };
   }
-  return { visible, halftone, transparencyPct, underlay, categories, cutPen: stored?.cutPen ?? null, beyondPen: stored?.beyondPen ?? null };
+  return { visible, halftone, transparencyPct, underlay, categories, cutPen: stored?.cutPen ?? null, beyondPen: stored?.beyondPen ?? null, hiddenElements: globalIdList(stored?.hiddenElements ?? []) };
 }
 
 /**
@@ -214,4 +289,54 @@ export function applyReferenceDisplay(ref: SheetReference, display: ResolvedRefe
   }
   const tone: Tone = display.underlay ? UNDERLAY_TONE : display.halftone ? "halftone" : ref.tone;
   return { ...ref, tone, plan: layers === ref.plan.layers ? ref.plan : { ...ref.plan, layers }, ...(Object.keys(strokes).length > 0 ? { strokes } : {}) };
+}
+
+/** Whether a linked-reference layer holds below-cut floor-underlay linework (emitted for ceiling plans with floor underlay). */
+export function isUnderlayReferenceLayer(layer: Pick<ReferenceLayer, "id">): boolean {
+  return layer.id.includes(":underlay:");
+}
+
+/**
+ * Apply linked-model display for a specific drawing view. On a ceiling plan:
+ * - when `showFloorUnderlay` is off/unset, any below-cut `:underlay:` layers are dropped;
+ * - when `showFloorUnderlay` is true, below-cut `:underlay:` layers split into a
+ *   leading screened `SheetReference` drawn underneath ceiling-level linework,
+ *   matching native floor-underlay styling even when the same IFC category has
+ *   elements both above and below the cut plane.
+ */
+export function applyReferenceDisplayForView(
+  ref: SheetReference,
+  display: ResolvedReferenceDisplay,
+  view: Pick<ViewElement, "viewType" | "props">,
+): SheetReference[] {
+  if (!display.visible) return [];
+  if (view.viewType !== "ceiling_plan") {
+    const single = applyReferenceDisplay(ref, display);
+    return single ? [single] : [];
+  }
+  const underlayLayers: ReferenceLayer[] = [];
+  const mainLayers: ReferenceLayer[] = [];
+  for (const layer of ref.plan.layers) {
+    if (isUnderlayReferenceLayer(layer)) underlayLayers.push(layer);
+    else mainLayers.push(layer);
+  }
+  if (underlayLayers.length === 0) {
+    const single = applyReferenceDisplay(ref, display);
+    return single ? [single] : [];
+  }
+  const showUnderlay = view.props?.showFloorUnderlay === true;
+  const out: SheetReference[] = [];
+  if (showUnderlay) {
+    const underlayRef = applyReferenceDisplay(
+      { ...ref, plan: { ...ref.plan, layers: underlayLayers, labels: [] } },
+      { ...display, underlay: true },
+    );
+    if (underlayRef) out.push(underlayRef);
+  }
+  const mainRef = applyReferenceDisplay(
+    { ...ref, plan: { ...ref.plan, layers: mainLayers } },
+    display,
+  );
+  if (mainRef) out.push(mainRef);
+  return out;
 }

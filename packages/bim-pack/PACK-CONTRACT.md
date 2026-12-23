@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.14.0
+# MutinyBIM pack contract, version 1.21.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -55,13 +55,16 @@ Agent tool names can't hold dots: they are `<pack>_<verb>` (`struct_size_beam`).
 | --- | --- | --- | --- |
 | `kernel.class` | `CLASS_POINT` | `PackClass` (an `ObjectClass` without `source`) | Merged into the registry value; `drawsUnder` puts it under a view category, `ifc` maps it for export. |
 | `kernel.service` | `SERVICE_POINT` | `ServiceRow` | What flows. `adapter` names a network adapter id. Unsupported regimes or connectors are listed only. Optional `routeProfile` selects an open or enclosed rectangular path without a load solver, with optional IFC product hints on `ifc.routeProfile`. |
+| `kernel.service_open_end` | `SERVICE_OPEN_END_POINT` | `ServiceOpenEndDef` (`id`, `serviceId`) | Allows intentional open run ends for a registered service. Other services report all unconnected ends. A mark records intent only. Separate checks still evaluate geometry and clearance. |
 | `kernel.network_adapter` | `NETWORK_ADAPTER_POINT` | `{ id, adapter?: TradeAdapter, aggregation?: NetworkAggregation }` | One face or both. `adapter` is the served-from link rules (`source`, `connectors`, `positionsNeeded`, `refusal`, `positionsRefusal`, optional typed `solve(model, ctx)`); its `trade` is the stored link trade its links carry, one of `electrical`, `plumbing`, `mechanical`. `aggregation` is a network the kernel walks and totals for any service: `quantities` (parameter keys that add up), `direction` (`toward_source`, `downstream`, `downward`), `over` (`served_from`, `physical`) and `network(model, { serviceId })` giving roots, children and each node's own quantities; a node id is an element id or `<elementId>@<port>` (a beam's `@start` / `@end`); a child listed under two parents reaches both, and the network's optional `across(child, parent, total)` says what share reaches each (applied after `edgeFactor`; `IncrementalTotals.build` takes several parents per node and honours it). Optional `solve(model, ctx)` gives a looped problem to `solveNetwork` when the item has no link rules. `serviceNetworkTotals(model, serviceId)` totals it (each key summed, `networkTotals`). Adapter ids: the three built-ins, else `<pack>.<name>`; no other bare word is reserved. Built-in adapters are asked first. |
 | `kernel.parameter_set` | `PARAMETER_SET_POINT` | `PackParameterSet` (`{ id, label, parameters: PackParameter[] }`) | Every key `<pack>.<name>`; quantities name a bim-units kind and a unit of it. They join the field registry (`fieldProviderRegistry()` in scope) so the Inspector, schedules, agent tools and IFC export (`ifc`) read them; values live in the element's `values[key]` in the parameter's unit, written with `set_element_values`. |
+| `kernel.section_parameter` | `SECTION_PARAMETER_POINT` | `SectionParameterRow` (`key` of a pack parameter, `label`, `resolve({ kind, classId, value, values, name })` → `{ name, widthMm, depthMm }` or words) | 1.14.0, code only. A parameter that names the cross-section a column or beam is drawn with (`struct.section`). `set_element_values` setting it on a column or beam stores the designation `resolve` returns and redraws the member in the same edit: a column's plan size, a beam's width, depth and (where it shows the section) section name; id, placement, mark, phase and stage stay. Words refuse the value. A cleared value and an element type's value redraw nothing. Optional `detailKeys` (1.16.0) name parameters that say what the section is; an edit of one alone asks the row again. |
 | `kernel.derived_zone_rule` | `DERIVED_ZONE_RULE_POINT` | `DerivedZoneRuleDef` | `takes` (from a part's clearances) or `derive` (from any host), with `dependsOn` for caching. |
 | `kernel.pipe_material` | `PIPE_MATERIAL_POINT` | `PipeMaterialRow` (`{ id, label, fallback }`) | A pack's pipe material (`civil.rcp`); its label prints in size labels; `fallback` is the built-in material older readers size it as. |
 | `kernel.zone_purpose` | `ZONE_PURPOSE_POINT` | `{ id, label, ifc? }` | Writable by zone commands in a model bound to the pack; `ifc: { entity: "IfcZone" \| "IfcSpatialZone", predefinedType?, objectType? }` is read by the IFC exporter. |
 | `kernel.facet` | `FACET_POINT` | `FacetDef` | Its words may not repeat a built-in facet's. |
 | `kernel.symbol` | `SYMBOL_POINT` | `SymbolDef` | |
+| `kernel.component_form` | `COMPONENT_FORM_POINT` | `ComponentFormDef` (`id` of a symbol row, `options: ComponentOptionDef[]`, `size?(options, given)`, `draw(options, size)` → `{ prims, labels? }`) | 1.14.0: a parametric detail component. A placement stores only the options set (`ComponentPlacement.options`, at most 16; a length in mm), checked by `add_drawing_item` / `update_drawing_item` with a refusal in words. The symbol row stays its default form: a reader without the pack, or a form that throws, draws that row. Storing options needs the `drafting:component_options` protocol feature. |
 | `kernel.agent_tool` | `AGENT_TOOL_POINT` | `AgentToolDescriptor` | Data only: name, title, description, JSON Schema input, `read` or `write`, and the kernel command or read it maps to. The host may expose it within its tool budget. |
 | `lint.rule` | `LINT_RULE_POINT` | `RuleDef` | `pack` must be the pack's id; pack rules run in the default and issue checks. An element rule's `reads` (element kinds) re-runs it on every element it lints when an edit changes one of those kinds. |
 | `calc.calc` | `CALC_POINT` | `RegisteredCalc` (build with `defineCalc`) | `domain` is open (use the pack id). A value's `unit` is a calc unit or any bim-units code (`lbf`, `cfs`); a unit neither knows fails the run in words. |
@@ -90,7 +93,7 @@ are gone: what they installed is a contribution read per model.
 | Point id | Constant | Item | Notes |
 |---|---|---|---|
 | `kernel.command` | `COMMAND_POINT` | `PackCommandDef` (`type`, strict zod `schema` whose `type` is `z.literal(type)`, `execute(model, command, context)`) | Not namespaced (types are stored). A type no kernel command uses. Parses through `commandSchema` (issues are the pack schema's own) and runs through `executeCommand`, alone or as a `batch_edits` step, only while the pack is in the model's set. A pack command travels as a `PackCommand` envelope. |
-| `kernel.pack_read` | `PACK_READ_POINT` | `PackReadDef` (`id`, `label`, `run(model, input)`) | What an agent tool's `{ kind: "read" }` target names. Reads never edit. |
+| `kernel.pack_read` | `PACK_READ_POINT` | `PackReadDef` (`id`, `label`, `run(model, input, scope?)`) | What an agent tool's `{ kind: "read" }` target names. Reads never edit. `scope.holdsAll(kind)` says whether the model holds every element of a kind: a script's model is a slice of its reads. An older host passes no scope. |
 | `kernel.command_builder` | `COMMAND_BUILDER_POINT` | `CommandBuilderDef` (`id`, `label`, `build(model, input)` → `{ command }` or `{ refused }`) | What an agent tool's `{ kind: "build_command", build }` target names: a write whose command comes from the model (sizes, slots, plans, one of several commands). Never edits; the host checks the command with `commandSchema` and sends it through the edit spine. |
 | `kernel.field_provider` | `FIELD_PROVIDER_POINT` | `FieldProviderRow` (`id`, `provider`, `rank?`) | Lower `rank` first; a pack's default `FIELD_PROVIDER_DEFAULT_RANK` (after every built-in and first-party provider). `fieldProviderRegistry()` is built once per set. |
 | `kernel.demand_rule_set` | `DEMAND_RULE_SET_POINT` | `ElectricalRules` | No `idOf` (stored ids like `nec-2023`); the first row with an id wins, in set order. |
@@ -107,8 +110,10 @@ are gone: what they installed is a contribution read per model.
 | `kernel.pipe_run_check` | `PIPE_RUN_CHECK_POINT` | `PipeRunCheckDef` (`id`, `segment?`, `fitting?` → `RunIssue[]`) | A trade's checks on pipe runs (drainage slope and flow direction). Run with the shared pipe checks: segment issues before hosted-item spacing, fitting issues after the accessory check and before joints. |
 | `kernel.serves_rule` | `SERVES_RULE_POINT` | `ServesRuleDef` (`id`, `rank`, `served`, `systemKinds?`, `sources?`, `servers?`, `sourceOf?`) | A trade's own `serves` / `source` walk (gas zones). `rank` below 50 lists before the shared piped walk; the piped walk skips the row's `systemKinds`. |
 | `kernel.connection_quantity_check` | `CONNECTION_QUANTITY_CHECK_POINT` | `ConnectionQuantityCheckDef` (`id`, `trade`, `systemKinds`, `warning(name, bag)`) | A value almost certainly in the wrong unit (a gas minimum inlet pressure in psi no outlet takes). Run when a connection type of `trade` is saved (`connectionTypeQuantityWarnings`) and when a load point is placed on a pipe of `systemKinds` (`loadPointSystemFit`). |
+| `kernel.load_save_check` | `LOAD_SAVE_CHECK_POINT` | `LoadSaveCheckDef` (`id`, `refusal({ elements, load, roomLoads })` → words or null) | 1.19.0. What a saved load may replace. Runs in `create_load`, and in an `edit_load_point` that sets `source` or `basis`. Words refuse the command. `edit_load_point` with `replaceSavedLoads: true` skips the check. Mechanical keeps a room's EnergyPlus or typed load when a quick estimate would replace it. |
 | `kernel.starter_connection_type` | `STARTER_CONNECTION_TYPE_POINT` | `ConnectionTypeEntry` | By catalog key of the designator (no `idOf`: designators aren't registry ids; the first row wins). Added to a project's catalog the first time a load point names one (`starterConnectionType`). |
 | `kernel.part_type` | `PART_TYPE_POINT` | `BuiltinPartTypeRow` (`entry: LibraryEntry`, `superseded?`) | Built-in part types an add-on ships. No `idOf`: stored type ids (`builtin:panelboard-225@1`) aren't registry ids; the first row with an id wins, so a pack never replaces a built-in. `builtinPartTypes()` offers the kernel's rows, then the first-party add-ons' in first-party order, then the model's packs; `superseded` rows stay readable through `builtinPartType(id)` and are never offered. |
+| `calc.provision_set` | `PROVISION_SET_POINT` | `ProvisionSetRow` (`vocabulary`, `set`) | A code's provisions as data, or a place's amendments to one (`base` and `changes`, each with a `reason`): parameters, tables, exceptions and formulas with units, and no code of its own. `vocabulary` names what its formulas may read (`mechanical.cooling_unit`, the Mechanical add-on's). The trade's check picks the set for the project's code of record. A name or unit a formula can't use is refused in words when the set is loaded. |
 | `calc.source_supply` | `SOURCE_SUPPLY_POINT` | `SourceSupplyRow` (`id`, `read(elements, part)` → `{ name, voltageV, phases }` or null) | What a source puts out, for the load totals by source (`sourceLoad`: the current a source's connected load draws). The first row that answers wins. |
 | `lint.rule` (`rank`) | `LINT_RULE_POINT` | `RuleDef.rank?` | Where a rule runs among the others, lower first. Built-in groups are 100–1200 in steps of 100; first-party add-ons' groups fill the gaps so they run where they did when built in. A rule without one runs after every ranked rule. |
 | `calc.preview_calc` | `PREVIEW_CALC_POINT` | `RegisteredCalc` | A calc still being checked: registered only by `builtinCalcRegistry({ preview: true })`, never listed by default. |
@@ -343,7 +348,8 @@ recognises.
 - `order`: lower runs first (hosts before what they host; default 10);
 - `convert(product, ctx)`: the records the product becomes, or why it stays
   on the linked model. `ctx` (`ImportRuleContext`) gives the class, its
-  recognition fields and options, stable ids, levels and partitions,
+  recognition fields and options, stable ids, levels, partitions,
+  the destination model’s display units for reports (`units`),
   already-converted hosts, what the file joins a connection point to
   (`joinedTo`), the products that share a product's type (`sameType`),
   shared records, mapped property-set values, the provenance every record
@@ -603,6 +609,11 @@ Round 13 wave 0. Every point is trade-neutral: the kernel names no building kind
   (`x`, `y`, `z`, in the owner's local frame) and optional `rotationDeg`
   (counter-clockwise about its z axis). Absent: the owner's origin and axes.
   This positions metadata parts without duplicating the owner's body.
+  Set `useOwnerBody: true` on one part related by `IfcRelAggregates` to carry
+  the owner's existing shape once. Omit `placement` so the part uses its owner's
+  origin and axes. The owner stays in its storey. The part receives the shape
+  only after the relationships are written successfully. A row without this
+  flag keeps the shape on the owner.
   `IfcRelationEndpoint` accepts a string or `{ synthetic: key }` for both
   `relating` and `related`. A tagged endpoint resolves only in the synthetic
   object map, so a real record with the same id cannot capture the reference.
@@ -707,6 +718,13 @@ Round 14 wave 0. Every point is trade-neutral.
   non-zero t on a server that doesn't advertise `routing:tap_offset`. `elbow_to_tee` takes `face`
   (`top` / `bottom`): a level leg and a leg that rises or drops from it become a top or bottom tap,
   refused on a server without `routing:tap_faces`.
+- Double fittings (#1176, additive, no version bump: a family or row without them behaves as before):
+  `PipeFamilyInfo.doubleOf` names the single-branch family a family is the double of (two branches
+  from opposite sides at one point, `branch` and `branch_2` on one hosted fitting), and
+  `branch.longTurn` gives it the longer body of a long-turn pattern. `FittingFamilyRow.doubleFor?(single,
+  ends, elements)` on the single family's row picks which of its doubles a second branch makes from the
+  parts each branch ends on; null or absent takes the first double in library order, and a double the
+  route names in `fittings` wins over it.
 - `FittingFamilyRow.faceWords?(face)` (additive): the words a family adds to a fitting's name on a
   face ("rise from the top"); the kernel reads it through `branchLabelOnFace(familyId, label,
   face)` only when it names a new branch fitting or a refit renames one (a stored label is never
@@ -989,6 +1007,10 @@ own words. Every name is trade-neutral.
   reads these rows through `surfacesAt`, and is re-derived in the same change when a face it reaches
   moves. Prism blocks (`KindSolidShape` `prisms`) may carry `tilt0` / `tilt1` for a sloped bottom or
   top. Peers advertise `walls:surface_binding`; an older peer is sent the height it works out to.
+- A surface row can opt into explicit bindings only with `bindingOnly: true`.
+  For example, a stem wall can follow a named strip footing. Finding a floor
+  by position or computing a building footprint skips that local support.
+  Existing rows keep participating in both explicit and automatic lookups.
 - 1.13.0 (Nov 25 2026), additive: import rules read the file's joins. `ImportRuleContext.joinedTo(port)`
   answers what a product's connection point (`ImportPort`) is joined to in the file: each far point
   with its product (`ImportJoin`), and, when that product became a part, the id of the part's
@@ -1022,6 +1044,102 @@ own words. Every name is trade-neutral.
   or its refusal, and writes nothing. `importChunks` keeps a link in one chunk with its source and
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
+
+- 1.16.0 (Dec 22 2026), additive: a section given with its own dimensions.
+  `ClassSolidsRow.sectionCatalogue` may name `detailFields`, other parameters
+  that say what the named section is, and `lookup(name, valueOf)` reads them
+  from the member or its type. A profile may leave out `areaMm2` when no area
+  was published, and sets `stated` when its dimensions came with the member;
+  the IFC file then says `SectionSource` `Stated`. `SectionParameterRow.detailKeys`
+  names the same parameters: `resolve` gets their inherited values too, and an
+  edit of one alone redraws the member. An IFC import keeps a section name that
+  is none of a parameter's `choices` when its catalogue can read it from the
+  values beside it. No stored shape or protocol change. Structural uses it for
+  `struct.section_definition`.
+
+- 1.15.0 (Dec 20 2026), additive. The viewer and travel checker share
+  `ElementKindItem.displaySupplement` for stair guards, posts and top risers.
+  The checker requests the whole body. A missing supplement leaves the
+  stair unresolved. `ElementKindItem.moveObstacle` can identify an analysis
+  reference or give a reason a record remains unresolved. A provider may set
+  `ClassSolidPart.resolvedSection` for a known section. Drawing fallbacks
+  cannot establish clearance. These three fields describe derived geometry.
+  Packs that rely on them should require `^1.15.0`.
+
+- 1.14.0 (Dec 19 2026), additive: `kernel.section_parameter` (`SECTION_PARAMETER_POINT`). A pack
+  parameter that names a column's or beam's section is authoritative: `set_element_values` setting
+  it asks the row what the section is, stores its designation and redraws the member from it in the
+  same edit (a column's `size`, a beam's `widthMm`, `depthMm` and, where it showed the section,
+  `sectionName`), keeping the member's id, placement, mark, phase and stage; the row's words refuse a
+  section the member can't take. Before, the value changed and the drawn member stayed at the old
+  size. Structural contributes `struct.section` (both catalogues; a precast member takes a precast
+  section, a steel member a wide flange). Element types, create commands and cleared values are as
+  before. No stored record changes shape.
+- 1.14.0 (Dec 19 2026), additive. An element kind's `create` face may declare the values `make`
+  reads that need more than 400 characters: `values: { [key]: { maxLength } }`
+  (`KindCreateValueDef`), `maxLength` a whole number from 1 to `PARAM_TEXT_LONG_MAX` (65,536, the
+  ceiling a part parameter's `maxLength` has). `create_element` and `create_elements` then hold that
+  value to its own `maxLength` instead of 400, and refuse one character over in words; every value a
+  face doesn't declare, every kernel kind's value and every `create_hosted` value still holds 400.
+  A value over 400 characters goes only to a peer advertising `elements:create_long_values`; an older
+  peer is refused in words. Conformance checks each declaration. `architecture.sweep` declares
+  `architecture.sweep_section` `SWEEP_SECTION_MAX_LENGTH` (2,321) long: 128 corners
+  (`SWEEP_SECTION_MAX_CORNERS`) and a repeated first one, each as wide as a corner within 20 m is
+  written at 0.1 mm, so a round section of 96 to 128 corners travels whole. Its legacy
+  `architecture.sweep_path` and `architecture.railing_path` stay at 400 (the `polyline` placement
+  carries a long path). No other add-on kind's create value needs more. No stored record changes.
+- 1.14.0 (Dec 19 2026), additive. `architecture.railing` takes the `polyline` placement too (up to
+  `RAILING_PATH_MAX_POINTS`, 512), beside its `line` placement and `architecture.railing_path`
+  value, which still work for older peers and saved commands; giving the path both ways is refused.
+  A guard along a curved balcony or a rail round a round basin is one railing. A closed loop's
+  length, not the gap between its first corner and its last different one, must reach 100 mm.
+  No stored record changes.
+- 1.14.0 (Dec 19 2026), additive. An element kind's `create` face may list a `polyline` placement
+  (`KIND_CREATE_PLACEMENTS`): `create_element` then hands `make` the plan path as geometry,
+  `{ kind: "polyline", points, closed }`, up to 2000 points rounded to 0.1 mm, no two neighbours the
+  same, a loop's first point not repeated. A path through many points (a swept cornice round a ring of
+  40 corners) no longer travels as text in a value, which holds at most 400 characters. Sent only to a
+  peer advertising `elements:create_polyline`; an older peer is refused in words. `architecture.sweep`
+  takes it (up to `SWEEP_PATH_MAX_POINTS`, 512) beside its `line` placement and
+  `architecture.sweep_path` value, which still work. Clash checks now test an add-on kind's `mesh` body
+  by its `convex` pieces (see the next entry). No stored record changes.
+- 1.14.0 (Dec 18 2026), additive. A line-only kind can supply
+  `shape.polyline3d(el, elements)` in project millimetres. Repeat the first point
+  to close a path. Return null when unresolved. IFC writes the path as a 3D
+  axis in its storey frame. A kind with a solid still uses its solid.
+- 1.14.0 (Dec 18 2026), additive: a `mesh` body (`KindSolidShape`, from a kind row or
+  `kernel.class_solids`) may carry `convex: ConvexLoft[]`, the same body as convex pieces that fill
+  it once (each the hull of two matching rings, `r0[i]` swept to `r1[i]`). Clash and clearance
+  checks test those pieces; they never hull a mesh, which would fill its hollows. A mesh without
+  them keeps the record's own box, as before. Views, sections and exports ignore the field. The
+  Structural pack's precast beams carry their catalogue section this way, so a double tee is its
+  flange and stems and what hangs between them is clear. No stored model or protocol change.
+- 1.14.0 (Dec 17 2026), additive. Computed tables receive `BlockTableModel`
+  with optional model settings. `tableUnits(model)` resolves each column's
+  unit, symbol and decimal precision using the same profile as schedules.
+  Existing renderers can still accept just elements. Without settings the
+  default remains imperial. No stored model or calculation changes.
+- 1.14.0 (Dec 17 2026), additive: `kernel.component_form` makes a detail
+  component parametric. A form names a `kernel.symbol` row by `id` and gives
+  its options as data (`choice`, `count`, `length` in mm, `flag`, `text`, each
+  with a default), an optional `size(options, given)` for the placed size, and
+  `draw(options, size)` returning unit-box strokes plus labels (paper-size text).
+  `ComponentPlacement.options` stores only the options set; the drafting
+  commands refuse an unknown option, a value out of range or options on a
+  component without a form, in words (`componentOptionProblems`). The symbol
+  row is the default form, so a model opened without the pack draws the
+  component at its defaults. `match_type` carries the source's options.
+  The Structural pack contributes thirteen `structural.*` precast and steel
+  detail components through it.
+
+- 1.14.0 (Dec 16 2026), additive. A fitting family may supply
+  `FittingFamilyRow.runEnvelope(size)` for trade-sized runs of its declared
+  shapes, independently of elbow defaults. Return null for products outside
+  the catalog. Conflicting answers retain nominal geometry, regardless of
+  registration order. A supported product returns
+  `{ diameterMm, basis: "standard" | "upper_bound" }` or null. The body uses
+  that diameter through straights, bends and caps. Missing or invalid values
+  retain nominal geometry. Port sizes and centreline bend radii stay nominal.
 
 - 1.14.0 (Nov 28 2026), additive: an element-kind row may derive an IFC
   occurrence subtype with `ifcPredefinedType(el, cls)`, returning `{ entity,
@@ -1059,6 +1177,26 @@ own words. Every name is trade-neutral.
   If it is not one of the model's choices, or has a user-defined label the model can't store,
   the value is left out and the import report says why. Door operations and window partitioning
   use this path. No stored model shape or protocol change.
+- 1.17.0 (Dec 22 2026), additive: `calc.provision_set` (code provisions as data; see the point's row).
+  A pack using it declares `kernel: "^1.17.0"`. No model record or protocol feature changes.
+- 1.18.0 (Dec 22 2026), additive: parts made of separate pieces. A class's `drawsJoints`
+  keeps the lines where a part's own solids meet flush, which drawings otherwise merge
+  into one body; a subclass inherits it. `IfcSyntheticObject.ownerSolids` lists the
+  solids of a part type's `geometry` an aggregated IFC piece is made of: when a row's
+  pieces share out every solid once, each is written with its own body and the part with
+  none. Both optional; without them nothing changes. No model record changes.
+- 1.19.0 (Dec 22 2026), additive: `kernel.load_save_check` (`LOAD_SAVE_CHECK_POINT`).
+  An add-on can refuse a load that would silently replace a saved one.
+  `edit_load_point` gains the optional `replaceSavedLoads`. No model record changes.
+- 1.20.0 (Dec 23 2026), additive: `ClassSolidPart.materialId` gives one part of a class body its own
+  material (a storefront's bars beside its glass) in 3D, stills and GLB files.
+  `KindSolidContext.detail` is the detail level a printed view shows the record at, so a body can
+  stay simple at coarse detail. Both optional; without them nothing changes. No model record changes.
+- 1.21.0 (Dec 23 2026), additive: `matchBuiltinUse(use)` gives the built-in space use that a use
+  from any library stands for: its stated `builtinUseId`, its own id, or the exact name of a code
+  table row (`SpaceUseRow.tableRows`). A space's pinned use stores `builtinUseId` (written only to
+  peers advertising `spaces:builtin_use`). Mechanical takes its people, lights and equipment
+  defaults by it.
 
 ## Version plan
 
@@ -1070,4 +1208,11 @@ own words. Every name is trade-neutral.
 - 1.11.0: round 13.
 - 1.12.0: round 14.
 - 1.13.0: round 15.
-- 1.14.0: IFC occurrence subtypes and synthetic-object placement (this file).
+- 1.14.0: IFC occurrence subtypes and synthetic-object placement.
+- 1.18.0: joints and IFC pieces of an assembled part.
+- 1.20.0: a material for each part of a class body, and the view's detail level.
+- 1.19.0: a check on what a saved load may replace.
+- 1.21.0: the built-in use a library use stands for.
+- 1.17.0: code provision sets.
+- 1.16.0: section detail parameters and profiles supplied by members.
+- 1.15.0: travel evidence and supplemental geometry (this file).

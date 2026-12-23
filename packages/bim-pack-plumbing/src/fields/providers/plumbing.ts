@@ -1,8 +1,10 @@
 import { QUANTITY_BINDINGS } from "@permitzip/bim-units";
-import { CONNECTION_SIZE_KEYS, QUANTITIES, QUANTITY_KEYS, quantityParameterKey, type QuantityKey, segmentLength3, pipeSegmentOf, resolvePipingField, command, finite, locked, resolvedNumber, resolvedText, textOrNull, type ProviderField } from "@permitzip/bim-kernel";
+import { CONNECTION_SIZE_KEYS, QUANTITIES, QUANTITY_KEYS, quantityParameterKey, type QuantityKey, nominalInOf, segmentLength3, pipeSegmentOf, resolvePipingField, command, finite, locked, resolvedNumber, resolvedText, textOrNull, type BimElement, type ProviderField } from "@permitzip/bim-kernel";
 import type { FieldProvider } from "@permitzip/bim-kernel";
 import { pipeCarriesQuantity, plumbingQuantity, systemTotalQuantity } from "../plumbing";
-import { resolveStackField, STACK_FIELD_PATHS } from "../../plumbing/stack-fields";
+import { resolveStackField, stackOwnerOf, STACK_FIELD_PATHS } from "../../plumbing/stack-fields";
+import { projectPlumbingSettings } from "../../routing/pipe/plumbing-catalog";
+import { pipeInsulationRValue, scheduledPipeInsulation } from "../../routing/pipe/plumbing-settings";
 
 /**
  * Plumbing fields: what a load point (or the fixture or equipment attached to
@@ -14,6 +16,7 @@ import { resolveStackField, STACK_FIELD_PATHS } from "../../plumbing/stack-field
 /** Things with plumbing loads: a load point, and the fixture or equipment attached to one (a water heater is mep.equipment); an in-line pump's flow (round 15, the pump schedule). */
 const LOADED = ["mep.load_point", "mep.plumbing_fixture", "mep.equipment", "mep.pipe_accessory"];
 const PIPE = ["mep.pipe", "mep.run_fitting"];
+const STACK_CLASSES = ["mep.pipe", "mep.run_fitting", "mep.riser"];
 const RUN = ["mep.pipe", "mep.duct", "mep.run_fitting"];
 
 const FT = 304.8;
@@ -124,19 +127,59 @@ const pipeFields: ProviderField[] = [
       read: (el, ctx) => finite(resolvePipingField(ctx.elements, el.id, `pipe.${end}`)?.value),
     }),
   ),
-  ...([["pipe.size_full", "Pipe size, spec and material"], ["pipe.material", "Pipe material"], ["pipe.system_code", "Pipe system code"], ["pipe.direction", "Pipe vertical direction (UP/DN)"], ["pipe.length_lf", "Pipe length, as tagged"], ["pipe.flow", "What the pipe carries, as tagged"], ["pipe.system", "Pipe system"]] as const).map(
+  ...([["pipe.size_full", "Pipe size, spec and material"], ["pipe.material", "Pipe material"], ["pipe.material_code", "Pipe material code"], ["pipe.system_code", "Pipe system code"], ["pipe.direction", "Pipe vertical direction (UP/DN)"], ["pipe.length_lf", "Pipe length, as tagged"], ["pipe.flow", "What the pipe carries, as tagged"], ["pipe.system", "Pipe system"]] as const).map(
     ([path, label]): ProviderField => ({ path, label, classes: PIPE, valueType: "text", writer: locked(DRAWN), group: "Pipe", read: resolvedText(path) }),
   ),
 ];
 
 const STACK_WRITER = locked("Name and number stacks in Plumbing › Stacks; size and fixture units come from the drawn pipe.");
+const STACK_ELEMENT_KINDS = [
+  "run_segment",
+  "run_fitting",
+  "riser_segment",
+  "level",
+  "load_point",
+  "part",
+  "mep_system",
+  "service_catalog",
+  "space",
+] as const;
 
-/** A stack's fields on each of its pipes and joints (plumbing/stack-fields.ts). */
+/** A stack's fields on each of its pipes, joints, and plumbing risers (plumbing/stack-fields.ts). */
 const stackFields: ProviderField[] = STACK_FIELD_PATHS.map((p): ProviderField => {
-  const quantity = p.path === "stack.size" || p.path === "stack.dfu";
-  return quantity
-    ? { path: p.path, label: p.label, classes: PIPE, valueType: "quantity", kind: p.path === "stack.size" ? "length" : QUANTITY_BINDINGS.dfu.kind, unit: p.path === "stack.size" ? "in" : QUANTITY_BINDINGS.dfu.unit, aggregation: "none", writer: STACK_WRITER, group: "Stack", read: (el, ctx) => finite(resolveStackField(ctx.elements, el.id, p.path)?.value) }
-    : { path: p.path, label: p.label, classes: PIPE, valueType: "text", writer: STACK_WRITER, group: "Stack", read: (el, ctx) => textOrNull(resolveStackField(ctx.elements, el.id, p.path)?.text) };
+  const isSize = p.path === "stack.size";
+  const isDfu = p.path === "stack.dfu";
+  const isWsfu = p.path === "stack.wsfu";
+  if (isSize || isDfu || isWsfu) {
+    const kind = isSize ? "length" : isDfu ? QUANTITY_BINDINGS.dfu.kind : QUANTITY_BINDINGS.wsfu_total.kind;
+    const unit = isSize ? "in" : isDfu ? QUANTITY_BINDINGS.dfu.unit : QUANTITY_BINDINGS.wsfu_total.unit;
+    return {
+      path: p.path,
+      label: p.label,
+      classes: STACK_CLASSES,
+      valueType: "quantity",
+      kind,
+      unit,
+      // A stack's size doesn't add up; its fixture units do, once per stack: every piece of the stack
+      // carries the stack's own total, so a combined row and a schedule total fold it per stack (#1291).
+      aggregation: isSize ? "none" : "sum",
+      ...(isSize ? {} : { sharedBy: (el: BimElement, ctx: { readonly elements: Readonly<Record<string, BimElement>> }) => stackOwnerOf(ctx.elements, el.id) }),
+      writer: STACK_WRITER,
+      deps: { connections: true, elementKinds: STACK_ELEMENT_KINDS },
+      group: "Stack",
+      read: (el, ctx) => finite(resolveStackField(ctx.elements, el.id, p.path)?.value),
+    };
+  }
+  return {
+    path: p.path,
+    label: p.label,
+    classes: STACK_CLASSES,
+    valueType: "text",
+    writer: STACK_WRITER,
+    deps: { elementKinds: STACK_ELEMENT_KINDS },
+    group: "Stack",
+    read: (el, ctx) => textOrNull(resolveStackField(ctx.elements, el.id, p.path)?.text),
+  };
 });
 
 /** The water pressure loss numbers on a water pipe (`fields/water.ts`), read from the pressure solve so a schedule cell matches the sheet and the hydraulics panel. */
@@ -154,7 +197,78 @@ const waterFields: ProviderField[] = [
   { path: "water.max_velocity_fps", label: "Highest velocity in the water system", classes: PIPE, valueType: "quantity", kind: "velocity", unit: "ft/s", aggregation: "none", writer: locked(SOLVED), deps: { connections: true }, group: "Water", read: resolvedNumber("water.max_velocity_fps") },
 ];
 
+const INSULATION_LOCKED = locked("Set on the pipe run or the project pipe insulation schedule.");
+const INSULATION_DEPS = { elementKinds: ["service_catalog", "mep_system"] as const };
+
+function resolvedPipeInsulationFor(elements: Readonly<Record<string, BimElement>>, elementId: string): { readonly thicknessIn: number; readonly material?: string; readonly rValue?: number } | null {
+  const seg = pipeSegmentOf(elements, elementId);
+  if (!seg || seg.size.shape !== "pipe") return null;
+  const sys = elements[seg.systemId];
+  const scheduled =
+    sys?.kind === "mep_system"
+      ? scheduledPipeInsulation(projectPlumbingSettings(elements).pipeInsulation, sys.systemKind, nominalInOf(seg.size))
+      : null;
+  if (seg.insulation) {
+    const thicknessIn = Math.round((seg.insulation.thicknessMm / IN) * 1000) / 1000;
+    const material = seg.insulation.material ?? scheduled?.material;
+    return {
+      thicknessIn,
+      ...(material ? { material } : {}),
+      ...(scheduled?.rValue !== undefined && Math.abs(scheduled.thicknessIn - thicknessIn) < 1e-3 ? { rValue: scheduled.rValue } : {}),
+    };
+  }
+  return scheduled;
+}
+
+const insulationFields: ProviderField[] = [
+  {
+    path: "pipe.insulation_thickness",
+    label: "Pipe insulation thickness",
+    classes: PIPE,
+    valueType: "quantity",
+    kind: "length",
+    unit: "in",
+    aggregation: "none",
+    writer: INSULATION_LOCKED,
+    deps: INSULATION_DEPS,
+    group: "Pipe",
+    read: (el, ctx) => {
+      const ins = resolvedPipeInsulationFor(ctx.elements, el.id);
+      return ins ? finite(ins.thicknessIn) : null;
+    },
+  },
+  {
+    path: "pipe.insulation_material",
+    label: "Pipe insulation material",
+    classes: PIPE,
+    valueType: "text",
+    writer: INSULATION_LOCKED,
+    deps: INSULATION_DEPS,
+    group: "Pipe",
+    read: (el, ctx) => {
+      const ins = resolvedPipeInsulationFor(ctx.elements, el.id);
+      return ins ? textOrNull(ins.material) : null;
+    },
+  },
+  {
+    path: "pipe.insulation_r_value",
+    label: "Pipe insulation R-value",
+    classes: PIPE,
+    valueType: "quantity",
+    kind: "thermal_resistance_area",
+    unit: "h.ft2.degF/Btu",
+    aggregation: "none",
+    writer: INSULATION_LOCKED,
+    deps: INSULATION_DEPS,
+    group: "Pipe",
+    read: (el, ctx) => {
+      const ins = resolvedPipeInsulationFor(ctx.elements, el.id);
+      return ins ? finite(pipeInsulationRValue(ins.thicknessIn, ins.material, ins.rValue)) : null;
+    },
+  },
+];
+
 export const PLUMBING_FIELD_PROVIDER: FieldProvider = {
   id: "mep.plumbing",
-  fields: [...loadFields, ...sizeFields, ...connectionTypeFields, ...carriesFields, ...pipeFields, ...stackFields, ...waterFields],
+  fields: [...loadFields, ...sizeFields, ...connectionTypeFields, ...carriesFields, ...pipeFields, ...insulationFields, ...stackFields, ...waterFields],
 };

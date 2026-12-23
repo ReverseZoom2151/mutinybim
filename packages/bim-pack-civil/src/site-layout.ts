@@ -1,6 +1,7 @@
 import {
   partTypeDefinitionSchema,
   type ElementKind,
+  type ExistingConditionsRow,
   type PartTypeDefinition,
   type ZonePurposeDef,
 } from "@permitzip/bim-kernel";
@@ -88,6 +89,17 @@ export const CIVIL_SITE_ZONE_PURPOSES: readonly ZonePurposeDef[] = [
   { id: SITE_LAYOUT_CLASS.escStockpile, label: "Topsoil stockpile", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_STOCKPILE" } },
   { id: SITE_LAYOUT_CLASS.escSeedingZone, label: "E&SC seeding / mulch zone", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_ESC_SEEDING" } },
   { id: SITE_LAYOUT_CLASS.landscapeBed, label: "Landscape bed", ifc: { entity: "IfcSpatialZone", predefinedType: "USERDEFINED", objectType: "SITE_LANDSCAPE_BED" } },
+];
+
+/**
+ * Site context that exists before construction, on `EXISTING_CONDITIONS_POINT`:
+ * a parcel, setback or easement zone and an existing-ground surface are
+ * created in the model's first phase (Existing), so a plan of any later phase
+ * still draws the property line and the existing contours (#5).
+ */
+export const CIVIL_EXISTING_CONDITIONS: readonly ExistingConditionsRow[] = [
+  { id: "civil.parcel_lines", label: "Parcels, setbacks and easements", kind: "zone", field: "purpose", values: [SITE_LAYOUT_CLASS.parcel, SITE_LAYOUT_CLASS.setback, SITE_LAYOUT_CLASS.easement] },
+  { id: "civil.existing_ground", label: "Existing ground surfaces", kind: "civil.grading_surface", field: "role", values: ["existing"] },
 ];
 
 export const SITE_LAYOUT_PARAM = {
@@ -399,6 +411,27 @@ export const INLET_PROTECTION_TYPE: PartTypeDefinition = partTypeDefinitionSchem
   tagFields: ["mark"],
   source: SITE_PART_SOURCE,
 });
+
+/**
+ * The ids the standard planting part types are saved in a model under: what
+ * the Civil tab's Shade tree and Shrub tools place, and what the plant
+ * schedule and the landscape plan recognise on a part with no plant class of
+ * its own. A stored id is never renamed.
+ */
+export const SITE_PLANT_TYPE_ID = {
+  deciduousTree: "civil-tree-deciduous",
+  evergreenTree: "civil-tree-evergreen",
+  shrub: "civil-shrub-mass",
+} as const;
+
+/** The plant category a standard planting part type stands for, or null for any other part type. */
+export function standardPlantCategory(typeId: string): "shade_tree" | "evergreen_tree" | "shrub" | null {
+  if (typeId === SITE_PLANT_TYPE_ID.deciduousTree) return "shade_tree";
+  if (typeId === SITE_PLANT_TYPE_ID.evergreenTree) return "evergreen_tree";
+  // "civil-shrub" is the id the counts looked for before they matched the shrub type's own; a model that saved a type under it still reads.
+  if (typeId === SITE_PLANT_TYPE_ID.shrub || typeId === "civil-shrub") return "shrub";
+  return null;
+}
 
 export const DECIDUOUS_TREE_TYPE: PartTypeDefinition = partTypeDefinitionSchema.parse({
   familyName: "Civil Landscaping",

@@ -4,28 +4,19 @@
  * outline, a ceiling, a stair's steps, an add-on's body. Outlines may be
  * concave (an L-shaped floor); caps are ear-clipped. Pure, no three.js.
  */
-import { tiltedZ, type ElementId, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { areaConvexPieces, signedPolygonArea, tiltedZ, type ElementId, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { MM, type Vec3Tuple } from "./coords";
 import type { RenderGroup, Solid } from "./native-geometry";
 
 export interface PrismBlock {
   readonly outline: readonly Vec2[];
+  readonly holes?: readonly (readonly Vec2[])[];
   /** World millimetres above project zero. */
   readonly z0: number;
   readonly z1: number;
   /** A sloped bottom or top through `z0` / `z1` (a wall's top under a pitched roof, a pitched roof). Absent: level. */
   readonly tilt0?: Tilt;
   readonly tilt1?: Tilt;
-}
-
-function signedArea(points: readonly Vec2[]): number {
-  let s = 0;
-  for (let i = 0; i < points.length; i++) {
-    const a = points[i] as Vec2;
-    const b = points[(i + 1) % points.length] as Vec2;
-    s += a.x * b.y - b.x * a.y;
-  }
-  return s / 2;
 }
 
 const cross = (o: Vec2, a: Vec2, b: Vec2): number => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
@@ -55,7 +46,7 @@ function cleanRing(points: readonly Vec2[]): Vec2[] {
 export function triangulatePolygon(points: readonly Vec2[]): number[] {
   const n = points.length;
   if (n < 3) return [];
-  const ccw = signedArea(points) >= 0;
+  const ccw = signedPolygonArea(points) >= 0;
   const ring = Array.from({ length: n }, (_, i) => (ccw ? i : n - 1 - i));
   const at = (i: number) => points[ring[i] as number] as Vec2;
   const out: number[] = [];
@@ -90,10 +81,38 @@ export function triangulatePolygon(points: readonly Vec2[]): number[] {
   return out;
 }
 
+/** Clip a 2D polygon to the half-plane `distance(p) >= 0` (Sutherland-Hodgman). */
+export function clipHalfPlane2d(poly: readonly Vec2[], distance: (p: Vec2) => number): Vec2[] {
+  const out: Vec2[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    const da = distance(a);
+    const db = distance(b);
+    if (da >= -1e-6) out.push(a);
+    if ((da >= 0) !== (db >= 0) && Math.abs(da - db) > 1e-9) {
+      const t = da / (da - db);
+      out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+  }
+  return out;
+}
+
+/** Tilt references can lie well outside the block, for example at the low end
+ * of a roof. Only the part where the top is above the bottom has material. */
+function materialRing(points: readonly Vec2[], block: PrismBlock): Vec2[] {
+  const ring = cleanRing(points);
+  if (!block.tilt0 && !block.tilt1) return block.z1 > block.z0 ? ring : [];
+  const height = (p: Vec2) => tiltedZ(block.z1, block.tilt1, p) - tiltedZ(block.z0, block.tilt0, p);
+  // Height is affine, so the extrema are at vertices. Keep a taper to zero.
+  if (!ring.some((p) => height(p) > 0)) return [];
+  return ring.some((p) => height(p) < 0) ? cleanRing(clipHalfPlane2d(ring, height)) : ring;
+}
+
 /** Blocks as one mesh solid in scene metres around the blocks' centre; null when no block has a face. */
 export function prismsSolid(elementId: ElementId, version: number, group: RenderGroup, blocks: readonly PrismBlock[]): Solid | null {
   // Hot path (every wall with openings, every door and window body): size the buffers once, no per-vertex tuples.
-  const faced: { readonly ring: Vec2[]; readonly caps: number[]; readonly z0: number; readonly z1: number; readonly tilt0: Tilt | undefined; readonly tilt1: Tilt | undefined }[] = [];
+  const faced: { readonly ring: Vec2[]; readonly caps: number[]; readonly sides: Vec2[][] | undefined; readonly z0: number; readonly z1: number; readonly tilt0: Tilt | undefined; readonly tilt1: Tilt | undefined }[] = [];
   let vertexCount = 0;
   let indexCount = 0;
   let loX = Infinity;
@@ -103,13 +122,29 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
   let hiY = -Infinity;
   let hiZ = -Infinity;
   for (const block of blocks) {
-    const ring = cleanRing(block.outline);
-    if (ring.length < 3 || !(block.z1 > block.z0)) continue;
-    const caps = triangulatePolygon(ring);
+    let ring = materialRing(block.outline, block);
+    if (ring.length < 3) continue;
+    // Use the same material region as clash detection. Extrude only the true
+    // boundaries so the decomposition never leaves fins across the slab.
+    let sides: Vec2[][] | undefined;
+    let caps: number[];
+    if (block.holes?.length) {
+      const holes = block.holes.map((h) => materialRing(h, block)).filter((h) => h.length >= 3);
+      sides = [ring, ...holes];
+      const points: Vec2[] = [];
+      caps = [];
+      for (const piece of areaConvexPieces(ring, holes)) {
+        const face = cleanRing(piece);
+        for (const index of triangulatePolygon(face)) caps.push(points.length + index);
+        points.push(...face);
+      }
+      ring = points;
+    } else caps = triangulatePolygon(ring);
     if (caps.length === 0) continue;
-    faced.push({ ring, caps, z0: block.z0, z1: block.z1, tilt0: block.tilt0, tilt1: block.tilt1 });
-    vertexCount += 6 * ring.length;
-    indexCount += 2 * caps.length + 6 * ring.length;
+    faced.push({ ring, caps, sides, z0: block.z0, z1: block.z1, tilt0: block.tilt0, tilt1: block.tilt1 });
+    const edges = sides ? sides.reduce((count, boundary) => count + boundary.length, 0) : ring.length;
+    vertexCount += 2 * ring.length + 4 * edges;
+    indexCount += 2 * caps.length + 6 * edges;
     // Every corner of the block is a ring point at its bottom or top, so the ring and the two faces give its bounds.
     for (const p of ring) {
       loY = Math.min(loY, tiltedZ(block.z0, block.tilt0, p) * MM);
@@ -127,6 +162,8 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
   const [cx, cy, cz] = center;
   const positions = new Float32Array(vertexCount * 3);
   const indices = new Uint32Array(indexCount);
+  const prismEnds = new Array<number>(faced.length);
+  let prism = 0;
   let v = 0;
   let w = 0;
   // Every face has its own corners, so the viewer's normals stay flat (a wall reads as a box, not a pillow).
@@ -137,8 +174,7 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
     positions[v * 3 + 2] = -p.y * MM - cz;
     return v++;
   };
-  for (const { ring, caps, z0, z1, tilt0, tilt1 } of faced) {
-    const n = ring.length;
+  for (const { ring, caps, sides, z0, z1, tilt0, tilt1 } of faced) {
     const lo = (p: Vec2) => tiltedZ(z0, tilt0, p);
     const hi = (p: Vec2) => tiltedZ(z1, tilt1, p);
     const bottom = v;
@@ -157,23 +193,28 @@ export function prismsSolid(elementId: ElementId, version: number, group: Render
       indices[w++] = top + b;
       indices[w++] = top + c;
     }
-    const ccw = signedArea(ring) >= 0;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      const p = (ccw ? ring[i] : ring[j]) as Vec2;
-      const q = (ccw ? ring[j] : ring[i]) as Vec2;
-      const p0 = vertex(p, lo(p));
-      const q0 = vertex(q, lo(q));
-      const q1 = vertex(q, hi(q));
-      const p1 = vertex(p, hi(p));
-      indices[w++] = p0;
-      indices[w++] = q0;
-      indices[w++] = q1;
-      indices[w++] = p0;
-      indices[w++] = q1;
-      indices[w++] = p1;
+    for (let k = 0; k < (sides?.length ?? 1); k++) {
+      const boundary = sides?.[k] ?? ring;
+      const n = boundary.length;
+      const ccw = (signedPolygonArea(boundary) >= 0) === (k === 0);
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        const p = (ccw ? boundary[i] : boundary[j]) as Vec2;
+        const q = (ccw ? boundary[j] : boundary[i]) as Vec2;
+        const p0 = vertex(p, lo(p));
+        const q0 = vertex(q, lo(q));
+        const q1 = vertex(q, hi(q));
+        const p1 = vertex(p, hi(p));
+        indices[w++] = p0;
+        indices[w++] = q0;
+        indices[w++] = q1;
+        indices[w++] = p0;
+        indices[w++] = q1;
+        indices[w++] = p1;
+      }
     }
+    prismEnds[prism++] = w;
   }
   const size: Vec3Tuple = [hiX - loX, hiY - loY, hiZ - loZ];
-  return { elementId, version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices } };
+  return { elementId, version, group, shape: "mesh", center, size, yaw: 0, mesh: { positions, indices, prismEnds } };
 }

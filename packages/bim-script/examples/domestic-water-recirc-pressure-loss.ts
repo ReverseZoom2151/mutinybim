@@ -82,6 +82,8 @@ export default defineScript({
       ],
     });
 
+    // connectInto picks the tee points on the level main at y = 12 ft.
+    // With routes.branch, put the first point on that centreline yourself.
     routes.connectInto(ctx, {
       from: [
         { elementId: wh.id, port: "cw" },
@@ -276,6 +278,8 @@ export default defineScript({
     const waterRiser = documents.diagram(ctx, {
       name: uniqueViewName("Domestic Water & DHWR Riser Diagram"),
       kind: "plumbing_riser",
+      // Keep fixture marks and pipe sizes. The pressure report still uses every fixture load.
+      hints: { detail: "schematic", pipeLabels: ["size"] },
     });
     const fixtureSchedule = documents.schedule(ctx, {
       name: uniqueViewName("Plumbing Fixture Schedule"),

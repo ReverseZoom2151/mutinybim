@@ -1,4 +1,4 @@
-import { canonicalJson, planCommit, type Changeset, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { branchApprovalsOf, canonicalJson, managedRecordsChanged, PARTS_DATUM_FRAMES_FEATURE, PARTS_SAVED_SLIDER_FEATURE, planCommit, type BranchWrite, type Changeset, type ManagedRecordChange, type CommandRequest, type CommitDecision, type ModelState, type ServerCommandContext, type UpgradePolicy } from "@permitzip/bim-kernel";
 import { decideWithUpgrades } from "./upgrade-policy";
 import { isPipelinedStore, type DecidedCommit, type PipelinedCommitStore } from "./group-commit";
 import { PipelineBrokenError, StaleLeaseError, keyReusedOutcome, mergeHistory, withoutCommandDigest, type CommitOutcome, type CommitStore, type StoreHeadSnapshot } from "./store";
@@ -30,9 +30,27 @@ type Listener = (cs: Changeset) => void;
 /** Everything through `durableRevision` is durable; `committed` are the edits this write made durable. */
 type DurableListener = (durableRevision: number, committed: readonly Changeset[]) => void;
 /** Why edits are refused right now, or null when they are accepted. */
-export type WriteGate = () => string | null;
+export type WriteGate = (write: BranchWrite) => string | null;
 /** A socket that already observed a downgrade can only recover an old decision or record a refusal. */
-type SubmissionContext = ServerCommandContext & { readonly readOnlyReason?: string };
+type SubmissionContext = ServerCommandContext & {
+  readonly readOnlyReason?: string;
+  /** Server-only authority check after entering the decision queue. No client input. */
+  readonly recheck?: () => Promise<string | null>;
+  /** Only the trusted pull request handler can attest to a reviewed landing.
+   * Other internal landers may also supply records for merge_branch_part. */
+  readonly reviewedMerge?: true;
+  /** The person does not hold the manager role: an edit touching a manager-only record is refused, whatever command made it. */
+  readonly managerRequired?: true;
+};
+
+/** Why a person who is not a model manager can't change the branch approval rule. */
+export const BRANCH_APPROVALS_MANAGER_ONLY = "Only the model's owner (a model manager) can change whether branches ask for approval at each step. Ask them to change it on Main.";
+
+/** Why an edit that touches manager-only records is refused, naming the role it needs. */
+export function managerOnlyRefusal(records: readonly ManagedRecordChange[]): string {
+  const labels = [...new Set(records.map((r) => r.label.toLowerCase()))];
+  return `Only a model manager can change the ${labels.join(" and ")} (${records.map((r) => r.id).join(", ")}). You can edit this model but are not one of its managers; ask a manager to make this change.`;
+}
 
 export interface GroupCommitOptions {
   /** Off: one durable write per commit, decided inside it (the store's `transact`). Default on when the store supports it. */
@@ -164,7 +182,7 @@ export class Sequencer {
       if (answer) return answer;
       // The queue holds only the decision; the durable write happens behind it, so the next edit decides at once.
       const decided = this.queue.then(() => this.decide(group.store, request, earlierChanges, digest, server));
-      this.queue = decided.catch((err) => console.error("[bim-sync] decide failed", { key: request.idempotencyKey, err }));
+      this.queue = decided.catch((err: unknown) => console.error("[bim-sync] decide failed", { key: request.idempotencyKey, err }));
       return decided.then((d) => d.durable);
     });
     this.inflight.set(request.idempotencyKey, outcome);
@@ -189,9 +207,20 @@ export class Sequencer {
     if (this.broken) throw this.broken;
   }
 
+  /** Every edit sent so far is decided and durable (or the pipeline is broken and this throws). Reads nothing. */
+  async settled(): Promise<void> {
+    if (!this.group) {
+      await this.queue;
+      return;
+    }
+    // A submit starts its prior-outcome and history reads before joining the
+    // decision queue. Include those requests too, without waiting on later ones.
+    await Promise.all([this.queue.then(() => this.drain()), ...this.inflight.values()]);
+  }
+
   /** Complete model-linked state at the current durable head, captured atomically. */
   async exportSnapshot(): Promise<ExportSnapshot> {
-    if (this.group) await this.queue.then(() => this.drain());
+    await this.settled();
     const model = await this.store.head();
     return { revision: model.revision, model, canonical: canonicalJson(model) };
   }
@@ -231,11 +260,50 @@ export class Sequencer {
 
   private plan(request: CommandRequest, earlier: readonly Changeset[] | null, server: SubmissionContext) {
     return (head: ModelState, sinceBase: readonly Changeset[]): CommitDecision => {
-      const refusal = server.readOnlyReason ?? this.writeGate();
+      const write: BranchWrite = request.command.type !== "merge_branch_part" ? "direct"
+        : server.reviewedMerge && server.mergeLanding && server.recheck ? "reviewed_merge" : "unreviewed_merge";
+      const refusal = server.readOnlyReason ?? this.writeGate(write);
       if (refusal !== null) return { ok: false, error: { code: "forbidden", message: refusal, elementIds: [] } };
-      return decideWithUpgrades(request.command, this._upgradePolicy, () =>
+      const decision = decideWithUpgrades(request.command, this._upgradePolicy, () =>
         planCommit(head, sinceBase, request, undefined, earlier ? mergeHistory(earlier, sinceBase) : sinceBase, server),
       );
+      // Undo restores whole records with schema upgrades suspended. Check the
+      // proposed inverse here while the head and the negotiated policy are known.
+      if (decision.ok && request.command.type === "undo") {
+        const guardFrames = !this._upgradePolicy(PARTS_DATUM_FRAMES_FEATURE);
+        const guardSliders = !this._upgradePolicy(PARTS_SAVED_SLIDER_FEATURE);
+        if (guardFrames || guardSliders) {
+          const { elements, removedIds } = decision.changeset;
+          for (const id of [...elements.map(el => el.id), ...(removedIds ?? [])]) {
+            const prior = head.elements[id];
+            const next = decision.model.elements[id];
+            if (guardFrames && (prior?.kind === "part_type" || next?.kind === "part_type")) {
+              const a = prior?.kind === "part_type" ? prior.definition.datumFrames : undefined;
+              const b = next?.kind === "part_type" ? next.definition.datumFrames : undefined;
+              if (a !== b && canonicalJson(a ?? []) !== canonicalJson(b ?? [])) {
+                return { ok: false, error: { code: "undo_refused", message: "This undo changes named datum frames. Update the connected apps before undoing it.", elementIds: [id] } };
+              }
+            }
+            if (guardSliders) {
+              const a = prior?.kind === "part" ? prior.straightSlider : undefined;
+              const b = next?.kind === "part" ? next.straightSlider : undefined;
+              if (a === b || canonicalJson(a ?? null) === canonicalJson(b ?? null)) continue;
+              return { ok: false, error: { code: "undo_refused", message: "This undo changes a saved slider. Update the connected apps before undoing it.", elementIds: [id] } };
+            }
+          }
+        }
+      }
+      // Decided against what the edit actually changes, so an undo, a batch or a merge is held to the same rule as a save.
+      if (decision.ok && server.managerRequired) {
+        const managed = managedRecordsChanged(decision.changeset);
+        if (managed.length > 0) return { ok: false, error: { code: "forbidden", message: managerOnlyRefusal(managed), elementIds: managed.map((r) => r.id) } };
+        // Only whoever manages the model (its owner) turns per-step approval on branches on or off (#1402).
+        const settings = decision.changeset.settings;
+        if (settings && branchApprovalsOf(settings) !== branchApprovalsOf(head.settings)) {
+          return { ok: false, error: { code: "forbidden", message: BRANCH_APPROVALS_MANAGER_ONLY, elementIds: [] } };
+        }
+      }
+      return decision;
     };
   }
 
@@ -248,12 +316,13 @@ export class Sequencer {
   private submitSerial(request: CommandRequest, digest: string, server: SubmissionContext): Promise<CommitOutcome> {
     const run = this.queue.then(async () => {
       const earlier = await this.earlierFor(request);
+      if (server.recheck) server = { ...server, readOnlyReason: server.readOnlyReason ?? await server.recheck() ?? undefined };
       const result = await this.store.transact(this.generation, request.idempotencyKey, request.baseRevision, this.plan(request, earlier, server), request.actor.id, digest);
       if (result.changeset) this.publish(result.changeset, true);
       return result.outcome;
     });
     // Keep the chain alive after a failure; the caller still sees the rejection.
-    this.queue = run.catch((err) => console.error("[bim-sync] submit failed", { key: request.idempotencyKey, err }));
+    this.queue = run.catch((err: unknown) => console.error("[bim-sync] submit failed", { key: request.idempotencyKey, err }));
     return run;
   }
 
@@ -267,6 +336,7 @@ export class Sequencer {
     if (this.broken) throw this.broken;
     const key = request.idempotencyKey;
     const earlier = await this.earlierFor(request);
+    if (server.recheck) server = { ...server, readOnlyReason: server.readOnlyReason ?? await server.recheck() ?? undefined };
     let local = store.decideLocal(this.generation, key, request.baseRevision, this.plan(request, earlier, server), request.actor.id, history, digest);
     if (local.kind === "fallback" && local.reason === "history_gap") {
       // More than the kept history committed while the read before the queue was out. Inside the queue

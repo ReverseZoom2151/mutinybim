@@ -1,4 +1,5 @@
 import { QUANTITY_BINDINGS } from "@permitzip/bim-units";
+import { loadPointSystemKind } from "../../load-points/model";
 import { QUANTITIES, QUANTITY_KEYS, formatQuantity, type QuantityKey } from "../../quantities";
 import type { ClassId, FieldProvider } from "../../registry/types";
 import { allocatedActualLine } from "../../requirements/allocation";
@@ -204,6 +205,20 @@ const summaryFields: ProviderField[] = [
     },
   },
   {
+    path: "service",
+    label: "Service",
+    classes: LOAD,
+    valueType: "text",
+    writer: locked("Assigned from the load's service or connected system."),
+    deps: { ...DEPS, connections: true },
+    group: "Loads",
+    description: "The service or system kind this load point draws on.",
+    read: (el, ctx) => {
+      if (el.kind !== "load_point") return null;
+      return textOrNull(el.service ?? loadPointSystemKind(ctx.elements, el));
+    },
+  },
+  {
     path: "load.stage",
     label: "Stage",
     classes: LOAD,
@@ -234,6 +249,39 @@ const summaryFields: ProviderField[] = [
       const s = requirementsEngineOf(ctx.elements).statusOf({ elements: ctx.elements }, el.id);
       return s ? STATUS_TEXT[s.status] : null;
     },
+  },
+  {
+    path: "connection_type",
+    label: "Connection type",
+    classes: LOAD,
+    valueType: "text",
+    writer: locked("Set on the load point's connection type."),
+    deps: DEPS,
+    group: "Loads",
+    description: "Catalog connection type mark on this load point, if any.",
+    read: (el) => (el.kind === "load_point" ? textOrNull(el.connectionType) : null),
+  },
+  {
+    path: "note",
+    label: "Note",
+    classes: LOAD,
+    valueType: "text",
+    writer: locked("Edit the note on the load point."),
+    deps: DEPS,
+    group: "Loads",
+    description: "Notes carried on the load point.",
+    read: (el) => (el.kind === "load_point" ? textOrNull(el.note) : null),
+  },
+  {
+    path: "schematic",
+    label: "Schematic",
+    classes: LOAD,
+    valueType: "boolean",
+    writer: locked("Set on the load point."),
+    deps: DEPS,
+    group: "Loads",
+    description: "Whether the load point is schematic-only.",
+    read: (el) => (el.kind === "load_point" ? el.schematic === true : null),
   },
 ];
 

@@ -15,6 +15,7 @@
  */
 import {
   DEFAULT_SETTINGS,
+  commandSchema,
   executeCommand,
   withUpgradePolicy,
   type Command,
@@ -26,12 +27,15 @@ import {
   CIVIL_CLASS,
   CIVIL_PACK,
   CREATE_FEATURE_LINE,
+  DECIDUOUS_TREE_TYPE,
+  EVERGREEN_TREE_TYPE,
   NON_GRADING_FEATURE_LINE_ROLES,
   SITE_EASEMENT_SCHEDULE,
   SITE_LAYOUT_CLASS,
   SITE_LAYOUT_PARAM,
   SITE_PARKING_BAY_SCHEDULE,
   SITE_PLANT_SCHEDULE,
+  SHRUB_MASS_TYPE,
   evaluateEscPlan,
   evaluateLandscaping,
   evaluateSiteStatistics,
@@ -310,6 +314,10 @@ describe("Phase 3 (#318) Site Plan & Deliverables — Civil Pack", () => {
     const lintBefore = runPackLint(m, CIVIL_SET);
     expect(lintBefore.some((f) => f.rule === "civil.esc_inlet_protection_missing")).toBe(true);
 
+    const withoutFence = runCmds(m, [{ type: "delete_elements", ids: ["fl-sf"], policy: "refuse" }]);
+    expect(lintBefore.some((f) => f.rule === "civil.esc_perimeter_control_missing")).toBe(false);
+    expect(runPackLint(withoutFence, CIVIL_SET)).toContainEqual(expect.objectContaining({ rule: "civil.esc_perimeter_control_missing", elementIds: ["lod-1"] }));
+
     // Protect the inlet -> lint clears!
     const protectedModel = runCmds(m, [
       { type: "place_part", partId: "ip-1", typeId: "t-inlet", levelId: "L1", discipline: "civil", position: pt(50, 30), offsetMm: 0, rotationDeg: 0, mark: "IP-1" },
@@ -373,6 +381,11 @@ describe("Phase 3 (#318) Site Plan & Deliverables — Civil Pack", () => {
       ]).flat(),
     ]);
 
+    const withoutIsland = runCmds(m, [{ type: "delete_elements", ids: ["ls-int"], policy: "refuse" }]);
+    const landscape = (site: ModelState) => runPackLint(site, CIVIL_SET).filter((f) => f.rule === "civil.landscape_compliance");
+    expect(landscape(withoutIsland)).toMatchObject([{ elementIds: ["parcel-1"], message: expect.stringContaining("interior 0%") }]);
+    expect(landscape(m)).toEqual([]);
+
     const ls = evaluateLandscaping(m);
     expect(ls.totalTrees).toBe(11);
     expect(ls.plantSchedule).toHaveLength(1);
@@ -435,6 +448,11 @@ describe("Phase 3 (#318) Site Plan & Deliverables — Civil Pack", () => {
         { xFt: 100, yFt: 80 },
       ],
     });
+    const crossing = runCmds(m, [commandSchema.parse({
+      type: CREATE_FEATURE_LINE, id: "drive", name: "SU-30", role: "swept_path", closed: false, levelId: "L1",
+      vertices: [50, 100].map((x) => ({ xMm: x * FT, yMm: 80 * FT, elevationMm: 0 })),
+    }) as Command]);
+    expect(runPackLint(crossing, CIVIL_SET).find((f) => f.rule === "civil.swept_path_conflict")).toMatchObject({ elementIds: ["drive", "slab-bldg"] });
     expect(conflictRes.pass).toBe(false);
     expect(conflictRes.conflicts.some((c) => c.obstacleKind === "building")).toBe(true);
 
@@ -445,5 +463,28 @@ describe("Phase 3 (#318) Site Plan & Deliverables — Civil Pack", () => {
       model: m,
     });
     expect(calcRes.ok).toBe(true);
+  });
+
+  // Fails before the shrub type's own id was recognised: the counts looked for "civil-shrub", an id no part type is saved under.
+  test("A plant placed from the Civil tab is counted by its standard part type, with no plant class set on it", () => {
+    const m = runCmds(baseSiteModel(), [
+      {
+        type: "save_part_types",
+        types: [
+          { typeId: "civil-tree-deciduous", definition: DECIDUOUS_TREE_TYPE },
+          { typeId: "civil-tree-evergreen", definition: EVERGREEN_TREE_TYPE },
+          { typeId: "civil-shrub-mass", definition: SHRUB_MASS_TYPE },
+        ],
+      },
+      { type: "place_part", partId: "tool-tree", typeId: "civil-tree-deciduous", levelId: "L1", discipline: "civil", position: pt(20, 120), offsetMm: 0, rotationDeg: 0 },
+      { type: "place_part", partId: "tool-evergreen", typeId: "civil-tree-evergreen", levelId: "L1", discipline: "civil", position: pt(40, 120), offsetMm: 0, rotationDeg: 0 },
+      { type: "place_part", partId: "tool-shrub", typeId: "civil-shrub-mass", levelId: "L1", discipline: "civil", position: pt(60, 120), offsetMm: 0, rotationDeg: 0 },
+    ]);
+
+    const ls = evaluateLandscaping(m);
+    expect(ls.totalTrees).toBe(2);
+    expect(ls.totalShrubs).toBe(1);
+    expect(ls.plantSchedule.map((row) => row.category).sort()).toEqual(["evergreen_tree", "shade_tree", "shrub"]);
+    expect(ls.plantSchedule.find((row) => row.category === "shrub")?.elementIds).toEqual(["tool-shrub"]);
   });
 });

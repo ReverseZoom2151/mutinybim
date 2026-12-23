@@ -1,6 +1,11 @@
 import type { View3dCamera, ViewElement } from '@permitzip/bim-kernel'
 import { FREE_3D_KEY } from '../../contracts/building-model/view-camera-prefs'
 
+/** Explicit probes work with any name. Older views use the original naming convention. */
+export function startsGameWalk(view: Pick<ViewElement, 'viewType' | 'name' | 'props'>): boolean {
+  return view.viewType === 'three_d' && (view.props?.walkProfile !== undefined || /walkthrough/i.test(view.name))
+}
+
 /**
  * Which camera a person's last look is remembered under: the open 3D view's
  * id, or the model's own 3D when no view is open. Plans, sections, sheets and
@@ -34,6 +39,42 @@ export class CameraPlacement {
   private next = 0
   private readonly active = new Set<number>()
 
+  private readonly opened3d = new WeakSet<object>()
+
+  /** The session frames the initial view. If that was a plan, the perspective
+   * camera is still at its construction defaults on the first switch to 3D.
+   * Only fit that first unsaved visit. Keep orbit and zoom on every return. */
+  openFree3d(viewer: object, previousKey: string | null, hasCamera: boolean): boolean {
+    if (previousKey === null || hasCamera) this.opened3d.add(viewer)
+    // The same view's effect can restart before the first fit finishes (e.g.
+    // camera preferences arrive). A previous key alone doesn't prove it ran.
+    return !this.opened3d.has(viewer)
+  }
+
+  /** Commit only an applied fit. A cancelled attempt leaves the next visit eligible. */
+  didFitFree3d(viewer: object): void {
+    this.opened3d.add(viewer)
+  }
+
+  /** Guard an opening while the saved view loads and while its camera moves.
+   * A cancelled download can never move the viewer, so release it immediately.
+   * An issued move can still settle and must keep its gate until it finishes. */
+  startView() {
+    const token = this.start()
+    const finish = () => this.finish(token)
+    let cancelled = false
+    let moving = false
+    return {
+      get cancelled() { return cancelled },
+      beginMove() { moving = true },
+      cancel() {
+        cancelled = true
+        if (!moving) finish()
+      },
+      finish,
+    }
+  }
+
   start(): number {
     const token = ++this.next
     this.active.add(token)
@@ -58,5 +99,5 @@ export class CameraPlacement {
 export function framingSignature(view: ViewElement): string {
   const { projection: _projection, ...props } = view.props ?? {}
   if (view.viewType !== 'three_d') return JSON.stringify([view.viewType, view.cropMin, view.cropMax, props])
-  return JSON.stringify([view.viewType, props.camera3d ?? null, props.camera3d ? null : [view.cropMin, view.cropMax], props.level ?? null])
+  return JSON.stringify([view.viewType, props.camera3d ?? null, props.walkProfile ?? null, props.camera3d ? null : [view.cropMin, view.cropMax], props.level ?? null])
 }

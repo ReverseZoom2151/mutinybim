@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalize, sha256HexOf } from "../authorship/canonical";
 import { clipSegmentToPolygon, pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
 import { partFootprint } from "../parts";
 import { portInfoIn } from "../routing/levels-across";
 import { outlineProblem, spaceLabel } from "../spaces/space-geometry";
-import { partClearances } from "../spatial";
-import type { BimElement, ModelState, Vec2 } from "../types";
+import { partBaseMm, partClearances, partFloorMm } from "../spatial";
+import { placeClearance, type PlacedClearance } from "../part-model/clearance";
+import type { BimElement, ModelState, PartInstance, Vec2 } from "../types";
 
 export interface TechnicalRoomFitSpec {
   readonly equipmentId: string;
@@ -24,7 +26,7 @@ const named = (value: string) => typeof value === "string" && value.trim().lengt
 const live = (row: BimElement | undefined) => row !== undefined && !("deleted" in row && row.deleted);
 const readable = (p: Vec2) => Number.isFinite(p.x) && Number.isFinite(p.y);
 const areaOk = (poly: readonly Vec2[]) => poly.length >= 3 && poly.every(readable) && Math.abs(signedPolygonArea(poly)) > 1e-6;
-const goodKeys = (keys: readonly string[], min: number, max: number) => Array.isArray(keys) && keys.length >= min && keys.length <= max &&
+const goodKeys = (keys: readonly string[], min: number, max: number) => isReadonlyArray(keys) && keys.length >= min && keys.length <= max &&
   keys.every(named) && new Set(keys).size === keys.length;
 
 function inside(outline: readonly Vec2[], envelope: readonly Vec2[]): boolean {
@@ -42,10 +44,26 @@ function checkEnvelope(outline: readonly Vec2[] | null, envelope: readonly Vec2[
   return { status: inside(outline, envelope) ? "inside_plan" : "crosses_plan" };
 }
 
+/** Use the proven enclosure for an uncertified sweep; tested-state bounds alone cannot establish fit. */
+function fitClearance(model: ModelState, native: PlacedClearance, equipment: PartInstance) {
+  if (!native.uncertified) {
+    return { envelope: native.corners, heightBandMm: { bottom: native.bottomMm, top: native.topMm }, missing: null };
+  }
+  if (!native.reach) {
+    return { envelope: null, heightBandMm: null, missing: "The full travel is not measurable because it has no proven reach." };
+  }
+  const provenReach = placeClearance({ ...native, ...native.reach }, equipment, partBaseMm(model, equipment), partFloorMm(model, equipment));
+  return {
+    envelope: provenReach.corners,
+    heightBandMm: { bottom: provenReach.bottomMm, top: provenReach.topMm },
+    missing: null,
+  };
+}
+
 /** Compare two native regions in one unaltered model. No calculation of code clearance, fabrication fit or approval. */
 export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomFitSpec) {
   if (!goodKeys(spec.drawingBasisIds, 1, 16) || !goodKeys(spec.inletIds, 1, 32) || !goodKeys(spec.clearanceIds, 0, 64) ||
-      !Array.isArray(spec.variants) || spec.variants.length !== 2 ||
+      !isReadonlyArray(spec.variants) || spec.variants.length !== 2 ||
       !goodKeys(spec.variants.map((row) => row.name.trim().toLowerCase()), 2, 2) ||
       !goodKeys(spec.variants.map((row) => row.regionId), 2, 2)) throw new Error("Name two distinct native plan regions and variants, the shared drawing basis, and the equipment inlets and clearances to check.");
 
@@ -67,7 +85,9 @@ export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomF
   const requiredClearances = placed ? partClearances(model, equipment) : [];
   const clearances = spec.clearanceIds.map((id) => {
     const native = requiredClearances.find((row) => row.id === id);
-    return { id, envelope: native?.corners ?? null, heightBandMm: native ? { bottom: native.bottomMm, top: native.topMm } : null };
+    const fit = native && placed ? fitClearance(model, native, equipment) : null;
+    return { id, envelope: fit?.envelope ?? null, heightBandMm: fit?.heightBandMm ?? null,
+      missing: fit?.missing ?? "The named service envelope is absent or not measurable in plan." };
   });
   const inlets = spec.inletIds.map((id) => {
     const pin = placed ? portInfoIn(model.elements, { elementId: equipment.id, port: id }, equipment.levelId) : null;
@@ -77,7 +97,8 @@ export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomF
   const basis = { modelId: model.modelId, revision: model.revision, drawingBasis, equipment: { id: equipment.id, version: equipment.version,
     mark: equipment.mark, typeId: equipment.typeId, typeVersion: type?.version ?? null, levelId: equipment.levelId,
     positionMm: equipment.position, orientationDeg: Number.isFinite(equipment.rotationDeg) ? equipment.rotationDeg : null },
-    footprint: footprint && areaOk(footprint) ? footprint : null, inlets, clearances };
+    footprint: footprint && areaOk(footprint) ? footprint : null, inlets,
+    clearances: clearances.map(({ id, envelope, heightBandMm }) => ({ id, envelope, heightBandMm })) };
   const basisId = `sha256:${sha256HexOf(canonicalize(["room-fit-v1", basis]))}`;
   const variants = spec.variants.map(({name, regionId}) => {
     const row = model.elements[regionId];
@@ -93,7 +114,7 @@ export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomF
       inlets: inlets.map(({ id, atMm }): EnvelopeCheck & { readonly id: string } => !outline || !atMm ? {
         id, status: "unmeasurable", reason: !outline ? "The plan region is not measured." : "This named inlet has no readable position.",
       } : { id, status: pointInPolygon(atMm, outline, EPS_MM) ? "inside_plan" : "crosses_plan" }),
-      clearances: clearances.length ? clearances.map(({ id, envelope }) => ({ id, ...checkEnvelope(outline, envelope, "The named service envelope is absent or not measurable in plan.") }))
+      clearances: clearances.length ? clearances.map(({ id, envelope, missing }) => ({ id, ...checkEnvelope(outline, envelope, missing) }))
         : [{ id: null, status: "unmeasurable" as const, reason: "No service clearance was declared." }],
     };
   });

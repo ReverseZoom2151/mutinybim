@@ -7,19 +7,13 @@ import {
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { clip, feet } from "../format";
 import type { LintElementKind, RuleContext, RuleDef } from "../registry";
+import { clearanceWitnesses, finePositiveLength, ROUND_OFF_MM } from "./junction-measurements";
 
 const TARGET = "wall-junction-target";
 const COVERAGE = "wall-junction-coverage";
 const BASE_TARGET = "wall-junction-base-target";
 const CLEARANCE = "wall-junction-clearance";
-const ROUND_OFF_MM = 1e-6;
 type RuleId = typeof TARGET | typeof COVERAGE | typeof CLEARANCE;
-
-function finePositiveLength(mm: number, units: UnitSystem): string {
-  const fine = fineLengthText(mm, units);
-  if (fine !== fineLengthText(0, units)) return fine;
-  return units === "metric" ? "less than 0.1 mm" : 'less than 0.001"';
-}
 
 function coverageMessage({ startMm, endMm }: RoofUncoveredSpan, count: number, units: UnitSystem): string {
   const spanMm = endMm - startMm;
@@ -87,22 +81,24 @@ function clearanceMessage(witnesses: readonly RoofJunctionWitness[], marker: Roo
   return `Wall top is ${deviations.join(" and ")} (roof height with saved offset).`;
 }
 
-function checkVerticalClearance(ctx: RuleContext, wall: Wall, roof: BimElement, binding: SurfaceBinding, toleranceMm: number): void {
-  const { low, high } = measureRoofJunctionClearance(ctx.model.elements, wall, roof);
-  const threshold = toleranceMm + ROUND_OFF_MM;
-  const below = high && high.deltaMm > threshold ? high : null;
-  const above = low && low.deltaMm < -threshold ? low : null;
-  const marker = below && (!above || below.deltaMm >= -above.deltaMm) ? below : above;
-  if (!marker) return;
-
-  const witnesses = [below, above].filter(w => w !== null);
+function checkVerticalClearance(ctx: RuleContext, wall: Wall, roof: BimElement, binding: SurfaceBinding): void {
+  const result = clearanceWitnesses(measureRoofJunctionClearance(ctx.model.elements, wall, roof), ctx.config.tolerance_in);
+  if (!result) return;
+  const { marker, witnesses } = result;
   emitFinding(ctx, CLEARANCE, wall, roof.id, marker.point, marker.wallTopMm, clearanceMessage(witnesses, marker, binding, unitSystemOf(ctx.model)));
+}
+
+/** A named target can be any installed surface kind. Its deletion must reach the wall that names it. */
+function targetReads(): readonly LintElementKind[] {
+  const set = activePackSet();
+  return set.memo("lint.wall-junction.targetReads", () => ["level", ...surfaceFaceKinds(set)] as LintElementKind[]);
 }
 
 function junctionRule(id: RuleId, title: string): RuleDef {
   return {
-    id, title, version: 1, pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"],
-    get reads() { return junctionReads(); },
+    // Target, version 2: a missing named structure is reported as well as a missing roof (#416).
+    id, title, version: id === TARGET ? 2 : 1, pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"],
+    get reads() { return id === TARGET ? targetReads() : junctionReads(); },
     run(ctx, wall) {
       if (wall.kind !== "wall") return;
       const binding = surfaceBoundPlacement(wall)?.topSurface;
@@ -111,17 +107,18 @@ function junctionRule(id: RuleId, title: string): RuleDef {
       const roofId = binding.elementId;
       const roof = ctx.model.elements[roofId];
       if (id === TARGET) {
-        // A missing generic structure record might have been a slab or deck. A named roof is explicit.
-        if (!roof && binding.to === "roof") {
-          emitPlanFinding(ctx, id, wall, roofId, wall.start, "The wall top refers to a missing roof. Choose its intended roof.");
+        // A named roof is explicit. A missing structure record does not say whether it was a slab or a deck.
+        if (!roof) {
+          emitPlanFinding(ctx, id, wall, roofId, wall.start, binding.to === "roof"
+            ? "The wall top refers to a missing roof. Choose its intended roof."
+            : "The element this wall top was attached to is missing. Choose a new target.");
         }
         return;
       }
 
       if (!roof) return;
-      const toleranceMm = ctx.config.tolerance_in * 25.4;
       if (id === CLEARANCE) {
-        checkVerticalClearance(ctx, wall, roof, binding, toleranceMm);
+        checkVerticalClearance(ctx, wall, roof, binding);
         return;
       }
       const surface = surfaceFaceRow(roof.kind);
@@ -133,6 +130,7 @@ function junctionRule(id: RuleId, title: string): RuleDef {
       const dy = wall.end.y - wall.start.y;
       const length = Math.hypot(dx, dy);
       if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(wall.thickness) || wall.thickness <= 0) return;
+      const toleranceMm = ctx.config.tolerance_in * 25.4;
       const spans = uncoveredRoofSpans(wall.start, wall.end, wall.thickness, outline)
         .filter((span) => span.endMm - span.startMm > toleranceMm);
       const longest = spans.reduce<(typeof spans)[number] | undefined>((best, span) =>
@@ -150,11 +148,7 @@ function junctionRule(id: RuleId, title: string): RuleDef {
 const missingBaseTarget: RuleDef = {
   id: BASE_TARGET, title: "A wall's explicitly bound base target is missing",
   version: 1, pack: "coordination", severity: "warning", scope: "element", kinds: ["wall"],
-  get reads() {
-    const set = activePackSet();
-    return set.memo("lint.wall-junction.baseReads", () =>
-      ["level", ...surfaceFaceKinds(set)] as LintElementKind[]);
-  },
+  get reads() { return targetReads(); },
   run(ctx, wall) {
     if (wall.kind !== "wall") return;
     const targetId = surfaceBoundPlacement(wall)?.baseSurface?.elementId;
@@ -166,7 +160,7 @@ const missingBaseTarget: RuleDef = {
 };
 
 export const wallJunctionRules: readonly RuleDef[] = [
-  junctionRule(TARGET, "A wall's explicitly bound roof is missing"),
+  junctionRule(TARGET, "A wall's explicitly bound top target is missing"),
   junctionRule(COVERAGE, "A wall's bound roof stops short of the wall in plan"),
   missingBaseTarget,
   junctionRule(CLEARANCE, "A wall top differs from its intended roof height"),

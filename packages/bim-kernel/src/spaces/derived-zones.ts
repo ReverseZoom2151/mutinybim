@@ -1,4 +1,4 @@
-import { BUILT_IN_CLEARANCE_PURPOSES, CLEARANCE_PURPOSE_POINT, dedicatedZoneTop, type ClearancePurposeDef, type ClearancePurposeId, type PlacedClearance, type ZoneTop } from "../part-model/clearance";
+import { BUILT_IN_CLEARANCE_PURPOSES, CLEARANCE_PURPOSE_POINT, clearanceLabel, dedicatedZoneTop, type ClearancePurposeDef, type ClearancePurposeId, type PlacedClearance, type ZoneTop } from "../part-model/clearance";
 import { defineExtensionPoint } from "../packs/contract";
 import type { FirstPartyPackId } from "../packs/first-party/manifests";
 import { activePackSet } from "../packs/scope";
@@ -169,7 +169,7 @@ function regionOf(part: PartInstance, rule: string, floorMm: number, z: PlacedCl
     hostId: part.id,
     rule,
     clearanceId: z.id,
-    name: z.name,
+    name: clearanceLabel(z),
     cite: z.cite ?? null,
     levelId: part.levelId,
     outline: z.corners,
@@ -243,7 +243,7 @@ export function resolveDerivedZone(model: ModelState, hostId: ElementId, rule: s
   return { ok: true, regions };
 }
 
-/** Where an upward zone ends: its depth, the structure above or a suspended ceiling inside it (NEC 110.26(E), the looser reading by default). */
+/** Where an upward zone ends: its depth, the structure above or a suspended ceiling if the stored zone opts in. */
 export function derivedZoneTop(region: DerivedZoneRegion, found: BuildingAbove): ZoneTop {
   if (!region.clearance) return { topMm: region.topMm, endsAt: "depth", structureAssumed: false };
   return dedicatedZoneTop(region.clearance, region.floorMm, found);
