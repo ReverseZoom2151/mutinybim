@@ -22,6 +22,12 @@ const GOLDEN: Record<number, string> = {
   1: "7986d273d69ec2ad",
   // 2: linked categories from the add-ons' display rules, view top, ceiling plans. The architect-only fixture cuts the same.
   2: "7986d273d69ec2ad",
+  // 3: IFCTRIMMEDCURVE/IFCCIRCLE/IFCLINE 2D plan symbols, Plan/Annotation fallback, RCP doors/furniture/fixtures + underlayBelow.
+  3: "7986d273d69ec2ad",
+  // 4: Dynamic pack-contributed 2D plan symbol synthesis (`synthesizeSymbol` / `symbolConfig`), distinct RCP `:underlay:` layers + `underlayLowMm`.
+  4: "7986d273d69ec2ad",
+  // 5: preserve wall cut segments by GlobalId.
+  5: "01dd6eea124648d7",
 };
 
 describe("IFC cut version", () => {

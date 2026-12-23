@@ -1,9 +1,9 @@
 'use client'
 
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
-import { useState } from 'react'
-import { elementClass, fieldProviderRegistry, headlineKindValue, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment } from '@permitzip/bim-kernel'
-import { formatter, PROFILE_US_FEET_INCHES, qty } from '@permitzip/bim-units'
+import { useCallback, useState } from 'react'
+import { toast } from 'sonner'
+import { elementClass, elementKindTable, fieldProviderRegistry, kindNatureOf, quantityText, displayProfileOf, unitSystemOf, type SheetReference, type BimElement, type ModelState, type ParamValue, type PartTypeDefinition, type RunFitting, type RunSegment, type UnitSystem } from '@permitzip/bim-kernel'
 import { Button } from '../ui/button'
 import { Field, FieldGroup, FieldLabel } from '../ui/field'
 import { Input } from '../ui/input'
@@ -12,58 +12,68 @@ import { Separator } from '../ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { linkedSupplyOf, syncLuminaireEmergencyEdits } from './electrical/linked-supply'
 import type { EquipmentParameter } from './equipment-list/parameters'
+import { confirmedExportSource } from './export-3d/saved-export-source'
 import { LinkedElementProperties } from './LinkedElementProperties'
+import { selectionRows } from './selection-rows'
 import type { ModelSession, Selection } from './model-session'
 import type { ModelStore } from './model-store'
 import { MountingPlaneProperties } from './MountingPlaneDialog'
 import { AddonComponent, useContributionsVersion } from './contributions/AddonComponent'
 import { componentContributions } from './contributions/registry'
-import { PART_SECTION } from './contributions/slots'
-import type { PartSectionProps } from './contributions/types'
+import { INSPECTOR_SECTION, PART_SECTION } from './contributions/slots'
+import type { InspectorSectionProps, PartSectionProps } from './contributions/types'
 import { PartProperties, type SaveLabel } from './PartProperties'
+import { savedSliderSource } from './inspector/saved-slider-source'
+import type { PartPositionPreview } from './inspector/PartPositionControls'
 import { PartSpaceProperties } from './PartSpaceProperties'
 import { ElementLinkedDetails } from './LinkedDetailsSection'
 import { PipeLoadRow } from './schedules/PipeLoadRow'
 import { useInspectorModel } from './state/use-inspector-model'
 
 const ClassificationSection = dynamic(() => import('./construction/ClassificationSection').then((m) => m.ClassificationSection), { ssr: false })
+const MaterialFinishPanel = dynamic(() => import('./architecture/MaterialFinishPanel').then((m) => m.MaterialFinishPanel), { ssr: false })
 const WhySection = dynamic(() => import('./graph/WhySection').then((m) => m.WhySection), { ssr: false })
 const SpaceBoundaryProperties = dynamic(() => import('./spaces/SpaceBoundaryProperties').then((m) => m.SpaceBoundaryProperties), { ssr: false })
+const StructuralWallControls = dynamic(() => import('./structural/StructuralWallControls').then((m) => m.StructuralWallControls), { ssr: false })
+const StructuralAnnotationControls = dynamic(() => import('./structural/StructuralAnnotationControls').then((m) => m.StructuralAnnotationControls), { ssr: false })
+const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false })
 // Only when a run is selected: its sizing and hydraulics stay out of the page's first load.
 const RunProperties = dynamic(() => import('./RunProperties').then((m) => m.RunProperties), { ssr: false })
 // Reads the firm library only when a placed part is selected.
 const PartUpdateReview = dynamic(() => import('./part-editor/PartUpdateReview').then((m) => m.PartUpdateReview), { ssr: false })
+const SavedSliderCard = dynamic(() => import('./inspector/SavedSliderCard').then((m) => m.SavedSliderCard), { ssr: false })
 
 const INSPECTOR_BLOCKED = "Live editing isn't connected, so changes can't be saved"
 
+const NON_SURFACE_KINDS: ReadonlySet<string> = new Set([
+  'room',
+  'space',
+  'zone',
+  'level',
+  'grid',
+  'view',
+  'sheet',
+  'tag',
+  'dimension',
+  'viewport',
+  'drawing_item',
+  'site',
+  'organization',
+  'mep_system',
+  'load_point',
+  'service_link',
+  'reference_plane',
+  'element_type',
+  'part_type',
+  'determination',
+])
+
+function notifyMaterial(msg: string, kind?: 'error' | 'info') {
+  if (kind === 'error') toast.error(msg)
+  else toast.info(msg)
+}
+
 const MM_PER_INCH = 25.4
-
-/** The kind's headline value with the label and unit its add-on gives it; `prefix` for a root kind's total. */
-function headlineRow(el: BimElement, prefix = ''): [string, string] {
-  const h = headlineKindValue(el)
-  const label = h ? h.spec.label : 'Value'
-  return [prefix ? `${prefix}${label.toLowerCase()}` : label, h ? `${Math.round(h.value)} ${h.spec.unit}` : '—']
-}
-
-function describe(el: BimElement): { title: string; rows: [string, string][] } {
-  switch (el.kind) {
-    case 'duct_segment': {
-      const size = el.profile.shape === 'rect' ? `${Math.round(el.profile.width / MM_PER_INCH)}" × ${Math.round(el.profile.height / MM_PER_INCH)}"` : `${Math.round(el.profile.diameter / MM_PER_INCH)}" round`
-      const length = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) / 304.8
-      return { title: 'Supply duct', rows: [['Size', size], ['Length', `${length.toFixed(1)} ft`], headlineRow(el), ['Element', el.id]] }
-    }
-    case 'tap':
-      return { title: 'Branch takeoff', rows: [['Position on trunk', `${(el.s / 304.8).toFixed(1)} ft from start`], ['Element', el.id]] }
-    case 'elbow':
-      return { title: 'Elbow', rows: [['Element', el.id]] }
-    case 'terminal':
-      return { title: `Diffuser ${el.mark}`, rows: [['Type', el.typeName], headlineRow(el), ['Element', el.id]] }
-    case 'equipment':
-      return { title: `${el.mark} — ${el.typeName}`, rows: [headlineRow(el, 'Total '), ['Element', el.id]] }
-    default:
-      return { title: el.kind, rows: [['Element', el.id]] }
-  }
-}
 
 /**
  * The Inspector for one selected element. Reads the session's committed view
@@ -73,6 +83,8 @@ function describe(el: BimElement): { title: string; rows: [string, string][] } {
  */
 export function SelectionPanel({
   projectId,
+  backgrounds,
+  travelViewOpen,
   equipmentParameters,
   selection,
   session,
@@ -86,8 +98,11 @@ export function SelectionPanel({
   onEditDefinition,
   onRouteLike,
   onOpenView,
+  onPartPositionPreview,
 }: {
   projectId: string
+  backgrounds?: readonly SheetReference[]
+  travelViewOpen: boolean
   /** Library fields the part Inspector shows (baseline, firm, project). */
   equipmentParameters: readonly EquipmentParameter[]
   selection: Exclude<Selection, { kind: 'group' }>
@@ -104,8 +119,20 @@ export function SelectionPanel({
   onRouteLike: (el: RunSegment | RunFitting) => void
   /** Jump straight to a detail view linked to the selected element. */
   onOpenView?: (viewId: string) => void
+  onPartPositionPreview?: (partId: string, preview: PartPositionPreview | null) => void
 }) {
   const view = useInspectorModel(viewStore)
+  const units = unitSystemOf(view)
+  const partId = selection.kind === 'authored' && selection.element.kind === 'part' ? selection.element.id : null
+  const previewPosition = useCallback((preview: PartPositionPreview | null) => {
+    const refusal = partId ? session?.previewPartPosition(partId, preview) ?? null : null
+    if (!refusal && partId) onPartPositionPreview?.(partId, preview)
+    return refusal
+  }, [session, partId, onPartPositionPreview])
+  const showTravel = useCallback((enabled: boolean) => {
+    if (!session?.viewer || !partId) return enabled ? 'Open a live model view to see the travel.' : null
+    return session.viewer.setTravelGhost(partId, enabled)
+  }, [session, partId])
   if (selection.kind === 'reference') {
     return (
       <LinkedElementProperties
@@ -114,6 +141,7 @@ export function SelectionPanel({
         problem={selection.problem}
         revit={selection.revit}
         unplaced={selection.unplaced}
+        authoringTool={selection.authoringTool ?? null}
       />
     )
   }
@@ -124,6 +152,15 @@ export function SelectionPanel({
         <>
           <RunProperties key={`${el.id}:${el.version}`} element={el} model={view} canEdit={canEdit} onResize={(id, size) => session.resizeGroup([id], size)} onDelete={onDelete} onCommand={(c) => session.submitCommand(c)} actorName={session.actorName()} onRouteLike={() => onRouteLike(el)} projectId={projectId} onOpenView={onOpenView} />
           <PipeLoadRow key={`pipe-load-row:${el.id}:${el.version}`} model={view} element={el} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />
+          <Separator />
+          <MaterialFinishPanel
+            model={view}
+            el={el}
+            what={el.domain}
+            submit={(c, label) => session.submitCommand(c, label)}
+            editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
+            notify={notifyMaterial}
+          />
           <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />
         </>
       )
@@ -146,13 +183,15 @@ export function SelectionPanel({
     const type = view?.elements[el.typeId] ?? null
     const level = view?.elements[el.levelId] ?? null
     const definition = type?.kind === 'part_type' ? type.definition : null
+    const sliderModel = el.straightSlider !== undefined ? savedSliderSource(view, session.syncChannel(), saveLabel === 'saved') : null
+
     const submitInstance = (
       values: Record<string, ParamValue | null>,
       mark: string | undefined,
       dzMm: number,
       packValues?: Record<string, ParamValue | null>,
     ): string | null => {
-      const synced = syncLuminaireEmergencyEdits(el, definition, values, packValues ?? {})
+      const synced = syncLuminaireEmergencyEdits(el, definition, values, packValues ?? {}, view?.elements)
       if (Object.keys(synced.partValues).length > 0 || mark !== undefined) {
         const refused = session.setPartValues(el.id, 'instance', synced.partValues, mark)
         if (refused) return refused
@@ -171,11 +210,28 @@ export function SelectionPanel({
         typeId={el.typeId}
         elements={view?.elements}
         levelName={level?.kind === 'level' ? level.name : 'No level'}
+        {...(units === 'metric' ? { profile: displayProfileOf(units) } : {})}
         canEdit={canEdit}
         saving={saveLabel}
+        onPositionPreview={previewPosition}
+        getTravelModel={() => {
+          const channel = session?.syncChannel()
+          if (!session || !channel || channel.pendingCount()) return null
+          return confirmedExportSource(channel, session.liveModelId(), viewStore.getSnapshot().model?.modelId ?? null)
+        }}
+        onShowTravel={travelViewOpen ? showTravel : undefined}
         saveMessage={saveMessage}
         formatValue={(def, value) => session.formatValue(def, value)}
         partsOfType={() => session.partsOfType(el.typeId)}
+        typeChoices={definition ? session.partCatalog().filter((t) => t.definition.category === definition.category).map((t) => ({ typeId: t.typeId, label: `${t.definition.familyName} — ${t.definition.typeName}` })).sort((a, b) => a.label.localeCompare(b.label)) : []}
+        onChangeType={(typeId) => {
+          const entry = session.partCatalog().find((t) => t.typeId === typeId)
+          if (!entry) return "That type isn't in the library."
+          return session.submitCommand(
+            { type: 'set_part_type', partIds: [el.id], typeId, ...(entry.inModel ? {} : { partType: entry.definition }), label: `Change ${el.mark || 'part'} to ${entry.definition.typeName}` },
+            `Change ${el.mark || 'part'} to ${entry.definition.familyName}`,
+          )
+        }}
         onInstance={submitInstance}
         onType={(values) => session.setPartValues(el.id, 'type', values)}
         onRotate={(deg) => session.rotatePart(el.id, deg)}
@@ -195,7 +251,15 @@ export function SelectionPanel({
                   onApply={async (command) => session.submitCommand(command, command.label)}
                 />
               )}
-              <PartSpaceProperties projectId={projectId} model={view} part={el} type={definition} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />
+              <PartSpaceProperties backgrounds={backgrounds} projectId={projectId} model={view} part={el} type={definition} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />
+              <MaterialFinishPanel
+                model={view}
+                el={el}
+                what={el.mark || definition?.typeName || 'part'}
+                submit={(c, label) => session.submitCommand(c, label)}
+                editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
+                notify={notifyMaterial}
+              />
               <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />
               <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />
             </>
@@ -206,7 +270,9 @@ export function SelectionPanel({
             <PartSections
               part={el}
               type={definition}
+              model={view}
               canEdit={canEdit}
+              onCommand={(c, label) => session.submitCommand(c, label)}
               onMount={(mount) => session.setPartMount(el.id, mount)}
               onIntake={(connectorId, choice) => session.setPartIntake(el.id, connectorId, choice)}
               flexCandidates={() => session.flexCandidates(el.id)}
@@ -217,10 +283,15 @@ export function SelectionPanel({
         linkedSupply={linkedSupplyOf(view, el.id)}
         library={equipmentParameters}
         onCommand={(c) => session.submitCommand(c)}
-      />
+      >
+        {el.straightSlider !== undefined && (
+          <SavedSliderCard model={sliderModel} part={el}
+            onPark={canEdit ? () => session.submitCommand({ type: 'park_straight_slider', childId: el.id }, 'Realign saved slider') : undefined} />
+        )}
+      </PartProperties>
     )
   }
-  const info = describe(selection.element)
+  const info = selectionRows(selection.element, units)
   return (
     <>
       <span className="min-w-0 break-words whitespace-normal text-sm font-medium">{info.title}</span>
@@ -234,8 +305,25 @@ export function SelectionPanel({
           </Item>
         ))}
       </ItemGroup>
+      {view && session && <RecordSections model={view} elementId={el.id} elementKind={el.kind} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />}
       {view && <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />}
       {view && <ComputedFieldsSection model={view} element={el} />}
+      {view && session && <StructuralWallControls model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
+      {view && session && <StructuralAnnotationControls model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
+      {view && session && <StructuralMemberDesignSettings model={view} selectedIds={[el.id]} canEdit={canEdit} onSubmit={(command, label) => session.submitCommand(command, label)} />}
+      {view && session && !NON_SURFACE_KINDS.has(el.kind) && !isRecordKind(el.kind) && (
+        <>
+          <Separator />
+          <MaterialFinishPanel
+            model={view}
+            el={el}
+            what={el.kind.replace(/_/g, ' ')}
+            submit={(c, label) => session.submitCommand(c, label)}
+            editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
+            notify={notifyMaterial}
+          />
+        </>
+      )}
       {view && session && (
         <ClassificationSection
           key={`classification:${el.id}:${el.version}`}
@@ -247,10 +335,19 @@ export function SelectionPanel({
         />
       )}
       {view && session && <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />}
-      {view && el.kind === 'space' ? <SpaceBoundaryProperties model={view} spaceId={el.id} onSelectElement={session ? (id) => void session.selectElement(id).catch((err: unknown) => console.error('[SelectionPanel] selecting a wall of the space failed', { id, err })) : undefined} /> : null}
+      {view && el.kind === 'space' ? (
+        <SpaceBoundaryProperties
+          model={view}
+          spaceId={el.id}
+          canEdit={canEdit}
+          blockedReason={INSPECTOR_BLOCKED}
+          onDispatch={session ? (c) => session.submitCommand(c) : undefined}
+          onSelectElement={session ? (id) => void session.selectElement(id).catch((err: unknown) => console.error('[SelectionPanel] selecting a wall of the space failed', { id, err })) : undefined}
+        />
+      ) : null}
       {selection.element.kind === 'tap' && <p className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">Drag it in the view to slide the branch along the trunk.</p>}
       {selection.element.kind === 'duct_segment' && selection.element.profile.shape === 'rect' && (
-        <ResizeForm key={selection.element.id + selection.element.version} element={selection.element} onResize={onResize} canEdit={canEdit} />
+        <ResizeForm key={`${selection.element.id}:${selection.element.version}:${units}`} element={selection.element} units={units} onResize={onResize} canEdit={canEdit} />
       )}
     </>
   )
@@ -263,17 +360,14 @@ function ComputedFieldsSection({ model, element }: { readonly model: ModelState;
   const cls = elementClass(model.elements, element)
   if (!cls) return null
   const groups = new Map<string, [string, string][]>()
-  const ctx = { elements: model.elements }
+  const ctx = { elements: model.elements, connectorToleranceMm: model.settings.connectorToleranceMm }
   for (const f of fieldProviderRegistry().fieldsFor(cls)) {
     if (f.writer.kind !== 'none' || !f.read || !f.group || SKIP_COMPUTED_GROUPS.has(f.group)) continue
     const raw = f.read(element, ctx)
     if (raw === null || raw === '' || Array.isArray(raw)) continue
     let text: string
     if (typeof raw === 'number' && f.valueType === 'quantity' && f.kind) {
-      const si = f.unit ? qty(f.kind, raw, f.unit) : raw
-      const useFieldUnit = f.unit === 'in'
-      const override = useFieldUnit ? { unit: f.unit, precision: { kind: 'decimals' as const, digits: 2 } } : undefined
-      text = formatter(f.kind, PROFILE_US_FEET_INCHES, override)(si)
+      text = quantityText(model, f.kind, raw, f.unit)
     } else if (typeof raw === 'boolean') {
       text = raw ? 'Yes' : 'No'
     } else {
@@ -308,26 +402,31 @@ function ComputedFieldsSection({ model, element }: { readonly model: ModelState;
 
 function ResizeForm({
   element,
+  units,
   onResize,
   canEdit,
 }: {
   element: Extract<BimElement, { kind: 'duct_segment' }>
+  /** The model's units: whole inches, or millimetres in a metric model. */
+  units: UnitSystem
   onResize: (segmentId: string, widthMm: number, heightMm: number) => string | null
   canEdit: boolean
 }) {
   const profile = element.profile.shape === 'rect' ? element.profile : null
-  const [width, setWidth] = useState(profile ? String(Math.round(profile.width / MM_PER_INCH)) : '')
-  const [height, setHeight] = useState(profile ? String(Math.round(profile.height / MM_PER_INCH)) : '')
+  const mmPerUnit = units === 'metric' ? 1 : MM_PER_INCH
+  const unitWord = units === 'metric' ? 'mm' : 'in'
+  const [width, setWidth] = useState(profile ? String(Math.round(profile.width / mmPerUnit)) : '')
+  const [height, setHeight] = useState(profile ? String(Math.round(profile.height / mmPerUnit)) : '')
   const [error, setError] = useState<string | null>(null)
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
     const w = Number(width)
     const h = Number(height)
     if (!(w > 0 && h > 0)) {
-      setError('Enter a width and height in inches.')
+      setError(`Enter a width and height in ${units === 'metric' ? 'millimetres' : 'inches'}.`)
       return
     }
-    const refusal = onResize(element.id, w * MM_PER_INCH, h * MM_PER_INCH)
+    const refusal = onResize(element.id, w * mmPerUnit, h * mmPerUnit)
     setError(refusal)
   }
   return (
@@ -335,11 +434,11 @@ function ResizeForm({
       <Separator />
       <FieldGroup className="grid grid-cols-2 gap-2">
         <Field>
-          <FieldLabel htmlFor="bm-w">Width (in)</FieldLabel>
+          <FieldLabel htmlFor="bm-w">Width ({unitWord})</FieldLabel>
           <Input id="bm-w" inputMode="numeric" value={width} onChange={(e) => setWidth(e.target.value)} disabled={!canEdit} />
         </Field>
         <Field>
-          <FieldLabel htmlFor="bm-h">Height (in)</FieldLabel>
+          <FieldLabel htmlFor="bm-h">Height ({unitWord})</FieldLabel>
           <Input id="bm-h" inputMode="numeric" value={height} onChange={(e) => setHeight(e.target.value)} disabled={!canEdit} />
         </Field>
       </FieldGroup>
@@ -355,6 +454,26 @@ function ResizeForm({
         {!canEdit && <TooltipContent>Live editing isn&apos;t connected, so changes can&apos;t be saved</TooltipContent>}
       </Tooltip>
     </form>
+  )
+}
+
+/** An add-on's record (a control point) has no surface to finish. */
+function isRecordKind(kind: string): boolean {
+  const row = elementKindTable().row(kind)
+  return row !== undefined && kindNatureOf(row) === 'record'
+}
+
+/** The add-on sections that edit an element of this kind (`inspector-section`). */
+function RecordSections({ elementKind, ...props }: InspectorSectionProps & { readonly elementKind: string }) {
+  useContributionsVersion()
+  return (
+    <>
+      {componentContributions(INSPECTOR_SECTION)
+        .filter((c) => c.elementKind === elementKind)
+        .map((c) => (
+          <AddonComponent key={`${c.id}:${props.elementId}`} contribution={c} props={props} />
+        ))}
+    </>
   )
 }
 

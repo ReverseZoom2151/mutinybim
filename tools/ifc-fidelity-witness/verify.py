@@ -155,12 +155,8 @@ def verify(directory):
             require(native["kind"] == expected_kind, f"Incorrect native kind for {label}.")
             fact(name, label, "class and GlobalId", "preserved", [original_class, obj["guid"]], [expected_kind, obj["guid"]])
             before, after = obj["source_bounds_m"], obj["landed_bounds_m"]
-            if name == "foreign-structure" and label == "Raised floor":
-                require(close(before, [0, 5, 0.3, 6, 9, 0.4]) and close(after, [0, 5, -0.1, 6, 9, 0]), "Unexpected raised slab witness.")
-                fact(name, label, "world-space bounds in m", "measured-change", before, after)
-            else:
-                require(close(before, after), f"World bounds exceed 1 mm tolerance for {label}.")
-                fact(name, label, "world-space bounds in m", "preserved-within-tolerance", before, after)
+            require(close(before, after), f"World bounds exceed 1 mm tolerance for {label}.")
+            fact(name, label, "world-space bounds in m", "preserved-within-tolerance", before, after)
             if original_class == "IfcDuctSegment":
                 a, b = systems(obj["source"]), systems(obj["after"])
                 system = by_id[native["systemId"]]
@@ -184,13 +180,18 @@ def verify(directory):
             fact(name, "beam", "section and line", "preserved", [a, "center", 750], [b, placement["vertical"], placement["startOffsetMm"]])
         elif name == "foreign-structure":
             require(set(observed) == {"Level floor", "Raised floor", "Unknown section beam"}, "The foreign structure case is incomplete.")
-            require(observed["Unknown section beam"]["after"] is None and "section" in observed["Unknown section beam"]["row"]["reason"],
-                    "The unsupported beam was not independently identified.")
+            # A rectangular profile supplies dimensions even without a catalogue designation.
+            beam = observed["Unknown section beam"]["native"]
+            require(beam and beam["classId"] == "struct.beam" and beam["widthMm"] == 300
+                    and beam["depthMm"] == 500 and not beam.get("values", {}).get("struct.section"),
+                    "Expected the measured rectangle without an inferred steel section.")
+            fact(name, "Unknown section beam", "rectangular section in mm", "preserved",
+                 [300, 500], [beam["widthMm"], beam["depthMm"]])
             slab = observed["Level floor"]
             a = pset(slab["source"], "Pset_WitnessForeign", "ContractComment")
             b = pset(slab["after"], "Pset_WitnessForeign", "ContractComment")
-            require(a == "Synthetic external treatment" and b is None, "The expected unsupported property did not match.")
-            fact(name, "Level floor", "foreign property", "not-carried", a, b)
+            require(a == b == "Synthetic external treatment", "The source property was not carried through the import.")
+            fact(name, "Level floor", "foreign property", "preserved", a, b)
         elif name == "native-runs":
             require(len(observed) == 4, "Expected four rooftop duct segments.")
             before = sorted(port_edges(source))

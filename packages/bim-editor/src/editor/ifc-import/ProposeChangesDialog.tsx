@@ -348,6 +348,14 @@ function RunningView({
   )
 }
 
+// Let the Radix viewport shrink inside the height limit. Otherwise long
+// reports can paint over the next section and the proposal actions.
+const reportScrollClass = 'flex max-h-40 flex-col rounded-md border p-2'
+
+function noteSentences(notes: readonly string[]) {
+  return notes.map((note) => /[.!?]$/.test(note) ? note : `${note}.`).join(' ')
+}
+
 /** What converted and what stays as the linked model, by kind, with the reasons. */
 export function ImportReport({ report, focus }: { readonly report: ImportReportView; readonly focus?: {
   readonly branchId: string; readonly inspect: (target: ProposalObjectFocus) => void
@@ -358,18 +366,50 @@ export function ImportReport({ report, focus }: { readonly report: ImportReportV
       <p>{report.summary}</p>
       {report.levelsAdded.length > 0 && <p className="text-muted-foreground">New levels: {report.levelsAdded.join(', ')}.</p>}
       {left.length > 0 && (
-        <ScrollArea className="max-h-40 rounded-md border p-2">
+        <ScrollArea className={reportScrollClass}>
           <ul className="flex flex-col gap-1">
             {left.map((c) => (
               <li key={c.classId ?? c.label}>
                 <span className="font-medium">{c.label}</span>
-                {c.converted > 0 ? ` (${c.converted} converted)` : ''}: {c.linked.map((r) => `${r.count} stay linked because ${r.reason}`).join('; ')}.
+                {c.converted > 0 ? ` (${c.converted} converted)` : ''}: {c.linked.map((r) => `${r.count} ${r.count === 1 ? 'stays' : 'stay'} linked because ${r.reason}`).join('; ')}.
               </li>
             ))}
           </ul>
         </ScrollArea>
       )}
-      {report.notes.length > 0 && <p className="text-muted-foreground text-xs">{report.notes.slice(0, 5).join('. ')}{report.notes.length > 5 ? ` (and ${report.notes.length - 5} more)` : ''}.</p>}
+      {report.notes.length > 0 && <p className="text-muted-foreground text-xs wrap-anywhere">{noteSentences(report.notes.slice(0, 5))}</p>}
+      {report.notes.length > 5 && (
+        <details className="text-xs">
+          <summary className="cursor-pointer font-medium">
+            {report.notes.length - 5} more import {report.notes.length === 6 ? 'note' : 'notes'}
+          </summary>
+          <ScrollArea className={reportScrollClass}>
+            <p className="text-muted-foreground wrap-anywhere">{noteSentences(report.notes.slice(5))}</p>
+          </ScrollArea>
+        </details>
+      )}
+      {report.pipeSlopeReview && (
+        <section aria-label="Source pipe slope criteria" className="flex flex-col gap-1">
+          <p className="font-medium">Source pipe slope criteria</p>
+          <p className="text-muted-foreground text-xs">Values declared by the linked file. A planned criterion does not confirm that it landed or meets a design requirement.</p>
+          <ScrollArea className={reportScrollClass}>
+            <ul className="flex flex-col gap-2">
+              {report.pipeSlopeReview.groups.map((group) => (
+                <li key={group.sourceGroupId}>
+                  <p>{group.name} — {group.status === 'planned' ? 'Included in the plan' : group.status === 'not_planned' ? 'Not included in the plan' : 'Not reviewed, destination rules apply'}</p>
+                  <p className="text-muted-foreground break-all text-xs">IFC GlobalId {group.sourceGroupId}</p>
+                  <ul className="text-muted-foreground text-xs">
+                    {group.bands.map((band, index) => <li key={index}>Through {band.maxNominalIn} in nominal size: {band.inPerFt} in/ft</li>)}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </ScrollArea>
+          {report.pipeSlopeReview.total > report.pipeSlopeReview.groups.length && (
+            <p className="text-muted-foreground text-xs">Showing {report.pipeSlopeReview.groups.length} of {report.pipeSlopeReview.total} file systems.</p>
+          )}
+        </section>
+      )}
       {report.objectEvidence && <ImportObjectEvidence evidence={report.objectEvidence} focus={focus ? { ...focus, sourceVersion: report.source.id } : undefined} />}
     </div>
   )

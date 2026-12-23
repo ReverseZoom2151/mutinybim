@@ -30,6 +30,12 @@ function readIdsXml(text: string): Element {
     const node = parents.at(-1);
     if (node) node.text += content;
   };
+  // Saxes receives already-decoded text. A different declaration can change the required Name for other readers.
+  parser.on("xmldecl", ({ encoding }) => {
+    if (encoding !== undefined && encoding.toUpperCase() !== "UTF-8") {
+      throw new OutsideProfile("Only UTF-8 IDS XML is checked. Supply a UTF-8 document and its matching recorded hash.");
+    }
+  });
   parser.on("doctype", () => { throw new OutsideProfile("DTD and external entity declarations are not checked."); });
   parser.on("opentag", (tag) => {
     if (parents.length >= 12 || ++elements > 250) throw new OutsideProfile("The IDS exceeds this check's XML limits.");

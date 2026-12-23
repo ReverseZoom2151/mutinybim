@@ -1,4 +1,5 @@
-import { hostLineOf, type BimElement, type Command, type Vec2 } from '@permitzip/bim-kernel'
+import { newCasedOpeningValues } from '@permitzip/bim-pack-architecture'
+import { hostLineOf, round, type BimElement, type Command, type Vec2 } from '@permitzip/bim-kernel'
 
 /**
  * Placing a door, window or plain opening: hover a wall, the ghost follows
@@ -32,15 +33,19 @@ export function aimOpening(elements: Readonly<Record<string, BimElement>>, kind:
     const len = Math.hypot(dx, dy)
     if (len < widthMm) return { ok: false, reason: `This wall is ${Math.round(len)} mm long; a ${Math.round(widthMm)} mm ${kind} doesn't fit` }
     const along = ((pointer.x - line.start.x) * dx + (pointer.y - line.start.y) * dy) / len
-    const s = Math.round(Math.min(len - widthMm / 2, Math.max(widthMm / 2, along)))
+    // Round at the shared geometry precision before clamping. Whole-mm rounding
+    // moved imperial stations and could put a fractional-width door past the wall end.
+    const s = Math.min(len - widthMm / 2, Math.max(widthMm / 2, round(along)))
     return { ok: true, hostId: host.id, s, at: { x: line.start.x + (dx / len) * s, y: line.start.y + (dy / len) * s }, widthMm }
   }
   return refusal
 }
 
-export function placeOpening(aim: Extract<OpeningAim, { ok: true }>, kind: OpeningKind, side: 1 | -1, elementId: string, typeId?: string, mark?: string, heightMm = DEFAULT_HEIGHT_MM[kind]): Command {
+export function placeOpening(elements: Readonly<Record<string, BimElement>>, aim: Extract<OpeningAim, { ok: true }>, kind: OpeningKind, side: 1 | -1, elementId: string, typeId?: string, mark?: string, heightMm = DEFAULT_HEIGHT_MM[kind]): Command {
+  const values = kind === 'opening' ? newCasedOpeningValues(elements, typeId) : undefined
   return {
     type: 'create_hosted',
+    ...(values ? { values } : {}),
     elementId,
     kind: 'opening',
     openingType: kind === 'opening' ? 'cased_opening' : kind,

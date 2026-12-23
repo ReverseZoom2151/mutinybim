@@ -32,6 +32,8 @@ export interface ScheduleGridProps {
   readonly title: string;
   readonly units?: ScheduleUnits;
   readonly height?: number;
+  /** The host’s reason why this person may read but cannot edit the schedule. */
+  readonly editBlocked?: string | null;
   /** Fields / Arrange open the builder at that section. */
   readonly onOpenBuilder?: (section: BuilderSection) => void;
   /** Columns: change the schedule one column at a time (each change one undo step). Shown instead of Fields when given. */
@@ -80,9 +82,24 @@ function plural(n: number, one: string, many = `${one}s`): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
 
+// Use the resolved field, including on child rows. Only the edit preview knows the model-wide count.
+function editScopeHint(field: RowSetColumn | null, instanceCount: number) {
+  if (!field?.writer) return null;
+  if (field.writer.scope === "type") {
+    return <strong>Type edit. Changing {field.heading} affects every instance of this type, including those outside this schedule.</strong>;
+  }
+  const affected = instanceCount > 1 ? `all ${plural(instanceCount, "item")} in this row` : "only this row";
+  return `Instance edit. Changing ${field.heading} affects ${affected}.`;
+}
+
 /** A model schedule as a live spreadsheet. See SCHEDULES-PLAN §6–§7. */
 export function ScheduleGrid(props: ScheduleGridProps) {
-  const { connection, target, title, height = 520, onOpenBuilder, onShowInModel, onGoToSource } = props;
+  // A permission change must also discard the previous editor, held batches and pending confirmation.
+  return <ScheduleGridSession key={props.editBlocked ? "read" : "write"} {...props} />;
+}
+
+function ScheduleGridSession(props: ScheduleGridProps) {
+  const { connection, target, title, height = 520, onOpenBuilder, onShowInModel, onGoToSource, editBlocked = null } = props;
   const units = useMemo(() => props.units ?? createScheduleUnits(), [props.units]);
   const me = connection.actor;
 
@@ -103,7 +120,7 @@ export function ScheduleGrid(props: ScheduleGridProps) {
     impacts: readonly TypeScopeImpact[];
     groupedImpacts: readonly GroupedRowImpact[];
   } | null>(null);
-  const [activeRow, setActiveRow] = useState<{ elementIds: readonly string[] } | null>(null);
+  const [activeRow, setActiveRow] = useState<{ elementIds: readonly string[]; field: RowSetColumn | null } | null>(null);
 
   const subRef = useRef<ScheduleSubscription | null>(null);
   const heldRef = useRef<HeldBatch[]>([]);
@@ -216,6 +233,7 @@ export function ScheduleGrid(props: ScheduleGridProps) {
       if (!sub) return;
       try {
         const preview = await sub.preview(batch);
+        if (sub !== subRef.current) return;
         const groupedImpacts = preview.groupedRows ?? [];
         if (preview.typeScope.length > 0 || groupedImpacts.length > 0) {
           setConfirm({ batch, texts, impacts: preview.typeScope, groupedImpacts });
@@ -268,25 +286,34 @@ export function ScheduleGrid(props: ScheduleGridProps) {
     return () => clearTimeout(t);
   }, [livePresence]);
 
-  const model = useMemo(
-    () =>
-      rowSet
-        ? buildGridModel({
-            rowSet,
-            units,
-            expanded,
-            overlays,
-            presence: livePresence,
-            explanations,
-            widths,
-            onGoToSource: (column, cell) => {
-              const el = cell.parent ? null : (rowSet.elementIds[rowSet.rowKeys.indexOf(cell.rowKey)] ?? null);
-              onGoToSource?.(column, cell, el);
-            },
-          })
-        : null,
-    [rowSet, units, expanded, overlays, livePresence, explanations, widths, onGoToSource],
-  );
+  const { model, renderError } = useMemo(() => {
+    if (!rowSet) return { model: null, renderError: null };
+    try {
+      return {
+        model: buildGridModel({
+          rowSet,
+          editBlocked,
+          units,
+          expanded,
+          overlays,
+          presence: livePresence,
+          explanations,
+          widths,
+          onGoToSource: (column, cell) => {
+            const el = cell.parent ? null : (rowSet.elementIds[rowSet.rowKeys.indexOf(cell.rowKey)] ?? null);
+            onGoToSource?.(column, cell, el);
+          },
+        }),
+        renderError: null,
+      };
+    } catch (err) {
+      console.error("[ScheduleGrid] buildGridModel failed", err);
+      return {
+        model: null,
+        renderError: err instanceof Error ? err.message : "This schedule could not be displayed.",
+      };
+    }
+  }, [rowSet, editBlocked, units, expanded, overlays, livePresence, explanations, widths, onGoToSource]);
 
   const onEdit = useCallback(
     (intent: GridEditIntent) => {
@@ -314,13 +341,13 @@ export function ScheduleGrid(props: ScheduleGridProps) {
   );
 
   const onActiveCellChange = useCallback(
-    (cell: { rowKey: string; columnId: string } | null) => {
+    (cell: { rowKey: string; columnId: string; editable: boolean } | null) => {
       if (!model || !cell) {
         setActiveRow(null);
         return;
       }
       const resolved = model.resolve(cell.rowKey, cell.columnId);
-      setActiveRow({ elementIds: resolved.elementIds });
+      setActiveRow({ elementIds: resolved.elementIds, field: cell.editable ? resolved.column : null });
       const key = cellKey(resolved.ref);
       if (resolved.column && !resolved.column.writer && resolved.column.source && !explanations.has(key)) {
         subRef.current
@@ -337,6 +364,7 @@ export function ScheduleGrid(props: ScheduleGridProps) {
   const onEditingChange = useCallback(
     (cell: { rowKey: string; columnId: string } | null) => {
       if (!model) return;
+      if (cell) setMessage(""); // A previous save or cancellation does not describe this new edit.
       subRef.current?.setEditingCell(cell ? model.resolve(cell.rowKey, cell.columnId).ref : null);
     },
     [model],
@@ -415,6 +443,7 @@ export function ScheduleGrid(props: ScheduleGridProps) {
         </div>
       </div>
       <p className="mutiny-sched-status" role="status" aria-live="polite">
+        {status.kind === "ready" && model && (editBlocked ?? (activeRow && editScopeHint(activeRow.field, activeRow.elementIds.length)))}{" "}
         {reconnecting ? "Connection lost. Reconnecting… your unsaved edits are kept." : message}
       </p>
       {status.kind === "loading" ? (
@@ -428,6 +457,11 @@ export function ScheduleGrid(props: ScheduleGridProps) {
             {status.message} {status.reason === "denied" ? "Ask the project lead for access, then open it again." : "Open another schedule from Views and Sheets."}
           </AlertDescription>
         </Alert>
+      ) : renderError ? (
+        <Alert variant="destructive">
+          <AlertTitle>This schedule could not be displayed</AlertTitle>
+          <AlertDescription>{renderError}</AlertDescription>
+        </Alert>
       ) : model ? (
         <DataGrid
           ref={gridRef}
@@ -437,10 +471,12 @@ export function ScheduleGrid(props: ScheduleGridProps) {
           hierarchical={model.hierarchical}
           frozenColumns={props.frozenColumns ?? 1}
           height={height}
-          onEdit={onEdit}
           onToggleExpand={onToggleExpand}
-          onUndo={() => subRef.current?.undo()}
-          onRedo={() => subRef.current?.redo()}
+          {...(!editBlocked && {
+            onEdit,
+            onUndo: () => subRef.current?.undo(),
+            onRedo: () => subRef.current?.redo(),
+          })}
           onActiveCellChange={onActiveCellChange}
           onEditingChange={onEditingChange}
           onColumnResize={onColumnResize}
@@ -453,7 +489,12 @@ export function ScheduleGrid(props: ScheduleGridProps) {
             </Empty>
           }
         />
-      ) : null}
+      ) : (
+        <Alert>
+          <AlertTitle>This schedule is unavailable</AlertTitle>
+          <AlertDescription>No schedule rows were received from the model server. Try reopening it from Views and Sheets.</AlertDescription>
+        </Alert>
+      )}
       <ConfirmDialog
         open={confirm !== null}
         title={confirmTitle}

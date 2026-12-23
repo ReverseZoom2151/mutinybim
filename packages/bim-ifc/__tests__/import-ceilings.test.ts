@@ -165,14 +165,15 @@ describe("importIfc: ceilings (#59)", () => {
     expect(ceilingsLine(plan.report)).toEqual({ classId: "arch.ceiling", label: "Ceilings", converted: 0, linked: [{ reason: "one of its holes couldn't be read (curved, or not a closed line)", count: 1 }] });
   });
 
-  it("still leaves a floor with a hole on the linked model: only a ceiling takes holes", () => {
+  it("brings a floor with a hole back as a slab with that hole (#867), as a ceiling with its own", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     t.product("Level 1", "IFCSLAB", "Floor", [0, 0, -250], t.body([t.extrude(holedProfile(t), 250)]), ".FLOOR.");
     t.product("Level 1", "IFCCOVERING", "Ceiling", [0, 0, 0], t.body([t.extrude(holedProfile(t), 20, t.axis3([0, 0, 2700]))]), ".CEILING.");
     const plan = from(t);
-    expect(ofKind(plan.records, "slab")).toEqual([]);
-    expect(plan.report.classes.flatMap((c) => c.linked.map((l) => l.reason))).toEqual(["its shape is an outline with holes"]);
+    expect(plan.report.classes.flatMap((c) => c.linked.map((l) => l.reason))).toEqual([]);
+    const [slab] = ofKind(plan.records, "slab");
+    expect(slab).toMatchObject({ thickness: 250, placement: { kind: "area", offsetMm: 0, vertical: "top", holes: [[{ x: 1000, y: 2000 }, { x: 2000, y: 2000 }, { x: 2000, y: 1000 }, { x: 1000, y: 1000 }]] } });
     const [ceiling] = ofKind(plan.records, "ceiling");
     expect(ceiling?.holes).toEqual([[{ x: 1000, y: 1000 }, { x: 2000, y: 1000 }, { x: 2000, y: 2000 }, { x: 1000, y: 2000 }]]);
   });
@@ -205,13 +206,13 @@ describe("importIfc: ceilings (#59)", () => {
     expect(ceilingsLine(plan.report)).toEqual(linked(reason));
   });
 
-  it("still reads a hollow section by its size where that is what the kind is: a column", () => {
+  it("keeps a hollow column linked to preserve its void", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
     const hollow = t.add("IFCRECTANGLEHOLLOWPROFILEDEF", `.AREA.,$,#${t.axis2([0, 0])},300.,300.,12.,$,$`);
     t.product("Level 1", "IFCCOLUMN", "C1", [1000, 1000, 0], t.body([t.extrude(hollow, 3000)]), ".COLUMN.");
     const plan = read(t, ["architecture", "structure"]);
-    expect(ofKind(plan.records, "column")).toHaveLength(1);
+    expect(ofKind(plan.records, "column")).toEqual([]);
   });
 
   it.each([
@@ -392,11 +393,22 @@ describe("importIfc: ceilings (#59)", () => {
   const SQ = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]] as const;
   const voids = (t: IfcText, holes: readonly (readonly (readonly [number, number])[])[]) => t.add("IFCARBITRARYPROFILEDEFWITHVOIDS", `.AREA.,$,#${polyline(t, SQ)},(${holes.map((h) => `#${polyline(t, h)}`).join(",")})`);
 
+  it("imports a 200 mm square cutout without applying the whole ceiling's minimum area", () => {
+    const t = IfcText.start();
+    t.storey("Level 1", 0);
+    const hole = [[1000, 1000], [1200, 1000], [1200, 1200], [1000, 1200]] as const;
+    board(t, voids(t, [hole]));
+    const plan = read(t);
+    expect(commandsTake(plan)).toBe("a ceiling the commands make");
+    expect(ofKind(plan.records, "ceiling").map((c) => c.holes)).toEqual([[hole.map(([x, y]) => ({ x, y }))]]);
+    expect(ceilingsLine(plan.report)).toMatchObject({ converted: 1, linked: [] });
+  });
+
   it.each([
     ["wholly outside its outline", [[6000, 1000], [7000, 1000], [7000, 2000], [6000, 2000]], "one of its holes isn't inside its outline"],
     ["straddling its outline's edge", [[3500, 1000], [4500, 1000], [4500, 2000], [3500, 2000]], "one of its holes isn't inside its outline"],
     ["bigger than its outline", [[-1000, -1000], [9000, -1000], [9000, 9000], [-1000, 9000]], "one of its holes isn't inside its outline"],
-    ["under a square foot", [[1000, 1000], [1200, 1000], [1200, 1200], [1000, 1200]], "one of its holes covers almost nothing (under 1 sq ft)"],
+    ["with zero area", [[1000, 1000], [1100, 1100], [1200, 1200]], "one of its holes covers less than one square millimetre"],
     ["that crosses itself", [[1000, 1000], [2000, 2000], [2000, 1000], [1000, 2000]], "one of its holes crosses itself"],
   ] as const)("leaves a ceiling with a hole %s on the linked model: the ceiling commands would refuse it", (_name, hole, reason) => {
     const t = IfcText.start();
