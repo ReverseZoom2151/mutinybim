@@ -21,7 +21,7 @@ export interface DrawingScheduleRead {
 /** Read one text object per cell. Never guess a value when text is split or missing. */
 export function readDrawingSchedule(model: ModelState, ref: string, spec: ReadDrawingScheduleSpec): DrawingScheduleRead {
   const { edges, minY, maxY, rowTolerance } = spec;
-  if (!Array.isArray(edges) || edges.length < 3 || edges.length > 65 ||
+  if (!Array.isArray(spec.edges) || edges.length < 3 || edges.length > 65 ||
       Array.from(edges).some((x, i) => !Number.isFinite(x) || (i > 0 && x <= (edges[i - 1] ?? Number.NaN)))) {
     throw new ScriptRunError("Give increasing x boundaries for 2 to 64 schedule columns in source units.");
   }

@@ -143,6 +143,22 @@ describe("documents.readDrawingTags", () => {
     expect(read.notes[0]).toBe('No SH tags were read on "P-101 Plumbing Plan.pdf". Check the prefix as drawn, or the layers read.');
   });
 
+  it("takes a drawing whose id matches over an earlier one whose name equals that id", async () => {
+    let read: DrawingTagRead | undefined;
+    let planId = "";
+    await run((ctx, id) => {
+      planId = id;
+      // Linked first and named exactly like the real plan's id, with a different tag on it.
+      documents.linkCad(ctx, {
+        id: "decoy", name: id, format: "pdf", host: { kind: "level", level: "L1" }, paperScale: "1:50",
+        vectors: { ...PLAN, texts: [{ x: 10, y: 10, text: "WC-7", height: 7, layer: "PDF-TEXT" }] },
+      });
+      read = documents.readDrawingTags(ctx, id, { prefixes: ["WC"], layers: ["PDF-TEXT"] });
+    });
+    expect(read?.underlayId).toBe(planId);
+    expect(read?.counts.map(c => c.mark)).toEqual(["WC-1", "WC-2"]);
+  });
+
   it("refuses a drawing with no scale, a layer it does not have, and a prefix that is not letters", async () => {
     const unscaled = (ctx: ScriptContext) => {
       // Placed in the editor and never given a scale: linkCad always gives one, so place it directly.

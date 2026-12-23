@@ -38,7 +38,9 @@ export interface PlanUnderlay {
 /** Finds a linked drawing by id or name and checks that it is a calibrated vector drawing on a level. */
 export function planUnderlay(model: ModelState, ref: string, layers: readonly string[] | undefined, helper: string): PlanUnderlay {
   const want = ref.trim().toLowerCase();
-  const u = allUnderlays(model.elements).find((d) => d.id === ref || d.source.name.trim().toLowerCase() === want);
+  const linked = allUnderlays(model.elements);
+  // An exact id wins over a drawing whose source name happens to equal it.
+  const u = linked.find((d) => d.id === ref) ?? linked.find((d) => d.source.name.trim().toLowerCase() === want);
   if (!u) throw new ScriptRunError(`${helper}: no linked drawing is called "${ref}". documents.underlays(ctx) lists them; link one with documents.linkCad.`);
   if (u.source.format === "image" || !u.vectors) {
     throw new ScriptRunError(`${helper}: "${u.source.name}" is a picture, not linework. Link the vector PDF or the CAD file instead.`);
