@@ -7,11 +7,12 @@ import { readRegisteredPlan, type Command, type ModelState, type RegisteredPlan,
  * A synthetic four-room plan at 1/2" = 1'-0" (one PDF point is 4 in.) is linked to Level 1, away from the campus.
  * Three planted cases: the south wall's west half is broken for 8 in. with no door (gap_closed), the north wall over
  * room 104 is one line (single_face), and room 102 holds a hatched square (a note). The seed reads it with the same
- * kernel read as documents.readPlan, places only paired and gap_closed walls, and traces a room at each label whose
- * walls close. The one-line wall and the hatch stay in the report, not in the model; room 104 is reported open.
+ * kernel read as documents.readPlan and places only paired and gap_closed walls. The one-line wall and the hatch stay
+ * in the report, not in the model. Each label is traced the way building.spaceInWalls traces it, on a copy of the
+ * model: 101 to 103 close and 104 is reported open. The rooms are not kept, so they stay out of Showcase's room and
+ * HVAC schedules; the plan-read-rooms example places them.
  */
 export const PLAN_READ_GROUP = "group-a1260-plan-read";
-export const EXCLUDE_PLAN_READ = { path: "group_id", op: "not_equals", value: PLAN_READ_GROUP } as const;
 
 const FT = 304.8;
 const UNDERLAY_ID = "a1260-plan-pdf";
@@ -36,8 +37,8 @@ const WALL_LINES: readonly Seg[] = [
   line(1, 35, 47, 35), line(1, 37, 47, 37), line(49, 35, 95, 35), line(49, 37, 95, 37),
 ];
 const HATCH_LINES: readonly Seg[] = [
-  line(60, 12, 72, 12), line(72, 12, 72, 24), line(72, 24, 60, 24), line(60, 24, 60, 12),
-  ...[-9, -6, -3, 0, 3, 6, 9].map((c) => line(60 + Math.max(0, c), 12 + Math.max(0, -c), 60 + Math.min(12, 12 + c), 12 + Math.min(12, 12 - c))),
+  line(76, 4, 88, 4), line(88, 4, 88, 16), line(88, 16, 76, 16), line(76, 16, 76, 4),
+  ...[-9, -6, -3, 0, 3, 6, 9].map((c) => line(76 + Math.max(0, c), 4 + Math.max(0, -c), 76 + Math.min(12, 12 + c), 4 + Math.min(12, 12 - c))),
 ];
 const LABELS = [["OFFICE 101", 16, 16], ["OFFICE 102", 52, 30], ["STORE 103", 16, 52], ["STORE 104", 64, 52]] as const;
 
@@ -86,8 +87,8 @@ export function showcasePlanReadSetup(): readonly Command[] {
 }
 
 /**
- * A room at each label whose walls close (tried on a copy, the way building.spaceInWalls refuses an open one), then the
- * sheet: the plan beside one table of every wall, room and note with its reason, its source ids and whether it was placed.
+ * Traces a room at each label on a copy of the model (building.spaceInWalls refuses an open one the same way), then the
+ * sheet: the plan beside one table of every wall, room and note with its reason, its source ids and its outcome.
  */
 export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState, commands: readonly Command[]) => string | null): readonly Command[] {
   const read = showcasePlanRead();
@@ -98,7 +99,7 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
     const command: Command = { type: "place_space_in_walls", levelId: "L1", spaceId, seed: label.at, number: `A1260-${number}`, name: name ?? label.text };
     const refused = tryRun(model, [...rooms, command]);
     if (!refused) rooms.push(command);
-    return { item: label.text, reason: "drawing label", sources: "text", placed: refused ? "no: walls do not close" : `yes: ${spaceId}` };
+    return { item: label.text, reason: "drawing label", sources: "text", placed: refused ? "no: walls do not close" : "closes" };
   });
   const rows = [
     ...read.walls.map((w) => ({
@@ -111,15 +112,13 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
     ...read.notes.map((n) => ({ item: "note", reason: n.reason.startsWith("A hatch") ? "hatch, not a wall" : n.reason, sources: n.segmentIds.join(" "), placed: "no" })),
   ];
   const columns = [
-    { key: "item", label: "ITEM", widthMm: 24 },
-    { key: "reason", label: "REASON", widthMm: 44 },
-    { key: "sources", label: "SOURCE SEGMENTS", widthMm: 70 },
-    { key: "placed", label: "PLACED", widthMm: 40 },
+    { key: "item", label: "ITEM", widthMm: 26 },
+    { key: "reason", label: "REASON", widthMm: 42 },
+    { key: "sources", label: "SOURCE SEGMENTS", widthMm: 60 },
+    { key: "placed", label: "OUTCOME", widthMm: 40 },
   ];
   const at = (x: number, y: number) => ({ x: BASE.x + x, y: BASE.y + y });
   return [
-    ...rooms,
-    { type: "assign_elements_to_group", groupId: PLAN_READ_GROUP, ids: rooms.map((r) => (r as { spaceId: string }).spaceId) },
     {
       type: "create_view", viewId: PLAN_VIEW, name: "Walls and rooms read from a vector PDF", viewType: "floor_plan",
       crop: { min: at(-1500, -1500), max: at(96 * MM_PER_PT + 1500, 72 * MM_PER_PT + 1500) },
@@ -137,7 +136,7 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
       } },
     },
     {
-      type: "create_sheet", sheetId: SHEET_ID, number: "A-1260", name: "WALLS AND ROOMS READ FROM A VECTOR PDF", discipline: "architecture",
+      type: "create_sheet", sheetId: SHEET_ID, number: "A-1260", name: "VECTOR PDF PLAN READ", discipline: "architecture",
       group: "Architectural", sortOrder: 1260, titleBlock: "ansi_b_mutinybim",
     },
     {
@@ -146,11 +145,11 @@ export function showcasePlanReadSheet(model: ModelState, tryRun: (m: ModelState,
         { runs: [{ text: "WALLS AND ROOMS READ FROM A LINKED VECTOR PDF PLAN  /  SYNTHETIC", bold: true }] },
         { runs: [{ text: "The read places nothing. Each wall says why it was read and which drawing segments it came from." }] },
         { runs: [{ text: "Placed: paired walls, and the south wall across its 8 in. break (gap_closed). Not placed: the north wall over 104, drawn as one line (single_face), and the hatch." }] },
-        { runs: [{ text: "Rooms are traced at each drawing label. Room 104 is open without its north wall, so it is reported, not forced." }] },
+        { runs: [{ text: "Each drawing label is traced the way building.spaceInWalls traces it. 101 to 103 close. 104 is open without its north wall, so it is reported, not forced." }] },
         { runs: [{ text: `Checked on three grid points: largest miss ${Math.max(...read.residualsMm).toFixed(2)} mm.` }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-a1260-plan-read", sheetId: SHEET_ID, viewId: PLAN_VIEW, center: { x: 95, y: 150 }, scale: 96, title: "none" },
-    { type: "place_viewport", viewportId: "vp-a1260-plan-read-report", sheetId: SHEET_ID, viewId: TABLE_VIEW, center: { x: 300, y: 150 } },
+    { type: "place_viewport", viewportId: "vp-a1260-plan-read", sheetId: SHEET_ID, viewId: PLAN_VIEW, center: { x: 85, y: 165 }, scale: 96, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1260-plan-read-report", sheetId: SHEET_ID, viewId: TABLE_VIEW, center: { x: 240, y: 160 } },
   ];
 }

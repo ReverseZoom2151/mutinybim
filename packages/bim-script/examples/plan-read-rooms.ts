@@ -3,13 +3,13 @@
  * Read walls and rooms from a linked vector PDF plan, with a confidence report, before anything is placed.
  *
  * A synthetic four-room plan at 1/2" = 1'-0" (one PDF point is 4 in.) is linked to Level 1. It has three planted
- * cases: the south wall's west half is broken for 8 in. with no door, the north wall over room 104 is one line,
- * and room 102 holds a hatched square. documents.readPlan reads it inside a window checked on three grid points.
+ * cases: the south wall's west half is broken for 8 in. with no door, the north wall over room 904 is one line,
+ * and room 902 holds a hatched square. documents.readPlan reads it inside a window checked on three grid points.
  * It only reads: each wall candidate says why it was read (paired, gap_closed, single_face, layer_only) and which
  * source segments it came from; the hatch goes in notes with its segment ids.
  *
  * The script then places only paired and gap_closed walls with building.wall, and calls building.spaceInWalls at
- * each room label. Room 104 is open (its north wall is one line, not placed), so its trace is refused and reported,
+ * each room label. Room 904 is open (its north wall is one line, not placed), so its trace is refused and reported,
  * not forced. One table lists each wall, room and note with its reason, its source ids and whether it was placed.
  *
  * Run it: paste it to an assistant connected to the MutinyBIM tool server ("run this script"), or
@@ -30,18 +30,18 @@ const WALLS = [
   // West and east.
   line(-1, -1, -1, 73), line(1, 1, 1, 35), line(1, 37, 1, 71),
   line(97, -1, 97, 72), line(95, 1, 95, 35), line(95, 37, 95, 72),
-  // North over room 103: two faces. Over room 104: one line on the centreline.
+  // North over room 903: two faces. Over room 904: one line on the centreline.
   line(-1, 73, 48, 73), line(1, 71, 47, 71), line(48, 72, 96, 72),
   // Middle walls.
   line(47, 1, 47, 35), line(49, 1, 49, 35), line(47, 37, 47, 71), line(49, 37, 49, 71),
   line(1, 35, 47, 35), line(1, 37, 47, 37), line(49, 35, 95, 35), line(49, 37, 95, 37),
 ];
-// A 4 ft square in room 102, hatched at 45 degrees.
+// A 4 ft square in room 902, hatched at 45 degrees.
 const HATCH = [
-  line(60, 12, 72, 12), line(72, 12, 72, 24), line(72, 24, 60, 24), line(60, 24, 60, 12),
-  ...[-9, -6, -3, 0, 3, 6, 9].map((c) => line(60 + Math.max(0, c), 12 + Math.max(0, -c), 60 + Math.min(12, 12 + c), 12 + Math.min(12, 12 - c))),
+  line(76, 4, 88, 4), line(88, 4, 88, 16), line(88, 16, 76, 16), line(76, 16, 76, 4),
+  ...[-9, -6, -3, 0, 3, 6, 9].map((c) => line(76 + Math.max(0, c), 4 + Math.max(0, -c), 76 + Math.min(12, 12 + c), 4 + Math.min(12, 12 - c))),
 ];
-const LABELS = [["OFFICE 101", 16, 16], ["OFFICE 102", 52, 30], ["STORE 103", 16, 52], ["STORE 104", 64, 52]] as const;
+const LABELS = [["OFFICE 901", 16, 16], ["OFFICE 902", 52, 30], ["STORE 903", 16, 52], ["STORE 904", 64, 52]] as const;
 
 export default defineScript({
   kind: "layout",

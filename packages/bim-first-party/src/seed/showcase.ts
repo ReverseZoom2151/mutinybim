@@ -199,7 +199,7 @@ import { showcaseSheetScripting } from "./showcase-sheet-scripting";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
 import { showcaseCeilingPlanHeaders } from "./showcase-ceiling-plan-headers";
 import { showcaseDoorHoles } from "./showcase-door-holes";
-import { EXCLUDE_PLAN_READ, showcasePlanReadSetup, showcasePlanReadSheet } from "./showcase-plan-read";
+import { showcasePlanReadSetup, showcasePlanReadSheet } from "./showcase-plan-read";
 import { EXCLUDE_STOREFRONT, showcaseStorefront } from "./showcase-storefront";
 import { EXCLUDE_RENOVATION_PHASES, showcaseRenovationPhases } from "./showcase-renovation-phases";
 import { showcaseWallTops } from "./showcase-wall-tops";
@@ -3710,7 +3710,7 @@ function buildShowcase(modelId: string): ModelState {
           ...DOOR_SCHEDULE,
           name: "ROOM SCHEDULE",
           source: { kind: "classes", classes: ["gen.space"], includeSubclasses: true },
-          filters: [EXCLUDE_PLAN_READ],
+          filters: [],
           columns: [
             { kind: "field", id: "number", heading: "NO.", path: "number" },
             { kind: "field", id: "name", heading: "ROOM NAME", path: "name" },
@@ -8314,7 +8314,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseOpeningSills());
   // A-1098: one door size in three holes: its own, a frame opening past it, and one off to a side.
   m = runCmds(m, showcaseDoorHoles());
-  // A-1260: walls and rooms read from a linked vector PDF plan, beside the read's report.
+  // A-1260: walls read from a linked vector PDF plan beside the read's report; rooms are traced on a copy only.
   m = runCmds(m, showcasePlanReadSetup());
   m = runCmds(m, showcasePlanReadSheet(m, (base, commands) => {
     try {
