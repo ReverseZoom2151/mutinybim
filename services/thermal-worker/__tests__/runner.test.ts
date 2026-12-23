@@ -31,7 +31,7 @@ import {
   runEnergyPlusEpJson,
   type ExecFileFn,
 } from "../src/runner";
-import { createThermalWorkerServer } from "../src/server";
+import { createThermalWorkerServer, timingSafeBearerMatch, verifyBearerAuthorization } from "../src/server";
 
 const SAMPLE_ERR_OK = [
   "Program Version,EnergyPlus, Version 26.1.0-6f2e40d102, YMD=2026.07.21 12:00,",
@@ -254,6 +254,56 @@ describe("runEnergyPlusEpJson (#306)", () => {
     // Temp directory MUST be removed in finally
     expect(capturedDir.length).toBeGreaterThan(0);
     expect(existsSync(capturedDir)).toBe(false);
+  });
+
+  describe("report variables (eplusout.eso)", () => {
+    const ESO = "Program Version,EnergyPlus\nEnd of Data Dictionary\nEnd of Data\n";
+    const WITH_VARIABLES = {
+      Version: { "Version 1": { version_identifier: "26.1" } },
+      "Output:Variable": { "IdealLoadsReport 1": { key_value: "*", variable_name: "Zone Ideal Loads Supply Air Latent Cooling Rate", reporting_frequency: "Timestep" } },
+    };
+    const run = (epJson: Record<string, unknown>, files: Readonly<Record<string, string>>, maxEsoBytes?: number) =>
+      runEnergyPlusEpJson(
+        { epJson },
+        {
+          ...(maxEsoBytes !== undefined ? { maxEsoBytes } : {}),
+          execFileFn: makeFakeEnergyPlusExec({
+            onRun: async (_args, outDir) => {
+              await writeFile(join(outDir, "eplustbl.csv"), "Zone Sensible Cooling\n", "utf8");
+              await writeFile(join(outDir, "eplusout.err"), SAMPLE_ERR_OK, "utf8");
+              for (const [name, text] of Object.entries(files)) await writeFile(join(outDir, name), text, "utf8");
+            },
+          }),
+        },
+      );
+
+    it("returns the time series when the document asked for report variables", async () => {
+      const result = await run(WITH_VARIABLES, { "eplusout.eso": ESO });
+      expect(result.ok).toBe(true);
+      expect(result.variablesEso).toBe(ESO);
+      expect(result.warnings).toHaveLength(1);
+    });
+
+    it("leaves the file out when the document asked for none", async () => {
+      const result = await run({ Version: { "Version 1": { version_identifier: "26.1" } } }, { "eplusout.eso": ESO });
+      expect(result.ok).toBe(true);
+      expect(result).not.toHaveProperty("variablesEso");
+      expect(result.warnings).toHaveLength(1);
+    });
+
+    it("leaves an oversized file out and says the coil loads are not returned", async () => {
+      const result = await run(WITH_VARIABLES, { "eplusout.eso": ESO }, 8);
+      expect(result.ok).toBe(true);
+      expect(result).not.toHaveProperty("variablesEso");
+      expect(result.warnings.join(" ")).toMatch(/over the 8-byte limit \(THERMAL_WORKER_MAX_ESO_BYTES\).*coil and outdoor-air loads are not returned/);
+    });
+
+    it("says so when EnergyPlus wrote no time series at all", async () => {
+      const result = await run(WITH_VARIABLES, {});
+      expect(result.ok).toBe(true);
+      expect(result).not.toHaveProperty("variablesEso");
+      expect(result.warnings.join(" ")).toMatch(/wrote no eplusout.eso/);
+    });
   });
 
   it("writes in.epw and passes -w when weather file text is supplied", async () => {
@@ -668,5 +718,102 @@ describe("AWS Lambda Container Image handler (lambda.ts)", () => {
       requestContext: { http: { method: "GET" } },
     });
     expect(notFound.statusCode).toBe(404);
+  });
+
+  it("enforces CNSA 2.0 SHA-512 constant-time Bearer auth with dual-key rotation grace and fail-closed requireAuth", async () => {
+    expect(timingSafeBearerMatch("k-current-384bit", "k-current-384bit")).toBe(true);
+    expect(timingSafeBearerMatch("k-current-384bit", "k-wrong")).toBe(false);
+    expect(timingSafeBearerMatch("", "k-current-384bit")).toBe(false);
+
+    // Fail-closed when requireAuth=true and no keys exist
+    expect(verifyBearerAuthorization("Bearer anything", [], true)).toBe(false);
+    expect(verifyBearerAuthorization(undefined, [], true)).toBe(false);
+    // Open when requireAuth=false and no keys exist (local dev)
+    expect(verifyBearerAuthorization(undefined, [], false)).toBe(true);
+
+    // Dual-key rotation grace accepts both current and previous keys
+    expect(verifyBearerAuthorization("Bearer new-key", ["new-key", "old-key"], true)).toBe(true);
+    expect(verifyBearerAuthorization("Bearer old-key", ["new-key", "old-key"], true)).toBe(true);
+    expect(verifyBearerAuthorization("Bearer wrong-key", ["new-key", "old-key"], true)).toBe(false);
+
+    // HTTP server with dynamic resolveApiKeys + requireAuth=true
+    let keys: string[] = [];
+    let shouldFailProvider = false;
+    const server = createThermalWorkerServer({
+      execFileFn: makeFakeEnergyPlusExec({ unavailable: true }),
+      requireAuth: true,
+      resolveApiKeys: async () => {
+        if (shouldFailProvider) throw new Error("secret store unreachable");
+        return keys;
+      },
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const body = JSON.stringify({ epJson: { Version: {} } });
+      // Empty key set fails closed with 401
+      const emptyRes = await nodeHttpFetch(`${baseUrl}/v1/run`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer any-key" },
+        body,
+      });
+      expect(emptyRes.status).toBe(401);
+
+      // Provider error fails closed with 503
+      shouldFailProvider = true;
+      const errRes = await nodeHttpFetch(`${baseUrl}/v1/run`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer any-key" },
+        body,
+      });
+      expect(errRes.status).toBe(503);
+
+      // Rotate to [newKey, oldKey]: both pass auth (reaching 503 energyplus_unavailable rather than 401)
+      shouldFailProvider = false;
+      keys = ["new-rotated-key", "previous-grace-key"];
+      for (const token of keys) {
+        const okRes = await nodeHttpFetch(`${baseUrl}/v1/run`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body,
+        });
+        expect(okRes.status).toBe(503);
+        const parsed = (await okRes.json()) as { code?: string };
+        expect(parsed.code).toBe("energyplus_unavailable");
+      }
+
+      const badRes = await nodeHttpFetch(`${baseUrl}/v1/run`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer retired-key" },
+        body,
+      });
+      expect(badRes.status).toBe(401);
+
+      // GET /health remains unauthenticated for container readiness probes
+      const healthRes = await nodeHttpFetch(`${baseUrl}/health`);
+      expect(healthRes.status).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    // Lambda handler enforces the exact same dual-key + fail-closed contract
+    const guardedLambda = createLambdaHandler({
+      execFileFn: makeFakeEnergyPlusExec({ unavailable: true }),
+      requireAuth: true,
+      apiKey: "lambda-current",
+      previousApiKey: "lambda-previous",
+    });
+    const ev = (authorization?: string): LambdaHttpEvent => ({
+      rawPath: "/v1/run",
+      requestContext: { http: { method: "POST" } },
+      headers: authorization ? { authorization } : {},
+      body: JSON.stringify({ epJson: { Version: {} } }),
+    });
+    expect((await guardedLambda(ev())).statusCode).toBe(401);
+    expect((await guardedLambda(ev("Bearer wrong"))).statusCode).toBe(401);
+    expect((await guardedLambda(ev("Bearer lambda-previous"))).statusCode).toBe(503);
+    expect((await guardedLambda(ev("Bearer lambda-current"))).statusCode).toBe(503);
   });
 });

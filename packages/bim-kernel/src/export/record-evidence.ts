@@ -17,9 +17,8 @@ export type ExportRecordEvidenceRow =
 
 /** Evidence of a record's own output identifier, not schema, geometry, property or relationship fidelity. */
 export interface ExportRecordEvidence {
-  readonly schema: "mutinybim.ifc-record-emission/1";
   readonly modelId: string;
   readonly revision: number;
-  readonly otherRecords: "not_checked";
+  /** One row per requested ID, in request order. Records not named are not reported. */
   readonly rows: readonly ExportRecordEvidenceRow[];
 }

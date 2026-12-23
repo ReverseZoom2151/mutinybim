@@ -1,5 +1,5 @@
 import { exportRecordEvidenceIds, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
-import { exportIfc, type IfcExportReport } from "./export";
+import { exportIfc, skippedKinds, type IfcExportReport } from "./export";
 import { readIfcSource } from "./import";
 
 /**
@@ -47,6 +47,7 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       summary: `${c.elements} elements on ${c.storeys} storeys, ${c.spaces} spaces, ${c.zones} zones and ${c.systems} systems${result.report.warnings.length > 0 ? `; ${result.report.warnings.length} things to look at` : ""}`,
       warnings: result.report.warnings,
       counts: { ...c },
+      skipped: skippedKinds(result.report.skipped),
       report: result.report,
       ...(result.report.recordEvidence ? { recordEvidence: result.report.recordEvidence } : {}),
     };

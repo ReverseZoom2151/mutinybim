@@ -1,6 +1,7 @@
 {
   "name": "@permitzip/bim-mcp-packs",
   "version": "0.2.0",
+  "description": "MutinyBIM's add-on tool packs for the tool server (@permitzip/bim-mcp): every tool family beyond the core (parts, routing and fittings, trades, views and sheets, drafting, schedules, coordination), each over the same caller runtime and typed host capabilities. Must not import any host app's code.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -11,7 +12,6 @@
     "registry": "https://npm.pkg.github.com"
   },
   "type": "module",
-  "description": "MutinyBIM's add-on tool packs for the tool server (@permitzip/bim-mcp): every tool family beyond the core (parts, routing and fittings, trades, views and sheets, drafting, schedules, coordination), each over the same caller runtime and typed host capabilities. Must not import any host app's code.",
   "exports": {
     ".": "./src/index.ts",
     "./runtime": "./src/runtime.ts",
@@ -35,6 +35,7 @@
     "@permitzip/bim-library": "*",
     "@permitzip/bim-lint": "*",
     "@permitzip/bim-mcp": "*",
+    "@permitzip/bim-object-store": "*",
     "@permitzip/bim-pack-electrical": "*",
     "@permitzip/bim-pack-mechanical": "*",
     "@permitzip/bim-pack-plumbing": "*",
@@ -42,6 +43,8 @@
     "@permitzip/bim-sync": "*",
     "@permitzip/bim-units": "*",
     "@resvg/resvg-js": "^2.6.2",
+    "fast-xml-parser": "5.12.1",
+    "fflate": "^0.8.4",
     "pdfjs-dist": "6.5.438",
     "zod": "^4.0.0"
   }

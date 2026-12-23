@@ -7,10 +7,13 @@ Pack-decoupled civil site engineering: LandXML TIN import, feature lines, Constr
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`civil.importLandXml`](#civilimportlandxml): Imports LandXML 1.2 TIN surfaces into the model as `civil.grading_surface` elements (`civil.import_landxml_surfaces`).
-- [`civil.featureLine`](#civilfeatureline): Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets; returns its element id.
+- [`civil.featureLine`](#civilfeatureline): Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets.
+- [`civil.spotElevation`](#civilspotelevation): Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default).
+- [`civil.terrainWallContact`](#civilterrainwallcontact): Declares which terrain must reach the left or right face of a straight wall, between two plan points along it.
+- [`civil.terrainWallFindings`](#civilterrainwallfindings): Checks one saved terrain-to-wall contact with a length tolerance.
 - [`civil.buildGradingSurface`](#civilbuildgradingsurface): Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id.
 - [`civil.earthwork`](#civilearthwork): Computes prismoidal cut/fill earthwork balance (`civil.earthwork_balance`) with topsoil strip, cut shrink / fill swell factors, subgrade strata, and phase/zone breakdowns.
-- [`civil.gradingDiagnostics`](#civilgradingdiagnostics): Reads authored feature lines, live grading spot/slope annotation counts, and drainage/ADA compliance findings (`civil.grading_diagnostics`).
+- [`civil.gradingDiagnostics`](#civilgradingdiagnostics): Reads authored feature lines, live grading spot/slope annotations (`spot_count`, `spot_labels`, `elevation_datum`), and drainage/ADA compliance findings (`civil.grading_diagnostics`).
 - [`civil.timeOfConcentration`](#civiltimeofconcentration): Computes catchment Time of Concentration using Kirpich or multi-segment TR-55 (sheet, shallow concentrated, open channel) with optional IDF rainfall intensity and composite C (`civil.time_of_concentration`).
 - [`civil.stormHydraulics`](#civilstormhydraulics): Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results from the model's storm network (`civil.storm_hydraulics`).
 - [`civil.hec22Hgl`](#civilhec22hgl): Runs a standalone FHWA HEC-22 HGL/EGL backwater calculation across ordered storm pipe segments (`civil.hec22_hgl`).
@@ -26,12 +29,20 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.siteUtilities`](#civilsiteutilities): Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).
 - [`civil.importLandXmlPipeNetworks`](#civilimportlandxmlpipenetworks): Imports LandXML 1.2 `<PipeNetworks>` & `<Alignments>` (`civil.import_landxml_pipe_networks`).
 - [`civil.exportLandXml`](#civilexportlandxml): Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
+- [`civil.plant`](#civilplant): Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight).
+- [`civil.groundcover`](#civilgroundcover): A groundcover planting as an area fill: a civil.site_surface of civil.groundcover, depth thick (default 6 in.) on the level.
+- [`civil.amenity`](#civilamenity): Places a built-in amenity: sling chaise lounge, 9 ft market umbrella (open: false furls it), 10 ft freestanding cabana, or round fire pit in a curved bench (its fire glows at dusk).
+- [`civil.scaleFigure`](#civilscalefigure): Places a scale figure: standing adult 1750 mm tall, or seated with hips on an 18 in. seat (on a bench or chair).
+- [`civil.siteLight`](#civilsitelight): Places a dusk light with an emissive lens: in-grade uplight 2700K or 3000K, string lights (span, hangHeight, sag), or surface-mount pool light on a pool wall (onWall, height).
 - [`civil.siteZone`](#civilsitezone): Creates a civil parcel, setback, easement, parking bay, pavement, open-space, E&SC, or landscape zone.
 - [`civil.siteStatistics`](#civilsitestatistics): Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`).
 - [`civil.escTakeoff`](#civilesctakeoff): Phased E&SC BMP takeoffs (SF, SSF, CE, IP, LOD, seeding), soils & inlet checks (`civil.esc_quantities`).
 - [`civil.landscapeCompliance`](#civillandscapecompliance): Live Plant Schedule & interior/peripheral parking lot landscaping compliance (`civil.landscape_compliance`).
-- [`civil.sweptPath`](#civilsweptpath): Kinematic AASHTO/NFPA vehicle swept-path envelope (fire truck, SU-30, refuse, WB-50/67) (`civil.swept_path`).
+- [`civil.sweptPath`](#civilsweptpath): Check a preset or custom vehicle swept path in plan or on terrain.
 - [`civil.setZoningRequirements`](#civilsetzoningrequirements): Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, setbacks, parking ratio, ITE code) on a parcel zone.
+- [`civil.siteEvidencePins`](#civilsiteevidencepins): Capture SHA-256 pins of the precise native records in the script's model slice.
+- [`civil.siteConstraints`](#civilsiteconstraints): Compare exact site evidence to authored criteria.
+- [`civil.setSitePlanGraphics`](#civilsetsiteplangraphics): Sets a floor plan's civil graphics (site_plan, grading, esc, landscaping, utilities, photometrics or off).
 - [`civil.siteCompliance`](#civilsitecompliance): Combined live commercial site compliance read (zoning, E&SC, landscaping) via `civil.site_compliance`.
 
 ## civil.importLandXml
@@ -47,7 +58,7 @@ Topics: civil, landxml, tin, grading, surface, topography
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -63,7 +74,7 @@ export default defineScript({
 
 ## civil.featureLine
 
-Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets; returns its element id.
+Authors a 3D grading feature line (`civil.feature_line`) with absolute elevations, grade-from-previous vertices, or surface-relative offsets. Use sweptPathTerrain on a swept_path line to enable terrain lint. Returns its element id.
 
 ```ts
 featureLine(ctx: ScriptContext, spec: CivilFeatureLineSpec): string
@@ -74,7 +85,7 @@ Topics: civil, grading, feature line, building pad, curb, swale, ada, daylight
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -88,9 +99,88 @@ export default defineScript({
 
 </details>
 
+## civil.spotElevation
+
+Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default). Pass its id in `spotElevationIds` and the TIN takes it as a vertex. Plans use project elevations unless set to a verified site datum.
+
+```ts
+spotElevation(ctx: ScriptContext, spec: CivilSpotElevationSpec): string
+```
+
+Topics: civil, spot elevation, grading, tin, survey, top of curb, finished grade
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const tc = civil.spotElevation(ctx, { id: "spot-tc-1", role: "top_of_curb", basis: "design", level: "L1", x: units.ft(0), y: units.ft(0), elevation: units.ft(100.5) });
+    ctx.report("Spot", { tc });
+  },
+});
+```
+
+</details>
+
+## civil.terrainWallContact
+
+Declares which terrain must reach the left or right face of a straight wall, between two plan points along it. The points stay where they are in plan when the wall is later lengthened, moved or turned end for end. Supply an open design feature line with its own elevations, drawn within 5 mm of that face, to also check grade along it.
+
+```ts
+terrainWallContact(ctx: ScriptContext, spec: CivilTerrainWallContactSpec): string
+```
+
+Topics: terrain, grading, exterior wall, junctions
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "civil.grading_surface", "civil.feature_line"] },
+  parameters: {},
+  run(ctx) {
+    civil.terrainWallContact(ctx, { id: "frontage", wallId: "wall-1", wallSide: "left", terrainId: "gs-site", from: { x: units.mm(0), y: units.mm(0) }, to: { x: units.mm(3000), y: units.mm(0) }, gradeLineId: "facade-design" });
+  },
+});
+```
+
+</details>
+
+## civil.terrainWallFindings
+
+Checks one saved terrain-to-wall contact with a length tolerance. Returns status checked with findings, or unavailable when the script cannot read the required model data. The contact check excludes door and window openings at the elevation of the terrain edge. The grade check compares elevations wherever the terrain reaches the wall face.
+
+```ts
+terrainWallFindings(ctx: ScriptContext, id: string, tolerance: Measure): unknown
+```
+
+Topics: terrain, grading, exterior wall, junctions
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "civil.terrain_wall_contact", "civil.grading_surface", "civil.feature_line"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Facade contact and grade", civil.terrainWallFindings(ctx, "frontage", units.mm(10)));
+  },
+});
+```
+
+</details>
+
 ## civil.buildGradingSurface
 
-Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id.
+Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id. A `role: "existing"` surface is existing ground: it is created in the first phase (Existing), so plans of later phases still draw its contours.
 
 ```ts
 buildGradingSurface(ctx: ScriptContext, spec: CivilBuildGradingSurfaceSpec): string
@@ -101,7 +191,7 @@ Topics: civil, grading, tin, delaunay, surface, breakline, composite, contours
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -129,7 +219,7 @@ Topics: civil, earthwork, cut, fill, shrink, swell, topsoil, subgrade, takeoff
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, calc: ["civil.earthwork_balance"] },
@@ -147,10 +237,10 @@ export default defineScript({
 
 ## civil.gradingDiagnostics
 
-Reads authored feature lines, live grading spot/slope annotation counts, and drainage/ADA compliance findings (`civil.grading_diagnostics`).
+Reads authored feature lines, live grading spot/slope annotations (`spot_count`, `spot_labels`, `elevation_datum`), and drainage/ADA compliance findings (`civil.grading_diagnostics`). Spot labels use project elevations by default. Request `elevations: "datum"` for a tied datum. Feature line limits stay in project feet.
 
 ```ts
-gradingDiagnostics(ctx: ScriptContext, options?: { readonly surfaceId?: string }): unknown
+gradingDiagnostics(ctx: ScriptContext, options?: { readonly surfaceId?: string; readonly elevations?: "datum" | "project" }): unknown
 ```
 
 Topics: civil, grading, ada, slope, spot elevation, diagnostics, drainage
@@ -158,7 +248,7 @@ Topics: civil, grading, ada, slope, spot elevation, diagnostics, drainage
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["civil.feature_line", "civil.grading_surface"] },
@@ -186,7 +276,7 @@ Topics: civil, hydrology, tc, time of concentration, kirpich, tr-55, idf, ration
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -213,7 +303,7 @@ Topics: civil, storm, hec-22, hgl, egl, hydraulics, pipe capacity, backwater
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "run_segment", "zone", "mep_system", "civil.grading_surface"] },
@@ -240,7 +330,7 @@ Topics: civil, hec-22, hgl, egl, backwater, energy loss, freeboard, surcharge
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -267,7 +357,7 @@ Topics: civil, inlet, hec-22, gutter spread, bypass, grate, curb opening, sag
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -294,7 +384,7 @@ Topics: civil, detention, pond, chamber, tr-55, curve number, modified puls, rou
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -321,7 +411,7 @@ Topics: civil, storm, network, runoff, manning, catchment, inlet
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "run_segment", "zone", "mep_system"] },
@@ -348,7 +438,7 @@ Topics: civil, cover depth, utility crossing, clearance, storm, diagnostics
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "run_segment", "civil.grading_surface"] },
@@ -375,7 +465,7 @@ Topics: civil, inlet, chart, hec-22, sheet chart, inlet capacity curve
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { ids: [] },
@@ -402,7 +492,7 @@ Topics: civil, fire flow, iso, ifc appendix b, fire water, hydrant, utilities
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -429,7 +519,7 @@ Topics: civil, water demand, sanitary demand, gpd, harmon, utilities, peaking fa
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -456,7 +546,7 @@ Topics: civil, hazen williams, pressure, fire main, water main, thrust block, aw
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -483,7 +573,7 @@ Topics: civil, sanitary, sewer, ten states, manning, slope, self cleansing, pvc
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -510,7 +600,7 @@ Topics: civil, site utilities, water, fire main, sanitary, separation, cover, ha
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "run_segment", "mep_system", "civil.grading_surface"] },
@@ -537,7 +627,7 @@ Topics: civil, landxml, pipe network, import, alignment, civil 3d, storm, sanita
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -564,7 +654,7 @@ Topics: civil, landxml, export, pipe network, surface, alignment, round-trip
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "run_segment", "mep_system", "civil.grading_surface"] },
@@ -578,9 +668,145 @@ export default defineScript({
 
 </details>
 
+## civil.plant
+
+Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight). True-size plan symbol; on grade or onSlab. Example landscape-amenity-deck.
+
+```ts
+plant(ctx: ScriptContext, spec: CivilPlantSpec): PlacedPart
+```
+
+Topics: civil, landscape, planting, palm, royal palm, sabal, cabbage palm, foxtail, date palm, medjool, shrub, hedge, ornamental grass, tropical, tree
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const palm = civil.plant(ctx, { species: "royal_palm", level: "L1", at: { x: units.ft(0), y: units.ft(0) }, trunkHeight: units.ft(20) });
+    civil.plant(ctx, { species: "clipped_hedge", level: "L1", at: { x: units.ft(12), y: units.ft(0) }, length: units.ft(10), plantHeight: units.ft(3) });
+    ctx.report("Planting", { palm: palm.id });
+  },
+});
+```
+
+</details>
+
+## civil.groundcover
+
+A groundcover planting as an area fill: a civil.site_surface of civil.groundcover, depth thick (default 6 in.) on the level. Plans hatch it; 3D draws low foliage. Returns its id.
+
+```ts
+groundcover(ctx: ScriptContext, spec: CivilGroundcoverSpec): string
+```
+
+Topics: civil, landscape, groundcover, ground cover, planting bed, area fill, lawn, planting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const bed = civil.groundcover(ctx, { level: "L1", species: "Asiatic jasmine", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }, { x: units.ft(20), y: units.ft(6) }, { x: units.ft(0), y: units.ft(6) }] });
+    ctx.report("Groundcover", { bed });
+  },
+});
+```
+
+</details>
+
+## civil.amenity
+
+Places a built-in amenity: sling chaise lounge, 9 ft market umbrella (open: false furls it), 10 ft freestanding cabana, or round fire pit in a curved bench (its fire glows at dusk). Real size, plan symbol, on grade or onSlab.
+
+```ts
+amenity(ctx: ScriptContext, spec: CivilAmenitySpec): PlacedPart
+```
+
+Topics: civil, amenity, pool deck, pool furniture, chaise, lounger, umbrella, cabana, fire pit, seating, site furniture
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.amenity(ctx, { item: "chaise_lounge", level: "L1", at: { x: units.ft(0), y: units.ft(0) }, rotationDeg: 90 });
+    civil.amenity(ctx, { item: "market_umbrella", level: "L1", at: { x: units.ft(4), y: units.ft(0) }, open: false });
+    civil.amenity(ctx, { item: "fire_pit", level: "L1", at: { x: units.ft(20), y: units.ft(0) } });
+  },
+});
+```
+
+</details>
+
+## civil.scaleFigure
+
+Places a scale figure: standing adult 1750 mm tall, or seated with hips on an 18 in. seat (on a bench or chair). Simple massing facing -Y for views and renders.
+
+```ts
+scaleFigure(ctx: ScriptContext, spec: CivilScaleFigureSpec): PlacedPart
+```
+
+Topics: civil, scale figure, person, people, entourage, human scale, render
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.scaleFigure(ctx, { pose: "standing", level: "L1", at: { x: units.ft(0), y: units.ft(0) } });
+  },
+});
+```
+
+</details>
+
+## civil.siteLight
+
+Places a dusk light with an emissive lens: in-grade uplight 2700K or 3000K, string lights (span, hangHeight, sag), or surface-mount pool light on a pool wall (onWall, height). Visual accents for renders, not photometric luminaires.
+
+```ts
+siteLight(ctx: ScriptContext, spec: CivilSiteLightSpec): PlacedPart
+```
+
+Topics: civil, lighting, dusk, night, uplight, landscape lighting, string lights, festoon, pool light, emissive, glow
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.siteLight(ctx, { item: "uplight_2700k", level: "L1", at: { x: units.ft(0), y: units.ft(0) } });
+    civil.siteLight(ctx, { item: "string_lights", level: "L1", at: { x: units.ft(10), y: units.ft(0) }, span: units.ft(24), sag: units.in(10) });
+  },
+});
+```
+
+</details>
+
 ## civil.siteZone
 
-Creates a civil parcel, setback, easement, parking bay, pavement, open-space, E&SC, or landscape zone.
+Creates a civil parcel, setback, easement, parking bay, pavement, open-space, E&SC, or landscape zone. Parcel, setback and easement zones are site context: they are created in the first phase (Existing), whichever phase is active, so plans of later phases still draw them (see building.createPhase and the phasing example).
 
 ```ts
 siteZone(ctx: ScriptContext, spec: CivilSiteZoneSpec): string
@@ -591,7 +817,7 @@ Topics: civil, parcel, setback, easement, parking bay, open space, esc, lod, lan
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -617,7 +843,7 @@ Topics: civil, site statistics, zoning, far, impervious, open space, ada parking
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["zone", "slab", "room", "space", "part"], calc: ["civil.site_statistics"] },
@@ -644,7 +870,7 @@ Topics: civil, esc, erosion control, silt fence, lod, inlet protection, soils, p
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["zone", "part", "construction_stage", "civil.feature_line"], calc: ["civil.esc_quantities"] },
@@ -671,7 +897,7 @@ Topics: civil, landscaping, plant schedule, trees, shrubs, parking buffer, inter
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["zone", "part"], calc: ["civil.landscape_compliance"] },
@@ -687,25 +913,75 @@ export default defineScript({
 
 ## civil.sweptPath
 
-Kinematic AASHTO/NFPA vehicle swept-path envelope (fire truck, SU-30, refuse, WB-50/67) (`civil.swept_path`).
+Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass.
 
 ```ts
 sweptPath(ctx: ScriptContext, spec?: CivilSweptPathSpec): RunResult
 ```
 
-Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30
+Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike, custom vehicle, design vehicle dimensions
+
+Search phrases: swept path terrain, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path, custom vehicle swept path, custom design vehicle, custom truck on grade
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+// Run with npm run example -- civil-swept-terrain --showcase.
+// C-107 compares ramp grades. C-108 isolates cross slope, crest clearance
+// and both overhangs. Each route checks one synthetic limit at sampled points.
+import { civil, defineScript } from "@permitzip/bim-script";
+
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["zone", "slab", "civil.feature_line"], calc: ["civil.swept_path"] },
+  reads: {
+    levels: true, kinds: ["civil.feature_line", "civil.grading_surface", "zone", "slab", "room", "space"],
+    calc: ["civil.swept_path"],
+  },
   parameters: {},
   run(ctx) {
-    const sp = civil.sweptPath(ctx, { vehicle: "fire_apparatus", centerlineFt: [{ xFt: 0, yFt: 0 }, { xFt: 50, yFt: 0 }, { xFt: 75, yFt: 25 }, { xFt: 75, yFt: 70 }] });
-    ctx.report("Fire truck swept path", sp);
+    ctx.label("Check preset and custom vehicle terrain on C-107 and C-108");
+    const ramp = { surfaceId: "gs-c107-ramp", maxGradePct: 10 };
+    const routes = [
+      ["fl-c107-a", ramp],
+      ["fl-c107-b", ramp],
+      ["fl-c108-cross", { surfaceId: "gs-c108-cross", maxCrossSlopePct: 3 }],
+      ["fl-c108-crest", { surfaceId: "gs-c108-crest", groundClearanceMm: 250 }],
+      ["fl-c108-front", { surfaceId: "gs-c108-front", approachAngleDeg: 5 }],
+      ["fl-c108-rear", { surfaceId: "gs-c108-rear", departureAngleDeg: 5 }],
+    ] as const;
+    for (const [featureLineId, terrain] of routes) {
+      if (!ctx.model.find(featureLineId)) {
+        ctx.report(featureLineId, "Route missing. Open Showcase C-107 and C-108 to run this check.");
+        continue;
+      }
+      const result = civil.sweptPath(ctx, { vehicle: "su_30", featureLineId, terrain });
+      if (!result.ok) throw new Error(result.reason);
+      const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+      ctx.report(featureLineId, {
+        ...terrain, status: value("status"), peakGradePct: value("terrain_peak_grade_pct"),
+        firstConflictMm: value("terrain_first_conflict_mm"),
+        findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
+      });
+    }
+
+    // One read-time custom vehicle on the same 12% ramp (C-107 route B).
+    // This does not change the saved line or assign an engineering design limit.
+    if (ctx.model.find("fl-c107-b")) {
+      const vehicle = {
+        id: "yard-18", name: "Synthetic yard truck", widthFt: 8, wheelbaseFt: 18,
+        frontOverhangFt: 5, rearOverhangFt: 5, maxSteerAngleDeg: 33,
+      };
+      const result = civil.sweptPath(ctx, { vehicle, featureLineId: "fl-c107-b", terrain: ramp });
+      if (!result.ok) throw new Error(result.reason);
+      const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+      // Identify the supplied vehicle here. The public CalcRun exposes values and issues.
+      ctx.report("C-107 route B · custom yard truck", {
+        vehicleId: vehicle.id, vehicleSource: "custom", surfaceId: ramp.surfaceId,
+        maxGradePct: ramp.maxGradePct, status: value("status"), peakGradePct: value("terrain_peak_grade_pct"),
+        firstConflictMm: value("terrain_first_conflict_mm"),
+        findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
+      });
+    }
   },
 });
 ```
@@ -725,7 +1001,7 @@ Topics: civil, zoning, code study, setback, far, impervious, open space, parking
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["zone"] },
@@ -733,6 +1009,94 @@ export default defineScript({
   run(ctx) {
     const parcelId = civil.siteZone(ctx, { name: "Commercial Parcel", purpose: "civil.parcel", level: "L1", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(200), y: units.ft(0) }, { x: units.ft(200), y: units.ft(150) }, { x: units.ft(0), y: units.ft(150) }] });
     civil.setZoningRequirements(ctx, parcelId, { zoningDistrict: "C-2", maxFar: 0.5, maxImperviousPct: 75, minOpenSpacePct: 20, parkingRatioPer1000Sf: 3.0, frontSetback: units.ft(15) });
+  },
+});
+```
+
+</details>
+
+## civil.siteEvidencePins
+
+Capture SHA-256 pins of the precise native records in the script's model slice. A pin proves identity only.
+
+```ts
+siteEvidencePins(ctx: ScriptContext, ids: readonly string[]): readonly (CivilSiteEvidencePin | null)[]
+```
+
+Topics: civil, site evidence, sha256, pin
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["site", "gs-proposed-pad"] },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Site evidence pins", civil.siteEvidencePins(ctx, ["site", "gs-proposed-pad"]));
+  },
+});
+```
+
+</details>
+
+## civil.siteConstraints
+
+Compare exact site evidence to authored criteria. Report met, unmet and unresolved rows; never issue a design approval.
+
+```ts
+siteConstraints(ctx: ScriptContext, spec: CivilSiteConstraintsSpec): CivilSiteConstraintsReport
+```
+
+Topics: civil, site constraints, elevation, parcel footprint, check access grade, cross slope, drainage grade, utility cover
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["site", "gs-proposed-pad"] },
+  parameters: {},
+  run(ctx) {
+    const [site, surface] = civil.siteEvidencePins(ctx, ["site", "gs-proposed-pad"]);
+    if (!site || !surface) {
+      ctx.report("Pinned elevation", { state: "unresolved", reason: "Read the site and proposed surface first." });
+      return;
+    }
+    ctx.report("Pinned elevation", civil.siteConstraints(ctx, { site, datum: "NAVD88", rules: [{ id: "pad", basis: "Reviewed site criteria rev 1", kind: "elevation", surface, at: { x: units.ft(40), y: units.ft(50) }, minimum: units.ft(99), maximum: units.ft(102) }] }));
+  },
+});
+```
+
+</details>
+
+## civil.setSitePlanGraphics
+
+Sets a floor plan's civil graphics (site_plan, grading, esc, landscaping, utilities, photometrics or off). On grading plans, showSweptPath displays terrain results on configured routes. Grading and site plans use project elevations by default. Choose `elevations: "datum"` for contours and spot grades when the site's vertical datum is tied to a nonzero project elevation with `building.setSiteCrs`. Supply `finishedFloorSlabId` only when that visible flat slab's top is the actual finished floor. Pass null to clear it. Merges current view settings and returns the view id.
+
+```ts
+setSitePlanGraphics(ctx: ScriptContext, view: string, spec: CivilSitePlanGraphicsSpec): string
+```
+
+Topics: civil, site plan, grading plan, plan graphics, view overlay, civilSite, esc plan, landscape plan, utility plan, metes and bounds, parking striping, swept path, contours, ffe, finished floor elevation, vertical datum, navd88, datum elevations, project elevations, spot grades, view settings
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["site", "view"] },
+  parameters: {},
+  run(ctx) {
+    const site = building.level(ctx, { name: "Site", elevation: units.ft(0) });
+    building.setSiteCrs(ctx, { verticalDatum: "NAVD88", linearUnit: "ftUS", projectBaseElevation: units.ft(15) });
+    const plan = documents.planView(ctx, { level: site, name: "Grading Plan", scale: 240, discipline: "civil" });
+    civil.setSitePlanGraphics(ctx, plan, { mode: "grading", maskBuildingInterior: true, elevations: "datum" });
+    const sheet = documents.sheet(ctx, { number: "C-101", name: "Grading Plan", discipline: "civil" });
+    documents.place(ctx, sheet, plan, { x: units.mm(260), y: units.mm(260) });
   },
 });
 ```
@@ -752,7 +1116,7 @@ Topics: civil, site compliance, zoning, esc, landscaping, summary
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["zone", "slab", "room", "space", "part", "construction_stage", "civil.feature_line"] },

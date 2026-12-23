@@ -8,7 +8,9 @@ import { VIEW_SCHEMATIC_DETAIL_FEATURE } from "../categories/types";
 import { peerReads } from "../elements/feature";
 import { activeServiceRegistry, serviceById, type ServiceRegistry } from "../services/registry";
 import type { MepSystem } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 export { SERVICE_LINE_CODE_POINT, systemLineCode, type ServiceLineCodeDef } from "./service-line-code";
+export { SERVICE_BRANCH_POINT, isUprightTop, serviceBranchesFrom, serviceContinuesFrom, type ServiceBranchDef } from "./service-branch";
 
 /**
  * How each system looks: its colour on screen (3D and the live plan), and its
@@ -104,7 +106,7 @@ const LOOKS_BY_REGISTRY = new WeakMap<ServiceRegistry, Map<string, KindLook>>();
 export function systemKindLook(kind: string): KindLook {
   const registry = activeServiceRegistry();
   let byKind = LOOKS_BY_REGISTRY.get(registry);
-  if (!byKind) LOOKS_BY_REGISTRY.set(registry, (byKind = new Map()));
+  if (!byKind) LOOKS_BY_REGISTRY.set(registry, (byKind = new Map<string, KindLook>()));
   let look = byKind.get(kind);
   if (!look) byKind.set(kind, (look = lookOf(kind, registry)));
   return look;
@@ -147,7 +149,7 @@ const hexSchema = z
 export const systemGraphicsCommandSchemas = [
   z.object({
     type: z.literal("set_system_graphics"),
-    systemId: z.string().min(1).max(200),
+    systemId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH),
     /** Null: back to the kind's standard colour. */
     colour: hexSchema.nullable().optional(),
     pattern: z.enum(SYSTEM_LINE_PATTERNS).nullable().optional(),

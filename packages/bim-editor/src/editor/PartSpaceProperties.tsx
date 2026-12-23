@@ -1,33 +1,33 @@
 'use client'
 
 import { useState } from 'react'
-import { workingSpaceZone } from '@permitzip/bim-pack-electrical/host'
 import {
   CLEARANCE_FACES,
   CLEARANCE_PURPOSE_LABELS,
   hostState,
-  localBounds,
+  linkedReferenceItem,
+  resolveLinkedWallHost,
   partClearances,
-  resolveGeometry,
   slabsUnder,
+  unitSystemOf,
   type ClearanceFace,
   type ClearanceOverride,
   type Command,
   type ModelState,
   type PartInstance,
+  type SheetReference,
   type PartTypeDefinition,
 } from '@permitzip/bim-kernel'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
-import { Checkbox } from '../ui/checkbox'
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../ui/field'
 import { Input } from '../ui/input'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '../ui/item'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
-import { MM_PER_FT, MM_PER_IN, feetInches } from './placement'
-import { useEditorHost } from '@permitzip/bim-editor/host'
-import { NEC_EDITIONS, useNecRulesFrom } from './electrical/use-nec-rules'
+import { offersWorkingSpace, WorkingSpaceForm } from './electrical/WorkingSpaceForm'
+import { useLinkedReferenceState } from './linked-reference/use-linked-reference'
+import { indexedWall, MM_PER_FT, MM_PER_IN, feetInches } from './placement'
 
 /**
  * Where a placed part stands and the space it needs, in the Properties
@@ -39,6 +39,7 @@ import { NEC_EDITIONS, useNecRulesFrom } from './electrical/use-nec-rules'
 
 interface Props {
   projectId: string
+  backgrounds?: readonly SheetReference[]
   model: ModelState
   part: PartInstance
   type: PartTypeDefinition | null
@@ -46,18 +47,27 @@ interface Props {
   onCommand: (command: Command) => string | null
 }
 
-const STATUS_BADGE = { seated: 'secondary', floating: 'destructive', buried: 'destructive', missing: 'destructive', none: 'outline' } as const
-const STATUS_WORDS = { seated: 'On its host', floating: 'Floating', buried: 'Sunk in', missing: 'Host gone', none: 'No host' } as const
+const STATUS_BADGE = { seated: 'secondary', floating: 'destructive', buried: 'destructive', missing: 'destructive', unsupported: 'destructive', over_opening: 'destructive', none: 'outline' } as const
+const STATUS_WORDS = { seated: 'On its host', floating: 'Floating', buried: 'Sunk in', missing: 'Host gone', unsupported: 'No support', over_opening: 'Over an opening', none: 'No host' } as const
 const NO_EDIT = "Live editing isn't connected, so changes can't be saved"
 
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places
 
-export function PartSpaceProperties({ projectId, model, part, type, canEdit, onCommand }: Props) {
+export function PartSpaceProperties({ projectId, backgrounds, model, part, type, canEdit, onCommand }: Props) {
+  const linked = useLinkedReferenceState()
+  const wallHost = part.host?.kind === 'linked_wall_face' ? part.host : null
+  const item = wallHost && linked.status === 'ready'
+    ? linkedReferenceItem(linked.index, { sourceId: wallHost.linkedModelId, globalId: wallHost.globalId })
+    : null
+  const wall = item && indexedWall(item, backgrounds)
+  const updated = wall && wallHost ? resolveLinkedWallHost(wallHost, [wall]) : null
   const host = hostState(model, part)
   const zones = partClearances(model, part)
-  const decks = slabsUnder(model, part.position)
+  const needsDeck = !part.host || host.status === 'missing' || host.status === 'unsupported' || host.status === 'over_opening'
+  const decks = needsDeck && !wallHost ? slabsUnder(model, part) : []
   const [curbIn, setCurbIn] = useState(String(round((part.curbMm ?? 0) / MM_PER_IN, 2)))
-  const [deck, setDeck] = useState<string>(decks[0]?.id ?? '')
+  const [pickedDeck, setDeck] = useState<string>('')
+  const deck = decks.find((d) => d.id === pickedDeck)?.id ?? decks[0]?.id
   const [error, setError] = useState<string | null>(null)
   const send = (command: Command) => setError(onCommand(command))
   const curbMm = (): number | null | undefined => {
@@ -69,17 +79,22 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
     return n === 0 ? null : round(n * MM_PER_IN, 1)
   }
   const sitOn = () => {
+    if (wallHost) {
+      if (updated) send({ type: 'set_part_host', ids: [part.id], host: updated })
+      return
+    }
     const c = curbMm()
     if (c === undefined) return
-    if (part.host && host.status !== 'missing') send({ type: 'set_part_host', ids: [part.id], host: part.host, curbMm: c })
+    // A host that is gone, or one the part is wholly over an opening in, is replaced by the slab picked below.
+    if (part.host && !needsDeck) send({ type: 'set_part_host', ids: [part.id], host: part.host, curbMm: c })
     else if (deck) send({ type: 'set_part_host', ids: [part.id], host: { kind: 'slab', elementId: deck }, curbMm: c })
   }
-  const sitDisabled = !canEdit ? NO_EDIT : !part.host && !deck ? 'None of our slabs is under it; place it again by pointing at the roof or floor in 3D' : null
+  const sitDisabled = !canEdit ? NO_EDIT : wallHost && !updated ? (wall ? 'No finish face remains at this station. Choose a new mounting point.' : 'The linked wall is unavailable') : needsDeck && !deck ? 'None of our slabs is under it; place it again by pointing at the roof or floor in 3D' : null
 
   return (
     <div className="flex flex-col gap-3" data-testid="part-space-properties">
       <FieldSet>
-        <FieldLegend variant="label">Stands on</FieldLegend>
+        <FieldLegend variant="label">{wallHost ? 'Mounted on' : 'Stands on'}</FieldLegend>
         <div className="flex items-start justify-between gap-2">
           <span className="text-xs" data-testid="part-host-label">
             {host.label}
@@ -88,7 +103,7 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
             {STATUS_WORDS[host.status]}
           </Badge>
         </div>
-        {(!part.host || host.status === 'missing') && decks.length > 0 && (
+        {needsDeck && decks.length > 0 && (
           <Field>
             <FieldLabel htmlFor="bm-part-deck">Our slab under it</FieldLabel>
             <Select value={deck || undefined} onValueChange={setDeck} disabled={!canEdit}>
@@ -99,7 +114,7 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
                 <SelectGroup>
                   {decks.map((d) => (
                     <SelectItem key={d.id} value={d.id}>
-                      {d.name} (top {feetInches(d.topMm)})
+                      {d.name} (top {feetInches(d.topMm, unitSystemOf(model))})
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -107,20 +122,20 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
             </Select>
           </Field>
         )}
-        <Field>
+        {!wallHost && <Field>
           <FieldLabel htmlFor="bm-part-curb">Curb or rail (in)</FieldLabel>
           <Input id="bm-part-curb" inputMode="decimal" value={curbIn} onChange={(e) => setCurbIn(e.target.value)} disabled={!canEdit} />
-        </Field>
+        </Field>}
         <div className="flex gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
               <span className="flex-1">
                 <Button type="button" size="sm" className="w-full" onClick={sitOn} disabled={sitDisabled !== null} data-testid="part-host-seat">
-                  Sit on it
+                  {wallHost ? 'Refresh wall face' : 'Sit on it'}
                 </Button>
               </span>
             </TooltipTrigger>
-            <TooltipContent>{sitDisabled ?? 'Moves the part onto its host plus the curb'}</TooltipContent>
+            <TooltipContent>{sitDisabled ?? (wallHost ? 'Reapply this station on the current IFC wall' : 'Moves the part onto its host plus the curb')}</TooltipContent>
           </Tooltip>
           <Button type="button" size="sm" variant="outline" onClick={() => send({ type: 'set_part_host', ids: [part.id], host: null, curbMm: null })} disabled={!canEdit || !part.host}>
             Remove host
@@ -139,6 +154,7 @@ export function PartSpaceProperties({ projectId, model, part, type, canEdit, onC
 
 function ClearanceList({
   projectId,
+  model,
   part,
   type,
   zones,
@@ -189,7 +205,7 @@ function ClearanceList({
                   {z.overridden ? ' (this part)' : ''}
                 </ItemTitle>
                 <ItemDescription className="text-xs">
-                  {CLEARANCE_PURPOSE_LABELS[z.purpose]} · {z.face} · {feetInches(depth)} deep{z.basis ? ` · NEC ${z.basis.edition} 110.26, condition ${z.basis.condition}` : ''}
+                  {CLEARANCE_PURPOSE_LABELS[z.purpose]} · {z.face} · {feetInches(depth, unitSystemOf(model))} deep{z.basis ? ` · NEC ${z.basis.edition} 110.26, condition ${z.basis.condition}` : ''}
                 </ItemDescription>
                 {maxShiftMm > 10 && (
                   <div className="mt-1 flex items-center gap-1" role="group" aria-label={`Shift ${z.name}`}>
@@ -232,7 +248,7 @@ function ClearanceList({
         ))}
       </ItemGroup>
       {editing && <ZoneEditor key={editing} part={part} zone={zones.find((z) => z.id === editing) ?? null} fromType={typeIds.has(editing)} send={send} onDone={() => setEditing(null)} />}
-      {type && (type.category === 'electrical_equipment' || type.connectors.some((c) => c.domain === 'electrical')) && <WorkingSpaceForm projectId={projectId} part={part} type={type} canEdit={canEdit} send={send} />}
+      {type && offersWorkingSpace(type) && <WorkingSpaceForm projectId={projectId} model={model} part={part} type={type} disabledReason={canEdit ? null : NO_EDIT} send={send} />}
     </FieldSet>
   )
 }
@@ -296,98 +312,6 @@ function ZoneEditor({ part, zone, fromType, send, onDone }: { part: PartInstance
           </Button>
         )}
       </div>
-    </form>
-  )
-}
-
-function WorkingSpaceForm({ projectId, part, type, canEdit, send }: { projectId: string; part: PartInstance; type: PartTypeDefinition; canEdit: boolean; send: (command: Command) => void }) {
-  const nec = useNecRulesFrom(useEditorHost().data.codeAdoption, projectId)
-  const saved = part.clearances?.working_space?.basis ?? type.clearances?.find((z) => z.purpose === 'working_space')?.basis
-  const [volts, setVolts] = useState(String(saved?.voltageToGround ?? 120))
-  const [condition, setCondition] = useState<'1' | '2' | '3'>(saved ? (String(saved.condition) as '1' | '2' | '3') : '1')
-  const [double, setDouble] = useState((saved?.depthMultiplier ?? 1) > 1)
-  const [error, setError] = useState<string | null>(null)
-  const add = (e: React.FormEvent) => {
-    e.preventDefault()
-    const v = Number(volts)
-    if (!nec.necEdition) {
-      setError('Choose the NEC edition first: the Code Study has none.')
-      return
-    }
-    const b = localBounds(resolveGeometry(type, part.values))
-    const made = workingSpaceZone(nec.necEdition, { voltageToGround: v, condition: Number(condition) as 1 | 2 | 3, equipmentWidthMm: b.max[1] - b.min[1], equipmentHeightMm: b.max[2] - b.min[2], ...(double ? { depthMultiplier: 2 } : {}) })
-    if (!made.zone) {
-      setError(made.reason)
-      return
-    }
-    setError(null)
-    const { space, zone } = made
-    send({ type: 'set_part_clearances', id: part.id, scope: 'instance', overrides: { [zone.id]: { name: zone.name, purpose: zone.purpose, face: zone.face, depth: space.depthMm, width: space.widthMm, height: space.heightMm, fromFloor: true, ...(zone.basis ? { basis: zone.basis } : {}) } } })
-  }
-  return (
-    <form onSubmit={add} className="flex flex-col gap-2" data-testid="working-space-form">
-      <FieldGroup className="grid grid-cols-2 gap-2">
-        <Field>
-          <FieldLabel htmlFor="bm-ws-volts">Volts to ground</FieldLabel>
-          <Input id="bm-ws-volts" inputMode="decimal" value={volts} onChange={(e) => setVolts(e.target.value)} disabled={!canEdit} />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="bm-ws-condition">Condition</FieldLabel>
-          <Select value={condition} onValueChange={(v) => setCondition(v as '1' | '2' | '3')} disabled={!canEdit}>
-            <SelectTrigger id="bm-ws-condition" size="sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value="1">1: nothing opposite</SelectItem>
-                <SelectItem value="2">2: grounded parts opposite</SelectItem>
-                <SelectItem value="3">3: live parts opposite</SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-      </FieldGroup>
-      <FieldDescription className="text-xs">{nec.label}</FieldDescription>
-      {nec.source !== 'project' && (
-        <Field>
-          <FieldLabel htmlFor="bm-ws-edition">NEC edition</FieldLabel>
-          <Select value={nec.edition ?? undefined} onValueChange={(v) => nec.pick(NEC_EDITIONS.find((e) => e === v) ?? null)} disabled={!canEdit}>
-            <SelectTrigger id="bm-ws-edition" size="sm">
-              <SelectValue placeholder="Choose" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {NEC_EDITIONS.map((e) => (
-                  <SelectItem key={e} value={e}>
-                    NEC {e}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-      )}
-      <Field orientation="horizontal">
-        <Checkbox id="bm-ws-double" checked={double} onCheckedChange={(v) => setDouble(v === true)} disabled={!canEdit} />
-        <FieldLabel htmlFor="bm-ws-double" className="font-normal">
-          Double the depth (as noted on the drawings)
-        </FieldLabel>
-      </Field>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span>
-            <Button type="submit" size="sm" variant="outline" className="w-full" disabled={!canEdit} data-testid="working-space-add">
-              Set NEC 110.26 working space
-            </Button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>{canEdit ? 'Depth from Table 110.26(A)(1); at least 30 in. wide and 6½ ft high, from the floor' : NO_EDIT}</TooltipContent>
-      </Tooltip>
-      {error && (
-        <FieldDescription className="text-danger-600" role="alert">
-          {error}
-        </FieldDescription>
-      )}
     </form>
   )
 }

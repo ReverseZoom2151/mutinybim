@@ -42,7 +42,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   /** Change the loaded areas; the server sends only partitions not already covered. */
   z.object({ type: z.literal("interest"), interest: interestSchema }),
   z.object({ type: z.literal("command"), request: commandRequestSchema }),
-  z.object({ type: z.literal("read_save_receipt"), idempotencyKey: z.string().min(8).max(128), commandDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
+  z.object({ type: z.literal("read_save_receipt"), idempotencyKey: commandRequestSchema.shape.idempotencyKey, commandDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
   z.object({
     type: z.literal("heartbeat"),
     lastRevision: z.number().int().min(0),
@@ -109,6 +109,8 @@ export type SessionReport = z.infer<typeof sessionReportSchema>;
  * rather than validated; clients still check revision continuity.
  */
 export type ServerMessage =
+  /** One piece of a large welcome, in order and with nothing between them: `text` of all `count` joined is the welcome message itself. */
+  | { readonly type: "welcome_part"; readonly index: number; readonly count: number; readonly text: string }
   /** The model sliced to the connection's interest (whole model when it has none). */
   /**
    * `durableRevision`: everything up to it is in the database. With group
@@ -117,11 +119,12 @@ export type ServerMessage =
    */
   /** `protocol`: what this server stores and forwards (absent from servers before round 5: version 1, no features). */
   /** `branch`: present when this session is on a branch (servers advertising `branches:sessions`). */
-  | { readonly type: "welcome"; readonly model: import("@permitzip/bim-kernel").ModelState; readonly interest?: Interest; readonly durableRevision?: number; readonly protocol?: Protocol; readonly branch?: import("@permitzip/bim-kernel").BranchRef; readonly canWrite?: boolean }
-  | { readonly type: "model_access"; readonly canWrite: boolean }
+  /** `actor`: when the server canonicalized the connection's actor (e.g. an agent key), clients adopt it for edits and undo. */
+  | { readonly type: "welcome"; readonly model: import("@permitzip/bim-kernel").ModelState; readonly interest?: Interest; readonly durableRevision?: number; readonly protocol?: Protocol; readonly branch?: import("@permitzip/bim-kernel").BranchRef; readonly canWrite?: boolean; readonly canManage?: boolean; readonly actor?: import("@permitzip/bim-kernel").Actor }
+  | { readonly type: "model_access"; readonly canWrite: boolean; readonly canManage?: boolean }
   /** `durable`: the server's durable revision when this was sent (may be below this changeset's). */
   | { readonly type: "changeset"; readonly changeset: import("@permitzip/bim-kernel").Changeset; readonly durable?: number }
-  | { readonly type: "outcome"; readonly idempotencyKey: string; readonly outcome: import("./store").CommitOutcome }
+  | { readonly type: "outcome"; readonly idempotencyKey: string; readonly outcome: import("./store").CommitOutcome; readonly savedSnapshot?: true }
   | { readonly type: "save_receipt"; readonly idempotencyKey: string; readonly outcome: import("./store").CommitOutcome | null }
   /** `serverTime` (epoch ms) and the echoed `sentAt` let the client estimate its clock offset. */
   | { readonly type: "head"; readonly revision: number; readonly serverTime?: number; readonly sentAt?: number; readonly durable?: number }

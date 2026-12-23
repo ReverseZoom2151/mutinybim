@@ -1,7 +1,10 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { MutinyThemeProvider } from '@permitzip/bim-ui'
+import { MutinyThemeProvider, useMutinyPortalContainer } from '@permitzip/bim-ui'
 import { importReportSchema } from '../src/contracts/building-model/ifc-import/contract'
-import { ImportReport } from '../src/editor/ifc-import/ProposeChangesDialog'
+import { ImportReport, ProposeChangesDialog } from '../src/editor/ifc-import/ProposeChangesDialog'
+import { EditorHostProvider } from '../src/host'
+import { createLocalEditorHost, jsonAnswer } from '../src/host/local'
+import { PortalContainerProvider } from '../src/ui/overlay-boundary'
 
 const summary = { source: { id: 'ifc-ver-1', label: 'Sample building', disciplines: [] }, converted: 1, stayLinked: 2, levelsAdded: [], classes: [], notes: [], summary: 'Converted one wall.' }
 const rows = [
@@ -9,6 +12,65 @@ const rows = [
   { outcome: 'linked', sourceId: '000000000000000000001B', entity: 'IfcBeam', name: 'Roof beam', reason: "its section isn't in the library" },
   { outcome: 'unreadable', sourceId: '000000000000000000001C', entity: 'IfcCurtainWall', name: null, reason: 'it has no shape of its own' },
 ] as const
+
+it('reports a single linked member and multiple linked members separately', () => {
+  const linked = [{ count: 1, reason: "its section isn't a solid rectangle or circle" }, { count: 2, reason: 'of cuts' }]
+  const classes = [{ classId: 'struct.beam', label: 'Beams', converted: 0, linked }]
+  const report = importReportSchema.parse({ ...summary, stayLinked: 3, classes })
+  render(<MutinyThemeProvider><ImportReport report={report} /></MutinyThemeProvider>)
+  expect(screen.getByText(/1 stays linked because its section/)).toHaveTextContent('2 stay linked because of cuts')
+})
+
+it.each(['light', 'dark'] as const)('keeps section warnings after the fifth import note accessible in %s mode', (colorScheme) => {
+  const notes = ['Levels matched', 'Steel A', 'Steel B', 'Steel C', 'Steel D']
+  const view = (messages: string[]) => (
+    <MutinyThemeProvider colorScheme={colorScheme}>
+      <ImportReport report={importReportSchema.parse({ ...summary, notes: messages })} />
+    </MutinyThemeProvider>
+  )
+  const { rerender } = render(view(notes))
+  expect(screen.queryByText(/more import notes?/)).toBeNull()
+  rerender(view([...notes, 'Beam E was converted as its box']))
+  expect(screen.getByText(/Levels matched.*Steel D/)).toBeVisible()
+  const toggle = screen.getByText('1 more import note')
+  expect(screen.getByText(/Beam E was converted/)).not.toBeVisible()
+  fireEvent.click(toggle)
+  expect(screen.getByText(/Beam E was converted/)).toBeVisible()
+  rerender(view([...notes, 'Beam E was converted as its box', 'Column F was converted as its box']))
+  expect(screen.getByText('2 more import notes')).toBeVisible()
+  expect(screen.getByText(/Beam E.*Column F/)).toBeVisible()
+  fireEvent.click(screen.getByText('2 more import notes'))
+  expect(screen.getByText(/Column F/)).not.toBeVisible()
+})
+
+it('preserves the full section warning and final note in a long report without doubling punctuation', () => {
+  const warning = 'The solid box can overstate material volume.'
+  const notes = ['Levels matched.', 'Beam A', 'Beam B', 'Beam C', 'Beam D', warning,
+    ...Array.from({ length: 193 }, (_, i) => `Section ${i + 1}`), 'Check the last beam!']
+  render(<MutinyThemeProvider><ImportReport report={importReportSchema.parse({ ...summary, notes })} /></MutinyThemeProvider>)
+  expect(screen.getByText('Levels matched. Beam A. Beam B. Beam C. Beam D.')).toBeVisible()
+  fireEvent.click(screen.getByText('195 more import notes'))
+  const rest = screen.getByText(/^The solid box can overstate material volume\. Section 1\./)
+  expect(rest).toBeVisible()
+  expect(rest).toHaveTextContent(/Section 193\. Check the last beam!$/)
+})
+
+it.each(['light', 'dark'] as const)('shows bounded source slope evidence without implying it landed in %s mode', (colorScheme) => {
+  const bands = [{ maxNominalIn: 3, inPerFt: 0.125 }]
+  const report = importReportSchema.parse({ ...summary, pipeSlopeReview: { total: 4, groups: [
+    { sourceGroupId: rows[0].sourceId, name: 'South branch', bands, status: 'not_reviewed' },
+    { sourceGroupId: rows[1].sourceId, name: 'North branch', bands, status: 'planned' },
+    { sourceGroupId: rows[2].sourceId, name: 'East branch', bands, status: 'not_planned' },
+  ] } })
+  render(<MutinyThemeProvider colorScheme={colorScheme}><ImportReport report={report} /></MutinyThemeProvider>)
+  expect(screen.getByRole('region', { name: 'Source pipe slope criteria' })).toBeVisible()
+  expect(screen.getByText('South branch — Not reviewed, destination rules apply')).toBeVisible()
+  expect(screen.getByText('North branch — Included in the plan')).toBeVisible()
+  expect(screen.getByText('East branch — Not included in the plan')).toBeVisible()
+  expect(screen.getAllByText('Through 3 in nominal size: 0.125 in/ft')).toHaveLength(3)
+  expect(screen.getByText('Showing 3 of 4 file systems.')).toBeVisible()
+  expect(screen.getByText(/does not confirm that it landed/)).toBeVisible()
+})
 
 it.each(['light', 'dark'] as const)('shows accessible, selectable outcomes under the %s theme', (colorScheme) => {
   render(<MutinyThemeProvider colorScheme={colorScheme}>
@@ -42,6 +104,72 @@ it.each(['light', 'dark'] as const)('shows accessible, selectable outcomes under
   fireEvent.change(screen.getByLabelText('Search by IFC GlobalId'), { target: { value: '' } })
   fireEvent.change(screen.getByRole('combobox', { name: 'Outcome' }), { target: { value: 'linked' } })
   expect(screen.getAllByRole('button', { name: /Still linked|Converted|Unreadable/ })).toHaveLength(1)
+})
+
+it.each(['light', 'dark'] as const)('offers exact native branch selection only for converted records in %s', (colorScheme) => {
+  const inspect = jest.fn()
+  render(<MutinyThemeProvider colorScheme={colorScheme}>
+    <ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: { rows, total: 3,
+      landing: { modelId: 'main~converted-copy', revision: 7 } } })} focus={{ branchId: 'converted-copy', inspect }} />
+  </MutinyThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: `${rows[0].sourceId} Converted` }))
+  expect(inspect).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Select in proposal' }))
+  expect(inspect).toHaveBeenCalledTimes(1)
+  expect(inspect).toHaveBeenCalledWith({ branchId: 'converted-copy', modelId: 'main~converted-copy', revision: 7,
+    sourceVersion: summary.source.id, elementId: rows[0].elementId, globalId: rows[0].sourceId })
+  fireEvent.click(screen.getByRole('button', { name: `${rows[1].sourceId} Still linked` }))
+  expect(screen.queryByRole('button', { name: 'Select in proposal' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: `${rows[2].sourceId} Unreadable` }))
+  expect(screen.queryByRole('button', { name: 'Select in proposal' })).toBeNull()
+})
+
+it.each(['legacy', 'wrong branch', 'duplicate outside the sample', 'duplicate in sample'] as const)('shows evidence but never navigates with a %s report', (kind) => {
+  const inspect = jest.fn()
+  const landing = kind === 'legacy' ? undefined : { modelId: kind === 'wrong branch' ? 'main~other' : 'main~converted-copy', revision: 7 }
+  const row = { ...rows[0], ...(kind === 'duplicate outside the sample' ? { ambiguousSource: true } : {}) }
+  const evidence = { landing, total: 3, rows: [row, kind === 'duplicate in sample' ? { ...rows[2], sourceId: row.sourceId } : rows[2]] }
+  render(<MutinyThemeProvider><ImportReport report={importReportSchema.parse({ ...summary, objectEvidence: evidence })}
+    focus={{ branchId: 'converted-copy', inspect }} /></MutinyThemeProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect IFC objects' }))
+  fireEvent.click(screen.getByRole('button', { name: `${row.sourceId} Converted` }))
+  expect(screen.getByText('Branch element ID')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Select in proposal' })).toBeNull()
+  expect(screen.getByText(kind.startsWith('duplicate') ? /GlobalId describes more than one object/ : /report doesn't pin an exact proposal object/)).toBeVisible()
+  expect(inspect).not.toHaveBeenCalled()
+})
+
+it('passes the exact authority landing pin through a completed host proposal and never changes route itself', async () => {
+  const local = createLocalEditorHost({ authorityUrl: 'ws://localhost:9000' })
+  const close = jest.fn()
+  const inspect = jest.fn()
+  const report = { ...summary, objectEvidence: { rows, total: 3, landing: { modelId: 'live~proposal', revision: 14 } } }
+  const progress = jest.fn(async () => jsonAnswer({ status: 'done', total: 1, landed: 1, branchId: 'proposal', report, error: null }))
+  const host = { ...local, data: { ...local.data, ifcImport: {
+    state: async () => jsonAnswer({ agreement: { version: 'v1', title: 'Reviewed terms', body: 'Test source',
+      sha256: 'a'.repeat(64), acceptedAt: '2026-01-02T00:00:00Z' },
+    reference: { id: 'ref', label: 'Sample model', disciplines: [], contributor: null }, blocked: null, defaultName: 'Test proposal' }),
+    start: async () => jsonAnswer({ jobId: 'job', runId: 'run', modelId: 'live' }),
+    progress, stop: async () => jsonAnswer({ ok: true }),
+  } } }
+  function Subject() {
+    const container = useMutinyPortalContainer()
+    return <PortalContainerProvider container={container}><EditorHostProvider host={host}>
+      <ProposeChangesDialog projectId="p" reference={{ id: 'ref', label: 'Sample model' }} onClose={close} onInspectObject={inspect} />
+    </EditorHostProvider></PortalContainerProvider>
+  }
+  const before = window.location.href
+  render(<MutinyThemeProvider><Subject /></MutinyThemeProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Open as my branch' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Inspect IFC objects' }, { timeout: 3500 }))
+  fireEvent.click(screen.getByRole('button', { name: `${rows[0].sourceId} Converted` }))
+  fireEvent.click(screen.getByRole('button', { name: 'Select in proposal' }))
+  expect(inspect).toHaveBeenCalledWith({ branchId: 'proposal', modelId: 'live~proposal', revision: 14, sourceVersion: summary.source.id,
+    elementId: rows[0].elementId, globalId: rows[0].sourceId })
+  expect(close).toHaveBeenCalledTimes(1)
+  expect(progress).toHaveBeenCalledWith({ projectId: 'p', referenceId: 'ref', runId: 'run', jobId: 'job' })
+  expect(window.location.href).toBe(before)
 })
 
 it('pages the bounded receipt, respects case-sensitive GlobalIds, and tells the reader when search is incomplete', () => {

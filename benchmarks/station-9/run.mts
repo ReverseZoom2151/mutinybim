@@ -28,6 +28,7 @@ import { SITE_LOCATION_FEATURE, type ModelState } from "@permitzip/bim-kernel";
 import { PackSet, bindModelPacks } from "@permitzip/bim-pack";
 import { MECHANICAL_PACK } from "@permitzip/bim-pack-mechanical";
 import { building, defineScript, mechanical, runScript, sliceModel } from "@permitzip/bim-script";
+import { splitOpeningProblem, type OpeningFragment } from "./opening-fragments.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 type Outcome = "PASS" | "FAIL" | "XFAIL" | "XPASS" | "SKIP" | "TODO";
@@ -83,7 +84,8 @@ if (!["fast", "heavy", "all"].includes(tier)) fail(`unknown --tier "${tier}" (fa
 // A report never overwrites an input.
 for (const [flag, target] of [["--json", jsonOut], ["--write-output", writeOutput]] as const) {
   if (!target) continue;
-  const inputs = [join(HERE, "answers.json"), join(HERE, String(answersDoc.export?.file)), fileURLToPath(import.meta.url), outputFile && resolve(outputFile)];
+  const inputs = [join(HERE, "answers.json"), join(HERE, String(answersDoc.export?.file)), join(HERE, "opening-fragments.mts"),
+    fileURLToPath(import.meta.url), outputFile && resolve(outputFile)];
   if (inputs.some((x) => x && resolve(x) === resolve(target))) fail(`${flag} would overwrite an input: ${target}`);
 }
 
@@ -92,7 +94,7 @@ for (const [flag, target] of [["--json", jsonOut], ["--write-output", writeOutpu
 const REGISTRY: Record<string, { tier: "fast" | "heavy"; status?: "planned" | "runnable" }> = {
   "export.integrity": { tier: "fast" }, "cross.spaces": { tier: "fast" }, "cross.floors": { tier: "fast" },
   "cross.openings": { tier: "fast" }, "cross.issues": { tier: "fast" }, "bay.watertight": { tier: "fast" },
-  "bay.door-sizes": { tier: "fast" }, "bay.doors-in-envelope": { tier: "fast" }, "bay.net-wall-area": { tier: "fast" },
+  "bay.door-sizes": { tier: "fast" }, "bay.doors-in-envelope": { tier: "fast" }, "bay.door-host-placement": { tier: "fast" }, "bay.net-wall-area": { tier: "fast" },
   "m7.erv-airflow": { tier: "fast" }, "m7.erv-leaving-air": { tier: "fast" }, "m7.load-table": { tier: "fast", status: "planned" },
   "heavy.chain-rebuild": { tier: "heavy", status: "runnable" }, "heavy.five-door-energyplus": { tier: "heavy", status: "runnable" },
 };
@@ -214,21 +216,29 @@ function outputProblems(env: any): string[] {
     // Numbers must be numbers: "0" is not a closure flux of zero.
     if (!["closureFluxM2", "exteriorWallGrossAreaM2", "exteriorWallNetAreaM2", "floorAreaM2"].every((k) => num(s[k])) ||
       !(s.watertight === undefined || typeof s.watertight === "boolean")) badNum++;
-    // One opening may sit on two faces of a space: since #435 a window across a collinear wall join is clipped into
-    // one piece per face. So within a space every surface id must be unique (a copied surface record is a duplicate),
-    // and the same opening may appear once per surface.
-    const surfaceIds = new Set<string>(), seen = new Set<string>();
+    // Since #435, an opening spanning collinear wall faces has one clipped piece on each face.
+    const fragmentsByOpening = new Map<string, OpeningFragment[]>();
+    const surfaceIds = new Set<string>();
     for (const su of s.surfaces) {
       if (!CATEGORIES.has(su?.category)) badCat++;
       if (!isStr(su?.id)) badSurfaceId++;
       else if (surfaceIds.has(su.id)) dupSurface++;
       else surfaceIds.add(su.id);
+      if (su?.subSurfaces !== undefined && !Array.isArray(su.subSurfaces)) { badSub++; continue; }
+      const seen = new Set<string>();
       for (const x of su?.subSurfaces ?? []) {
-        const key = `${su?.id}\u0000${x?.elementId}`;
-        if (!isStr(x?.elementId)) badSub++;
-        else if (seen.has(key)) dupSub++;
-        else seen.add(key);
+        if (!isStr(x?.elementId)) { badSub++; continue; }
+        if (seen.has(x.elementId)) { dupSub++; continue; }
+        seen.add(x.elementId);
+        const fragments = fragmentsByOpening.get(x.elementId) ?? [];
+        fragments.push({ id: x.id, hostSurfaceId: x.hostSurfaceId, verticesMm: x.verticesMm,
+          surfaceId: su?.id, surfaceCategory: su?.category, surfaceVerticesMm: su?.verticesMm });
+        fragmentsByOpening.set(x.elementId, fragments);
       }
+    }
+    for (const [id, fragments] of fragmentsByOpening) {
+      const problem = splitOpeningProblem(fragments);
+      if (problem) p.push(`opening ${id} in space ${s.spaceId}: ${problem}`);
     }
   }
   for (const x of Array.isArray(env.audit?.openingGeometryIssues) ? env.audit.openingGeometryIssues : []) if (!isStr(x?.elementId)) badIssue++;
@@ -277,6 +287,68 @@ function bayDoorIdsInExterior(env: any): Map<string, string> {
     for (const x of su.subSurfaces ?? []) if (doorsByMark.has(x.elementId)) found.set(x.elementId, doorsByMark.get(x.elementId)!);
   }
   return found;
+}
+
+// This pinned bay fixture has one unsplit rectangle per scheduled door. Other openings may legitimately
+// span several faces. Construct the expected corners independently from the saved model, not the output's
+// reported span, vertices or bay elevations. This is a model-fidelity check, not a second tender survey.
+function bayHostPlacementProblems(env: any): string[] {
+  const b = bay(env), level = byId[bayModel[0]?.levelId];
+  const base = level?.kind === "level" ? level.elevationMm : undefined;
+  if (typeof base !== "number" || !Number.isFinite(base)) return ["saved bay level elevation is unavailable"];
+  const problems: string[] = [];
+  const tolMm = 0.1;
+  for (const d of doorRows) {
+    const matches = els.filter((e) => e.kind === "opening" && e.mark === d.mark);
+    if (matches.length !== 1) { problems.push(`${d.mark} is missing or ambiguous in the saved model`); continue; }
+    const opening = matches[0], savedHost = byId[opening.hostId];
+    const parts = (b.surfaces ?? []).flatMap((surface: any) => (surface.subSurfaces ?? [])
+      .filter((piece: any) => piece.elementId === opening.id).map((piece: any) => ({ surface, piece })));
+    if (parts.length !== 1) { problems.push(`${d.mark} has ${parts.length} pieces, expected one`); continue; }
+    const { surface, piece } = parts[0]!;
+    if (savedHost?.kind !== "wall" || surface.category !== "exterior_wall" ||
+        surface.sourceElementId !== savedHost.id || piece.hostSurfaceId !== surface.id) {
+      problems.push(`${d.mark} is not on its saved exterior wall`);
+      continue;
+    }
+    const dx = savedHost.end?.x - savedHost.start?.x, dy = savedHost.end?.y - savedHost.start?.y;
+    const length = Math.hypot(dx, dy), x = opening.position?.x, y = opening.position?.y;
+    if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(x) || !Number.isFinite(y)) {
+      problems.push(`${d.mark} has no readable saved host axis or opening position`);
+      continue;
+    }
+    const half = d.widthMm / 2, top = base + d.heightMm, ux = dx / length, uy = dy / length;
+    // Each expected corner keeps its side (s: -1 or 1 along the host) and edge (z: bottom or top).
+    const expected = [-1, 1].flatMap((s) => [0, 1].map((t) =>
+      ({ s, t, at: [x + s * half * ux, y + s * half * uy, t ? top : base] })));
+    const points = piece.verticesMm;
+    if (!Array.isArray(points) || points.length !== 4 || points.some((point: unknown) =>
+        !Array.isArray(point) || point.length !== 3 || point.some((v) => typeof v !== "number" || !Number.isFinite(v)))) {
+      problems.push(`${d.mark} has unreadable opening vertices`);
+      continue;
+    }
+    const corners: { s: number; t: number }[] = [];
+    for (const point of points as number[][]) {
+      const match = expected.findIndex((other) => other.at.every((v, i) => near(point[i]!, v, tolMm)));
+      if (match >= 0) corners.push(expected.splice(match, 1)[0]!);
+    }
+    // The right four corners in a crossed order (a bow tie) enclose no area. Each corner must share a
+    // side or an edge with the next one, which holds for any start corner and either direction.
+    const crossed = corners.length === 4 && corners.some((c, i) => {
+      const next = corners[(i + 1) % 4]!;
+      return (c.s !== next.s) === (c.t !== next.t);
+    });
+    if (crossed) {
+      problems.push(`${d.mark} lists its corners in a crossed order, so the outline encloses no area`);
+      continue;
+    }
+    if (expected.length !== 0 || ![piece.widthMm, piece.heightMm, piece.grossAreaM2].every(Number.isFinite) ||
+      !near(piece.widthMm, d.widthMm, tolMm) ||
+      !near(piece.heightMm, d.heightMm, tolMm) || !near(piece.grossAreaM2, d.widthMm * d.heightMm / 1e6, 1e-6)) {
+      problems.push(`${d.mark} has a different opening position or dimensions`);
+    }
+  }
+  return problems;
 }
 
 function makeChecks(env: any, erv: any): Record<string, () => Verdict> {
@@ -338,6 +410,13 @@ function makeChecks(env: any, erv: any): Record<string, () => Verdict> {
       const f = bayDoorIdsInExterior(env);
       const marks = [...f.values()].sort().join(", ");
       return [f.size === doorCount, `${f.size} of ${doorCount} bay doors on the bay's exterior wall faces (${marks || "none"})`, false, marks];
+    },
+    "bay.door-host-placement": () => {
+      if (doorProblems.length) return [false, `answers incomplete: ${doorProblems.join("; ")}`, true];
+      const bp = bayProblem(env);
+      if (bp) return [false, bp, true];
+      const problems = bayHostPlacementProblems(env);
+      return [problems.length === 0, problems.length ? problems.join("; ") : `${doorCount} bay doors on their saved hosts at their saved positions`];
     },
     "bay.net-wall-area": () => {
       if (doorProblems.length) return [false, `answers incomplete: ${doorProblems.join("; ")}`, true];

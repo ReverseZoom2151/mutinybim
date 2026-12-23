@@ -38,7 +38,7 @@ function fixture(): ModelState {
 
 function checkPacket(evidence: ExportRecordEvidence | undefined, model: ModelState) {
   expect(evidence).toMatchObject({
-    schema: "mutinybim.ifc-record-emission/1", modelId, revision: model.revision, otherRecords: "not_checked",
+    modelId, revision: model.revision,
     rows: [
       { id: "wall-a", state: "checked", globalId: expect.stringMatching(/^[\w$]{22}$/) },
       { id: "review-view", state: "not_checked", reason: expect.any(String) },
@@ -115,7 +115,7 @@ describe("saved IFC native record evidence", () => {
     };
   }
 
-  test("carries all five states through the real MCP reply, sealed by the file SHA-256 and exact saved head", async () => {
+  test("carries all five states through the real MCP reply for the exact saved head", async () => {
     const c = await connect();
     try {
       const before = await c.models.head(modelId);
@@ -134,7 +134,7 @@ describe("saved IFC native record evidence", () => {
     } finally { await c.clean(); }
   });
 
-  test("no IFC file or receipt can be produced from this feature's unapproved preview", async () => {
+  test("an editing preview writes no IFC file before approval", async () => {
     const c = await connect();
     try {
       const before = await c.models.head(modelId);
@@ -142,7 +142,7 @@ describe("saved IFC native record evidence", () => {
         'ctx.edit({ type: "create_level", levelId: "proposal-only-level", name: "Proposal level", elevationMm: 12000 });',
         exportLine(ids),
       ].join("\n")));
-      expect(result).toMatchObject({ status: "previewed", export_note: expect.stringContaining("separate read-only export") });
+      expect(result).toMatchObject({ status: "previewed" });
       expect(result.exported_files).toBeUndefined();
       expect(await readdir(c.outDir)).toEqual([]);
       expect(await c.models.head(modelId)).toEqual(before);

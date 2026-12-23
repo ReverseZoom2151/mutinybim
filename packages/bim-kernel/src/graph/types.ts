@@ -93,6 +93,8 @@ export interface InputRef {
   /** The value as it stood when decided (shown when it has since changed). */
   readonly value?: number | string | boolean;
   readonly unit?: string;
+  /** Optional exact project document locator. Existing model-value inputs are unchanged. */
+  readonly evidence?: import("./document-evidence").DocumentEvidenceAnchor;
 }
 
 // ── Determinations (record kind `determination`) ───────────────────────────
@@ -127,6 +129,16 @@ export interface DeterminationBody {
   readonly publicNote?: string;
   /** Optional org/team-scoped context (correspondence, internal review) kept separate from public exports/snapshots. */
   readonly privateNote?: string;
+  /** Multi-firm party-scoped private notes; fail-closed filtered by `readerPartyId`. */
+  readonly privateNotes?: readonly import("./record-bedrock").PartyPrivateNote[];
+  /** Typed cross-record traceability links (e.g. `decided_from` an RFI, `verifies` a submittal). */
+  readonly links?: readonly import("./record-bedrock").RecordLink[];
+  /** Digest-pinned document evidence (PDF page/crop, image region, workbook cells) attached directly to the determination. */
+  readonly evidence?: readonly import("./document-evidence").DocumentEvidenceAnchor[];
+  /** Optional pinned temporal validity snapshot (element digests + Code-of-Record rule pins). */
+  readonly reliance?: import("../validity").Reliance;
+  /** Optional pin back to the Firm Decision Library template that produced this determination. */
+  readonly libraryTemplateRef?: { readonly id: string; readonly revision: number; readonly contentHash?: string };
   /** Who decided, as a person names themselves ("K. Example"). */
   readonly decidedBy: string;
   /** ISO 8601. */
@@ -324,6 +336,12 @@ export interface RuleRecord {
   readonly publicNote?: string;
   /** Optional org/team-scoped context kept separate from public exports/snapshots. */
   readonly privateNote?: string;
+  /** Multi-firm party-scoped private notes; fail-closed filtered by `readerPartyId`. */
+  readonly privateNotes?: readonly import("./record-bedrock").PartyPrivateNote[];
+  /** Typed cross-record traceability links (e.g. `relates_to` a Storybook determination or RFI). */
+  readonly links?: readonly import("./record-bedrock").RecordLink[];
+  /** Digest-pinned document evidence (AHJ ruling PDF, code commentary excerpt). */
+  readonly evidence?: readonly import("./document-evidence").DocumentEvidenceAnchor[];
 }
 
 /** One accepted value from a source (contract 1.4.0, optional). */
@@ -468,7 +486,7 @@ export interface ObservationElement extends ModelElementBase {
   readonly schemaVersion?: number;
 }
 
-export type GraphElement = DeterminationElement | RuleElement | RequirementStateElement | ObservationElement;
+export type GraphElement = DeterminationElement | RuleElement | RequirementStateElement | ObservationElement | import("./record-bedrock").IssuedArtifactElement;
 
 // ── Query answers ──────────────────────────────────────────────────────────
 
@@ -481,6 +499,12 @@ export interface QuantityDelta {
   readonly measure: string;
   /** A class or classification code the delta is grouped by. */
   readonly group: string;
+  /**
+   * The classification code behind a code group, kept apart from any size
+   * (the group key joins the size on with `|`). Absent on rows stored before
+   * this field existed: pricing then matches the whole `group` exactly.
+   */
+  readonly classification?: { readonly system: string; readonly code: string };
   readonly delta: number;
   /** bim-units code. */
   readonly unit: string;
@@ -536,6 +560,12 @@ export interface DecisionImpactSummary {
   /** Anchored element/space/zone id, or `"model"` for model-wide records. */
   readonly subjectId: string;
   readonly key: string;
+  /** A determination's decided value (a code of record's edition, a chosen method); absent on rules and requirement states. */
+  readonly value?: number | string | boolean;
+  /** The value's unit, when the determination gives one. */
+  readonly unit?: string;
+  /** The adopted edition the determination was decided under, when it names one ("2023"). */
+  readonly edition?: string;
   readonly title: string;
   readonly status: string;
   /** Included when present. */

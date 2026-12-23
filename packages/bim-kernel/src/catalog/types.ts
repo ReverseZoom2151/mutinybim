@@ -89,8 +89,97 @@ export const loadPolicyEntrySchema = z.object({
 });
 export type LoadPolicyEntry = z.infer<typeof loadPolicyEntrySchema>;
 
+/** One item inside a reusable `load_template` profile (a connection type count and/or direct quantity values). */
+export const loadTemplateItemSchema = z
+  .object({
+    /** Optional connection type designator ("WC-FT", "LAV", "E.05") whose quantities are multiplied by `count`. */
+    connectionType: key(20).optional(),
+    /** Whole-number multiplier for this item (default 1). */
+    count: z.number().int().min(1).max(10_000).default(1),
+    /** Optional load service this item contributes to (restricts projection when a linked load targets a service). */
+    service: z.string().trim().min(1).max(60).optional(),
+    /** Optional short label for schedules and reports ("Fixture A", "Range"). */
+    label: text(80).optional(),
+    /** Direct quantities or per-item overrides on top of `connectionType`. */
+    values: quantityBagSchema.optional(),
+  })
+  .strict();
+export type LoadTemplateItem = z.infer<typeof loadTemplateItemSchema>;
+
 /**
- * Stored record types by id. The kernel's two are here; an add-on that
+ * Reusable unit/assembly load profile (`service_catalog` entry `etype:template:<KEY>`).
+ * Linked `load_point` instances reference `key` via `templateKey` and resolve their
+ * quantities live from `items` and/or a detailed `sourceGroupId` group, so editing the
+ * template updates every linked instance across all levels without duplicating 3D geometry.
+ */
+export const loadTemplateEntrySchema = z
+  .object({
+    type: z.literal("load_template"),
+    /** Short stable designator ("UNIT-1BR", "UNIT-2BR", "STUDIO"). */
+    key: key(40),
+    /** Human-readable name ("1-Bedroom Typical Unit"). */
+    name: key(120),
+    description: text(240).default(""),
+    /** Explicit bill of connection types and/or inline quantity entries per instance. */
+    items: z.array(loadTemplateItemSchema).max(100).default([]),
+    /** Optional organization group id whose non-template `load_point` members feed this template live. */
+    sourceGroupId: key(200).optional(),
+  })
+  .strict();
+export type LoadTemplateEntry = z.infer<typeof loadTemplateEntrySchema>;
+
+/** How serious a check rule's finding is. The same words every finding carries. */
+export const CHECK_RULE_SEVERITIES = ["error", "warning", "info"] as const;
+export type CheckRuleSeverity = (typeof CHECK_RULE_SEVERITIES)[number];
+
+/** A rule parameter as stored: a number, a word, a switch or a short list of words. What each one means is the rule's own declaration. */
+export const checkRuleParamValueSchema = z.union([z.number().finite(), z.string().max(200), z.boolean(), z.array(z.string().max(120)).max(50)]);
+
+/** One rule's stored setting: off or on, how serious, and its parameters. Every part optional: an absent part leaves the rule as it ships. */
+export const checkRuleOverrideSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    severity: z.enum(CHECK_RULE_SEVERITIES).optional(),
+    params: z.record(z.string().min(1).max(60), checkRuleParamValueSchema).optional(),
+    /** Why this rule departs from how it ships: the approval, variance or standard that allows it. Required when a rule that cites a code clause is turned off or made less serious. */
+    note: z.string().trim().min(1).max(240).optional(),
+  })
+  .strict();
+export type CheckRuleOverride = z.infer<typeof checkRuleOverrideSchema>;
+
+/** At most this many rules in one settings record (and in one session's settings). */
+export const MAX_CHECK_RULE_OVERRIDES = 400;
+
+/** Settings by rule id. Rule ids stay open strings: a rule this build doesn't know is kept as stored and ignored by the check. */
+export const checkRuleOverridesSchema = z
+  .record(z.string().min(1).max(60), checkRuleOverrideSchema)
+  .refine((rules) => Object.keys(rules).length <= MAX_CHECK_RULE_OVERRIDES, { message: `At most ${MAX_CHECK_RULE_OVERRIDES} rules can carry settings` });
+export type CheckRuleOverrides = z.infer<typeof checkRuleOverridesSchema>;
+
+/** The two layers kept in the model: the firm's standard, then this project's. The project's wins rule by rule, part by part. */
+export const LINT_SETTINGS_LAYERS = ["Firm", "Project"] as const;
+export type LintSettingsLayer = (typeof LINT_SETTINGS_LAYERS)[number];
+
+/**
+ * Check rule settings kept in the model (`etype:lint:FIRM`, `etype:lint:PROJECT`):
+ * which rules are off, how serious each is, and each rule's parameters. One
+ * record per layer, every trade. They travel with the model: a branch has its
+ * own, an edit to them is one undo, and everyone who opens the model checks
+ * with the same settings. Absent: every rule as it ships.
+ */
+export const lintSettingsEntrySchema = z
+  .object({
+    type: z.literal("lint_settings"),
+    name: z.enum(LINT_SETTINGS_LAYERS),
+    rules: checkRuleOverridesSchema.default({}),
+    /** Why these settings: the standard, the reviewer, the date. */
+    note: text(240).optional(),
+  })
+  .strict();
+export type LintSettingsEntry = z.infer<typeof lintSettingsEntrySchema>;
+
+/**
+ * Stored record types by id. The kernel's own are here; an add-on that
  * registers a record type adds its entry type with a module augmentation
  * (`declare module "@permitzip/bim-kernel" { interface CatalogEntryTypes { … } }`),
  * so typed reads (`catalogRecords(model, "<type>")`) narrow without the
@@ -99,6 +188,8 @@ export type LoadPolicyEntry = z.infer<typeof loadPolicyEntrySchema>;
 export interface CatalogEntryTypes {
   connection_type: ConnectionTypeEntry;
   load_policy: LoadPolicyEntry;
+  load_template: LoadTemplateEntry;
+  lint_settings: LintSettingsEntry;
 }
 
 export type CatalogEntryType = keyof CatalogEntryTypes & string;

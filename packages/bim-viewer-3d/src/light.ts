@@ -19,3 +19,5 @@ export * from "./reference-tone-plan";
 export * from "./pan-buttons";
 export * from "./wheel-zoom";
 export * from "./walk-keys";
+export * from "./device-profile";
+export * from "./reference-replaced";

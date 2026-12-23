@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { createRemoteJWKSet, errors, jwtVerify } from "jose";
 import { z } from "zod";
 import { NativeSessionStoreError, PgNativeSessionStore, type ClaimedSignIn, type SignInProvider } from "../native-session-store";
+import { requestChunk } from "../request-chunk";
 import type { Sql } from "../pg-store";
 
 const callback = "/auth/native/callback";
@@ -64,7 +65,9 @@ async function exchange(claim: ClaimedSignIn, code: string, endpoints: Awaited<R
   if (!response.ok) throw new SignInFailure("Provider exchange failed (HTTP " + response.status + ")");
   const { id_token } = z.object({ id_token: z.string() }).parse(await response.json());
   const { payload } = await jwtVerify(id_token, endpoints.keys, { issuer: claim.issuer, audience: claim.clientId,
-    algorithms: ["RS256", "ES256", "PS256"], requiredClaims: ["exp", "iat", "sub", "nonce"] });
+    // CNSA 1.0 interim (P-384/ES384, RSA-3072+ with SHA-384/512) preferred alongside legacy IdP RS256/ES256/PS256 interop.
+    algorithms: ["ES384", "ES512", "RS384", "RS512", "PS384", "PS512", "RS256", "ES256", "PS256"],
+    requiredClaims: ["exp", "iat", "sub", "nonce"] });
   if (payload.nonce !== claim.nonce || !payload.sub || payload.sub.length > 255 ||
       ((Array.isArray(payload.aud) && payload.aud.length > 1) || payload.azp !== undefined) && payload.azp !== claim.clientId) {
     throw new SignInFailure("Provider identity did not match this sign-in");
@@ -76,8 +79,10 @@ async function exchange(claim: ClaimedSignIn, code: string, endpoints: Awaited<R
 async function readBody(req: IncomingMessage): Promise<unknown> {
   let length = 0;
   const chunks: Buffer[] = [];
-  for await (const bytes of req) {
-    const chunk = Buffer.from(bytes);
+  const bodyStream: AsyncIterable<unknown> = req;
+  for await (const bytes of bodyStream) {
+    const chunk = requestChunk(bytes);
+    if (!chunk) throw new Error("Invalid sign-in reply");
     length += chunk.length;
     if (length > 8192) throw new Error("Sign-in reply is too large");
     chunks.push(chunk);
@@ -93,6 +98,8 @@ export function nativeBrowserRoutes(sql: Sql, env: NodeJS.ProcessEnv, local: boo
     throw new Error("Configure a native OIDC issuer, client ID and exact editor origin");
   }
   const provider = { issuer, clientId, redirectUri: origin + callback };
+  const cliId = env.MUTINYBIM_OIDC_CLI_CLIENT_ID;
+  const cliProvider = cliId ? { issuer, clientId: cliId, redirectUri: "http://127.0.0.1:43189/callback" } : null;
   let discovery: ReturnType<typeof discover> | undefined;
   const endpoints = () => discovery ??= discover(provider, local).catch((error: unknown) => { discovery = undefined; throw error; });
   const sessions = new PgNativeSessionStore(sql);
@@ -108,7 +115,11 @@ export function nativeBrowserRoutes(sql: Sql, env: NodeJS.ProcessEnv, local: boo
       console.warn("[bim-authority] native sign-in failed", JSON.stringify({ stage, reason, ...origins }));
       send(status, { error: message });
     };
-    if (req.headers.origin !== origin) {
+    const cli = pathname.startsWith("/auth/native/cli/");
+    const selected = cli ? cliProvider : provider;
+    if (!selected || (cli && (req.headers.origin || req.headers["sec-fetch-site"]))) return reject(403, "Native CLI sign-in unavailable.");
+    if (cli) pathname = pathname.replace("/cli/", "/");
+    if (!cli && req.headers.origin !== origin) {
       stage = "origin";
       return reject(403, `Open the editor at ${origin} to sign in.`, "Editor origin differs", { expected: origin, received: receivedOrigin(req.headers.origin) });
     }
@@ -131,11 +142,12 @@ export function nativeBrowserRoutes(sql: Sql, env: NodeJS.ProcessEnv, local: boo
       if (pathname === "/auth/native/start") {
         stage = "start";
         const discovered = await endpoints();
-        const transaction = await sessions.startSignIn(provider);
+        const transaction = await sessions.startSignIn(selected);
         const authorize = new URL(discovered.authorize);
-        for (const [key, value] of Object.entries({ response_type: "code", scope: "openid profile", client_id: clientId,
-          redirect_uri: provider.redirectUri, state: transaction.state, nonce: transaction.nonce,
+        for (const [key, value] of Object.entries({ response_type: "code", scope: "openid profile", client_id: selected.clientId,
+          redirect_uri: selected.redirectUri, state: transaction.state, nonce: transaction.nonce,
           code_challenge: transaction.codeChallenge, code_challenge_method: "S256" })) authorize.searchParams.set(key, value);
+        if (cli) return send(200, { transactionId: transaction.transactionId, authorizationUrl: authorize.href, binding: transaction.browserBinding });
         res.setHeader("set-cookie", "bim_signin_" + transaction.transactionId + "=" + transaction.browserBinding + "; Max-Age=300" + suffix);
         return send(200, { transactionId: transaction.transactionId, authorizationUrl: authorize.href });
       }
@@ -145,18 +157,19 @@ export function nativeBrowserRoutes(sql: Sql, env: NodeJS.ProcessEnv, local: boo
       if (!fields) return reject(400, "Start a fresh sign-in from the model.", "Invalid callback fields");
       const prefix = "bim_signin_" + fields.transactionId + "=";
       const bindings = (req.headers.cookie ?? "").split(";").map(c => c.trim()).filter(c => c.startsWith(prefix));
-      const binding = bindings.length === 1 ? bindings[0]!.slice(prefix.length) : "";
+      const binding = cli ? z.string().length(43).safeParse(req.headers["x-mutiny-binding"]).data ?? ""
+        : bindings.length === 1 ? bindings[0]?.slice(prefix.length) ?? "" : "";
       const claim = await sessions.claimSignIn({ state: fields.state, browserBinding: binding });
       if (claim.status !== "claimed") return reject(400, "This sign-in expired or was already used. Open the model again.");
       claimed = claim;
-      res.setHeader("set-cookie", prefix + "; Max-Age=0" + suffix);
+      if (!cli) res.setHeader("set-cookie", prefix + "; Max-Age=0" + suffix);
       stage = "config";
-      if (claim.transactionId !== fields.transactionId || claim.issuer !== issuer || claim.clientId !== clientId || claim.redirectUri !== provider.redirectUri) {
+      if (claim.transactionId !== fields.transactionId || claim.issuer !== issuer || claim.clientId !== selected.clientId || claim.redirectUri !== selected.redirectUri) {
         throw new SignInFailure("The provider configuration changed");
       }
       const discovered = await endpoints();
       stage = "exchange";
-      const identity = await exchange(claim, fields.code, discovered, env.MUTINYBIM_OIDC_CLIENT_SECRET);
+      const identity = await exchange(claim, fields.code, discovered, cli ? undefined : env.MUTINYBIM_OIDC_CLIENT_SECRET);
       stage = "complete";
       const issued = await sessions.completeSignIn({ transactionId: claim.transactionId, claimToken: claim.claimToken, identity });
       if (issued.status !== "issued") throw new SignInFailure("Sign-in expired");

@@ -86,6 +86,7 @@ export interface WireRowSet {
   readonly totals?: Readonly<Record<ColumnId, Measure | null>>;
   readonly groups?: readonly RowGroup[];
   readonly rowElementIds?: readonly (readonly string[])[];
+  readonly varying?: Readonly<Record<ColumnId, readonly RowKey[]>>;
 }
 
 export interface WireRowUpsert {
@@ -95,6 +96,7 @@ export interface WireRowUpsert {
   readonly children?: Readonly<Record<ColumnId, WireRowSet>>;
   readonly highlights?: Readonly<Record<ColumnId, RowHighlight | null>>;
   readonly elementIds?: readonly string[];
+  readonly varying?: readonly ColumnId[];
 }
 
 export interface WireRowPatch {
@@ -131,7 +133,7 @@ export const SCHEDULE_SERVER_TYPES = ["schedule_rows", "schedule_patch", "schedu
 
 function encodeColumn(col: ColumnValues): WireColumnValues {
   if (col.type === "quantity") {
-    const values: (number | null)[] = new Array(col.values.length);
+    const values = new Array<number | null>(col.values.length);
     for (let i = 0; i < col.values.length; i++) {
       const v = col.values[i] ?? NaN;
       values[i] = Number.isFinite(v) ? v : null;
@@ -178,6 +180,7 @@ export function encodeRowSet(rows: RowSet): WireRowSet {
     ...(rows.totals ? { totals: mapRecord(rows.totals, (t) => t) } : {}),
     ...(rows.groups ? { groups: rows.groups } : {}),
     ...(rows.rowElementIds ? { rowElementIds: rows.rowElementIds } : {}),
+    ...(rows.varying ? { varying: mapRecord(rows.varying, (set) => [...set]) } : {}),
   };
 }
 
@@ -195,6 +198,7 @@ export function decodeRowSet(rows: WireRowSet): RowSet {
     ...(rows.totals ? { totals: recordMap(rows.totals, (t) => t) } : {}),
     ...(rows.groups ? { groups: rows.groups } : {}),
     ...(rows.rowElementIds ? { rowElementIds: rows.rowElementIds } : {}),
+    ...(rows.varying ? { varying: recordMap(rows.varying, (keys) => new Set(keys)) } : {}),
   };
 }
 

@@ -1,8 +1,10 @@
 import type { ConnectorDomain } from "../parts";
-import { activeServiceRegistry, serviceRoutingRules, type ServiceRegistry } from "../services/registry";
+import { activeServiceRegistry, serviceById, serviceRoutingRules, type ServiceRegistry } from "../services/registry";
 import type { Discipline } from "../types";
-import { defaultPipeSpec, pipeRow, pipeSpecLabel } from "./pipe/specs";
+import { defaultPipeSpec } from "./pipe/specs";
 import { pipeMaterialOf } from "./pipe/material-rows";
+import { nominalText } from "./pipe/nominal-size";
+import type { PipeFamilyInfo } from "./pipe/families";
 import type { FittingType, RunDomain, RunSize } from "./types";
 
 /**
@@ -28,7 +30,7 @@ const RULES_BY_REGISTRY = new WeakMap<ServiceRegistry, Map<string, SystemRules>>
 export function systemRules(kind: string): SystemRules {
   const registry = activeServiceRegistry();
   let byKind = RULES_BY_REGISTRY.get(registry);
-  if (!byKind) RULES_BY_REGISTRY.set(registry, (byKind = new Map()));
+  if (!byKind) RULES_BY_REGISTRY.set(registry, (byKind = new Map<string, SystemRules>()));
   let rules = byKind.get(kind);
   if (!rules) byKind.set(kind, (rules = serviceRoutingRules(kind, registry)));
   return rules;
@@ -36,10 +38,12 @@ export function systemRules(kind: string): SystemRules {
 
 /** The part-connector domain a run domain plugs into. */
 export function connectorDomainOf(domain: RunDomain): ConnectorDomain {
-  return domain === "conduit" ? "electrical" : domain;
+  return domain === "conduit" || domain === "profile" ? "electrical" : domain;
 }
 
 export function sizeFitsDomain(size: RunSize, domain: RunDomain): boolean {
+  if (domain === "profile") return size.shape === "rect";
+  if (size.shape === "rect" && size.openWallMm !== undefined) return false;
   switch (size.shape) {
     case "rect":
     case "round":
@@ -52,7 +56,17 @@ export function sizeFitsDomain(size: RunSize, domain: RunDomain): boolean {
   }
 }
 
-const DOMAIN_WORD: Readonly<Record<RunDomain, string>> = { duct: "duct", pipe: "pipe", conduit: "conduit" };
+const DOMAIN_WORD: Readonly<Record<RunDomain, string>> = { duct: "duct", pipe: "pipe", conduit: "conduit", profile: "profile path" };
+
+/** Whether the authored shape fits this service's registered open or enclosed profile. */
+export function profileSizeIssue(systemKind: string, size: RunSize): string | null {
+  const profile = serviceById(systemKind)?.routeProfile;
+  if (!profile || size.shape !== "rect") return "Select a registered rectangular profile and exact dimensions";
+  const wall = size.openWallMm;
+  if (profile === "enclosed") return wall === undefined ? null : "An enclosed profile doesn't take an open wall thickness";
+  return wall !== undefined && wall < size.height && 2 * wall < size.width
+    ? null : "An open profile needs a wall thickness smaller than its height and half its width";
+}
 
 export function domainWord(domain: RunDomain): string {
   return DOMAIN_WORD[domain];
@@ -84,6 +98,7 @@ export function sameSize(a: RunSize, b: RunSize): boolean {
   const close = (x: number, y: number) => Math.abs(x - y) < 0.5;
   switch (a.shape) {
     case "rect":
+      return b.shape === "rect" && close(a.width, b.width) && close(a.height, b.height) && a.openWallMm === b.openWallMm;
     case "oval":
       return b.shape === a.shape && close(a.width, b.width) && close(a.height, b.height);
     case "round":
@@ -132,6 +147,7 @@ export function branchFitsTrunk(
   trunk: RunSize,
   face: string | undefined,
   mayEqual: boolean,
+  offsetMm = 0,
 ): { readonly ok: boolean; readonly axis: "height" | "width"; readonly trunkSpanMm: number } {
   const flatSidedTrunk = trunk.shape === "rect" || trunk.shape === "oval";
   if (flatSidedTrunk && face !== "top" && face !== "bottom") {
@@ -149,7 +165,25 @@ export function branchFitsTrunk(
     mayEqual || (flatSidedTrunk && (branch.shape === "rect" || branch.shape === "oval"))
       ? branchSpanMm <= trunkSpanMm + 0.5
       : branchSpanMm < trunkSpanMm - 0.5;
-  return { ok, axis: "width", trunkSpanMm };
+  // A tap can be narrower than the trunk while its off-centre opening crosses an edge.
+  const withinFace = (face !== "top" && face !== "bottom") || branchSpanMm + 2 * Math.abs(offsetMm) <= trunkSpanMm + 0.5;
+  return { ok: ok && withinFace, axis: "width", trunkSpanMm };
+}
+
+/** Effective host cross-section and face when branching off a vertical flat-sided riser perpendicular to one of its faces. */
+export function riserBranchFitTarget(
+  hostSize: RunSize,
+  branchDir: { readonly x: number; readonly y: number },
+  riserWidthAxis: { readonly x: number; readonly y: number },
+): { readonly trunk: RunSize; readonly face: "top" } | null {
+  if (hostSize.shape !== "rect" && hostSize.shape !== "oval") return null;
+  if (Math.abs(hostSize.width - hostSize.height) <= 0.5) return null;
+  const leavesNarrowFace = Math.abs(branchDir.x * riserWidthAxis.x + branchDir.y * riserWidthAxis.y) > 0.5;
+  const faceSpan = leavesNarrowFace ? hostSize.height : hostSize.width;
+  return {
+    trunk: { shape: "rect", width: faceSpan, height: Math.max(faceSpan, hostSize.width, hostSize.height) },
+    face: "top",
+  };
 }
 
 /** Plain-English reason when `branch` does not fit `trunk` on `face`, or `null` when it fits. */
@@ -159,9 +193,13 @@ export function branchFitMessage(
   face: string | undefined,
   mayEqual: boolean,
   possessive: "the" | "its" = "its",
+  offsetMm = 0,
 ): string | null {
-  const fit = branchFitsTrunk(branch, trunk, face, mayEqual);
+  const fit = branchFitsTrunk(branch, trunk, face, mayEqual, offsetMm);
   if (fit.ok) return null;
+  if (offsetMm !== 0 && (face === "top" || face === "bottom") && branchFitsTrunk(branch, trunk, face, mayEqual).ok) {
+    return `a ${sizeLabel(branch)} branch extends beyond the ${face} face of ${possessive} ${sizeLabel(trunk)} trunk at that offset`;
+  }
   if (fit.axis === "height") {
     if (sizeWidth(branch) >= sizeWidth(trunk) - 0.5 && !mayEqual) {
       return `a ${sizeLabel(branch)} branch is taller than and as wide as ${possessive} ${sizeLabel(trunk)} trunk`;
@@ -182,9 +220,9 @@ function inches(mm: number): string {
 /** Millimetres as the inch size people say (`¾"`, `1½"`). */
 export const inchSizeText = inches;
 
-/** A pipe's nominal size alone, as risers and tags print it (`1½"`); other runs print their full size. */
-export function nominalSizeText(size: RunSize): string {
-  return size.shape === "pipe" ? inches(size.nominalMm) : sizeLabel(size);
+/** A pipe's nominal size alone, as risers and tags print it (`1½"`, or `DN40` in metric); other runs print their full size. */
+export function nominalSizeText(size: RunSize, unitSystem?: "imperial" | "metric"): string {
+  return size.shape === "pipe" ? nominalText(size, unitSystem, inches) : sizeLabel(size, unitSystem);
 }
 
 const MATERIAL_LABEL: Readonly<Record<string, string>> = {
@@ -202,20 +240,21 @@ const MATERIAL_LABEL: Readonly<Record<string, string>> = {
   pe: "PE",
 };
 
-/** A size as people say it: 12"x8", 10"Ø, 2" copper. */
-export function sizeLabel(size: RunSize): string {
+/** A size as people say it: 12"x8" (or 300x200 mm in metric), 10"Ø, 2" copper (DN50 copper in metric). */
+export function sizeLabel(size: RunSize, unitSystem?: "imperial" | "metric"): string {
+  const metric = unitSystem === "metric";
+  const mmInt = (v: number) => `${Math.round(v)}`;
   switch (size.shape) {
     case "rect":
-      return `${inches(size.width)}x${inches(size.height)}`;
+      return metric ? `${mmInt(size.width)}x${mmInt(size.height)}` : `${inches(size.width)}x${inches(size.height)}`;
     case "oval":
-      return `${inches(size.width)}x${inches(size.height)} oval`;
+      return metric ? `${mmInt(size.width)}x${mmInt(size.height)} oval` : `${inches(size.width)}x${inches(size.height)} oval`;
     case "round":
-      return `${inches(size.diameter)}Ø`;
+      return metric ? `${mmInt(size.diameter)}Ø` : `${inches(size.diameter)}Ø`;
     case "pipe": {
-      const spec = size.spec ? (pipeRow(size)?.designation ?? pipeSpecLabel(size.spec)) : "";
       // A pack's material prints its own name (kept by id when this host lacks the pack); a built-in its usual word.
       const material = size.materialId !== undefined ? pipeMaterialOf(size).label : (MATERIAL_LABEL[size.material] ?? size.material);
-      return `${inches(size.nominalMm)}${spec ? ` ${spec}` : ""} ${material}`;
+      return `${nominalText(size, unitSystem, inches, true)} ${material}`;
     }
     case "conduit":
       return `${inches(size.tradeSizeMm)} ${size.conduitType.toUpperCase()}`;
@@ -223,12 +262,33 @@ export function sizeLabel(size: RunSize): string {
 }
 
 /**
- * Can one fitting change `from` into `to`? One size change per fitting:
- * any duct shape to any duct shape; a pipe reducer keeps the material.
+ * Can one fitting change `from` into `to`? One change per fitting: any duct
+ * shape to any duct shape; a pipe reducer keeps the material. A pipe changes
+ * material only through a transition fitting made for that pair of materials
+ * (`via`, named by the person), at one nominal size: the router never picks
+ * one, so a material is never changed by default.
  */
-export function transitionReason(from: RunSize, to: RunSize): string | null {
-  if (from.shape === "pipe" && to.shape === "pipe" && from.material !== to.material) {
-    return `A ${sizeLabel(from)} pipe can't join ${sizeLabel(to)} pipe with a reducer; changing material needs an adapter, which routing doesn't place yet`;
+export function transitionReason(from: RunSize, to: RunSize, via?: { readonly name: string; readonly pipe?: PipeFamilyInfo } | null): string | null {
+  if (from.shape === "pipe" && to.shape === "pipe") {
+    // Ordinary reducers retain the product table's fallback compatibility across nominal sizes.
+    // A material-changing coupling must list the actual material IDs, not their reader fallbacks.
+    if (from.material === to.material && !via?.pipe?.joinsMaterials) return null;
+    const left = from.materialId ?? from.material;
+    const right = to.materialId ?? to.material;
+    const a = MATERIAL_LABEL[left] ?? pipeMaterialOf(from).label;
+    const b = MATERIAL_LABEL[right] ?? pipeMaterialOf(to).label;
+    if (left === right && via) return `${via.name} changes the material; both ends are ${a}`;
+    if (!via) {
+      return `A ${sizeLabel(from)} pipe can't join ${sizeLabel(to)} pipe with a reducer; changing material needs a transition fitting made for ${a} to ${b}. Name one when you resize or change the material`;
+    }
+    const pairs = via.pipe?.joinsMaterials ?? [];
+    if (!pairs.some(([x, y]) => (x === left && y === right) || (x === right && y === left))) {
+      return `${via.name} doesn't join ${a} to ${b} pipe; pick a transition fitting made for that pair`;
+    }
+    if (Math.abs(from.nominalMm - to.nominalMm) >= 0.5) {
+      return `${via.name} changes the material at one size, but this joins ${sizeLabel(from)} to ${sizeLabel(to)}; change the size with a reducer first`;
+    }
+    return null;
   }
   if (from.shape === "conduit" || to.shape === "conduit") return "Conduit can't change size inside a run yet";
   return null;
