@@ -3637,25 +3637,26 @@ export default defineScript({
   },
   {
     name: "documents.readPlan",
-    summary: "Read walls, doors and labels in a vector PDF or CAD crop. Check three grid controls before placement.",
+    summary: "Reads wall candidates, doors and room labels from a window on a level-hosted vector PDF or CAD underlay, checked on three grid points. Read-only. Each wall gives a confidence reason (paired, gap_closed, single_face, layer_only) and its source segment ids; a hatch or anything else unclear goes in notes with its ids. Place accepted walls with building.wall and trace rooms at the labels with building.spaceInWalls.",
     signature: "readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan",
-    example: layout(`    const level = building.level(ctx, { name: "Plan", elevation: units.mm(0) });
-    ctx.note({ publicNote: "Link a synthetic plan for a grid check." });
-    const id = documents.linkCad(ctx, { name: "Window.dxf", format: "dxf", host: { kind: "level", level },
-      vectors: { unit: "mm", layers: [{ name: "Faces" }], segments: [
-        { x1: 0, y1: 95, x2: 300, y2: 95 }, { x1: 0, y1: 105, x2: 300, y2: 105 },
-        { x1: 400, y1: 95, x2: 500, y2: 95 }, { x1: 400, y1: 105, x2: 500, y2: 105 },
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // One PDF point is 4 in. at 1/2" = 1'-0". Two faces 2 pt apart: an 8 in. wall, 24 ft long.
+    const id = documents.linkCad(ctx, { name: "Plan.pdf", format: "pdf", host: { kind: "level", level }, paperScale: '1/2" = 1\\'-0"',
+      vectors: { layers: [{ name: "PDF" }], segments: [
+        { x1: 10, y1: 9, x2: 82, y2: 9 }, { x1: 10, y1: 11, x2: 82, y2: 11 },
       ] } });
     const plan = documents.readPlan(ctx, id, {
-      crop: { minX: 0, minY: 0, maxX: 310, maxY: 200 }, toleranceMm: 1,
+      crop: { minX: 0, minY: 0, maxX: 100, maxY: 60 }, toleranceMm: 2,
       controls: [
-        { sheet: { x: 0, y: 0 }, modelMm: { x: 0, y: 0 } },
-        { sheet: { x: 300, y: 0 }, modelMm: { x: 6000, y: 0 } },
-        { sheet: { x: 0, y: 200 }, modelMm: { x: 0, y: 4000 } },
+        { sheet: { x: 10, y: 10 }, modelMm: { x: 0, y: 0 } },
+        { sheet: { x: 82, y: 10 }, modelMm: { x: 7315.2, y: 0 } },
+        { sheet: { x: 10, y: 46 }, modelMm: { x: 0, y: 3657.6 } },
       ],
     });
-    ctx.report("Review plan candidates", { id, plan });`, '{ levels: true, kinds: ["drawing_underlay"] }'),
-    topics: ["vector PDF", "plan window", "grid controls", "swing doors", "wall faces", "linked sheet", "read plan"],
+    for (const w of plan.walls.filter((w) => w.confidence === "paired"))
+      building.wall(ctx, { level, from: { x: units.mm(w.start.x), y: units.mm(w.start.y) }, to: { x: units.mm(w.end.x), y: units.mm(w.end.y) }, thickness: units.mm(w.thicknessMm), height: units.ft(9) });
+    ctx.report("Plan read", { walls: plan.walls.map((w) => [w.id, w.confidence, w.segmentIds.join(" ")]), notes: plan.notes });`, '{ levels: true, kinds: ["drawing_underlay", "wall"] }'),
+    topics: ["vector PDF", "PDF plan", "read walls", "wall candidates", "confidence", "paired", "single_face", "gap_closed", "layer_only", "hatch", "source segments", "room labels", "plan window", "grid controls", "swing doors", "linked sheet", "read plan", "takeoff from drawing"],
   },
   {
     name: "documents.compareUnderlayLinework",

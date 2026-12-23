@@ -10,15 +10,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { UnderlayVectorData } from "@permitzip/bim-kernel";
 import { extractPdfVectorsFromOps, readPlanFromVectors, readRegisteredPlan, type PdfOperatorListLike, type PdfOpsTable, type PdfTextItemLike, type PlanRead } from "../src";
+import { FOUR_ROOM_HATCH_LINES, FOUR_ROOM_MM_PER_POINT, FOUR_ROOM_ORIGIN_PT, buildFourRoomPlanPdf } from "./fixtures/four-room-plan";
 import { DOOR2_HINGE, DOOR2_STRIKE, DOOR2_TIP, PLAN_MM_PER_POINT, PLAN_ORIGIN_MM, buildOneSheetPlanPdf } from "./fixtures/one-sheet-plan";
 
 const ROOT = resolve(__dirname, "../../..");
 
-async function readFixtureSheet(): Promise<{ vectors: UnderlayVectorData; warnings: readonly string[] }> {
+async function readFixtureSheet(build: () => Promise<Uint8Array> = buildOneSheetPlanPdf): Promise<{ vectors: UnderlayVectorData; warnings: readonly string[] }> {
   const dir = mkdtempSync(join(tmpdir(), "mutiny-plan-pdf-"));
   try {
-    const file = join(dir, "one-sheet-plan.pdf");
-    writeFileSync(file, await buildOneSheetPlanPdf());
+    const file = join(dir, "plan.pdf");
+    writeFileSync(file, await build());
     const out = execFileSync(process.execPath, [join(__dirname, "fixtures", "pdf-operator-list.mjs"), file], { cwd: ROOT, encoding: "utf8", timeout: 60_000 });
     const page = JSON.parse(out) as { OPS: PdfOpsTable; opList: PdfOperatorListLike; textItems: PdfTextItemLike[]; width: number; height: number };
     return extractPdfVectorsFromOps(page.opList, page.OPS, page.textItems, page.width, page.height);
@@ -109,7 +110,8 @@ describe("reading walls and doors from a one-sheet vector PDF", () => {
     const read = readPlanFromVectors(vectors, { mmPerPoint: k, units: "metric" });
     expect(read.doors).toHaveLength(1);
     expect(read.notes).toHaveLength(1);
-    expect(read.notes[0]).toMatch(/^A door swing centred at \([^()]+, [^()]+\) from the sheet origin has no leaf line from its centre to the end of the arc, so it was not read as a door\. Draw the leaf, or place this door by hand\.$/);
+    expect(read.notes[0]!.segmentIds.length).toBeGreaterThanOrEqual(4);
+    expect(read.notes[0]!.reason).toMatch(/^A door swing centred at \([^()]+, [^()]+\) from the sheet origin has no leaf line from its centre to the end of the arc, so it was not read as a door\. Draw the leaf, or place this door by hand\.$/);
     // With no door to bridge it, the bottom wall reads as the two pieces either side of the opening.
     expect(local(read).walls).toHaveLength(5);
   });
@@ -149,5 +151,77 @@ describe("reading walls and doors from a one-sheet vector PDF", () => {
 
   it("asks for the scale rather than guessing it", () => {
     expect(() => readPlanFromVectors(sheet.vectors, { mmPerPoint: 0 })).toThrow("Give the sheet scale as model millimetres per sheet point (17.639 at 1:50).");
+  });
+});
+
+describe("a four-room vector PDF plan: each planted case in its confidence bucket or in notes (#2260)", () => {
+  let sheet: { vectors: UnderlayVectorData; warnings: readonly string[] };
+  beforeAll(async () => {
+    sheet = await readFixtureSheet(buildFourRoomPlanPdf);
+  }, 90_000);
+  const k = FOUR_ROOM_MM_PER_POINT;
+  const o = FOUR_ROOM_ORIGIN_PT;
+  // Grid A/1 at the plan's origin, A/3 8000 mm east, C/1 6000 mm north: the frame is model mm with (0,0) at A/1.
+  const frame = {
+    crop: { minX: o.x - 20, minY: o.y - 20, maxX: o.x + 8300 / k, maxY: o.y + 6300 / k }, toleranceMm: 1,
+    controls: [
+      { sheet: { x: o.x, y: o.y }, modelMm: { x: 0, y: 0 } },
+      { sheet: { x: o.x + 8000 / k, y: o.y }, modelMm: { x: 8000, y: 0 } },
+      { sheet: { x: o.x, y: o.y + 6000 / k }, modelMm: { x: 0, y: 6000 } },
+    ],
+  };
+  const key = (w: { start: { x: number; y: number }; end: { x: number; y: number } }) =>
+    [w.start.x, w.start.y, w.end.x, w.end.y].map((n) => Math.round(n / 10) * 10).join(",");
+
+  it("reads ten paired walls, the broken one as gap_closed and the one-line wall as single_face", () => {
+    const read = readRegisteredPlan(sheet.vectors, frame, "metric");
+    const by = (c: string) => read.walls.filter((w) => w.confidence === c).map(key).sort();
+    expect(by("paired")).toEqual([
+      "0,0,0,3000", "0,3000,0,6000", "0,3000,4000,3000", "0,6000,4000,6000", "4000,0,4000,3000",
+      "4000,0,8000,0", "4000,3000,4000,6000", "4000,3000,8000,3000", "8000,0,8000,3000", "8000,3000,8000,6000",
+    ].sort());
+    expect(by("gap_closed")).toEqual(["0,0,4000,0"]);
+    const gap = read.walls.find((w) => w.confidence === "gap_closed")!;
+    expect(gap.gapMm).toBeCloseTo(200, 0);
+    expect(gap.segmentIds).toHaveLength(4);
+    expect(by("single_face")).toEqual(["4000,6000,8000,6000"]);
+    const single = read.walls.find((w) => w.confidence === "single_face")!;
+    expect(single.thicknessMm).toBeCloseTo(200, 0);
+    expect(single.segmentIds).toHaveLength(1);
+    expect(by("layer_only")).toEqual([]);
+    for (const w of read.walls.filter((x) => x.confidence === "paired")) expect(w.segmentIds.length).toBeGreaterThanOrEqual(2);
+    expect(read.walls.map((w) => w.id)).toEqual(read.walls.map((_, n) => `W${n + 1}`));
+  });
+
+  it("puts the hatch in notes with every one of its segment ids, and reads the room labels", () => {
+    const read = readRegisteredPlan(sheet.vectors, frame, "metric");
+    expect(read.notes).toHaveLength(1);
+    expect(read.notes[0]!.reason).toMatch(/^A hatch of evenly spaced parallel lines between .+ is not a wall and was not read\.$/);
+    expect(read.notes[0]!.segmentIds).toHaveLength(FOUR_ROOM_HATCH_LINES.length);
+    const used = new Set(read.walls.flatMap((w) => w.segmentIds));
+    for (const id of read.notes[0]!.segmentIds) expect(used.has(id)).toBe(false);
+    // Every segment on the sheet is accounted for: in a wall or in a note.
+    expect(used.size + read.notes[0]!.segmentIds.length).toBe(sheet.vectors.segments.length);
+    expect(read.labels.map((l) => l.text).sort()).toEqual(["OFFICE 101", "OFFICE 102", "STORE 103", "STORE 104"]);
+    const l101 = read.labels.find((l) => l.text === "OFFICE 101")!;
+    expect(Math.abs(l101.at.x - 1500)).toBeLessThan(5);
+    expect(Math.abs(l101.at.y - 1500)).toBeLessThan(5);
+  });
+
+  it("bridges no gap when maxGapMm is 0, and reads a lone line on a named wall layer as layer_only", () => {
+    const strict = readRegisteredPlan(sheet.vectors, { ...frame, maxGapMm: 0 }, "metric");
+    expect(strict.walls.filter((w) => w.confidence === "gap_closed")).toEqual([]);
+    expect(strict.walls.filter((w) => key(w) === "0,0,1500,0" || key(w) === "1500,0,4000,0" || key(w) === "1700,0,4000,0").length).toBe(2);
+    // A lone 2000 mm line on layer A-WALL, far from every wall.
+    const lone: readonly [number, number, number, number, number] = [o.x + 2000 / k, o.y + 7000 / k, o.x + 4000 / k, o.y + 7000 / k, 1];
+    const vectors = { ...sheet.vectors, layers: [{ name: "PDF" }, { name: "A-WALL" }], segments: [
+      ...sheet.vectors.segments.map((s) => [s[0], s[1], s[2], s[3], 1] as const), lone] };
+    const named = readRegisteredPlan(vectors, { ...frame, crop: { ...frame.crop, maxY: o.y + 7500 / k }, layers: ["a-wall"] }, "metric");
+    const layerOnly = named.walls.filter((w) => w.confidence === "layer_only");
+    expect(layerOnly.map(key)).toEqual(["2000,7000,4000,7000"]);
+    expect(layerOnly[0]!.segmentIds).toEqual([`s${vectors.segments.length - 1}`]);
+    const unnamed = readRegisteredPlan(vectors, { ...frame, crop: { ...frame.crop, maxY: o.y + 7500 / k } }, "metric");
+    expect(unnamed.walls.filter((w) => w.confidence === "layer_only")).toEqual([]);
+    expect(unnamed.notes.some((n) => n.segmentIds.join() === `s${vectors.segments.length - 1}` && /no partner face/.test(n.reason))).toBe(true);
   });
 });

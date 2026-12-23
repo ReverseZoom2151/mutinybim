@@ -10,18 +10,29 @@ import type { UnderlayVectorData } from "./types";
  * segments in sheet points, curves already flattened into short segments.
  * The caller gives the sheet scale as millimetres of model per sheet point.
  *
- * - A wall is two parallel lines a wall thickness apart that run alongside
+ * Every wall candidate says why it was read, and which source segments it
+ * came from (`s<index>` into `vectors.segments`):
+ *
+ * - `paired`: two parallel faces a wall thickness apart that run alongside
  *   each other for longer than that thickness. Its centreline runs between
  *   them. Ends that stop short of a crossing wall are carried to that wall's
- *   centreline, so a room's walls meet at their corners.
- * - A door is a swing arc whose centre carries a straight leaf as long as the
- *   arc's radius, ending at one end of the arc. The centre is the hinge; the
- *   other end of the arc is the strike side of the opening. The leaf may stand
- *   at any angle from 45 to 135 degrees.
- * - A wall broken by a door opening reads as one wall with the door on it.
+ *   centreline, so a room's walls meet at their corners. A wall broken by a
+ *   door opening reads as one wall with the door on it.
+ * - `gap_closed`: paired faces broken by a short gap with no door in it,
+ *   bridged. `gapMm` says how much was bridged.
+ * - `single_face`: one line with no partner face whose two ends meet walls
+ *   that were read. The line is taken as the centreline and the thickness is
+ *   assumed.
+ * - `layer_only`: one line with no partner face on a layer the caller named
+ *   as a wall layer. The thickness is assumed.
  *
- * Anything that looks like a door but is not one (a swing arc with no leaf, a
- * door on no wall) is listed in `notes` in plain words, never dropped silently.
+ * A door is a swing arc whose centre carries a straight leaf as long as the
+ * arc's radius, ending at one end of the arc. The centre is the hinge; the
+ * other end of the arc is the strike side of the opening.
+ *
+ * Anything that is not clearly a wall or a door (a hatch, a swing arc with no
+ * leaf, a lone line, a door on no wall) goes in `notes` in plain words with
+ * its segment ids, never dropped silently.
  */
 
 export interface PlanReadPoint {
@@ -29,11 +40,21 @@ export interface PlanReadPoint {
   readonly y: number;
 }
 
+/** Why a wall candidate was read. */
+export type PlanWallConfidence = "paired" | "single_face" | "gap_closed" | "layer_only";
+
 export interface PlanReadWall {
+  /** `W1`, `W2`... in reading order. */
+  readonly id: string;
   /** Centreline start, model mm from the sheet origin (bottom-left, Y up). */
   readonly start: PlanReadPoint;
   readonly end: PlanReadPoint;
   readonly thicknessMm: number;
+  readonly confidence: PlanWallConfidence;
+  /** For `gap_closed`: the length of drawing bridged, mm. */
+  readonly gapMm?: number;
+  /** The source segments it was read from: `s<index>` into the underlay's segments. */
+  readonly segmentIds: readonly string[];
 }
 
 export interface PlanReadDoor {
@@ -51,13 +72,21 @@ export interface PlanReadDoor {
   readonly wallIndex: number | null;
   /** Distance from the wall's start to the middle of the opening, or null when it is on no wall. */
   readonly centerAlongWallMm: number | null;
+  /** The swing arc's and the leaf's source segments. */
+  readonly segmentIds: readonly string[];
+}
+
+/** Something seen but not read, with the source segments it covers (empty when it is only a count). */
+export interface PlanReadNote {
+  readonly reason: string;
+  readonly segmentIds: readonly string[];
 }
 
 export interface PlanRead {
   readonly walls: readonly PlanReadWall[];
   readonly doors: readonly PlanReadDoor[];
   /** What was seen but not read, in plain words. */
-  readonly notes: readonly string[];
+  readonly notes: readonly PlanReadNote[];
 }
 
 export interface ReadPlanOptions {
@@ -67,6 +96,12 @@ export interface ReadPlanOptions {
   readonly wallThicknessMm?: readonly [number, number];
   /** Narrowest and widest door leaf to read. Default 500 to 1500 mm. */
   readonly doorWidthMm?: readonly [number, number];
+  /** Longest break in a wall's faces with no door that is bridged (`gap_closed`). Default 300 mm; 0 bridges none. */
+  readonly maxGapMm?: number;
+  /** Layer names whose lines may be walls. Absent: every layer (a vector PDF usually has one). Doors are read from any layer. */
+  readonly layers?: readonly string[];
+  /** Thickness given to a `single_face` or `layer_only` wall. Default the middle paired thickness, else the thinnest allowed. */
+  readonly assumedThicknessMm?: number;
   /** Units the notes print lengths in: the model's (`unitSystemOf(model)`). Default the kernel's default. */
   readonly units?: UnitSystem;
 }
@@ -76,6 +111,7 @@ interface Line {
   ay: number;
   bx: number;
   by: number;
+  readonly ids: readonly number[];
 }
 
 interface Arc {
@@ -85,6 +121,7 @@ interface Arc {
   readonly p0: PlanReadPoint;
   readonly p1: PlanReadPoint;
   readonly sweepDeg: number;
+  readonly ids: readonly number[];
 }
 
 interface WallPiece {
@@ -93,15 +130,25 @@ interface WallPiece {
   ex: number;
   ey: number;
   readonly t: number;
+  readonly confidence: PlanWallConfidence;
+  readonly gap: number;
+  readonly ids: number[];
 }
 
 const r1 = (n: number): number => Math.round(n * 10) / 10 + 0;
 const pt = (x: number, y: number): PlanReadPoint => ({ x: r1(x), y: r1(y) });
-const len = (l: Line): number => Math.hypot(l.bx - l.ax, l.by - l.ay);
+const len = (l: Pick<Line, "ax" | "ay" | "bx" | "by">): number => Math.hypot(l.bx - l.ax, l.by - l.ay);
 const near = (ax: number, ay: number, bx: number, by: number, tol: number): boolean => Math.hypot(bx - ax, by - ay) <= tol;
+/** An element known to be there: indexes in this file come from the array's own bounds. */
+function item<T>(list: readonly T[], i: number): T {
+  const v = list[i];
+  if (v === undefined) throw new Error(`Plan read: no item ${i} of ${list.length}.`);
+  return v;
+}
+const sid = (ids: Iterable<number>): string[] => [...new Set(ids)].sort((a, b) => a - b).map((i) => `s${i}`);
 
 /** Unit direction of a line, pointing to +x (or +y when vertical), so parallel lines compare by sign-free dot. */
-function dir(l: Line): { ux: number; uy: number } {
+function dir(l: Pick<Line, "ax" | "ay" | "bx" | "by">): { ux: number; uy: number } {
   const d = len(l) || 1;
   let ux = (l.bx - l.ax) / d;
   let uy = (l.by - l.ay) / d;
@@ -126,8 +173,8 @@ function circleThrough(a: PlanReadPoint, b: PlanReadPoint, c: PlanReadPoint): { 
 /** A run of at least four short connected segments whose points all sit on one circle. */
 function arcFromChain(chain: readonly Line[]): Arc | null {
   if (chain.length < 4) return null;
-  const pts: PlanReadPoint[] = [{ x: chain[0]!.ax, y: chain[0]!.ay }, ...chain.map((l) => ({ x: l.bx, y: l.by }))];
-  const c = circleThrough(pts[0]!, pts[Math.floor(pts.length / 2)]!, pts[pts.length - 1]!);
+  const pts: PlanReadPoint[] = [{ x: item(chain, 0).ax, y: item(chain, 0).ay }, ...chain.map((l) => ({ x: l.bx, y: l.by }))];
+  const c = circleThrough(item(pts, 0), item(pts, Math.floor(pts.length / 2)), item(pts, pts.length - 1));
   if (!c) return null;
   const tol = Math.max(0.01 * c.r, 1);
   for (const p of pts) if (Math.abs(Math.hypot(p.x - c.cx, p.y - c.cy) - c.r) > tol) return null;
@@ -142,29 +189,33 @@ function arcFromChain(chain: readonly Line[]): Arc | null {
     while (da < -Math.PI) da += 2 * Math.PI;
     sweep += da;
   }
-  return { cx: c.cx, cy: c.cy, r: c.r, p0: pts[0]!, p1: pts[pts.length - 1]!, sweepDeg: Math.abs((sweep * 180) / Math.PI) };
+  return {
+    cx: c.cx, cy: c.cy, r: c.r, p0: item(pts, 0), p1: item(pts, pts.length - 1),
+    sweepDeg: Math.abs((sweep * 180) / Math.PI), ids: chain.flatMap((l) => l.ids),
+  };
 }
 
-/** Merge collinear lines that touch or overlap into one. */
+/** Merge collinear lines that touch or overlap into one, keeping every source id. */
 function mergeCollinear(lines: readonly Line[], tol: number): Line[] {
   const out: Line[] = [];
   const used = new Array<boolean>(lines.length).fill(false);
   for (let i = 0; i < lines.length; i++) {
     if (used[i]) continue;
     used[i] = true;
-    const { ux, uy } = dir(lines[i]!);
-    const ox = lines[i]!.ax;
-    const oy = lines[i]!.ay;
+    const { ux, uy } = dir(item(lines, i));
+    const ox = item(lines, i).ax;
+    const oy = item(lines, i).ay;
     const along = (x: number, y: number) => (x - ox) * ux + (y - oy) * uy;
     const off = (x: number, y: number) => -(x - ox) * uy + (y - oy) * ux;
-    let lo = Math.min(along(lines[i]!.ax, lines[i]!.ay), along(lines[i]!.bx, lines[i]!.by));
-    let hi = Math.max(along(lines[i]!.ax, lines[i]!.ay), along(lines[i]!.bx, lines[i]!.by));
+    let lo = Math.min(along(item(lines, i).ax, item(lines, i).ay), along(item(lines, i).bx, item(lines, i).by));
+    let hi = Math.max(along(item(lines, i).ax, item(lines, i).ay), along(item(lines, i).bx, item(lines, i).by));
+    const ids = [...item(lines, i).ids];
     let grew = true;
     while (grew) {
       grew = false;
       for (let j = 0; j < lines.length; j++) {
         if (used[j]) continue;
-        const l = lines[j]!;
+        const l = item(lines, j);
         const d = dir(l);
         if (Math.abs(d.ux * uy - d.uy * ux) > 0.01) continue;
         if (Math.abs(off(l.ax, l.ay)) > tol || Math.abs(off(l.bx, l.by)) > tol) continue;
@@ -173,17 +224,64 @@ function mergeCollinear(lines: readonly Line[], tol: number): Line[] {
         if (Math.min(a, b) > hi + tol || Math.max(a, b) < lo - tol) continue;
         lo = Math.min(lo, a, b);
         hi = Math.max(hi, a, b);
+        ids.push(...l.ids);
         used[j] = true;
         grew = true;
       }
     }
-    out.push({ ax: ox + lo * ux, ay: oy + lo * uy, bx: ox + hi * ux, by: oy + hi * uy });
+    out.push({ ax: ox + lo * ux, ay: oy + lo * uy, bx: ox + hi * ux, by: oy + hi * uy, ids });
   }
   return out;
 }
 
-/** Pair parallel faces into wall pieces, thinnest first; each stretch of a face is used once. */
-function pairFaces(lines: readonly Line[], minT: number, maxT: number): WallPiece[] {
+/**
+ * Hatching: three or more parallel lines, each overlapping the next, at one even spacing no wider than a wall.
+ * A wall has two faces; an even run of three or more is a pattern. Returns each run's line indexes.
+ */
+function findHatches(lines: readonly Line[], maxSpacing: number, tol: number): number[][] {
+  const parent = lines.map((_, i) => i);
+  const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(item(parent, i))));
+  for (let i = 0; i < lines.length; i++) {
+    const li = item(lines, i);
+    if (len(li) <= tol) continue;
+    const { ux, uy } = dir(li);
+    const along = (x: number, y: number) => (x - li.ax) * ux + (y - li.ay) * uy;
+    const off = (x: number, y: number) => -(x - li.ax) * uy + (y - li.ay) * ux;
+    for (let j = i + 1; j < lines.length; j++) {
+      const lj = item(lines, j);
+      const dj = dir(lj);
+      if (len(lj) <= tol || Math.abs(dj.ux * uy - dj.uy * ux) > 0.01) continue;
+      const o = Math.abs((off(lj.ax, lj.ay) + off(lj.bx, lj.by)) / 2);
+      if (o <= tol || o > maxSpacing) continue;
+      const lo = Math.max(Math.min(along(li.ax, li.ay), along(li.bx, li.by)), Math.min(along(lj.ax, lj.ay), along(lj.bx, lj.by)));
+      const hi = Math.min(Math.max(along(li.ax, li.ay), along(li.bx, li.by)), Math.max(along(lj.ax, lj.ay), along(lj.bx, lj.by)));
+      if (hi - lo <= tol) continue;
+      parent[root(j)] = root(i);
+    }
+  }
+  const groups = new Map<number, number[]>();
+  lines.forEach((_, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), i]));
+  const out: number[][] = [];
+  for (const members of groups.values()) {
+    if (members.length < 3) continue;
+    const base = item(lines, item(members, 0));
+    const { ux, uy } = dir(base);
+    const offs = members.map((m) => {
+      const l = item(lines, m);
+      return -((l.ax + l.bx) / 2 - base.ax) * uy + ((l.ay + l.by) / 2 - base.ay) * ux;
+    });
+    const levels: number[] = [];
+    for (const o of [...offs].sort((a, b) => a - b)) if (!levels.length || o - item(levels, levels.length - 1) > tol) levels.push(o);
+    if (levels.length < 3) continue;
+    const gaps = levels.slice(1).map((o, k) => o - item(levels, k));
+    const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
+    if (gaps.every((g) => Math.abs(g - mean) <= Math.max(tol, 0.05 * mean))) out.push(members);
+  }
+  return out;
+}
+
+/** Pair parallel faces into wall pieces, thinnest first; each stretch of a face is used once. Returns the pieces and the lines used. */
+function pairFaces(lines: readonly Line[], minT: number, maxT: number): { pieces: WallPiece[]; used: Set<number> } {
   interface Candidate {
     readonly i: number;
     readonly j: number;
@@ -198,14 +296,14 @@ function pairFaces(lines: readonly Line[], minT: number, maxT: number): WallPiec
   }
   const cands: Candidate[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const li = lines[i]!;
+    const li = item(lines, i);
     const { ux, uy } = dir(li);
     const ox = li.ax;
     const oy = li.ay;
     const along = (x: number, y: number) => (x - ox) * ux + (y - oy) * uy;
     const off = (x: number, y: number) => -(x - ox) * uy + (y - oy) * ux;
     for (let j = i + 1; j < lines.length; j++) {
-      const lj = lines[j]!;
+      const lj = item(lines, j);
       const dj = dir(lj);
       if (Math.abs(dj.ux * uy - dj.uy * ux) > 0.01) continue;
       const oa = off(lj.ax, lj.ay);
@@ -233,6 +331,7 @@ function pairFaces(lines: readonly Line[], minT: number, maxT: number): WallPiec
     return false;
   };
   const pieces: WallPiece[] = [];
+  const used = new Set<number>();
   for (const c of cands) {
     const nx = -c.uy;
     const ny = c.ux;
@@ -242,9 +341,14 @@ function pairFaces(lines: readonly Line[], minT: number, maxT: number): WallPiec
     const ey = c.oy + c.hi * c.uy;
     if (overlapsClaim(c.i, sx, sy, ex, ey) || overlapsClaim(c.j, sx, sy, ex, ey)) continue;
     for (const k of [c.i, c.j]) claimed.set(k, [...(claimed.get(k) ?? []), [sx, sy, ex, ey]]);
-    pieces.push({ sx: sx + nx * c.mid, sy: sy + ny * c.mid, ex: ex + nx * c.mid, ey: ey + ny * c.mid, t: c.gap });
+    used.add(c.i);
+    used.add(c.j);
+    pieces.push({
+      sx: sx + nx * c.mid, sy: sy + ny * c.mid, ex: ex + nx * c.mid, ey: ey + ny * c.mid, t: c.gap,
+      confidence: "paired", gap: 0, ids: [...item(lines, c.i).ids, ...item(lines, c.j).ids],
+    });
   }
-  return pieces;
+  return { pieces, used };
 }
 
 /** Carry each wall end that stops short of a crossing wall to that wall's centreline. */
@@ -289,23 +393,43 @@ function joinCorners(walls: WallPiece[], tol: number): void {
 }
 
 function orient(w: WallPiece): WallPiece {
-  if (w.ex < w.sx - 1e-6 || (Math.abs(w.ex - w.sx) <= 1e-6 && w.ey < w.sy)) return { sx: w.ex, sy: w.ey, ex: w.sx, ey: w.sy, t: w.t };
+  if (w.ex < w.sx - 1e-6 || (Math.abs(w.ex - w.sx) <= 1e-6 && w.ey < w.sy)) return { ...w, sx: w.ex, sy: w.ey, ex: w.sx, ey: w.sy };
   return w;
+}
+
+/** Shortest distance from a point to a wall's centreline segment. */
+function distToPiece(w: WallPiece, x: number, y: number): number {
+  const wx = w.ex - w.sx;
+  const wy = w.ey - w.sy;
+  const l2 = wx * wx + wy * wy || 1;
+  const t = Math.min(1, Math.max(0, ((x - w.sx) * wx + (y - w.sy) * wy) / l2));
+  return Math.hypot(x - (w.sx + t * wx), y - (w.sy + t * wy));
 }
 
 /** Read walls and doors from plan vectors (sheet points) at the given scale. */
 export function readPlanFromVectors(vectors: UnderlayVectorData, options: ReadPlanOptions): PlanRead {
+  return readPlanCore(vectors, options, vectors.segments.map((_, i) => i));
+}
+
+function readPlanCore(vectors: UnderlayVectorData, options: ReadPlanOptions, sourceIndex: readonly number[]): PlanRead {
   const k = options.mmPerPoint;
   if (!(k > 0) || !Number.isFinite(k)) throw new Error("Give the sheet scale as model millimetres per sheet point (17.639 at 1:50).");
   const [minT, maxT] = options.wallThicknessMm ?? [50, 600];
   const [minW, maxW] = options.doorWidthMm ?? [500, 1500];
+  const maxGap = options.maxGapMm ?? 300;
+  if (![minT, maxT, minW, maxW, maxGap].every(Number.isFinite) || minT <= 0 || maxT < minT || minW <= 0 || maxW < minW || maxGap < 0)
+    throw new Error("Give positive wall thickness and door width ranges (smallest first) and a gap of 0 mm or more.");
   // A quarter point of drawing slack, never less than 1 mm of model.
   const tol = Math.max(1, 0.25 * k);
-  const notes: string[] = [];
+  const notes: PlanReadNote[] = [];
   const units = options.units ?? DEFAULT_UNIT_SYSTEM;
   const where = (x: number, y: number) => `(${lengthText(x, units)}, ${lengthText(y, units)}) from the sheet origin`;
+  const wallLayers = options.layers?.length ? new Set(options.layers.map((n) => n.trim().toUpperCase())) : null;
+  const layerName = (i: number) => (vectors.layers[i]?.name ?? "0").trim().toUpperCase();
 
-  const raw: Line[] = vectors.segments.map(([ax, ay, bx, by]) => ({ ax: ax * k, ay: ay * k, bx: bx * k, by: by * k }));
+  const raw: Array<Line & { readonly layer: number }> = vectors.segments.map(([ax, ay, bx, by, layer], n) => ({
+    ax: ax * k, ay: ay * k, bx: bx * k, by: by * k, ids: [item(sourceIndex, n)], layer,
+  }));
 
   // 1. Swing arcs: runs of connected short segments on one circle.
   const inArc = new Array<boolean>(raw.length).fill(false);
@@ -313,7 +437,7 @@ export function readPlanFromVectors(vectors: UnderlayVectorData, options: ReadPl
   let i = 0;
   while (i < raw.length) {
     let j = i + 1;
-    while (j < raw.length && near(raw[j - 1]!.bx, raw[j - 1]!.by, raw[j]!.ax, raw[j]!.ay, 1e-6 + 0.002 * k)) j++;
+    while (j < raw.length && near(item(raw, j - 1).bx, item(raw, j - 1).by, item(raw, j).ax, item(raw, j).ay, 1e-6 + 0.002 * k)) j++;
     // A path may run straight into an arc (a leaf drawn on to its swing): take the longest arc from each start.
     let s = i;
     while (s < j) {
@@ -339,12 +463,15 @@ export function readPlanFromVectors(vectors: UnderlayVectorData, options: ReadPl
 
   // 2. Doors: an arc whose centre carries a leaf as long as its radius, ending at one end of the arc.
   const leafUsed = new Set<Line>();
-  const found: Array<{ hinge: PlanReadPoint; strike: PlanReadPoint; tip: PlanReadPoint; r: number; sweep: number }> = [];
+  const found: Array<{ hinge: PlanReadPoint; strike: PlanReadPoint; tip: PlanReadPoint; r: number; sweep: number; ids: readonly number[] }> = [];
   for (const a of arcs) {
-    if (a.r < minW || a.r > maxW) continue;
     const at = where(a.cx, a.cy);
+    if (a.r < minW || a.r > maxW) {
+      notes.push({ reason: `An arc of radius ${lengthText(a.r, units)} centred at ${at} is not read: its radius is outside the door widths read.`, segmentIds: sid(a.ids) });
+      continue;
+    }
     if (a.sweepDeg < 45 || a.sweepDeg > 135) {
-      notes.push(`A ${Math.round(a.sweepDeg)} degree arc centred at ${at} is not read as a door swing: a swing is drawn between 45 and 135 degrees.`);
+      notes.push({ reason: `A ${Math.round(a.sweepDeg)} degree arc centred at ${at} is not read as a door swing: a swing is drawn between 45 and 135 degrees.`, segmentIds: sid(a.ids) });
       continue;
     }
     let match: { leaf: Line; tip: PlanReadPoint; strike: PlanReadPoint } | null = null;
@@ -363,15 +490,42 @@ export function readPlanFromVectors(vectors: UnderlayVectorData, options: ReadPl
       if (match) break;
     }
     if (!match) {
-      notes.push(`A door swing centred at ${at} has no leaf line from its centre to the end of the arc, so it was not read as a door. Draw the leaf, or place this door by hand.`);
+      notes.push({
+        reason: `A door swing centred at ${at} has no leaf line from its centre to the end of the arc, so it was not read as a door. Draw the leaf, or place this door by hand.`,
+        segmentIds: sid(a.ids),
+      });
       continue;
     }
     leafUsed.add(match.leaf);
-    found.push({ hinge: { x: a.cx, y: a.cy }, strike: match.strike, tip: match.tip, r: a.r, sweep: a.sweepDeg });
+    found.push({ hinge: { x: a.cx, y: a.cy }, strike: match.strike, tip: match.tip, r: a.r, sweep: a.sweepDeg, ids: [...a.ids, ...match.leaf.ids] });
   }
 
-  // 3. Walls: paired faces, corners joined, pieces either side of a door opening made one.
-  let pieces = pairFaces(mergeCollinear(straight.filter((l) => !leafUsed.has(l)), tol), minT, maxT);
+  // 3. Lines that may be walls: not a leaf, on a wall layer when the caller named some.
+  const notLeaf = straight.filter((l) => !leafUsed.has(l));
+  const candidates = wallLayers ? notLeaf.filter((l) => wallLayers.has(layerName(l.layer))) : notLeaf;
+  const otherLayers = notLeaf.length - candidates.length;
+  if (otherLayers) notes.push({ reason: `${otherLayers} lines on layers not named as wall layers were not read as walls.`, segmentIds: [] });
+
+  // 4. Hatching is set aside before pairing: its even lines would otherwise pair as thin walls.
+  const hatches = findHatches(candidates, maxT, tol);
+  const inHatch = new Set(hatches.flat());
+  const hatchBoxes = hatches.map((members) => {
+    const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity, ids: [] as number[] };
+    for (const m of members) {
+      const l = item(candidates, m);
+      box.minX = Math.min(box.minX, l.ax, l.bx);
+      box.minY = Math.min(box.minY, l.ay, l.by);
+      box.maxX = Math.max(box.maxX, l.ax, l.bx);
+      box.maxY = Math.max(box.maxY, l.ay, l.by);
+      box.ids.push(...l.ids);
+    }
+    return box;
+  });
+
+  // 5. Walls: paired faces, corners joined.
+  const lines = mergeCollinear(candidates.filter((_, n) => !inHatch.has(n)), tol);
+  const paired = pairFaces(lines, minT, maxT);
+  let pieces = paired.pieces;
   joinCorners(pieces, tol);
   pieces = pieces.map(orient);
 
@@ -386,14 +540,16 @@ export function readPlanFromVectors(vectors: UnderlayVectorData, options: ReadPl
     return { lo: Math.min(a, b), hi: Math.max(a, b) };
   };
 
+  // 6. Pieces either side of a door opening are one wall; either side of a short break with no door, one wall with the
+  // gap bridged. Pieces that only touch (a wall meeting another at a T) stay separate.
   let merged = true;
   while (merged) {
     merged = false;
     outer: for (let p = 0; p < pieces.length; p++) {
       for (let q = 0; q < pieces.length; q++) {
         if (p === q) continue;
-        const a = pieces[p]!;
-        const b = pieces[q]!;
+        const a = item(pieces, p);
+        const b = item(pieces, q);
         if (Math.abs(a.t - b.t) > tol) continue;
         const al = Math.hypot(a.ex - a.sx, a.ey - a.sy) || 1;
         const ux = (a.ex - a.sx) / al;
@@ -402,13 +558,15 @@ export function readPlanFromVectors(vectors: UnderlayVectorData, options: ReadPl
         if (off(b.sx, b.sy) > tol || off(b.ex, b.ey) > tol) continue;
         const bs = (b.sx - a.sx) * ux + (b.sy - a.sy) * uy;
         if (bs < al - tol) continue;
-        // The gap between a's end and b's start must be a door opening on this line.
-        const bridged = found.some((d) => {
+        const gap = bs - al;
+        const door = found.some((d) => {
           const o = opensOnto(a, d);
           return o !== null && o.lo <= al + tol && o.hi >= bs - tol;
         });
-        if (!bridged) continue;
-        pieces[p] = { sx: a.sx, sy: a.sy, ex: b.ex, ey: b.ey, t: a.t };
+        const shortGap = !door && gap > tol && gap <= maxGap + tol;
+        if (!door && !shortGap) continue;
+        const confidence: PlanWallConfidence = shortGap || a.confidence === "gap_closed" || b.confidence === "gap_closed" ? "gap_closed" : "paired";
+        pieces[p] = { sx: a.sx, sy: a.sy, ex: b.ex, ey: b.ey, t: a.t, confidence, gap: a.gap + b.gap + (shortGap ? gap : 0), ids: [...a.ids, ...b.ids] };
         pieces.splice(q, 1);
         merged = true;
         break outer;
@@ -416,19 +574,67 @@ export function readPlanFromVectors(vectors: UnderlayVectorData, options: ReadPl
     }
   }
 
+  // 7. Lines no pair used: a wall end or jamb joins its wall's sources; a long line meeting walls at both ends is a
+  // single-face wall; one on a named wall layer is a layer-only wall; anything else is a note.
+  const reach = (x: number, y: number) => pieces.find((w) => distToPiece(w, x, y) <= w.t + tol);
+  const middle = [...pieces.map((w) => w.t)].sort((a, b) => a - b)[Math.floor(pieces.length / 2)];
+  const assumed = options.assumedThicknessMm ?? middle ?? minT;
+  if (!(assumed > 0) || !Number.isFinite(assumed)) throw new Error("Give the assumed thickness of a single-face wall in mm, more than 0.");
+  const inBox = (l: Line) => hatchBoxes.find((b) => [[l.ax, l.ay], [l.bx, l.by]].every(([x = NaN, y = NaN]) =>
+    x >= b.minX - tol && x <= b.maxX + tol && y >= b.minY - tol && y <= b.maxY + tol));
+  const lone: PlanReadNote[] = [];
+  const shortIds: number[] = [];
+  const singles: WallPiece[] = [];
+  lines.forEach((l, n) => {
+    if (paired.used.has(n)) return;
+    const box = inBox(l);
+    if (box) {
+      box.ids.push(...l.ids);
+      return;
+    }
+    const atA = reach(l.ax, l.ay);
+    const atB = reach(l.bx, l.by);
+    if (len(l) <= maxT) {
+      if (atA && atB) atA.ids.push(...l.ids);
+      else shortIds.push(...l.ids);
+      return;
+    }
+    if (atA && atB) singles.push({ sx: l.ax, sy: l.ay, ex: l.bx, ey: l.by, t: assumed, confidence: "single_face", gap: 0, ids: [...l.ids] });
+    else if (wallLayers) singles.push({ sx: l.ax, sy: l.ay, ex: l.bx, ey: l.by, t: assumed, confidence: "layer_only", gap: 0, ids: [...l.ids] });
+    else lone.push({
+      reason: `A ${lengthText(len(l), units)} line from ${where(l.ax, l.ay)} has no partner face and does not meet walls at both ends, so it was not read as a wall.`,
+      segmentIds: sid(l.ids),
+    });
+  });
+  hatchBoxes.forEach((b) => notes.push({
+    reason: `A hatch of evenly spaced parallel lines between ${where(b.minX, b.minY)} and ${where(b.maxX, b.maxY)} is not a wall and was not read.`,
+    segmentIds: sid(b.ids),
+  }));
+  notes.push(...lone);
+  if (shortIds.length) notes.push({ reason: `${sid(shortIds).length} short lines that end at no wall were not read.`, segmentIds: sid(shortIds) });
+
+  pieces = [...pieces, ...singles.map(orient)];
   pieces.sort((a, b) => a.sx - b.sx || a.sy - b.sy || a.ex - b.ex || a.ey - b.ey);
-  const walls: PlanReadWall[] = pieces.map((w) => ({ start: pt(w.sx, w.sy), end: pt(w.ex, w.ey), thicknessMm: r1(w.t) }));
+  const walls: PlanReadWall[] = pieces.map((w, n) => ({
+    id: `W${n + 1}`,
+    start: pt(w.sx, w.sy),
+    end: pt(w.ex, w.ey),
+    thicknessMm: r1(w.t),
+    confidence: w.confidence,
+    ...(w.confidence === "gap_closed" ? { gapMm: r1(w.gap) } : {}),
+    segmentIds: sid(w.ids),
+  }));
 
   const doors: PlanReadDoor[] = found.map((d) => {
     let host: { index: number; center: number } | null = null;
     pieces.forEach((w, index) => {
-      if (host) return;
+      if (host || w.confidence === "single_face" || w.confidence === "layer_only") return;
       const o = opensOnto(w, d);
       const wl = Math.hypot(w.ex - w.sx, w.ey - w.sy);
       if (o && o.lo >= -tol && o.hi <= wl + tol) host = { index, center: (o.lo + o.hi) / 2 };
     });
     const h = host as { index: number; center: number } | null;
-    if (!h) notes.push(`The door hinged at ${where(d.hinge.x, d.hinge.y)} opens onto no wall that was read; check the wall lines around it.`);
+    if (!h) notes.push({ reason: `The door hinged at ${where(d.hinge.x, d.hinge.y)} opens onto no wall that was read; check the wall lines around it.`, segmentIds: sid(d.ids) });
     return {
       hinge: pt(d.hinge.x, d.hinge.y),
       strike: pt(d.strike.x, d.strike.y),
@@ -437,6 +643,7 @@ export function readPlanFromVectors(vectors: UnderlayVectorData, options: ReadPl
       swingDeg: r1(d.sweep),
       wallIndex: h ? h.index : null,
       centerAlongWallMm: h ? r1(h.center) : null,
+      segmentIds: sid(d.ids),
     };
   });
 
@@ -449,6 +656,14 @@ export interface PlanFrame {
   readonly crop: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number };
   readonly controls: readonly { readonly sheet: PlanReadPoint; readonly modelMm: PlanReadPoint }[];
   readonly toleranceMm: number;
+  /** Layer names whose lines may be walls. Absent: every layer. */
+  readonly layers?: readonly string[];
+  /** Thinnest and thickest wall to read, mm. Default 50 to 600. */
+  readonly wallThicknessMm?: readonly [number, number];
+  /** Longest break with no door bridged as `gap_closed`, mm. Default 300; 0 bridges none. */
+  readonly maxGapMm?: number;
+  /** Thickness given to a `single_face` or `layer_only` wall, mm. Default the middle paired thickness. */
+  readonly assumedThicknessMm?: number;
 }
 export interface RegisteredPlan extends PlanRead {
   readonly mmPerPoint: number;
@@ -467,7 +682,7 @@ export function readRegisteredPlan(vectors: UnderlayVectorData, frame: PlanFrame
   if (controls.length < 3 || controls.some(({sheet, modelMm}) =>
     ![sheet.x, sheet.y, modelMm.x, modelMm.y].every(Number.isFinite) || !inside(sheet.x, sheet.y)))
     throw new Error("Give at least three finite grid controls inside this plan window.");
-  const first = controls[0]!, second = controls[1]!;
+  const first = item(controls, 0), second = item(controls, 1);
   const dx = second.sheet.x - first.sheet.x, dy = second.sheet.y - first.sheet.y;
   const mx = second.modelMm.x - first.modelMm.x, my = second.modelMm.y - first.modelMm.y;
   const denom = dx * dx + dy * dy;
@@ -490,16 +705,29 @@ export function readRegisteredPlan(vectors: UnderlayVectorData, frame: PlanFrame
     if (error > toleranceMm) throw new Error(`Grid control ${i + 1} misses by ${error.toFixed(3)} mm. Check the scale and orientation of this plan.`);
     return error;
   });
-  const segments = vectors.segments.filter(([x, y, u, v]) => inside(x,y) && inside(u,v));
-  if (!segments.length) throw new Error("No complete linework in the plan window. Check the crop.");
-  if (segments.length > 5000) throw new Error("Choose a smaller plan window with at most 5000 segments.");
-  const read = readPlanFromVectors({ ...vectors, segments }, {mmPerPoint, units});
-  const project = (p: PlanReadPoint) => at(p.x / mmPerPoint, p.y / mmPerPoint);
-  const labels = (vectors.texts ?? []).filter(t => inside(t.x,t.y) && t.text.trim()).map(t => ({text:t.text.trim(), at:at(t.x,t.y)}));
+  const kept: number[] = [];
+  vectors.segments.forEach(([x, y, u, v], n) => { if (inside(x, y) && inside(u, v)) kept.push(n); });
+  if (!kept.length) throw new Error("No complete linework in the plan window. Check the crop.");
+  if (kept.length > 5000) throw new Error("Choose a smaller plan window with at most 5000 segments.");
+  const segments = kept.map((n) => item(vectors.segments, n));
+  const read = readPlanCore({ ...vectors, segments }, {
+    mmPerPoint,
+    ...(units ? { units } : {}),
+    ...(frame.layers ? { layers: frame.layers } : {}),
+    ...(frame.wallThicknessMm ? { wallThicknessMm: frame.wallThicknessMm } : {}),
+    ...(frame.maxGapMm !== undefined ? { maxGapMm: frame.maxGapMm } : {}),
+    ...(frame.assumedThicknessMm !== undefined ? { assumedThicknessMm: frame.assumedThicknessMm } : {}),
+  }, kept);
+  const fromSheet = (x: number, y: number) => {
+    const q = at(x, y);
+    return pt(q.x, q.y);
+  };
+  const project = (p: PlanReadPoint) => fromSheet(p.x / mmPerPoint, p.y / mmPerPoint);
+  const labels = (vectors.texts ?? []).filter(t => inside(t.x,t.y) && t.text.trim()).map(t => ({text:t.text.trim(), at:fromSheet(t.x, t.y)}));
   const excludedSegments = vectors.segments.length - segments.length;
-  const notes = [...read.notes];
-  if (excludedSegments) notes.push(`${excludedSegments} segments outside or crossing the window were excluded. Check the plan edges.`);
-  if (!labels.length) notes.push("No usable labels were read inside the plan window.");
+  const notes: PlanReadNote[] = [...read.notes];
+  if (excludedSegments) notes.push({ reason: `${excludedSegments} segments outside or crossing the window were excluded. Check the plan edges.`, segmentIds: [] });
+  if (!labels.length) notes.push({ reason: "No usable labels were read inside the plan window.", segmentIds: [] });
   return {
     mmPerPoint, residualsMm, excludedSegments, labels, notes,
     walls: read.walls.map(w => ({...w, start:project(w.start), end:project(w.end)})),
