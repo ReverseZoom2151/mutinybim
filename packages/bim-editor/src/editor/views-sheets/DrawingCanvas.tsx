@@ -268,6 +268,16 @@ interface Props {
   readonly scalarHeatmap?: ScalarHeatmapOverlay | null
 }
 
+/** Pickers, menus and dialogs: their own keys (Enter picks an option, a letter jumps to one). */
+const PICKER_SELECTOR = '[role=combobox], [role=listbox], [role=option], [role=menu], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=dialog], [role=alertdialog], [aria-haspopup]:not([aria-haspopup=false])'
+
+/** A key aimed at a focused picker or overlay outside the drawing, which typed length entry must not take. */
+function keyOwnedByPicker(target: EventTarget | null, paper: Element | null): boolean {
+  if (!(target instanceof Element)) return false
+  const owner = target.closest(PICKER_SELECTOR)
+  return owner !== null && !(paper !== null && owner.contains(paper))
+}
+
 type ModelNudgeKey = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown'
 
 function isModelNudgeKey(key: string): key is ModelNudgeKey {
@@ -1186,6 +1196,7 @@ export function DrawingCanvas({ target, model, modelCoverage = 'visible-slice', 
       if (!draftInput.active || noteEdit || tracing || (placing && modelView) || plineSketch || boundary ||
           e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
       if (e.target instanceof HTMLElement && (e.target.matches('input, textarea, select') || e.target.isContentEditable)) return
+      if (keyOwnedByPicker(e.target, paperRef.current)) return
       if (draftInput.handleKey(e.key) || (draftInput.preview.typedLength && e.key.length === 1)) {
         e.preventDefault()
         e.stopPropagation()

@@ -88,3 +88,47 @@ it('commits 150mm and 204mm typed on a detail line exactly, ahead of the fit sho
   expect(lengths[0]).toBeCloseTo(150, 6)
   expect(lengths[1]).toBeCloseTo(204, 6)
 }, 30_000)
+
+it('leaves Enter and letters to a focused picker while a length is typed', async () => {
+  const lengths: number[] = []
+  const submit = (command: Command) => {
+    if (command.type === 'add_drawing_item' && command.shape === 'line') {
+      const [a, b] = command.points
+      if (a && b) lengths.push(Math.hypot(b.x - a.x, b.y - a.y))
+    }
+    return null
+  }
+  const pickerKeys: string[] = []
+  const { container, getByRole } = render(
+    <TooltipProvider>
+      <DrawingCanvas model={detailModel()} target={{ kind: 'detail', viewId: 'detail' }}
+        sheetTitle={{ projectName: 'Test', projectNumber: '1', firmName: 'Test' }} canEdit
+        blockedReason="" tool="line" submit={submit} onOpenView={() => undefined} />
+      {/* A line style picker like the options bar's: Enter picks the option. */}
+      <div role="listbox">
+        <div role="option" aria-selected="false" tabIndex={0}
+          onKeyDown={(e) => { pickerKeys.push(e.key); if (e.key === 'Enter') e.preventDefault() }}>Dashed</div>
+      </div>
+    </TooltipProvider>,
+  )
+  const paper = container.querySelector<HTMLElement>('[data-testid=drawing-paper]')!
+  const svg = paper.querySelector<SVGSVGElement>(':scope > svg')!
+  svg.setPointerCapture = () => {}
+  svg.releasePointerCapture = () => {}
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1366, bottom: 920, width: 1366, height: 920, x: 0, y: 0, toJSON: () => ({}) })
+
+  pointer(svg, 'pointerdown')
+  pointer(svg, 'pointerup')
+  for (const char of '150mm') await key(char)
+  const option = getByRole('option')
+  for (const k of ['d', 'Enter']) {
+    act(() => { option.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })) })
+    await settle(16)
+  }
+  expect(pickerKeys).toEqual(['d', 'Enter'])
+  expect(lengths).toHaveLength(0)
+  // Back on the drawing, Enter commits the length typed before the picker.
+  await key('Enter')
+  expect(lengths).toHaveLength(1)
+  expect(lengths[0]).toBeCloseTo(150, 6)
+}, 30_000)
