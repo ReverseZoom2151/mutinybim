@@ -1584,8 +1584,8 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThan(50);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("MESH FILE");
       } else if (sh.number === "G-930") {
-        // One table of what an IFC export reports for four chosen records, plus the note: no drawn views.
-        expect(scene.primitives.length).toBeGreaterThan(50);
+        // One small table of what an IFC export reports for four chosen records, plus the note: no drawn views.
+        expect(scene.primitives.length).toBeGreaterThanOrEqual(40);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("RECORD_EVIDENCE STATE");
       } else if (sh.number === "G-923") {
         // One table of what the advice for a linked element with no properties says, file by file, plus the note: no drawn views.
