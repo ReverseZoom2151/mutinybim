@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Kind, UnitCode } from "@permitzip/bim-units";
+import { connectorFieldUnitBinding, type Kind, type UnitBinding, type UnitCode } from "@permitzip/bim-units";
 import { checkParamValue, paramValue, parameterOfParamDef, resolveConnectors, type ParamDef, type PartTypeDefinition } from "../parts";
 import { systemRules } from "../routing/rules";
 import { elementsOfKind } from "../store";
@@ -20,7 +20,7 @@ export interface TypeChangeValue {
   readonly label: string;
   /** For a number with a unit: the quantity it measures. */
   readonly kind?: Kind;
-  /** For a number with a unit: the unit `before` and `after` are in, as the model stores them (a parameter's stored unit, a connector's mm, V or system flow unit). */
+  /** For a number with a unit: the unit `before` and `after` are in, as the model stores them (a parameter's stored unit, or a connector field's stored unit). */
   readonly unit?: UnitCode;
   /** Exactly as the part reads it, unrounded. */
   readonly before: string | number | boolean | null;
@@ -43,43 +43,17 @@ export interface TypeChangeImpact {
   readonly unchanged: readonly { readonly partId: string; readonly mark: string | null; readonly levelId: string }[];
 }
 
-type Unit = { readonly kind: Kind; readonly unit: UnitCode };
-type Read = { readonly label: string; readonly value: string | number | boolean | null; readonly unit?: Unit };
+type Read = { readonly label: string; readonly value: string | number | boolean | null; readonly unit?: UnitBinding };
 
 /** A parameter's quantity and stored unit; none for text, choices, booleans and plain numbers. */
-function paramUnit(p: ParamDef): Unit | undefined {
+function paramUnit(p: ParamDef): UnitBinding | undefined {
   const q = parameterOfParamDef(p, "type");
   return q.valueType === "quantity" && q.kind && q.storedUnit && q.kind !== "dimensionless" ? { kind: q.kind, unit: q.storedUnit } : undefined;
 }
 
-/** A system's load unit (`SystemRules.flowUnit`) as a bim-units quantity: what a connector's flow counts in. */
-const FLOW_UNITS: Readonly<Record<string, Unit>> = {
-  CFM: { kind: "flow_air", unit: "cfm" },
-  GPM: { kind: "flow_liquid", unit: "gpm" },
-  WFU: { kind: "fixture_units_supply", unit: "WSFU" },
-  DFU: { kind: "fixture_units_drainage", unit: "DFU" },
-  VA: { kind: "power_apparent", unit: "VA" },
-  MBH: { kind: "flow_gas_energy", unit: "MBH" },
-};
-
-/** The unit of a resolved connector's number: sizes in mm, voltage in V, a motor in hp, flow in its system's unit. */
-function connectorUnit(field: string, systemKind: string): Unit | undefined {
-  switch (field) {
-    case "width":
-    case "height":
-    case "diameter":
-      return { kind: "length", unit: "mm" };
-    case "voltage":
-      return { kind: "voltage", unit: "V" };
-    case "motorHp":
-      return { kind: "power_mechanical", unit: "hp" };
-    case "poles":
-      return { kind: "count", unit: "ea" };
-    case "flow":
-      return FLOW_UNITS[systemRules(systemKind).flowUnit];
-    default:
-      return undefined;
-  }
+/** The unit of a resolved connector's numeric field: fixed field units or the system's flow unit. */
+function connectorUnit(field: string, systemKind: string): UnitBinding | undefined {
+  return connectorFieldUnitBinding(field, systemRules(systemKind).flowUnit);
 }
 
 /** What one placed part reads: every parameter, and every number on its resolved connectors. */
