@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { resolveSiteClimate } from "../climate";
 import {
   MATERIAL_LAYER_SET_KEY,
   applyScenarioOverlay,
@@ -20,6 +21,7 @@ import {
   type QuantityDeltaEvidence,
   type ScenarioOverlay,
 } from "@permitzip/bim-kernel";
+import { lookupInLibrary } from "./library";
 import { extractThermalEnvelopeAndAssumptions } from "../envelope-summary";
 import { evaluateAnalyticalDesignDaySpaces } from "../solver/analytical-design-day";
 import type { EpJsonCompileOptions } from "./compiler";
@@ -909,15 +911,6 @@ function estimateAnnualEnergyAnalytically(
   };
 }
 
-function lookupAnnualReport(
-  source: CompareScenariosOptions["annualReportsByScenarioId"],
-  id: string,
-): AnnualEnergyReport | undefined {
-  if (!source) return undefined;
-  if (source instanceof Map) return source.get(id);
-  return (source as Readonly<Record<string, AnnualEnergyReport>>)[id];
-}
-
 function estimateScenarioCapex(
   overlay: ScenarioOverlay,
   changedIds: readonly ElementId[],
@@ -993,7 +986,7 @@ function evaluateOneModelState(
     peakHeatingW += sp.heatingTotalW;
   }
 
-  const suppliedReport = lookupAnnualReport(options.annualReportsByScenarioId, id);
+  const suppliedReport = lookupInLibrary(options.annualReportsByScenarioId, id);
   const annualEnergy =
     suppliedReport ??
     estimateAnnualEnergyAnalytically(targetModel, envelope, peakCoolingW, peakHeatingW, station, options);
@@ -1029,10 +1022,12 @@ export function compareScenarios(
 ): ScenarioComparisonReport {
   const warnings: string[] = [];
   const site = siteOf(model);
-  const climateZone = site.climate?.climateZone?.trim() || "4A";
+  const climate = resolveSiteClimate(model);
+  if (climate.warning) warnings.push(climate.warning);
   const station =
+    (climate.stationRef ? findBuiltInWeatherStation(climate.stationRef) : null) ??
     (site.climate?.weatherAssetRef ? findBuiltInWeatherStation(site.climate.weatherAssetRef) : null) ??
-    findBuiltInWeatherStation(climateZone);
+    findBuiltInWeatherStation(climate.climateZone);
 
   const baseline = evaluateOneModelState(model, "baseline", "Baseline", station, options);
   const display = unitSystemOf(model) === "metric" ? "metric" : "us";
@@ -1121,7 +1116,7 @@ export function compareScenarios(
     .map((e) => e.id);
 
   return {
-    climateZone,
+    climateZone: climate.climateZone,
     baseline,
     scenarios: rows,
     rankedByEui,

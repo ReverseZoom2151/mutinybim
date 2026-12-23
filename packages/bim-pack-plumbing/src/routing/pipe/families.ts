@@ -1,5 +1,6 @@
 import {
   serviceOf,
+  transitionReason,
   type DirectionRule,
   type FittingChoice,
   type FittingFamily,
@@ -259,6 +260,7 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
   family({ id: "pipe.gas.pe_reducer", name: "PE reducer, fusion", trade: "PE fusion reducer", types: ["transition"], loss: "transition", info: peGas("reducer"), description: "Changes PE size." }),
   family({ id: "pipe.gas.pe_cap", name: "PE cap, fusion", trade: "PE end cap", types: ["cap"], loss: "cap", info: peGas("cap"), description: "Closes an open PE end." }),
   // ------------------------------------------------------------ generic (pipe routed before the library had families)
+  // (The double fittings follow the generic rows: ids and order above are frozen.)
   ...(["elbow", "transition", "tee", "wye", "cap"] as const).map(
     (t): FittingFamily =>
       family({
@@ -279,6 +281,81 @@ export const PIPE_FITTING_FAMILIES: readonly FittingFamily[] = [
         description: "Generic pipe fitting from before the pipe library; swap it for a typed fitting.",
       }),
   ),
+  // ------------------------------------------------------------ double fittings (#1176): two branches from opposite sides at one point
+  // A second branch routed opposite a single one at the same point makes it the
+  // double (`pipe.doubleOf`); the first listed for a single family is the default.
+  family({
+    id: "dwv.double_sanitary_tee",
+    name: "Double sanitary tee",
+    trade: "Double sanitary tee (sanitary cross)",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 90, sweep: true }, direction: { hv: true, vh: false, hh: false }, doubleOf: "dwv.sanitary_tee" }),
+    description:
+      "Two branches sweeping down into a stack from opposite sides at one height: back-to-back fixtures on a common vent. Only where horizontal flow enters a vertical stack. Not for back-to-back water closets or fixtures with pumped discharge; use a double fixture fitting there (check the adopted code).",
+  }),
+  family({
+    id: "dwv.double_fixture_fitting",
+    name: "Double fixture fitting",
+    trade: "Double fixture fitting (long-turn double tee-wye)",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 90, sweep: true, longTurn: true }, direction: { hv: true, vh: false, hh: false }, doubleOf: "dwv.sanitary_tee" }),
+    description: "A double sanitary tee with a longer turn into the stack, for back-to-back water closets and fixtures a short-pattern double sanitary tee may not take. Horizontal to vertical only.",
+  }),
+  family({
+    id: "dwv.double_wye",
+    name: "Double wye (45°)",
+    trade: "Double wye",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 45, sweep: false }, direction: ANY, doubleOf: "dwv.wye" }),
+    description: "Two branches entering at 45° in the direction of flow from opposite sides at one point.",
+  }),
+  family({
+    id: "dwv.double_combo_wye_eighth",
+    name: "Double combination wye & 1/8 bend",
+    trade: "Double combination wye and eighth bend",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 90, sweep: true, style: "combo_wye" }, direction: ANY, doubleOf: "dwv.combo_wye_eighth" }),
+    description: "Two combination wye & 1/8 bend branches from opposite sides at one point: each leaves square and joins the flow at 45°. Any change of direction.",
+  }),
+  family({
+    id: "dwv.double_vent_tee",
+    name: "Double vent tee",
+    trade: "Vent cross",
+    types: ["tee", "wye"],
+    loss: "not_calculated",
+    info: dwv("tee", { branch: { angleDeg: 90, sweep: false }, ventOnly: true, doubleOf: "dwv.vent_tee" }),
+    description: "Square cross for dry vent piping, two vents joining from opposite sides; no sweep, so not for drainage.",
+  }),
+  family({
+    id: "pipe.water.cross",
+    name: "Cross",
+    trade: "Cross (straight or reducing)",
+    types: ["tee", "wye"],
+    loss: "pipe_k",
+    info: water("tee", { branch: { angleDeg: 90, sweep: false }, lOverD: { branch: 60, main: 20 }, doubleOf: "pipe.water.tee" }),
+    description: "Two branches leaving opposite sides of a water line at one point.",
+  }),
+  // ------------------------------------------------------------ material transitions: one pair of materials at one size, picked by name (never a default)
+  family({
+    id: "dwv.transition_coupling",
+    name: "Transition coupling, no-hub",
+    trade: "Shielded no-hub transition coupling (cast iron to plastic DWV)",
+    types: ["transition"],
+    loss: "not_calculated",
+    info: dwv("reducer", {
+      materials: ["cast_iron", "pvc", "abs"],
+      joints: ["no_hub"],
+      joinsMaterials: [["cast_iron", "pvc"], ["cast_iron", "abs"]],
+      sizesIn: { min: 1.5, max: 4 },
+      layingOverOd: 0.7,
+    }),
+    description:
+      "Joins cast iron pipe to PVC or ABS of the same nominal size with a gasketed, shielded band. Pick it by name where the material changes; check the coupling's listing and the pipe standards for the two materials before you rely on it. Plastic-to-plastic changes (PVC to ABS) need a solvent-cement transition, which is not in this library.",
+  }),
 ];
 
 // ------------------------------------------------------------------ slot defaults
@@ -386,6 +463,13 @@ export function pipeFamilyFit(family: FittingFamily, f: FittingFitContext): stri
     if (service && !info.services.includes(service)) return `${family.name} is a ${info.services.map((s) => SERVICE_WORD[s]).join(" / ")} fitting; this system carries ${SERVICE_WORD[service]}`;
     if (info.ventOnly && service === "drainage") return `A ${family.name.toLowerCase()} has no sweep, so it can't take drainage; use a sanitary tee or a combination wye & 1/8 bend`;
   }
+  if (info.joinsMaterials && f.fittingType === "transition") {
+    const [a, b] = f.sizes;
+    if (a && b) {
+      const issue = transitionReason(a, b, family);
+      if (issue) return issue;
+    }
+  }
   for (const s of f.sizes) {
     if (s.shape !== "pipe") continue;
     if (!info.materials.includes(s.material)) return `${family.name} isn't made for ${s.material.replace(/_/g, " ")} pipe`;
@@ -393,8 +477,14 @@ export function pipeFamilyFit(family: FittingFamily, f: FittingFitContext): stri
     if (info.sizesIn?.min !== undefined && inches < info.sizesIn.min - 1e-6) return `${family.name} is made ${info.sizesIn.min}" and larger; this is ${inches}"`;
     if (info.sizesIn?.max !== undefined && inches > info.sizesIn.max + 1e-6) return `${family.name} is made up to ${info.sizesIn.max}"; this is ${inches}"`;
   }
-  if ((f.fittingType === "tee" || f.fittingType === "wye") && info.branch && Math.abs(info.branch.angleDeg - 90) > 1) {
-    return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves square to the run, so use a combination wye & 1/8 bend`;
+  if ((f.fittingType === "tee" || f.fittingType === "wye") && info.branch) {
+    const branchAngle = f.angleDeg ?? 90;
+    if (Math.abs(info.branch.angleDeg - branchAngle) > 1) {
+      if (Math.abs(branchAngle - 90) <= 1) {
+        return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves square to the run, so use a combination wye & 1/8 bend`;
+      }
+      return `A ${family.name.toLowerCase()} takes its branch at ${info.branch.angleDeg}°; this branch leaves at ${Math.round(branchAngle)}°, so use a wye (${Math.round(branchAngle)}°)`;
+    }
   }
   return null;
 }

@@ -8,9 +8,11 @@ import { finish, guard, refuse, type ExecuteResult, type IntentPredicate } from 
 import { peerReads } from "../elements/feature";
 import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
+import { resolveConnectors } from "../parts";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
-import { linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf } from "./model";
-import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceTrade, type ElectricalLinkDesign, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
+import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
+import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceRole, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * How a source's numbered positions are chosen (v1), per link trade: the free
@@ -43,7 +45,7 @@ function lockedRefusal(elements: Readonly<Record<string, BimElement>>, link: Ser
   return positionPolicy(link.trade)?.lockedRefusal?.(elements, link, change) ?? null;
 }
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const memberSchema = z.object({
   elementId: idSchema,
   /** Which connector of the member; may be left out when it has only one the trade can serve. */
@@ -109,12 +111,16 @@ export const serviceLinkCommandSchemas = [
     positions: positionsSchema.optional(),
     description: z.string().trim().max(120).optional(),
     electrical: electricalEditSchema.optional(),
+    /** Replace the explicit physical segment IDs. Omit to keep the current assignment, or send [] to clear. */
+    realizedBy: z.array(idSchema).optional(),
     sourcePort: z.string().trim().min(1).max(40).optional(),
     design: z.record(z.string().trim().min(1).max(40), z.record(z.string().max(64), z.unknown())).optional(),
   }),
   z.object({
     type: z.literal("add_link_members"),
     linkId: idSchema,
+    /** When replacing the sole endpoint, recompute the role without recreating the link. */
+    inferRoleWhenEmpty: z.boolean().optional().describe("For an empty link, infer its role from the replacement members. Otherwise retain the original role."),
     members: z.array(memberSchema).min(1).max(200),
   }),
   z.object({
@@ -141,7 +147,14 @@ export function isServiceLinkCommand(command: { readonly type: string }): comman
 }
 
 function nameOf(elements: Readonly<Record<string, BimElement>>, part: PartInstance): string {
-  return sourceTradeOf(elements, part)?.info.name ?? (part.mark || part.id);
+  return connectionPartName(elements, part);
+}
+
+/** A part's connectors and what each carries, for a refusal: "a (kind), b (kind)" or "it has no connectors". */
+function connectorsText(elements: Readonly<Record<string, BimElement>>, part: PartInstance): string {
+  const type = elements[part.typeId];
+  const list = type?.kind === "part_type" ? resolveConnectors(type.definition, part.values).map((c) => `${c.id} (${c.systemKind})`) : [];
+  return list.length > 0 ? `its connectors are ${list.slice(0, 12).join(", ")}${list.length > 12 ? ", …" : ""}` : "it has no connectors";
 }
 
 function requirePart(reader: TrackedReader, id: string, what: string): PartInstance {
@@ -170,17 +183,17 @@ function sourceContext(reader: TrackedReader, sourceId: string): SourceContext {
 }
 
 /** Resolve each listed member's connector and check it is free (except on `linkId`). */
-function resolveMembers(reader: TrackedReader, adapter: TradeAdapter, members: ReadonlyArray<{ elementId: string; connector?: string }>, linkId: string): MemberCandidate[] {
+function resolveMembers(reader: TrackedReader, { adapter, part: source }: SourceContext, members: ReadonlyArray<{ elementId: string; connector?: string }>, linkId: string): MemberCandidate[] {
   const elements = reader.model.elements;
   const seen = new Set<string>();
   return members.map((m) => {
     const part = requirePart(reader, m.elementId, "A circuit member");
     const options = adapter.connectors(elements, part);
-    const connector = m.connector ?? (options.length === 1 ? options[0] : undefined);
+    const connector = m.connector ?? (options.length > 1 ? adapter.inferMemberConnector?.(elements, source, part) : options[0]);
     if (connector === undefined) {
-      refuse("invalid_value", options.length === 0 ? `${nameOf(elements, part)} has no ${adapter.trade} connector to serve` : `${nameOf(elements, part)} has ${options.length} ${adapter.trade} connectors (${options.join(", ")}); say which one`, [part.id]);
+      refuse("invalid_value", options.length === 0 ? `${nameOf(elements, part)} has no ${adapter.trade} connector to serve (${connectorsText(elements, part)}); give its type one, or leave it off this link` : `${nameOf(elements, part)} has ${options.length} ${adapter.trade} connectors (${options.join(", ")}); say which one`, [part.id]);
     }
-    if (!options.includes(connector)) refuse("invalid_value", `${nameOf(elements, part)} has no ${adapter.trade} connector ${connector}`, [part.id]);
+    if (!options.includes(connector)) refuse("invalid_value", `${nameOf(elements, part)} has no ${adapter.trade} connector ${connector} (${options.length > 0 ? `its ${adapter.trade} connectors are ${options.join(", ")}` : connectorsText(elements, part)})`, [part.id]);
     const key = `${part.id}#${connector}`;
     if (seen.has(key)) refuse("invalid_value", `${nameOf(elements, part)} is listed twice`, [part.id]);
     seen.add(key);
@@ -285,30 +298,32 @@ function withFeeds(part: PartInstance, linkId: ElementId, on: boolean): PartInst
   return feeds.length > 0 ? { ...rest, feeds } : rest;
 }
 
-type ElectricalEdit = z.infer<typeof electricalEditSchema>;
+/** A field patch is sparse. Preserve fields from newer peers and remove only explicit nulls. */
+function mergeDesign<T extends object>(base: T | undefined, edit: { [K in keyof T]?: T[K] | null }): Partial<T> | undefined {
+  const values = new Map<string, unknown>(Object.entries(base ?? {}));
+  for (const [key, value] of Object.entries(edit)) {
+    if (value === null) values.delete(key);
+    else if (value !== undefined) values.set(key, value);
+  }
+  return values.size ? Object.fromEntries(values) as Partial<T> : undefined;
+}
 
-/** `base` with `edit` applied: a value sets a field, null clears it, absent keeps it. Undefined when nothing is left. */
-function mergeElectrical(base: ElectricalLinkDesign | undefined, edit: ElectricalEdit): ElectricalLinkDesign | undefined {
-  const pick = <K extends keyof ElectricalEdit & keyof ElectricalLinkDesign>(k: K): ElectricalLinkDesign[K] | undefined => {
-    const v = edit[k];
-    if (v === null) return undefined;
-    return (v ?? base?.[k]) as ElectricalLinkDesign[K] | undefined;
-  };
-  const ratingA = pick("ratingA");
-  const frameA = pick("frameA");
-  const loadClass = pick("loadClass");
-  const conductors = pick("conductors");
-  const lengthFt = pick("lengthFt");
-  const feederType = pick("feederType");
-  const out: ElectricalLinkDesign = {
-    ...(ratingA !== undefined ? { ratingA } : {}),
-    ...(frameA !== undefined ? { frameA } : {}),
-    ...(loadClass !== undefined ? { loadClass } : {}),
-    ...(conductors !== undefined ? { conductors } : {}),
-    ...(lengthFt !== undefined ? { lengthFt } : {}),
-    ...(feederType !== undefined ? { feederType } : {}),
-  };
-  return Object.keys(out).length > 0 ? out : undefined;
+/** A field edit must reach the same record as linkDesign. Do not resurface stale legacy data on clear. */
+function editLinkDesign(link: ServiceLink, command: Extract<ServiceLinkCommand, { type: "edit_service_link" }>): ServiceLink {
+  const next = command.design ? { ...link, design: { ...link.design, ...command.design } } : link;
+  const patch = command.electrical;
+  if (!patch) return next;
+  const key = "electrical";
+  if (linkAdapterId(link) !== key) refuse("invalid_value", "This link uses another service adapter. Edit its own design.", [link.id]);
+  if (command.design?.[key] !== undefined) refuse("invalid_value", "Specify this link's design in one place, either a field edit or a replacement.", [link.id]);
+  const active = link.design?.[key];
+  if (active !== undefined) {
+    if (!active || typeof active !== "object" || Array.isArray(active)) refuse("invalid_value", "This link's design cannot be read. Check it before editing individual fields.", [link.id]);
+    return { ...next, design: { ...next.design, [key]: mergeDesign(active, patch) ?? {} } };
+  }
+  const { electrical, ...rest } = next;
+  const updated = mergeDesign(electrical, patch);
+  return updated ? { ...rest, electrical: updated } : rest;
 }
 
 function linkIntent(link: ServiceLink): () => IntentPredicate[] {
@@ -379,12 +394,12 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
   const linkId = asElementId(command.linkId);
   if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
   const ctx = sourceContext(reader, command.sourceId);
-  const members = resolveMembers(reader, ctx.adapter, command.members, command.linkId);
+  const members = resolveMembers(reader, ctx, command.members, command.linkId);
   const role = (command.role ?? roleOf(model.elements, ctx.adapter, members, "branch")) as ServiceRole;
   const positions = choosePositions(reader, ctx, command.positions, members, role, command.linkId);
   checkMembers(reader, ctx, positions, members, role);
   const defaults = ctx.adapter.defaultDesign?.(model.elements, members, role, positions) ?? {};
-  const electrical = ctx.adapter.trade === "electrical" ? mergeElectrical(defaults.electrical, command.electrical ?? {}) : undefined;
+  const electrical = ctx.adapter.trade === "electrical" ? mergeDesign(defaults.electrical, command.electrical ?? {}) : undefined;
   const link: ServiceLink = {
     id: linkId,
     kind: "service_link",
@@ -433,9 +448,23 @@ function createLink(model: ModelState, command: CreateLinkCommand): ExecuteResul
   return finish(reader, working, [linkId, sourcePart.id, ...members.map((m) => m.part.id)], [{ elementId: linkId, field: "service", value: serviceFingerprint(link) }], linkIntent(link));
 }
 
+/** Several services can share a segment. A reference assigns no ports or loads. */
+function assignRuns(reader: TrackedReader, link: ServiceLink, ids: readonly string[]): ServiceLink {
+  const assigned = new Set<ElementId>();
+  for (const id of ids) {
+    const segment = reader.get(asElementId(id));
+    if (segment.kind !== "run_segment") refuse("wrong_kind", `To assign a physical run to ${link.id}, name a run segment. ${id} is a ${segment.kind.replace(/_/g, " ")}`, [link.id, segment.id]);
+    if (assigned.has(segment.id)) refuse("invalid_value", `Run segment ${id} is listed twice for ${link.id}`, [link.id, segment.id]);
+    assigned.add(segment.id);
+  }
+  const { realizedBy: _previous, ...rest } = link;
+  return assigned.size ? { ...rest, realizedBy: [...assigned] } : rest;
+}
+
 function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type: "edit_service_link" }>): ExecuteResult {
   const reader = new TrackedReader(model);
-  const link = requireLink(reader, command.linkId);
+  const current = requireLink(reader, command.linkId);
+  const link = command.realizedBy === undefined ? current : assignRuns(reader, current, command.realizedBy);
   const moving = command.sourceId !== undefined && command.sourceId !== link.source.elementId;
   if (
     command.sourceId === undefined &&
@@ -445,7 +474,11 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
     command.sourcePort === undefined &&
     command.design === undefined
   ) {
-    refuse("invalid_value", "Nothing to change: give a new source, positions, description or design value");
+    if (command.realizedBy === undefined) refuse("invalid_value", "Nothing to change: give a new source, positions, description, run segments or design value");
+    // A physical assignment does not require reselecting a source or rechecking the adapter's design.
+    const working = draftElements(model.elements);
+    working[link.id] = link;
+    return finish(reader, working, [link.id], [{ elementId: link.id, field: "service", value: serviceFingerprint(link) }], linkIntent(link));
   }
   const linkAdapter = link.adapter ?? link.trade;
   if (link.adapter !== undefined) {
@@ -456,16 +489,14 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
         refuse("invalid_value", "Logical service links can't be updated yet: the model server this model is open on is an older version. Try again once the server is updated", []);
       }
       const nextSource = requirePart(reader, command.sourceId ?? link.source.elementId, "What a link is fed from");
-      const nextDesign = command.design ? { ...(link.design ?? {}), ...command.design } : link.design;
       const next: ServiceLink = {
-        ...link,
+        ...editLinkDesign(link, command),
         source: {
           elementId: nextSource.id,
           port: command.sourcePort ?? link.source.port,
           positions: command.positions ? [...command.positions] : [...link.source.positions],
         },
         ...(command.description !== undefined ? { description: command.description } : {}),
-        ...(nextDesign ? { design: nextDesign } : {}),
       };
       const working = draftElements(model.elements);
       working[link.id] = next;
@@ -492,15 +523,10 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
   }
   const positions = repositions ? choosePositions(reader, ctx, command.positions, members, link.role, link.id) : [...link.source.positions];
   if (repositions) checkMembers(reader, ctx, positions, members, link.role);
-  const electrical = command.electrical ? mergeElectrical(link.electrical, command.electrical) : link.electrical;
-  const nextDesign = command.design ? { ...(link.design ?? {}), ...command.design } : link.design;
-  const { electrical: _old, ...rest } = link;
   const next: ServiceLink = {
-    ...rest,
-    source: { elementId: ctx.part.id, port: command.sourcePort ?? ctx.info.port, positions },
+    ...editLinkDesign(link, command),
+    source: { elementId: ctx.part.id, port: command.sourcePort ?? (moving ? ctx.info.port : link.source.port), positions },
     ...(command.description !== undefined ? { description: command.description } : {}),
-    ...(electrical ? { electrical } : {}),
-    ...(nextDesign ? { design: nextDesign } : {}),
   };
   const working = draftElements(model.elements);
   working[link.id] = next;
@@ -554,13 +580,16 @@ function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { ty
     }
   }
   const ctx = sourceContext(reader, link.source.elementId);
-  const incoming = resolveMembers(reader, ctx.adapter, command.members, link.id).filter((m) => !link.members.some((x) => x.elementId === m.part.id && x.connector === m.connector));
+  const incoming = resolveMembers(reader, ctx, command.members, link.id).filter((m) => !serviceHasMember(link, m.part.id, m.connector));
   if (incoming.length === 0) refuse("invalid_value", `Everything listed is already on ${serviceLinkName(model.elements, link)}`, [link.id]);
   const existing = link.members.map((m) => ({ part: requirePart(reader, m.elementId, "A circuit member"), connector: m.connector }));
   const role = roleOf(model.elements, ctx.adapter, [...existing, ...incoming], link.role);
-  if (role !== link.role) refuse("invalid_value", `${serviceLinkName(model.elements, link)} is a ${link.role}; it can't take these`, [link.id]);
+  // Reuse the link and its source, design and physical assignments when a
+  // device is inserted or removed inline. Existing callers retain their role.
+  const canChangeRole = command.inferRoleWhenEmpty && existing.length === 0 && isKnownServiceRole(link.role);
+  if (role !== link.role && !canChangeRole) refuse("invalid_value", `${serviceLinkName(model.elements, link)} is a ${link.role}; it can't take these`, [link.id]);
   checkMembers(reader, ctx, link.source.positions, incoming, role);
-  const next: ServiceLink = { ...link, members: [...link.members, ...incoming.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector }))] };
+  const next: ServiceLink = { ...link, role, members: [...link.members, ...incoming.map((m): ServiceEnd => ({ elementId: m.part.id, connector: m.connector }))] };
   const working = draftElements(model.elements);
   working[link.id] = next;
   for (const m of incoming) {
@@ -575,7 +604,7 @@ function removeMembers(model: ModelState, command: Extract<ServiceLinkCommand, {
   const link = requireLink(reader, command.linkId);
   const ids = new Set(command.elementIds);
   const leaving = link.members.filter((m) => ids.has(m.elementId));
-  const missing = [...ids].filter((id) => !link.members.some((m) => m.elementId === id));
+  const missing = [...ids].filter((id) => !serviceHasMember(link, id));
   if (missing.length > 0) refuse("invalid_value", `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not on ${serviceLinkName(model.elements, link)}`, missing.map(asElementId));
   const next: ServiceLink = { ...link, members: link.members.filter((m) => !ids.has(m.elementId)) };
   const working = draftElements(model.elements);

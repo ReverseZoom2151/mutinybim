@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import {
   costReportDigest,
   elementValues,
   payloadDigest,
   pricedTakeoffToCostReport,
   priceTakeoff,
+  priceQuantityDeltas,
+  quantityDeltasBetween,
   reconcileCostReports,
   utf8Bytes,
   type Command,
@@ -14,6 +17,7 @@ import {
   type CostSourceDef,
   type ModelState,
 } from "@permitzip/bim-kernel";
+import { activePackSet } from "@permitzip/bim-kernel/packs";
 
 const FT = 304.8;
 const pt = (x: number, y: number) => ({ x: Math.round(x), y: Math.round(y) });
@@ -96,6 +100,14 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
 
   // 1. Live in-memory 5D pricing directly from the Showcase 3D model's QTO
   const livePriced = priceTakeoff(model, campusPriceBook.id, party.id, { sources: [campusPriceBook] });
+
+  // Hypothetical removal only. Measure this header without changing the campus estimate.
+  const headerId = "show-hall-supply-s1";
+  const withoutHeader = { ...model.elements };
+  delete withoutHeader[headerId];
+  const removal = quantityDeltasBetween(model.elements, withoutHeader, [headerId], { system: "firm:csi_2018" });
+  const change = priceQuantityDeltas(removal, activePackSet(), campusPriceBook.id, party.id, [campusPriceBook]);
+  const credit = change.coverage.status === "complete" && change.lines.length ? fmtUsd(change.total.minor) : "UNPRICED";
 
   const budgetWorkbookDigest = payloadDigest(utf8Bytes("campus-approved-budget-xlsx:r2"));
   const estimateWorkbookDigest = payloadDigest(utf8Bytes("campus-live-qto-priced:r5"));
@@ -203,7 +215,6 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
   };
 
   const sheetId = "sheet-g901-budget-review";
-  const p = (text: string, bold = false) => ({ runs: [{ text, bold }] });
 
   return [
     {
@@ -212,32 +223,31 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       name: "5D Cost Scope Key Plan (Unified Campus Buildings A & B)",
       viewType: "floor_plan",
       crop: { min: pt(-48 * FT, -40 * FT), max: pt(260 * FT, 108 * FT) },
-      props: { level: "Level 1", scale: 360, cutHeightMm: 1400, discipline: "architecture" },
+      props: { level: "Level 1", scale: 360, cutHeightMm: 1400, discipline: "architecture", ...CAMPUS_KEY_PLAN },
     },
     { type: "create_sheet", sheetId, number: "G-901", name: "CAMPUS 5D BUDGET & LIVE QTO ESTIMATE", discipline: "general", group: "General", sortOrder: 901 },
     { type: "place_viewport", viewportId: "vp-5d-campus-key", sheetId, viewId: "view-5d-campus-key", center: { x: 385, y: 165 } },
     {
-      type: "create_text_note",
+      type: "add_field_block",
       itemId: "note-g901-budget-review",
-      ownerId: sheetId,
+      sheetId,
       at: { x: 45, y: 268 },
-      width: 680,
       textSize: 2.35,
-      paragraphs: [
-        p("CAMPUS 5D BUDGET VS. LIVE-PRICED 3D MODEL QTO RECONCILIATION (USD — DIRECT COSTS BEFORE TAX)", true),
-        p("Trade / Building | Cost Line (CSI 2018) | Approved Budget | Live Priced QTO | Variance | Model Elements | Evidence Pin | Standing"),
-        ...report.lines.map((row) =>
-          p(
+      block: {
+        title: "CAMPUS 5D BUDGET VS. LIVE-PRICED 3D MODEL QTO RECONCILIATION (USD — DIRECT COSTS BEFORE TAX)",
+        graphics: { maxWidthMm: 380 },
+        template: [
+          "Trade / Building | Cost Line (CSI 2018) | Approved Budget | Live Priced QTO | Variance | Model Elements | Evidence Pin | Standing",
+          ...report.lines.map((row) =>
             `${row.category} | ${row.line} | ${fmtUsd(row.budget?.amount.minor)} | ${fmtUsd(row.estimate?.amount.minor)} | ${variance(row)} | ${objCount(row)} cited | ${srcPin(row)} | ${statusLabel[row.status]}`,
           ),
-        ),
-        p("Section: Live 5D Pipeline Governance Summary"),
-        p("Approved Budget | Live QTO Estimate | Live Priced Total | Pricing Coverage | Variances | Net Scope Ruling"),
-        p(
+          "Section: Live 5D Pipeline Governance Summary",
+          "Approved Budget | Live QTO Estimate | Live Priced Total | Pricing Coverage | Variances | Net Scope Ruling",
           `${report.budget.id} (${report.budget.revision}) | ${report.estimate.id} (${report.estimate.revision}) | ${fmtUsd(livePriced.total.minor)} | ${livePriced.coverage.status.toUpperCase()} (${livePriced.coverage.pricedCount} priced / ${livePriced.coverage.unpricedCount} unpriced) | ${report.overall.materialLines} | ${report.overall.netStatus === "incomplete" ? "INCOMPLETE SCOPE — NET WITHHELD" : statusLabel[report.overall.netStatus]}`,
-        ),
-        p("INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 + native class/system QTO via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling."),
-      ],
+          `Change order example — Remove chilled-water header (${removal[0]?.label ?? "quantity unavailable"}) · ${credit} · Excluded from the budget above`,
+          "INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 + native class/system QTO via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling.",
+        ].join("\n"),
+      },
     },
     // Native vector 5D Cost Comparison Bar Chart (Approved Budget vs. Live Priced QTO per trade category)
     ...(() => {

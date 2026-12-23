@@ -38,7 +38,7 @@ const NATIVE_DIAGRAM_SOURCE_RE =
   /\bdocuments\.(?:diagram|oneLine)\s*\(|viewType\s*:\s*["']diagram["']/;
 
 const NATIVE_SCHEDULE_SOURCE_RE =
-  /\bdocuments\.(?:schedule|formSchedule|placeLegend)\s*\(|\bcost\.(?:takeoff|price)\s*\(|type\s*:\s*["']add_field_block["']|viewType\s*:\s*["']schedule["']/;
+  /\bdocuments\.(?:schedule|formSchedule|staticTable|placeSpecSheet|placeLegend)\s*\(|\bcost\.(?:takeoff|price)\s*\(|type\s*:\s*["']add_field_block["']|viewType\s*:\s*["']schedule["']/;
 
 const LOOP_SOURCE_RE = /\b(?:for|while)\s*\(|\.(?:forEach|map)\s*\(/;
 
@@ -46,7 +46,7 @@ const HAND_DRAWN_SCHEMATIC_MSG =
   'Detected a hand-drawn schematic/diagram in a detail view. Prefer native live diagrams via documents.diagram(ctx, { kind: "one_line" | "air_schematic" | "hydronic_schematic" | "plumbing_riser" | "plumbing_isometric" | "lighting_controls", ... }) so diagrams stay synced with model edits and calculations (advisory — ignore for genuine custom 2D details).';
 
 const HAND_DRAWN_TABLE_MSG =
-  "Detected a hand-drafted schedule, legend, or takeoff grid built from raw lines/text. Prefer native live objects via documents.schedule, documents.formSchedule, documents.placeLegend, or cost.takeoff / cost.price so schedules, legends, and QTO stay live with the model (advisory — ignore for genuine custom 2D details).";
+  "Detected a hand-drafted schedule, legend, or takeoff grid built from raw lines/text. Prefer native live objects via documents.schedule, documents.formSchedule, documents.staticTable, documents.placeSpecSheet, documents.placeLegend, or cost.takeoff / cost.price so schedules, legends, and QTO stay live with the model (advisory — ignore for genuine custom 2D details).";
 
 function firstMatchingLine(lines: readonly string[], re: RegExp): number {
   const idx = lines.findIndex((l) => !/^\s*(\/\/|\*|\/\*)/.test(l) && re.test(l));
@@ -78,7 +78,9 @@ export function nativeFirstSourceWarnings(source: string): NativeFirstWarning[] 
     });
   }
 
-  if (!NATIVE_SCHEDULE_SOURCE_RE.test(codeOnly) && TABLE_KEYWORD_RE.test(codeOnly)) {
+  // An incidental legend/schedule reference alongside repeated linework is insufficient.
+  const hasLabels = /\b(?:drafting\.(?:text|note)|documents\.note)\s*\(|type\s*:\s*["']create_text_note["']|shape\s*:\s*["']text["']/.test(codeOnly);
+  if (hasLabels && !NATIVE_SCHEDULE_SOURCE_RE.test(codeOnly) && TABLE_KEYWORD_RE.test(codeOnly)) {
     const primitiveMatches = codeOnly.match(
       /\bdrafting\.(?:line|rect|polyline|chain|text|note)\s*\(|\bdocuments\.note\s*\(|type\s*:\s*["'](?:add_drawing_item|create_text_note)["']/g,
     );
@@ -143,21 +145,38 @@ function countAlignedTextCells(positions: readonly Point2[]): number {
   const span = Math.max(maxX - minX, maxY - minY, 1);
   const tol = Math.max(2, Math.min(25, span * 0.005));
 
-  let aligned = 0;
-  for (let i = 0; i < positions.length; i += 1) {
-    const p = positions[i];
-    if (!p) continue;
-    let sameCol = 0;
-    let sameRow = 0;
-    for (let j = 0; j < positions.length; j += 1) {
-      if (i === j) continue;
-      const q = positions[j];
-      if (!q) continue;
-      if (Math.abs(p.x - q.x) <= tol) sameCol += 1;
-      if (Math.abs(p.y - q.y) <= tol) sameRow += 1;
+  if (maxX - minX <= tol || maxY - minY <= tol) return 0;
+  // Search a sliding band on each axis. A neighbour in a row must lie
+  // in a different column, so duplicate labels cannot supply both peers.
+  const peers = (axis: keyof Point2, other: keyof Point2) => {
+    const sorted = [...positions].sort((a, b) => a[axis] - b[axis]);
+    const found = new Set<Point2>();
+    // Track the two extremes on the other axis without scanning every pair.
+    for (const sign of [1, -1]) {
+      const queue: Point2[] = [];
+      let start = 0, end = 0;
+      for (const p of sorted) {
+        let next = sorted[end];
+        while (next && next[axis] - p[axis] <= tol) {
+          let last = queue.at(-1);
+          while (queue.length > start && last && sign * (next[other] - last[other]) >= 0) {
+            queue.pop();
+            last = queue.at(-1);
+          }
+          queue.push(next);
+          next = sorted[++end];
+        }
+        let far = queue[start];
+        while (far && p[axis] - far[axis] > tol) far = queue[++start];
+        if (far && Math.abs(far[other] - p[other]) > tol) found.add(p);
+      }
     }
-    if (sameCol >= 1 && sameRow >= 1) aligned += 1;
-  }
+    return found;
+  };
+  const columns = peers("x", "y");
+  const rows = peers("y", "x");
+  let aligned = 0;
+  for (const point of columns) if (rows.has(point)) aligned++;
   return aligned;
 }
 
@@ -253,9 +272,12 @@ export function nativeFirstOutputWarnings(output: ScriptOutput): NativeFirstWarn
     }
 
     if (!warnedTable && !hasNativeScheduleOrBlock) {
-      const hasGridTable = stats.gridLineOrRectCount >= 6 && stats.textPositions.length >= 6;
-      const hasAlignedCells = countAlignedTextCells(stats.textPositions) >= 12;
-      if (hasGridTable || hasAlignedCells) {
+      // Parallel lines with a single row of labels also occur in parking and equipment plans.
+      // A named schedule can have just one column. Otherwise look for both rows and columns.
+      const cells = countAlignedTextCells(stats.textPositions);
+      const namedTable = TABLE_KEYWORD_RE.test(detailViewNames.get(ownerId) ?? "");
+      const hasGridTable = stats.gridLineOrRectCount >= 6 && stats.textPositions.length >= 6 && (namedTable || cells >= 4);
+      if (hasGridTable || cells >= 12) {
         warnedTable = true;
         out.push({
           line: 0,

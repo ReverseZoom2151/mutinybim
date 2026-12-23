@@ -1,6 +1,6 @@
 import type { PartCategory } from "../parts";
 import { readonlyElementValues, recordsOfKinds } from "../store";
-import type { BimElement, ElementId, ElementKind, ModelState, ParamValue, PartTypeElement } from "../types";
+import type { BimElement, ElementId, ElementKind, ModelState, ParamValue, PartInstance, PartTypeElement } from "../types";
 import { elementTypeValue } from "../elements/types";
 import type { ClassId, ClassIndex, ObjectClass, RecognitionCondition, Registry } from "./types";
 
@@ -280,7 +280,19 @@ function normScalar(v: Scalar): Scalar {
   return typeof v === "string" ? v.toLowerCase() : v;
 }
 
+// Only code can register a part test. A copied or serialized condition has
+// no executable behavior and cannot match by reproducing a test's name.
+const partTests = new WeakMap<RecognitionCondition, Test>();
+
+/** Refine a pack's part class using the same pure classifier as its other reads. */
+export function partRecognitionCondition(path: string, matches: (part: PartInstance, type: PartTypeElement) => boolean): RecognitionCondition {
+  const condition: RecognitionCondition = { path, op: "part_test" };
+  partTests.set(condition, (el, type) => el.kind === "part" && type !== undefined && matches(el, type));
+  return condition;
+}
+
 function compileCondition(cond: RecognitionCondition): Test {
+  if (cond.op === "part_test") return partTests.get(cond) ?? (() => false);
   const read = compileRead(cond.path);
   const wanted = cond.value;
   switch (cond.op) {
@@ -334,7 +346,10 @@ function asScalar(v: unknown): Scalar | undefined {
 function typeValue(type: PartTypeElement | undefined, name: string): ParamValue | undefined {
   if (!type) return undefined;
   const def = type.definition;
-  return def.typeValues[name] ?? def.typeParams.find((p) => p.name === name)?.default;
+  const value = def.typeValues?.[name];
+  if (value != null) return value;
+  // Older or partially loaded definitions may omit parameter collections.
+  return Array.isArray(def.typeParams) ? def.typeParams.find((p) => p?.name === name)?.default : undefined;
 }
 
 function compileRead(path: string): (el: BimElement, type: PartTypeElement | undefined, system: BimElement | undefined, coreType: BimElement | undefined) => Scalar | undefined {
@@ -345,6 +360,12 @@ function compileRead(path: string): (el: BimElement, type: PartTypeElement | und
     }
     return (_el, _type, system) => (system ? asScalar(property(system, key)) : undefined);
   }
+  // A recognised id is the result of a previous pass. Treating it as an
+  // explicit choice would cause fallback rules to undo themselves on edit.
+  if (path === "explicitClassId") return (el) => {
+    if ("classSource" in el && el.classSource === "recognised") return undefined;
+    return "classId" in el ? asScalar(el.classId) : undefined;
+  };
   if (path === "family") return (el, type) => (type ? type.definition.familyName : asScalar((el as { readonly familyName?: unknown }).familyName));
   if (path === "type") return (el, type) => (type ? type.definition.typeName : asScalar((el as { readonly typeName?: unknown }).typeName));
   if (path.startsWith("type.param.")) {
@@ -354,7 +375,7 @@ function compileRead(path: string): (el: BimElement, type: PartTypeElement | und
   if (path.startsWith("param.")) {
     const name = path.slice("param.".length);
     return (el, type, _system, coreType) => {
-      if (el.kind === "part") return asScalar(el.values[name] ?? typeValue(type, name));
+      if (el.kind === "part") return asScalar(el.values?.[name] ?? typeValue(type, name));
       // Instance over type, as every reader of a building element's values does (`elementTypeValue`).
       const typeRecord: Readonly<Record<string, BimElement>> = coreType ? { [coreType.id]: coreType } : NO_RECORD;
       return asScalar(elementTypeValue(typeRecord, el, name));
@@ -811,6 +832,15 @@ export function carryClassIndexes(from: ModelState["elements"], to: ModelState["
     if (index) holdIndex(to, registry, index.carried(to, ids));
   }
   refs.length = write;
+}
+
+/** Resolve a single subject, including its explicitly assigned class, without indexing the entire model. */
+export function directClassesOf(registry: Registry, elements: ModelState["elements"], el: BimElement): readonly ClassId[] {
+  const r = recognizerFor(registry);
+  return recognizeElement(r, el,
+    el.kind === "part" ? partTypeWithDefinition(elements[el.typeId]) : undefined,
+    r.systemClasses.size > 0 ? systemIn(elements, el) : undefined,
+    r.paramClasses.size > 0 ? coreTypeIn(elements, el) : undefined);
 }
 
 /** True when the element (and its part type, for parts) passes the class's own recognition rule. */

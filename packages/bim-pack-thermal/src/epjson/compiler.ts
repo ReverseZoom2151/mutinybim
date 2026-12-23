@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { designHumidity } from "../design-air";
 import {
   SITE_ID,
   asElementId,
   elementsOfKind,
   extractModelAnalyticalBoundaries,
+  leafSpaceIndex,
   loadAnchorOf,
   normalizeAzimuthDeg,
+  opposingFaceOverlap,
+  partitionOpposingFaces,
   parseThermalTextValue,
   payloadDigest,
   siteBarometricPressurePa,
   siteOf,
   utf8Bytes,
+  spaceLabel,
   type AnalyticalBoundaryOptions,
   type AnalyticalSubSurface,
   type AnalyticalSurface,
@@ -32,10 +37,14 @@ import {
   DEFAULT_OA_M3S_PER_M2,
   DEFAULT_OA_M3S_PER_PERSON,
   DEFAULT_OCCUPANTS_PER_M2,
+  resolveSpaceDesignOutdoorAir,
   resolveSpaceInternalLoads,
+  type GainKind,
   type LoadAssumptionSource,
   type ResolvedSpaceInternalLoads,
+  type SpaceDesignOutdoorAir,
 } from "../internal-loads";
+import { gainScheduleData, roomGainSchedulesByKind } from "../gain-schedules";
 import {
   DEFAULT_CEILING_R_SI,
   DEFAULT_EXTERIOR_WALL_R_SI,
@@ -48,6 +57,7 @@ import {
   defaultMaterialRSiForCategory,
   energyPlusRoughnessOf,
   extractMassBearingMaterialProps,
+  resolveLayerSetLayers,
   resolveSurfaceAuthoredMaterialId,
   resolveSurfaceThermalAssembly,
   resolveSurfaceThicknessMm,
@@ -69,7 +79,19 @@ import {
   type AnnualRunPeriodResult,
 } from "./annual-run-period";
 import { canonicalizeEpJson } from "./canonicalize";
+import {
+  DEFAULT_INDOOR_DESIGN_RELATIVE_HUMIDITY,
+  INDOOR_DESIGN_RH_DEHUMIDIFY_SCHEDULE,
+  INDOOR_DESIGN_RH_HUMIDIFY_SCHEDULE,
+  idealLoadsReportOutputVariables,
+  idealLoadsSystemName,
+} from "./ideal-loads-report";
+import { hvacReportOutputVariables, type HvacReportSystem } from "./hvac-report";
 import { mergeEpJsonFragments } from "./curves-and-schedules";
+import { plenumGeometry, type ReturnPlenumInput } from "./return-plenum";
+import { glazedWallFenestration, type GlazedWallFenestration } from "./glazed-wall";
+import { fitSubSurfaceToBase, type SubSurfaceFit } from "./fenestration-fit";
+import { resolveSiteClimate, type ResolvedSiteClimate } from "../climate";
 
 export { canonicalizeEpJson } from "./canonicalize";
 
@@ -93,6 +115,7 @@ export {
   extractMassBearingMaterialProps,
   resolveSpaceInternalLoads,
   resolveSurfaceAuthoredMaterialId,
+  resolveLayerSetLayers,
   resolveSurfaceThermalAssembly,
   resolveSurfaceThicknessMm,
   type EnergyPlusRoughness,
@@ -119,6 +142,8 @@ export const EPJSON_VERSION = "26.1";
 export type BuildingTerrain = "Country" | "Suburbs" | "City" | "Ocean" | "Urban";
 
 export interface EpJsonCompileOptions {
+  /** Trial envelope rate in ACH (0–50) for exposed zones. Omit to keep each space's rate. */
+  readonly infiltrationAch?: number;
   /** Override EnergyPlus `Version.version_identifier` (default `"26.1"`). */
   readonly version?: string;
   /** Building terrain roughness class (default `"Suburbs"`). */
@@ -149,6 +174,16 @@ export interface EpJsonCompileOptions {
   readonly hvacOptions?: HvacTopologyOptions;
   /** Optional annual 8,760-hr EPW run-period configuration (`RunPeriod`, `Site:Location`, monthly `Output:Meter`). */
   readonly annual?: AnnualRunPeriodOptions;
+  /**
+   * Indoor design relative humidity as a fraction in (0, 1) (default `0.5`). The
+   * ideal-loads systems dehumidify to it, so their latent cooling is the load of
+   * holding the room there, not a fixed share of the sensible load.
+   */
+  readonly indoorRelativeHumidity?: number;
+  /** Room air less supply air that EnergyPlus sizes each zone's cooling airflow on, K. Default: 12.8 °C (55 °F) supply air. */
+  readonly supplyAirDeltaTC?: number;
+  /** Supply air less room air that EnergyPlus sizes each zone's heating airflow on, K. Default: 40 °C (104 °F) supply air. */
+  readonly supplyAirHeatingDeltaTC?: number;
 }
 
 export interface EpJsonCompileCounts {
@@ -160,7 +195,47 @@ export interface EpJsonCompileCounts {
   readonly constructions: number;
 }
 
+/**
+ * A door or window the export could not write whole on one base surface: the
+ * part of an opening that crosses from one room's or wall's face onto the next
+ * (`split`), cut to fit inside its base surface (`clipped`), or with no part on
+ * it at all (no `fenestrationName`). Each row also has a line in `warnings`.
+ */
+export interface EpJsonOpeningFit {
+  readonly elementId: ElementId;
+  /** The opening's mark, else its id. */
+  readonly label: string;
+  readonly openingType: string;
+  readonly zoneName: string;
+  readonly surfaceName: string;
+  /** The FenestrationSurface:Detailed written for it; absent when no part of it fit this surface. */
+  readonly fenestrationName?: string;
+  /** Only part of the opening lies on this surface; the rest is on the next face of its wall. */
+  readonly split: boolean;
+  /** Cut by the export to fit inside its base surface (above a ceiling, past a wall's end). */
+  readonly clipped: boolean;
+  /** The whole opening as modelled, m². */
+  readonly openingAreaM2: number;
+  /** What was written on this surface, m². */
+  readonly exportedAreaM2: number;
+}
+
+/**
+ * A room split into sub-rooms (`split_space`): it keeps its own record but is
+ * not a zone. Its sub-rooms are, so its volume, loads and windows are written
+ * once, through them.
+ */
+export interface EpJsonSplitRoom {
+  readonly spaceId: ElementId;
+  /** "219 OPS OFFICE & BREAK": the room's number and name. */
+  readonly label: string;
+  /** The zones that hold it: one per sub-room in this export. */
+  readonly zoneNames: readonly string[];
+}
+
 export interface EpJsonCompileResult {
+  /** The requested envelope ACH, if any, for the design-day input receipt. */
+  readonly infiltrationAch?: number;
   readonly epJson: Record<string, unknown>;
   readonly jsonText: string;
   readonly digest: string;
@@ -170,6 +245,10 @@ export interface EpJsonCompileResult {
   readonly designConditions: readonly SiteDesignCondition[];
   readonly watchedElementIds: readonly ElementId[];
   readonly warnings: readonly string[];
+  /** Doors and windows split across wall surfaces or cut to fit theirs; never dropped silently. */
+  readonly openingFits: readonly EpJsonOpeningFit[];
+  /** Rooms split into sub-rooms, written as their sub-rooms' zones and never as a zone of their own. */
+  readonly splitRooms: readonly EpJsonSplitRoom[];
   readonly counts: EpJsonCompileCounts;
   /** Exact EnergyPlus `Construction` name emitted for each analytical surface id. */
   readonly surfaceConstructionNames: ReadonlyMap<string, string>;
@@ -177,6 +256,8 @@ export interface EpJsonCompileResult {
   readonly surfaceThermalAssemblies: ReadonlyMap<string, ResolvedSurfaceThermalAssembly>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical sub-surface id. */
   readonly subSurfaceConstructionNames: ReadonlyMap<string, string>;
+  /** Constructions with invalid glazing inputs replaced for simulation. Not evidence for a code check. */
+  readonly invalidGlazingConstructions: ReadonlySet<string>;
   /** Resolved EnergyPlus `Building.solar_distribution` mode. */
   readonly solarDistribution: "FullExterior" | "FullInteriorAndExterior";
   /** Authoritative `Building.north_axis` (deg) emitted from `SiteElement.trueNorthDeg`. */
@@ -185,6 +266,29 @@ export interface EpJsonCompileResult {
   readonly hvacTopology?: HvacTopologySummary;
   /** Annual RunPeriod & EPW digest metadata when compiled with `annual`. */
   readonly annualRunPeriod?: AnnualRunPeriodResult["runPeriod"] & { readonly epwDigest?: string };
+  /** The site's climate zone and where it came from (see `resolveSiteClimate`). */
+  readonly climate: ResolvedSiteClimate;
+  /** True when the default design days were emitted because the site has none. */
+  readonly defaultDesignDays: boolean;
+  /** `SizingPeriod:DesignDay` object name -> the site design condition it was compiled from. */
+  readonly designDayNameToConditionId: ReadonlyMap<string, string>;
+  /**
+   * The design outdoor air written for each zone's `DesignSpecification:OutdoorAir`
+   * and where it came from: the governing ventilation result (Voz) when the
+   * outdoor-air reader gives one, else the space-use rates.
+   */
+  readonly designOutdoorAir: ReadonlyMap<ElementId, SpaceDesignOutdoorAir>;
+  /** Indoor design relative humidity (fraction) the ideal-loads systems dehumidify to. */
+  readonly indoorRelativeHumidity: number;
+  /**
+   * True when the document asks EnergyPlus for each ideal-loads system's coil
+   * and outdoor-air rates at every design-day timestep, so a run's latent and
+   * ventilation loads can be read back. False for runs with real HVAC systems
+   * (`hvacMode` `"auto"` / `"detailed"`) and weather-file runs.
+   */
+  readonly coilLoadReport: boolean;
+  /** Packaged units whose coils, airflows and nodes the document asks EnergyPlus to report. Empty for ideal-loads and weather-file runs. */
+  readonly hvacReport: readonly HvacReportSystem[];
 }
 
 /** Fallback design days when a site has no authored `designConditions`. */
@@ -242,22 +346,17 @@ function sanitizeEpName(raw: string): string {
   return cleaned.length > 0 ? cleaned.slice(0, 96) : "Unnamed";
 }
 
+// EnergyPlus compares object names without regard to case. Keep the original
+// spelling in the file but reserve names in the same namespace as its reader.
 function makeUniqueName(preferred: string, used: Set<string>): string {
   const base = sanitizeEpName(preferred);
-  if (!used.has(base)) {
-    used.add(base);
-    return base;
+  let candidate = base;
+  for (let i = 2; used.has(candidate.toUpperCase()); i++) {
+    const suffix = `_${i}`;
+    candidate = base.slice(0, 100 - suffix.length) + suffix;
   }
-  for (let i = 2; i < 10_000; i++) {
-    const candidate = `${base}_${i}`;
-    if (!used.has(candidate)) {
-      used.add(candidate);
-      return candidate;
-    }
-  }
-  const fallback = `${base}_${used.size}`;
-  used.add(fallback);
-  return fallback;
+  used.add(candidate.toUpperCase());
+  return candidate;
 }
 
 /** Magnus-Tetens dew-point (°C) from dry-bulb (°C) and relative humidity fraction in (0, 1]. */
@@ -296,30 +395,33 @@ function compileDesignDay(cond: SiteDesignCondition, barometricPressurePa: numbe
     sky_clearness: roundN(cond.skyClearness ?? (winter ? 0.0 : 1.0), 3),
   };
 
-  if (cond.basis === "peak_enthalpy" && cond.enthalpyKJPerKg !== undefined) {
+  const humidity = designHumidity(cond);
+  if (humidity?.kind === "enthalpy") {
     base.humidity_condition_type = "Enthalpy";
-    base.enthalpy_at_maximum_dry_bulb = roundN(cond.enthalpyKJPerKg * 1000, 1);
-  } else if (cond.basis === "peak_dew_point" && cond.dewPointC !== undefined) {
+    base.enthalpy_at_maximum_dry_bulb = roundN(humidity.kJPerKg * 1000, 1);
+  } else if (humidity?.kind === "dew_point" || humidity?.kind === "wet_bulb") {
+    base.humidity_condition_type = humidity.kind === "dew_point" ? "DewPoint" : "WetBulb";
+    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(humidity.tempC, 2);
+  } else if (humidity?.kind === "relative_humidity") {
     base.humidity_condition_type = "DewPoint";
-    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(cond.dewPointC, 2);
-  } else if (cond.wetBulbC !== undefined) {
-    base.humidity_condition_type = "WetBulb";
-    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(cond.wetBulbC, 2);
-  } else if (cond.dewPointC !== undefined) {
-    base.humidity_condition_type = "DewPoint";
-    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(cond.dewPointC, 2);
-  } else if (cond.enthalpyKJPerKg !== undefined) {
-    base.humidity_condition_type = "Enthalpy";
-    base.enthalpy_at_maximum_dry_bulb = roundN(cond.enthalpyKJPerKg * 1000, 1);
-  } else if (cond.relativeHumidity !== undefined) {
-    base.humidity_condition_type = "DewPoint";
-    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = dewPointFromDbRh(cond.dryBulbC, cond.relativeHumidity);
+    base.wetbulb_or_dewpoint_at_maximum_dry_bulb = dewPointFromDbRh(cond.dryBulbC, humidity.fraction);
   } else {
     base.humidity_condition_type = "WetBulb";
     base.wetbulb_or_dewpoint_at_maximum_dry_bulb = roundN(winter ? cond.dryBulbC : Math.min(cond.dryBulbC - 5, 22.0), 2);
   }
 
   return base;
+}
+
+/** A clipped wall can start at any vertex. Rotate its counterclockwise
+ * loop to the start of its bottom edge for the EnergyPlus geometry rule.
+ * The order of the points around the face and their coordinates never change. */
+function lowerLeftFirst(ring: readonly Vec3[]): readonly Vec3[] {
+  let low = Infinity;
+  for (const point of ring) low = Math.min(low, point[2]);
+  const start = ring.findIndex((point, i) => Math.abs(point[2] - low) < 1e-3 &&
+    Math.abs((ring[(i + 1) % ring.length]?.[2] ?? Infinity) - low) < 1e-3);
+  return start > 0 ? [...ring.slice(start), ...ring.slice(0, start)] : ring;
 }
 
 function verticesToEpJson(verticesMm: readonly Vec3[]): Array<{
@@ -381,6 +483,7 @@ interface MaterialRegistry {
   readonly constructions: Record<string, Record<string, unknown>>;
   readonly warnings: string[];
   readonly warnedLegacyKeys: Set<string>;
+  readonly invalidGlazingConstructions: Set<string>;
 }
 
 function createMaterialRegistry(warnings: string[]): MaterialRegistry {
@@ -462,6 +565,7 @@ function createMaterialRegistry(warnings: string[]): MaterialRegistry {
     constructions,
     warnings,
     warnedLegacyKeys: new Set<string>(),
+    invalidGlazingConstructions: new Set<string>(),
   };
 }
 
@@ -513,13 +617,27 @@ function resolveSurfaceConstruction(
 
   if (resolved.layers.length > 0 && !reg.constructions[resolved.constructionName]) {
     const entry: Record<string, unknown> = { outside_layer: resolved.layers[0]!.epMaterialName };
-    for (let i = 1; i < Math.min(resolved.layers.length, 10); i++) {
+    for (let i = 1; i < resolved.layers.length; i++) {
       entry[`layer_${i + 1}`] = resolved.layers[i]!.epMaterialName;
     }
     reg.constructions[resolved.constructionName] = entry;
   }
 
   return resolved;
+}
+
+/** The same construction seen from its other side. One that reads the same both ways keeps its name. */
+function reversedConstruction(reg: MaterialRegistry, name: string): string {
+  const own = reg.constructions[name];
+  if (!own) return name;
+  const layers = Object.entries(own)
+    .map(([key, material]) => ({ at: key === "outside_layer" ? 1 : Number(key.slice("layer_".length)), material }))
+    .sort((a, b) => a.at - b.at)
+    .map((l) => l.material);
+  if (layers.every((m, i) => m === layers[layers.length - 1 - i])) return name;
+  const reversed = `${name}_Reversed`;
+  reg.constructions[reversed] ??= Object.fromEntries([...layers].reverse().map((m, i) => [i === 0 ? "outside_layer" : `layer_${i + 1}`, m]));
+  return reversed;
 }
 
 function resolveSubSurfaceConstruction(
@@ -566,28 +684,71 @@ function resolveSubSurfaceConstruction(
     return "Const_Door_Default";
   }
 
-  const uSi = uParsed.parsedNumericSi !== undefined && uParsed.parsedNumericSi > 0 ? roundN(uParsed.parsedNumericSi, 3) : DEFAULT_WINDOW_U_SI;
-  const shgc = shgcParsed.parsedNumericSi !== undefined && shgcParsed.parsedNumericSi > 0 && shgcParsed.parsedNumericSi <= 1 ? roundN(shgcParsed.parsedNumericSi, 3) : DEFAULT_WINDOW_SHGC;
+  return simpleGlazingConstruction(reg, sub.elementId, {
+    uSi: uParsed.parsedNumericSi ?? DEFAULT_WINDOW_U_SI,
+    shgc: shgcParsed.parsedNumericSi ?? DEFAULT_WINDOW_SHGC,
+    ...(shgcParsed.source === "unparseable_text" ? { invalidShgc: shgcParsed.originalText ?? "unknown" } : {}),
+  });
+}
 
-  if (uSi === DEFAULT_WINDOW_U_SI && shgc === DEFAULT_WINDOW_SHGC) {
+/** Keep the solver input and construction identity at source precision. EnergyPlus 26.1
+ * WindowMaterial:SimpleGlazingSystem requires both solar and visible fractions strictly inside (0, 1). */
+function simpleGlazingConstruction(
+  reg: MaterialRegistry,
+  source: string,
+  input: {
+    readonly uSi: number;
+    readonly shgc: number;
+    readonly visibleTransmittance?: number;
+    readonly invalidShgc?: number | string;
+    readonly invalidVt?: number;
+  },
+): string {
+  const { uSi } = input;
+  const invalidShgc = input.invalidShgc ?? (input.shgc > 0 && input.shgc < 1 ? undefined : input.shgc);
+  const shgc = invalidShgc === undefined ? input.shgc : DEFAULT_WINDOW_SHGC;
+  const inferredVt = Math.min(0.85, Math.max(0.2, shgc * 1.45));
+  const vt = input.visibleTransmittance ?? inferredVt;
+  const invalidVt = input.invalidVt ?? (vt > 0 && vt < 1 ? undefined : vt);
+  const visible = invalidVt === undefined ? vt : inferredVt;
+  const fallback = invalidShgc !== undefined || invalidVt !== undefined;
+  if (invalidShgc !== undefined) {
+    reg.warnings.push(`Glazing ${source}: SHGC ${invalidShgc} must be greater than 0 and less than 1. EnergyPlus uses ${shgc} for simulation only.`);
+  }
+  if (invalidVt !== undefined) {
+    reg.warnings.push(`Glazing ${source}: visible transmittance ${invalidVt} must be greater than 0 and less than 1. EnergyPlus uses ${visible} for simulation only.`);
+  }
+  if (!fallback && input.visibleTransmittance === undefined && uSi === DEFAULT_WINDOW_U_SI && shgc === DEFAULT_WINDOW_SHGC) {
     return "Const_Window_Default";
   }
 
-  const tag = `U${String(uSi).replace(".", "_")}_S${String(shgc).replace(".", "_")}`;
+  // Never share a fallback with a verified input. Equal U and SHGC may still have different optical properties.
+  const tag = `U${uSi}_S${shgc}${visible === inferredVt ? "" : `_V${visible}`}${fallback ? "_Fallback" : ""}`.replace(/\./g, "_");
   const matName = `Glazing_${tag}`;
   const constName = `Const_Window_${tag}`;
   if (!reg.simpleGlazing[matName]) {
-    reg.simpleGlazing[matName] = {
-      u_factor: uSi,
-      solar_heat_gain_coefficient: shgc,
-      visible_transmittance: roundN(Math.min(0.85, Math.max(0.2, shgc * 1.45)), 3),
-    };
-  }
-  if (!reg.constructions[constName]) {
+    reg.simpleGlazing[matName] = { u_factor: uSi, solar_heat_gain_coefficient: shgc, visible_transmittance: visible };
     reg.constructions[constName] = { outside_layer: matName };
   }
+  if (fallback) reg.invalidGlazingConstructions.add(constName);
   return constName;
 }
+
+/** No-mass construction carrying a glass wall's U-value when it cannot hold a window object. */
+function glazedWallOpaqueConstruction(reg: MaterialRegistry, fen: GlazedWallFenestration): string {
+  const rSi = roundN(Math.max(0.05, 1 / fen.uSi - R_AIR_FILMS_SI), 3);
+  const tag = String(rSi).replace(".", "_");
+  const matName = `Mat_GlazedWall_NoMass_R${tag}`;
+  const constName = `Const_GlazedWall_NoMass_R${tag}`;
+  if (!reg.noMass[matName]) {
+    reg.noMass[matName] = { roughness: "VerySmooth", thermal_resistance: rSi, thermal_absorptance: 0.84, solar_absorptance: 0.3, visible_absorptance: 0.3 };
+  }
+  if (!reg.constructions[constName]) reg.constructions[constName] = { outside_layer: matName };
+  return constName;
+}
+
+/** Share of a glass wall's polygon emitted as its window (linear scale about the centroid). */
+const GLAZED_WALL_WINDOW_LINEAR_SCALE = 0.99;
 
 interface PendingSurface {
   readonly name: string;
@@ -596,6 +757,58 @@ interface PendingSurface {
   readonly surface: AnalyticalSurface;
   readonly constructionName: string;
   readonly centroid: Vec3;
+  /** Set for a glass wall emitted as a host wall carrying one window of the glazing's U and SHGC. */
+  readonly glazedWindow?: { readonly constructionName: string };
+}
+
+/** Recover only a single unambiguous shared wall. The two air volumes and
+ * winding stay on their original planes. The balance is not assumed outdoors. */
+function partialWall(model: ModelState, a: AnalyticalSurface, b: AnalyticalSurface) {
+  if (a.category !== "interior_wall" || b.category !== "interior_wall" ||
+      a.adjacency.kind !== "surface" || b.adjacency.kind !== "surface" ||
+      a.glazedWall || b.glazedWall || a.sourceElementId !== b.sourceElementId ||
+      a.subSurfaces.length !== b.subSurfaces.length) return null;
+  const split = partitionOpposingFaces(a.verticesMm, b.verticesMm);
+  if (!split || split.areaM2 < 1e-4 || split.separationMm < -1e-3) return null;
+  if (split.separationMm > 1e-3) {
+    const host = a.sourceElementId && model.elements[a.sourceElementId];
+    if (!host || host.kind !== "wall" || Math.abs(host.thickness - split.separationMm) > 1) return null;
+  }
+  // An opening crossing the seam cannot be modelled on an adiabatic
+  // remainder. Keep the refusal instead of deleting or shrinking any door.
+  const other = new Map(b.subSurfaces.map(s => [s.elementId, s]));
+  if (other.size !== b.subSurfaces.length) return null;
+  for (const sub of a.subSurfaces) {
+    const mate = other.get(sub.elementId);
+    if (!mate || !sub.withinHostBounds || !mate.withinHostBounds || sub.overlapsSiblingIds.length || mate.overlapsSiblingIds.length ||
+        sub.openingType !== mate.openingType || sub.role !== mate.role ||
+        fitSubSurfaceToBase(split.first.common, sub.verticesMm).kind !== "inside" ||
+        fitSubSurfaceToBase(split.second.common, mate.verticesMm).kind !== "inside") return null;
+    const overlap = opposingFaceOverlap(sub.verticesMm, mate.verticesMm);
+    if (!overlap?.coversSmaller || Math.abs(sub.grossAreaM2 - overlap.areaM2) > 1e-7 ||
+        Math.abs(mate.grossAreaM2 - overlap.areaM2) > 1e-7) return null;
+    other.delete(sub.elementId);
+  }
+  const valid = (s: AnalyticalSurface, parts: typeof split.first) => {
+    const area = parts.remainder.reduce((sum, p) => sum + p.areaM2, split.areaM2);
+    return parts.remainder.every(p => p.areaM2 >= 1e-4) && Math.abs(area - s.grossAreaM2) < 1e-7 &&
+      split.areaM2 > s.grossAreaM2 - s.netAreaM2;
+  };
+  if (!valid(a, split.first) || !valid(b, split.second) || !(split.first.remainder.length || split.second.remainder.length)) return null;
+  return split;
+}
+
+/** EnergyPlus 26.1 SurfaceGeometry.cc compares reciprocal net areas in both
+ * directions. With unit zone multipliers, the smaller face sets the 2% limit. */
+function interzoneAreaMismatch(a: AnalyticalSurface, b: AnalyticalSurface): boolean {
+  const limit = Math.min(a.netAreaM2, b.netAreaM2) * 1.02;
+  // The kernel deducts the sum of opening areas from the gross face. After
+  // subtraction, rounding error scales with the operands, not the remainder.
+  // Allow one machine epsilon per term, without a physical area tolerance.
+  const roundoff = Number.EPSILON * (
+    limit + a.grossAreaM2 * a.subSurfaces.length + b.grossAreaM2 * b.subSurfaces.length
+  );
+  return Math.max(a.netAreaM2, b.netAreaM2) - limit > roundoff;
 }
 
 function collectWatchedElementIds(
@@ -636,15 +849,29 @@ function collectWatchedElementIds(
  * air, and IdealLoadsAirSystem sizing definitions.
  */
 export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptions = {}): EpJsonCompileResult {
+  const { infiltrationAch } = opts;
+  if (infiltrationAch !== undefined && (!Number.isFinite(infiltrationAch) || infiltrationAch < 0 || infiltrationAch > 50)) {
+    throw new RangeError("Set infiltrationAch to a number from 0 to 50 air changes per hour.");
+  }
+  const indoorRelativeHumidity = opts.indoorRelativeHumidity ?? DEFAULT_INDOOR_DESIGN_RELATIVE_HUMIDITY;
+  if (!Number.isFinite(indoorRelativeHumidity) || indoorRelativeHumidity <= 0 || indoorRelativeHumidity >= 1) {
+    throw new RangeError("Set indoorRelativeHumidity to a fraction between 0 and 1, such as 0.5 for 50 %.");
+  }
   const warnings: string[] = [];
   const rawBoundaries = extractModelAnalyticalBoundaries(model, {
     ...(opts.materialLayerSets ? { materialLayerSets: opts.materialLayerSets } : {}),
     ...(opts.linked ? { linked: opts.linked } : {}),
   });
 
-  const filteredSpaces = opts.levelId
-    ? rawBoundaries.spaces.filter((s) => s.levelId === opts.levelId)
-    : rawBoundaries.spaces;
+  // A plenum sits on a ceiling level of its own, over the rooms of the level asked for.
+  const plenums = plenumGeometry(model, rawBoundaries);
+  const { boundaries } = plenums;
+  const onLevel = new Set(rawBoundaries.spaces.filter((s) => !opts.levelId || s.levelId === opts.levelId).map((s) => s.spaceId));
+  const overLevel = new Set(
+    rawBoundaries.spaces.flatMap((s) => (onLevel.has(s.spaceId) ? s.surfaces.flatMap((f) => (f.adjacency.kind === "surface" ? [f.adjacency.adjacentSpaceId] : [])) : [])),
+  );
+  const filteredSpaces = boundaries.spaces.filter((s) => onLevel.has(s.spaceId) || (s.spaceRole === "plenum" && overLevel.has(s.spaceId)));
+  warnings.push(...plenums.warnings);
 
   const site = siteOf(model);
   const barometricPa = siteBarometricPressurePa(site);
@@ -669,15 +896,22 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
   const designConditions: readonly SiteDesignCondition[] =
     site.designConditions && site.designConditions.length > 0 ? site.designConditions : DEFAULT_DESIGN_CONDITIONS;
-  if (!site.designConditions || site.designConditions.length === 0) {
-    warnings.push("Site has no authored designConditions; emitted default summer and winter SizingPeriod:DesignDay objects.");
+  const climate = resolveSiteClimate(model);
+  if (climate.warning) warnings.push(climate.warning);
+  const defaultDesignDays = !site.designConditions || site.designConditions.length === 0;
+  if (defaultDesignDays) {
+    warnings.push(
+      `DEFAULT DESIGN DAYS: the site has no designConditions, so the generic design days (summer 33.3 °C / 92 °F dry bulb, winter -10 °C / 14 °F) are emitted. They are not for this site's climate (zone ${climate.climateZone}, ${climate.source.replace(/_/g, " ")}); sized heating and cooling loads follow them, not the site. Add site.designConditions from the ASHRAE climatic design conditions for the nearest station.`,
+    );
   }
 
   const designDayObjects: Record<string, Record<string, unknown>> = {};
   const usedDesignDayNames = new Set<string>();
+  const designDayNameToConditionId = new Map<string, string>();
   for (const cond of designConditions) {
     const ddName = makeUniqueName(cond.label ? `${cond.id} - ${cond.label}` : cond.id, usedDesignDayNames);
     designDayObjects[ddName] = compileDesignDay(cond, barometricPa);
+    designDayNameToConditionId.set(ddName, cond.id);
   }
 
   const matReg = createMaterialRegistry(warnings);
@@ -690,12 +924,32 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const equipObj: Record<string, Record<string, unknown>> = {};
   const infiltrationObj: Record<string, Record<string, unknown>> = {};
   const dsoaObj: Record<string, Record<string, unknown>> = {};
+  const humidistatObj: Record<string, Record<string, unknown>> = {};
+  const designOutdoorAir = new Map<ElementId, SpaceDesignOutdoorAir>();
   const sizingZoneObj: Record<string, Record<string, unknown>> = {};
   const idealLoadsObj: Record<string, Record<string, unknown>> = {};
   const equipListObj: Record<string, Record<string, unknown>> = {};
   const equipConnObj: Record<string, Record<string, unknown>> = {};
   const hvacZoneInputs: HvacTopologyZoneInput[] = [];
+  const returnPlenums: ReturnPlenumInput[] = [];
   const thermostatObj: Record<string, Record<string, unknown>> = {};
+  // People, lights and equipment follow the room's hours, else the unit that serves it.
+  const roomGains = roomGainSchedulesByKind(model);
+  warnings.push(...roomGains.warnings);
+  const gainSchedulesObj: Record<string, Record<string, unknown>> = {};
+  const gainScheduleNames = new Map<string, string>();
+  const usedGainNames = new Set<string>(["InternalGains_DesignDay".toUpperCase()]);
+  const gainScheduleName = (kind: GainKind, spaceId: ElementId): string => {
+    const room = roomGains[kind].bySpace.get(spaceId);
+    if (!room) return "InternalGains_DesignDay";
+    let name = gainScheduleNames.get(room.key);
+    if (!name) {
+      name = makeUniqueName(`InternalGains_${room.key}`, usedGainNames);
+      gainScheduleNames.set(room.key, name);
+      gainSchedulesObj[name] = { schedule_type_limits_name: "Fraction", data: gainScheduleData(room) };
+    }
+    return name;
+  };
   const extraSchedulesObj: Record<string, Record<string, unknown>> = {};
   const dualSetpointObj: Record<string, Record<string, unknown>> = {
     DualSetpoint_Default: {
@@ -722,8 +976,12 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   for (const sp of sortedSpaces) {
     const rawZoneLabel = sp.spaceNumber ? `Zone_${sp.spaceNumber}_${sp.spaceId}` : `Zone_${sp.spaceId}`;
     const zoneName = makeUniqueName(rawZoneLabel, usedZoneNames);
-    spaceToZoneName.set(sp.spaceId, zoneName);
-    zoneNameToSpaceId.set(zoneName, sp.spaceId);
+    // A plenum is a zone in the document but no room: it has no loads of its own to size or read back.
+    const isPlenum = sp.spaceRole === "plenum";
+    if (!isPlenum) {
+      spaceToZoneName.set(sp.spaceId, zoneName);
+      zoneNameToSpaceId.set(zoneName, sp.spaceId);
+    }
 
     zonesObj[zoneName] = {
       direction_of_relative_north: 0,
@@ -734,6 +992,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       ceiling_height: roundN(sp.verticalBounds.heightMm / 1000, 4),
       volume: roundN(Math.max(0.01, sp.volumeM3), 4),
       floor_area: roundN(Math.max(0.01, sp.floorAreaM2), 4),
+      ...(isPlenum ? { part_of_total_floor_area: "No" } : {}),
     };
 
     const list: PendingSurface[] = [];
@@ -745,7 +1004,21 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       }
       const surfName = makeUniqueName(`${zoneName}_${s.id}`, usedSurfaceNames);
       const resolvedAssembly = resolveSurfaceConstruction(matReg, model, s, opts.materialLayerSets);
-      const constructionName = resolvedAssembly.constructionName;
+      let constructionName = resolvedAssembly.constructionName;
+      let glazedWindow: PendingSurface["glazedWindow"];
+      if (s.glazedWall && s.category === "exterior_wall" && s.adjacency.kind === "outside") {
+        // A glass wall is fenestration: one window of its U/SHGC fills the wall, or, where
+        // EnergyPlus cannot take a window, the wall carries the glazing's U without solar gain.
+        const fen = glazedWallFenestration(model, s);
+        if (s.verticesMm.length <= 4 && s.subSurfaces.length === 0) {
+          glazedWindow = { constructionName: simpleGlazingConstruction(matReg, s.sourceElementId ?? s.id, fen) };
+        } else {
+          constructionName = glazedWallOpaqueConstruction(matReg, fen);
+          warnings.push(
+            `Glass wall surface ${s.id} has ${s.verticesMm.length} vertices${s.subSurfaces.length > 0 ? " and hosted openings" : ""}; EnergyPlus windows take at most 4 vertices and no nested openings, so it is modelled as an opaque wall of the glazing U-value (${roundN(fen.uSi, 3)} W/m²·K) with no solar gain.`,
+          );
+        }
+      }
       surfaceConstructionNames.set(s.id, constructionName);
       surfaceThermalAssemblies.set(s.id, resolvedAssembly);
       const pending: PendingSurface = {
@@ -755,6 +1028,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         surface: s,
         constructionName,
         centroid: centroidMm(s.verticesMm),
+        ...(glazedWindow ? { glazedWindow } : {}),
       };
       pendingSurfaces.push(pending);
       list.push(pending);
@@ -765,39 +1039,43 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     const spaceEl = model.elements[sp.spaceId];
     if (spaceEl?.kind === "space") {
       const hasExteriorExposure = sp.surfaces.some((s) => s.adjacency.kind === "outside");
-      const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure });
+      const loads = resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2, { hasExteriorExposure, infiltrationAch });
+      const { people, lighting, equipment, problems } = loads.gains;
+      warnings.push(...problems.map((p) => `${spaceLabel(spaceEl)}: ${p}`));
       if (loads.occupants > 0) {
+        const activityName = `Activity_${people.heatW.value}W`;
+        extraSchedulesObj[activityName] = { schedule_type_limits_name: "ActivityLevel", hourly_value: people.heatW.value };
         peopleObj[`People_${zoneName}`] = {
           zone_or_zonelist_or_space_or_spacelist_name: zoneName,
-          number_of_people_schedule_name: "InternalGains_DesignDay",
+          number_of_people_schedule_name: gainScheduleName("people", sp.spaceId),
           number_of_people_calculation_method: "People",
           number_of_people: loads.occupants,
-          fraction_radiant: 0.3,
-          sensible_heat_fraction: "Autocalculate",
-          activity_level_schedule_name: "Activity_Office",
+          fraction_radiant: people.radiantFraction.value,
+          sensible_heat_fraction: people.sensibleFraction.value ?? "Autocalculate",
+          activity_level_schedule_name: activityName,
         };
       }
       if (loads.lightingW > 0) {
         lightsObj[`Lights_${zoneName}`] = {
           zone_or_zonelist_or_space_or_spacelist_name: zoneName,
-          schedule_name: "InternalGains_DesignDay",
+          schedule_name: gainScheduleName("lighting", sp.spaceId),
           design_level_calculation_method: "LightingLevel",
           lighting_level: loads.lightingW,
-          return_air_fraction: 0.0,
-          fraction_radiant: 0.42,
-          fraction_visible: 0.18,
+          return_air_fraction: lighting.returnFraction.value,
+          fraction_radiant: lighting.radiantFraction.value,
+          fraction_visible: lighting.visibleFraction.value,
           fraction_replaceable: 1.0,
         };
       }
       if (loads.equipmentW > 0) {
         equipObj[`Equip_${zoneName}`] = {
           zone_or_zonelist_or_space_or_spacelist_name: zoneName,
-          schedule_name: "InternalGains_DesignDay",
+          schedule_name: gainScheduleName("equipment", sp.spaceId),
           design_level_calculation_method: "EquipmentLevel",
           design_level: loads.equipmentW,
-          fraction_latent: 0.0,
-          fraction_radiant: 0.3,
-          fraction_lost: 0.0,
+          fraction_latent: equipment.latentFraction.value,
+          fraction_radiant: equipment.radiantFraction.value,
+          fraction_lost: equipment.ventedFraction.value,
         };
       }
       if (loads.infiltrationAch > 0) {
@@ -813,21 +1091,38 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         };
       }
 
+      if (isPlenum) {
+        // Its room air node comes from the return path, so it needs no equipment connections of its own.
+        const roomSpaceIds = plenums.roomsUnder.get(sp.spaceId) ?? [];
+        if (roomSpaceIds.length > 0) returnPlenums.push({ plenumSpaceId: sp.spaceId, zoneName, label: `${sp.spaceNumber} ${sp.spaceName}`.trim() || sp.spaceId, roomSpaceIds });
+        continue;
+      }
+
+      // One design outdoor air for every load path: the governing ventilation result (Voz)
+      // when the outdoor-air reader has one, else the space-use people and area rates.
+      const resolvedOutdoorAir = resolveSpaceDesignOutdoorAir(model, sp.spaceId, loads);
+      const flowPerZone = resolvedOutdoorAir.source === "ventilation_calc" || resolvedOutdoorAir.source === "load_point";
+      // The figure on record is the one written into the document.
+      const outdoorAir = flowPerZone ? { ...resolvedOutdoorAir, m3PerS: roundN(resolvedOutdoorAir.m3PerS, 6) } : resolvedOutdoorAir;
+      designOutdoorAir.set(sp.spaceId, outdoorAir);
       const dsoaName = `DSOA_${zoneName}`;
-      dsoaObj[dsoaName] = {
-        outdoor_air_method: "Sum",
-        outdoor_air_flow_per_person: loads.oaPerPersonM3PerS,
-        outdoor_air_flow_per_zone_floor_area: loads.oaPerAreaM3PerSM2,
-      };
+      dsoaObj[dsoaName] =
+        flowPerZone
+          ? { outdoor_air_method: "Flow/Zone", outdoor_air_flow_per_zone: outdoorAir.m3PerS }
+          : {
+              outdoor_air_method: "Sum",
+              outdoor_air_flow_per_person: loads.oaPerPersonM3PerS,
+              outdoor_air_flow_per_zone_floor_area: loads.oaPerAreaM3PerSM2,
+            };
 
       sizingZoneObj[`SizingZone_${zoneName}`] = {
         zone_or_zonelist_name: zoneName,
-        zone_cooling_design_supply_air_temperature_input_method: "SupplyAirTemperature",
+        zone_cooling_design_supply_air_temperature_input_method: opts.supplyAirDeltaTC !== undefined ? "TemperatureDifference" : "SupplyAirTemperature",
         zone_cooling_design_supply_air_temperature: 12.8,
-        zone_cooling_design_supply_air_temperature_difference: 11.1,
-        zone_heating_design_supply_air_temperature_input_method: "SupplyAirTemperature",
+        zone_cooling_design_supply_air_temperature_difference: opts.supplyAirDeltaTC ?? 11.1,
+        zone_heating_design_supply_air_temperature_input_method: opts.supplyAirHeatingDeltaTC !== undefined ? "TemperatureDifference" : "SupplyAirTemperature",
         zone_heating_design_supply_air_temperature: 40.0,
-        zone_heating_design_supply_air_temperature_difference: 18.9,
+        zone_heating_design_supply_air_temperature_difference: opts.supplyAirHeatingDeltaTC ?? 18.9,
         zone_cooling_design_supply_air_humidity_ratio: 0.0085,
         zone_heating_design_supply_air_humidity_ratio: 0.008,
         design_specification_outdoor_air_object_name: dsoaName,
@@ -844,7 +1139,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         ...(loads.heatingSetpointC !== undefined ? { heatingSetpointC: loads.heatingSetpointC } : {}),
       });
 
-      const idealName = `IdealLoads_${zoneName}`;
+      const idealName = idealLoadsSystemName(zoneName);
       const supplyNode = `${zoneName}_SupplyNode`;
       const airNode = `${zoneName}_AirNode`;
       const returnNode = `${zoneName}_ReturnNode`;
@@ -866,6 +1161,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         demand_controlled_ventilation_type: "None",
         outdoor_air_economizer_type: "NoEconomizer",
         heat_recovery_type: "None",
+      };
+      humidistatObj[`Humidistat_${zoneName}`] = {
+        zone_name: zoneName,
+        humidifying_relative_humidity_setpoint_schedule_name: INDOOR_DESIGN_RH_HUMIDIFY_SCHEDULE,
+        dehumidifying_relative_humidity_setpoint_schedule_name: INDOOR_DESIGN_RH_DEHUMIDIFY_SCHEDULE,
       };
 
       equipListObj[equipListName] = {
@@ -916,6 +1216,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
 
   // Pair reciprocal inter-zone surfaces before writing BuildingSurface:Detailed
   const pairedPartner = new Map<string, string>();
+  const conflicts = new Map<string, { partner: string; reason: string }>();
   for (const ps of pendingSurfaces) {
     if (pairedPartner.has(ps.name)) continue;
     if (ps.surface.adjacency.kind !== "surface" && ps.surface.adjacency.kind !== "air_boundary") continue;
@@ -937,6 +1238,25 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       const opposing = dot3(ps.surface.normal, cand.surface.normal) < -0.85;
       const d = dist3(ps.centroid, cand.centroid);
       if (sameSource || (opposing && d < 600)) {
+        if (interzoneAreaMismatch(ps.surface, cand.surface)) {
+          if (!conflicts.has(ps.name)) conflicts.set(ps.name, {
+            partner: cand.name,
+            reason: `Interzone areas differ by more than 2% for ${ps.name} (${roundN(ps.surface.netAreaM2, 4)} m²) and ${cand.name} (${roundN(cand.surface.netAreaM2, 4)} m²).`,
+          });
+          continue;
+        }
+        // Equal areas or a shared host cannot prove that the faces align.
+        // Allow the smaller face to be fully contained at the 2% limit.
+        const overlap = opposingFaceOverlap(ps.surface.verticesMm, cand.surface.verticesMm);
+        if (!overlap?.coversSmaller) {
+          if (!conflicts.has(ps.name)) conflicts.set(ps.name, {
+            partner: cand.name,
+            reason: overlap
+              ? `Interzone faces ${ps.name} and ${cand.name} overlap by only ${roundN(overlap.areaM2, 4)} m² of the smaller ${roundN(Math.min(ps.surface.grossAreaM2, cand.surface.grossAreaM2), 4)} m² face.`
+              : `Interzone faces ${ps.name} and ${cand.name} do not face each other in parallel planes.`,
+          });
+          continue;
+        }
         if (d < bestDist) {
           bestDist = d;
           best = cand;
@@ -947,6 +1267,72 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       pairedPartner.set(ps.name, best.name);
       pairedPartner.set(best.name, ps.name);
     }
+  }
+
+  // The initial matching pass preserves existing reciprocal pairs. Do not
+  // infer one-to-many boundaries or choose an arbitrary overlapping neighbour.
+  if (conflicts.size) {
+    const wallNames = new Map(pendingSurfaces.map(ps => [ps.name, ps]));
+    const splitByName = new Map<string, PendingSurface>();
+    const remainders: PendingSurface[] = [];
+    for (const [name, conflict] of conflicts) {
+      const ps = wallNames.get(name);
+      const mate = wallNames.get(conflict.partner);
+      if (!ps || !mate || pairedPartner.has(name) || pairedPartner.has(mate.name) || conflicts.get(mate.name)?.partner !== name) continue;
+      const unique = (from: PendingSurface, to: PendingSurface) => !pendingBySpace.get(to.spaceId)?.some(other =>
+        other !== to && other.surface.adjacency.kind === "surface" && other.surface.adjacency.adjacentSpaceId === from.spaceId);
+      if (!unique(ps, mate) || !unique(mate, ps)) continue;
+      const parts = partialWall(model, ps.surface, mate.surface);
+      if (!parts) continue;
+      const assign = (item: PendingSurface, side: typeof parts.first, areaM2: number) => {
+        const original = item.surface;
+        const common = { ...original, verticesMm: side.common, grossAreaM2: areaM2, netAreaM2: areaM2 - (original.grossAreaM2 - original.netAreaM2) };
+        splitByName.set(item.name, { ...item, surface: common, centroid: centroidMm(side.common) });
+        for (const [i, patch] of side.remainder.entries()) {
+          const id = `${original.id}:unmatched:${i + 1}`;
+          const piece: AnalyticalSurface = {
+            ...original, id, verticesMm: patch.vertices, adjacency: { kind: "adiabatic" },
+            grossAreaM2: patch.areaM2, netAreaM2: patch.areaM2, subSurfaces: [],
+          };
+          surfaceConstructionNames.set(id, item.constructionName);
+          const assembly = surfaceThermalAssemblies.get(original.id);
+          if (assembly) surfaceThermalAssemblies.set(id, assembly);
+          remainders.push({ ...item, surface: piece, name: makeUniqueName(`${item.name}_unmatched_${i + 1}`, usedSurfaceNames), centroid: centroidMm(patch.vertices) });
+        }
+      };
+      assign(ps, parts.first, parts.areaM2);
+      assign(mate, parts.second, parts.areaM2);
+      pairedPartner.set(name, mate.name);
+      pairedPartner.set(mate.name, name);
+      const rest = ps.surface.grossAreaM2 + mate.surface.grossAreaM2 - 2 * parts.areaM2;
+      warnings.unshift(`Partial wall between ${ps.name} and ${mate.name}. Heat transfer uses the shared ${roundN(parts.areaM2, 4)} m² gross area. Loads are incomplete. The remaining ${roundN(rest, 4)} m² is adiabatic. Verify those boundaries before sizing equipment.`);
+    }
+    for (const [i, ps] of pendingSurfaces.entries()) pendingSurfaces[i] = splitByName.get(ps.name) ?? ps;
+    pendingSurfaces.push(...remainders);
+  }
+
+  // One floor, ceiling or partition is one assembly seen from two rooms. EnergyPlus stops unless
+  // the second face lists the first one's layers in reverse, so a pair is written from one side.
+  const spaceById = new Map(sortedSpaces.map((s) => [s.spaceId, s]));
+  /** The side whose assembly the pair keeps: a stated one, else a plenum's ceiling, else the floor. */
+  const pairRank = (ps: PendingSurface): number => {
+    const stated = surfaceThermalAssemblies.get(ps.surface.id)?.thermalMassMode !== "default" ? 4 : 0;
+    const adjacentId = ps.surface.adjacency.kind === "surface" ? ps.surface.adjacency.adjacentSpaceId : undefined;
+    const underPlenum = ps.surface.category === "ceiling" && adjacentId !== undefined && spaceById.get(adjacentId)?.spaceRole === "plenum";
+    return stated + (underPlenum ? 2 : ps.surface.category === "floor_interior" ? 1 : 0);
+  };
+  const pendingByName = new Map(pendingSurfaces.map((ps) => [ps.name, ps]));
+  const pairedConstruction = new Map<string, string>();
+  for (const ps of pendingSurfaces) {
+    const other = pendingByName.get(pairedPartner.get(ps.name) ?? "");
+    if (!other || pairedConstruction.has(ps.name)) continue;
+    const [kept, second] = pairRank(other) > pairRank(ps) ? [other, ps] : [ps, other];
+    const reversed = reversedConstruction(matReg, kept.constructionName);
+    pairedConstruction.set(kept.name, kept.constructionName);
+    pairedConstruction.set(second.name, reversed);
+    surfaceConstructionNames.set(second.surface.id, reversed);
+    const assembly = surfaceThermalAssemblies.get(kept.surface.id);
+    if (assembly) surfaceThermalAssemblies.set(second.surface.id, { ...assembly, constructionName: reversed, layers: [...assembly.layers].reverse(), warnings: [] });
   }
 
   // First pass: resolve each pending surface's final EnergyPlus boundary condition and
@@ -967,9 +1353,56 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   // Map `surfaceName::elementId` -> pre-allocated fenestration name for reciprocal interzone pairing.
   const subNameBySurfaceAndElement = new Map<string, string>();
   const pendingSubNames = new Map<string, Map<string, string>>();
+  const subFits = new Map<string, SubSurfaceFit>();
+  const openingFits: EpJsonOpeningFit[] = [];
+  const recordOpeningFit = (ps: PendingSurface, sub: AnalyticalSubSurface, fit: SubSurfaceFit, fenName: string | undefined): void => {
+    const split = sub.openingWidthMm !== undefined && sub.openingWidthMm > sub.widthMm + 1;
+    if (!split && fit.kind === "inside") return;
+    const el = model.elements[sub.elementId];
+    const mark = el && "mark" in el && typeof el.mark === "string" && el.mark.trim() ? el.mark.trim() : undefined;
+    const label = mark ?? sub.elementId;
+    const what = sub.openingType === "door" ? "Door" : sub.openingType === "window" ? "Window" : "Opening";
+    const openingAreaM2 = roundN(((sub.openingWidthMm ?? sub.widthMm) * sub.heightMm) / 1e6, 4);
+    const exportedAreaM2 = fit.kind === "outside" ? 0 : roundN(fit.kind === "clipped" ? fit.areaM2 : sub.grossAreaM2, 4);
+    const who = `${what} ${label}${mark ? ` (${sub.elementId})` : ""}`;
+    let message: string;
+    if (fit.kind === "outside") {
+      message = `${who} has no part inside wall surface ${ps.name} (it is above the room's ceiling or past the wall's end), so it is not written there: ${openingAreaM2} m² of it is not in the energy model on that surface.`;
+    } else if (fit.kind === "clipped") {
+      message = `${who} reaches past wall surface ${ps.name} (above the room's ceiling or past the wall's end): ${fenName} is cut to the ${exportedAreaM2} m² that fits${split ? ` of its part on this surface; the opening is ${openingAreaM2} m² and crosses onto the next face of its wall` : ` of its ${openingAreaM2} m²`}. The part cut off is not in the energy model.`;
+    } else {
+      message = `${who} crosses from wall surface ${ps.name} onto the next face of its wall (another room or wall): ${fenName} is its ${exportedAreaM2} m² part on this surface, of ${openingAreaM2} m² in all.`;
+    }
+    warnings.push(message);
+    openingFits.push({
+      elementId: sub.elementId,
+      label,
+      openingType: sub.openingType,
+      zoneName: ps.zoneName,
+      surfaceName: ps.name,
+      ...(fenName !== undefined ? { fenestrationName: fenName } : {}),
+      split,
+      clipped: fit.kind !== "inside",
+      openingAreaM2,
+      exportedAreaM2,
+    });
+  };
 
+  let warnedAboutPairing = false;
   for (const ps of pendingSurfaces) {
     const { surface } = ps;
+    const conflict = conflicts.get(ps.name);
+    if (conflict && !pairedPartner.has(ps.name)) {
+      // One message per pair. Put the sizing consequence first so a capped
+      // BIMScript report still shows it ahead of routine model warnings.
+      if (conflicts.get(conflict.partner)?.partner === ps.name) conflicts.delete(conflict.partner);
+      if (!warnedAboutPairing) {
+        warnings.unshift(`${conflict.reason} Loads are incomplete. Unmatched faces are adiabatic, so the model omits heat transfer even across the overlap and skips their doors and windows. Split or align the boundaries before sizing equipment.`);
+        warnedAboutPairing = true;
+      } else {
+        warnings.push(conflict.reason);
+      }
+    }
     let outsideBoundaryCondition: string;
     let sunExposure: "SunExposed" | "NoSun" = "NoSun";
     let windExposure: "WindExposed" | "NoWind" = "NoWind";
@@ -1033,6 +1466,13 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     const subMap = new Map<string, string>();
     for (const sub of sortedSubs) {
       if (sub.verticesMm.length < 3 || sub.grossAreaM2 < 1e-4) continue;
+      // EnergyPlus refuses a sub-surface its base surface does not contain.
+      const fit = fitSubSurfaceToBase(surface.verticesMm, sub.verticesMm);
+      subFits.set(sub.id, fit);
+      if (fit.kind === "outside") {
+        recordOpeningFit(ps, sub, fit, undefined);
+        continue;
+      }
       const fenName = makeUniqueName(`${ps.name}_${sub.elementId}`, usedFenNames);
       subMap.set(sub.id, fenName);
       if (!subNameBySurfaceAndElement.has(`${ps.name}::${sub.elementId}`)) {
@@ -1048,14 +1488,15 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     const bc = surfaceBc.get(ps.name)!;
     const { outsideBoundaryCondition, sunExposure, windExposure, outsideBoundaryConditionObject, useAirBoundaryConstruction } = bc;
 
+    const ordered = surfaceTypeOf(surface.category) === "Wall" ? lowerLeftFirst(surface.verticesMm) : surface.verticesMm;
     const surfEntry: Record<string, unknown> = {
       surface_type: surfaceTypeOf(surface.category),
-      construction_name: useAirBoundaryConstruction ? AIR_BOUNDARY_CONSTRUCTION_NAME : ps.constructionName,
+      construction_name: useAirBoundaryConstruction ? AIR_BOUNDARY_CONSTRUCTION_NAME : (pairedConstruction.get(ps.name) ?? ps.constructionName),
       zone_name: ps.zoneName,
       outside_boundary_condition: outsideBoundaryCondition,
       sun_exposure: sunExposure,
       wind_exposure: windExposure,
-      vertices: verticesToEpJson(surface.verticesMm),
+      vertices: verticesToEpJson(ordered),
     };
     if (outsideBoundaryConditionObject !== undefined) {
       surfEntry.outside_boundary_condition_object = outsideBoundaryConditionObject;
@@ -1100,14 +1541,34 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       if (partnerFenName) {
         fenEntry.outside_boundary_condition_object = partnerFenName;
       }
-      const maxVerts = Math.min(sub.verticesMm.length, 4);
+      const fit = subFits.get(sub.id);
+      const fitted = lowerLeftFirst(fit && fit.kind !== "outside" ? fit.verticesMm : sub.verticesMm);
+      if (fit) recordOpeningFit(ps, sub, fit, fenName);
+      const maxVerts = Math.min(fitted.length, 4);
       for (let i = 0; i < maxVerts; i++) {
-        const v = sub.verticesMm[i]!;
+        const v = fitted[i]!;
         fenEntry[`vertex_${i + 1}_x_coordinate`] = roundN(v[0] / 1000, 4);
         fenEntry[`vertex_${i + 1}_y_coordinate`] = roundN(v[1] / 1000, 4);
         fenEntry[`vertex_${i + 1}_z_coordinate`] = roundN(v[2] / 1000, 4);
       }
       fenestrationsObj[fenName] = fenEntry;
+    }
+
+    if (ps.glazedWindow && outsideBoundaryCondition === "Outdoors") {
+      const fenName = makeUniqueName(`${ps.name}_Glazing`, usedFenNames);
+      const c = ps.centroid;
+      const fenEntry: Record<string, unknown> = {
+        surface_type: "Window",
+        construction_name: ps.glazedWindow.constructionName,
+        building_surface_name: ps.name,
+      };
+      ordered.slice(0, 4).forEach((v, i) => {
+        fenEntry[`vertex_${i + 1}_x_coordinate`] = roundN((c[0] + (v[0] - c[0]) * GLAZED_WALL_WINDOW_LINEAR_SCALE) / 1000, 4);
+        fenEntry[`vertex_${i + 1}_y_coordinate`] = roundN((c[1] + (v[1] - c[1]) * GLAZED_WALL_WINDOW_LINEAR_SCALE) / 1000, 4);
+        fenEntry[`vertex_${i + 1}_z_coordinate`] = roundN((c[2] + (v[2] - c[2]) * GLAZED_WALL_WINDOW_LINEAR_SCALE) / 1000, 4);
+      });
+      fenestrationsObj[fenName] = fenEntry;
+      subSurfaceConstructionNames.set(`${surface.id}:glazing`, ps.glazedWindow.constructionName);
     }
   }
 
@@ -1134,12 +1595,42 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     ? compileHvacTopologyToEpJson(model, hvacZoneInputs, {
         ...(opts.hvacOptions ?? {}),
         mode: opts.hvacMode,
+      }, {
+        ...(opts.levelId !== undefined ? { levelId: opts.levelId } : {}),
+        returnPlenums,
+        ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
       })
     : undefined;
   if (hvacCompiled) {
     warnings.push(...hvacCompiled.warnings);
+    for (const unit of hvacCompiled.summary.airLoops) {
+      if (unit.scheduleName === "AlwaysOn") continue;
+      const full = unit.servedZoneNames.filter((z) => { const id = zoneNameToSpaceId.get(z); return id !== undefined && [roomGains.people, roomGains.lighting, roomGains.equipment].some((g) => !g.bySpace.has(id) && !g.stated.has(id)); });
+      if (full.length > 0) warnings.push(`${unit.equipmentMark} follows an operating schedule, but people, lights and equipment stay at full all day in ${full.length} of its rooms on the cooling design day, because no thermal zone names it as their unit: ${full.slice(0, 5).join(", ")}. Set the zone's unit, or the rooms' own hours.`);
+    }
+    if ((opts.runWeatherFilePeriod || opts.annual) && hvacCompiled.summary.equipment.some((e) => e.coolingTable?.dehumidification?.simulated)) {
+      warnings.push("This run has a reheat coil. EnergyPlus 26.1 keeps reporting the coil's last compressor power after it stops, so do not use the run's cooling energy totals.");
+    }
+  }
+  if (!hvacCompiled && returnPlenums.length > 0) {
+    warnings.push(`Ideal-loads systems return no air through a plenum: ${returnPlenums.map((p) => p.label).join(", ")} is an unconditioned zone in this document. Use hvacMode "auto" to return air through it.`);
   }
   const simCtrlOverrides = hvacCompiled?.summary.simulationControlOverrides;
+  const weatherFileRun = Boolean(opts.runWeatherFilePeriod || opts.annual);
+  // A design-day run on ideal-loads systems alone reports their coil and outdoor-air rates, so
+  // its latent and ventilation loads are read from EnergyPlus. For the latent rate to be a load,
+  // each system holds its room at the design humidity: the EnergyPlus default (a constant
+  // sensible heat ratio) reports a fixed share of the sensible load instead. Weather-file runs
+  // keep their earlier input: a timestep series over a year would be thousands of times larger.
+  const coilLoadReport = !hvacCompiled && !weatherFileRun && Object.keys(idealLoadsObj).length > 0;
+  if (coilLoadReport) {
+    for (const ideal of Object.values(idealLoadsObj)) {
+      ideal.dehumidification_control_type = "Humidistat";
+      delete ideal.cooling_sensible_heat_ratio;
+    }
+  }
+
+  const hvacReport = !weatherFileRun ? (hvacCompiled?.reportSystems ?? []) : [];
 
   const rawDoc: Record<string, unknown> = {
     Version: {
@@ -1153,7 +1644,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         do_system_sizing_calculation: simCtrlOverrides?.do_system_sizing_calculation ?? "No",
         do_plant_sizing_calculation: simCtrlOverrides?.do_plant_sizing_calculation ?? "No",
         run_simulation_for_sizing_periods: "Yes",
-        run_simulation_for_weather_file_run_periods: opts.runWeatherFilePeriod || opts.annual ? "Yes" : "No",
+        run_simulation_for_weather_file_run_periods: weatherFileRun ? "Yes" : "No",
       },
     },
     Building: {
@@ -1174,7 +1665,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
     GlobalGeometryRules: {
       "GlobalGeometryRules 1": {
-        starting_vertex_position: "UpperLeftCorner",
+        starting_vertex_position: "LowerLeftCorner",
         vertex_entry_direction: "Counterclockwise",
         coordinate_system: "Relative",
       },
@@ -1209,29 +1700,28 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       Temperature: { lower_limit_value: -60.0, upper_limit_value: 200.0, numeric_type: "Continuous", unit_type: "Temperature" },
       ActivityLevel: { lower_limit_value: 0.0, numeric_type: "Continuous", unit_type: "ActivityLevel" },
       ControlType: { lower_limit_value: 0, upper_limit_value: 4, numeric_type: "Discrete" },
+      ...(coilLoadReport
+        ? { RelativeHumidity: { lower_limit_value: 0.0, upper_limit_value: 100.0, numeric_type: "Continuous", unit_type: "Percent" } }
+        : {}),
     },
     "Schedule:Constant": {
       AlwaysOn: { schedule_type_limits_name: "Fraction", hourly_value: 1.0 },
-      Activity_Office: { schedule_type_limits_name: "ActivityLevel", hourly_value: 120.0 },
       HeatingSetpoint: { schedule_type_limits_name: "Temperature", hourly_value: heatingSetpointC },
       CoolingSetpoint: { schedule_type_limits_name: "Temperature", hourly_value: coolingSetpointC },
       ThermostatControlType: { schedule_type_limits_name: "ControlType", hourly_value: 4 },
+      ...(coilLoadReport
+        ? {
+            [INDOOR_DESIGN_RH_DEHUMIDIFY_SCHEDULE]: { schedule_type_limits_name: "RelativeHumidity", hourly_value: roundN(indoorRelativeHumidity * 100, 2) },
+            // No humidification: the ideal-loads systems never add moisture.
+            [INDOOR_DESIGN_RH_HUMIDIFY_SCHEDULE]: { schedule_type_limits_name: "RelativeHumidity", hourly_value: 0.0 },
+          }
+        : {}),
       ...extraSchedulesObj,
     },
     "Schedule:Compact": {
       // Standard ASHRAE heating design-day sizing takes no credit for internal gains on WinterDesignDay.
-      InternalGains_DesignDay: {
-        schedule_type_limits_name: "Fraction",
-        data: [
-          { field: "Through: 12/31" },
-          { field: "For: WinterDesignDay" },
-          { field: "Until: 24:00" },
-          { field: 0.0 },
-          { field: "For: AllOtherDays" },
-          { field: "Until: 24:00" },
-          { field: 1.0 },
-        ],
-      },
+      InternalGains_DesignDay: { schedule_type_limits_name: "Fraction", data: gainScheduleData() },
+      ...gainSchedulesObj,
     },
     ...(Object.keys(matReg.materials).length > 0 ? { Material: matReg.materials } : {}),
     "Material:NoMass": matReg.noMass,
@@ -1266,6 +1756,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     ...(Object.keys(sizingZoneObj).length > 0 ? { "Sizing:Zone": sizingZoneObj } : {}),
     "ThermostatSetpoint:DualSetpoint": dualSetpointObj,
     ...(Object.keys(thermostatObj).length > 0 ? { "ZoneControl:Thermostat": thermostatObj } : {}),
+    ...(coilLoadReport ? { "ZoneControl:Humidistat": humidistatObj } : {}),
     ...(!hvacCompiled && Object.keys(idealLoadsObj).length > 0 ? { "ZoneHVAC:IdealLoadsAirSystem": idealLoadsObj } : {}),
     ...(!hvacCompiled && Object.keys(equipListObj).length > 0 ? { "ZoneHVAC:EquipmentList": equipListObj } : {}),
     ...(!hvacCompiled && Object.keys(equipConnObj).length > 0 ? { "ZoneHVAC:EquipmentConnections": equipConnObj } : {}),
@@ -1279,6 +1770,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         column_separator: "CommaAndHTML",
       },
     },
+    ...(coilLoadReport ? { "Output:Variable": idealLoadsReportOutputVariables() } : {}),
+    ...(hvacReport.length > 0 ? { "Output:Variable": hvacReportOutputVariables(hvacReport) } : {}),
   };
 
   // `mergeEpJsonFragments` is immutable: keep its result, or the compiled HVAC topology never reaches the document.
@@ -1292,9 +1785,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     const appliedAnnual = applyAnnualRunPeriodToEpJson(docWithHvac, opts.annual);
     epJson = appliedAnnual.epJson;
     jsonText = appliedAnnual.jsonText;
-    digest = appliedAnnual.epJsonDigest.startsWith("sha256:")
-      ? appliedAnnual.epJsonDigest.slice("sha256:".length)
-      : payloadDigest(utf8Bytes(jsonText));
+    // Same "sha256:<hex>" form as the design-day path; it covers the annual RunPeriod and the weather's Site:Location.
+    digest = appliedAnnual.epJsonDigest.startsWith("sha256:") ? appliedAnnual.epJsonDigest : payloadDigest(utf8Bytes(jsonText));
     annualRunPeriod = {
       ...appliedAnnual.runPeriod,
       ...(appliedAnnual.epwDigest ? { epwDigest: appliedAnnual.epwDigest } : {}),
@@ -1304,11 +1796,22 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
     digest = payloadDigest(utf8Bytes(jsonText));
   }
+  // A split room is no zone (extractModelAnalyticalBoundaries reads leaf spaces); say which zones hold it.
+  const leavesOf = leafSpaceIndex(model.elements);
+  const splitRooms: EpJsonSplitRoom[] = [];
+  for (const el of elementsOfKind(model.elements, "space")) {
+    const leaves = leavesOf(el.id);
+    if (leaves.length === 1 && leaves[0] === el.id) continue;
+    const zoneNames = leaves.flatMap((id) => spaceToZoneName.get(id) ?? []);
+    if (zoneNames.length === 0) continue;
+    splitRooms.push({ spaceId: el.id, label: `${el.number} ${el.name}`.trim() || el.id, zoneNames });
+  }
+  splitRooms.sort((a, b) => byLex(a.spaceId, b.spaceId));
   const watchedElementIds = collectWatchedElementIds(
     model,
     sortedSpaces,
     sortedShadings,
-    hvacCompiled?.watchedElementIds,
+    [...(hvacCompiled?.watchedElementIds ?? []), ...splitRooms.map((r) => r.spaceId), ...roomGains.watchedElementIds],
   );
 
   const counts: EpJsonCompileCounts = {
@@ -1324,20 +1827,31 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     epJson,
     jsonText,
     digest,
-    boundaries: rawBoundaries,
+    ...(infiltrationAch !== undefined ? { infiltrationAch } : {}),
+    boundaries,
     spaceToZoneName,
     zoneNameToSpaceId,
     designConditions,
     watchedElementIds,
     warnings,
+    openingFits,
+    splitRooms,
     counts,
     surfaceConstructionNames,
     surfaceThermalAssemblies,
     subSurfaceConstructionNames,
+    invalidGlazingConstructions: matReg.invalidGlazingConstructions,
     solarDistribution,
     buildingNorthAxisDeg,
     ...(hvacCompiled ? { hvacTopology: hvacCompiled.summary } : {}),
     ...(annualRunPeriod ? { annualRunPeriod } : {}),
+    climate,
+    defaultDesignDays,
+    designDayNameToConditionId,
+    designOutdoorAir,
+    indoorRelativeHumidity,
+    coilLoadReport,
+    hvacReport,
   };
 }
 
@@ -1353,6 +1867,12 @@ function isOptionRecord(v: unknown): v is Record<string, unknown> {
  */
 export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCompileOptions {
   const opts = input.options ?? {};
+  if (opts.infiltrationAch !== undefined && typeof opts.infiltrationAch !== "number") {
+    throw new TypeError("Set infiltrationAch to a number from 0 to 50 air changes per hour.");
+  }
+  if (opts.indoorRelativeHumidity !== undefined && typeof opts.indoorRelativeHumidity !== "number") {
+    throw new TypeError("Set indoorRelativeHumidity to a fraction between 0 and 1, such as 0.5 for 50 %.");
+  }
   const terrainRaw = typeof opts.terrain === "string" ? opts.terrain : undefined;
   const terrain = terrainRaw && VALID_EXPORT_TERRAINS.has(terrainRaw) ? (terrainRaw as BuildingTerrain) : undefined;
   const version = typeof opts.version === "string" && opts.version.trim().length > 0 ? opts.version.trim() : undefined;
@@ -1379,6 +1899,8 @@ export function resolveEpJsonCompileOptions(input: ExportTargetInput): EpJsonCom
   const annual = isOptionRecord(opts.annual) ? (opts.annual as AnnualRunPeriodOptions) : undefined;
 
   return {
+    ...(opts.infiltrationAch !== undefined ? { infiltrationAch: opts.infiltrationAch } : {}),
+    ...(opts.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: opts.indoorRelativeHumidity } : {}),
     ...(version !== undefined ? { version } : {}),
     ...(terrain !== undefined ? { terrain } : {}),
     ...(timestepsPerHour !== undefined ? { timestepsPerHour } : {}),

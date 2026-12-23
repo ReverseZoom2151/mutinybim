@@ -154,23 +154,32 @@ describe("H18: a named grid and envelope dimension recipe adds nothing when run 
 
   it("does not mistake overridden text or another dimension kind for equivalent geometry", () => {
     const showcase = createShowcaseDemoModel("dim-not-equivalent");
-    const plan = showcase.elements["view-plan-l1"] as ViewElement;
-    const chain = showcase.elements["dim-grid-chain-l1"];
-    if (chain?.kind !== "drawing_item" || !chain.dim) throw new Error("Missing Showcase grid chain.");
+    const plan = showcase.elements["view-struct-fnd"] as ViewElement;
     const grids = ["grid-1", "grid-2", "grid-3", "grid-4"];
-    const opts = { mode: "chain" as const, offsetMm: 9, idPrefix: "x", skipExisting: true };
+    const chain = Object.values(showcase.elements).find((e) => e.kind === "drawing_item" && e.ownerId === plan.id && e.dim?.chain === "continuous" && e.dim.refs?.[0]?.elementId === "grid-1");
+    if (chain?.kind !== "drawing_item" || !chain.dim) throw new Error("Missing the S-101 grid chain.");
+    const opts = { mode: "chain" as const, side: "top" as const, idPrefix: "x", skipExisting: true };
     for (const dim of [{ ...chain.dim, textOverride: "Field verify" }, { ...chain.dim, kind: "aligned" as const }]) {
       const fixture = { ...showcase, elements: { ...showcase.elements, [chain.id]: { ...chain, dim } } };
       expect(autoDimensionPlan(fixture, plan.id, plan, grids, opts)).toMatchObject({ skipped: [], command: { type: "add_drawing_item" } });
     }
   });
 
-  it("the Showcase grid string on Level 1 is the one autoDimension draws, so skipExisting leaves it alone", () => {
+  it("the Showcase S-101 grid strings are the ones autoDimension draws, so skipExisting leaves them alone", () => {
     const showcase = createShowcaseDemoModel("dim-showcase");
-    const plan = showcase.elements["view-plan-l1"] as ViewElement;
-    const grids = ["grid-1", "grid-2", "grid-3", "grid-4"];
-    expect(autoDimensionPlan(showcase, plan.id, plan, grids, { mode: "chain", offsetMm: 9, idPrefix: "x", skipExisting: true })).toEqual({ command: null, skipped: grids });
-    const fresh = autoDimensionPlan(showcase, plan.id, plan, grids, { mode: "chain", offsetMm: 9, idPrefix: "x" });
+    const plan = showcase.elements["view-struct-fnd"] as ViewElement;
+    const numbers = ["grid-1", "grid-2", "grid-3", "grid-4"];
+    const letters = ["grid-a", "grid-b", "grid-c"];
+    // The same call the Showcase seed makes (string and overall), then the plain default: both find what S-101 already has.
+    expect(autoDimensionPlan(showcase, plan.id, plan, numbers, { mode: "chain", side: "top", overall: true, idPrefix: "x", skipExisting: true })).toEqual({ command: null, skipped: numbers });
+    expect(autoDimensionPlan(showcase, plan.id, plan, numbers, { mode: "chain", idPrefix: "x", skipExisting: true })).toEqual({ command: null, skipped: numbers });
+    expect(autoDimensionPlan(showcase, plan.id, plan, letters, { mode: "chain", direction: "vertical", idPrefix: "x", skipExisting: true })).toEqual({ command: null, skipped: letters });
+    // The letters carry no overall on S-101, so asking for one adds only that dimension.
+    const withOverall = autoDimensionPlan(showcase, plan.id, plan, letters, { mode: "chain", direction: "vertical", overall: true, idPrefix: "x", skipExisting: true });
+    expect(withOverall).toMatchObject({ skipped: letters, command: { type: "add_drawing_item", dim: { kind: "linear", direction: "vertical" } } });
+    expect(typeof withOverall === "string" ? null : withOverall.command).not.toHaveProperty("dim.chain");
+    // Without skipExisting the same call draws the string again.
+    const fresh = autoDimensionPlan(showcase, plan.id, plan, numbers, { mode: "chain", idPrefix: "x" });
     expect(typeof fresh === "string" ? fresh : fresh.command).toMatchObject({ type: "add_drawing_item" });
   });
 });

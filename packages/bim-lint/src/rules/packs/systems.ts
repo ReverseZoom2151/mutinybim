@@ -1,4 +1,4 @@
-import { lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, resolveConnectors, routingIssues, runOpenEnds, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
+import { declaredConnectorDemand, isSourceNode, isSupplyDeliveryKind, lengthText, levelElevationOf, orphanedFittingReason, partOpenConnectors, parallelSupplyBalance, pipeComponent, pipeNodeId, quantityText, routingIssues, runLoadTree, runNeighbours, runOpenEnds, serviceById, unitSystemOf, type BimElement, type RunIssue } from "@permitzip/bim-kernel";
 import { partPrimitives } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
@@ -146,8 +146,57 @@ export const systemRules: readonly RuleDef[] = [
     },
   },
   {
-    id: "zero-flow-terminal",
+    id: "parallel-supply-flow",
     version: 1,
+    pack: "systems",
+    severity: "warning",
+    title: "Stored pipe flow counts from one source on a shared supply header",
+    scope: "system",
+    kinds: ["mep_system"],
+    partialModelReadIssue(_model, scope) {
+      const missing = ["level", "mep_system", "run_segment", "run_fitting", "part", "part_type", "load_point", "service_catalog"].filter(kind => !scope.holdsAll(kind));
+      return missing.length ? `To check parallel supplies, include ${missing.join(", ")} in reads.kinds or set reads.all to true.` : null;
+    },
+    run(ctx, el) {
+      if (el.kind !== "mep_system" || el.domain !== "pipe" || !isSupplyDeliveryKind(el.systemKind) || serviceById(el.systemKind)?.regime !== "pressure") return;
+      const { elements } = ctx.model;
+      // A system may contain independent networks. Only walk components carrying demand, once each.
+      const seen = new Set<string>();
+      for (const id of ctx.systemMembers(el.id)) {
+        const segment = elements[id];
+        if (seen.has(id) || segment?.kind !== "run_segment" || !(segment.flow > 0)) continue;
+        const nodes = pipeComponent(elements, id);
+        for (const node of nodes) seen.add(node);
+        const sources = nodes.filter(node => isSourceNode(elements, node));
+        const first = sources[0];
+        if (sources.length < 2 || !first) continue;
+        const { demand, complete, peaks } = parallelSupplyBalance(elements, runLoadTree(elements, first));
+        if (peaks && [...peaks].every(([node, peak]) => {
+          const run = elements[node];
+          return run?.kind === "run_segment" && run.flow === Math.round(Math.abs(peak) * 1000) / 1000;
+        })) continue;
+        const unit = serviceById(el.systemKind)?.flowUnit;
+        const total = unit === "GPM" && Number.isFinite(demand)
+          ? `${complete ? "" : "Known loads: "}${quantityText(ctx.model, "flow_liquid", demand, "gpm")} connected. ` : "";
+        const legs = sources.flatMap(node => runNeighbours(elements, node)).filter(node => {
+          const leg = elements[node];
+          return leg?.kind === "run_segment" || leg?.kind === "run_fitting";
+        });
+        ctx.emit({
+          rule: "parallel-supply-flow",
+          severity: "warning",
+          elementIds: [el.id, ...sources.map(pipeNodeId), ...legs],
+          at: atOf(ctx, elements[legs[0] ?? ""] ?? segment),
+          message: peaks
+            ? `${total}Stored flows differ from the source designs. Recalculate the run before sizing.`
+            : `${total}Stored flows count from one source by ID. Verify the split before sizing the supply legs.`,
+        });
+      }
+    },
+  },
+  {
+    id: "zero-flow-terminal",
+    version: 2,
     pack: "systems",
     severity: "warning",
     title: "An air terminal with no airflow",
@@ -157,16 +206,16 @@ export const systemRules: readonly RuleDef[] = [
       if (el.kind !== "part") return;
       const type = ctx.model.elements[el.typeId];
       if (type?.kind !== "part_type" || type.definition.category !== "air_terminal") return;
-      let connectors;
+      // Use routing's precedence, including an explicit zero and pack-provided design airflow.
+      const connectors = type.definition.connectors.filter((c) => c.domain === "duct");
       try {
-        connectors = resolveConnectors(type.definition, el.values).filter((c) => c.domain === "duct");
+        if (connectors.length === 0 || connectors.some((c) => (declaredConnectorDemand(ctx.model.elements, el, c.id) ?? 0) > 0)) return;
       } catch (err) {
         console.error("[bim-lint] a terminal's connectors could not be resolved", { partId: el.id, err });
         return;
       }
-      if (connectors.length === 0 || connectors.some((c) => (c.flow ?? 0) > 0)) return;
       const name = ctx.name(el.id);
-      ctx.emit({ rule: "zero-flow-terminal", severity: "warning", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} has 0 CFM`), fix: { tool: "bim_set_terminal_airflow", hint: `give ${name} its design airflow` } });
+      ctx.emit({ rule: "zero-flow-terminal", severity: "warning", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} has ${quantityText(ctx.model, "flow_air", 0, "cfm")}`), fix: { tool: "bim_set_terminal_airflow", hint: `give ${name} its design airflow` } });
     },
   },
   {
@@ -250,7 +299,7 @@ export const systemRules: readonly RuleDef[] = [
         ctx.emit({ rule: "part-draws-nothing", severity: "error", elementIds: [el.id], at: atOf(ctx, el), message: clip(`${name} draws nothing: its geometry doesn't resolve (${resolved.error})`), fix: { tool: "bim_check_part_definition", hint: "check every size row of its part type" } });
         return;
       }
-      const solid = resolved.prims.some((p) => (p.kind === "box" ? p.size.every((v) => v > 0) : p.kind === "cylinder" ? p.radius > 0 && p.height > 0 : p.profile.length >= 3 && p.height > 0));
+      const solid = resolved.prims.some((p) => (p.kind === "box" ? p.size.every((v) => v > 0) : p.kind === "cylinder" ? p.radius > 0 && p.height > 0 : p.kind === "lying_extrusion" ? p.section.length >= 3 && p.length > 0 : p.profile.length >= 3 && p.height > 0));
       if (solid) return;
       const symbol = type.definition.symbol.length > 0;
       ctx.emit({

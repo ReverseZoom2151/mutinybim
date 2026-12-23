@@ -1,11 +1,20 @@
 'use client'
 
 import { memo, useEffect, useState, type ComponentProps, type ReactNode } from 'react'
-import { BookOpen, BookOpenCheck, Calculator, CalendarRange, FilePen, Files, GitBranch, LayoutGrid, MessageSquareWarning, SlidersHorizontal } from 'lucide-react'
+import BookOpen from 'lucide-react/icons/book-open'
+import BookOpenCheck from 'lucide-react/icons/book-open-check'
+import Calculator from 'lucide-react/icons/calculator'
+import CalendarRange from 'lucide-react/icons/calendar-range'
+import FilePen from 'lucide-react/icons/file-pen'
+import Files from 'lucide-react/icons/files'
+import GitBranch from 'lucide-react/icons/git-branch'
+import GitPullRequest from 'lucide-react/icons/git-pull-request'
+import LayoutGrid from 'lucide-react/icons/layout-grid'
+import MessageSquareWarning from 'lucide-react/icons/message-square-exclamation-point'
+import SlidersHorizontal from 'lucide-react/icons/sliders-horizontal'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorHost } from '@permitzip/bim-editor/host'
 import { codesOfRecord, constructionStages, DOCUMENT_ZONE, elementsOfKind, GLOBAL_PARTITION, ORGANIZATION_ZONE, organizationOf, recordsOfKinds, stageMembersOf, type DisplayContext, type GroupVisibility, type ViewElement } from '@permitzip/bim-kernel'
-import type { LoadedReference } from '@permitzip/bim-viewer-3d'
 import { Badge } from '../ui/badge'
 import { Checkbox } from '../ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../ui/field'
@@ -14,6 +23,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { Separator } from '../ui/separator'
 import { Alert, AlertDescription } from '../ui/alert'
 import { Button } from '../ui/button'
+import { Spinner } from '../ui/spinner'
 import { useLayoutPrefs } from './layout/LayoutPrefsProvider'
 import { LayoutSection } from './layout/LayoutSection'
 import { ResizableSideRail } from './layout/ResizableSideRail'
@@ -26,11 +36,12 @@ import { LoadingLine } from './LoadingLine'
 import { selectModel, selectModelForZones, selectNothing, type ModelStore } from './model-store'
 import { stablePropsEqual } from './stable-props'
 import { useModelSelector } from './use-model-selector'
+import { convertedSources } from '@permitzip/bim-viewer-3d/startup'
 import { AddonComponent } from './contributions/AddonComponent'
 import { componentContributions } from './contributions/registry'
 import { RAIL_SECTION } from './contributions/slots'
 import type { RailSectionProps } from './contributions/types'
-import { NewViewOrSheetMenu, ViewsSheetsPanel } from './views-sheets/ViewsSheetsPanel'
+import { NewViewOrSheetMenu, ViewsSheetsPanel } from './views-sheets/LazyViewsSheetsPanel'
 import { ChecklistRailButton } from './checklist/ChecklistRailButton'
 
 // Off the page's first download (`ui.first_chunk.kb`): the linked-models list (and its link, import and IFC dialogs), rooms list, parts and route drawers load on demand.
@@ -45,7 +56,7 @@ const LinkedModelDisplaySelect = dynamic(() => import('./linked-display/LinkedMo
 export const RAIL_SURFACE = 'rail'
 /** The rail's sections across all browser pages. Ids are saved with the person's layout: never rename one. */
 export const RAIL_SECTIONS = { projectHub: 'project-hub', viewsSheets: 'views-sheets', show: 'show', linkedModels: 'linked-models' } as const
-export const RAIL_DEFAULT_WIDTH_PX = 288
+export const RAIL_DEFAULT_WIDTH_PX = 264
 
 const HUB_ZONES: ReadonlySet<string> = new Set([GLOBAL_PARTITION.zone, ORGANIZATION_ZONE])
 const BROWSER_PAGES = [
@@ -95,7 +106,9 @@ export interface SurfaceRailProps {
   readonly freeDisplay: DisplayContext
   readonly onFreeDisplay: (change: Parameters<ComponentProps<typeof ViewPhaseFields>['onChange']>[0]) => void
   readonly onEditFilters: () => void
-  readonly references: readonly (LoadedReference & { bytes: number })[]
+  readonly references: readonly { readonly id: string; readonly label: string; readonly discipline?: 'architecture' | 'mep'; readonly bytes?: number }[]
+  /** Linked-model ids currently downloading into the 3D viewer, for per-row inline loading indicators. */
+  readonly loadingReferenceIds?: ReadonlySet<string>
   readonly linkedDisplay: LinkedDisplay
   readonly unplaced: ReadonlyMap<string, UnplacedState>
   readonly linkOpen: LinkedModelsProps['linkOpen']
@@ -112,6 +125,27 @@ export interface SurfaceRailProps {
   readonly onWidthChange?: (px: number) => void
 }
 
+const NO_SOURCES: ReadonlySet<string> = new Set()
+
+/** The linked versions the open model has converted elements from, read again only when its elements change. */
+function selectConvertedSources(): (s: Parameters<typeof selectModel>[0]) => ReadonlySet<string> {
+  let elements: unknown = null
+  let last = NO_SOURCES
+  return (s) => {
+    const model = s.model
+    if (!model) return NO_SOURCES
+    if (model.elements !== elements) {
+      elements = model.elements
+      last = convertedSources(model)
+    }
+    return last
+  }
+}
+
+function sameSourceSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a === b || (a.size === b.size && [...a].every((x) => b.has(x)))
+}
+
 /**
  * The surface's left rail: side tools, views and sheets, what shows, linked
  * models. Memoised over `useStableHandlers` props and reading the model
@@ -120,11 +154,14 @@ export interface SurfaceRailProps {
  */
 export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function SurfaceRail(props: SurfaceRailProps): ReactNode {
   const { store, canEdit, blockedReason, loadError, linkedDisplay } = props
+  const hasPullRequests = !!useEditorHost().data.pullRequests
   const liveNeeded = props.spaces !== null || props.addonRail !== null || props.notPlaced !== null
   const live = useModelSelector(store, liveNeeded ? selectModel : selectNothing)
   // One selector per rail: each remembers the last snapshot version it saw. The surface creates its store once and never replaces it.
   const [documentsSelector] = useState(() => selectModelForZones(DOCUMENT_ZONES))
   const documents = useModelSelector(store, documentsSelector)
+  const [convertedSelector] = useState(selectConvertedSources)
+  const converted = useModelSelector(store, convertedSelector, sameSourceSet)
   const prefs = useLayoutPrefs()
   const [page, setPage] = useState(props.open.kind === 'hub' ? 'project' : 'drawings')
   const [expandNonce, setExpandNonce] = useState(0)
@@ -144,7 +181,7 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
       onWidthChange={props.onWidthChange}
       testId="building-model-rail"
       className="min-h-0 border-r"
-      bodyClassName="gap-3 pt-2"
+      bodyClassName="gap-2"
       keepMounted
       expandNonce={expandNonce}
     >
@@ -186,16 +223,16 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
           </ToolPanel>
         )}
         <Tabs value={page} onValueChange={setPage} className="@container flex min-h-48 min-w-0 flex-1 flex-col">
-          <TabsList className="mx-3 grid h-8 shrink-0 grid-cols-3 p-0.5" aria-label="Browser sections">
+          <TabsList variant="line" className="grid h-9 shrink-0 grid-cols-3 gap-0 px-2" aria-label="Browser sections">
             {BROWSER_PAGES.map(({ id, label, icon: Icon }) => (
-              <TabsTrigger key={id} value={id} className="h-7 gap-1 px-1 text-xs">
+              <TabsTrigger key={id} value={id} className="h-9 gap-1 px-1 text-xs data-[state=active]:font-semibold data-[state=active]:after:bg-(--mutiny-selection)">
                 <Icon className="size-3.5 @[215px]:hidden @[300px]:block" aria-hidden />
                 <span className="sr-only @[215px]:not-sr-only">{label}</span>
               </TabsTrigger>
             ))}
           </TabsList>
           {/* Keep search, group state and the reference loader alive across page changes. */}
-          <TabsContent value="drawings" forceMount className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 [scrollbar-width:thin] data-[state=inactive]:hidden">
+          <TabsContent value="drawings" forceMount className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 pb-4 [scrollbar-width:thin] data-[state=inactive]:hidden">
             <LayoutSection
               surface={RAIL_SURFACE}
               id={RAIL_SECTIONS.viewsSheets}
@@ -217,6 +254,7 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
                 onCanEditChange={props.onCanEditChange}
                 fixtureReferences={props.fixtureReferences}
                 onInspectProposalObject={props.onInspectProposalObject}
+                convertedSources={converted}
                 displayControl={(ref) => <LinkedModelDisplaySelect display={linkedDisplay} referenceId={ref.id} label={ref.label} />}
                 disciplineSet={() => openModelPackSet(props.store)}
               />
@@ -229,7 +267,7 @@ export const SurfaceRail = memo<(props: SurfaceRailProps) => ReactNode>(function
             )}
           </TabsContent>
           <TabsContent value="project" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pb-4 [scrollbar-width:thin]">
-            <LayoutSection surface={RAIL_SURFACE} id={RAIL_SECTIONS.projectHub} title="Project hub" testId="project-hub-rail-section">
+            <LayoutSection surface={RAIL_SURFACE} id={RAIL_SECTIONS.projectHub} title={hasPullRequests ? 'Management' : 'Project hub'} testId="project-hub-rail-section">
               <ProjectHub store={store} projectId={props.projectId} open={props.open} onOpen={props.onOpen} />
             </LayoutSection>
             {props.onOpenChecklist && <ChecklistRailButton store={store} onOpen={props.onOpenChecklist} />}
@@ -378,21 +416,31 @@ function DisplaySettings(props: SurfaceRailProps) {
           {/* The Linked models section manages the links; this set only shows or hides them when references exist. */}
           <FieldLegend variant="label">Linked models</FieldLegend>
           <FieldGroup className="gap-2">
-            {props.references.map((ref) => (
-              <Field key={ref.id} orientation="horizontal">
-                <Checkbox
-                  id={`bm-ref-${ref.id}`}
-                  checked={linkedDisplay.entry(ref.id).resolved.visible}
-                  onCheckedChange={(v) => linkedDisplay.setVisible(ref.id, ref.label, v === true)}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor={`bm-ref-${ref.id}`} className="font-normal">
-                    {ref.label}
-                  </FieldLabel>
-                  <UnplacedNote state={props.unplaced.get(ref.id)} />
-                </FieldContent>
-              </Field>
-            ))}
+            {props.references.map((ref) => {
+              const loading = props.loadingReferenceIds?.has(ref.id) ?? false
+              return (
+                <Field key={ref.id} orientation="horizontal">
+                  <Checkbox
+                    id={`bm-ref-${ref.id}`}
+                    checked={linkedDisplay.entry(ref.id).resolved.visible}
+                    onCheckedChange={(v) => linkedDisplay.setVisible(ref.id, ref.label, v === true)}
+                  />
+                  <FieldContent>
+                    <FieldLabel htmlFor={`bm-ref-${ref.id}`} className="flex items-center gap-1.5 font-normal">
+                      <span className="truncate">{ref.label}</span>
+                      {loading && (
+                        <Spinner
+                          className="size-3 shrink-0 text-muted-foreground"
+                          aria-label={`Loading ${ref.label}`}
+                          data-testid={`bm-ref-loading-${ref.id}`}
+                        />
+                      )}
+                    </FieldLabel>
+                    <UnplacedNote state={props.unplaced.get(ref.id)} />
+                  </FieldContent>
+                </Field>
+              )
+            })}
           </FieldGroup>
         </FieldSet>
       )}
@@ -449,6 +497,7 @@ function ProjectHub(props: Pick<SurfaceRailProps, 'store' | 'projectId' | 'open'
   const codeCount = elements ? codesOfRecord(elements).length + elementsOfKind(elements, 'rule', 'issued_artifact').length : 0
   const groupCount = model ? organizationOf(model).groups.length : 0
   const hubItems = [
+    ...(host.data.pullRequests ? [{ id: 'pull-requests' as const, label: 'Pull requests', icon: GitPullRequest, badge: undefined }] : []),
     { id: 'storybook' as const, label: 'Storybook & Decisions', badge: storyCount > 0 ? String(storyCount) : undefined, icon: BookOpen },
     { id: 'schedule' as const, label: '4D Schedule & Gantt', badge: stageCount > 0 ? String(stageCount) : undefined, icon: CalendarRange },
     { id: 'pricing' as const, label: '5D Pricing & Bids', badge: costBookCount !== null && costBookCount > 0 ? String(costBookCount) : undefined, icon: Calculator },

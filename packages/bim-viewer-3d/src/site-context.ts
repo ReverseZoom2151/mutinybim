@@ -1,8 +1,10 @@
 import * as THREE from "three";
+import { isInstancedMesh, isLine, isMaterial, isMesh, isPoints } from "./scene-objects";
 import {
   materialOf,
   parseHexColor,
   querySurfaceElevation,
+  siteImageryCorners,
   siteOf,
   visualAssetOf,
   type ModelState,
@@ -94,7 +96,7 @@ function fingerprintVisualContext(vc: SiteVisualContext | undefined): string {
     const d = vc.imageryDrape;
     const b = d.boundsMm;
     parts.push(
-      `img:${d.uri}|${b.minX},${b.minY},${b.maxX},${b.maxY}|${d.opacity ?? 1}`,
+      `img:${d.uri}|${b.minX},${b.minY},${b.maxX},${b.maxY}|${d.opacity ?? 1}|${d.rotationDeg ?? 0}`,
     );
   } else {
     parts.push("img:none");
@@ -152,16 +154,16 @@ function disposeObjectSubtree(root: THREE.Object3D): void {
   const instancedMeshes: THREE.InstancedMesh[] = [];
 
   root.traverse((obj) => {
-    if (obj instanceof THREE.InstancedMesh) {
+    if (isInstancedMesh(obj)) {
       instancedMeshes.push(obj);
     }
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+    if (isMesh(obj) || isLine(obj) || isPoints(obj)) {
       if (obj.geometry instanceof THREE.BufferGeometry) {
         geometries.add(obj.geometry);
       }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (m instanceof THREE.Material) {
+        if (isMaterial(m)) {
           materials.add(m);
         }
       }
@@ -219,7 +221,7 @@ function buildInstancedMeshesFromPrototype(
   prototypeRoot.updateMatrixWorld(true);
   const protoMeshes: THREE.Mesh[] = [];
   prototypeRoot.traverse((obj) => {
-    if (obj instanceof THREE.Mesh && obj.geometry instanceof THREE.BufferGeometry) {
+    if (isMesh(obj) && obj.geometry instanceof THREE.BufferGeometry) {
       protoMeshes.push(obj);
     }
   });
@@ -551,13 +553,19 @@ export class SiteContextRenderer {
     const positions = new Float32Array(vertexCount * 3);
     const uvs = new Float32Array(vertexCount * 2);
 
+    // The picture's bottom-left corner and its two edge vectors (turned by `rotationDeg`).
+    const corners = siteImageryCorners(drape);
+    const ux = corners.br.x - corners.bl.x;
+    const uy = corners.br.y - corners.bl.y;
+    const vx = corners.tl.x - corners.bl.x;
+    const vy = corners.tl.y - corners.bl.y;
     let vCursor = 0;
     for (let iy = 0; iy < rows; iy++) {
       const v = iy / segY;
-      const yMm = minY + v * spanYMm;
       for (let ix = 0; ix < cols; ix++) {
         const u = ix / segX;
-        const xMm = minX + u * spanXMm;
+        const xMm = corners.bl.x + u * ux + v * vx;
+        const yMm = corners.bl.y + u * uy + v * vy;
         const sample = querySurfaceElevation(model.elements, xMm, yMm, { includeSlope: false });
         const zMm = (sample ? sample.elevationMm : 0) + IMAGERY_LIFT_MM;
         const [sx, sy, sz] = kernelToScene(xMm, yMm, zMm);
@@ -615,6 +623,7 @@ export class SiteContextRenderer {
     mesh.userData = {
       isSiteContext: true,
       imageryUri: drape.uri,
+      ...(drape.attribution ? { attribution: drape.attribution } : {}),
       segmentsX: segX,
       segmentsY: segY,
     };

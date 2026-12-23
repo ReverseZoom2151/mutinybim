@@ -4,12 +4,15 @@ import { finish, refuse, type AuthoredWrite, type ExecuteResult } from "../comma
 import { dot, roundVec, sub } from "../geometry";
 import type { TrackedReader } from "../model";
 import { networkOf } from "../network";
+import { openingHoleSpan } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { kindRowOf } from "../kinds/rows";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { MIN_WALL_MM } from "../validate";
 import { carryJoinedEndsOfReshapeCommand } from "./carry";
+import { rebaseWallMounts } from "./wall-mounts";
 import { lineJoinRow } from "./contract";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Drag one end of a line-placed element (`kernel.line_join` kinds whose row
@@ -25,7 +28,7 @@ const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() }).strict
 export const lineEndCommandSchemas = [
   z.object({
     type: z.literal("move_line_end"),
-    elementId: z.string().min(1).max(200),
+    elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH),
     end: z.enum(["start", "end"]),
     /** Where the end goes, plan mm. */
     to: vec2,
@@ -76,6 +79,9 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
     const s = Math.round(dot(sub(o.position, after.start), u));
     const what = o.mark ? `${o.openingType.replace(/_/g, " ")} ${o.mark}` : `the ${o.openingType.replace(/_/g, " ")}`;
     if (s - o.width / 2 < 0 || s + o.width / 2 > length) refuse("invalid_value", `${what} would no longer fit in ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
+    // Its hole can reach past it (`OPENING_CUT_KEYS`): that must stay in the wall too.
+    const hole = openingHoleSpan(o, working, { offset: s });
+    if (hole.a < -0.5 || hole.b > length + 0.5) refuse("invalid_value", `The hole around ${what} would run past the end of ${name}; drag the end less far, or move ${what} first`, [el.id, o.id]);
     if (s !== o.offset) {
       working[o.id] = { ...o, offset: s };
       touched.add(o.id);
@@ -85,6 +91,7 @@ export function executeLineEndCommand(reader: TrackedReader, working: Record<str
   for (const dep of networkOf(model).dependents(el.id)) reader.get(dep);
 
   const followed = command.disjoin === true ? [] : carryJoinedEndsOfReshapeCommand(model, reader, working, touched, authored, new Map([[el.id as string, after]]));
+  rebaseWallMounts(reader, working, touched, authored, [el.id, ...followed]);
   const summary = `Moved the ${command.end} of ${name}${followed.length > 0 ? `; ${followed.length} joined ${followed.length === 1 ? "element" : "elements"} followed` : ""}`;
   return finish(reader, working, touched, authored, () => authored.map((a) => ({ kind: "field_equals" as const, elementId: a.elementId, field: a.field, value: a.value })), { summary: [summary] });
 }

@@ -1,5 +1,7 @@
 import { drainSystemKinds, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
-import type { BimElement, DiagramEdge, DiagramHints, DiagramNode, ElementId, LinePattern, OneLineItem, OneLineLayout, OneLineTextLine, Pen, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { edgeLengthText } from "./edge-text";
+import type { UnitSystem, BimElement, DiagramEdge, DiagramHints, DiagramNode, ElementId, LinePattern, OneLineItem, OneLineLayout, OneLineTextLine, Pen, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { getPlumbingNodeMeta } from "./plumbing-topology";
 import { hasMergedDwvRoots, layoutDwvRiser } from "./dwv-riser-layout";
 import { isFuelGasKind, layoutGasRiser } from "./gas-riser-layout";
 import { isDomesticWaterKind, layoutWaterRiser } from "./water-riser-layout";
@@ -53,6 +55,10 @@ export interface PipingLayout extends OneLineLayout {
 
 export interface PipingLayoutOptions {
   readonly labels?: readonly PipeLabel[];
+  /** Show each water fixture's load below its mark, independently of pipe labels. Defaults to true. */
+  readonly showFixtureLoads?: boolean;
+  /** The units the drawing's lengths and default sizes print in (the model's); absent, imperial. */
+  readonly units?: UnitSystem;
   /** Per-node drag offsets (`hints.pins`) handled natively by specialized riser layouts so every incident pipe re-routes cleanly. */
   readonly pins?: DiagramHints["pins"];
   /** Optional load / capacity annotations on riser pipes (e.g. `72 / 290 CFH`, `26.8 gpm / 52 WSFU`, `10 / 42 DFU`). */
@@ -215,8 +221,13 @@ export function fitRiserLayoutWidth(layout: PipingLayout, maxWidthMm: number): P
   return fitted;
 }
 
+/** The editor must offer fixture labels only when this is the layout the riser actually uses. */
+export function hasWaterRiserRoots(roots: readonly DiagramNode[]): boolean {
+  return roots.length > 0 && roots.every((r) => isDomesticWaterKind(r.service));
+}
+
 export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonly RiserLevel[], opts: PipingLayoutOptions = {}): PipingLayout {
-  if (roots.length > 0 && roots.every((r) => isDomesticWaterKind(r.service))) {
+  if (hasWaterRiserRoots(roots)) {
     return maybeFit(layoutWaterRiser(roots, levels, opts), opts.maxWidthMm);
   }
   if (roots.length > 0 && roots.every((r) => isFuelGasKind(r.service))) {
@@ -328,7 +339,7 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
         if (l === "load" && edge.load && !terminal && edge.load !== printed.load) out.push(edge.load);
         if (l === "slope" && edge.slope && !terminal && edge.slope !== printed.slope) out.push(edge.slope);
         if (l === "invert" && edge.invert) out.push(edge.invert);
-        if (l === "length" && edge.lengthFt) out.push(`${edge.lengthFt} LF`);
+        if (l === "length" && edge.lengthFt) out.push(edgeLengthText(edge, opts.units));
       }
       if (edge.label && !terminal) printed.size = edge.label;
       if (edge.load && !terminal) printed.load = edge.load;
@@ -480,7 +491,8 @@ export function layoutPipingRiser(roots: readonly DiagramNode[], levels: readonl
     const lines = root.lines.slice(0, 3);
     const h = oneLineTextHeight(lines, COL * 2);
     const sx = X(start.x);
-    if (kind === "vent") {
+    // A vent ending at a part connector uses the equipment symbol and upstream label.
+    if (kind === "vent" && !getPlumbingNodeMeta(root)?.connectorServices) {
       // Standard ASPE Vent Thru Roof (VTR) flashing cap & vent stack top
       items.push({
         shape: "polyline",

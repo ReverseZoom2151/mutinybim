@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   AlertTriangle,
   BookOpen,
@@ -25,6 +25,7 @@ import {
   divergencesIn,
   elementsOfKind,
   organizationOf,
+  sheetsByNumber,
   sheetsShowingElements,
   stageMembersOf,
   submittalsIn,
@@ -42,9 +43,13 @@ import { PriceWith } from '../schedules/PriceWith'
 import { newId, type ProjectHubSection, type SubmitCommand } from '../views-sheets/types'
 import { InteractiveGantt } from './InteractiveGantt'
 import { UnifiedStorybookBoard } from './UnifiedStorybookBoard'
-import { ChangeOrdersHubSection, type HubChangeOrderRow } from './ChangeOrdersHubSection'
+import { fetchResponsibilitiesFrom } from '../../contracts/bim/responsibilities/client'
+import type { ResponsibilityItem } from '../../contracts/bim/responsibilities/api'
+import { ChangeOrdersHubSection, fetchHubChangeOrders, type HubChangeOrderRow } from './ChangeOrdersHubSection'
 import { CodesGovernanceHubSection } from './CodesGovernanceHubSection'
+import { useHubRead } from './HubRead'
 import { BranchHistoryGraph } from './BranchHistoryGraph'
+import { PullRequestDesk, type PullRequestActions } from '../pull-requests/PullRequestDesk'
 import type { BranchChannel } from '../branches/useBranches'
 
 export type HubDialogRequest =
@@ -57,7 +62,7 @@ export type HubDialogRequest =
   | 'change_orders'
   | 'coordination'
 
-interface Props {
+interface Props extends PullRequestActions {
   readonly projectId: string
   readonly projectName: string
   readonly model: ModelState | null
@@ -68,8 +73,8 @@ interface Props {
   readonly submit: SubmitCommand
   readonly selectedIds: readonly string[]
   readonly focusRecordId?: string | null
-  readonly onShowInModel: (ids: readonly string[], label?: string) => void
-  readonly onOpenSheet: (sheetId: string) => void
+  readonly onShowInModel: (ids: readonly string[], label?: string, pullId?: string) => void
+  readonly onOpenSheet: (sheetId: string, pullId?: string) => void
   readonly onOpenView: (viewId: string) => void
   readonly onOpenDialog: (dialog: HubDialogRequest) => void
   /** Live branch/version/history graph wiring for `Versions & Groups`. */
@@ -106,13 +111,8 @@ interface DivergenceRecord {
   readonly elementIds: readonly string[]
 }
 
-interface LocalResponsibilityRow {
-  readonly id: string
-  readonly discipline: string
-  readonly assigneeLabel?: string
-  readonly scopeLabel?: string
-  readonly state?: string
-}
+const NO_ORDERS: readonly HubChangeOrderRow[] = []
+const NO_RESPONSIBILITIES: readonly ResponsibilityItem[] = []
 
 function readSubmittalsAndDivergences(model: ModelState | null): {
   readonly submittals: readonly SubmittalRecord[]
@@ -152,7 +152,16 @@ function readSubmittalsAndDivergences(model: ModelState | null): {
  * Full-width Procore-style Project Hub workspace tab.
  * Navigation lives in the main collapsible left rail (`SurfaceRail` › Project Hub) so there is never a double sidebar.
  */
-export function ProjectHubSurface({
+export function ProjectHubSurface(props: Props) {
+  // Pull requests have their own access-scoped feed. Neither the demo privacy
+  // selector nor the other hub sections' model scans participate in review.
+  if (props.section === 'pull-requests') {
+    return <PullRequestDesk key={props.projectId} {...props} />
+  }
+  return <ProjectRecords {...props} />
+}
+
+function ProjectRecords({
   projectId,
   projectName,
   model,
@@ -184,7 +193,7 @@ export function ProjectHubSurface({
   const org = useMemo(() => (model ? organizationOf(model) : null), [model])
   const questions = useMemo(() => (model ? elementsOfKind(model.elements, 'question') : []), [model])
   const { submittals, divergences } = useMemo(() => readSubmittalsAndDivergences(model), [model])
-  const sheets = useMemo(() => (model ? elementsOfKind(model.elements, 'sheet').filter((s) => !s.deleted) : []), [model])
+  const sheets = useMemo(() => (model ? sheetsByNumber(elementsOfKind(model.elements, 'sheet').filter((s) => !s.deleted)) : []), [model])
   const views = useMemo(() => (model ? elementsOfKind(model.elements, 'view').filter((v) => !v.deleted) : []), [model])
   const codes = useMemo(() => (model ? currentCodesFor(model).codesOfRecord : []), [model])
 
@@ -203,40 +212,11 @@ export function ProjectHubSurface({
     [views],
   )
 
-  const [changeOrders, setChangeOrders] = useState<readonly HubChangeOrderRow[]>([])
-  const [coReloadNonce, setCoReloadNonce] = useState(0)
-  const [responsibilities, setResponsibilities] = useState<readonly LocalResponsibilityRow[]>([])
-
-  useEffect(() => {
-    let live = true
-    const coPort = host.data.changeOrders
-    if (coPort) {
-      coPort
-        .list({ projectId }, {})
-        .then((r) => r.json())
-        .then((body) => {
-          if (!live || typeof body !== 'object' || body === null) return
-          const rows = (body as { readonly orders?: readonly HubChangeOrderRow[] }).orders ?? []
-          setChangeOrders(rows)
-        })
-        .catch(() => {})
-    }
-    const respPort = host.data.responsibilities
-    if (respPort) {
-      respPort
-        .list({ projectId }, {})
-        .then((r) => r.json())
-        .then((body) => {
-          if (!live || typeof body !== 'object' || body === null) return
-          const rows = (body as { readonly responsibilities?: readonly LocalResponsibilityRow[] }).responsibilities ?? []
-          setResponsibilities(rows)
-        })
-        .catch(() => {})
-    }
-    return () => {
-      live = false
-    }
-  }, [host.data.changeOrders, host.data.responsibilities, projectId, coReloadNonce])
+  const { changeOrders: orderPort, responsibilities: responsibilityPort } = host.data
+  const orders = useHubRead(useMemo(() => (orderPort ? (signal: AbortSignal) => fetchHubChangeOrders(orderPort, projectId, signal) : null), [orderPort, projectId]))
+  const responsible = useHubRead(
+    useMemo(() => (responsibilityPort ? (signal: AbortSignal) => fetchResponsibilitiesFrom(responsibilityPort, projectId, signal) : null), [responsibilityPort, projectId]),
+  )
 
   const g721 = sheetByNumber('G-721')
   const g901 = sheetByNumber('G-901')
@@ -277,7 +257,7 @@ export function ProjectHubSurface({
               Privacy View:
             </span>
             <Select value={privacyParty} onValueChange={setPrivacyParty}>
-              <SelectTrigger className="h-7 w-52 text-xs" data-testid="hub-privacy-perspective-select">
+              <SelectTrigger className="h-7 w-52 text-xs" aria-label="Privacy view" data-testid="hub-privacy-perspective-select">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -378,6 +358,10 @@ export function ProjectHubSurface({
               </div>
             </div>
             <UnifiedStorybookBoard
+              projectId={projectId}
+              userId={host.identity?.userId}
+              sampleTemplates={host.data.sampleDecisionTemplates === true}
+              lineageId={currentBranch?.branchId ?? 'main'}
               model={model}
               readerPartyId={readerPartyId}
               canEdit={canEdit}
@@ -414,8 +398,10 @@ export function ProjectHubSurface({
             projectId={projectId}
             model={model}
             port={host.data.changeOrders}
-            orders={changeOrders}
-            onOrdersChanged={() => setCoReloadNonce((n) => n + 1)}
+            orders={orders.data?.orders ?? NO_ORDERS}
+            canOpen={orders.data?.canOpen ?? false}
+            loadState={orders.state}
+            onOrdersChanged={orders.reload}
             onShowInModel={onShowInModel}
             onFocusRecord={handleFocusRecord}
           />
@@ -425,7 +411,9 @@ export function ProjectHubSurface({
           <CodesGovernanceHubSection
             model={model}
             codes={codes}
-            responsibilities={responsibilities}
+            responsibilities={responsible.data?.responsibilities ?? NO_RESPONSIBILITIES}
+            responsibilitiesState={responsible.state}
+            onReloadResponsibilities={responsible.reload}
             selectedElementIds={selectedIds}
             canEdit={canEdit}
             blockedReason={blockedReason}

@@ -1,4 +1,9 @@
+import { unitAirPath } from "@permitzip/bim-pack-thermal";
 import type { BuiltinPartTypeRow, Dim, LibraryEntry, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive } from "@permitzip/bim-kernel";
+import { mechanicalProducts, supersededRooftopProducts } from "./products";
+import { ventilationFamilies } from "./ventilation-products";
+import { coolingFamilies } from "./cooling-products";
+import { smallAirTerminals } from "./small-air-terminals";
 
 /**
  * Starter mechanical types (ceiling air terminals, packaged rooftop units,
@@ -39,7 +44,7 @@ function cross(w: string, d: string): SymbolPrimitive[] {
 }
 
 function power(id: string, z: Dim, voltage: Dim, poles: number, load: Dim): PartConnector {
-  return { id, label: "Power", domain: "electrical", systemKind: "power", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
+  return { id, label: "Power", domain: "electrical", systemKind: "power", flowDirection: "in", position: [0, 0, z], direction: [0, 0, 1], shape: "none", voltage, poles, flow: load };
 }
 
 const innerFace: SymbolPrimitive = { kind: "rect", center: [0, 0], size: [{ param: "face_size", scale: 0.6 }, { param: "face_size", scale: 0.6 }] };
@@ -62,6 +67,7 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
           label: "Neck",
           domain: "duct",
           systemKind: system,
+          flowDirection: system === "supply_air" ? "in" : "out",
           position: [0, 0, 150],
           direction: [0, 0, 1],
           shape: "round",
@@ -132,6 +138,20 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
         ...RTU.definition.connectors,
         { id: "outdoor_air", label: "Outdoor air", domain: "duct", systemKind: "outside_air", position: [half("length"), 0, { param: "height", scale: 0.55 }], direction: [1, 0, 0], shape: "rect", width: 30 * IN, height: 12 * IN, endType: "mechanical.flanged", flow: p("outdoor_cfm"), flowDirection: "in", role: "load", intake: "hood" },
       ],
+    },
+  };
+
+  /**
+   * The same unit with its components in the order the air meets them. The flow
+   * sheet, the schematic, the coil load and the energy model all read this list.
+   * Outdoor air mixes in, so the return carries the supply less the outdoor air.
+   */
+  const RTU_V3: LibraryEntry = {
+    id: "builtin:rtu-5-ton@3",
+    definition: {
+      ...RTU_V2.definition,
+      connectors: RTU_V2.definition.connectors.map((c) => (c.id === "return" ? { ...c, flow: { formula: "supply_cfm - outdoor_cfm" } } : c)),
+      ...unitAirPath({ fan: "draw_through", economizer: true, heat: "gas", connectors: { supply: "supply", return: "return", outdoor: "outdoor_air" } }),
     },
   };
 
@@ -219,17 +239,20 @@ function buildMechanicalStarterTypes(version: string): { readonly offered: reado
     },
   };
 
+  const generic = [
+    ceilingTerminal("builtin:supply-diffuser-24@1", '24x24, 8" neck', "supply_air", 24, 8, 150),
+    ceilingTerminal("builtin:return-grille-24@1", '24x24, 12" neck', "return_air", 24, 12, 400),
+    ceilingTerminal("builtin:exhaust-grille-12@1", '12x12, 6" neck', "exhaust_air", 12, 6, 75),
+    RTU_V3,
+    INLINE_FAN,
+    INLINE_FAN_OA,
+    VAV_V2,
+    // Small diffusers, sidewall registers, return filter grilles, wall caps and intake hoods (small-air-terminals.ts).
+    ...smallAirTerminals(version),
+  ];
   return {
-    offered: [
-      ceilingTerminal("builtin:supply-diffuser-24@1", '24x24, 8" neck', "supply_air", 24, 8, 150),
-      ceilingTerminal("builtin:return-grille-24@1", '24x24, 12" neck', "return_air", 24, 12, 400),
-      ceilingTerminal("builtin:exhaust-grille-12@1", '12x12, 6" neck', "exhaust_air", 12, 6, 75),
-      RTU_V2,
-      INLINE_FAN,
-      INLINE_FAN_OA,
-      VAV_V2,
-    ],
-    superseded: [RTU, VAV],
+    offered: [...generic, ...mechanicalProducts(generic), ...ventilationFamilies(version), ...coolingFamilies(version)],
+    superseded: [RTU, RTU_V2, VAV, ...supersededRooftopProducts(RTU_V2)],
   };
 }
 
