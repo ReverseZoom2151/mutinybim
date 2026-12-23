@@ -148,7 +148,7 @@ export function showcaseFixtureTagsSheet(): Command[] {
         },
       },
     } as Command,
-    { type: "create_sheet", sheetId: FIXTURE_TAGS_SHEET, number: "P-114", name: "FIXTURE TAGS FROM A LINKED PLUMBING PLAN", discipline: "plumbing", group: "Plumbing", sortOrder: 614 },
+    { type: "create_sheet", sheetId: FIXTURE_TAGS_SHEET, number: "P-114", name: "FIXTURE TAGS FROM A LINKED PLAN", discipline: "plumbing", group: "Plumbing", sortOrder: 614 },
     {
       type: "create_text_note", itemId: "note-p114-linked-fixture-tags", ownerId: FIXTURE_TAGS_SHEET, at: { x: 45, y: 55 }, width: 520,
       paragraphs: [
