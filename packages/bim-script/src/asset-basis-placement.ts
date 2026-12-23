@@ -64,8 +64,12 @@ export function regenerateAssetMembers(
     throw new ScriptRunError('Read all "grid", "part", "part_type" and "organization" records before regenerating a saved candidate.');
   }
   const old = new Map(before.members.map((member) => [member.id, member]));
+  const must = <T>(value: T | undefined, id: string): T => {
+    if (value === undefined) throw new ScriptRunError(`Member ${id} is not in the previous basis. Place the whole revision as a fresh candidate instead.`);
+    return value;
+  };
   const redo = after.members.filter((member) => changed.has(member.id));
-  const flipped = redo.find((member) => placeable(member) !== placeable(old.get(member.id)!));
+  const flipped = redo.find((member) => placeable(member) !== placeable(must(old.get(member.id), member.id)));
   if (flipped) throw new ScriptRunError(`Member ${flipped.id} would change between a placed body and a reference line. Place the whole revision as a fresh candidate instead.`);
   const bodies = redo.filter(placeable);
   const regenerated = new Set<string>();
@@ -98,9 +102,9 @@ export function regenerateAssetMembers(
       partsByType.set(part.typeId, 1 + (partsByType.get(part.typeId) ?? 0));
     }
     return bodies.flatMap((member): Command[] => {
-      const part = prior.get(member.id)!;
+      const part = must(prior.get(member.id), member.id);
       const next = placement(member, levelId, level.elevationMm);
-      const previous = placement(old.get(member.id)!, levelId, level.elevationMm);
+      const previous = placement(must(old.get(member.id), member.id), levelId, level.elevationMm);
       const out: Command[] = canonicalJson(next.partType) === canonicalJson(previous.partType) ? []
         : [{ type: "save_part_types", label: `Regenerate ${member.label}`, types: [{ typeId: next.typeId, definition: next.partType }] }];
       const turn = round(((next.rotationDeg - part.rotationDeg) % 360 + 540) % 360 - 180, 6);
