@@ -182,3 +182,21 @@ it("leaves contact and clearance unverified for a zoned roof in single-plane che
   // The actual roof top rises from 3200 to 3320 mm, cutting through the lining at 3200–3300 mm.
   expect(check(zoned())).toEqual(["not_verified", "not_verified"]);
 });
+
+it("proves separation below every slope zone in either order but refuses a deck above the drain", () => {
+  const model = zoned();
+  const check = (offset: number) => run(() => {
+    const made = executeCommand(model, {
+      type: "create_element", elementId: "deck", kind: ROOF_KIND, levelId: "L1",
+      size: { thicknessMm: 100 }, placement: { kind: "area", outline },
+      values: { "architecture.base_offset_mm": offset },
+    });
+    if (!made.ok) throw new Error(made.error.message);
+    return ["roof", "deck"].map(insulationId => checkInsulationPenetration(made.model.elements, {
+      insulationId, counterpartId: insulationId === "roof" ? "deck" : "roof",
+    }, () => true));
+  });
+  for (const r of check(-100)) expect(r).toMatchObject({ status: "clear", penetrationMm: 0 });
+  for (const r of check(-99.5)) expect(r.status).toBe("not_verified");
+  for (const r of check(-80)) expect(r.status).toBe("not_verified");
+});
