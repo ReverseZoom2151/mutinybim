@@ -1,7 +1,8 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, executeCommand, kindRowOf, surfaceFaceRow, withUpgradePolicy, type BimElement, type ModelState, type Revision, type Vec2 } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
-import { ARCHITECTURE_PACK, ROOF_KIND, SLOPE_ZONE_KEY_PREFIX, asRoof } from "../src";
+import { measure } from "@permitzip/bim-units";
+import { ARCHITECTURE_PACK, ROOF_KIND, SLOPE_ZONE_KEY_PREFIX, asRoof, checkInsulationFit, checkInsulationPenetration, roofFacets } from "../src";
 
 // Idea #258: a roof that falls to a drain. A 12 m square on a level at 3000 mm, with an apex drain in the
 // middle and four triangular zones each rising 2 percent away from it.
@@ -136,4 +137,48 @@ describe("a roof made of slope zones (#258)", () => {
     expect(roof.zones).toBeUndefined();
     expect(roof.slope).toEqual({ directionDeg: 90, rise: 0.25 });
   });
+});
+
+it("normalizes a translated outline and its zone vertices at the same precision", () => {
+  const shift = ({ x, y }: Vec2) => ({ x: x + 0.025, y: y + 0.025 });
+  const zones = fourToDrain.map(zone => ({ ...zone, outline: zone.outline.map(shift) }));
+  const made = makeRoof(zoneValues(zones), outline.map(shift));
+  if (!made.ok) throw new Error(made.error.message);
+  expect(asRoof(made.model.elements.roof as BimElement)?.zones).toEqual(zones);
+});
+
+it("exposes the same ordered zone planes to insulation and surface readers", () => {
+  const roof = asRoof(zoned().elements.roof as BimElement)!;
+  const faces = roofFacets(roof);
+  expect(faces.map(face => face.outline)).toEqual(fourToDrain.map(zone => zone.outline));
+  expect(faces[1]?.low).toEqual(drain);
+  expect(faces[1]?.rise.x).toBeCloseTo(0.02, 9);
+  expect(faces[1]?.rise.y).toBeCloseTo(0, 9);
+});
+
+it("leaves contact and clearance unverified for a zoned roof in single-plane checks", () => {
+  const mm = (v: number) => measure("length", v, "mm");
+  const holds = () => true;
+  function check(model: ModelState) {
+    return run(() => {
+      const made = executeCommand(model, {
+        type: "create_element", elementId: "lining", kind: ROOF_KIND, levelId: "L1",
+        size: { thicknessMm: 100 }, placement: { kind: "area", outline },
+        values: { "architecture.base_offset_mm": 200 },
+      });
+      if (!made.ok) throw new Error(made.error.message);
+      const { elements } = made.model;
+      const fit = checkInsulationFit(elements, {
+        insulationId: "roof", liningId: "lining", expectedGap: mm(0), tolerance: mm(1),
+        interface: { face: "top", outline: outline.map(p => ({ x: mm(p.x), y: mm(p.y) })) },
+      }, holds);
+      const penetration = checkInsulationPenetration(elements, { insulationId: "lining", counterpartId: "roof" }, holds);
+      return [fit.status, penetration.status];
+    });
+  }
+  const flat = makeRoof({});
+  if (!flat.ok) throw new Error(flat.error.message);
+  expect(check(flat.model)).toEqual(["fit", "clear"]);
+  // The actual roof top rises from 3200 to 3320 mm, cutting through the lining at 3200–3300 mm.
+  expect(check(zoned())).toEqual(["not_verified", "not_verified"]);
 });

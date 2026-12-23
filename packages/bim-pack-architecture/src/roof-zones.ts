@@ -1,4 +1,4 @@
-import { clipPolygonToPieces, decomposePolygonConvex, pointInPolygon, selfIntersects, signedPolygonArea, type Vec2 } from "@permitzip/bim-kernel";
+import { clipPolygonToPieces, decomposePolygonConvex, pointInPolygon, roundVec, selfIntersects, signedPolygonArea, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * A roof made of slope zones (idea #258 in Mike's idea bank): each zone is a
@@ -84,27 +84,30 @@ function readZone(text: unknown, name: string): RoofSlopeZone | { readonly refus
   }
   if (typeof raw !== "object" || raw === null) return { refused: shape };
   const r = raw as { outline?: unknown; rise?: unknown; directionDeg?: unknown };
-  const corners = Array.isArray(r.outline) ? r.outline.map((p: unknown) => (Array.isArray(p) && p.length === 2 ? { x: p[0], y: p[1] } : p)) : null;
+  const corners = Array.isArray(r.outline) ? r.outline.map((p: unknown) => {
+    if (!Array.isArray(p) || p.length !== 2) return p;
+    const pair: readonly unknown[] = p;
+    return { x: pair[0], y: pair[1] };
+  }) : null;
   const zone = asZone({ outline: corners, rise: r.rise, directionDeg: r.directionDeg });
   return zone ?? { refused: `${name} needs an outline of at least three corners, a rise and a directionDeg, all numbers. ${shape}` };
 }
 
 /**
  * The zones given as `architecture.slope_zone_<n>` values, checked against
- * the roof's outline, or a refusal in words. Corners are rounded to 0.1 mm as stored.
+ * the roof's outline, or a refusal in words. Use the same precision as the placed roof outline.
  */
 export function parseSlopeZones(given: readonly { readonly key: string; readonly n: number; readonly text: unknown }[], outline: readonly Vec2[]): readonly RoofSlopeZone[] | { readonly refused: string } {
   if (given.length > MAX_SLOPE_ZONES) return { refused: `A roof takes at most ${MAX_SLOPE_ZONES} slope zones; this one has ${given.length}. Split it into more than one roof` };
   const missing = given.findIndex((g, i) => g.n !== i + 1);
   if (missing >= 0) return { refused: `Slope zones are numbered from 1 with none left out: ${SLOPE_ZONE_KEY_PREFIX}${missing + 1} is missing` };
-  const round = (p: Vec2): Vec2 => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
   const zones: RoofSlopeZone[] = [];
   for (const g of given) {
     const name = `Slope zone ${g.n}`;
     const zone = readZone(g.text, name);
     if ("refused" in zone) return zone;
     if (zone.rise < 0 || zone.rise > MAX_ZONE_RISE) return { refused: `${name}'s rise is ${zone.rise}; give a rise from 0 to ${MAX_ZONE_RISE} per unit run (0.02 is a 2 percent fall), and point directionDeg the way it rises` };
-    const outlineMm = zone.outline.map(round);
+    const outlineMm = zone.outline.map(roundVec);
     if (selfIntersects(outlineMm)) return { refused: `${name} crosses itself. Draw a simple outline` };
     if (areaOf(outlineMm) <= 0) return { refused: `${name} has no area; give at least three corners that enclose something` };
     zones.push({ outline: outlineMm, directionDeg: zone.directionDeg, rise: zone.rise });

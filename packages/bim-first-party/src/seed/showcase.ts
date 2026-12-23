@@ -427,11 +427,11 @@ const eastSump = [pt(44.5 * FT, 11.5 * FT), pt(48.5 * FT, 11.5 * FT), pt(48.5 * 
 const eastRoofZones = (() => {
   const runs = [eastSump[0].y - eastRoof[0].y, eastRoof[1].x - eastSump[1].x, eastRoof[2].y - eastSump[2].y, eastSump[3].x - eastRoof[3].x];
   const depth = 0.02 * Math.max(...runs);
-  const sides = eastRoof.map((corner, i) => [`architecture.slope_zone_${i + 1}`, JSON.stringify({
+  const sides = eastRoof.map((corner, i): [string, string] => [`architecture.slope_zone_${i + 1}`, JSON.stringify({
     outline: [corner, eastRoof[(i + 1) % 4] as Vec2, eastSump[(i + 1) % 4] as Vec2, eastSump[i] as Vec2],
     rise: depth / (runs[i] as number), directionDeg: (270 + 90 * i) % 360,
   })]);
-  return Object.fromEntries([...sides, ["architecture.slope_zone_5", JSON.stringify({ outline: [...eastSump], rise: 0, directionDeg: 0 })]]);
+  return Object.fromEntries<string>([...sides, ["architecture.slope_zone_5", JSON.stringify({ outline: [...eastSump], rise: 0, directionDeg: 0 })]]);
 })();
 
 const SHOWCASE_SEED_ACTOR = { actorId: "campus-eor", actor: { id: "campus-eor", name: "Campus EOR", kind: "human" as const } };

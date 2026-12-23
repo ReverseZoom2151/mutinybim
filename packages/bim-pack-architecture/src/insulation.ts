@@ -146,6 +146,7 @@ function plate(elements: Elements, el: BimElement): CutPlate | null {
   if (!roof || !kindRowOf(el.kind)?.solid || !positive(roof.thicknessMm) || roof.form === "gable" || roof.form === "hip") return null;
   // The tolerant renderer ignores unrecognised fields. A verifier must not flatten them.
   if ((roof.form === "shed" && !roof.slope?.rise) || (roof.form === "flat" && roof.slope?.rise)
+    || ("zones" in el && el.zones !== undefined)
     || ("form" in el && el.form !== undefined && !roof.form)
     || ("slope" in el && el.slope !== undefined && !roof.slope)
     || ("baseOffsetMm" in el && el.baseOffsetMm !== undefined && !Number.isFinite(el.baseOffsetMm))) return null;
