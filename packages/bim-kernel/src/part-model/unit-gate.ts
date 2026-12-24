@@ -4,6 +4,7 @@ import { round } from "../geometry";
 import { TrackedReader } from "../model";
 import { isUnitCodeOnly, PARAM_TEXT_DEFAULT_MAX, PARTS_LONG_TEXT_VALUES_FEATURE, PARTS_UNIT_CODES_FEATURE, type ParamDef } from "../parts";
 import { carryConnectedRuns, RunPropagator } from "../routing/propagate";
+import type { RunPoint } from "../routing/types";
 import {
   lineHostTopMm,
   PARTS_LINE_HOST_FEATURE,
@@ -13,6 +14,7 @@ import {
   isPartMount,
   mountCarrier,
   PARTS_WALL_FACE_HOST_FEATURE,
+  partBaseMm,
   partOnPartFrame,
   partOnPartRef,
   partsHostedOnParts,
@@ -333,19 +335,19 @@ function checkPartHosts(base: ModelState, working: Readonly<Record<string, BimEl
  */
 function followPartHosts(base: ModelState, working: Record<string, BimElement>, touchedIds: ElementId[]): void {
   if (decidingUndo()) return;
+  const model: ModelState = { ...base, elements: working };
   const moved = new Set<string>();
   for (const id of touchedIds) {
     const kind = working[id]?.kind === "component" ? "point_component" : "part";
     const next = mountCarrier(working[id], kind);
     if (!next) continue;
     const prev = mountCarrier(base.elements[id], kind);
-    if (!prev || prev.position.x !== next.position.x || prev.position.y !== next.position.y || prev.rotationDeg !== next.rotationDeg || prev.offsetMm !== next.offsetMm || prev.levelId !== next.levelId) moved.add(id);
+    if (!prev || prev.position.x !== next.position.x || prev.position.y !== next.position.y || prev.rotationDeg !== next.rotationDeg || prev.levelId !== next.levelId || partBaseMm(base, prev) !== partBaseMm(model, next)) moved.add(id);
   }
   if (moved.size === 0) return;
-  const model: ModelState = { ...base, elements: working };
   const alreadyTouched = new Set<string>(touchedIds);
   const hookTouched = new Set<ElementId>(touchedIds);
-  let runs: RunPropagator | null = null;
+  const linked = new Map<ElementId, { guest: PartInstance; delta: RunPoint }>();
   for (const id of moved) {
     const guest = working[id];
     if (guest?.kind !== "part" || !isPartMount(guest.host) || moved.has(guest.host.elementId)) continue;
@@ -364,11 +366,30 @@ function followPartHosts(base: ModelState, working: Record<string, BimElement>, 
     if (guest.position.x === frame.position.x && guest.position.y === frame.position.y && guest.rotationDeg === frame.rotationDeg && guest.offsetMm === frame.offsetMm) continue;
     if (guest.links && Object.keys(guest.links).length > 0) {
       if (frame.rotationDeg !== guest.rotationDeg) refuse("anchored_would_move", `${guest.mark || guest.id} has runs connected to it; disconnect them before turning ${carrier.mark || carrier.id}, the part it is mounted on`, [guest.id, carrier.id]);
-      if (!runs) runs = new RunPropagator(new TrackedReader(base), working, hookTouched, moving);
-      carryConnectedRuns(runs, guest, { x: round(frame.position.x - guest.position.x), y: round(frame.position.y - guest.position.y), z: round(frame.offsetMm - guest.offsetMm) });
+      const delta = { x: round(frame.position.x - guest.position.x), y: round(frame.position.y - guest.position.y), z: round(frame.offsetMm - guest.offsetMm) };
+      linked.set(guest.id, { guest, delta });
     }
     working[guest.id] = { ...guest, position: frame.position, rotationDeg: frame.rotationDeg, offsetMm: frame.offsetMm };
     hookTouched.add(guest.id);
+  }
+  if (linked.size > 0) {
+    // Two guests translating together carry their connecting segment whole. Pushing one
+    // end first would stretch it and make the other end look like a conflicting move.
+    const bridges = new Map<ElementId, RunPoint>();
+    for (const { guest, delta } of linked.values()) {
+      for (const link of Object.values(guest.links ?? {})) {
+        const seg = working[link.elementId];
+        if (seg?.kind !== "run_segment" || seg.links.start?.elementId !== guest.id || !seg.links.end) continue;
+        const other = linked.get(seg.links.end.elementId)?.delta;
+        if (!other || other.x !== delta.x || other.y !== delta.y || other.z !== delta.z) continue;
+        bridges.set(seg.id, delta);
+        moving.add(seg.id);
+      }
+    }
+    const runs = new RunPropagator(new TrackedReader(base), working, hookTouched, moving);
+    for (const [id, delta] of bridges) runs.moveWhole(id, delta);
+    for (const [id, delta] of bridges) runs.pushOutOf(id, delta);
+    for (const { guest, delta } of linked.values()) carryConnectedRuns(runs, guest, delta);
   }
   for (const id of hookTouched) if (!alreadyTouched.has(id)) touchedIds.push(id);
 }
