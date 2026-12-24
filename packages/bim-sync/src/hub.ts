@@ -4,6 +4,7 @@ import {
   elementCount,
   elementKindTable,
   elementValues,
+  isListFilter,
   isServerOnlyCommand,
   KINDS_ADDON_OWNED_FEATURE,
   lowerForOlderPeer,
@@ -16,14 +17,18 @@ import {
   type Actor,
   type BimElement,
   type BranchRef,
+  type BranchBase,
   type Changeset,
   type ElementKindTable,
   type Interest,
   type ModelState,
   type PartTypeDefinition,
+  timedWork,
 } from "@permitzip/bim-kernel";
-import { activePackSet, modelPackSet, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
+import { activePackSet, modelPackSet, modelStatePackSet, withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
 import { agentOnBehalfOf } from "./agent-principal";
+import { Budget } from "./budget";
+import { MEETINGS_FEATURE, MeetingRoom, type MeetingActor } from "./meetings";
 import { messageErrorReply, readClientMessage, type ClientMessage, type Presence, type ServerMessage, type SessionReport } from "./protocol";
 import { peerHas, peerProtocol, PROTOCOL_FEATURES, serverProtocol, type Protocol } from "./protocol-version";
 import { CellHoldBoard } from "./schedules/cell-holds";
@@ -32,7 +37,9 @@ import { actorColor, type ActorRef, type ScheduleServerMessage } from "./schedul
 import { ScheduleSubscriptions, type ScheduleMetrics } from "./schedules/subscriptions";
 import type { Sequencer } from "./sequencer";
 import { StaleLeaseError, type CommitOutcome } from "./store";
-import { BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
+import { BRANCHES_DISCARD_CHANGES_FEATURE, BRANCHES_MERGE_INTO_FEATURE, BRANCHES_SESSIONS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_UNAVAILABLE, HISTORY_REVISION_READS_FEATURE, HISTORY_UNDO_READS_FEATURE, isBranchClientMessage } from "./branches/protocol";
+import { BranchRefusal } from "./branches/registry";
+import { answerUndoHistory } from "./branches/undo-history";
 import type { PrincipalLineage } from "./authorization";
 import { isLineageClientMessage, LINEAGE_OLDER_SERVER_WORDS, LINEAGES_ROLES_FEATURE } from "./lineages/protocol";
 import type { LineageService } from "./lineages/service";
@@ -40,6 +47,8 @@ import { readOnlyWords } from "./lineages/rights";
 import { HISTORY_COVERAGE_READ_FEATURE } from "./branches/coverage";
 import { HISTORY_EDIT_PENDING, stateAtReadsThisCopy, type BranchService } from "./branches/service";
 import { commandPartDefinitions } from "./part-command-definitions";
+import { WalkDrivers } from "./walk-drivers";
+import { WALK_ROUND_QUIET_MS, WalkLeases } from "./walk-leases";
 import { MERGE_FEATURE, type MergeClientMessage, type MergeServerMessage } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE, type QuantityDeltaRequest, type QuantityDeltaServerMessage } from "./delta/messages";
 
@@ -48,6 +57,8 @@ export interface HubConnection {
   send(data: string): void;
   /** Optional file-backed host acknowledgement of this connection's precise committed revision. */
   readonly confirmSavedSnapshot?: (revision: number) => Promise<boolean>;
+  /** Bytes written and not yet taken by the network, where the host's socket can say. */
+  readonly waitingBytes?: () => number;
 }
 
 export interface HubMetrics {
@@ -76,6 +87,14 @@ export interface JoinTiming {
   readonly elements: number;
 }
 
+/** A welcome longer than this goes out in parts of this size to a client that reads them. */
+export const WELCOME_PART_CHARS = 256 * 1024;
+/** Past this much unsent data, a connection is skipped for meeting notes the browser can send again. */
+const MEETING_BEHIND_BYTES = 1024 * 1024;
+/** What one person may say of a round, in characters: a whole one in several updates, and room for more around it. Each message costs something, however short. */
+const ROUND_TALK_AT_ONCE = 128 * 1024;
+const ROUND_TALK_PER_SECOND = 32 * 1024;
+const ROUND_TALK_EACH = 200;
 const JOIN_HISTORY = 50;
 const MAX_WELCOME_READS = 4;
 /** After a fresh copy runs out of reads (or a read fails), it is tried again after this delay, doubling up to the cap. */
@@ -97,13 +116,30 @@ export interface ConnectionPrincipal {
    * binds the connection to `agent:<userId>:<runId>` regardless of local CLI defaults).
    */
   readonly canonicalActor?: Actor;
+  /** The person's name from the host's own account record. Shown in meetings, where a claimed name could pass for somebody else. */
+  readonly displayName?: string;
   readonly canWrite: boolean;
+  /**
+   * Holds the model manager role: may change records only a manager may (a
+   * catalog row marked `managedOnly`, such as the firm's and the project's
+   * check rule settings). False: any edit touching one is refused, an agent's
+   * included. Absent: the host does not tell managers apart (a local server).
+   */
+  readonly canManage?: boolean;
   /** Only a host that verified this person's account may establish private-note origin. */
   readonly verifiedNoteAccountId?: string;
-  /** Tell the editor its effective write permission for this copy. */
+  /** Tell the editor its effective permissions for this copy. Defaults to on for role-aware hosts. */
   readonly reportWriteAccess?: boolean;
   /** Round 11 (W11): what the person holds on the copy this hub serves and every copy above it. Absent: a host that decides per model only. */
   readonly lineage?: PrincipalLineage;
+}
+
+/** Send the same copy permissions on first open and on a manager-only role change. */
+function visibleAccess(principal: ConnectionPrincipal | undefined, peer: Protocol | undefined) {
+  if (!principal || !peerHas(peer, PROTOCOL_FEATURES.modelWriteAccess)) return undefined;
+  const report = principal.reportWriteAccess ?? principal.canManage !== undefined;
+  if (!report) return undefined;
+  return { canWrite: principal.canWrite, ...(principal.canManage !== undefined ? { canManage: principal.canManage } : {}) };
 }
 
 /**
@@ -124,6 +160,8 @@ export type AuthorizeHello = (hello: Extract<ClientMessage, { type: "hello" }>) 
 export interface HubOptions {
   /** Only a durable authority that orders edits with membership changes supplies this reader. */
   readonly readSaveReceipt?: (connectionId: string, key: string, digest: string) => Promise<CommitOutcome | null>;
+  /** False turns voice off in meetings on this model. The server then hands out no voice key, and pages send no sound without one. */
+  readonly meetingVoice?: boolean;
   /** When set, every connection must pass this check before it can read or write. */
   readonly authorize?: AuthorizeHello;
   /** Another process took the model's lease: this hub must stop serving it. */
@@ -172,6 +210,14 @@ export const STORAGE_UNAVAILABLE = "The server can't reach the database right no
 export class SyncHub {
   private readonly connections = new Map<string, HubConnection>();
   private readonly principals = new Map<string, ConnectionPrincipal>();
+  private readonly walkers = new Set<string>();
+  /** How often each walking person may still point at a spot. */
+  private readonly pointing = new Map<string, Budget>();
+  private readonly drivers = new WalkDrivers();
+  /** Who runs which round of a game. */
+  private readonly rounds = new WalkLeases(WALK_ROUND_QUIET_MS);
+  /** How much each walking person may still say about a round, in characters. */
+  private readonly roundTalk = new Map<string, Budget>();
   private readonly presence = new Map<string, Presence>();
   /** Loaded areas per connection; absent means the whole model. */
   private readonly interests = new Map<string, Interest>();
@@ -201,6 +247,16 @@ export class SyncHub {
   /** Open schedules, evaluated over the whole model (null: this hub has no evaluator). */
   private readonly schedules: ScheduleSubscriptions | null;
   private readonly holds = new CellHoldBoard();
+  private readonly meeting = new MeetingRoom({
+    send: (id, message) => {
+      const conn = this.connections.get(id);
+      if (conn && this.principals.has(id)) this.sendTo(conn, message);
+    },
+    announce: (message) => this.broadcast(message, undefined, new Set(this.meetingReaders())),
+    behind: (id) => (this.connections.get(id)?.waitingBytes?.() ?? 0) > MEETING_BEHIND_BYTES,
+    now: () => Date.now(),
+    voice: () => this.options.meetingVoice !== false,
+  });
   /** Who each connection said it is in its hello (names on cell holds). */
   private readonly actors = new Map<string, Actor>();
   /** Schedule messages waiting behind a connection's held changesets (one revision on screen). */
@@ -209,6 +265,9 @@ export class SyncHub {
   private readonly peers = new Map<string, Protocol>();
   /** The model this hub serves, once its head has been read (its add-on set lowers records for older peers). */
   private modelId: string | null = null;
+  /** Resolved from a trusted head. Undefined means the model's setup changed and must be reread. */
+  private wirePacks: PackSet | null | undefined;
+  private wirePackGeneration = 0;
   readonly protocol: Protocol;
 
   constructor(
@@ -219,8 +278,11 @@ export class SyncHub {
     // Each feature is advertised only by a hub that serves it.
     const served = [
       ...(options.readSaveReceipt ? [PROTOCOL_FEATURES.saveReceipts] : []),
-      ...(options.branches ? [BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE] : []),
+      HISTORY_UNDO_READS_FEATURE,
+      MEETINGS_FEATURE,
+      ...(options.branches ? [BRANCHES_SESSIONS_FEATURE, HISTORY_REVISION_READS_FEATURE, BRANCHES_STATE_BROADCAST_FEATURE, BRANCHES_DISCARD_CHANGES_FEATURE] : []),
       ...(options.branches?.servesCoverage() ? [HISTORY_COVERAGE_READ_FEATURE] : []),
+      ...(options.branches?.servesMergeInto() ? [BRANCHES_MERGE_INTO_FEATURE] : []),
       ...(options.merge ? [MERGE_FEATURE] : []),
       ...(options.quantityDelta ? [QUANTITY_DELTA_FEATURE] : []),
       ...(options.lineages ? options.lineages.features() : []),
@@ -239,6 +301,12 @@ export class SyncHub {
     sequencer.onCommit((changeset) => {
       const { revision, actor, idempotencyKey } = changeset;
       this.observedHead = Math.max(this.observedHead, revision);
+      // Only settings or organization records can change a model's active packs.
+      if (changeset.settings !== undefined || changeset.elements.some((el) => el.kind === "organization")
+          || changeset.removedIds?.some((id) => changeset.before?.[id]?.kind === "organization")) {
+        this.wirePacks = undefined;
+        this.wirePackGeneration += 1;
+      }
       if (revision > sequencer.durableRevision(revision)) {
         this.addPending(this.pendingByActor, actor.id, revision);
         const sender = this.origin.get(idempotencyKey);
@@ -317,8 +385,9 @@ export class SyncHub {
     if (!conn) return;
     const before = this.principals.get(connectionId);
     this.principals.set(connectionId, principal);
-    if (principal.reportWriteAccess && before?.canWrite !== principal.canWrite && peerHas(this.peers.get(connectionId), PROTOCOL_FEATURES.modelWriteAccess)) {
-      this.sendTo(conn, { type: "model_access", canWrite: principal.canWrite });
+    const access = visibleAccess(principal, this.peers.get(connectionId));
+    if (access && (before?.canWrite !== principal.canWrite || before?.canManage !== principal.canManage)) {
+      this.sendTo(conn, { type: "model_access", ...access });
     }
   }
 
@@ -328,6 +397,7 @@ export class SyncHub {
     if (!conn) return;
     this.schedules?.closeAll(connectionId, "denied", reason);
     this.releaseHolds(connectionId);
+    this.meeting.gone(connectionId, "access");
     this.principals.delete(connectionId);
     this.sendTo(conn, { type: "denied", reason });
   }
@@ -345,6 +415,11 @@ export class SyncHub {
   leave(conn: HubConnection): void {
     this.connections.delete(conn.id);
     this.principals.delete(conn.id);
+    this.walkers.delete(conn.id);
+    this.pointing.delete(conn.id);
+    this.drivers.leave(conn.id);
+    this.rounds.leave(conn.id);
+    this.roundTalk.delete(conn.id);
     this.presence.delete(conn.id);
     this.interests.delete(conn.id);
     this.peers.delete(conn.id);
@@ -355,8 +430,36 @@ export class SyncHub {
     this.schedules?.drop(conn.id);
     this.scheduleHeld.delete(conn.id);
     this.releaseHolds(conn.id);
+    this.meeting.gone(conn.id);
     this.actors.delete(conn.id);
     this.broadcast({ type: "left", connectionId: conn.id });
+  }
+
+  /** The same presence, without the spot it points at when this person points too often. Their walk goes on. */
+  private pointsWithin(id: string, presence: Presence): Presence {
+    const { activity } = presence;
+    if (activity.kind !== "idle" || !activity.walk?.point) return presence;
+    const now = Date.now();
+    let left = this.pointing.get(id);
+    if (!left) this.pointing.set(id, left = new Budget(3, 1, now));
+    if (left.take(now)) return presence;
+    const { point: _, ...walk } = activity.walk;
+    return { ...presence, activity: { ...activity, walk } };
+  }
+
+  /** The same presence, without what it says of a round someone else runs, or once this person said too much. Their walk goes on. */
+  private roundWithin(id: string, presence: Presence): Presence {
+    const { activity } = presence;
+    if (activity.kind !== "idle" || !activity.walk?.round) return presence;
+    const { round, ...walk } = activity.walk;
+    const now = Date.now();
+    let left = this.roundTalk.get(id);
+    if (!left) this.roundTalk.set(id, left = new Budget(ROUND_TALK_AT_ONCE, ROUND_TALK_PER_SECOND, now));
+    if (left.take(now, round.said.length + ROUND_TALK_EACH)) {
+      if (!round.runs) this.rounds.free(round.id, id, now);
+      if (!round.runs || this.rounds.hold(round.id, id, now)) return presence;
+    }
+    return { ...presence, activity: { ...activity, walk } };
   }
 
   /** Evaluate schedule commits received so far now instead of on the next tick (tests). */
@@ -366,6 +469,29 @@ export class SyncHub {
 
   connectionCount(): number {
     return this.connections.size;
+  }
+
+  /** How many people are in a meeting on this copy (0: none on). */
+  meetingPeople(): number {
+    return this.meeting.people();
+  }
+
+  /** Meetings are for people: a script or an agent on the same model hears nothing about them. */
+  private meetsAs(connectionId: string): MeetingActor | null {
+    const principal = this.principals.get(connectionId);
+    const said = this.actors.get(connectionId);
+    if (!principal || !said || (effectiveActorKind(principal) ?? said.kind) !== "human") return null;
+    const verified = principal.actorId !== "*";
+    return {
+      actorId: verified ? principal.actorId : said.id,
+      name: principal.canonicalActor?.name ?? principal.displayName ?? (verified ? "Project member" : said.name),
+      verified,
+      manages: principal.canManage === true,
+    };
+  }
+
+  private *meetingReaders(): Generator<string> {
+    for (const id of this.connections.keys()) if (peerHas(this.peers.get(id), MEETINGS_FEATURE) && this.meetsAs(id)) yield id;
   }
 
   async handle(conn: HubConnection, raw: string): Promise<void> {
@@ -384,7 +510,19 @@ export class SyncHub {
   }
 
   private async dispatch(conn: HubConnection, raw: string): Promise<void> {
-    const read = readClientMessage(raw);
+    let wirePacks: PackSet | null | undefined;
+    if (this.principals.has(conn.id) && this.modelId !== null) {
+      // The first welcome already read the scope. Refresh only after a setup edit.
+      // Do not infer a scope from the caller's edit or apply it to unknown callers.
+      while (this.wirePacks === undefined) {
+        const generation = this.wirePackGeneration;
+        const head = await this.sequencer.head();
+        if (!this.principals.has(conn.id)) return;
+        if (generation === this.wirePackGeneration) this.wirePacks = modelStatePackSet(head);
+      }
+      wirePacks = this.wirePacks;
+    }
+    const read = withPackSet(wirePacks, () => readClientMessage(raw));
     if (!read.ok) {
       this.sendTo(conn, messageErrorReply(read));
       return;
@@ -405,6 +543,17 @@ export class SyncHub {
       this.sendTo(conn, { type: "denied", reason: "Sign in to this project first" });
       return;
     }
+    if (msg.type === "undo_history" && !this.options.branches) {
+      // Main with no branch service: the history is this hub's own sequencer's (#1335).
+      const read = { headRevision: async () => (await this.sequencer.head()).revision, changesBetween: async (from: number, to: number) => (await this.sequencer.changesSince(from)).filter((cs) => cs.revision <= to) };
+      const reply = await answerUndoHistory(msg.requestId, msg.revision, read, null, (head) => this.visibleRevision(conn.id, head), msg.recent === true).catch((err: unknown) => {
+        if (err instanceof BranchRefusal) return { type: "request_refused" as const, requestId: msg.requestId, reason: err.message };
+        throw err;
+      });
+      const why = reply.type === "undo_history_result" ? this.unreadableHistory(conn.id, reply.changesets) : null;
+      this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
+      return;
+    }
     if (isBranchClientMessage(msg)) {
       const branches = this.options.branches;
       const reply = branches ? await branches.handle(msg, principal, (head) => this.visibleRevision(conn.id, head)) : { type: "request_refused" as const, requestId: msg.requestId, reason: BRANCHES_UNAVAILABLE };
@@ -416,8 +565,12 @@ export class SyncHub {
         return;
       }
       const why = reply.type === "state_at_result"
-        ? this.unreadablePartType(conn.id, Object.values(reply.elements).filter((el) => el !== null)) // full-scan-ok: bounded history reply for requested ids, including tombstones
-        : null;
+        ? this.unreadableRecords(conn.id, Object.values(reply.elements).filter((el) => el !== null)) // full-scan-ok: bounded history reply for requested ids, including tombstones
+        : reply.type === "undo_history_result"
+          ? this.unreadableHistory(conn.id, reply.changesets)
+          : reply.type === "branch_base_result"
+            ? this.unreadableRecords(conn.id, Object.values(reply.base.elements).filter((el) => el !== null)) // full-scan-ok: bounded to the ids asked for
+            : null;
       this.sendTo(conn, why ? { type: "request_refused", requestId: msg.requestId, reason: why } : reply);
       return;
     }
@@ -465,6 +618,7 @@ export class SyncHub {
         await this.sendWelcome(conn, authorizeStarted, { join: true });
         for (const [id, p] of this.presence) this.sendTo(conn, { type: "presence", presence: p, connectionId: id });
         for (const hold of this.holds.current(Date.now())) if (hold.connectionId !== conn.id) this.sendTo(conn, hold);
+        if (this.meeting.people() > 0 && peerHas(this.peers.get(conn.id), MEETINGS_FEATURE) && this.meetsAs(conn.id)) this.sendTo(conn, this.meeting.status());
         return;
       }
       case "read_save_receipt": {
@@ -514,9 +668,12 @@ export class SyncHub {
         this.origin.set(key, conn.id);
         let outcome;
         try {
+          const notManager = principal.canManage === false ? { managerRequired: true as const } : {};
+          // A discard is decided on Main at this branch's start, read here, never sent by the client (#1335).
+          const discard = request.command.type === "discard_branch_changes" ? await this.discardBase(request.command.ids) : {};
           outcome = readOnlyReason
-            ? await this.sequencer.submit(request, { readOnlyReason })
-            : await this.sequencer.submit(request, principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : undefined);
+            ? await this.sequencer.submit(request, { readOnlyReason, ...notManager, ...discard })
+            : await this.sequencer.submit(request, principal.verifiedNoteAccountId || principal.canManage === false || "branchBase" in discard ? { ...(principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : {}), ...notManager, ...discard } : undefined);
         } catch (err) {
           if (this.origin.get(key) === conn.id) this.origin.delete(key);
           // Not decided, not saved: say so plainly and let the client retry with the same key.
@@ -600,7 +757,7 @@ export class SyncHub {
           return;
         }
         const slice = this.lowerModelFor(conn.id, sliceModel(head, added));
-        const unreadable = this.unreadablePartType(conn.id, elementValues(slice.elements));
+        const unreadable = this.unreadableRecords(conn.id, elementValues(slice.elements));
         if (unreadable) return this.revoke(conn.id, unreadable);
         this.sendTo(conn, {
           type: "area",
@@ -621,8 +778,33 @@ export class SyncHub {
             return;
           }
         }
+        if (presence.activity.kind === "idle" && presence.activity.walk) {
+          if (presence.actor.kind !== "human") return;
+          // A hub serves one model copy. Never replay a stale location in the
+          // welcome roster or send positions to ordinary editors and scripts.
+          if (!this.walkers.has(conn.id)) {
+            const idle: Presence = { actor: presence.actor, activity: { kind: "idle" } };
+            this.presence.set(conn.id, idle);
+            this.broadcast({ type: "presence", presence: idle, connectionId: conn.id }, conn.id);
+            this.walkers.add(conn.id);
+          }
+          const { states, ...walk } = presence.activity.walk;
+          const told = states && this.drivers.admit(conn.id, states);
+          const passed: Presence = told ? { actor: presence.actor, activity: { kind: "idle", walk: told.length > 0 ? { ...walk, states: told } : walk } } : presence;
+          this.broadcast({ type: "presence", presence: this.pointsWithin(conn.id, this.roundWithin(conn.id, passed)), connectionId: conn.id }, conn.id, this.walkers);
+          return;
+        }
+        this.walkers.delete(conn.id);
+        this.drivers.leave(conn.id);
+        this.rounds.leave(conn.id);
         this.presence.set(conn.id, presence);
         this.broadcast({ type: "presence", presence, connectionId: conn.id }, conn.id);
+        return;
+      }
+      case "meeting": {
+        const actor = this.meetsAs(conn.id);
+        if (actor) this.meeting.handle(conn.id, actor, msg.act);
+        else this.sendTo(conn, { type: "meeting", event: { kind: "refused", act: msg.act.kind, message: "Meetings are for people signed in to this model." } });
         return;
       }
       case "schedule_open":
@@ -651,16 +833,24 @@ export class SyncHub {
     }
   }
 
-  /**
-   * Why this connection can't be sent these records, or null: a part type is
-   * stored with something its page doesn't read (`partTypeProtocolFeatures`),
-   * and the page would take it by type and show the part wrong. Said plainly
-   * instead, and the connection is no longer served.
-   */
-  private unreadablePartType(connectionId: string, elements: Iterable<BimElement>, definitions: Iterable<PartTypeDefinition> = []): string | null {
+  /** Check only records visible to this peer. Older pages cannot render a
+   * list-valued schedule filter or an unsupported part definition. */
+  private unreadableRecords(connectionId: string, elements: Iterable<BimElement>, definitions: Iterable<PartTypeDefinition> = []): string | null {
     const peer = this.peers.get(connectionId);
+    const readsBorders = peerHas(peer, PROTOCOL_FEATURES.documentsTitleBlockBorders);
     const unread = (def: PartTypeDefinition): string | null => (partTypeProtocolFeatures(def).some((f) => !peerHas(peer, f)) ? `This model has a part type (${def.typeName}) that this version of the app can't read. Reload the page to update the app, then open the model again` : null);
+    const readsCount = peerHas(peer, PROTOCOL_FEATURES.scheduleAutoCount);
+    const readsLists = peerHas(peer, PROTOCOL_FEATURES.schedulesListFilters);
     for (const el of elements) {
+      if (!readsCount && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.showAutoCount !== undefined) {
+        return "This model sets the automatic Count column on a schedule. Reload the page to update the app, then open the model again";
+      }
+      if (!readsLists && el.kind === "view" && !el.deleted && el.props?.scheduleV2?.filters.some(isListFilter)) {
+        return "This model has a schedule with a list filter that this version of the app can't read. Reload the page to update the app, then open the model again";
+      }
+      if (!readsBorders && el.kind === "sheet" && !el.deleted && el.props?.titleBlockRow?.definition.borderStyles) {
+        return "This model has custom sheet borders. Reload the page to update the app, then open the model again";
+      }
       const why = el.kind === "part_type" ? unread(el.definition) : null;
       if (why) return why;
     }
@@ -736,8 +926,10 @@ export class SyncHub {
     const interest = this.interests.get(conn.id);
     const sliceStarted = performance.now();
     this.modelId = head.modelId;
-    const model = this.lowerModelFor(conn.id, sliceModel(head, interest));
-    const unreadable = this.unreadablePartType(conn.id, elementValues(model.elements));
+    this.wirePacks = modelStatePackSet(head);
+    const records = elementCount(head.elements);
+    const model = timedWork("pick what a session may read", records, () => this.lowerModelFor(conn.id, sliceModel(head, interest)));
+    const unreadable = this.unreadableRecords(conn.id, elementValues(model.elements));
     if (unreadable) return this.revoke(conn.id, unreadable);
     const serializeStarted = performance.now();
     const durableRevision = Math.min(this.sequencer.durableRevision(head.revision), head.revision);
@@ -745,19 +937,29 @@ export class SyncHub {
     const principal = this.principals.get(conn.id);
     const protocol = this.wantsSavedSnapshot(conn)
       ? { ...this.protocol, features: [...this.protocol.features, PROTOCOL_FEATURES.savedSnapshotReceipts] } : this.protocol;
-    const data = JSON.stringify({ type: "welcome", model, ...(interest ? { interest } : {}), durableRevision, protocol,
+    const data = timedWork("write a whole model", records, () => JSON.stringify({ type: "welcome", model, ...(interest ? { interest } : {}), durableRevision, protocol,
       ...(principal?.canonicalActor ? { actor: principal.canonicalActor } : {}),
-      ...(principal?.reportWriteAccess && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.modelWriteAccess) ? { canWrite: principal.canWrite } : {}),
-      ...(branch ? { branch } : {}) } satisfies ServerMessage);
+      ...visibleAccess(principal, this.peers.get(conn.id)),
+      ...(branch ? { branch } : {}) } satisfies ServerMessage));
     const sent = performance.now();
-    this.metrics.bytesOut += data.length;
-    conn.send(data);
+    let sentLength = data.length;
+    if (data.length > WELCOME_PART_CHARS && peerHas(this.peers.get(conn.id), PROTOCOL_FEATURES.welcomeParts)) {
+      const count = Math.ceil(data.length / WELCOME_PART_CHARS);
+      sentLength = 0;
+      for (let index = 0; index < count; index += 1) {
+        const text = data.slice(index * WELCOME_PART_CHARS, (index + 1) * WELCOME_PART_CHARS);
+        const frame = JSON.stringify({ type: "welcome_part", index, count, text } satisfies ServerMessage);
+        sentLength += frame.length;
+        conn.send(frame);
+      }
+    } else conn.send(data);
+    this.metrics.bytesOut += sentLength;
     this.metrics.joins.push({
       authorizeMs: headStarted - authorizeStarted,
       headMs: sliceStarted - headStarted,
       sliceMs: serializeStarted - sliceStarted,
       serializeMs: sent - serializeStarted,
-      bytes: data.length,
+      bytes: sentLength,
       elements: elementCount(model.elements),
     });
     this.releaseScheduleHeld(conn.id, conn);
@@ -955,7 +1157,29 @@ export class SyncHub {
     if (!out) return null;
     const definitions = commandPartDefinitions(out.command);
     if (definitions === null) return "This change carries an unreadable part definition. Reload the page to open the current model.";
-    return this.unreadablePartType(connectionId, [...out.elements, ...Object.values(out.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+    return this.unreadableRecords(connectionId, [...out.elements, ...Object.values(out.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+  }
+
+  /** Main at this branch's start for a discard's ids, or nothing (on Main, or when it can't be read: the kernel then refuses in words). */
+  private async discardBase(ids: readonly string[]): Promise<{ readonly branchBase?: BranchBase }> {
+    try {
+      const base = await this.options.branches?.branchBase(ids);
+      return base ? { branchBase: base } : {};
+    } catch (err) {
+      console.error("[bim-sync] couldn't read the branch base for a discard", { err });
+      return {};
+    }
+  }
+
+  /** Why this connection can't be sent these whole changesets (an `undo_history` answer), records and before-images both, or null. */
+  private unreadableHistory(connectionId: string, changesets: readonly Changeset[]): string | null {
+    for (const cs of changesets) {
+      const definitions = commandPartDefinitions(cs.command);
+      if (definitions === null) return "This history carries an unreadable part definition. Reload the page to open the current model.";
+      const why = this.unreadableRecords(connectionId, [...cs.elements, ...Object.values(cs.before ?? {}).filter((el): el is BimElement => el !== null)], definitions);
+      if (why) return why;
+    }
+    return null;
   }
 
   /**
@@ -1070,10 +1294,10 @@ export class SyncHub {
     });
   }
 
-  private broadcast(msg: ServerMessage, exceptId?: string): void {
+  private broadcast(msg: ServerMessage, exceptId?: string, recipients?: ReadonlySet<string>): void {
     const data = JSON.stringify(msg);
     for (const conn of this.connections.values()) {
-      if (conn.id === exceptId || !this.principals.has(conn.id)) continue;
+      if (conn.id === exceptId || !this.principals.has(conn.id) || (recipients && !recipients.has(conn.id))) continue;
       this.metrics.bytesOut += data.length;
       conn.send(data);
     }

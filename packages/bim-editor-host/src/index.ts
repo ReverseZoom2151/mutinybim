@@ -44,6 +44,13 @@ export interface EditorReferenceInfo {
   readonly source?: "fixture" | "linked";
   /** Key for this reference's element parameters; absent when it has none to offer. */
   readonly parametersSource?: string;
+  /**
+   * Every version id of this link (the ones converted elements name in
+   * `provenance.source`), so a converted element hides its linked copy only in
+   * the link it came from. Without version history only a record carrying this
+   * link’s stable reference id can hide a copy.
+   */
+  readonly versionIds?: readonly string[];
 }
 
 /** What opening a model needs: its references and where its model server is. */
@@ -169,7 +176,7 @@ export interface EditorHostCapabilities {
   readonly devProposalQueue?: boolean;
   /** Plain name of the host, in messages ("this computer", the embedding app's name). */
   readonly hostName: string;
-  /** Where a person connects storage or an AI, in words ("Settings › Integrations"); null when the host has no such place. */
+  /** Where to connect missing services (for example, "Settings › Integrations"). Leave null if only an AI assistant can be connected. */
   readonly connectHint: string | null;
   /** The script tools' workspace id when it is different from the editor's project reference. */
   readonly agentProjectId?: string;
@@ -177,6 +184,8 @@ export interface EditorHostCapabilities {
 
 /** Everything the editor asks of its host. */
 export interface EditorHost {
+  /** Optional isolated part preview. The host receives no model or project reference. */
+  readonly previewPartScript?: (source: string, values: Readonly<Record<string, number | string | boolean>>, signal: AbortSignal) => Promise<unknown>
   /** Server requests, one optional port per capability. */
   readonly data: EditorDataHost;
   /** The host's frame: settings layout, header slot, asset addresses. */

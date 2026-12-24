@@ -4,14 +4,21 @@
  * MutinyBIM primitives (packages/bim-ui). Every list has an empty state;
  * every form says what went wrong in words.
  */
+import { EarlyAccessInvite, type EarlyAccessProvider } from "./early-access";
+import type { HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
 import type { ComponentProps, ReactNode } from "react";
 import { randomUUID } from "node:crypto";
+import { StorageCard, StorageLink, UploadCard } from "./upload-views";
+import type { Usage, Upload } from "./uploads";
+import { cliGrant } from "./cli-grant";
 import { requestedPlanReview, returnedPlanReview } from "./approval-feedback";
 import { ApprovalPlanView, type ApprovalPlanMode } from "./approval-plan-view";
-import { approvalPlanEvidence } from "./approval-plan";
+import { approvalPlanEvidence, type ApprovalStanding } from "./approval-plan";
 import { Alert, Badge, Button, buttonVariants, Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle, cn, Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle, Field, FieldHint, Input, Label, NativeSelect, Separator, Textarea } from "@permitzip/bim-ui";
 import type { OAuthProviderConfig, QuoteConfig, WebConfig } from "./config";
 import { approvalTitle, type PendingApproval } from "./assistant-approvals";
+import { ConsequencesCard } from "./consequences-card";
+import { CONSEQUENCES_HEADING, readConsequenceLines } from "@permitzip/bim-script";
 import type { ActiveSessionRow, AgentKeyRow, AssistantGrantRow, LinkedModelRow, ModelAccess, ModelCreation, ModelRow, SharedModelRow, ShareRow, UserRow } from "./db";
 import type { LinkedProvider, LinkedView } from "./linked-hosts";
 import { DEFAULT_STARTER, HOST_STARTER_ADDONS, previewsOfStarters, type ModelSummary, type PrivateCopySharing, type StarterPreview } from "./models";
@@ -19,7 +26,7 @@ import { fileGroups, fileKindHint, fileKindLabel, formatBytes, type ModelFile, t
 import { INVITATION_DAYS, type Invitation, type InvitationCard } from "./model-invitations";
 import type { Transfer } from "./model-transfers";
 import type { PublishableNote } from "./note-publication";
-import { formatWhen, page, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
+import { formatWhen, page, REVIEW_PAGE_WORDS, waitingApprovalsOf, type Flash, type FrameUser } from "./ui";
 
 function frameUser(user: UserRow): FrameUser {
   return { displayName: user.display_name, email: user.email, scheme: user.color_scheme, waitingApprovals: waitingApprovalsOf(user.id) };
@@ -117,7 +124,7 @@ export function landingPage(config: WebConfig): string {
   const points: readonly [string, string][] = [
     ["Your models, saved.", "Open them from any computer, with branches and saved versions kept."],
     ["Work together.", "Share a model with a colleague to view or edit, and see each other's changes live."],
-    ["Your AI, your bill.", "Paste your own Claude, ChatGPT or Grok key, or connect your assistant app. This app pays for no AI and never sees your key."],
+    ["Your AI, your bill.", "Paste your own Claude, ChatGPT, Grok or OpenRouter key, or connect your assistant app. This app pays for no AI and never sees your key."],
     ["Open source.", "The same engine runs on your own computer with npm run demo."],
   ];
   return page(
@@ -564,6 +571,62 @@ function OwnModel({ m }: { m: ModelRow }) {
   );
 }
 
+/** A model this person can open, and any meetings on it now. */
+export interface MeetRow {
+  readonly id: string;
+  readonly name: string;
+  /** Whose it is, when somebody shared it. */
+  readonly owner: string | null;
+  readonly changed: string;
+  readonly meetings: readonly { readonly modelId: string; readonly people: number }[];
+}
+
+/** Opening one of these puts the person straight into the meeting, or starts it. Access is checked there as for any model link. */
+function meetHref(row: MeetRow, modelId = row.id): string {
+  const branch = modelId === row.id ? "" : `&branch=${encodeURIComponent(modelId.slice(row.id.length + 1))}`;
+  return `/m/${row.id}?view=3d&meet=1${branch}`;
+}
+
+/** Pick a project and go in. Meetings that are on come first. */
+export function meetPage(config: WebConfig, user: UserRow, rows: readonly MeetRow[]): string {
+  return page(
+    <>
+      <PageTitle lede="Walk a project together and talk while you do. Pick one to go straight in.">Meet</PageTitle>
+      {rows.length === 0 ? (
+        <ModelEmpty title="No projects yet">
+          <a href="/models">Make a model</a> or ask someone to share theirs, then meet in it.
+        </ModelEmpty>
+      ) : (
+        <ul className="flex flex-col gap-2" data-testid="meet-projects">
+          {rows.map((row) => (
+            <li key={row.id} className="flex flex-wrap items-center gap-3 rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-field) px-3 py-2.5" data-meet-model={row.id}>
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate font-semibold">{row.name}</span>
+                <span className="text-xs text-(--mutiny-muted)">
+                  {row.owner && `${row.owner}'s · `}changed {formatWhen(row.changed)}
+                </span>
+              </div>
+              {row.meetings.map((m) => (
+                <Button key={m.modelId} asChild size="sm">
+                  <a href={meetHref(row, m.modelId)}>
+                    {m.people} {m.people === 1 ? "person" : "people"} in{m.modelId === row.id ? "" : " a copy"} now · Join
+                  </a>
+                </Button>
+              ))}
+              {row.meetings.some((m) => m.modelId === row.id) ? null : (
+                <Button asChild size="sm" variant="outline">
+                  <a href={meetHref(row)}>Start</a>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>,
+    { title: "Meet", user: frameUser(user), quote: config.quote, current: "meet" },
+  );
+}
+
 export function forkPage(config: WebConfig, user: UserRow, model: ModelRow, revision: number): string {
   return page(
     <Card>
@@ -700,12 +763,13 @@ function ModelStarterPreview({ starter }: { readonly starter: StarterPreview }) 
   );
 }
 
-export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = []): string {
+export function modelsPage(config: WebConfig, user: UserRow, models: readonly ModelRow[], shared: readonly SharedModelRow[], flash?: Flash, linked: LinkedModelsView = { sections: [], keyMissing: [] }, pending: readonly ModelCreation[] = [], inbox: readonly Transfer[] = [], invitations: readonly InvitationCard[] = [], usage?: Usage, offer?: EarlyAccessProvider["offer"]): string {
   const atLimit = models.length + pending.length >= config.modelLimit;
   const starters = atLimit ? [] : previewsOfStarters();
   return page(
     <>
       <PageTitle>My models</PageTitle>
+      {offer && <EarlyAccessInvite user={user} offer={offer} />}
       {invitations.map((invite) => (
         <Card key={invite.id} data-testid="invitation">
           <CardHeader>
@@ -773,7 +837,7 @@ export function modelsPage(config: WebConfig, user: UserRow, models: readonly Mo
         <CardHeader>
           <CardTitle>Yours</CardTitle>
           <CardDescription>
-            {models.length} of {config.modelLimit} on a free account.
+            {models.length} of {config.modelLimit} on a free account.{usage && <StorageLink usage={usage} />}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -926,7 +990,7 @@ export function notePublicationPage(config: WebConfig, user: UserRow, model: Mod
 }
 
 /** A model's stored files (#30): its printed and issued sets, for everyone who can open the model. */
-export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, access: ModelAccess, files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail> = new Map(), copy?: { readonly id: string; readonly name: string }): string {
+export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, access: ModelAccess, files: readonly ModelFile[], details: ReadonlyMap<string, ModelFileDetail> = new Map(), copy?: { readonly id: string; readonly name: string }, uploads?: { items: Upload[]; usage: Usage; page: number }): string {
   return page(
     <>
       <div className="flex flex-col gap-3">
@@ -941,8 +1005,9 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
             Files
           </span>
         </nav>
-        <PageTitle lede={copy ? "Saved exports from this exact copy. Only people who can open the copy can download them." : access === "view" ? "This model’s printed and issued drawing sets. You can download them with view-only access." : "This model’s printed and issued drawing sets. Anyone the model is shared with can download them."}>Files of “{copy?.name ?? model.name}”</PageTitle>
+        <PageTitle lede={uploads ? "Shared uploads and drawing sets for this model." : copy ? "Saved exports from this exact copy. Only people who can open the copy can download them." : access === "view" ? "This model’s printed and issued drawing sets. You can download them with view-only access." : "This model’s printed and issued drawing sets. Anyone the model is shared with can download them."}>Files of “{copy?.name ?? model.name}”</PageTitle>
       </div>
+      {uploads && <UploadCard {...uploads} model={model.id} writable={access !== "view"} />}
       <Card>
         <CardHeader>
           <CardTitle>{copy ? "Saved copy exports" : "Drawing sets"}</CardTitle>
@@ -950,7 +1015,7 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
         </CardHeader>
         <CardContent>
           {files.length === 0 ? (
-            <ModelEmpty title="No files yet">
+            <ModelEmpty title={uploads ? "No drawing sets yet" : "No files yet"}>
               {copy ? "An export appears here once it has been prepared from a saved revision of this copy." : <>Sheets you draw in the editor stay in the model. A set is listed here once it is printed or issued, which an assistant connected to your account does for you. See <a href="/connect">Connect an assistant</a>.</>}
             </ModelEmpty>
           ) : (
@@ -1022,7 +1087,7 @@ export function filesPage(config: WebConfig, user: UserRow, model: ModelRow, acc
         </CardFooter>
       </Card>
     </>,
-    { title: `Files of ${model.name}`, user: frameUser(user), quote: config.quote, current: "models" },
+    { title: `Files of ${model.name}`, scripts: uploads && access !== "view" ? ["/static/uploads.js"] : [], user: frameUser(user), quote: config.quote, current: "models" },
   );
 }
 
@@ -1319,6 +1384,8 @@ export function settingsPage(
   linked: readonly string[],
   options: {
     flash?: Flash;
+    usage?: Usage;
+    earlyAccess?: string;
     passwordFree?: boolean;
     mail?: boolean;
     linkedModels?: readonly { readonly provider: LinkedProvider; readonly state: LinkedSwitch }[];
@@ -1334,6 +1401,7 @@ export function settingsPage(
       <Card>
         <CardHeader>
           <CardTitle>Your account</CardTitle>
+          {options.earlyAccess && <a className="text-sm" href="/early-access">{options.earlyAccess} early access</a>}
           <CardDescription className="flex flex-wrap items-center gap-2">
             <span>Email: {user.email}</span>
             {user.email_confirmed_at ? <Badge data-testid="email-confirmed">Confirmed</Badge> : <Badge variant="secondary" data-testid="email-unconfirmed">Not confirmed</Badge>}
@@ -1476,6 +1544,7 @@ export function settingsPage(
           </div>
         </form>
       </Card>
+      {options.usage && <StorageCard usage={options.usage} />}
       <Card id="ai">
         <CardHeader>
           <CardTitle>Your AI</CardTitle>
@@ -1491,19 +1560,26 @@ export function settingsPage(
               <option value="anthropic">Anthropic (Claude)</option>
               <option value="openai">OpenAI (ChatGPT models)</option>
               <option value="xai">xAI (Grok)</option>
+              <option value="openrouter">OpenRouter (many vendors, one key)</option>
               <option value="compatible">Another provider with an OpenAI-style address</option>
             </NativeSelect>
           </Field>
           <Field className="hidden group-data-[provider=compatible]:flex">
             <Label htmlFor="ai-base">Address</Label>
             <Input id="ai-base" name="baseUrl" type="url" placeholder="https://api.example.com/v1" />
-            <FieldHint>Ends in /v1.</FieldHint>
+            <FieldHint>Starts with https:// and ends in /v1.</FieldHint>
           </Field>
-          <Field>
-            <Label htmlFor="ai-model">Model</Label>
-            <Input id="ai-model" name="model" />
-            <FieldHint>Leave blank for the provider's usual one.</FieldHint>
+          <Field className="group-data-[provider=compatible]:hidden">
+            <Label htmlFor="ai-model-choice">Model</Label>
+            <NativeSelect id="ai-model-choice" name="modelChoice" />
+            <FieldHint>The models MutinyBIM knows for this provider. Pick “Another model” to type a name.</FieldHint>
           </Field>
+          <Field className="hidden group-data-[model=other]:flex">
+            <Label htmlFor="ai-model">Model name</Label>
+            <Input id="ai-model" name="model" spellCheck={false} autoComplete="off" />
+            <FieldHint>Type the name exactly as your provider writes it.</FieldHint>
+          </Field>
+          <FieldHint className="model-hint -mt-1" aria-live="polite" />
           <Field>
             <Label htmlFor="ai-key">API key</Label>
             <Input id="ai-key" name="key" type="password" autoComplete="off" spellCheck={false} placeholder="Paste your key" />
@@ -1673,6 +1749,7 @@ export function connectPage(config: WebConfig, user: UserRow, view: ConnectView,
 
 /** What the sign-in approval for an outside assistant shows. */
 export interface AssistantConsent {
+  readonly scope?: string;
   readonly clientName: string;
   /** Where the person goes back to after answering (the assistant's address). */
   readonly backTo: string;
@@ -1683,24 +1760,43 @@ export interface AssistantConsent {
 }
 
 export function assistantConsentPage(_config: WebConfig, user: UserRow, consent: AssistantConsent): string {
+  const cli = cliGrant(consent.scope ?? "");
   return page(
     <Card>
       <CardHeader>
         <CardTitle className="text-2xl">Let “{consent.clientName}” use your models?</CardTitle>
         <CardDescription>
-          You're signed in as <strong>{user.display_name}</strong> ({user.email}). After you answer you go back to <strong>{consent.backTo}</strong>.
+          <strong>{user.display_name}</strong> {user.email}<br />
+          You'll return to <strong>{consent.backTo}</strong>.
         </CardDescription>
       </CardHeader>
       <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+        {cli ? (
+          <>
+            <li>
+              {cli.kind === "branch" ? "The CLI can read and download this copy."
+                : cli.target ? "The CLI can read and download this model."
+                : "The CLI can read and download any model you can access."}
+              {cli.target && <code className="block break-all">{cli.target}</code>}
+            </li>
+            {cli.kind === "links" && <li>It can link, replace, reposition and unlink shared IFC references immediately, without further approval.</li>}
+            {(cli.kind === "files" || cli.kind === "links") && <li>It can download model files and upload files using your storage allowance. Uploads are immediately shared with everyone on this model.</li>}
+            <li>{cli.kind === "read" ? "It can’t make changes."
+              : <>It can propose edits to {cli.kind === "branch" ? "this copy" : "Main"}. You approve each edit in your browser.</>}</li>
+          </>
+        ) : <>
         <li>
           It can read your {consent.models} model{consent.models === 1 ? "" : "s"}
           {consent.shared > 0 ? ` and the ${consent.shared} shared with you` : ""}.
         </li>
         <li>It can propose changes. Every change asks you first, and models shared with you to view stay view-only.</li>
-        <li>It can't see your password, your settings or your AI keys, and it can't share or delete models.</li>
-        <li>You can sign it out any time under Connect an assistant.</li>
+        </>}
+        <li>It can’t share or delete models. Your password, settings and AI keys stay private.</li>
+        <li>Revoke access under <strong>Connect an assistant</strong>.</li>
       </ul>
-      <CardDescription>The name above is the one the assistant gave itself. Only allow it if you just asked your assistant to connect to MutinyBIM.</CardDescription>
+      <CardDescription>{cli
+        ? "Anyone can use this name. Only allow access if you ran the sign-in command."
+        : "The name above is the one the assistant gave itself. Only allow it if you just asked your assistant to connect to MutinyBIM."}</CardDescription>
       <form method="post" action="/oauth/authorize" className="flex flex-wrap gap-2">
         <input type="hidden" name="request" value={consent.request} />
         <Button type="submit" name="decision" value="allow" size="lg">
@@ -1717,14 +1813,15 @@ export function assistantConsentPage(_config: WebConfig, user: UserRow, consent:
 
 const APPROVAL_STATE_WORDS: Record<PendingApproval["state"], string> = {
   waiting: "Waiting for you",
-  approved: "Approved, not applied yet",
+  approved: "Approved",
   declined: "Declined",
   landed: "Applied",
   failed: "Couldn't apply",
   expired: "Dropped",
 };
 
-function ApprovalBadge({ state, returned = false }: { state: PendingApproval["state"]; returned?: boolean }) {
+function ApprovalBadge({ state, returned = false, outdated = false }: { state: PendingApproval["state"]; returned?: boolean; outdated?: boolean }) {
+  if (outdated && state === "waiting") return <Badge variant="secondary">Out of date</Badge>;
   return <Badge variant={state === "waiting" ? "default" : !returned && (state === "failed" || state === "declined") ? "destructive" : "secondary"}>{returned ? "Returned for changes" : APPROVAL_STATE_WORDS[state]}</Badge>;
 }
 
@@ -1736,17 +1833,36 @@ function ApprovalButtons({ item, stale = false }: { item: PendingApproval; stale
         Approve
       </Button>
       <Button type="submit" name="decision" value="decline" variant="outline">
-        Decline
+        {stale ? "Dismiss" : "Decline"}
       </Button>
     </form>
   );
 }
 
-export function approvalsPage(config: WebConfig, user: UserRow, items: readonly PendingApproval[]): string {
+/** A request with a plan is approved on its own page; one the model has moved past can only be dismissed. */
+function ApprovalListActions({ item, outdated }: { item: PendingApproval; outdated: string | undefined }) {
+  if (item.kind !== "retry" || !approvalPlanEvidence(item.landing)) return <ApprovalButtons item={item} />;
+  const review = <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>{outdated ? "See what changed" : "Review before and after"}</a></Button>;
+  return (
+    <>
+      <CardDescription>{outdated ?? REVIEW_PAGE_WORDS}</CardDescription>
+      {outdated ? (
+        <form method="post" action={`/approvals/${item.id}`} className="flex flex-wrap gap-2">
+          <Button type="submit" name="decision" value="decline" size="sm" variant="outline">Dismiss</Button>
+          {review}
+        </form>
+      ) : review}
+    </>
+  );
+}
+
+export function approvalsPage(config: WebConfig, user: UserRow, items: readonly PendingApproval[], hosted: readonly HostedApprovalCard[] = [], unavailable = false): string {
+  const outdated = new Map(waitingApprovalsOf(user.id).map((w) => [w.id, w.outdated]));
   return page(
     <>
-      <PageTitle lede="Changes your assistants want to make, when they couldn't ask you themselves. Nothing lands until you approve it; a request waits 30 minutes, then it's dropped.">Approvals</PageTitle>
-      {items.length === 0 ? (
+      <PageTitle lede="Review a request and its exact scope before choosing what happens next.">Approvals</PageTitle>
+      {unavailable && <p role="alert">Project checkpoints are unavailable. <a href="/approvals">Reload approvals</a></p>}
+      {items.length === 0 && hosted.length === 0 && !unavailable ? (
         <Empty>
           <EmptyHeader>
             <EmptyTitle>Nothing waiting</EmptyTitle>
@@ -1765,25 +1881,71 @@ export function approvalsPage(config: WebConfig, user: UserRow, items: readonly 
                     <a href={`/approvals/${item.id}`} className="min-w-0 break-words">
                       {approvalTitle(item)}
                     </a>{" "}
-                    <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} />
+                    <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} outdated={outdated.get(item.id) !== undefined} />
                   </CardTitle>
                   <CardDescription>
                     {item.clientName} · {formatWhen(new Date(item.createdAt).toISOString())}
                   </CardDescription>
                 </CardHeader>
                 {item.outcome ? <CardDescription>{item.outcome}</CardDescription> : null}
-                {item.kind === "retry" && approvalPlanEvidence(item.landing) ? <Button asChild size="sm" variant="outline"><a href={`/approvals/${item.id}`}>Review before and after</a></Button> : <ApprovalButtons item={item} />}
+                <ApprovalListActions item={item} outdated={outdated.get(item.id)} />
               </Card>
             </li>
           ))}
         </ul>
       )}
+      {hosted.length ? <ul className="flex flex-col gap-3" aria-label="Project checkpoints">{hosted.map(item => <li key={item.id}><Card><CardHeader><CardTitle>{item.title}</CardTitle><CardDescription>{item.summary}</CardDescription></CardHeader><CardFooter><Button asChild variant="outline"><a href={`/approvals/${item.id}`}>Review request</a></Button></CardFooter></Card></li>)}</ul> : null}
     </>,
     { title: "Approvals", user: frameUser(user), quote: config.quote, current: "approvals" },
   );
 }
 
-export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false): string {
+/** Preserve the submitted operation after an uncertain response; never retry automatically. */
+export function hostedApprovalUnavailablePage(config: WebConfig, user: UserRow, id: string, submission?: HostedApprovalSubmission): string {
+  return page(<Card><CardHeader><CardTitle>Request unavailable</CardTitle><CardDescription>The current result could not be confirmed. The request may already have been recorded.</CardDescription></CardHeader>
+    <CardContent className="flex flex-col gap-3">
+      {submission ? <p>Check its status, or explicitly retry the same request. A retry keeps the original operation and cannot choose a different review.</p> : null}
+      {submission ? <form method="post" action={`/approvals/${id}`}>
+        <input type="hidden" name="action" value={submission.action} /><input type="hidden" name="operationId" value={submission.operationId} />
+        <input type="hidden" name="confirmation" value={submission.confirmation} />
+        {submission.selection ? <input type="hidden" name="selection" value={submission.selection} /> : null}
+        <Button type="submit">Retry this exact request</Button>
+      </form> : null}
+    </CardContent><CardFooter><Button asChild variant="outline"><a href={`/approvals/${id}`}>Check request status</a></Button></CardFooter>
+  </Card>, { title: "Request unavailable", user: frameUser(user), quote: config.quote, current: "approvals" });
+}
+
+/** A host supplies plain facts and opaque choices; the app never interprets approval policy. */
+export function hostedApprovalPage(config: WebConfig, user: UserRow, item: HostedApprovalDetail): string {
+  const model = item.model;
+  const modelHref = model ? `/m/${encodeURIComponent(model.id)}${model.branchId ? `?branch=${encodeURIComponent(model.branchId)}` : ""}` : null;
+  return page(<Card>
+    <CardHeader><CardTitle>{item.title}</CardTitle><CardDescription>{item.summary}</CardDescription></CardHeader>
+    <CardContent className="flex flex-col gap-5">
+      {model && modelHref ? <p><a href={modelHref}>{model.name}</a> · Revision {model.revision}{model.branchId ? " · Working copy" : ""}</p> : null}
+      <dl className="grid gap-3">{item.facts.map((fact, index) => <div key={index}><dt className="font-medium">{fact.label}</dt><dd className="whitespace-pre-wrap text-(--mutiny-muted)">{fact.value}</dd></div>)}</dl>
+      {item.outcome ? <p role="status">{item.outcome}</p> : null}
+      {item.actions.map(action => <form key={action.key} method="post" action={`/approvals/${item.id}`} className="flex flex-col gap-3">
+        <input type="hidden" name="action" value={action.key} />
+        <input type="hidden" name="operationId" value={action.operationId} />
+        <input type="hidden" name="confirmation" value={action.confirmation} />
+        {action.choices ? <Field><Label htmlFor={`choice-${action.key}`}>Choose an option</Label><NativeSelect id={`choice-${action.key}`} name="selection" required defaultValue=""><option value="" disabled>Choose an option</option>{action.choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label}</option>)}</NativeSelect></Field> : null}
+        <Button type="submit">{action.label}</Button>
+      </form>)}
+    </CardContent>
+    <CardFooter><Button asChild variant="outline"><a href="/approvals">All approvals</a></Button></CardFooter>
+  </Card>, { title: item.title, user: frameUser(user), quote: config.quote, current: "approvals" });
+}
+
+function ApprovalWords({ lines, label }: { readonly lines: readonly string[]; readonly label: string }) {
+  return (
+    <pre className="max-h-80 overflow-auto rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-canvas) p-3 text-xs/relaxed whitespace-pre-wrap" aria-label={label}>
+      <code>{lines.join("\n")}</code>
+    </pre>
+  );
+}
+
+export function approvalPage(config: WebConfig, user: UserRow, item: PendingApproval, mode: ApprovalPlanMode = "overlay", stale = false, standing?: ApprovalStanding): string {
   const title = approvalTitle(item);
   const review = item.kind === "retry" ? approvalPlanEvidence(item.landing) : undefined;
   const canReturn = !stale && item.state === "waiting" && Boolean(requestedPlanReview(item.landing));
@@ -1791,23 +1953,36 @@ export function approvalPage(config: WebConfig, user: UserRow, item: PendingAppr
   const modelHref = baseId ? `/m/${encodeURIComponent(baseId)}${copyId ? `?branch=${encodeURIComponent(copyId)}` : ""}` : null;
   // The request word for word, as the assistant sent it, under the plain title.
   const details = item.summary === title ? item.details : [item.summary, ...item.details];
+  // What the apply really does (read from its staged steps) is drawn as a card between the assistant's words and anything after.
+  // Only the server's leading retry details carry computed consequences.
+  // An assistant summary or a trailing free-text line cannot start a card.
+  const read = item.kind === "retry" && item.details[0] === CONSEQUENCES_HEADING
+    ? { ...readConsequenceLines(item.details), before: item.summary === title ? [] : [item.summary] }
+    : { before: details, block: null, after: [] };
   return page(
     <Card>
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2 text-2xl">
-          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} />
+          <span className="min-w-0 break-words">{title}</span> <ApprovalBadge state={item.state} returned={Boolean(returnedPlanReview(item.landing))} outdated={stale} />
         </CardTitle>
         <CardDescription>
           {item.clientName} wants to make this change in {modelHref ? <a href={modelHref}>“{item.modelName}”</a> : item.modelName}, asked {formatWhen(new Date(item.createdAt).toISOString())}.
         </CardDescription>
       </CardHeader>
-      {details.length > 0 ? (
-        <pre className="max-h-80 overflow-auto rounded-(--mutiny-radius) border border-(--mutiny-border) bg-(--mutiny-canvas) p-3 text-xs/relaxed whitespace-pre-wrap" aria-label="Exactly what changes">
-          <code>{details.join("\n")}</code>
-        </pre>
-      ) : null}
+      {read.before.length > 0 ? <ApprovalWords lines={read.before} label={read.block ? "What the assistant sent" : "Exactly what changes"} /> : null}
+      {read.block ? <ConsequencesCard block={read.block} /> : null}
+      {read.after.length > 0 ? <ApprovalWords lines={read.after} label="Also" /> : null}
       {review ? <ApprovalPlanView id={item.id} review={review} mode={mode} canReturn={canReturn} /> : null}
-      {stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
+      {item.state === "waiting" && standing?.state === "rebased" ? (
+        <Alert role="status" data-testid="approval-rebased">
+          Rebased onto Rev {standing.onto}. No tracked elements overlap with the {standing.later} later change{standing.later === 1 ? "" : "s"}. Your assistant will check the script again before saving.
+        </Alert>
+      ) : null}
+      {stale && standing?.state === "conflict" ? (
+        <Alert variant="destructive" role="status" data-testid="approval-conflict">
+          Another edit affected {standing.ids.slice(0, 8).join(", ")}{standing.ids.length > 8 ? ", …" : ""}. Nothing was saved. Ask your assistant for a new preview.
+        </Alert>
+      ) : stale ? <Alert role="status">The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.</Alert> : null}
       {item.outcome ? (
         <CardDescription role="status" data-testid="approval-outcome">
           {item.outcome}

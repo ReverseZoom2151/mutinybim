@@ -5,7 +5,8 @@ import { roundVec } from "../geometry";
 import { TrackedReader, openingPosition, requireKind } from "../model";
 import { draftElements } from "../store";
 import { strictCommands } from "../strict-commands";
-import { asElementId, type Component, type ElementId, type ModelState, type Opening, type Partition, type Room, type Wall } from "../types";
+import { MARK_MAX_LENGTH, asElementId, type Component, type ElementId, type ModelState, type Opening, type Partition, type Room, type Wall } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Rooms traced from the architect's plan: walls, doors and windows on them,
@@ -15,7 +16,7 @@ import { asElementId, type Component, type ElementId, type ModelState, type Open
  * rooms. Nothing here is electrical.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() });
 const MAX = 500;
 
@@ -51,7 +52,7 @@ export const architectureCommandSchemas = strictCommands([
             offsetMm: z.number().min(0).max(1_000_000),
             widthMm: z.number().positive().max(20_000),
             heightMm: z.number().positive().max(10_000).optional(),
-            mark: z.string().max(40).optional(),
+            mark: z.string().max(MARK_MAX_LENGTH).optional(),
           })
           .strict(),
       )

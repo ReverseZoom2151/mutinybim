@@ -6,12 +6,14 @@ import { draftElements } from "../../store";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../../types";
 import { familyMismatch, fittingFamily, missingFittingFamilyWords, paramIssue, resolveParams } from "../fittings/library";
 import { hostedPoints, len3, p3, round3, sub3 } from "../geometry";
+import { hostedPortsAt } from "../hosted-double";
 import { RunPropagator } from "../propagate";
 import { runLabel } from "../validate";
 import type { MepSystem, RunFitting, RunPoint, RunSegment } from "../types";
-import { MAX_PITCH_IN_PER_FT, inPerFtLabel, isGravity, minSlopeFor, serviceOf } from "./design";
-import { nominalInOf, slopeInPerFt } from "./gravity";
+import { MAX_PITCH_IN_PER_FT, gradeRule, inPerFtLabel, isGravity, minSlopeFor, serviceOf } from "./design";
+import { isPumpedSegment, nominalInOf, slopeInPerFt, slopeMeets } from "./gravity";
 import { jointIssue, pipeParams } from "./families";
+import { ELEMENT_ID_MAX_LENGTH } from "../../ids";
 
 /**
  * Pipe commands:
@@ -22,7 +24,7 @@ import { jointIssue, pipeParams } from "./families";
  *   drip leg, test tee) on a pipe at a distance along it; the pipe stays one piece.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const paramsSchema = z.record(z.string().min(1).max(40), z.union([z.number().finite(), z.string().max(40)]));
 
 export const pipeCommandSchemas = [
@@ -79,19 +81,22 @@ function isLevelish(d: RunPoint): boolean {
 export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes: RunPoint[] } | { refusal: string } {
   const n = nodes.length;
   if (n < 2) return { nodes: [...nodes] };
-  const k = o.inPerFt / 12;
-  const z: number[] = new Array<number>(n).fill(0);
-  const legDz = (i: number): number => {
-    const a = nodes[i];
-    const b = nodes[i + 1];
-    if (!a || !b) return 0;
-    const d = sub3(b, a);
-    return isLevelish(d) ? (o.flowWithPoints ? -k : k) * Math.hypot(d.x, d.y) : d.z;
-  };
-  for (let i = 0; i + 1 < n; i++) z[i + 1] = (z[i] ?? 0) + legDz(i);
+  // Work from the fixed end, taking each next fall from the stored height
+  // of its neighbour. Rounding absolute elevations separately after summing
+  // the chain can leave a leg a whole coordinate unit short of its pitch.
   const anchorIdx = o.fixed === "first" ? 0 : n - 1;
-  const shift = (nodes[anchorIdx]?.z ?? 0) - (z[anchorIdx] ?? 0);
-  const out = nodes.map((p, i) => round3(p3(p.x, p.y, (z[i] ?? 0) + shift)));
+  const step = o.fixed === "first" ? 1 : -1;
+  const k = (o.flowWithPoints ? -step : step) * o.inPerFt / 12;
+  const out = nodes.map((p) => round3(p));
+  for (let i = anchorIdx + step; i >= 0 && i < n; i += step) {
+    const previous = out[i - step];
+    const point = out[i];
+    const original = nodes[i - step];
+    if (!previous || !point || !original) continue;
+    const d = sub3(point, round3(original));
+    const dz = isLevelish(d) ? k * Math.hypot(point.x - previous.x, point.y - previous.y) : d.z;
+    out[i] = round3(p3(point.x, point.y, previous.z + dz));
+  }
   if (o.other !== "rigid") return { nodes: out };
   const otherIdx = o.fixed === "first" ? n - 1 : 0;
   const want = nodes[otherIdx]?.z ?? 0;
@@ -123,7 +128,7 @@ export function pitchNodes(nodes: readonly RunPoint[], o: PitchOptions): { nodes
   const dropped = withDropAtEnd(nodes, out, o, otherIdx, want);
   if (dropped) return { nodes: dropped };
   return {
-    refusal: `Sloped at ${inPerFtLabel(o.inPerFt)}, the drain would reach its other end ${lengthText(Math.abs(miss), o.units)} ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
+    refusal: `Sloped at ${inPerFtLabel(o.inPerFt, o.units)}, the drain would reach its other end ${lengthText(Math.abs(miss), o.units)} ${miss > 0 ? "below" : "above"} the connection there. Leave that end open, add a rise or drop next to it, or connect into a stack, where the branch finds its own height`,
   };
 }
 
@@ -196,11 +201,14 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
     if (link) reader.get(link.elementId);
   }
   const inches = nominalInOf(seg.size);
-  const gravity = isGravity(system.systemKind);
+  const gravity = isGravity(system.systemKind) && !isPumpedSegment(seg);
   const need = gravity ? minSlopeFor(inches, system.design?.pipe) : 0;
   const target = cmd.inPerFt ?? (gravity ? need : current);
-  if (gravity && target + 1e-9 < need) {
-    refuse("invalid_value", `${inPerFtLabel(target)} is flatter than the ${inPerFtLabel(need)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`, [seg.id]);
+  if (gravity && !slopeMeets(target, need)) {
+    refuse("invalid_value", `${inPerFtLabel(target, unitSystemOf(model))} is flatter than the ${inPerFtLabel(need, unitSystemOf(model), true)} ${system.name} needs for ${inches}" pipe; change the system's slope rule to go flatter`, [seg.id]);
+  }
+  if (gradeRule(system.systemKind) === "when_given" && cmd.inPerFt === undefined) {
+    refuse("invalid_value", `${system.name} has no slope rule of its own; give the slope you want (1/8" per ft, say) so it drains back by gravity`, [seg.id]);
   }
   if (serviceOf(system.systemKind) === "water" || serviceOf(system.systemKind) === "gas") {
     if (cmd.inPerFt === undefined) refuse("invalid_value", `${system.name} isn't a drain; give the slope you want`, [seg.id]);
@@ -217,13 +225,15 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
   const fixedZ = seg[fixedEnd].z;
   const newZ = movingEnd === downstream ? fixedZ - fall : fixedZ + fall;
   const dz = Math.round((newZ - seg[movingEnd].z) * 1000) / 1000;
-  if (Math.abs(dz) <= model.settings.connectorToleranceMm && Math.abs(current - target) < 1e-3) refuse("invalid_value", `${name} already slopes ${inPerFtLabel(target)}`, [seg.id]);
+  if (Math.abs(dz) <= model.settings.connectorToleranceMm && Math.abs(current - target) < 1e-3) refuse("invalid_value", `${name} already slopes ${inPerFtLabel(target, unitSystemOf(model))}`, [seg.id]);
   const moved: RunSegment = { ...seg, [movingEnd]: round3(p3(seg[movingEnd].x, seg[movingEnd].y, newZ)) };
   working[seg.id] = moved;
   touched.add(seg.id);
   const prop = new RunPropagator(reader, working, touched);
   prop.markFixed(seg.id);
-  // Hosted items keep their plan position; a branch off one follows it up or down.
+  // Hosted items keep their station along the piece, now on the graded
+  // centreline; every branch off one follows its own opening (both of a
+  // double fitting): level runs move, plumb runs stretch, fixed parts refuse.
   const oldLen = len3(sub3(seg.end, seg.start));
   const newLen = len3(sub3(moved.end, moved.start));
   for (const id of seg.branches) {
@@ -231,21 +241,22 @@ function setSlope(model: ModelState, cmd: Extract<PipeCommand, { type: "set_slop
     const b = working[id];
     if (b?.kind !== "run_fitting" || !b.host) continue;
     const s = Math.round(((b.host.s * newLen) / oldLen) * 1000) / 1000;
-    const at = hostedPoints(moved, s, b.host.side, b.host.dir, b.host.face, b.host.t);
-    const port = b.ports[0];
-    const next: RunFitting = { ...b, host: { ...b.host, s }, position: at.onAxis, ports: b.ports.map((p) => ({ ...p, position: at.branch })) };
-    working[b.id] = next;
+    const host = { ...b.host, s };
+    const at = hostedPortsAt(working, moved, host, b.ports);
+    working[b.id] = { ...b, host, position: at.onAxis, ports: at.ports };
     touched.add(b.id);
     prop.markFixed(b.id);
-    if (port?.link) {
-      const d = round3(sub3(at.branch, port.position));
+    for (const port of b.ports) {
+      const now = at.ports.find((q) => q.id === port.id);
+      if (!port.link || !now) continue;
+      const d = round3(sub3(now.position, port.position));
       if (len3(d) > 1e-6) prop.translateInto(port.link, d);
     }
   }
   const beyond = seg.links[movingEnd];
   if (beyond) prop.translateInto(beyond, p3(0, 0, dz));
   const authored: AuthoredWrite[] = [{ elementId: seg.id, field: "size", value: seg.size }];
-  const summary = [`${name} now slopes ${inPerFtLabel(target)} towards its ${downstream}; the ${movingEnd} ${dz < 0 ? "dropped" : "rose"} ${lengthText(Math.abs(dz), unitSystemOf(model))} and what is connected there followed`];
+  const summary = [`${name} now slopes ${inPerFtLabel(target, unitSystemOf(model))} towards its ${downstream}; the ${movingEnd} ${dz < 0 ? "dropped" : "rose"} ${lengthText(Math.abs(dz), unitSystemOf(model))} and what is connected there followed`];
   return finish(reader, working, touched, authored, () => [], { summary });
 }
 

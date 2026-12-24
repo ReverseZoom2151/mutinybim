@@ -5,10 +5,17 @@ import type {
   EditorUnderlaysPort,
   EditorLocation,
   EditorModelMembersPort,
+  EditorPageBuildPort,
   EditorPreferenceState,
   EditorPreferences,
   EditorPreferenceValue,
   EditorRouter,
+  EditorResponsibilitiesPort,
+  EditorIfcExportPort,
+  EditorIfcImportPort,
+  EditorLinkedModelsPort,
+  EditorReferenceInfo,
+  EditorReferencesPort,
 } from '@permitzip/bim-editor-host'
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { createLocalDataHost, type LocalFirmPartsPort } from './local-data'
@@ -18,6 +25,7 @@ import { sonnerNotifier } from './sonner-notifier'
 // The standalone host's whole surface. It imports the kernel, so it is its own entry
 // (`@permitzip/bim-editor/host/local`), never part of `@permitzip/bim-editor/host`.
 export { createLocalDataHost, jsonAnswer, type LocalDataHostOptions, type LocalFirmPartsPort } from './local-data'
+export { createBrowserIfcExport, type BrowserIfcExportOptions } from './browser-ifc-export'
 export { CONNECT_AGENT_DOC_HREF, MUTINYBIM_REPOSITORY_URL, createLocalShellHost, type LocalShellHostOptions } from './local-shell'
 export { sonnerNotifier }
 
@@ -27,6 +35,9 @@ export { sonnerNotifier }
  * through the tool server, not through the editor.
  */
 export interface LocalEditorHostOptions {
+  readonly partPreview?: boolean
+  /** Trusted decoder directories for Draco geometry and KTX2 textures. */
+  readonly visualAssetDecoderConfig?: EditorHost['shell']['visualAssetDecoderConfig']
   /** The authority issued this tab a native session and serves model memberships. */
   readonly nativeMembership?: boolean
   readonly requireWriteGrant?: boolean
@@ -44,8 +55,22 @@ export interface LocalEditorHostOptions {
   readonly firmParts?: LocalFirmPartsPort
   /** Print and issue to local files, when the standalone server supplies storage. */
   readonly drawingSets?: EditorDrawingSetsPort
+  /** Export IFC, when the app offers it: `createBrowserIfcExport()` writes the file in this browser from the saved model. */
+  readonly ifcExport?: EditorIfcExportPort
+  /** Encrypts meeting voice. Absent: meetings have no voice. */
+  readonly meetingVoiceWorker?: () => Worker
   readonly underlays?: EditorUnderlaysPort
-  /** Where this app tells people to connect storage or an AI, in words; null when it has no such place. */
+  /** Which build of the page the server has now, so a tab open across a deploy can offer to reload. */
+  readonly pageBuild?: EditorPageBuildPort
+  /** Link IFC files from this computer, when the standalone server keeps them: the panel's port, the 3D files, and what a session loads. */
+  readonly linked?: {
+    readonly linkedModels: EditorLinkedModelsPort
+    readonly references: EditorReferencesPort
+    /** Propose changes from a linked model, when the standalone server lands imports on its branches. */
+    readonly ifcImport?: EditorIfcImportPort
+    sessionReferences(projectId: string, signal?: AbortSignal): Promise<readonly EditorReferenceInfo[]>
+  }
+  /** Where to connect missing services (for example, "Settings › Integrations"). Leave null if only an AI assistant can be connected. */
   readonly connectHint?: string | null
 }
 
@@ -136,19 +161,51 @@ function nativeModelMembers(authorityUrl: string, token: string): EditorModelMem
   }
 }
 
+function devMergePort(userId: string): Pick<EditorResponsibilitiesPort, 'merges' | 'proposeMerge' | 'decideMergePart' | 'recordLanded'> {
+  const send = (projectId: string, request: unknown, signal?: AbortSignal) => fetch('/api/dev/merges', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal,
+    body: JSON.stringify({ userId, projectId, request }),
+  })
+  return {
+    merges: ({ projectId }, { signal }) => send(projectId, { action: 'list' }, signal),
+    proposeMerge: ({ projectId, body }) => send(projectId, { action: 'propose', body }),
+    decideMergePart: ({ projectId, proposalId, input }) => send(projectId, { action: 'decide', proposalId, input }),
+    recordLanded: ({ projectId, proposalId, input }) => send(projectId, { action: 'record', proposalId, input }),
+  }
+}
+
 export function createLocalEditorHost(options: LocalEditorHostOptions): EditorHost {
   const token = options.token === undefined ? 'local' : options.token
+  const data = createLocalDataHost(options.firmParts, options.drawingSets, { showcaseSeed: options.showcaseSeed })
+  const merges = options.devProposalQueue && data.responsibilities
+    ? { responsibilities: { ...data.responsibilities, ...devMergePort(options.userId ?? 'local-user') } } : {}
   return {
-    data: { ...createLocalDataHost(options.firmParts, options.drawingSets, { showcaseSeed: options.showcaseSeed }), ...(options.underlays ? { underlays: options.underlays } : {}), ...(options.nativeMembership && options.token
+    ...(options.partPreview ? {
+      previewPartScript: async (source: string, values: Readonly<Record<string, number | string | boolean>>, signal: AbortSignal) => {
+        const response = await fetch('/api/part-preview', {
+          method: 'POST', signal, credentials: 'same-origin', redirect: 'error',
+          headers: { 'content-type': 'application/json', 'x-part-user': options.userId ?? 'local-user' },
+          body: JSON.stringify({ source, values }),
+        })
+        const result: unknown = await response.json()
+        if (!response.ok && (!result || typeof result !== 'object' || !('error' in result))) throw new Error('Could not preview the script.')
+        return result
+      },
+    } : {}),
+    data: { ...data, ...merges, ...(options.underlays ? { underlays: options.underlays } : {}), ...(options.ifcExport ? { ifcExport: options.ifcExport } : {}), ...(options.meetingVoiceWorker ? { meetingVoiceWorker: options.meetingVoiceWorker } : {}), ...(options.pageBuild ? { pageBuild: options.pageBuild } : {}),
+      ...(options.linked ? { linkedModels: options.linked.linkedModels, references: options.linked.references, ...(options.linked.ifcImport ? { ifcImport: options.linked.ifcImport } : {}) } : {}), ...(options.nativeMembership && options.token
       ? { modelMembers: nativeModelMembers(options.authorityUrl, options.token) } : {}) },
-    shell: createLocalShellHost(),
+    shell: createLocalShellHost({ visualAssetDecoderConfig: options.visualAssetDecoderConfig }),
     identity: { userId: options.userId ?? 'local-user', displayName: options.displayName ?? 'You' },
     session: {
       async openConfig(modelRef, openOptions) {
         const branch = openOptions?.branch ?? null
         // A branch of this model lives on the same local model server under `<model>~<branch>`.
         const modelId = branch && isBranchId(branch) && !modelRef.includes(BRANCH_SEPARATOR) ? branchModelId(modelRef, branch) : modelRef
-        return { references: [], authority: { url: options.authorityUrl, modelId } }
+        // Linked models belong to the project, so every branch of it shows the same ones.
+        const projectId = modelRef.includes(BRANCH_SEPARATOR) ? modelRef.slice(0, modelRef.indexOf(BRANCH_SEPARATOR)) : modelRef
+        const references = options.linked ? await options.linked.sessionReferences(projectId, openOptions?.signal) : []
+        return { references, authority: { url: options.authorityUrl, modelId } }
       },
       async getAccessToken() {
         return token

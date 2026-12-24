@@ -15,12 +15,17 @@
  * editor at a model server with a Postgres commit store instead.
  */
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import type { BigIntStats } from "node:fs";
+import { mkdir, open, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { canonicalJson, DEFAULT_SETTINGS, executeCommand, isBuildingStoryLevel, modelSetupOf, parseBranchModelId, type ModelState, type Sheet } from "@permitzip/bim-kernel";
-import { lineageRole } from "@permitzip/bim-kernel/lineages";
+import type { Db } from "./db";
+import { HostedMerges, type MergeRecords } from "./hosted-merges";
+import { ModelFileBytes, writeParts } from "./model-file-bytes";
+import { adoptStarterTemplate } from "./starter-template";
+import { canonicalJson, DEFAULT_SETTINGS, executeCommand, parseBranchModelId, timedWork, type ModelState } from "@permitzip/bim-kernel";
+import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } from "@permitzip/bim-kernel/lineages";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
@@ -32,10 +37,20 @@ export function blankModel(modelId: string): ModelState {
   return { ...made.model, revision: 0 as ModelState["revision"] };
 }
 
-/** The hosted app's two registered starters, used for both creation and discovery. */
+// The installed sample is the same for every new model: a detached copy of
+// the Showcase, built once per process (copyOfShowcase), so a customer's live
+// model can neither change the template nor share records with the next one.
+const sampleModel = (modelId: string): ModelState => copyOfShowcase(modelId);
+
+/**
+ * The hosted app's two registered starters, used for both creation and discovery.
+ * `outline` is what the "Start from" card shows. The sample's is the outline the
+ * Showcase seed declares (checked against its real build in bim-first-party), so
+ * drawing My models never builds the campus inside a request.
+ */
 const STARTERS = {
-  blank: { label: "A blank model", build: blankModel },
-  sample: { label: "The sample building showcase", build: createShowcaseDemoModel },
+  blank: { label: "A blank model", build: blankModel, outline: () => starterOutlineOf(blankModel("starter-preview-blank")) },
+  sample: { label: "The sample building showcase", build: sampleModel, outline: () => SHOWCASE_OUTLINE },
 } as const;
 
 export type StarterKind = keyof typeof STARTERS;
@@ -50,35 +65,41 @@ export function starterModel(modelId: string, kind: StarterKind): ModelState {
   return STARTERS[kind].build(modelId);
 }
 
-export interface StarterPreview {
+/**
+ * Get the sample template ready, so the first model made from it is a copy
+ * of a cached template rather than a full Showcase build that holds up every
+ * other request: from `file`, where the image keeps one built ahead of time,
+ * else by building it now. The server calls this before it listens. Returns
+ * the time it took; a failure is logged and left to the first creation to report.
+ */
+export function prepareStarterTemplates(file?: string): number {
+  const started = performance.now();
+  try {
+    if (!file || !adoptStarterTemplate(file)) prepareShowcaseCopies();
+  } catch (error) {
+    console.error("[mutinybim-web] the sample starter could not be prepared; the first model made from it will try again", { error });
+  }
+  return Math.round(performance.now() - started);
+}
+
+export interface StarterPreview extends StarterOutline {
   readonly kind: StarterKind;
   readonly label: string;
-  readonly levels: readonly { readonly name: string; readonly datum: boolean }[];
-  readonly sheets: readonly { readonly number: string; readonly title: string }[];
-  readonly pins: readonly { readonly id: string; readonly version: string }[];
 }
 
 const starterPreviews = new Map<StarterKind, StarterPreview | null>();
 
-/** Read each detached built-in fixture once per process. No account, reservation or model volume is touched. */
+/** Each starter's card, read once per process. No account, reservation or model volume is touched, and no starter is built. */
 export function previewOfStarter(kind: StarterKind): StarterPreview | null {
   const cached = starterPreviews.get(kind);
   if (cached !== undefined) return cached;
   try {
-    const fixture = starterModel(`starter-preview-${kind}`, kind);
-    const elements = Object.values(fixture.elements);
-    const preview: StarterPreview = {
-      kind, label: STARTERS[kind].label,
-      levels: elements.filter((el) => el.kind === "level").sort((a, b) => a.elevationMm - b.elevationMm || a.name.localeCompare(b.name))
-        .map((level) => ({ name: level.name, datum: !isBuildingStoryLevel(level) })),
-      sheets: elements.filter((el): el is Sheet => el.kind === "sheet" && !el.deleted).sort((a, b) => a.number.localeCompare(b.number) || a.title.localeCompare(b.title))
-        .map(({ number, title }) => ({ number, title })),
-      pins: modelSetupOf(fixture).pins.map(({ id, version }) => ({ id, version })),
-    };
+    const { levels, sheets, pins } = STARTERS[kind].outline();
+    const preview: StarterPreview = { kind, label: STARTERS[kind].label, levels, sheets, pins };
     starterPreviews.set(kind, preview);
     return preview;
   } catch (error) {
-    console.error("[mutinybim-web] starter preview could not read its fixture", { kind, error });
+    console.error("[mutinybim-web] starter preview could not read its outline", { kind, error });
     starterPreviews.set(kind, null);
     return null;
   }
@@ -97,6 +118,7 @@ interface ModelFile {
   readonly format: typeof FILE_FORMAT;
   readonly host: InMemoryHostSnapshot;
   readonly privateCopyShares?: unknown;
+  readonly mergeRecords?: MergeRecords;
 }
 
 export type CopyShareCapability = "read" | "edit";
@@ -153,21 +175,40 @@ export function summarize(model: ModelState): ModelSummary {
 }
 
 /** Writes a model's file so that a reader has the old file or the new one, never part of one. */
-export type ModelFileWriter = (target: string, data: string) => Promise<void>;
+export type ModelFileWriter = (target: string, data: readonly Buffer[]) => Promise<void>;
 
 function tempPath(target: string): string {
   return `${target}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 }
 
-async function writeThenRename(target: string, data: string): Promise<void> {
+/** The stamp comes from the handle we wrote, never from a replacement at the same path. */
+async function writeThenRename(
+  target: string,
+  data: readonly Buffer[],
+  stillCurrent?: () => Promise<boolean>,
+): Promise<BigIntStats | null | false> {
   const temp = tempPath(target);
+  const handle = await open(temp, "wx");
+  let installed = false;
   try {
-    await writeFile(temp, data);
-    await rename(temp, target);
-  } catch (err) {
-    await unlink(temp).catch(() => {});
-    throw err;
+    try {
+      await writeParts(handle, data);
+      if (stillCurrent) {
+        await handle.sync();
+        if (!(await stillCurrent())) return false;
+      }
+      await rename(temp, target);
+      installed = true;
+      return await handle.stat({ bigint: true }).catch(() => null);
+    } finally { await handle.close(); }
+  } finally {
+    if (!installed) await unlink(temp).catch(() => {});
   }
+}
+
+function sameFile(a: BigIntStats, b: BigIntStats): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size &&
+    a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs;
 }
 
 /** A failed write is tried again after this long, doubling up to the cap. */
@@ -247,21 +288,36 @@ class Saver {
   }
 }
 
+/** The file the last write left, and the Main revision it holds. */
+interface WrittenFile {
+  readonly revision: number;
+  readonly stamp: BigIntStats;
+}
+
 interface Open {
   readonly host: InMemoryBranchHost;
   readonly saver: Saver;
   readonly stopSaving: () => void;
   copyShares: readonly CopyShare[];
+  records: MergeRecords;
+  readonly merges: HostedMerges | null;
   saving: Promise<void>;
+  readonly bytes: ModelFileBytes;
+  written: WrittenFile | null;
 }
 
 export class ModelStore {
   private readonly open = new Map<string, Promise<Open>>();
+  private readonly removing = new Set<string>();
+  private stopping = false;
 
   constructor(
     private readonly dir: string,
     private readonly onSaved: (modelId: string) => void = () => {},
-    private readonly writeFileSafely: ModelFileWriter = writeThenRename,
+    private readonly writeFileSafely?: ModelFileWriter,
+    private readonly db?: Db,
+    /** False turns voice off in every project's meetings. */
+    private readonly meetingVoice = true,
   ) {}
 
   private file(modelId: string): string {
@@ -275,37 +331,40 @@ export class ModelStore {
     await writeFile(this.file(modelId), canonicalJson(starterModel(modelId, kind)), { flag: "wx" });
   }
 
-  private async load(modelId: string): Promise<{ readonly head: ModelState; readonly host: InMemoryHostSnapshot | null; readonly copyShares: readonly CopyShare[] }> {
+  private async load(modelId: string): Promise<{ readonly head: ModelState; readonly host: InMemoryHostSnapshot | null; readonly copyShares: readonly CopyShare[]; readonly records?: MergeRecords }> {
     const raw = await readFile(this.file(modelId), "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (isModelFile(parsed)) return { head: parsed.host.main.head, host: parsed.host, copyShares: readCopyShares(parsed.privateCopyShares) };
+    const parsed = timedWork("parse a saved model", undefined, (): unknown => JSON.parse(raw));
+    if (isModelFile(parsed)) return { head: parsed.host.main.head, host: parsed.host, ...(parsed.mergeRecords ? { records: parsed.mergeRecords } : {}), copyShares: readCopyShares(parsed.privateCopyShares) };
     if (isModelState(parsed)) return { head: parsed, host: null, copyShares: [] };
     throw new Error(`[mutinybim-web] the saved file for model ${modelId} is not a model`);
   }
 
-  private async persist(modelId: string, opened: Open, copyShares = opened.copyShares, recordActivity = true, requiredRevision?: number): Promise<boolean> {
+  private async persist(modelId: string, opened: Open, copyShares = opened.copyShares, recordActivity = true, requiredRevision?: number, nextRecords?: MergeRecords): Promise<boolean> {
     const main = opened.host.main.sequencer;
-    const file: ModelFile = { format: FILE_FORMAT, host: await opened.host.snapshot(), ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) };
-    if (requiredRevision !== undefined && file.host.main.head.revision !== requiredRevision) return false;
+    // A merge may decide while a snapshot reads several copies. If so,
+    // recapture the copies together with the receipt and the registry state.
+    let records, host;
+    do {
+      records = opened.records;
+      host = await opened.host.snapshot();
+    } while (records !== opened.records);
+    records = nextRecords ?? records;
+    const revision = host.main.head.revision;
+    if (requiredRevision !== undefined && revision !== requiredRevision) return false;
     const target = this.file(modelId);
-    const body = JSON.stringify(file);
-    if (requiredRevision === undefined) {
+    const body = await opened.bytes.encode(FILE_FORMAT, host, {
+      ...(records.reviews.length || records.protection ? { mergeRecords: records } : {}),
+      ...(copyShares.length > 0 ? { privateCopyShares: copyShares } : {}) } satisfies Omit<ModelFile, "format" | "host">);
+    opened.written = null;
+    if (requiredRevision === undefined && this.writeFileSafely) {
+      // A custom writer does not provide a handle to prove which file it wrote.
       await this.writeFileSafely(target, body);
     } else {
-      const temp = tempPath(target);
-      try {
-        const handle = await open(temp, "w");
-        try { await handle.writeFile(body); await handle.sync(); }
-        finally { await handle.close(); }
-        if ((await main.head()).revision !== requiredRevision) {
-          await unlink(temp).catch(() => {});
-          return false;
-        }
-        await rename(temp, target);
-      } catch (err) {
-        await unlink(temp).catch(() => {});
-        throw err;
-      }
+      const stamp = await writeThenRename(target, body, requiredRevision === undefined ? undefined :
+        async () => (await main.head()).revision === requiredRevision);
+      if (stamp === false) return false;
+      if (requiredRevision !== undefined && (!stamp || !sameFile(stamp, await stat(target, { bigint: true })))) return false;
+      if (stamp) opened.written = { revision, stamp };
     }
     if (recordActivity) this.onSaved(modelId);
     return requiredRevision === undefined || (await main.head()).revision === requiredRevision;
@@ -320,10 +379,40 @@ export class ModelStore {
 
   /** Prove this exact Main revision reached the saved model file, or give no receipt. */
   async confirmSavedRevision(modelId: string, revision: number): Promise<boolean> {
-    const opened = await this.served(modelId);
+    const opening = this.served(modelId);
+    const opened = await opening;
     // Drain the sequencer BEFORE entering the shared disk write queue so Saver's pending write can finish without deadlock.
-    await opened.host.main.sequencer.exportSnapshot();
-    return this.queueSave(modelId, opened, revision);
+    await opened.host.main.sequencer.settled();
+    // Removal waits for the queue, but this request has not joined it yet.
+    // Do not recreate the archived file or overwrite a replacement model.
+    if (this.open.get(modelId) !== opening) return false;
+    const pending = opened.saving.then(async () => await this.syncWritten(modelId, opened, revision) ||
+      this.persist(modelId, opened, opened.copyShares, true, revision));
+    opened.saving = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
+
+  /**
+   * The edit's own save usually wrote this revision a moment ago. Then the file only needs to reach the disk itself,
+   * not to be written a second time. False when the file is not the one that write left, or either revision moved on.
+   */
+  private async syncWritten(modelId: string, opened: Open, revision: number): Promise<boolean> {
+    const { written, host } = opened;
+    const main = host.main.sequencer;
+    if (written?.revision !== revision || (await main.head()).revision !== revision) return false;
+    let handle;
+    try {
+      const target = this.file(modelId);
+      handle = await open(target, "r+");
+      if (!sameFile(written.stamp, await handle.stat({ bigint: true }))) return false;
+      await handle.sync();
+      // Syncing an unlinked file does not make a new file at this path durable.
+      if (!sameFile(written.stamp, await stat(target, { bigint: true }))) return false;
+    } catch {
+      // Not readable as the file we wrote: write it again, which reports what is wrong.
+      return false;
+    } finally { await handle?.close(); }
+    return (await main.head()).revision === revision;
   }
 
   private async openModel(modelId: string): Promise<Open> {
@@ -333,17 +422,34 @@ export class ModelStore {
       // Share the same per-model write queue as confirmSavedRevision and copy-share updates so no two writes race on disk.
       if (started.opened) await this.queueSave(modelId, started.opened);
     });
+    const merges = this.db ? new HostedMerges(this.db, this, modelId, () => opened.records, async records => {
+      const writing = opened.saving.then(async () => {
+        if (await this.open.get(modelId) !== opened) throw new Error("This model is no longer available.");
+        await this.persist(modelId, opened, opened.copyShares, true, undefined, records);
+        opened.records = records;
+      });
+      opened.saving = writing.then(() => {}, () => {});
+      return writing;
+    }, records => { opened.records = records; }) : null;
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
-    const host = await InMemoryBranchHost.start(saved.head, {}, null, {}, saved.host ?? undefined, { save: () => saver.save() });
+    const host = await InMemoryBranchHost.start(saved.head, { meetingVoice: this.meetingVoice }, merges?.bind ?? null, {
+      pullRules: () => opened.records.protection,
+    }, saved.host ?? undefined, { save: () => saver.save() });
     const stopSaving = host.onChange((what) => {
       if (what === "records") void saver.save().catch(() => {});
     });
-    const opened: Open = { host, saver, stopSaving, copyShares: saved.copyShares, saving: Promise.resolve() };
+    const opened: Open = { host, saver, stopSaving, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null };
     started.opened = opened;
+    if (this.stopping) saver.stop("stopping");
     return opened;
   }
 
+  async mergesFor(modelId: string): Promise<HostedMerges | null> {
+    return (await this.served(modelId)).merges;
+  }
+
   private served(modelId: string): Promise<Open> {
+    if (this.removing.has(modelId)) return Promise.reject(new Error("This model is no longer available."));
     let opened = this.open.get(modelId);
     if (!opened) {
       opened = this.openModel(modelId);
@@ -356,8 +462,26 @@ export class ModelStore {
     return opened;
   }
 
+  /** One lineage index per request, even for a list containing many proposals.
+   * Call only for accounts whose project edit access was just verified. */
+  async mergeScopes(baseModelId: string) {
+    const opened = await this.served(baseModelId);
+    const rows = new Map((await opened.host.registry.rows(baseModelId)).map(row => [row.lineage.id, row]));
+    const merged = (lineage: Lineage) => opened.host.registry.stateOf(lineageModelId(baseModelId, lineage)) === "merged";
+    return (branchId: string, userId: string) => {
+      if (!rows.has(branchId)) return null;
+      const links = lineageChain(id => rows.get(id)?.lineage, branchId);
+      const chain = links.map(({ lineage }) => rows.get(lineage.id)!);
+      const rights = lineageRights({ userId, model: { read: true, edit: true }, chain, grants: opened.copyShares });
+      const source = chain[0]?.lineage;
+      // An open branch whose parent already merged goes where the parent went (re-parent on merge).
+      const target = source?.state === "open" ? mergeTarget(links, merged)?.lineage : chain[1]?.lineage;
+      return { source, parent: chain[1]?.lineage, target: target ?? chain[1]?.lineage, ancestors: chain.slice(1).map(row => row.lineage), rights };
+    };
+  }
+
   /** Existing project grants reach the root; the shared lineage rules decide each copy. */
-  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly name: string } | null> {
+  async copyAdmission(baseModelId: string, modelId: string, personId: string, canEditRoot: boolean): Promise<{ readonly lineage: PrincipalLineage; readonly canWrite: boolean; readonly role: string; readonly name: string; readonly openProposalLine?: boolean } | null> {
     const opened = await this.served(baseModelId);
     const chain = await opened.host.chainOf(modelId);
     const here = chain?.[0];
@@ -367,7 +491,15 @@ export class ModelStore {
     });
     const rights = rightsOf(chain);
     const mine = rightsOn(rights, here.lineage.id);
-    return mine.has("read") ? { lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), name: here.lineage.name } : null;
+    const branch = parseBranchModelId(modelId);
+    // Every copy from this one up to Main is an open proposal, each made from the next. A proposal
+    // of a proposal reaches Main's linked models the way a direct one does, never around a private or closed copy.
+    const root = chain[chain.length - 1]?.lineage;
+    const openProposalLine = branch?.baseModelId === baseModelId && branch.branchId === here.lineage.id &&
+      chain.length >= 2 && root?.parent === null && root.state === "open" &&
+      chain.slice(0, -1).every(({ lineage }, i) => lineage.state === "open" && lineage.role === "proposal" &&
+        lineage.parent?.lineageId === chain[i + 1]?.lineage.id);
+    return mine.has("read") ? { ...(openProposalLine ? { openProposalLine } : {}), lineage: { lineageId: here.lineage.id, personId, rights, rightsOf }, canWrite: mine.has("edit"), role: here.lineage.role, name: here.lineage.name } : null;
   }
 
   /** Copy access settings are visible only to each private working copy's creator. */
@@ -437,6 +569,12 @@ export class ModelStore {
     return saved;
   }
 
+  /** #1401: Main's or one branch's changes since `revision`; null when that branch doesn't exist. */
+  async changesSinceOn(baseModelId: string, modelId: string, revision: number) {
+    const served = await (await this.host(baseModelId)).open(modelId);
+    return served ? served.store.changesSince(revision) : null;
+  }
+
   /** Main, its branches and saved versions for one model, opened if it isn't already. */
   async host(modelId: string): Promise<InMemoryBranchHost> {
     return (await this.served(modelId)).host;
@@ -459,16 +597,24 @@ export class ModelStore {
 
   /** Stops serving a deleted model and sets its file aside (renamed, not erased, so a mistake can be undone by hand). */
   async remove(modelId: string): Promise<void> {
-    const pending = this.open.get(modelId);
-    this.open.delete(modelId);
-    if (pending) {
-      const opened = await pending;
-      opened.stopSaving();
-      // A page still connected can no longer save: its edits are refused as not saved, and the file is not written again.
-      opened.saver.stop("deleted");
-      await opened.saver.idle();
+    if (this.removing.has(modelId)) throw new Error("This model is no longer available.");
+    this.removing.add(modelId);
+    try {
+      const pending = this.open.get(modelId);
+      this.open.delete(modelId);
+      if (pending) {
+        const opened = await pending;
+        opened.stopSaving();
+        // A page still connected can no longer save: its edits are refused as not saved, and the file is not written again.
+        opened.saver.stop("deleted");
+        await opened.saver.idle();
+        await opened.saving;
+        opened.bytes.release();
+      }
+      await rename(this.file(modelId), `${this.file(modelId)}.deleted-${Date.now()}`);
+    } finally {
+      this.removing.delete(modelId);
     }
-    await rename(this.file(modelId), `${this.file(modelId)}.deleted-${Date.now()}`);
   }
 
   /** Persist an explicit release before telling the person it was saved. */
@@ -477,6 +623,15 @@ export class ModelStore {
     const writing = opened.saving.then(async () => { await this.persist(modelId, opened); });
     opened.saving = writing.catch((err: unknown) => console.error("[mutinybim-web] explicit model save failed", { modelId, err }));
     await writing;
+  }
+
+  /** Wake failed writes even when the socket or request being drained is awaiting one. */
+  beginShutdown(): void {
+    this.stopping = true;
+    for (const pending of this.open.values()) {
+      // A failed open already reports its error and has no active saver.
+      void pending.then(({ saver }) => saver.stop("stopping"), () => {});
+    }
   }
 
   /** Waits until every open model's changes are in its file (shutdown). A write that fails now is not tried again. */

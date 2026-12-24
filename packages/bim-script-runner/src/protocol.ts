@@ -1,12 +1,12 @@
 /**
  * The MutinyBIM script runner: one script, one fresh process, hard caps.
  *
- * Two bundled files (build.ts):
+ * Runner files (build.ts):
  *
  * - `script-runner.cjs` (supervisor.ts): reads one request file, starts the
  *   script as a fresh child process with `childNodeArgs`, an empty
  *   environment and the caps, prints one JSON line (a `ScriptRunResult`).
- * - `script-child.cjs` (child.ts, the kit bundled in): runs one script with
+ * - `script-child.cjs` (loader.ts, child.ts in .bundle and optional .cache): runs one script with
  *   the kit's `runScript` and prints its output.
  *
  * A host that runs other people's scripts puts these files on a sealed
@@ -15,6 +15,8 @@
  * person's own scripts. The files bundle with esbuild alone; the supervisor
  * has no dependencies, so its bundle stays small.
  */
+
+import type { DiscoveryRequest, RefusalRepair } from "@permitzip/bim-script";
 
 export const SCRIPT_RUNNER_FILE = "script-runner.cjs";
 export const SCRIPT_CHILD_FILE = "script-child.cjs";
@@ -32,7 +34,7 @@ export interface ScriptRunnerLimits {
 export interface ScriptRunnerRequestFile {
   readonly v: 1;
   readonly limits?: Partial<ScriptRunnerLimits>;
-  readonly run: {
+  readonly run: DiscoveryRequest | {
     readonly source: string;
     readonly scriptHash: string;
     readonly values: Readonly<Record<string, string | number | boolean>>;
@@ -53,7 +55,7 @@ export function clampLimits(requested: Partial<ScriptRunnerLimits> | undefined):
 /**
  * The child's node flags, exactly (round 11's fix): its own heap cap (V8 flags
  * are process-wide, so a parent's `--max-old-space-size` must not decide it),
- * and the permission model with only the child bundle readable: no file
+ * and the permission model with only the loader, bundle and cache readable: no file
  * writes, no child processes, no worker threads, no addons, no WASI. Node 22's
  * permission model does not cover sockets; the network is denied by the
  * sandbox's deny-all policy.
@@ -66,7 +68,7 @@ export function clampLimits(requested: Partial<ScriptRunnerLimits> | undefined):
 export const CHILD_SEMI_SPACE_MB = 16;
 
 export function childNodeArgs(limits: ScriptRunnerLimits, childFile: string): string[] {
-  return [`--max-old-space-size=${limits.memoryMb}`, `--max-semi-space-size=${CHILD_SEMI_SPACE_MB}`, "--permission", `--allow-fs-read=${childFile}`, "--disable-warning=ExperimentalWarning", childFile];
+  return [`--max-old-space-size=${limits.memoryMb}`, `--max-semi-space-size=${CHILD_SEMI_SPACE_MB}`, "--permission", `--allow-fs-read=${childFile}`, `--allow-fs-read=${childFile}.bundle`, `--allow-fs-read=${childFile}.cache`, "--disable-warning=ExperimentalWarning", childFile];
 }
 
 /** The child's environment: nothing at all (no NODE_OPTIONS, no PATH, no credential). */
@@ -78,7 +80,7 @@ export function childEnv(): Record<string, string> {
 export type ChildLine =
   | { readonly ready: true; readonly heapLimitMb: number }
   | { readonly ok: true; readonly output: unknown; readonly manifest: unknown }
-  | { readonly ok: false; readonly message: string; readonly kernel_code?: string; readonly element_ids?: readonly string[] };
+  | { readonly ok: false; readonly message: string; readonly manifest?: unknown; readonly kernel_code?: string; readonly element_ids?: readonly string[]; readonly repair?: RefusalRepair };
 
 /** The longest failure message a run result carries (the host's result schema takes 4,000 characters; longer ones were refused whole). */
 export const RUN_MESSAGE_MAX = 3500;

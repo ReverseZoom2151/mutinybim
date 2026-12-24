@@ -1,9 +1,12 @@
+import { viewSpotElevationOffsetMm } from "../layout/view-graphics-point";
 import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
 import { z } from "zod";
-import { emForCapHeight, textWidth } from "./text-layout";
+import { paperTextWidth, readableAngleDeg } from "./text-layout";
+export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
+import { segmentAxisLengthMm } from "../routing/geometry";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
 import { insulatedSizeLabel, insulationLabel } from "../routing/run-insulation";
@@ -12,27 +15,33 @@ import { sectionProjector } from "../drawing/projection";
 import { modelToShared, siteOf, formatSharedFt } from "../site";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
-import type { BimElement, ElementId, ModelState, Vec2, ViewElement } from "../types";
+import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
+import { DEFAULT_UNIT_SYSTEM, elevationText, paperLengthText, quantityText, roundedMark, unitSystemOf, type UnitSystem } from "../display-units";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
-import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
-import { fillTemplate, parseFieldTemplate } from "../fields/template";
+import { fieldProviderRegistry } from "../fields/providers";
+import { directClassesOf } from "../registry/recognition";
+import { fieldPaths, fieldText, isListedFieldPath, isRelationshipField, isResolvableFieldPath } from "../fields/resolver";
+import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/template";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
+import { openingBottomOffsetMm } from "../hosting/voids";
 import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
-import { addOnMarkedPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
-import { tagFieldAliases } from "./tag-types";
+import { addOnAnnotationPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
+import { keepFallbackLine, tagFieldAliases } from "./tag-types";
+import { memberCategoryOf } from "./members";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
-import { ceilingForm, ceilingHeightAtPoint, ceilingRole } from "../ceilings/read";
+import { ceilingHeightAtPoint, ceilingHeightText } from "../ceilings/read";
 import { columnVerticalSpan } from "../placement/top-tie";
-import { wallBaseAtMm } from "../placement/surface-bind";
 import { partPlanOutline, type PlanOutline } from "../drawing/part-outline";
 import { verticalRunDirection } from "../routing/run-direction";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { linkedAnchorInSection, linkedAnchorItem, linkedAnchorPoint, missingLinkedAnchorWords } from "../reference-geometry/linked-anchors";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { AXES_3D, anchor3dInView, anchor3dPointSchema, anchor3dSchema, dimension3d, tagTargetInView3d, type Anchor3d, type Axis3d } from "./view3d-anchors";
 
 /**
  * Associative annotation: dimensions, tags and leaders that live in a view (or
@@ -48,7 +57,13 @@ import { linkedAnchorInSection, linkedAnchorItem, linkedAnchorPoint, missingLink
 
 // ── Specs (stored on drawing items) ──────────────────────────────────────────
 
-export const ANCHORS = ["start", "end", "mid", "center", "insertion", "edge_left", "edge_right"] as const;
+/**
+ * `edge_minx`, `edge_maxx`, `edge_miny`, `edge_maxy`: the middle of one side of a point-placed element's plan box
+ * (a footing, a pedestal, a column), in the element's own turned axes. A dimension to one follows the footing when it
+ * moves, resizes or turns. Elements with no plan box (and lines) have none and read as orphaned.
+ */
+export const BOX_EDGE_ANCHORS = ["edge_minx", "edge_maxx", "edge_miny", "edge_maxy"] as const;
+export const ANCHORS = ["start", "end", "mid", "center", "insertion", "edge_left", "edge_right", ...BOX_EDGE_ANCHORS] as const;
 export type AnchorName = (typeof ANCHORS)[number];
 
 /** A point on an element (or on another drawing item in the same view), resolved at draw time. */
@@ -67,7 +82,7 @@ export const TERMINATORS = ["tick", "arrow", "dot"] as const;
 
 export interface DimensionStyle {
   readonly units: (typeof DIMENSION_UNITS)[number];
-  /** Round to this many inches (ft_in, in) or millimetres (mm, m). */
+  /** Round to this many feet (ft), inches (ft_in, in) or millimetres (mm, m). */
   readonly roundTo: number;
   readonly terminator: (typeof TERMINATORS)[number];
   /** Cap height of the value, paper mm. */
@@ -75,6 +90,9 @@ export interface DimensionStyle {
 }
 
 export const DEFAULT_DIMENSION_STYLE: DimensionStyle = { units: "ft_in", roundTo: 0.125, terminator: "tick", textSizeMm: 2.4 };
+
+/** The default a metric model's dimensions start from: whole millimetres. */
+const METRIC_DIMENSION_STYLE: DimensionStyle = { ...DEFAULT_DIMENSION_STYLE, units: "mm", roundTo: 1 };
 
 export interface DimSpec {
   readonly kind: DimensionKind;
@@ -90,6 +108,15 @@ export interface DimSpec {
   readonly prefix?: string;
   readonly suffix?: string;
   readonly style?: Partial<DimensionStyle>;
+  /**
+   * On a locked 3D view: the two model points measured between
+   * (`view3d-anchors.ts`). The dimension prints their true distance in the
+   * model, never the foreshortened length on paper; its stored points are only
+   * where the two last drew.
+   */
+  readonly anchors3d?: readonly Anchor3d[];
+  /** With `anchors3d`: measure only along this model axis (east, north or up) instead of the straight distance. */
+  readonly axis3d?: Axis3d;
 }
 
 export const TAG_TEMPLATES = ["auto", "duct_size", "duct_size_insulation", "pipe_size", "pipe_size_insulation", "mark", "air_terminal", "equipment", "fixture", "fields", "gas_pipe", "name_number"] as const;
@@ -123,44 +150,62 @@ export interface TagSpec {
   readonly showDetailRef?: boolean;
   /** Optional explicit linked detail view id when the host links to more than one detail view. */
   readonly detailViewId?: string;
+  /**
+   * On a locked 3D view: where on the element the leader lands, as fractions
+   * of its body box (`view3d-anchors.ts`). Absent: the edge of the drawn body
+   * facing the tag.
+   */
+  readonly anchor3d?: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 export const LEADER_ARROWS = ["arrow", "filled_arrow", "dot", "filled_dot", "tick", "none"] as const;
 
 const vec2 = z.object({ x: z.number().finite(), y: z.number().finite() });
-export const anchorRefSchema = z.object({ elementId: z.string().min(1).max(200), anchor: z.enum(ANCHORS), index: z.number().int().min(0).max(49).optional() }).strict();
+export const anchorRefSchema = z.object({ elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH), anchor: z.enum(ANCHORS), index: z.number().int().min(0).max(49).optional() }).strict();
 export const dimensionStyleSchema = z
   .object({ units: z.enum(DIMENSION_UNITS), roundTo: z.number().positive().max(1000), terminator: z.enum(TERMINATORS), textSizeMm: z.number().min(1.5).max(10) })
   .partial()
   .strict();
+export const DIMENSION_MAX_OFFSET_MM = 200;
+const DIMENSION_MAX_POINTS = 50;
+
+export function dimensionChainLimitProblem(count: number): string | null {
+  return count > DIMENSION_MAX_POINTS
+    ? `A chain takes at most ${DIMENSION_MAX_POINTS} points; it has ${count}. Split it into strings of ${DIMENSION_MAX_POINTS} or fewer.`
+    : null;
+}
+
 export const dimSpecSchema = z
   .object({
     kind: z.enum(DIMENSION_KINDS),
     direction: z.enum(["horizontal", "vertical"]).optional(),
     chain: z.enum(["continuous", "baseline"]).optional(),
-    refs: z.array(anchorRefSchema.nullable()).max(50).readonly().optional(),
-    offsetMm: z.number().finite().min(-200).max(200),
+    refs: z.array(anchorRefSchema.nullable()).max(DIMENSION_MAX_POINTS).readonly().optional(),
+    offsetMm: z.number().finite().min(-DIMENSION_MAX_OFFSET_MM).max(DIMENSION_MAX_OFFSET_MM),
     textOverride: z.string().trim().min(1).max(80).optional(),
     prefix: z.string().max(20).optional(),
     suffix: z.string().max(20).optional(),
     style: dimensionStyleSchema.optional(),
+    anchors3d: z.array(anchor3dSchema).length(2).readonly().optional(),
+    axis3d: z.enum(AXES_3D).optional(),
   })
   .strict();
 export const tagSpecSchema = z
   .object({
-    elementId: z.string().min(1).max(200),
+    elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH),
     template: z.enum(TAG_TEMPLATES),
     fields: z.array(z.string().min(1).max(60)).max(6).readonly().optional(),
     leader: z.boolean(),
     leaderOverride: z.boolean().optional(),
     mask: z.boolean().optional(),
     textSizeMm: z.number().min(1.5).max(10).optional(),
-    styleId: z.string().min(1).max(200).optional(),
+    styleId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).optional(),
     elbow: z.union([z.literal("auto"), vec2]).optional(),
     anchorT: z.number().finite().min(0).max(1).optional(),
     anchorPoint: vec2.optional(),
     showDetailRef: z.boolean().optional(),
-    detailViewId: z.string().min(1).max(200).optional(),
+    detailViewId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).optional(),
+    anchor3d: anchor3dPointSchema.optional(),
   })
   .strict();
 
@@ -175,7 +220,7 @@ export function dimensionPointRange(spec: Pick<DimSpec, "kind" | "chain">): [num
   switch (spec.kind) {
     case "linear":
     case "aligned":
-      return spec.chain ? [2, 50] : [2, 2];
+      return spec.chain ? [2, DIMENSION_MAX_POINTS] : [2, 2];
     case "angular":
     case "arc_length":
       return [3, 3];
@@ -408,13 +453,17 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
         host?.kind === "wall" && host.placement?.kind === "line"
           ? levelZ(model, host.placement.levelId)
           : (viewModelLevel(model, host?.partition?.level ?? el.partition?.level)?.elevationMm ?? 0);
-      const hostBase = host ? wallBaseAtMm(host, el.offset) : 0;
-      const rawSill = (el as unknown as { readonly values?: Readonly<Record<string, unknown>> }).values?.["opening.sill_mm"];
-      const sillMm = typeof rawSill === "number" ? rawSill : el.openingType === "window" ? 915 : 0;
-      return { ...el.position, z: hostZ + hostBase + sillMm + el.height / 2 };
+      return { ...el.position, z: hostZ + openingBottomOffsetMm(el, model.elements) + el.height / 2 };
     }
     case "run_fitting":
       return el.position;
+    case "slab": {
+      // A slab (a deck, a flange) anchors at its outline's centroid, on its top face.
+      const at = outlineCentroid(el.placement?.kind === "area" ? el.placement.outline : el.outline);
+      if (!at) return null;
+      const lvlZ = el.placement?.kind === "area" ? levelZ(model, el.placement.levelId) + el.placement.offsetMm : (viewModelLevel(model, el.partition?.level)?.elevationMm ?? 0);
+      return { ...at, z: lvlZ };
+    }
     case "room":
     case "space": {
       const outline = floorOutlineOf(model, el);
@@ -429,16 +478,30 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
       return { ...at, z: levelZ(model, el.levelId) + ceilingHeightAtPoint(el, at) };
     }
     default: {
-      const at = addOnMarkedPoint(el);
+      const at = addOnAnnotationPoint(el);
       return at ? { ...at, z: UNELEVATED_Z_MM } : null;
     }
   }
+}
+
+/** The middle of one side of a point-placed element's plan box, or null when it has none. */
+function boxEdgeAnchor(model: Pick<ModelState, "elements">, el: BimElement, anchor: AnchorName): Point3 | null {
+  if (el.kind !== "component" && el.kind !== "column") return null;
+  const centre = pointOf(model, el);
+  if (!centre) return null;
+  const turn = ((el.kind === "component" ? el.rotationDeg : el.placement?.kind === "point" ? el.placement.rotationDeg : 0) * Math.PI) / 180;
+  const half = anchor === "edge_minx" || anchor === "edge_maxx" ? el.size.x / 2 : el.size.y / 2;
+  const local = anchor === "edge_minx" ? { x: -half, y: 0 } : anchor === "edge_maxx" ? { x: half, y: 0 } : anchor === "edge_miny" ? { x: 0, y: -half } : { x: 0, y: half };
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  return { x: centre.x + local.x * c - local.y * s, y: centre.y + local.x * s + local.y * c, z: centre.z };
 }
 
 /** A 3D anchor on a model element, or null when the element is gone or has no such point. */
 export function modelAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef): Point3 | null {
   const el = model.elements[ref.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
+  if ((BOX_EDGE_ANCHORS as readonly string[]).includes(ref.anchor)) return boxEdgeAnchor(model, el, ref.anchor);
   const line = lineOf(model, el);
   if (line) {
     const [a, b] = line;
@@ -503,6 +566,14 @@ export function anchorInView(model: Pick<ModelState, "elements">, view: ViewElem
     const q = sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm).project(p);
     return { x: q.u, y: q.v };
   }
+  if (view?.viewType === "three_d" && view.props?.camera3d) {
+    // A saved 3D view's frame is its camera's picture plane. An element's middle is its body's centre there.
+    if (!el || ("deleted" in el && el.deleted)) return null;
+    const body = ref.anchor === "mid" || ref.anchor === "center" || ref.anchor === "insertion" ? anchor3dInView(model as ModelState, view, { elementId: ref.elementId, point: { x: 0.5, y: 0.5, z: 0.5 } }) : null;
+    if (body) return body;
+    const at = modelAnchor(model, ref);
+    return at ? anchor3dInView(model as ModelState, view, { point: at }) : null;
+  }
   const p = modelAnchor(model, ref);
   if (!p) return null;
   return { x: p.x, y: p.y };
@@ -510,6 +581,13 @@ export function anchorInView(model: Pick<ModelState, "elements">, view: ViewElem
 
 /** A dimension's points in the view frame: each reference where it resolves, else the stored point. Also which are orphaned. */
 export function dimensionPoints(model: Pick<ModelState, "elements">, view: ViewElement | null, item: DrawingItem): { points: Vec2[]; orphaned: number[]; missingLinked?: { readonly index: number; readonly sourceLabel: string }[] } {
+  if (item.dim?.anchors3d) {
+    // On a 3D view the two ends are model points seen through the camera; a lost one keeps where it last drew.
+    const now = dimension3d(model as ModelState, view, item);
+    if (now) return { points: [...now.points], orphaned: [] };
+    const lost = item.dim.anchors3d.flatMap((a, i) => (anchor3dInView(model as ModelState, view, a) ? [] : [i]));
+    return { points: [...item.points], orphaned: lost };
+  }
   const refs = item.dim?.refs ?? [];
   const orphaned: number[] = [];
   const missingLinked: { index: number; sourceLabel: string }[] = [];
@@ -538,7 +616,8 @@ export function dimensionPoints(model: Pick<ModelState, "elements">, view: ViewE
 
 // ── Formatting ───────────────────────────────────────────────────────────────
 
-function fraction(inches: number, step: number): string {
+/** Inches as a whole number and a reduced fraction. After feet, `keepZero` keeps the whole inch: 5'-3/8" is easily misread as 5'-3". */
+function fraction(inches: number, step: number, keepZero = false): string {
   const whole = Math.floor(inches + 1e-9);
   const rest = inches - whole;
   if (rest < 1e-6) return String(whole);
@@ -550,7 +629,7 @@ function fraction(inches: number, step: number): string {
     n /= 2;
     d /= 2;
   }
-  return whole > 0 ? `${whole} ${n}/${d}` : `${n}/${d}`;
+  return whole > 0 || keepZero ? `${whole} ${n}/${d}` : `${n}/${d}`;
 }
 
 /** A length as a dimension prints it. */
@@ -562,7 +641,7 @@ export function formatLength(mm: number, style: DimensionStyle): string {
       const inches = Math.round(abs / 25.4 / step) * step;
       const feet = Math.floor(inches / 12 + 1e-9);
       const rest = inches - feet * 12;
-      return `${feet}'-${fraction(rest, step)}"`;
+      return `${feet}'-${fraction(rest, step, true)}"`;
     }
     case "ft": {
       const ft = abs / 304.8;
@@ -582,8 +661,47 @@ export function formatLength(mm: number, style: DimensionStyle): string {
   }
 }
 
-export function styleOf(spec: Pick<DimSpec, "style"> | undefined): DimensionStyle {
-  return { ...DEFAULT_DIMENSION_STYLE, ...(spec?.style ?? {}) };
+/**
+ * Dimension units of the other system, as the model's system writes them:
+ * a style saved as decimal feet prints metres on a metric model, and
+ * millimetres print feet and inches on an imperial one (the same pairing as
+ * a schedule column's pinned unit, `unitForProfile`).
+ */
+const DIMENSION_UNIT_PAIR: Readonly<Record<UnitSystem, Partial<Record<DimensionStyle["units"], DimensionStyle["units"]>>>> = {
+  metric: { ft_in: "mm", in: "mm", ft: "m" },
+  imperial: { mm: "ft_in", m: "ft" },
+};
+
+/** A rounding step can be kept only when both formats measure it in the same unit. */
+export function dimensionUnitStyle(units: DimensionStyle["units"], previous?: DimensionStyle): Pick<DimensionStyle, "units" | "roundTo"> {
+  const stepUnit = (u: DimensionStyle["units"]) => u === "ft" ? "ft" : u === "mm" || u === "m" ? "mm" : "in";
+  if (previous && stepUnit(previous.units) === stepUnit(units)) return { units, roundTo: previous.roundTo };
+  const roundTo = units === "ft" ? 0.01 : stepUnit(units) === "mm" ? METRIC_DIMENSION_STYLE.roundTo : DEFAULT_DIMENSION_STYLE.roundTo;
+  return { units, roundTo };
+}
+
+/** Dimension or tag style units as a model in `system` prints them: units from the other system read as their pair. */
+export function unitsInSystem<U extends DimensionStyle["units"]>(units: U, system: UnitSystem): DimensionStyle["units"] {
+  return DIMENSION_UNIT_PAIR[system][units] ?? units;
+}
+
+/** The dimension units a model in `system` prints: a choice from the other system reads as its pair. */
+export function dimensionUnitsOf(system: UnitSystem): readonly DimensionStyle["units"][] {
+  return DIMENSION_UNITS.filter((u) => DIMENSION_UNIT_PAIR[system][u] === undefined);
+}
+
+/**
+ * A dimension's style: its own fields over the default. A style that names no
+ * units follows the model's (`units`): whole millimetres on a metric model,
+ * feet and inches otherwise. Units the style names from the model's own
+ * system win; units from the other system read as their pair, so a model
+ * switched to metric prints its dimensions in metric.
+ */
+export function styleOf(spec: Pick<DimSpec, "style"> | undefined, units: UnitSystem = DEFAULT_UNIT_SYSTEM): DimensionStyle {
+  const own = spec?.style ?? {};
+  const base = units === "metric" && own.units === undefined ? METRIC_DIMENSION_STYLE : DEFAULT_DIMENSION_STYLE;
+  const pair = own.units === undefined ? undefined : DIMENSION_UNIT_PAIR[units][own.units];
+  return pair ? { ...base, ...own, ...dimensionUnitStyle(pair) } : { ...base, ...own };
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
@@ -596,7 +714,8 @@ export interface AnnotationBox {
 }
 
 export interface AnnotationDrawContext {
-  readonly model: Pick<ModelState, "elements">;
+  /** Settings are optional: dimensions and tags whose style names no units print in `settings.unitSystem`. */
+  readonly model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> };
   /** The view the item is drawn in (null: a sheet). */
   readonly view: ViewElement | null;
   /** Model (view frame) mm to paper mm. */
@@ -614,10 +733,6 @@ const unit = (a: Vec2): Vec2 => {
   const l = len(a) || 1;
   return { x: a.x / l, y: a.y / l };
 };
-/** Text width on paper (the PDF's Helvetica runs a little wider than the note font's metrics). */
-export function paperTextWidth(text: string, capHeightMm: number, bold = false): number {
-  return textWidth(bold ? "bold" : "regular", text, emForCapHeight(capHeightMm)) * 1.08;
-}
 
 function textBox(itemId: string, at: Vec2, text: string, size: number, anchor: "start" | "middle" | "end"): AnnotationBox {
   const w = paperTextWidth(text, size);
@@ -645,7 +760,7 @@ function dimText(spec: DimSpec, value: string): string {
 }
 
 /** One linear or aligned dimension line between two paper points; returns its text box. */
-function linearSegment(ctx: AnnotationDrawContext, itemId: string, pa: Vec2, pb: Vec2, axis: Vec2, offset: number, base: Vec2, label: string, style: DimensionStyle): AnnotationBox {
+function linearSegment(ctx: AnnotationDrawContext, itemId: string, pa: Vec2, pb: Vec2, axis: Vec2, offset: number, base: Vec2, label: string, style: DimensionStyle, textAlong = false): AnnotationBox {
   const n = { x: -axis.y, y: axis.x };
   // The dimension line runs along `axis` through base + n * offset.
   const lineAt = (p: Vec2) => add(base, add(mul(axis, (p.x - base.x) * axis.x + (p.y - base.y) * axis.y), mul(n, offset)));
@@ -670,6 +785,17 @@ function linearSegment(ctx: AnnotationDrawContext, itemId: string, pa: Vec2, pb:
   const mid = mul(add(a2, b2), 0.5);
   // Unidirectional text (always horizontal): above a horizontal or sloped line, beside a vertical one.
   const vertical = Math.abs(axis.x) < 0.3;
+  if (textAlong && !vertical && Math.abs(axis.y) > 0.1) {
+    // A 3D picture's dimension lines run at a slant, where level text would sit across the line:
+    // the text runs along the line instead, above it, read from the bottom of the sheet.
+    const d = axis.x >= 0 ? axis : mul(axis, -1);
+    const up = { x: d.y, y: -d.x };
+    const at = add(mid, mul(up, 1.2));
+    ctx.prims.push({ kind: "text", at, text: label, size: style.textSizeMm, anchor: "middle", rotate: (Math.atan2(d.y, d.x) * 180) / Math.PI });
+    const half = mul(d, paperTextWidth(label, style.textSizeMm) / 2);
+    const corners = [sub(at, half), add(at, half), add(add(at, half), mul(up, style.textSizeMm)), add(sub(at, half), mul(up, style.textSizeMm))];
+    return { itemId, min: { x: Math.min(...corners.map((c) => c.x)), y: Math.min(...corners.map((c) => c.y)) }, max: { x: Math.max(...corners.map((c) => c.x)), y: Math.max(...corners.map((c) => c.y)) } };
+  }
   const side = n.x * (offset >= 0 ? 1 : -1) >= 0 ? 1 : -1;
   const textAt = vertical ? { x: mid.x + side * 1.5, y: mid.y + style.textSizeMm / 2 } : { x: mid.x, y: mid.y - 1.2 };
   const anchor: "start" | "middle" | "end" = vertical ? (side > 0 ? "start" : "end") : "middle";
@@ -685,21 +811,42 @@ function arcPoints(center: Vec2, r: number, a0: number, a1: number): Vec2[] {
   return Array.from({ length: steps + 1 }, (_, i) => add(center, { x: r * Math.cos(a0 + (sweep * i) / steps), y: r * Math.sin(a0 + (sweep * i) / steps) }));
 }
 
+function linearAxis(spec: DimSpec, p0: Vec2, p1: Vec2): Vec2 {
+  return spec.kind === "aligned" ? unit(sub(p1, p0)) : spec.direction === "vertical" ? { x: 0, y: 1 } : { x: 1, y: 0 };
+}
+
+/** Keep the witnesses and their measurement together in view coordinates.
+ * Projecting onto paper can reverse an axis, including the baseline origin. */
+function chainSpans(spec: DimSpec, points: readonly Vec2[]) {
+  const [p0, p1] = points;
+  if (!p0 || !p1) return [];
+  const axis = linearAxis(spec, p0, p1);
+  const sorted = points.map((p, index) => ({ index, along: p.x * axis.x + p.y * axis.y })).sort((a, b) => a.along - b.along);
+  return sorted.slice(1).map((to, i) => {
+    const from = sorted[spec.chain === "baseline" ? 0 : i] ?? to;
+    return { from: from.index, to: to.index, value: to.along - from.along };
+  });
+}
+
 /** Measured values of a dimension, model mm (or degrees for angular), at this model state. */
 export function dimensionValues(model: Pick<ModelState, "elements">, view: ViewElement | null, item: DrawingItem): number[] {
   const spec = item.dim;
   if (!spec) return [];
-  const { points } = dimensionPoints(model, view, item);
+  if (spec.anchors3d) {
+    // True length in the model, whatever the camera makes of it on paper.
+    const now = dimension3d(model as ModelState, view, item);
+    return now ? [now.valueMm] : [];
+  }
+  const { points, orphaned } = dimensionPoints(model, view, item);
   const [p0, p1, p2] = points;
   if (!p0 || !p1) return [];
   switch (spec.kind) {
     case "linear":
     case "aligned": {
-      const axis = spec.kind === "aligned" ? unit(sub(p1, p0)) : spec.direction === "vertical" ? { x: 0, y: 1 } : { x: 1, y: 0 };
+      if (spec.chain) return chainSpans(spec, points).map((span) => span.value);
+      const axis = linearAxis(spec, p0, p1);
       const along = (p: Vec2) => p.x * axis.x + p.y * axis.y;
-      if (!spec.chain) return [Math.abs(along(p1) - along(p0))];
-      const sorted = [...points].sort((a, b) => along(a) - along(b));
-      return spec.chain === "continuous" ? sorted.slice(1).map((p, i) => Math.abs(along(p) - along(sorted[i] ?? p))) : sorted.slice(1).map((p) => Math.abs(along(p) - along(sorted[0] ?? p)));
+      return [Math.abs(along(p1) - along(p0))];
     }
     case "angular": {
       if (!p2) return [];
@@ -726,25 +873,33 @@ export function dimensionValues(model: Pick<ModelState, "elements">, view: ViewE
       const ref = spec.refs?.[0];
       const z = ref ? modelAnchor(model, ref)?.z : undefined;
       if (z !== undefined && z !== UNELEVATED_Z_MM) return [z];
+      // Only a plan's points are places on the ground. A section's or an elevation's second number is already the height, and a detail has none.
+      if (view?.viewType === "section" || view?.viewType === "elevation") return [p0.y];
+      if (view?.viewType === "detail") return z !== undefined ? [z] : [];
       const surfaceId = ref?.elementId;
       const sample =
         (surfaceId ? querySurfaceElevation(model.elements, p0.x, p0.y, { elementId: surfaceId as ElementId, includeSlope: false }) : null)
         ?? querySurfaceElevation(model.elements, p0.x, p0.y, { filter: (el) => (el as { role?: unknown }).role === "proposed", includeSlope: false })
         ?? querySurfaceElevation(model.elements, p0.x, p0.y, { includeSlope: false });
       if (sample) return [sample.elevationMm];
-      if (z !== undefined) return [z];
-      return view?.viewType === "section" || view?.viewType === "elevation" ? [p0.y] : [];
+      return z !== undefined ? [z] : [];
     }
-    case "spot_coordinate":
-      return [p0.x, p0.y];
+    case "spot_coordinate": {
+      if (view?.viewType !== "section" && view?.viewType !== "elevation" && view?.viewType !== "detail") return [p0.x, p0.y];
+      // Only a plan's points are places on the ground: elsewhere, where the element it is tied to stands.
+      // Off that element (a cut moved past its room), the arrow is only where it last pointed.
+      const ref = spec.refs?.[0];
+      const at = ref && !orphaned.includes(0) ? modelAnchor(model, ref) : null;
+      return at ? [at.x, at.y] : [];
+    }
   }
 }
 
-/** The words a dimension prints, one per measured segment. */
-export function dimensionLabels(model: Pick<ModelState, "elements">, view: ViewElement | null, item: DrawingItem): string[] {
+/** The words a dimension prints, one per measured segment. A style that names no units prints in the model's (`settings.unitSystem`). */
+export function dimensionLabels(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, view: ViewElement | null, item: DrawingItem): string[] {
   const spec = item.dim;
   if (!spec) return [];
-  const style = styleOf(spec);
+  const style = styleOf(spec, unitSystemOf(model));
   const values = dimensionValues(model, view, item);
   switch (spec.kind) {
     case "angular":
@@ -754,9 +909,12 @@ export function dimensionLabels(model: Pick<ModelState, "elements">, view: ViewE
     case "diameter":
       return values.map((v) => dimText(spec, `Ø ${formatLength(v, style)}`));
     case "spot_elevation": {
-      if (values.length === 0) return [dimText(spec, "EL. ?")];
-      const v = values[0] ?? 0;
-      const body = formatLength(v, style);
+      const offset = view ? viewSpotElevationOffsetMm(model.elements, view) : 0;
+      if (values.length === 0 || offset === null) return [dimText(spec, "EL. ?")];
+      const v = (values[0] ?? 0) + offset;
+      // A rounding the style names is the person's choice. Otherwise it prints as every elevation does.
+      const own = spec.style?.roundTo !== undefined && (spec.style.units ?? style.units) === style.units;
+      const body = own || (style.units !== "ft_in" && style.units !== "in") ? formatLength(v, style) : inchElevationText(Math.abs(v), style.units);
       if (spec.prefix) {
         const sign = v < -1e-4 ? "-" : "";
         return [dimText(spec, `${sign}${body}`)];
@@ -765,7 +923,7 @@ export function dimensionLabels(model: Pick<ModelState, "elements">, view: ViewE
     }
     case "spot_coordinate": {
       const [x, y] = values;
-      if (x === undefined || y === undefined) return [];
+      if (x === undefined || y === undefined) return [dimText(spec, "N ?"), dimText(spec, "E ?")];
       const shared = modelToShared(siteOf(model), { x, y, z: 0 });
       return [dimText(spec, `N ${formatSharedFt(shared.northSouth)}`), dimText(spec, `E ${formatSharedFt(shared.eastWest)}`)];
     }
@@ -778,7 +936,7 @@ export function dimensionLabels(model: Pick<ModelState, "elements">, view: ViewE
 export function drawDimension(ctx: AnnotationDrawContext, item: DrawingItem): AnnotationBox[] {
   const spec = item.dim;
   if (!spec) return [];
-  const style = styleOf(spec);
+  const style = styleOf(spec, unitSystemOf(ctx.model));
   const { points, missingLinked } = dimensionPoints(ctx.model, ctx.view, item);
   const paper = points.map(ctx.toPaper);
   const labels = dimensionLabels(ctx.model, ctx.view, item);
@@ -796,19 +954,20 @@ export function drawDimension(ctx: AnnotationDrawContext, item: DrawingItem): An
   switch (spec.kind) {
     case "linear":
     case "aligned": {
-      const axis = spec.kind === "aligned" ? unit(sub(p1, p0)) : spec.direction === "vertical" ? { x: 0, y: 1 } : { x: 1, y: 0 };
-      const along = (p: Vec2) => p.x * axis.x + p.y * axis.y;
+      const axis = linearAxis(spec, p0, p1);
       if (!spec.chain) {
-        boxes.push(linearSegment(ctx, item.id, p0, p1, axis, spec.offsetMm, p0, labels[0] ?? "", style));
+        boxes.push(linearSegment(ctx, item.id, p0, p1, axis, spec.offsetMm, p0, labels[0] ?? "", style, !!spec.anchors3d));
+        // Measured along one model axis: a thin line ties the second point to the end it was measured to.
+        const witness = spec.anchors3d ? dimension3d(ctx.model as ModelState, ctx.view, item)?.witness : undefined;
+        if (witness) ctx.prims.push({ kind: "line", a: ctx.toPaper(witness[0]), b: ctx.toPaper(witness[1]), pen: "thin", dash: [1.5, 1] });
         break;
       }
-      const sorted = [...paper].sort((a, b) => along(a) - along(b));
-      const first = sorted[0];
-      if (!first) break;
-      sorted.slice(1).forEach((p, i) => {
-        const from = spec.chain === "continuous" ? (sorted[i] ?? first) : first;
+      chainSpans(spec, points).forEach(({ from, to }, i) => {
+        const a = paper[from];
+        const b = paper[to];
+        if (!a || !b) return;
         const offset = spec.chain === "baseline" ? spec.offsetMm + Math.sign(spec.offsetMm || 1) * i * (style.textSizeMm + 4) : spec.offsetMm;
-        boxes.push(linearSegment(ctx, item.id, from, p, axis, offset, p0, labels[i] ?? "", style));
+        boxes.push(linearSegment(ctx, item.id, a, b, axis, offset, p0, labels[i] ?? "", style));
       });
       break;
     }
@@ -887,11 +1046,25 @@ export function drawDimension(ctx: AnnotationDrawContext, item: DrawingItem): An
 
 // ── Tags ─────────────────────────────────────────────────────────────────────
 
+/**
+ * An element's mark as tags print it: its own `mark`, else the `mark` value a
+ * typed element keeps (a beam's or a wall's piece mark), as schedules read it.
+ * "" when it has none.
+ */
+export function elementMarkText(el: BimElement): string {
+  if ("mark" in el && typeof el.mark === "string" && el.mark.trim()) return el.mark;
+  if (el.kind === "load_point") return "";
+  const values = "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
+  const value = values?.mark;
+  return typeof value === "string" ? value.trim() : "";
+}
+
 /** Fields every tag can read, in the order a picker lists them; parts add their own parameter names. */
 export const TAG_FIELDS = [
   { name: "size", label: "Size" },
   { name: "size_with_insulation", label: "Size with insulation" },
   { name: "material", label: "Material" },
+  { name: "material_code", label: "Material code" },
   { name: "insulation", label: "Insulation" },
   { name: "cfm", label: "Airflow (CFM)" },
   { name: "mark", label: "Mark" },
@@ -907,17 +1080,27 @@ export const TAG_FIELDS = [
   { name: "occupants", label: "Space occupants" },
 ] as const;
 
-/** A floor area as a tag prints it: square feet beside imperial lengths, else square metres. */
-export function tagAreaText(m2: number, units: TagStyleUnits = "ft_in"): string {
-  if (units === "mm" || units === "m") return `${Math.round(m2 * 10) / 10} m²`;
+/**
+ * A floor area as a tag prints it: square feet beside imperial lengths, else square metres.
+ * A style that names no units follows the model's (`system`): square metres on a metric model, else square feet.
+ * Units from the other system read as their pair (`unitsInSystem`).
+ */
+export function tagAreaText(m2: number, units?: TagStyleUnits, system: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  const shown = units ? unitsInSystem(units, system) : system === "metric" ? "mm" : "ft_in";
+  if (shown === "mm" || shown === "m") return `${Math.round(m2 * 10) / 10} m²`;
   return `${Math.round(m2 * 10.7639)} SF`;
 }
 
-/** A length or height as a tag prints it, in the tag style's units (feet and inches by default). */
-export function tagLengthText(mm: number, units: TagStyleUnits = "ft_in"): string {
+/**
+ * A length or height as a tag prints it, in the tag style's units. A style that
+ * names no units follows the model's (`system`): millimetres on a metric model,
+ * as a style set to millimetres prints them (`3810`), else feet and inches.
+ * Units from the other system read as their pair (`unitsInSystem`).
+ */
+export function tagLengthText(mm: number, units?: TagStyleUnits, system: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   const sign = mm < 0 ? "-" : "";
   const abs = Math.abs(mm);
-  switch (units) {
+  switch (units ? unitsInSystem(units, system) : system === "metric" ? "mm" : "ft_in") {
     case "ft_in": {
       const inches = Math.round(abs / 25.4);
       return `${sign}${Math.floor(inches / 12)}'-${inches % 12}"`;
@@ -933,20 +1116,38 @@ export function tagLengthText(mm: number, units: TagStyleUnits = "ft_in"): strin
   }
 }
 
-/** How a tag's fields print: lengths and heights in these units. */
+/** An elevation in feet and inches, or in inches alone: to 1/16", with a ± where that still rounds it. */
+function inchElevationText(mm: number, units: "ft_in" | "in"): string {
+  return units === "ft_in" ? elevationText(mm) : `${paperLengthText(mm)}${roundedMark(mm)}`;
+}
+
+/**
+ * An elevation as a tag prints it, in the tag style's units (`tagLengthText`),
+ * at the precision someone builds to: 1/16" in inches, 0.01' in decimal feet.
+ */
+function tagElevationText(mm: number, units: TagStyleUnits | undefined, system: UnitSystem): string {
+  const shown = units ? unitsInSystem(units, system) : system === "metric" ? "mm" : "ft_in";
+  if (shown === "ft_in" || shown === "in") return inchElevationText(mm, shown);
+  return shown === "ft" ? `${(mm / 304.8).toFixed(2)}'` : tagLengthText(mm, units, system);
+}
+
+/** How a tag's fields print: lengths and heights in these units (absent: the model's `settings.unitSystem`). */
 export interface TagFieldOptions {
   readonly units?: TagStyleUnits;
 }
 
 /** One named field of an element as a tag prints it; "" when it has none. Part parameters are read by their own names. */
-export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElement, name: string, opts: TagFieldOptions = {}): string {
-  const feetInches = (mm: number) => tagLengthText(mm, opts.units);
+export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, name: string, opts: TagFieldOptions = {}): string {
+  const system = unitSystemOf(model);
+  const feetInches = (mm: number) => tagLengthText(mm, opts.units, system);
   // Field paths shared with schedules and diagrams ("circuit", "panel.name", "pipe.size", "pipe.length_lf") read through the one resolver.
   if (isRelationshipField(name)) {
-    const resolved = fieldText(model.elements, el.id, name);
-    if (resolved || el.kind === "part" || el.kind === "service_link") return resolved;
+    // A style's units are the model's system (a style from the other system reads as its pair), so shared fields follow the model.
+    const resolved = fieldText(model.elements, el.id, name, { unitSystem: system });
+    // A path a pack lists is that pack's to answer: when it has no value, print nothing rather than a raw stored value of the same name (a camber stored in millimetres).
+    if (resolved || el.kind === "part" || el.kind === "service_link" || isListedFieldPath(name)) return resolved;
   }
-  const mark = "mark" in el && typeof el.mark === "string" ? el.mark : "";
+  const mark = elementMarkText(el);
   if (el.kind === "part") {
     const type = model.elements[el.typeId];
     // Instance value, else the type's, else the parameter's default: a part left at a default still tags that value.
@@ -961,7 +1162,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
     if (name === "type") return type?.kind === "part_type" ? type.definition.typeName : "";
     if (name === "type_mark") return type?.kind === "part_type" ? (type.definition.typeMark ?? "") : "";
     if (name === "mark") return mark || (type?.kind === "part_type" ? (type.definition.typeMark ?? "") : "");
-    if (name === "elevation") return feetInches(levelZ(model, el.levelId) + el.offsetMm);
+    if (name === "elevation") return tagElevationText(levelZ(model, el.levelId) + el.offsetMm, opts.units, system);
     return "";
   }
   if (el.kind === "room" || el.kind === "space") {
@@ -969,7 +1170,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
     if (name === "number") return el.number;
     if (name === "area") {
       const m2 = el.kind === "room" ? (Number.isFinite(el.areaSqM) && el.areaSqM > 0 ? el.areaSqM : outlineAreaMm2(el.outline) / 1_000_000) : spaceAreaM2(model.elements, el);
-      return m2 === null ? "" : tagAreaText(m2, opts.units);
+      return m2 === null ? "" : tagAreaText(m2, opts.units, system);
     }
     // Spaces only: the shared space-use reader prints the typed count, else the use's default density. Rooms store no occupant count.
     if (name === "occupants") {
@@ -979,6 +1180,14 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
     }
   }
   if (name === "mark") return mark;
+  // Use the same registered type reader as the opening schedule, including after a type swap.
+  if (name === "type" && el.kind === "opening") {
+    const registry = fieldProviderRegistry();
+    for (const id of directClassesOf(registry, model.elements, el)) {
+      const read = registry.field(id, "type")?.read;
+      if (read) return String(read(el, { elements: model.elements }) ?? "");
+    }
+  }
   if (name === "type") return "typeName" in el && typeof el.typeName === "string" ? el.typeName : "";
   // A value an add-on-owned kind keeps, by the name its tag field uses (its add-on's row).
   if (isAddOnRecord(el)) {
@@ -990,7 +1199,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
   if (el.kind === "run_segment") {
     switch (name) {
       case "size":
-        return sizeLabel(el.size);
+        return sizeLabel(el.size, system);
       case "size_with_insulation":
         return insulatedSizeLabel(el.size, el.insulation);
       case "material":
@@ -1013,19 +1222,21 @@ export function tagFieldValue(model: Pick<ModelState, "elements">, el: BimElemen
         return horiz < 0.01 && dz >= 1800 ? verticalRunDirection(model.elements, el) : "";
       }
       case "elevation":
-        return feetInches((el.start.z + el.end.z) / 2);
+        return tagElevationText((el.start.z + el.end.z) / 2, opts.units, system);
       case "length":
-        return feetInches(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z));
+        return feetInches(segmentAxisLengthMm(el));
     }
   }
   if (el.kind === "run_fitting") {
     const port = el.ports[0];
-    if (name === "size" && port) return sizeLabel(port.size);
+    if (name === "size" && port) return sizeLabel(port.size, system);
     if (name === "size_with_insulation" && port) return insulatedSizeLabel(port.size, el.insulation);
+    if (name === "material" && port?.size.shape === "pipe") return pipeMaterialOf(port.size).label;
+    if (name === "material_code" && port?.size.shape === "pipe") return pipeMaterialShortCode(port.size);
     if (name === "insulation") return el.insulation ? insulationLabel(el.insulation) : "";
   }
   if (name === "size" || name === "size_with_insulation") {
-    const own = addOnTagText(el, model.elements);
+    const own = addOnTagText(el, model.elements, system);
     if (own !== null) return own;
   }
   // The element's own value by its parameter key (a keynote, a firm field).
@@ -1058,14 +1269,15 @@ export interface TagRenderOptions extends TagFieldOptions {
 }
 
 /** A style's lines filled in for one element. A line whose every field is empty is left out. */
-export function renderTagStyleLines(model: Pick<ModelState, "elements">, el: BimElement, lines: readonly string[], opts: TagRenderOptions = {}): string[] {
+export function renderTagStyleLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagRenderOptions = {}): string[] {
   const out: string[] = [];
   for (const line of lines) {
     // The shared template language: {field.path} and [optional groups] that drop when a field inside is empty.
-    const parsed = parseFieldTemplate(line);
+    const kept = keepFallbackLine(line);
+    const parsed = parseFieldTemplate(kept.template);
     if (parsed.ok) {
       const filled = fillTemplate(parsed.parts, (path) => tagFieldValue(model, el, path, opts));
-      if (filled.any && filled.text.trim()) out.push(filled.text.trim());
+      if ((filled.any || kept.keep) && filled.text.trim()) out.push(filled.text.trim());
       continue;
     }
     const fields = tagTemplateFields(line);
@@ -1094,7 +1306,49 @@ export function tagStyleCategoryOf(model: Pick<ModelState, "elements">, el: BimE
     if (cat === "mechanical_equipment" || cat === "electrical_equipment") return "equipment";
     return "part";
   }
+  // Beams, columns and footings: a style names them only when someone made one, so a model with none draws as before.
+  const member = memberCategoryOf(el);
+  if (member === "beam" || member === "column" || member === "footing") return member;
   return addOnTagCategory(el);
+}
+
+/**
+ * What a style's lines leave unsaid for one element. `omitted` fields have no value and print nothing
+ * (their group or line drops, with no gap); `flagged` fields have no value but print their `{path|text}`
+ * fallback, so a missing value that matters to review shows on the sheet; `unknown` fields name something
+ * no resolver, parameter or value on this model answers, so they can only ever be omitted or flagged.
+ */
+export interface TagStyleResolution {
+  readonly omitted: readonly string[];
+  readonly flagged: readonly string[];
+  readonly unknown: readonly string[];
+}
+
+export function tagStyleResolution(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagFieldOptions = {}): TagStyleResolution {
+  const omitted = new Set<string>();
+  const flagged = new Set<string>();
+  const unknown = new Set<string>();
+  let known: ReadonlySet<string> | null = null;
+  const values = "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
+  const isKnown = (path: string): boolean => {
+    if (path.includes(".")) return isResolvableFieldPath(path);
+    known ??= new Set(tagFieldNames(model));
+    return known.has(path) || (values !== undefined && path in values);
+  };
+  const visit = (parts: readonly TemplatePart[]): void => {
+    for (const p of parts) {
+      if (p.kind === "group") visit(p.parts);
+      if (p.kind !== "field") continue;
+      if (!isKnown(p.path)) unknown.add(p.path);
+      if (tagFieldValue(model, el, p.path, opts)) continue;
+      (p.fallback !== undefined ? flagged : omitted).add(p.path);
+    }
+  };
+  for (const line of lines) {
+    const parsed = parseFieldTemplate(keepFallbackLine(line).template);
+    if (parsed.ok) visit(parsed.parts);
+  }
+  return { omitted: [...omitted], flagged: [...flagged], unknown: [...unknown] };
 }
 
 /** The style new tags on this element take (the default for its kind), if one is set. */
@@ -1104,9 +1358,39 @@ export function defaultTagStyleFor(model: Pick<ModelState, "elements" | "connect
   return organizationOf(model).tagStyles.find((s) => s.entry.defaultFor.includes(kind))?.id ?? null;
 }
 
+/**
+ * True when a tag with no `styleId` takes the model's `defaultFor` tag style for its host: an `auto`
+ * tag on any element, or a run's size tag (the placed form of the run's automatic inline label,
+ * which already prints in that style). Field lists and other templates keep their own words.
+ */
+export function tagInheritsDefaultStyle(model: Pick<ModelState, "elements">, spec: TagSpec): boolean {
+  if (spec.styleId !== undefined) return false;
+  const el = model.elements[spec.elementId];
+  if (!el || ("deleted" in el && el.deleted)) return false;
+  if (spec.template === "auto") return true;
+  return (el.kind === "run_segment" || el.kind === "run_fitting") && spec.template === autoTemplate(model, el);
+}
+
+/** Effective style id for a tag: its explicit `styleId`, else the model's `defaultFor` style when the tag uses a default/auto template. */
+export function resolvedTagStyleId(model: Pick<ModelState, "elements">, spec: TagSpec): string | null {
+  if (spec.styleId) return spec.styleId;
+  if (!tagInheritsDefaultStyle(model, spec)) return null;
+  const el = model.elements[spec.elementId];
+  if (!el || ("deleted" in el && el.deleted)) return null;
+  return defaultTagStyleFor({ elements: model.elements, connections: [] }, el);
+}
+
 function styleOfTag(model: Pick<ModelState, "elements">, spec: TagSpec) {
-  if (!spec.styleId) return null;
-  return organizationOf({ elements: model.elements, connections: [] }).tagStyleById.get(spec.styleId)?.entry ?? null;
+  const styleId = resolvedTagStyleId(model, spec);
+  if (!styleId) return null;
+  return organizationOf({ elements: model.elements, connections: [] }).tagStyleById.get(styleId)?.entry ?? null;
+}
+
+/** Whether a tag prints a field: named in its own lines, or in its style's. */
+export function tagPrintsField(model: Pick<ModelState, "elements">, spec: TagSpec, field: string): boolean {
+  const style = styleOfTag(model, spec);
+  if (style) return style.lines.some((line) => tagTemplateFields(line).includes(field));
+  return spec.template === "fields" && (spec.fields?.includes(field) ?? false);
 }
 
 /** The tag's cap height on paper: its style's Text Type (when named), else its style's size, else its own, else the model's assigned tag Text Type, else 2.4 mm. */
@@ -1161,7 +1445,7 @@ function appendDetailRefLine(model: Pick<ModelState, "elements">, spec: TagSpec,
 }
 
 /** Side-by-side compartment texts when the tag's style defines `columns`; null otherwise. */
-export function tagColumns(model: Pick<ModelState, "elements">, spec: TagSpec): string[] | null {
+export function tagColumns(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   const style = styleOfTag(model, spec);
@@ -1180,8 +1464,11 @@ export function tagColumns(model: Pick<ModelState, "elements">, spec: TagSpec): 
   return rendered.length > 0 ? rendered : null;
 }
 
-/** What a tag of this template says about an element, one string per line; null when the element is gone. */
-export function tagLines(model: Pick<ModelState, "elements">, spec: TagSpec): string[] | null {
+/**
+ * What a tag of this template says about an element, one string per line; null when the element is gone.
+ * A ceiling's height prints in the model's units (`settings.unitSystem`): feet and inches when it has none.
+ */
+export function tagLines(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, spec: TagSpec): string[] | null {
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   const style = styleOfTag(model, spec);
@@ -1191,26 +1478,30 @@ export function tagLines(model: Pick<ModelState, "elements">, spec: TagSpec): st
     // If a mark-only style (e.g. `tst-mark-clean`) was attached to a space, room, ceiling, or run with no `mark`, fall back to the element's template text instead of printing "?".
   }
   const template = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
+  // An add-on kind with no tag category prints its row's tag text under `auto`, instead of a mark it may not carry.
+  if (spec.template === "auto" && template === "mark" && addOnTagCategory(el) === null && !elementMarkText(el)) {
+    const text = addOnTagText(el, model.elements, unitSystemOf(model));
+    if (text) return appendDetailRefLine(model, spec, [text]);
+  }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
-  const mark =
-    ("mark" in el && typeof el.mark === "string" && el.mark) ||
-    (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
+  const mark = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
   const param = (name: string): string => tagFieldValue(model, el, name);
   const typeName = partType?.kind === "part_type" ? partType.definition.typeName : "typeName" in el && typeof el.typeName === "string" ? el.typeName : "";
   const baseLines = ((): string[] => {
     switch (template) {
       case "duct_size":
       case "pipe_size":
+        // A size tag prints like the run's own drawn label, in the model's units.
         if (el.kind === "run_segment") {
-          if (el.flex) return [`${sizeLabel(el.size)} FLEX`];
-          return [`${sizeLabel(el.size)}${verticalRunTagSuffix(model, el)}`];
+          if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
+          return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
-        return [addOnTagText(el, model.elements) ?? (mark || "?")];
+        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
         if (text) return [text];
-        if (el.kind === "run_segment") return [sizeLabel(el.size)];
+        if (el.kind === "run_segment") return [sizeLabel(el.size, unitSystemOf(model))];
         return [mark || "?"];
       }
       case "duct_size_insulation":
@@ -1219,23 +1510,17 @@ export function tagLines(model: Pick<ModelState, "elements">, spec: TagSpec): st
         if (el.kind === "run_fitting" && el.ports[0]) return [insulatedSizeLabel(el.ports[0].size, el.insulation)];
         return [mark || "?"];
       case "air_terminal": {
-        const cfm = param("cfm") || param("airflow");
-        return [mark || typeName || "?", ...(cfm ? [`${cfm} CFM`] : [])];
+        const rawFlow = param("cfm") || param("airflow");
+        const flow = Number(rawFlow);
+        const text = Number.isFinite(flow) && unitSystemOf(model) === "metric" ? quantityText(model, "flow_air", flow, "cfm") : `${rawFlow} CFM`;
+        return [mark || typeName || "?", ...(rawFlow ? [text] : [])];
       }
       case "equipment":
         return [mark || typeName || "?"];
       case "fixture":
         return [mark || typeName || "?"];
       case "mark":
-        if (el.kind === "ceiling") {
-          const form = ceilingForm(el);
-          const role = ceilingRole(el);
-          const mid = outlineCentroid(el.outline);
-          const mm = mid ? ceilingHeightAtPoint(el, mid) : el.heightMm;
-          const totalIn = Math.round(Math.abs(mm) / 25.4);
-          const ftIn = `${mm < 0 ? "-" : ""}${Math.floor(totalIn / 12)}'-${totalIn % 12}"`;
-          return [form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftIn}`];
-        }
+        if (el.kind === "ceiling") return [ceilingHeightText(el, unitSystemOf(model))];
         return [mark || "?"];
       case "fields":
         return (spec.fields ?? ["mark"]).map((f) => param(f) || "-");
@@ -1277,14 +1562,6 @@ export function tagShape(model: Pick<ModelState, "elements">, spec: TagSpec): Ta
   if (el.kind === "ceiling") return "none";
   const t = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
   return t !== "duct_size" && t !== "duct_size_insulation" && t !== "pipe_size" && t !== "pipe_size_insulation" && t !== "gas_pipe" && t !== "name_number" ? "box" : "none";
-}
-
-/** An angle on paper (degrees, clockwise) turned so words never read upside down or downward: within [-90, 90). */
-export function readableAngleDeg(deg: number): number {
-  let a = ((deg % 360) + 360) % 360;
-  if (a >= 270) a -= 360;
-  if (a >= 90) a -= 180;
-  return Math.round(a * 100) / 100;
 }
 
 /** How far a tag's words turn on paper (degrees, clockwise): 0, or along its element's run when its style says so. */
@@ -1567,6 +1844,9 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
   if (!base) return null;
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return base;
+
+  // A saved 3D view: the point the tag names on the body, else the drawn body's edge facing the tag.
+  if (view?.viewType === "three_d" && view.props?.camera3d) return tagTargetInView3d(model as ModelState, view, el.id, spec.anchor3d, towardModel) ?? base;
 
   if (el.kind === "run_segment" && !el.flex) {
     const a = anchorInView(model, view, { elementId: el.id, anchor: "start" });

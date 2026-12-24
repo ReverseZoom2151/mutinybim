@@ -1,3 +1,4 @@
+import { unitSystemOf, type UnitSystem } from "../display-units";
 // SPDX-License-Identifier: Apache-2.0
 /**
  * Sheet impact & sheet-scene diff bedrock.
@@ -20,10 +21,13 @@
  * Shared across the editor's Visual Branch Diff, Agent Proposal Review Queue,
  * and `@permitzip/bim-script` (`documents.impactedSheets`).
  */
+import { compareSheetReportOrder } from "./set-order";
 import { detailItemBounds } from "../annotation/detailing";
 import { markupBounds } from "../annotation/markups";
 import { pieceCharX, type GlyphPiece, type LaidOutLine, type UnderlineBar } from "../annotation/text-layout";
 import { textBlockFor, type TextBlock } from "../annotation/text-note";
+import { evaluateChart } from "../charts/evaluate";
+import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { documentIndex } from "../commands/views";
 import { disciplineCovers } from "../disciplines/registry";
 import type { DrawingItem } from "../documents";
@@ -802,9 +806,9 @@ function unionBoxes(boxes: readonly SheetPaperRect[]): SheetPaperRect | null {
   };
 }
 
-function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2): SheetPaperRect | null {
+function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2, units: UnitSystem): SheetPaperRect | null {
   if (item.shape === "text") {
-    const tb = textBlockFor(item, toPaper);
+    const tb = textBlockFor(item, toPaper, units);
     if (tb) {
       return {
         min: tb.origin,
@@ -815,7 +819,7 @@ function drawnItemBox(item: DrawingItem, toPaper: (p: Vec2) => Vec2): SheetPaper
       };
     }
   }
-  return detailItemBounds(item, toPaper) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
+  return detailItemBounds(item, toPaper, units) ?? unionBoxes(item.points.map((p) => toPaper(p)).map((p) => ({ min: p, max: p })));
 }
 
 function primitiveBounds(p: Primitive): SheetPaperRect | null {
@@ -1000,13 +1004,26 @@ function expandLinkedIds(
   return { expandedIds: [...expanded], linkSourceById };
 }
 
+/** The level set and coordinate mapping are shared by every change in a viewport. */
+function projectionContext(model: ModelState, view: ViewElement) {
+  const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
+  const levels = isPlan ? viewLevelNames(model, view.props?.level) : null;
+  const planParts = isPlan ? visiblePlanParts(model, view) : null;
+  let mapping: ReturnType<typeof viewMapping> | null = null;
+  try {
+    mapping = viewMapping(model, view);
+  } catch {
+    // View-owned annotations can still be projected without a model mapping.
+  }
+  return { model, view, levels, planParts, mapping };
+}
+
 function projectElementOntoViewport(
-  model: ModelState,
-  view: ViewElement,
+  context: ReturnType<typeof projectionContext>,
   frame: ViewFrame,
   elementId: string,
-  planParts?: ReadonlyMap<string, unknown> | null,
 ): SheetPaperRect | null {
+  const { model, view, levels, planParts, mapping } = context;
   const el = model.elements[elementId];
   if (!isLive(el)) return null;
 
@@ -1014,14 +1031,13 @@ function projectElementOntoViewport(
   const index = documentIndex(model);
   const drawn = (index.itemsByOwner.get(view.id) ?? []).find((i) => i.id === elementId);
   if (drawn && !drawn.deleted && drawn.points.length > 0) {
-    const box = drawnItemBox(drawn, (p) => modelToPaper(frame, p));
+    const box = drawnItemBox(drawn, (p) => modelToPaper(frame, p), unitSystemOf(model));
     if (box) return { min: { x: box.min.x - 2, y: box.min.y - 2 }, max: { x: box.max.x + 2, y: box.max.y + 2 } };
   }
 
-  const viewLvls = viewLevelNames(model, view.props?.level);
-  if (viewLvls && viewLvls.size > 0 && (view.viewType === "floor_plan" || view.viewType === "ceiling_plan")) {
+  if (levels && levels.size > 0) {
     const elLvl = elementLevelName(model, el);
-    if (elLvl && !viewLvls.has(elLvl)) return null;
+    if (elLvl && !levels.has(elLvl)) return null;
   }
 
   if (el.kind === "part" && planParts) {
@@ -1034,17 +1050,11 @@ function projectElementOntoViewport(
     }
   }
 
-  let mapping: ReturnType<typeof viewMapping> | null = null;
-  try {
-    mapping = viewMapping(model, view);
-  } catch {
-    mapping = null;
-  }
   if (!mapping || mapping.modelReason !== null) return null;
   const aabb = elementsAabb(model, [elementId]);
   if (!aabb) return null;
   const pts = corners3d(aabb).map((c) => {
-    const d = mapping!.toDrawing(c);
+    const d = mapping.toDrawing(c);
     return modelToPaper(frame, { x: d.u, y: d.v });
   });
   const box = unionBoxes(pts.map((p) => ({ min: p, max: p })));
@@ -1083,6 +1093,24 @@ function scheduleViewportDiff(
   }
 }
 
+/** Whether one chart, as it is defined now, draws differently on the two models. */
+function chartViewportDiff(beforeModel: ModelState, afterModel: ModelState, view: ViewElement, box: SheetPaperRect): boolean {
+  const size = { x: box.max.x - box.min.x, y: box.max.y - box.min.y };
+  const drawn = (model: ModelState) => chartViewPrimitives(model, view, box.min, size);
+  return diffPrimitiveLists(drawn(beforeModel), drawn(afterModel)).changed;
+}
+
+/** Which of `ids` a chart reads, before or after. */
+function chartChangedIds(beforeModel: ModelState, afterModel: ModelState, view: ViewElement, ids: readonly string[]): readonly string[] {
+  const def = view.props?.chart;
+  if (!def) return [];
+  const reaches = [beforeModel, afterModel].map((model) => ({ model, reads: chartReadsChange(evaluateChart(model, def).reads) }));
+  return ids.filter((id) => reaches.some(({ model, reads }) => {
+    const el = model.elements[id];
+    return el !== undefined && reads(id, el);
+  }));
+}
+
 /** Checks computed diagram viewports (one-line, risers, schematics, lighting controls) via `buildViewScene`. */
 function computedViewportDiff(beforeModel: ModelState, afterModel: ModelState, view: ViewElement): boolean {
   const props = view.props as { diagram?: unknown } | undefined;
@@ -1116,6 +1144,8 @@ function dynamicBlockDiff(
 }
 
 export interface FindImpactedSheetsOptions {
+  /** Restrict both projection and scene verification to one sheet in either revision. */
+  readonly sheetId?: string;
   /**
    * When true, always runs full rendered `SheetScene` primitive comparison on
    * sheets not already matched by fast geometric/schedule/link rules. Defaults
@@ -1130,6 +1160,25 @@ export interface FindImpactedSheetsOptions {
  * `afterModel`, along with exact paper-space highlight boxes (mm) for changed
  * elements, schedule rows, diagrams, legends, keynotes, plan notes, details, and annotations.
  */
+function sheetImpactMeta(sheet: Sheet): { readonly name: string; readonly discipline: string; readonly sortOrder: number | null } {
+  const legacy = sheet as unknown as { name?: string; discipline?: string; sortOrder?: number };
+  const discipline =
+    (typeof sheet.props?.discipline === "string" && sheet.props.discipline.trim()) ||
+    (typeof legacy.discipline === "string" && legacy.discipline.trim()) ||
+    "general";
+  const sortOrder =
+    typeof sheet.props?.sortOrder === "number" && Number.isFinite(sheet.props.sortOrder)
+      ? sheet.props.sortOrder
+      : typeof legacy.sortOrder === "number" && Number.isFinite(legacy.sortOrder)
+        ? legacy.sortOrder
+        : null;
+  return {
+    name: sheet.title || legacy.name || sheet.number,
+    discipline,
+    sortOrder,
+  };
+}
+
 export function findImpactedSheets(
   beforeModel: ModelState,
   afterModel: ModelState,
@@ -1160,18 +1209,23 @@ export function findImpactedSheets(
   const changedSet = new Set(expandedIds);
 
   const sheetIds = new Set<string>();
-  for (const el of elementsOfKind(afterModel.elements, "sheet")) {
-    if (isLive(el)) sheetIds.add(el.id);
-  }
-  for (const el of elementsOfKind(beforeModel.elements, "sheet")) {
-    if (isLive(el)) sheetIds.add(el.id);
+  if (options?.sheetId !== undefined) {
+    sheetIds.add(options.sheetId);
+  } else {
+    for (const model of [afterModel, beforeModel]) {
+      for (const el of elementsOfKind(model.elements, "sheet")) {
+        if (isLive(el)) sheetIds.add(el.id);
+      }
+    }
   }
 
   const beforeIdx = documentIndex(beforeModel);
   const afterIdx = documentIndex(afterModel);
-  const impacted: (ImpactedSheet & { readonly sortOrder: number })[] = [];
+  const impacted: (ImpactedSheet & { readonly sortOrder: number | null })[] = [];
   const matchedSheetIds = new Set<string>();
   const matchedDirectIds = new Set<string>();
+  /** Sheets with a chart figure, whose kind can read any record and doesn't say which: a match elsewhere rules nothing out. */
+  const figureSheetIds = new Set<string>();
 
   for (const sheetId of sheetIds) {
     const afterSheet =
@@ -1214,12 +1268,13 @@ export function findImpactedSheets(
     for (const idx of [beforeIdx, afterIdx]) {
       const ownItems = [...(idx.itemsByOwner.get(sheetId) ?? []), ...(idx.markupsBySheet.get(sheetId) ?? [])];
       for (const item of ownItems) {
+        if (item.shape === "figure" && item.figure?.kind === "chart") figureSheetIds.add(sheetId);
         if (changedSet.has(item.id)) {
           const info = statusById.get(item.id);
           if (info) {
             recordHit(item.id);
             addReason(item.note ? `Sheet note ${info.status}` : `Sheet item "${info.label}" ${info.status}`);
-            const box = item.markup ? markupBounds(item) : drawnItemBox(item, (p) => p);
+            const box = item.markup ? markupBounds(item) : drawnItemBox(item, (p) => p, unitSystemOf(idx === beforeIdx ? beforeModel : afterModel));
             if (box) {
               const paddedMin = { x: box.min.x - 3, y: box.min.y - 3 };
               const paddedMax = { x: box.max.x + 3, y: box.max.y + 3 };
@@ -1316,6 +1371,18 @@ export function findImpactedSheets(
         continue;
       }
 
+      if (view.viewType === "chart") {
+        if (beforeSheet && afterSheet && chartViewportDiff(beforeModel, afterModel, view, vpBox)) {
+          recordHit(view.id);
+          // Only what this chart reads: any other change may still show on a sheet not looked at yet.
+          const read = chartChangedIds(beforeModel, afterModel, view, baseChangedIds);
+          for (const id of read) matchedDirectIds.add(id);
+          addReason(`Chart "${view.name}" updated`);
+          highlights.push({ elementId: read[0] ?? view.id, status: "modified", label: view.name, min: vpBox.min, max: vpBox.max, viewportId: viewport.id });
+        }
+        continue;
+      }
+
       if ((view.props as { diagram?: unknown } | undefined)?.diagram) {
         if (beforeSheet && afterSheet && computedViewportDiff(beforeModel, afterModel, view)) {
           recordHit(view.id);
@@ -1333,15 +1400,14 @@ export function findImpactedSheets(
         continue;
       }
 
-      const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
-      const beforePlanParts = isPlan && beforeSheet ? visiblePlanParts(beforeModel, view) : null;
-      const afterPlanParts = isPlan && afterSheet ? visiblePlanParts(afterModel, view) : null;
+      const beforeProjection = beforeSheet ? projectionContext(beforeModel, view) : null;
+      const afterProjection = afterSheet ? projectionContext(afterModel, view) : null;
       let vpMatchedCount = 0;
       for (const id of expandedIds) {
         const info = statusById.get(id);
         if (!info) continue;
-        const projAfter = afterSheet ? projectElementOntoViewport(afterModel, view, frame, id, afterPlanParts) : null;
-        const projBefore = beforeSheet ? projectElementOntoViewport(beforeModel, view, frame, id, beforePlanParts) : null;
+        const projAfter = afterProjection ? projectElementOntoViewport(afterProjection, frame, id) : null;
+        const projBefore = beforeProjection ? projectElementOntoViewport(beforeProjection, frame, id) : null;
         const boxes = [projBefore, projAfter].filter((b): b is SheetPaperRect => b !== null);
         const merged = unionBoxes(boxes);
         if (!merged) continue;
@@ -1363,16 +1429,16 @@ export function findImpactedSheets(
 
     if (hitElements.size > 0) {
       matchedSheetIds.add(sheet.id);
-      const sheetRec = sheet as unknown as { title?: string; name?: string; discipline?: string; sortOrder?: number };
+      const meta = sheetImpactMeta(sheet);
       impacted.push({
         sheetId: sheet.id,
         number: sheet.number,
-        name: sheetRec.title || sheetRec.name || sheet.number,
-        discipline: sheetRec.discipline ?? "general",
+        name: meta.name,
+        discipline: meta.discipline,
         changedElementIds: [...hitElements],
         reasons,
         highlights,
-        sortOrder: sheetRec.sortOrder ?? 9999,
+        sortOrder: meta.sortOrder,
       });
     }
   }
@@ -1383,8 +1449,9 @@ export function findImpactedSheets(
   // sheets so NO visual sheet change can ever be missed.
   const hasUnmappedChanges = baseChangedIds.some((id) => !matchedDirectIds.has(id));
   const shouldRunSceneFallback = options?.verifyWithSceneDiff ?? (settingsChanged || connectionsChanged || hasUnmappedChanges);
-  if (shouldRunSceneFallback) {
-    for (const sheetId of sheetIds) {
+  const figuresToCheck = options?.verifyWithSceneDiff === false ? new Set<string>() : figureSheetIds;
+  if (shouldRunSceneFallback || figuresToCheck.size > 0) {
+    for (const sheetId of shouldRunSceneFallback ? sheetIds : figuresToCheck) {
       if (matchedSheetIds.has(sheetId)) continue;
       const afterSheet =
         isLive(afterModel.elements[sheetId]) && afterModel.elements[sheetId]?.kind === "sheet"
@@ -1398,12 +1465,12 @@ export function findImpactedSheets(
       try {
         const sd = diffSheetScenes(beforeModel, afterModel, sheetId);
         if (!sd.changed) continue;
-        const sheetRec = afterSheet as unknown as { title?: string; name?: string; discipline?: string; sortOrder?: number };
+        const meta = sheetImpactMeta(afterSheet);
         impacted.push({
           sheetId: afterSheet.id,
           number: afterSheet.number,
-          name: sheetRec.title || sheetRec.name || afterSheet.number,
-          discipline: sheetRec.discipline ?? "general",
+          name: meta.name,
+          discipline: meta.discipline,
           changedElementIds: baseChangedIds.length > 0 ? [...baseChangedIds] : [sheetId],
           reasons: [settingsChanged ? "Project settings or title block changed on sheet" : "Rendered sheet graphics or text changed"],
           highlights: sd.box
@@ -1417,7 +1484,7 @@ export function findImpactedSheets(
                 },
               ]
             : [],
-          sortOrder: sheetRec.sortOrder ?? 9999,
+          sortOrder: meta.sortOrder,
         });
       } catch {
         // Ignore sheets that cannot be rendered in isolation
@@ -1425,6 +1492,6 @@ export function findImpactedSheets(
     }
   }
 
-  impacted.sort((a, b) => a.sortOrder - b.sortOrder || a.number.localeCompare(b.number, undefined, { numeric: true }));
+  impacted.sort(compareSheetReportOrder);
   return impacted.map(({ sortOrder: _s, ...rest }) => rest);
 }

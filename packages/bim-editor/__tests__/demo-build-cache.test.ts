@@ -12,11 +12,13 @@ const FIXTURE = path.join(__dirname, 'fixtures/demo-build-cache.ts')
 describe('the local demo build cache in one server process', () => {
   it.each([
     'shares a build and reuses unchanged output',
+    'serves split imports without rebuilding until a page or entry reload',
     'rebuilds changed sources after success and cache hits',
     'rebuilds missing output',
     'keeps good output and recovers after a failed rebuild',
     'retries a failed first build',
     'keeps the first build when not watching sources',
+    'names a build by its content and serves the name the page carries',
   ])('%s', async (scenario) => {
     try {
       await run(process.execPath, ['--import', 'tsx', FIXTURE, scenario], { cwd: ROOT })

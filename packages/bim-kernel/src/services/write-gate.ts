@@ -1,17 +1,23 @@
+import { isReadonlyArray } from "../is-readonly-array";
+import { PARTS_SAVED_SLIDER_FEATURE, savedSliderProblem, sliderOwners, storedSliderParentRef } from "../straight-slider";
 import { refuse, registerEditHook } from "../command-core";
 import { stepAllowed, type SchemaStep } from "../schema-version/registry";
 import { legacyLinkShape, type ServiceLink } from "../connections/types";
-import { storedFormulas, type PartConnector } from "../parts";
+import { LEGACY_PART_CONNECTOR_LIMIT, LEGACY_PART_GEOMETRY_LIMIT, PARTS_EXTENDED_CONNECTORS_FEATURE, PARTS_EXTENDED_GEOMETRY_FEATURE, PARTS_DATUM_FRAMES_FEATURE, storedFormulas, type PartConnector } from "../parts";
 import type { BimElement, ElementId, PartTypeElement } from "../types";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "../part-model/formula";
-import { activeServiceRegistry, connectorDomainIds, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
+import { activeServiceRegistry, connectorDomainIds, isBearingPort, isMemberPort, isKnownLoadService, isKnownSystemKind, loadServiceIds, serviceLabel, serviceWriteFeature, systemKindIds, type ServiceRegistry } from "./registry";
 import { peerReads } from "../elements/feature";
-import { CONNECTOR_END_TYPES_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
+import { CONNECTOR_END_TYPES_FEATURE, CONNECTOR_ROLE_FEATURE, LINKS_DESIGN_FEATURE, PARTS_CONNECTOR_DISPOSITIONS_FEATURE, PARTS_CONNECTOR_VALUES_FEATURE } from "./types";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SERVICES, BUILTIN_SYSTEM_KIND_IDS } from "./builtin";
 import { BUILTIN_LIBRARY_VERSION } from "../library/builtin";
 import { GEOMETRY_SOLID_PROGRAM_2_FEATURE } from "../part-model/schema-2";
 import { GEOMETRY_PART_MECHANISM_1_FEATURE, isPartModel3, isSolidProgramModel } from "../part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "../part-model/clearance";
+import { PARTS_MATERIALS_FEATURE } from "../materials/part-materials";
+import { PARTS_INTERACTION_GRIPS_FEATURE } from "../part-model/grips";
+import { PARTS_BEHAVIORS_FEATURE } from "../part-model/behaviors";
+import { interactionNeedsFeature2, PARTS_INTERACTIONS_2_FEATURE, PARTS_INTERACTIONS_FEATURE } from "../part-model/interactions";
 
 /**
  * Writers validate services at command time (MIGRATION-PLAN §3, §6
@@ -22,8 +28,8 @@ import { PARTS_POSITION_VALUES_FEATURE } from "../part-model/clearance";
  * policy gated record steps use (`schema-version/registry.ts`). Ids a record
  * already carried pass untouched, so a newer peer's kind round-trips.
  *
- * Undo restores stored records exactly and is decided with no upgrades; the
- * gate stands aside for it too.
+ * Undo restores stored records exactly and is decided with no upgrades.
+ * Capability checks stand aside, but undo cannot strand a saved slider.
  */
 
 /** Probe the upgrade policy for one feature through its public step check. A null feature answers "not inside undo". */
@@ -67,6 +73,7 @@ function servicesOf(el: BimElement | undefined, out: Map<string, View>): void {
     case "part_type": {
       const reg = el.definition.source.kind === "builtin" ? registryInForce() : null;
       for (const c of el.definition.connectors) {
+        if (isBearingPort(c, registryInForce())) continue;
         if (reg && !reg.rows.some((r) => r.asSystem && r.connector === c.domain)) continue;
         out.set(c.systemKind, "system");
       }
@@ -80,7 +87,7 @@ function servicesOf(el: BimElement | undefined, out: Map<string, View>): void {
       const e: object = el.entry;
       const type = "type" in e ? e.type : undefined;
       if (type === "pipe_type" && "systemKinds" in e) for (const k of stringsOf(e.systemKinds)) out.set(k, "system");
-      if (type === "plumbing_settings" && "pipeInsulation" in e && Array.isArray(e.pipeInsulation)) {
+      if (type === "plumbing_settings" && "pipeInsulation" in e && isReadonlyArray(e.pipeInsulation)) {
         for (const row of e.pipeInsulation) if (typeof row === "object" && row !== null && "systemKinds" in row) for (const k of stringsOf(row.systemKinds)) out.set(k, "system");
       }
       return;
@@ -154,18 +161,43 @@ export function serviceWriteRefusal(id: string, view: View, recordWords: string,
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-/** Whether `def` is a shipped starter/showcase type whose connector `endType` may downgrade cleanly for an older peer (matching `linkForPeer`). */
+/** Whether `def` is a shipped starter/showcase type whose connector `endType`, `role`, or `openAsDesigned` may downgrade cleanly for an older peer (matching `linkForPeer`). */
 export function downgradeShippedBuiltinEndTypes(typeId: string, def: Extract<BimElement, { kind: "part_type" }>["definition"]): Extract<BimElement, { kind: "part_type" }>["definition"] {
-  if (peerReads(CONNECTOR_END_TYPES_FEATURE)) return def;
+  const dropEndType = !peerReads(CONNECTOR_END_TYPES_FEATURE);
+  const dropRole = !peerReads(CONNECTOR_ROLE_FEATURE);
+  const dropOpen = !peerReads(PARTS_CONNECTOR_DISPOSITIONS_FEATURE);
+  if (!dropEndType && !dropRole && !dropOpen) return def;
   const isShipped = def.source.kind === "builtin" && (def.source.libraryVersion === BUILTIN_LIBRARY_VERSION || typeId.startsWith("builtin:") || typeId.startsWith("showcase:"));
-  if (!isShipped || !def.connectors.some((c) => c.endType !== undefined)) return def;
+  if (!isShipped) return def;
+  const needsDrop = def.connectors.some((c) => (dropEndType && c.endType !== undefined) || (dropRole && c.role !== undefined) || (dropOpen && c.openAsDesigned !== undefined));
+  if (!needsDrop) return def;
   return {
     ...def,
-    connectors: def.connectors.map(({ endType: _endType, ...rest }) => rest),
+    connectors: def.connectors.map((c) => {
+      const next: Record<string, unknown> = { ...c };
+      if (dropEndType) delete next.endType;
+      if (dropRole) delete next.role;
+      if (dropOpen) delete next.openAsDesigned;
+      return next as PartConnector;
+    }),
   };
 }
 
-/** A part type's connectors this command added or changed: their domain must be drawable, and new `values` / `endType` need the peer to read them. Shipped starter/showcase types downgrade cleanly for older peers by omitting `endType`, matching `linkForPeer`. */
+/** Validate member service identity on both new connectors and new joins of stored connectors.
+ * A routed member service from another pack must match its own domain too. */
+export function memberPortRefusal(
+  port: { readonly domain: string; readonly systemKind?: string; readonly shape?: string },
+  registry?: ServiceRegistry,
+): string | null {
+  if (!isMemberPort(port)) return null;
+  const services = registry ?? registryInForce();
+  if (isBearingPort(port, services)) return null;
+  const row = port.systemKind ? services.byId.get(port.systemKind) : undefined;
+  if (row?.connector === "member" && row.asSystem) return null;
+  return `A member connector can't use "${port.systemKind ?? ""}". Enable the add-on for its bearing service and use a face with shape "none".`;
+}
+
+/** A part type's connectors this command added or changed: their domain must be drawable, and new `values` / `endType` / `role` / `openAsDesigned` need the peer to read them. Shipped starter/showcase types downgrade cleanly for older peers, matching `linkForPeer`. */
 function checkConnectors(working: Record<string, BimElement>, next: Extract<BimElement, { kind: "part_type" }>, prior: BimElement | undefined): void {
   const before = new Map<string, PartConnector>(prior?.kind === "part_type" ? prior.definition.connectors.map((c) => [c.id, c]) : []);
   // The kernel's own connector domains draw whichever add-ons are on; a row may add a domain of its own.
@@ -174,7 +206,15 @@ function checkConnectors(working: Record<string, BimElement>, next: Extract<BimE
   const downgraded = prior === undefined ? downgradeShippedBuiltinEndTypes(next.id, next.definition) : next.definition;
   for (const c of downgraded.connectors) {
     const was = before.get(c.id);
-    if (was?.domain !== c.domain && !domains.includes(c.domain)) {
+    const bearing = isBearingPort(c, registryInForce());
+    const changed = !was || was.domain !== c.domain || (isMemberPort(c) && !sameJson(was, c));
+    const memberProblem = changed && memberPortRefusal(c);
+    if (memberProblem) refuse("invalid_value", `${name} (${c.label}). ${memberProblem}`, [next.id]);
+    if (changed && bearing) {
+      const feature = serviceWriteFeature(c.systemKind, "system", registryInForce());
+      if (feature && !peerReadsServiceFeature(feature)) refuse("invalid_value", `${name}'s ${c.label} needs a newer model server`, [next.id]);
+    }
+    if (changed && !bearing && !domains.includes(c.domain)) {
       refuse("invalid_value", `${name}'s ${c.label} connects to "${c.domain}", which this version of the model can't draw. Use a duct, pipe or electrical connection`, [next.id]);
     }
     if (c.values !== undefined && !sameJson(c.values, was?.values) && !peerReadsServiceFeature(PARTS_CONNECTOR_VALUES_FEATURE)) {
@@ -182,6 +222,12 @@ function checkConnectors(working: Record<string, BimElement>, next: Extract<BimE
     }
     const endTypeRefused = endTypeWriteRefusal(name, c.label, c.endType, was?.endType);
     if (endTypeRefused) refuse("invalid_value", endTypeRefused, [next.id]);
+    if (c.role !== undefined && c.role !== was?.role && !peerReads(CONNECTOR_ROLE_FEATURE)) {
+      refuse("invalid_value", `${name}'s ${c.label} role can't be saved yet: the model server this model is open on is an older version that doesn't store connector roles. Try again once the server is updated`, [next.id]);
+    }
+    if (c.openAsDesigned !== undefined && c.openAsDesigned !== was?.openAsDesigned && !peerReads(PARTS_CONNECTOR_DISPOSITIONS_FEATURE)) {
+      refuse("invalid_value", `${name}'s ${c.label} open-as-designed setting can't be saved yet: the model server this model is open on is an older version that doesn't store connector dispositions. Try again once the server is updated`, [next.id]);
+    }
   }
   if (downgraded !== next.definition) working[next.id] = { ...next, definition: downgraded };
 }
@@ -194,6 +240,18 @@ interface PartFeatureGate {
 }
 
 const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
+  {
+    feature: PARTS_EXTENDED_CONNECTORS_FEATURE,
+    needed: (d) => d.connectors.length > LEGACY_PART_CONNECTOR_LIMIT,
+    unchanged: (n, p) => sameJson(n.connectors, p.connectors),
+    cant: `stores at most ${LEGACY_PART_CONNECTOR_LIMIT} connectors per part`,
+  },
+  {
+    feature: PARTS_EXTENDED_GEOMETRY_FEATURE,
+    needed: (d) => d.geometry.length > LEGACY_PART_GEOMETRY_LIMIT,
+    unchanged: (n, p) => sameJson(n.geometry, p.geometry),
+    cant: `stores at most ${LEGACY_PART_GEOMETRY_LIMIT} simple solids per part`,
+  },
   {
     feature: GEOMETRY_SOLID_PROGRAM_2_FEATURE,
     needed: (d) => (d.model !== undefined && isSolidProgramModel(d.model)) || d.source.kind === "script",
@@ -218,11 +276,47 @@ const PART_FEATURE_GATES: readonly PartFeatureGate[] = [
     unchanged: (n, p) => sameJson(p.positions, n.positions),
     cant: "doesn't store positions that set values or sweep a range",
   },
+  {
+    feature: PARTS_INTERACTIONS_FEATURE,
+    needed: (d) => d.interactions !== undefined,
+    unchanged: (n, p) => sameJson(p.interactions, n.interactions),
+    cant: "doesn't store what people can do with a part while walking",
+  },
+  {
+    feature: PARTS_INTERACTION_GRIPS_FEATURE,
+    needed: (d) => Boolean(d.interactions?.some((i) => i.grip)),
+    unchanged: (n, p) => sameJson(p.interactions, n.interactions),
+    cant: "doesn't store how a hand holds a part while walking",
+  },
+  {
+    feature: PARTS_INTERACTIONS_2_FEATURE,
+    needed: (d) => Boolean(d.interactions?.some(interactionNeedsFeature2)),
+    unchanged: (n, p) => sameJson(p.interactions, n.interactions),
+    cant: "doesn't store parts with a level to turn, a wait or a mover",
+  },
+  {
+    feature: PARTS_BEHAVIORS_FEATURE,
+    needed: (d) => d.behaviors !== undefined,
+    unchanged: (n, p) => sameJson(p.behaviors, n.behaviors),
+    cant: "doesn't store what a part does while people walk, such as being driven or worn",
+  },
+  {
+    feature: PARTS_MATERIALS_FEATURE,
+    needed: (d) => d.materials !== undefined,
+    unchanged: (n, p) => sameJson(p.materials, n.materials),
+    cant: "doesn't store parts with materials of their own",
+  },
 ];
 
 /** Part type capabilities written only when every connected peer advertises the corresponding protocol feature. */
 function checkPartTypeFeatures(next: PartTypeElement, prior: BimElement | undefined): void {
   const def = next.definition;
+  // Also guard removal: an old part editor's whole replacement must not
+  // strip a newer datum simply because it could not read that field.
+  const priorFrames = prior?.kind === "part_type" ? prior.definition.datumFrames ?? [] : [];
+  if (!sameJson(def.datumFrames ?? [], priorFrames) && !peerReadsServiceFeature(PARTS_DATUM_FRAMES_FEATURE)) {
+    refuse("invalid_value", `${recordName(next)}'s named datum frames can't be changed from this older model version. Update the server and connected peers before editing datum frames`, [next.id]);
+  }
   for (const gate of PART_FEATURE_GATES) {
     if (!gate.needed(def)) continue;
     if (prior?.kind === "part_type" && gate.unchanged(def, prior.definition)) continue;
@@ -242,7 +336,43 @@ function linkForPeer(working: Record<string, BimElement>, next: ServiceLink, pri
 }
 
 function checkTouched(base: Readonly<Record<string, BimElement>>, working: Record<string, BimElement>, touchedIds: readonly ElementId[]): void {
-  if (decidingUndo()) return;
+  const undo = decidingUndo();
+  // Check the edited draft: paired removal and explicit detach are allowed.
+  // A newer child may reference a part an earlier undo would remove.
+  const removedParts = new Set(touchedIds.filter(id => base[id]?.kind === "part" && working[id]?.kind !== "part"));
+  let owners: ReturnType<typeof sliderOwners> | undefined;
+  for (const ref of removedParts) {
+    owners ??= sliderOwners(working);
+    const child = owners.get(ref)?.[0];
+    if (child) {
+      refuse(undo ? "undo_refused" : "has_dependents", `Detach "${child.id}"'s saved slider before deleting its parent "${ref}".`, [ref, child.id]);
+    }
+  }
+  if (undo) {
+    // An inverse can reclaim a frame now in use or turn a later edge into
+    // a cycle. Check changed edges against the complete restored draft,
+    // leaving unrelated edits to historic unresolved records undoable.
+    for (const id of touchedIds) {
+      const restored = working[id];
+      if (restored?.kind !== "part" || !restored.straightSlider) continue;
+      const ref = storedSliderParentRef(restored);
+      if (typeof ref?.partId !== "string") continue;
+      const prior = base[id];
+      const old = prior?.kind === "part" ? storedSliderParentRef(prior) : null;
+      if (old && old.partId === ref.partId && old.frame === ref.frame) continue;
+      const guide = ref.partId as ElementId;
+      if (working[guide]?.kind !== "part") {
+        refuse("undo_refused", `Can't restore "${id}"'s saved slider because its guide "${guide}" is missing. Restore the guide first.`, [guide, id]);
+      }
+      owners ??= sliderOwners(working);
+      const issue = savedSliderProblem({ elements: working }, id, restored.straightSlider, owners);
+      if (issue) {
+        const conflict = "partId" in issue ? issue.partId as ElementId : guide;
+        refuse("undo_refused", `Can't restore "${id}"'s saved slider: ${issue.reason}. Undo the conflicting attachment first.`, [...new Set([guide, id, conflict])]);
+      }
+    }
+    return;
+  }
   const before = new Map<string, View>();
   const after = new Map<string, View>();
   for (const id of touchedIds) {
@@ -251,6 +381,19 @@ function checkTouched(base: Readonly<Record<string, BimElement>>, working: Recor
     if (next.kind === "part_type") {
       checkConnectors(working, next, base[id]);
       checkPartTypeFeatures(next, base[id]);
+    }
+    if (next.kind === "part") {
+      const prior = base[id];
+      if (!sameJson(next.straightSlider,prior?.kind === "part" ? prior.straightSlider : undefined) && !peerReads(PARTS_SAVED_SLIDER_FEATURE)) {
+        refuse("invalid_value",`${recordName(next)}'s named slider can't be changed by this older model version.`,[next.id]);
+      }
+    }
+    if (next.kind === "part" && next.connectorDispositions !== undefined) {
+      const prior = base[id];
+      const priorDisps = prior?.kind === "part" ? prior.connectorDispositions : undefined;
+      if (!sameJson(next.connectorDispositions, priorDisps) && !peerReads(PARTS_CONNECTOR_DISPOSITIONS_FEATURE)) {
+        refuse("invalid_value", `${recordName(next)}'s connector dispositions can't be saved yet: the model server this model is open on is an older version that doesn't store connector dispositions. Try again once the server is updated`, [next.id]);
+      }
     }
     if (next.kind === "service_link") linkForPeer(working, next, base[id]);
     after.clear();
@@ -289,7 +432,7 @@ export function partConnectorServiceProblems(
   def: {
     readonly familyName: string;
     readonly typeName: string;
-    readonly connectors: readonly { readonly id: string; readonly label: string; readonly domain: string; readonly systemKind: string }[];
+    readonly connectors: readonly { readonly id: string; readonly label: string; readonly domain: string; readonly systemKind: string; readonly shape?: string }[];
     readonly source?: { readonly kind?: string };
   },
   registry: ServiceRegistry = registryInForce(),
@@ -302,6 +445,12 @@ export function partConnectorServiceProblems(
   const isBuiltin = def.source?.kind === "builtin";
   for (const c of def.connectors) {
     const field = `connectors.${c.id}`;
+    const memberProblem = memberPortRefusal(c, registry);
+    if (memberProblem) {
+      issues.push({ field, message: memberProblem });
+      continue;
+    }
+    if (isBearingPort(c, registry)) continue;
     if (!domains.includes(c.domain)) {
       issues.push({
         field,

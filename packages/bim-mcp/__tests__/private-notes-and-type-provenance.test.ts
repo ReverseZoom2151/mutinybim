@@ -11,9 +11,10 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { elementsOfKind } from "@permitzip/bim-kernel";
+import { elementsOfKind, storybookIndex } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
+import { withShowcaseFixture } from "../../bim-first-party/testing/showcase";
+import { KIT_EXAMPLE_SOURCES } from "@permitzip/bim-script";
 import { createBimToolServer, LOCAL_SCHEMAS } from "../src/index";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer } from "../src/local/index";
 
@@ -22,6 +23,7 @@ installFirstPartyAddOns();
 type JsonObject = Record<string, unknown>;
 
 const RPZ_PRIVATE = "Owner hydrant flow test allows 12 psi RPZ loss margin";
+const SUMMARY_PRIVATE = "Internal QA: private summary fixture";
 const KINDS = ["part", "part_type", "run_segment", "run_fitting", "mep_system", "service_link", "view", "sheet", "viewport", "determination"];
 
 async function callJson(client: Client, name: string, args: JsonObject): Promise<{ text: string; body: JsonObject }> {
@@ -32,13 +34,14 @@ async function callJson(client: Client, name: string, args: JsonObject): Promise
   return { text, body: JSON.parse(first?.text ?? "{}") as JsonObject };
 }
 
-function layoutScript(body: string): JsonObject {
+function layoutScript(body: string, extraReads: JsonObject = {}): JsonObject {
+  const reads = { levels: true, kinds: KINDS, ...extraReads };
   return {
-    reads: { levels: true, kinds: KINDS },
-    source: `import { defineScript } from "@permitzip/bim-script";
+    reads,
+    source: `import { defineScript, documents } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ${JSON.stringify(KINDS)} },
+  reads: ${JSON.stringify(reads)},
   parameters: {},
   run(ctx) {
 ${body}
@@ -47,10 +50,18 @@ ${body}
   };
 }
 
+const freshShowcase = withShowcaseFixture();
+
 async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {}) {
+  const showcase = freshShowcase();
+  // The summary only lists the first eight decisions. Model-wide codes can push
+  // both element notes off that page, so give a visible decision its own note.
+  const [first] = storybookIndex(showcase, { limit: 1 }).entries;
+  const record = first && showcase.elements[first.id];
+  if (record?.kind !== "determination") throw new Error("Expected a Showcase decision in the summary");
+  const noted = { ...record, determination: { ...record.determination, privateNote: SUMMARY_PRIVATE } };
   const models = startInMemoryModelServer();
-  const showcase = createShowcaseDemoModel();
-  await models.seed(showcase);
+  await models.seed({ ...showcase, elements: { ...showcase.elements, [record.id]: noted } });
   const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto", ...(opts.includePrivateNotes ? { includePrivateNotes: true } : {}) });
   const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -58,9 +69,11 @@ async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return {
     modelId: showcase.modelId,
+    summaryDecisionId: record.id,
     client,
     models,
     close: async () => {
+      host.dispose();
       await client.close();
       await models.close();
     },
@@ -122,6 +135,8 @@ describe("#275 private notes and strict provenance through the core tools", () =
       ] as const) {
         const { text } = await callJson(env.client, tool, args as JsonObject);
         expect(`${tool}: ${text}`).not.toContain(RPZ_PRIVATE);
+        expect(`${tool}: ${text}`).not.toContain(SUMMARY_PRIVATE);
+        if (tool === "bim_model_summary") expect(text).toContain(env.summaryDecisionId);
       }
 
       // The host path: the model server's committed model still holds the note for people with access.
@@ -150,8 +165,55 @@ describe("#275 private notes and strict provenance through the core tools", () =
       expect(String(reports.find((r) => r.label === "storybook")?.value)).toContain(RPZ_PRIVATE);
       expect(String(reports.find((r) => r.label === "query")?.value)).toContain(RPZ_PRIVATE);
 
+      const { body: summary } = await callJson(env.client, "bim_model_summary", { model_id: env.modelId });
+      expect(summary.provenance).toMatchObject({
+        entries: expect.arrayContaining([expect.objectContaining({ id: env.summaryDecisionId, privateNote: SUMMARY_PRIVATE })]),
+      });
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("SH-25: a shared-only script drafts from the outside view even where the host would give it private notes", async () => {
+    const env = await openShowcase({ includePrivateNotes: true });
+    try {
+      const { text: runText, body: run } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    const raw: any = ctx.model.get("det-rpz-selection");
+    ctx.report("get", raw.determination.privateNote ?? null);
+    ctx.report("storybook", ctx.decisions.storybook({ elementIds: ["rpz-1"], includePrivateNotes: true }).entries[0]?.privateNote ?? null);
+    ctx.report("query", ctx.decisions.query({ elementIds: ["rpz-1"], includePrivateNotes: true })[0]?.privateNote ?? null);
+    ctx.report("withheld", documents.audienceWithheld(ctx).notes);
+    ctx.report("public", raw.determination.publicNote);`, { sharedOnly: true }),
+      });
+      expect(run.status).toBe("reported");
+      expect(runText).not.toContain(RPZ_PRIVATE);
+      const reports = run.report as Array<{ label: string; value: unknown }>;
+      expect(reports.find((r) => r.label === "get")?.value).toBeNull();
+      expect(reports.find((r) => r.label === "storybook")?.value).toBeNull();
+      expect(reports.find((r) => r.label === "query")?.value).toBeNull();
+      // The script still learns, by count only, that the outside view leaves notes out.
+      expect(reports.find((r) => r.label === "withheld")?.value).toEqual(expect.any(Number));
+      expect(Number(reports.find((r) => r.label === "withheld")?.value)).toBeGreaterThan(0);
+      expect(String(reports.find((r) => r.label === "public")?.value)).toContain("IPC 608.15.2");
+      // Shared-only narrows the script alone: the same host still gives the person's own reads the note.
       const { text: summaryText } = await callJson(env.client, "bim_model_summary", { model_id: env.modelId });
       expect(summaryText).toContain("Internal QA:");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("SH-25: the shared-only-draft example runs as sent, with the reads it declares, and drafts without the private note", async () => {
+    const env = await openShowcase({ includePrivateNotes: true });
+    try {
+      const { text, body: run } = await callJson(env.client, "bim_run_script", { model_id: env.modelId, script: { source: KIT_EXAMPLE_SOURCES["shared-only-draft"] ?? "" } });
+      expect(run.status).toBe("reported");
+      expect(text).not.toContain(RPZ_PRIVATE);
+      expect(text).toContain("IPC 608.15.2");
+      const reports = run.report as Array<{ label: string; value: unknown }>;
+      expect(Number(reports.find((r) => r.label === "Private notes this draft could not see")?.value)).toBeGreaterThan(0);
+      expect(reports.find((r) => r.label === "Private notes in the draft")?.value).toBe(0);
     } finally {
       await env.close();
     }

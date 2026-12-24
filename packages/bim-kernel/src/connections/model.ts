@@ -1,3 +1,4 @@
+import { quantityRecord } from "./quantity-record";
 import { isWalkedService, serviceById } from "../services/registry";
 import type { ServiceAdapterId } from "../services/types";
 import type { BimElement, ElementId, ModelState, PartInstance, Vec2 } from "../types";
@@ -13,7 +14,7 @@ import { networkTotals } from "./network";
 import { SERVICE_TRADES, linkAdapterId, type ServiceLink, type ServiceTrade } from "./types";
 import { partOf } from "./links";
 
-export { linksFedFrom, linkServing, occupiedPositions, serviceNeighbours, serviceFingerprint } from "./links";
+export { serviceHasMember, linksFedFrom, linkServing, occupiedPositions, serviceNeighbours, serviceFingerprint } from "./links";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -142,16 +143,16 @@ export function translateThroughNetworks(ctx: TranslateContext, id: ElementId, d
 
 /** Sums each quantity key; a key a node doesn't carry adds nothing. */
 export const quantityRecordMonoid: Monoid<NetworkQuantities> = {
-  empty: () => ({}),
+  empty: () => quantityRecord(),
   add(a, b) {
-    const out: Record<string, number> = { ...a };
+    const out = quantityRecord(a);
     for (const [k, v] of Object.entries(b)) out[k] = (out[k] ?? 0) + v;
     return out;
   },
 };
 
 function scaleQuantities(value: NetworkQuantities, times: number): NetworkQuantities {
-  const out: Record<string, number> = {};
+  const out = quantityRecord();
   for (const [k, v] of Object.entries(value)) out[k] = v * times;
   return out;
 }
@@ -185,7 +186,7 @@ export function serviceNetworkTotals(model: ModelState, serviceId: string): Serv
   const own = (n: string): NetworkQuantities | undefined => {
     const q = network.ownQuantities(n);
     if (!q) return undefined;
-    const kept: Record<string, number> = {};
+    const kept = quantityRecord();
     for (const [k, v] of Object.entries(q)) if (keys.has(k) && Number.isFinite(v)) kept[k] = v;
     return kept;
   };
@@ -205,13 +206,28 @@ export function sourceTradeOf(elements: Elements, part: PartInstance): { adapter
   return null;
 }
 
+/**
+ * How a part is named in connection text: its name as a source in a trade
+ * ("MS-2"), else a trade's name for it (`TradeAdapter.displayName`), else its
+ * mark, else its id.
+ */
+export function connectionPartName(elements: Elements, part: PartInstance): string {
+  const asSource = sourceTradeOf(elements, part)?.info.name;
+  if (asSource) return asSource;
+  for (const adapter of adapterTable().values()) {
+    const name = adapter.displayName?.(elements, part);
+    if (name) return name;
+  }
+  return part.mark || part.id;
+}
+
 /** How a link is named on drawings: the source and its positions ("L1-1,3,5"), else the source and what it feeds. */
 export function serviceLinkName(elements: Elements, link: ServiceLink): string {
   const source = partOf(elements, link.source.elementId);
-  const sourceName = source ? (sourceTradeOf(elements, source)?.info.name ?? (source.mark || source.id)) : link.source.elementId;
+  const sourceName = source ? connectionPartName(elements, source) : link.source.elementId;
   if (link.source.positions.length > 0) return `${sourceName}-${[...link.source.positions].sort((a, b) => a - b).join(",")}`;
   const first = link.members[0];
   const member = first ? partOf(elements, first.elementId) : null;
-  const memberName = member ? (sourceTradeOf(elements, member)?.info.name ?? (member.mark || member.id)) : "";
+  const memberName = member ? connectionPartName(elements, member) : "";
   return memberName ? `${sourceName} to ${memberName}` : sourceName;
 }

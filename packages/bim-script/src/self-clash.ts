@@ -1,7 +1,8 @@
-import { executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
+import { executeCommand, withTypeInstances, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { withPackSet, type PackSet } from "@permitzip/bim-kernel/packs";
-import type { Severity } from "@permitzip/bim-lint";
-import { evaluateClashes } from "./kit-checks";
+import { finish, stepsWithin, type Severity, type Steps } from "@permitzip/bim-lint";
+import { clashSteps } from "./kit-checks";
+import { touchedScopeWarning } from "./touched-scope";
 import { parseScriptOutput, type ScriptOutput } from "./output";
 
 /**
@@ -36,6 +37,8 @@ export interface SelfClashWarning {
 export interface SelfClashReport {
   /** True when the script created/edited at least one `run_segment`, `run_fitting`, or `part`. */
   readonly evaluated: boolean;
+  /** A type edit reached more placed elements than this guard checked. */
+  readonly scopeWarning?: string;
   /** Number of script-created/edited run/part elements checked. */
   readonly checkedElementCount: number;
   /** Total hard/self clashes detected on those elements. */
@@ -71,7 +74,14 @@ export function evaluateSelfClashesOnModel(
   touchedIds: readonly string[],
   options: SelfClashOptions = {},
 ): SelfClashReport {
-  const checkedIds = touchedIds.filter((id) => {
+  return finish(stepsOnModel(after, touchedIds, options));
+}
+
+function* stepsOnModel(after: ModelState, touchedIds: readonly string[], options: SelfClashOptions): Steps<SelfClashReport> {
+  // An edited part type reshapes its placed parts: they are checked as touched.
+  const reach = withTypeInstances(after.elements, touchedIds);
+  const cut = touchedScopeWarning(reach);
+  const checkedIds = reach.ids.filter((id) => {
     const el = after.elements[id];
     return el !== undefined && !("deleted" in el && el.deleted) && SELF_CLASH_KIND_SET.has(el.kind);
   });
@@ -84,18 +94,21 @@ export function evaluateSelfClashesOnModel(
       shown: 0,
       byRule: {},
       warnings: [],
-      summary: "No runs or parts were created or edited; self-clash guard skipped.",
+      ...(cut ? { scopeWarning: cut } : {}),
+      summary: cut ?? "No runs or parts were created or edited; self-clash guard skipped.",
     };
   }
 
   const checkedSet = new Set(checkedIds);
-  const rawFindings = withPackSet(options.packs, () =>
-    evaluateClashes(
+  const rawFindings = yield* stepsWithin(
+    (run) => withPackSet(options.packs, run),
+    clashSteps(
       after,
       {
         ruleset: "coordination",
         types: ["hard", "self"],
         scope: "touched",
+        includeLinked: false,
         ...(options.toleranceIn !== undefined ? { toleranceIn: options.toleranceIn } : {}),
       },
       checkedIds,
@@ -140,7 +153,8 @@ export function evaluateSelfClashesOnModel(
     shown: warnings.length,
     byRule,
     warnings,
-    summary,
+    ...(cut ? { scopeWarning: cut } : {}),
+    summary: cut ? `${cut} Checked ${checkedIds.length} runs or parts and found ${total} hard/self clashes.` : summary,
   };
 }
 
@@ -155,6 +169,15 @@ export function evaluateSelfClashes(
   rawOutput: ScriptOutput | unknown,
   options: SelfClashOptions = {},
 ): SelfClashReport {
+  return finish(selfClashSteps(before, rawOutput, options));
+}
+
+/** `evaluateSelfClashes` in small steps, for a host that must let other work in between (`inTurns`). */
+export function* selfClashSteps(
+  before: ModelState,
+  rawOutput: ScriptOutput | unknown,
+  options: SelfClashOptions = {},
+): Steps<SelfClashReport> {
   const output: ScriptOutput = parseScriptOutput(rawOutput);
   if (output.kind !== "edits" || output.batches.length === 0) {
     return {
@@ -186,7 +209,8 @@ export function evaluateSelfClashes(
     }),
   );
 
-  return evaluateSelfClashesOnModel(head, [...touched], options);
+  yield;
+  return yield* stepsOnModel(head, [...touched], options);
 }
 
 /** Formats a concise error message when `failOnSelfClash: true` rejects a run. */

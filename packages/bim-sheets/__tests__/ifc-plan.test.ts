@@ -1,9 +1,11 @@
 /**
  * @jest-environment node
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as WebIFC from "web-ifc";
-import type { ReferencePlan } from "@permitzip/bim-kernel";
-import { cutIfcPlan, cutIfcSection, deriveModelFrame, indexPolyCurveSegments, listStoreys, storeyLevel } from "../src/ifc-plan";
+import { extractLinkedWalls, linkedWallFrame, resolveLinkedWallHost, snapToLinkedWallFace, type ReferencePlan } from "@permitzip/bim-kernel";
+import { cutIfcPlan, cutIfcSection, deriveModelFrame, indexPolyCurveSegments, lengthUnit, listStoreys, storeyLevel } from "../src/ifc-plan";
 import { FIRST_PARTY_LINKED_DISPLAY } from "./fixtures/linked-display";
 import { fromRowMajor, IDENTITY4 } from "../src/plan-geometry";
 
@@ -193,12 +195,70 @@ describe("IFC -> plan background", () => {
   });
   afterAll(() => api.CloseModel(modelId));
 
+  it("rejects a nonnumeric line type before asking web-ifc to name it", () => {
+    const getType = jest.spyOn(api, "GetLineType").mockReturnValueOnce("invalid");
+    try {
+      expect(() => lengthUnit(api, modelId)).toThrow(/Invalid IFC type code for line #/);
+    } finally {
+      getType.mockRestore();
+    }
+  });
+
   it("derives web-ifc's mesh frame and finds the file's foot unit applied exactly once", () => {
     const frame = deriveModelFrame(api, modelId);
     expect(frame.lengthUnitName).toBe("FOOT");
     expect(frame.lengthUnitMetres).toBe(0.3048);
     expect(frame.derivation.meshScale).toBeCloseTo(0.3048, 12);
     expect(frame.derivation.originsContained).toBe(frame.derivation.originChecks);
+  });
+
+  it("calibrates a standard-case wall without a separate generic wall or filling", () => {
+    const step = IFC.replace("=IFCWALL(", "=IFCWALLSTANDARDCASE(").replace("(#67,#73)", "(#73)");
+    const data = new TextEncoder().encode(step);
+    const id = api.OpenModel(data, { COORDINATE_TO_ORIGIN: false });
+    try {
+      expect(listStoreys(api, id, IDENTITY4)).toEqual([{ name: "Level 1", elevationMm: 0 }]);
+      const { plan, frame } = cutIfcPlan(api, id, {
+        id: "standard", file: "standard.ifc", bytes: data, discipline: "architecture",
+        ifcToHostMetres: IDENTITY4, storeyName: "Level 1", cutAboveLevelMm: 4 * FT, display: FIRST_PARTY_LINKED_DISPLAY,
+      });
+      expect(frame.derivation).toMatchObject({ samples: 1, originChecks: 1, originsContained: 1 });
+      expect(extent(layer(plan, "cut:IFCWALLSTANDARDCASE"))).toEqual({
+        minX: 0, maxX: 20 * FT, minY: 0, maxY: expect.closeTo(0.5 * FT, 0),
+      });
+    } finally {
+      api.CloseModel(id);
+    }
+  });
+
+  it("uses a directly placed filling to verify a clipped wall without a calibration object", () => {
+    const clipped = IFC.replace("#47=IFCSHAPEREPRESENTATION(#15,'Body','SweptSolid',(#46));", `
+#80=IFCCARTESIANPOINT((0.,0.,8.));
+#81=IFCAXIS2PLACEMENT3D(#80,#11,#12);
+#82=IFCPLANE(#81);
+#83=IFCHALFSPACESOLID(#82,.F.);
+#84=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#46,#83);
+#47=IFCSHAPEREPRESENTATION(#15,'Body','Clipping',(#84));`);
+    const check = (step: string) => {
+      const id = api.OpenModel(new TextEncoder().encode(step), { COORDINATE_TO_ORIGIN: false });
+      try {
+        return deriveModelFrame(api, id).derivation;
+      } finally {
+        api.CloseModel(id);
+      }
+    };
+    expect(check(clipped)).toMatchObject({ samples: 2, agreeing: 2, originChecks: 1, originsContained: 1 });
+    // One product may supply more geometries than the entire sampling budget.
+    const solids = Array.from({ length: 100 }, (_, i) => `#${100 + i}`);
+    const many = clipped.replace("#67=IFCSHAPEREPRESENTATION", [
+      ...solids.map((id, i) => `${id}=IFCEXTRUDEDAREASOLID(#65,#13,#11,${i + 1}.);`),
+      "#67=IFCSHAPEREPRESENTATION",
+    ].join("\n")).replace("(#66)", `(${solids.join(",")})`);
+    expect(check(many)).toMatchObject({ samples: 61, agreeing: 61, originChecks: 60, originsContained: 60 });
+    // A footprint is not evidence for the model's translation.
+    expect(() => check(clipped.replace("(#67,#73)", "(#73)"))).toThrow(/No direct extrusion origins/);
+    // A plausible scale cannot rescue a misplaced body.
+    expect(() => check(clipped.replace("((1.5,0.1))", "((20.,0.1))"))).toThrow(/Mesh positions do not match/);
   });
 
   it("reads arc vs line segment kinds from the STEP text", () => {
@@ -245,8 +305,28 @@ describe("IFC -> plan background", () => {
     expect(extent(door)).toEqual({ minX: expect.closeTo(hinge.x, 0), maxX: expect.closeTo(hinge.x + 3 * FT, 0), minY: expect.closeTo(hinge.y, 0), maxY: expect.closeTo(hinge.y + 3 * FT, 0) });
   });
 
+  it("refreshes the Showcase duplex against the studio IFC after a translated recut", () => {
+    const studio = readFileSync(join(__dirname, "../../../scripts/bim/studio.ifc"));
+    const id = api.OpenModel(studio, { COORDINATE_TO_ORIGIN: false });
+    try {
+      const cut = (dx: number) => cutIfcPlan(api, id, {
+        id: "showcase-architecture", file: "studio.ifc", bytes: studio, discipline: "architecture",
+        ifcToHostMetres: fromRowMajor([[1, 0, 0, dx], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]),
+        storeyName: "Level 1", cutAboveLevelMm: 1219.2, display: FIRST_PARTY_LINKED_DISPLAY,
+      }).wallSource;
+      const original = cut(0);
+      const snap = snapToLinkedWallFace({ x: -2134, y: 6248 }, extractLinkedWalls([original], { cutZMm: 1219.2 }))!;
+      expect(snap.host).toMatchObject({ globalId: "7YvctVUKr0kugbFTf53O9L", stationMm: 1066 });
+      expect(extractLinkedWalls([original], { cutZMm: 1300 })).toEqual([]);
+      const refreshed = resolveLinkedWallHost(snap.host, extractLinkedWalls([cut(0.25)], { cutZMm: 1219.2 }))!;
+      expect(linkedWallFrame(refreshed).position).toEqual({ x: -1884, y: 6248 });
+    } finally {
+      api.CloseModel(id);
+    }
+  });
+
   it("applies the link placement once (180 degrees about Z)", () => {
-    const { plan } = cutIfcPlan(api, modelId, {
+    const { plan, wallSource } = cutIfcPlan(api, modelId, {
       id: "t",
       file: "feet-wall.ifc",
       bytes,
@@ -265,6 +345,18 @@ describe("IFC -> plan background", () => {
     expect(wall.minX).toBeCloseTo(-20 * FT, 1);
     expect(wall.maxX).toBeCloseTo(0, 1);
     expect(wall.minY).toBeCloseTo(-0.5 * FT, 1);
+    const globalId = "7YvctVUKr0kugbFTf53O9L";
+    const segments = plan.wallCuts![globalId]!;
+    const actual = snapToLinkedWallFace({ x: -10 * FT, y: -200 }, extractLinkedWalls([wallSource]));
+    expect(actual?.pointOnFace.y).toEqual(wall.minY);
+    expect(actual?.host.globalId).toEqual(globalId);
+    const walls = extractLinkedWalls([{ modelId: plan.id, label: "Feet", elements: [{
+      kind: "wall", ifcClass: "IFCWALL", name: "Feet wall", globalId,
+      box: [-20 * FT, -170, 0, 0, 20, 10 * FT], wallCuts: [{ zMm: 4 * FT, segments }],
+    }] }], { cutZMm: 4 * FT });
+    const hit = snapToLinkedWallFace({ x: -10 * FT, y: -200 }, walls)!;
+    expect(hit.pointOnFace).toEqual({ x: -10 * FT, y: wall.minY });
+    expect(hit.rotationDeg).toBe(180);
   });
 
   it("refuses an unknown storey with the names it has", () => {

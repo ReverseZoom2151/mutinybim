@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { BrickWall, ChevronDown, Combine, Flame, Layers, Lock, LockOpen, PencilRuler, Plus, Rows3, ScanSearch, SquareSplitHorizontal, SquareDashed, Trash2, X, Zap } from 'lucide-react'
-import { allUnderlays, checkUnderlayAlignment, childrenOf, elementsOfKind, isCalibrated, resolveUnderlayFrame, zonePurposeWords, type Command, type ElementId, type ModelState, type UnderlayAlignmentReport, type UnderlayColorMode, type UnderlayDisplayMode, type ZonePurpose } from '@permitzip/bim-kernel'
+import { allUnderlays, checkUnderlayAlignment, childrenOf, elementsOfKind, isCalibrated, resolveUnderlayFrame, underlayHostLevelId, unitSystemOf, zonePurposeWords, type Command, type ElementId, type ModelState, type UnderlayAlignmentReport, type UnderlayColorMode, type UnderlayDisplayMode, type ZonePurpose } from '@permitzip/bim-kernel'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../../ui/alert-dialog'
 import { Badge } from '../../ui/badge'
@@ -23,6 +23,7 @@ import { SpaceLinkedEnvelope } from './SpaceLinkedEnvelope'
 import { LinkedCopiesReview } from './LinkedCopiesReview'
 import { CodeZonesList } from './CodeZonesList'
 import { UnderlaySourceCheck } from './UnderlaySourceCheck'
+import { OccupancyDialog } from './OccupancyDialog'
 import { OpenRoomsAlert } from './OpenRoomsAlert'
 import { ProposedRoomsReview } from './ProposedRoomsReview'
 import { FireAreasReview } from './FireAreasReview'
@@ -31,7 +32,7 @@ import { SpaceBoundaryProperties } from './SpaceBoundaryProperties'
 import type { ProposeControls } from './use-spaces-tool'
 import { useWindowedRows, windowBoxStyle, windowSlice } from '../use-windowed-rows'
 import { figuresLine, formatLoadAmount, LOAD_QUANTITIES, scopeFigures, type LoadScope } from './space-loads'
-import { formatFt2, nextSpaceNumber, setUseCommand, SPACE_USES, spaceRows, spaceUsesIn, zoneFitHeading, zoneRows, zoneServers, type SpaceLoadsReader, type SpaceRow } from './space-rows'
+import { formatFt2, nextSpaceNumber, setUseCommand, SPACE_USES, spaceRows, spaceUsesIn, tableCountText, zoneFitHeading, zoneRows, zoneServers, type SpaceLoadsReader, type SpaceRow } from './space-rows'
 
 const NO_USE = '__none__'
 const NOBODY = '__nobody__'
@@ -131,11 +132,12 @@ export function SpacesPanel(props: Props) {
     }
     return out
   }, [model, rows, zones])
+  const [peopleFor, setPeopleFor] = useState<ElementId | null>(null)
   const [loadsFor, setLoadsFor] = useState<LoadScope | null>(null)
   const underlays = useMemo(
     () =>
       model
-        ? allUnderlays(model.elements).filter((u) => u.vectors !== undefined || (levelId !== null && u.levelId === levelId))
+        ? allUnderlays(model.elements).filter((u) => u.vectors !== undefined || (levelId !== null && underlayHostLevelId(u) === levelId))
         : [],
     [model, levelId],
   )
@@ -224,7 +226,7 @@ export function SpacesPanel(props: Props) {
             Draw space
           </Button>
         )}
-        <Button size="sm" variant="outline" onClick={onAddUnderlay} disabled={drawReason !== null} title={drawReason ?? 'Put an architect’s PDF or picture under this plan to trace over'} data-testid="spaces-add-underlay">
+        <Button size="sm" variant="outline" onClick={onAddUnderlay} disabled={!canEdit} title={editReason ?? 'Link a CAD drawing or vector PDF, or add a tracing reference'} data-testid="spaces-add-underlay">
           <Layers data-icon="inline-start" />
           Add drawing
         </Button>
@@ -556,11 +558,11 @@ export function SpacesPanel(props: Props) {
                     </Select>
                   </TableCell>
                   <TableCell className="text-right tabular-nums" data-testid="spaces-area">
-                    {formatFt2(r.areaFt2)}
+                    {formatFt2(r.areaFt2, unitSystemOf(model))}
                   </TableCell>
                   <TableCell className="text-right">
                     <Input
-                      className="h-7 w-16 text-right tabular-nums"
+                      className="ml-auto h-7 w-16 text-right tabular-nums"
                       key={`${r.id}:${r.occupants ?? ''}`}
                       defaultValue={r.occupants ?? ''}
                       placeholder={r.useName ? '' : 'Pick a use'}
@@ -578,6 +580,20 @@ export function SpacesPanel(props: Props) {
                         }
                       }}
                     />
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="ml-auto block h-auto whitespace-nowrap p-0 text-xs text-foreground underline"
+                      aria-label={`Table count and justification for ${r.label}: ${tableCountText(r)}`}
+                      title={r.occupancy?.statement}
+                      data-testid="spaces-occupancy"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        setPeopleFor(r.id)
+                      }}
+                    >
+                      {tableCountText(r)}
+                    </Button>
                   </TableCell>
                   <TableCell className="max-w-56 text-xs">
                     {(() => {
@@ -630,7 +646,14 @@ export function SpacesPanel(props: Props) {
       {detailFor && model.elements[detailFor]?.kind === 'space' ? (
         <div className="flex flex-col gap-2 border-t pt-2" data-testid="spaces-detail">
           <h3 className="text-xs font-medium text-muted-foreground">{rows.find((r) => r.id === detailFor)?.label ?? 'Space'}</h3>
-          <SpaceBoundaryProperties model={model} spaceId={detailFor} onSelectElement={onSelectElements ? (id) => onSelectElements([id]) : undefined} />
+          <SpaceBoundaryProperties
+            model={model}
+            spaceId={detailFor}
+            canEdit={editReason === null}
+            blockedReason={editReason ?? undefined}
+            onDispatch={(c, label) => submit(c, label ?? 'update space boundary')}
+            onSelectElement={onSelectElements ? (id) => onSelectElements([id]) : undefined}
+          />
           <SpaceLinkedEnvelope model={model} spaceId={detailFor} submit={submit} editReason={editReason} />
         </div>
       ) : null}
@@ -763,6 +786,7 @@ export function SpacesPanel(props: Props) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <OccupancyDialog spaceId={peopleFor} model={model} editReason={editReason} submit={submit} onClose={() => setPeopleFor(null)} />
       <SpaceLoadsDialog scope={loadsFor} model={model} canEdit={canEdit} blockedReason={blockedReason} submit={submit} onClose={() => setLoadsFor(null)} projectId={props.projectId ?? null} />
     </section>
   )

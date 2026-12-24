@@ -1,7 +1,8 @@
-import { diagramNodes, drainSystemKinds, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
-import type { DiagramNode, DiagramPipe, ElementId, OneLineItem, OneLineTextLine, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { diagramNodes, drainSystemKinds, elevationText, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
+import type { UnitSystem, DiagramNode, DiagramPipe, ElementId, OneLineItem, OneLineTextLine, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { edgeLengthText } from "./edge-text";
 import { classifyPlumbingDevice } from "./plumbing-topology";
-import { defaultPipeLabels, pipeLook, type PipeRef, type PipingLayout } from "./piping-layout";
+import { defaultPipeLabels, fitRiserLayoutWidth, pipeLook, type PipeRef, type PipingLayout } from "./piping-layout";
 
 /**
  * The plumbing isometric: every pipe of the systems drawn, at its real place
@@ -34,14 +35,6 @@ const TICK_HALF_MM = 0.85;
 const TICK_OFFSET_MM = 1.1;
 
 const round = (p: Vec2): Vec2 => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 });
-
-function formatElevationFtIn(mm: number): string {
-  const neg = mm < -0.5;
-  const totalIn = Math.round(Math.abs(mm) / 25.4);
-  const ft = Math.floor(totalIn / 12);
-  const inc = totalIn % 12;
-  return `${neg ? "-" : ""}${ft}'-${inc}"`;
-}
 
 /** Right-handed 30° isometric projection for any viewing azimuth (`sw` default). Vertical Z always maps straight up. */
 export function projectIsometric(p: { readonly x: number; readonly y: number; readonly z: number }, azimuth: IsometricAzimuth = "sw"): Vec2 {
@@ -174,12 +167,16 @@ function splitByGaps(a: Vec2, b: Vec2, len: number, cuts: ReadonlyArray<readonly
 
 export interface IsometricOptions {
   readonly labels?: readonly PipeLabel[];
+  /** The units lengths print in (the model's); absent, imperial. */
+  readonly units?: UnitSystem;
   /** Viewing azimuth quadrant (`"sw"` default, `"se"`, `"nw"`, `"ne"`). */
   readonly azimuth?: IsometricAzimuth;
   /** Optional floor levels for light elevation datum reference lines. */
   readonly levels?: readonly RiserLevel[];
   /** Draw light horizontal floor datum reference lines & elevations when `levels` are provided. */
   readonly showFloorDatums?: boolean;
+  /** Optional target maximum paper width (mm); defaults to standard isometric width when omitted. */
+  readonly maxWidthMm?: number;
 }
 
 export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: readonly DiagramPipe[], opts: IsometricOptions = {}): PipingLayout & { readonly scale: number } {
@@ -214,7 +211,8 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
   }
   for (const n of all) if (n.at) grow(n.at);
   if (!Number.isFinite(minX)) return { items, extent: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } }, nodes: [], pipes: {}, scale: SMALLEST };
-  const scale = SCALES.find((k) => (maxX - minX) * k <= MAX_W && (maxY - minY) * k <= MAX_H) ?? SMALLEST;
+  const targetMaxW = opts.maxWidthMm !== undefined && Number.isFinite(opts.maxWidthMm) && opts.maxWidthMm > 0 ? opts.maxWidthMm : MAX_W;
+  const scale = SCALES.find((k) => (maxX - minX) * k <= targetMaxW && (maxY - minY) * k <= MAX_H) ?? SMALLEST;
   const P = (p: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => {
     const q = project(p);
     return round({ x: (q.x - minX) * scale, y: (q.y - minY) * scale });
@@ -231,7 +229,7 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
     const sortedLevels = [...opts.levels].sort((a, b) => a.elevationMm - b.elevationMm);
     for (const lvl of sortedLevels) {
       const datumY = P({ x: refX, y: refY, z: lvl.elevationMm }).y;
-      const elevText = `${lvl.name.toUpperCase()} (${formatElevationFtIn(lvl.elevationMm)})`;
+      const elevText = `${lvl.name.toUpperCase()} (${elevationText(lvl.elevationMm)})`;
       items.push(
         { shape: "line", points: [round({ x: leftX, y: datumY }), round({ x: rightX, y: datumY })], weight: "thin", dashed: true, nodeId: "levels" },
         {
@@ -428,7 +426,7 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
       if (l === "load" && edge.load && n.role !== "terminal") lines.push({ text: edge.load });
       if (l === "slope" && edge.slope) lines.push({ text: edge.slope });
       if (l === "invert" && edge.invert) lines.push({ text: edge.invert });
-      if (l === "length" && edge.lengthFt) lines.push({ text: `${edge.lengthFt} LF` });
+      if (l === "length" && edge.lengthFt) lines.push({ text: edgeLengthText(edge, opts.units) });
     }
     if (lines.length === 0) continue;
     labelled.add(best.id);
@@ -439,5 +437,10 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
     items.push({ shape: "text", at, widthMm: w, lines, nodeId: `pipe:${best.id}`, role: "device", mask: true });
   }
 
-  return { items, extent: oneLineItemsExtent(items), nodes: nodesOut, pipes: refs, scale };
+  const raw: PipingLayout & { readonly scale: number } = { items, extent: oneLineItemsExtent(items), nodes: nodesOut, pipes: refs, scale };
+  if (opts.maxWidthMm !== undefined && Number.isFinite(opts.maxWidthMm) && opts.maxWidthMm > 0) {
+    const fitted = fitRiserLayoutWidth(raw, opts.maxWidthMm);
+    return { ...fitted, scale };
+  }
+  return raw;
 }

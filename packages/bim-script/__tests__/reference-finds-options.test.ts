@@ -20,18 +20,64 @@ const optionsOf =(hits: readonly ReferenceHit[], name: string) => {
 describe("reference-finds-options", () => {
   beforeAll(() => installFirstPartyAddOns());
 
-  it('"cap" finds the capEnd option on routes.along and route_run, and says which option matched', () => {
-    const hits = searchReference("cap");
-    // The cap recipe (it points at routes.along's capEnd) may lead; routes.along comes next.
-    expect(names(hits).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
-    expect(optionsOf(hits, "routes.along")).toContain("capEnd");
-    expect(optionsOf(hits, "route_run")).toEqual(["capEnd"]);
-    expect(summaryOf(hits.find((h) => h.name === "route_run"))).toContain("takes capEnd");
+  it.each(["Check linked files before copying", "Check conflicting aliases"])("finds source intake for %s", (query) => {
+    expect(names(searchReference(query, 3))).toContain("documents.reviewSourceIntake");
   });
 
-  it('"end cap" and "capEnd" put routes.along first, after the cap recipe', () => {
+  it.each(["E-204", "HP-1", "hospital lighting"])("finds the Showcase demand comparison from %s", (query) => {
+    const read = searchReference(query, 3).find((hit) => hit.name === "ctx.read");
+    expect(summaryOf(read)).toContain('ctx.read("electrical.loads", { panel: "HP-1", nec_edition: "2023" })');
+    expect(summaryOf(read)).toContain('occupancy: "hospital"');
+  });
+
+  it.each(["manufacturer ratings", "design comparison", "catalog evidence", "sample pressure"])(
+    "finds the component comparison by %s",
+    (query) => {
+      expect(names(searchReference(query, 3))).toContain("documents.reviewComponentRatings");
+    },
+  );
+  it.each([
+    ["edit feeder type", "feeder-schedule"],
+    ["feet and inches", "units.parse"],
+    ["grouped numbers", "grouped-lengths"],
+    ["window schedule", "documents.scheduleRows"],
+  ])('"%s" finds %s in the first three results', (query, target) => {
+    expect(names(searchReference(query, 3))).toContain(target);
+  });
+
+  it.each(["calculate drain size", "plumbing edition", "code edition", "NEC edition", "fuel gas edition"])('"%s" finds ctx.calc in the first three results', (query) => {
+    expect(names(searchReference(query, 3))).toContain("ctx.calc");
+  });
+
+  it.each([
+    ["size a drain", "plumbing.sizeSystem"],
+    ["fixture units", "plumbing.sizeSystem"],
+    ["unconnected fixtures", "checks.openEnds"],
+    ["draw a pipe", "routes.along"],
+    ["vertical connector", "routes.along"],
+    ["run height", "routes.along"],
+    ["vent riser", "aav-trap-arm"],
+    ["pipe size", "routes.pipe"],
+  ])('"%s" finds %s in the first three results', (query, target) => {
+    expect(names(searchReference(query, 3))).toContain(target);
+  });
+
+  it('"cap" finds routes.capEnd and the capEnd option on routes.along and route_run, and says which option matched', () => {
+    const hits = searchReference("cap");
+    // The cap recipe leads; routes.capEnd (cap an end already in the model, #1345) is in the next three.
+    expect(names(hits)[0]).toBe(CAP_RECIPE);
+    expect(names(hits).slice(1, 4)).toContain("routes.capEnd");
+    expect(optionsOf(hits, "routes.along")).toContain("capEnd");
+    expect(optionsOf(hits, "routes.trimExtend")).toContain("cap");
+    // The raw command is under "capEnd" (the kit functions fill "cap"'s first results).
+    const exact = searchReference("capEnd");
+    expect(optionsOf(exact, "route_run")).toEqual(["capEnd"]);
+    expect(summaryOf(exact.find((h) => h.name === "route_run"))).toContain("takes capEnd");
+  });
+
+  it('"end cap" puts routes.along first after the cap recipe; "capEnd" puts routes.capEnd first, then routes.along', () => {
     expect(names(searchReference("end cap")).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
-    expect(names(searchReference("capEnd")).filter((n) => n !== CAP_RECIPE)[0]).toBe("routes.along");
+    expect(names(searchReference("capEnd")).filter((n) => n !== CAP_RECIPE).slice(0, 2)).toEqual(["routes.capEnd", "routes.along"]);
   });
 
   it('"mark" finds set_parameters, the command whose mark field sets a part\'s mark', () => {
@@ -70,12 +116,30 @@ describe("reference-finds-options", () => {
     expect(model?.example).toContain(".find(");
   });
 
-  it.each(["IFC export", "export ifc", "ifc 4.3"])('"%s" finds the IFC entry: an app step, IFC 4.3 only, no file from a script', (query) => {
+  // #802: the IFC recipe said "a script can't write or read a file" while documents.exportModel wrote IFC.
+  it.each(["IFC export", "export ifc", "ifc 4.3"])('"%s" finds the IFC export entry: a script call, IFC 4.3 only', (query) => {
     const hit = searchReference(query)[0];
-    expect(hit?.name).toBe("IFC export and import (app steps)");
+    expect(hit?.name).toBe("IFC export");
     expect(summaryOf(hit)).toContain("IFC 4.3");
-    expect(summaryOf(hit)).toContain("can't write");
-    expect(KIT_RECIPES.find((r) => r.name === hit?.name)?.steps.join(" ")).toContain("Export IFC");
+    expect(summaryOf(hit)).toContain("documents.exportModel");
+    expect(summaryOf(hit)).not.toContain("can't write");
+    const recipe = KIT_RECIPES.find((r) => r.name === hit?.name);
+    expect(recipe?.uses).toContain("documents.exportModel");
+    expect(recipe?.example).toContain('format: "ifc"');
+    expect(recipe?.steps.join(" ")).toContain("Export IFC");
+  });
+
+  it.each(["import ifc", "ifc import", "link a model"])('"%s" finds the IFC import entry: an app step, no file read by a script', (query) => {
+    const hit = searchReference(query)[0];
+    expect(hit?.name).toBe("IFC import (app step)");
+    expect(summaryOf(hit)).toContain("can't read");
+  });
+
+  // #802: the runner refuses `reads: { kinds: "all" }` (kinds is a list); the whole model is `reads: { all: true }`.
+  it("no recipe tells an agent to read kinds: \"all\"", () => {
+    const naming = KIT_RECIPES.filter((r) => /kinds: "all"/.test([...r.steps, r.example].join(" "))).map((r) => r.name);
+    expect(naming).toEqual([]);
+    expect(KIT_RECIPES.find((r) => r.name === "Export 3D/DWG")?.steps.join(" ")).toContain("reads: { all: true }");
   });
 
   it("routes.along routes conduit (not tray), and routes.conduit and routes.ductBank are found by their trade words", () => {
@@ -85,4 +149,8 @@ describe("reference-finds-options", () => {
     expect(KIT_ENTRIES.find((e) => e.name === "routes.conduit")?.topics).toEqual(expect.arrayContaining(["emt", "pvc", "bend radius"]));
     expect(KIT_ENTRIES.find((e) => e.name === "routes.ductBank")?.topics).toEqual(expect.arrayContaining(["duct bank", "below grade"]));
   });
+});
+
+it.each(["RFI sheet", "drawing reference"])("finds how to pin an RFI to a drawing for %s", (query) => {
+  expect(names(searchReference(query, 3))).toContain("documents.addQuestion");
 });

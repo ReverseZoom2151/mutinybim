@@ -445,7 +445,7 @@ describe("evaluateMultiZoneSystemFromModel & ventilationMultiZoneCalc end-to-end
   it("reads served zones, space Voz, supply airflows (from zone values AND supply air_terminals), and unit OA from the model", () => {
     const supplyDiffType = starterPartType("builtin:supply-diffuser-24@1", "type-sd");
     const returnGrilleType = starterPartType("builtin:return-grille-24@1", "type-rg");
-    const rtuType = starterPartType("builtin:rtu-5-ton@2", "type-rtu");
+    const rtuType = starterPartType("builtin:rtu-5-ton@3", "type-rtu");
 
     // Dining zone gets Vpz = 1,200 cfm from two 600 cfm supply diffusers inside sp-dining
     // (a 500 cfm return grille in the same space must NOT be counted as supply!).
@@ -536,10 +536,14 @@ describe("evaluateMultiZoneSystemFromModel & ventilationMultiZoneCalc end-to-end
         version: ventilationMultiZoneCalc.info.version,
       });
       expect(receipt.run.inputs).toEqual({
-        unit_id: "rtu-1", standard: "ashrae_62_1", method: "appendix_a", occupant_diversity_d: 1,
+        unit_id: "rtu-1", standard: "ashrae_62_1", method: "appendix_a",
       });
       const detail = receipt.run.detail as MultiZoneVentilationResult;
       expect(detail.unitOutdoorAirCfm).toBe(1100);
+      // No D was given and the unit stores none, so the inputs don't claim one and the run uses 1.0.
+      expect(detail.occupantDiversityD).toBe(1);
+      expect(detail).not.toHaveProperty("occupantDiversity");
+      expect(detail).not.toHaveProperty("ezCases");
       expect(receipt.run.values.find((v) => v.key === "vot_cfm")?.unit).toBe("cfm");
       // Known fixture load is 840 cfm. The reported signed margin retains
       // the comparison, not just the pass label or rounded display value.

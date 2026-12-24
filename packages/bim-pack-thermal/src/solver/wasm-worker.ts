@@ -3,17 +3,27 @@
 import { convert } from "@permitzip/bim-units";
 import type { ElementId } from "@permitzip/bim-kernel";
 import { compileModelToEpJson, type EpJsonCompileResult } from "../epjson/compiler";
+import { idealLoadsSystemName } from "../epjson/ideal-loads-report";
 import { validateEpJsonDocument } from "../epjson/schema-check";
+import { readHvacSystemResults, type HvacSystemResult } from "./hvac-readback";
+import { runSeries } from "./eso-series";
+import { readVentilationResult, type VentilationResult } from "./ventilation-readback";
+import { readUnitAirStates, type UnitAirStatesResult } from "./unit-air-states";
+import { readIdealLoadsDesignDayPeaks } from "./ideal-loads-eso";
 import {
   ZERO_THERMAL_COMPONENTS,
   computeThermalInputFingerprint,
+  refusedVentilationRun,
+  solveCompileOptions,
   sumThermalSpaceLoads,
   type ThermalAnalysisDiagnostic,
+  type ThermalLoadBasis,
   type ThermalSolveRequest,
   type ThermalSolveResult,
   type ThermalSolver,
   type ThermalSpaceLoadComponents,
   type ThermalSpaceLoadResult,
+  type ThermalUnavailableField,
 } from "./types";
 
 /**
@@ -38,6 +48,8 @@ export interface WasmEnergyPlusOutput {
   readonly summaryJson?: unknown;
   /** Optional tabular CSV output (`eplustbl.csv`) fallback when JSON summary is absent. */
   readonly tabularCsv?: string;
+  /** Optional report-variable output (`eplusout.eso`): the ideal-loads coil and outdoor-air rates per design-day timestep. */
+  readonly variablesEso?: string;
   readonly stdout?: string;
   readonly stderr?: string;
   /** Optional EnergyPlus `.err` diagnostic text. */
@@ -99,8 +111,28 @@ function parseComponents(raw: unknown): ThermalSpaceLoadComponents {
   };
 }
 
-function parseCsvRows(csv: string): ReadonlyMap<string, Record<string, number>> {
-  const byZone = new Map<string, Record<string, number>>();
+/** A finite number from a solver field, or `null` when the field is absent or not a number. Never a default. */
+function numOrNull(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim().length > 0) {
+    const parsed = Number(v.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+interface SizingCsvRow {
+  coolingSensibleW?: number;
+  heatingTotalW?: number;
+  supplyAirflowM3PerS?: number;
+  /** "Minimum Outdoor Air Flow Rate [m3/s]" of the cooling row: the zone's design outdoor air as EnergyPlus read it. */
+  outdoorAirM3PerS?: number;
+  coolingDesignDay?: string;
+  heatingDesignDay?: string;
+}
+
+function parseCsvRows(csv: string): ReadonlyMap<string, SizingCsvRow> {
+  const byZone = new Map<string, SizingCsvRow>();
   let section: "cooling" | "heating" | null = null;
   let headers: string[] = [];
 
@@ -135,29 +167,65 @@ function parseCsvRows(csv: string): ReadonlyMap<string, Record<string, number>> 
     const entry = byZone.get(key) ?? {};
     const loadIdx = headers.findIndex((h) => h.includes("USER DESIGN LOAD") || h.includes("CALCULATED DESIGN LOAD"));
     const flowIdx = headers.findIndex((h) => h.includes("USER DESIGN AIR FLOW") || h.includes("CALCULATED DESIGN AIR FLOW"));
+    const outdoorAirIdx = headers.findIndex((h) => h === "MINIMUM OUTDOOR AIR FLOW RATE [M3/S]");
+    const designDayIdx = headers.findIndex((h) => h === "DESIGN DAY NAME");
     const loadVal = loadIdx >= 0 ? num(cols[loadIdx]) : 0;
     const flowVal = flowIdx >= 0 ? num(cols[flowIdx]) : 0;
+    const designDay = designDayIdx >= 0 ? cols[designDayIdx] : undefined;
     if (section === "cooling") {
       entry.coolingSensibleW = loadVal;
       if (flowVal > 0) entry.supplyAirflowM3PerS = Math.max(entry.supplyAirflowM3PerS ?? 0, flowVal);
+      const outdoorAir = outdoorAirIdx >= 0 ? numOrNull(cols[outdoorAirIdx]) : null;
+      if (outdoorAir !== null && outdoorAir >= 0) entry.outdoorAirM3PerS = outdoorAir;
+      if (designDay) entry.coolingDesignDay = designDay;
     } else {
       entry.heatingTotalW = loadVal;
       if (flowVal > 0) entry.supplyAirflowM3PerS = Math.max(entry.supplyAirflowM3PerS ?? 0, flowVal);
+      if (designDay) entry.heatingDesignDay = designDay;
     }
     byZone.set(key, entry);
   }
   return byZone;
 }
 
+const LATENT_NOT_IN_SIZING_TABLES =
+  "EnergyPlus zone sizing tables hold the room's sensible load only; this run returned no ideal-loads coil rates to read the latent load from.";
+const OUTDOOR_AIR_NOT_REPORTED = "The solver output held no design outdoor air for this zone.";
+
+function isLoadBasis(v: unknown): v is ThermalLoadBasis {
+  return v === "coil_with_ventilation" || v === "zone";
+}
+
+function unavailableOf(
+  latent: number | null,
+  outdoorAir: number | null,
+  latentReason: string,
+): Pick<ThermalSpaceLoadResult, "unavailable"> {
+  const unavailable: Partial<Record<ThermalUnavailableField, string>> = {
+    ...(latent === null ? { coolingLatentW: latentReason, coolingTotalW: latentReason } : {}),
+    ...(outdoorAir === null ? { outdoorAirM3PerS: OUTDOOR_AIR_NOT_REPORTED } : {}),
+  };
+  return Object.keys(unavailable).length > 0 ? { unavailable } : {};
+}
+
 /**
  * Parse EnergyPlus JSON summary output (or tabular CSV fallback) into
  * MutinyBIM `ThermalSpaceLoadResult[]`, matching zone names back to `spaceId`s.
+ *
+ * A value EnergyPlus did not report stays unknown (`null`, with a reason in
+ * `unavailable`): no latent load is derived from a sensible one. When the run
+ * reported its ideal-loads coil rates (`variablesEso`, the text of
+ * `eplusout.eso`, for a document compiled with `coilLoadReport`), each
+ * space's cooling and heating are the coil-side loads at their design-day
+ * peaks, outdoor air included (`loadBasis: "coil_with_ventilation"`).
+ * Otherwise they are the room's own sensible loads (`loadBasis: "zone"`).
  */
 export function parseEnergyPlusSummaryOutput(
   compiled: EpJsonCompileResult,
   summaryJson: unknown,
   tabularCsv?: string,
-): { readonly spaces: readonly ThermalSpaceLoadResult[]; readonly warnings: readonly string[] } {
+  variablesEso?: string,
+): { readonly spaces: readonly ThermalSpaceLoadResult[]; readonly hvacSystems: readonly HvacSystemResult[]; readonly unitAirStates: readonly UnitAirStatesResult[]; readonly ventilation?: VentilationResult; readonly warnings: readonly string[] } {
   const warnings: string[] = [];
   const zoneByUpper = new Map<string, { readonly spaceId: ElementId; readonly zoneName: string }>();
   for (const [zoneName, spaceId] of compiled.zoneNameToSpaceId.entries()) {
@@ -166,6 +234,10 @@ export function parseEnergyPlusSummaryOutput(
 
   const defaultCoolingCond = compiled.designConditions.find((c) => c.season.toLowerCase() !== "winter")?.id ?? "summer-design";
   const defaultHeatingCond = compiled.designConditions.find((c) => c.season.toLowerCase() === "winter")?.id ?? "winter-design";
+  const conditionByDesignDay = new Map<string, string>();
+  for (const [name, conditionId] of compiled.designDayNameToConditionId) conditionByDesignDay.set(normalizeZoneKey(name), conditionId);
+  const conditionOf = (designDay: string | undefined, fallback: string): string =>
+    (designDay ? conditionByDesignDay.get(normalizeZoneKey(designDay)) : undefined) ?? fallback;
 
   const resultsBySpace = new Map<ElementId, ThermalSpaceLoadResult>();
 
@@ -192,10 +264,11 @@ export function parseEnergyPlusSummaryOutput(
           continue;
         }
         const coolingSensibleW = round2(Math.max(0, num(item.coolingSensibleW ?? item.coolingSensibleLoadW)));
-        const coolingLatentW = round2(Math.max(0, num(item.coolingLatentW ?? item.coolingLatentLoadW)));
-        const coolingTotalW = round2(
-          Math.max(coolingSensibleW + coolingLatentW, num(item.coolingTotalW ?? item.coolingTotalLoadW, coolingSensibleW + coolingLatentW)),
-        );
+        const latentRaw = numOrNull(item.coolingLatentW ?? item.coolingLatentLoadW);
+        const coolingLatentW = latentRaw === null ? null : round2(Math.max(0, latentRaw));
+        const totalRaw = numOrNull(item.coolingTotalW ?? item.coolingTotalLoadW);
+        const coolingTotalW =
+          coolingLatentW === null ? null : round2(Math.max(coolingSensibleW + coolingLatentW, totalRaw ?? coolingSensibleW + coolingLatentW));
         const heatingTotalW = round2(Math.max(0, num(item.heatingTotalW ?? item.heatingLoadW)));
         const supplyAirflowM3PerS = round6(
           Math.max(
@@ -207,16 +280,12 @@ export function parseEnergyPlusSummaryOutput(
                 : 0,
           ),
         );
-        const outdoorAirM3PerS = round6(
-          Math.max(
-            0,
-            item.outdoorAirM3PerS !== undefined
-              ? num(item.outdoorAirM3PerS)
-              : item.outdoorAirCfm !== undefined
-                ? convert(num(item.outdoorAirCfm), "cfm", "m3/s")
-                : 0,
-          ),
-        );
+        const outdoorAirRaw =
+          numOrNull(item.outdoorAirM3PerS) ??
+          (numOrNull(item.outdoorAirCfm) !== null ? convert(numOrNull(item.outdoorAirCfm)!, "cfm", "m3/s") : null);
+        const outdoorAirM3PerS = outdoorAirRaw === null || outdoorAirRaw < 0 ? null : round6(outdoorAirRaw);
+        // A solver says what its numbers cover; one that does not is read as the room's own load.
+        const complete = coolingLatentW !== null && outdoorAirM3PerS !== null;
         resultsBySpace.set(match.spaceId, {
           spaceId: match.spaceId,
           zoneName: match.zoneName,
@@ -229,6 +298,8 @@ export function parseEnergyPlusSummaryOutput(
           peakCoolingConditionId: typeof item.peakCoolingConditionId === "string" ? item.peakCoolingConditionId : defaultCoolingCond,
           peakHeatingConditionId: typeof item.peakHeatingConditionId === "string" ? item.peakHeatingConditionId : defaultHeatingCond,
           components: parseComponents(item.components),
+          loadBasis: complete && isLoadBasis(item.loadBasis) ? item.loadBasis : "zone",
+          ...unavailableOf(coolingLatentW, outdoorAirM3PerS, "The solver output held no latent cooling load for this zone."),
         });
       }
     }
@@ -244,8 +315,10 @@ export function parseEnergyPlusSummaryOutput(
         const heat = (heatingRows[zoneName] ?? heatingRows[keyU]) as Record<string, unknown> | undefined;
         if (!isPlainRecord(cool) && !isPlainRecord(heat)) continue;
         const coolingSensibleW = round2(Math.max(0, num(cool?.user_design_load_w ?? cool?.calculated_design_load_w)));
-        const coolingLatentW = round2(Math.max(0, num(cool?.latent_load_w, coolingSensibleW * 0.2)));
-        const coolingTotalW = round2(coolingSensibleW + coolingLatentW);
+        // Only a latent load the table itself states. It is never a share of the sensible load.
+        const latentRaw = numOrNull(cool?.latent_load_w);
+        const coolingLatentW = latentRaw === null ? null : round2(Math.max(0, latentRaw));
+        const coolingTotalW = coolingLatentW === null ? null : round2(coolingSensibleW + coolingLatentW);
         const heatingTotalW = round2(Math.max(0, num(heat?.user_design_load_w ?? heat?.calculated_design_load_w)));
         const supplyAirflowM3PerS = round6(
           Math.max(
@@ -254,6 +327,8 @@ export function parseEnergyPlusSummaryOutput(
             num(heat?.user_design_air_flow_m3s ?? heat?.calculated_design_air_flow_m3s),
           ),
         );
+        const outdoorAirRaw = numOrNull(cool?.minimum_outdoor_air_flow_rate_m3s);
+        const outdoorAirM3PerS = outdoorAirRaw === null || outdoorAirRaw < 0 ? null : round6(outdoorAirRaw);
         resultsBySpace.set(spaceId, {
           spaceId,
           zoneName,
@@ -262,10 +337,12 @@ export function parseEnergyPlusSummaryOutput(
           coolingTotalW,
           heatingTotalW,
           supplyAirflowM3PerS,
-          outdoorAirM3PerS: 0,
-          peakCoolingConditionId: typeof cool?.design_day_name === "string" ? cool.design_day_name : defaultCoolingCond,
-          peakHeatingConditionId: typeof heat?.design_day_name === "string" ? heat.design_day_name : defaultHeatingCond,
+          outdoorAirM3PerS,
+          peakCoolingConditionId: conditionOf(typeof cool?.design_day_name === "string" ? cool.design_day_name : undefined, typeof cool?.design_day_name === "string" ? cool.design_day_name : defaultCoolingCond),
+          peakHeatingConditionId: conditionOf(typeof heat?.design_day_name === "string" ? heat.design_day_name : undefined, typeof heat?.design_day_name === "string" ? heat.design_day_name : defaultHeatingCond),
           components: ZERO_THERMAL_COMPONENTS,
+          loadBasis: "zone",
+          ...unavailableOf(coolingLatentW, outdoorAirM3PerS, LATENT_NOT_IN_SIZING_TABLES),
         });
       }
     }
@@ -278,26 +355,111 @@ export function parseEnergyPlusSummaryOutput(
       const row = csvMap.get(normalizeZoneKey(zoneName));
       if (!row) continue;
       const coolingSensibleW = round2(Math.max(0, row.coolingSensibleW ?? 0));
-      const coolingLatentW = round2(coolingSensibleW * 0.2);
       const heatingTotalW = round2(Math.max(0, row.heatingTotalW ?? 0));
+      const outdoorAirM3PerS = row.outdoorAirM3PerS === undefined ? null : round6(row.outdoorAirM3PerS);
       resultsBySpace.set(spaceId, {
         spaceId,
         zoneName,
         coolingSensibleW,
-        coolingLatentW,
-        coolingTotalW: round2(coolingSensibleW + coolingLatentW),
+        coolingLatentW: null,
+        coolingTotalW: null,
         heatingTotalW,
         supplyAirflowM3PerS: round6(Math.max(0, row.supplyAirflowM3PerS ?? 0)),
-        outdoorAirM3PerS: 0,
-        peakCoolingConditionId: defaultCoolingCond,
-        peakHeatingConditionId: defaultHeatingCond,
+        outdoorAirM3PerS,
+        peakCoolingConditionId: conditionOf(row.coolingDesignDay, defaultCoolingCond),
+        peakHeatingConditionId: conditionOf(row.heatingDesignDay, defaultHeatingCond),
         components: ZERO_THERMAL_COMPONENTS,
+        loadBasis: "zone",
+        ...unavailableOf(null, outdoorAirM3PerS, LATENT_NOT_IN_SIZING_TABLES),
       });
     }
   }
 
+  // The ideal-loads coil rates: the room's load plus its outdoor air, sensible and latent, at the design-day peaks.
+  const hasEso = typeof variablesEso === "string" && variablesEso.trim().length > 0;
+  let latentReason: string | undefined;
+  if (!compiled.coilLoadReport) {
+    latentReason =
+      "This run did not ask EnergyPlus for ideal-loads coil rates (it models real HVAC systems or a weather-file period), so only the room's sensible load was read: no latent load and no outdoor-air load.";
+  } else if (!hasEso) {
+    latentReason =
+      "The EnergyPlus worker returned no ideal-loads time series (eplusout.eso), so only the room's sensible load was read: no latent load and no outdoor-air load. Update the thermal worker, or raise its time-series size limit.";
+  } else {
+    const reading = readIdealLoadsDesignDayPeaks(variablesEso!);
+    warnings.push(...reading.problems);
+    let missing = 0;
+    for (const [spaceId, base] of resultsBySpace) {
+      const peaks = reading.systems.get(normalizeZoneKey(idealLoadsSystemName(base.zoneName)));
+      if (!peaks?.cooling || !peaks.heating) {
+        missing += 1;
+        continue;
+      }
+      const coolingDay = conditionByDesignDay.get(normalizeZoneKey(peaks.cooling.environment));
+      const heatingDay = conditionByDesignDay.get(normalizeZoneKey(peaks.heating.environment));
+      if (!coolingDay || !heatingDay) {
+        warnings.push(`${base.zoneName}: the coil peak does not match a compiled design day.`);
+        missing += 1;
+        continue;
+      }
+      if (peaks.cooling.outdoorAirM3PerS === 0 && (compiled.designOutdoorAir.get(spaceId)?.m3PerS ?? 0) > 0) {
+        warnings.push(`${base.zoneName}: zero outdoor air at the cooling peak does not cover the specified design outdoor air.`);
+        missing += 1;
+        continue;
+      }
+      const coolingSensibleW = round2(Math.max(0, peaks.cooling.coilSensibleW));
+      const coolingLatentW = round2(Math.max(0, peaks.cooling.coilLatentW));
+      resultsBySpace.set(spaceId, {
+        spaceId,
+        zoneName: base.zoneName,
+        coolingSensibleW,
+        coolingLatentW,
+        coolingTotalW: round2(coolingSensibleW + coolingLatentW),
+        heatingTotalW: round2(Math.max(0, peaks.heating.coilHeatingW)),
+        supplyAirflowM3PerS: base.supplyAirflowM3PerS,
+        outdoorAirM3PerS: round6(Math.max(0, peaks.cooling.outdoorAirM3PerS)),
+        peakCoolingConditionId: coolingDay,
+        peakHeatingConditionId: heatingDay,
+        peakCoolingAt: peaks.cooling.at,
+        peakHeatingAt: peaks.heating.at,
+        components: {
+          ...ZERO_THERMAL_COMPONENTS,
+          ventilationSensibleW: round2(peaks.cooling.outdoorAirSensibleW),
+          ventilationLatentW: round2(peaks.cooling.outdoorAirLatentW),
+        },
+        loadBasis: "coil_with_ventilation",
+      });
+    }
+    if (missing > 0) {
+      latentReason = "EnergyPlus reported no ideal-loads coil rates for this zone, so only its sensible load was read: no latent load and no outdoor-air load.";
+    }
+  }
+  if (latentReason !== undefined) {
+    for (const [spaceId, base] of resultsBySpace) {
+      if (base.loadBasis === "coil_with_ventilation" || base.coolingLatentW !== null) continue;
+      resultsBySpace.set(spaceId, { ...base, unavailable: { ...base.unavailable, coolingLatentW: latentReason, coolingTotalW: latentReason } });
+    }
+  }
+
   const spaces = [...resultsBySpace.values()].sort((a, b) => (a.spaceId < b.spaceId ? -1 : a.spaceId > b.spaceId ? 1 : 0));
-  return { spaces, warnings };
+  const missingZones = [...compiled.zoneNameToSpaceId].filter(([, id]) => !resultsBySpace.has(id));
+  if (missingZones.length) warnings.push(`No sizing results for ${missingZones.map(([name]) => name).join(", ")}. Totals cover only the reported spaces.`);
+  const zoneOnly = spaces.filter((s) => s.loadBasis !== "coil_with_ventilation");
+  if (zoneOnly.length > 0) {
+    const reason = zoneOnly.find((s) => s.unavailable?.coolingLatentW)?.unavailable?.coolingLatentW;
+    warnings.push(
+      `${zoneOnly.length} of ${spaces.length} space(s) hold the room's own load only, with no outdoor-air load${zoneOnly.some((s) => s.coolingLatentW === null) ? " and no latent load" : ""}. These results cannot establish an equipment load and are not written back.${reason ? ` ${reason}` : ""}`,
+    );
+  }
+  // One read of the file for both: a design-day series can be tens of megabytes.
+  const run = compiled.hvacReport.length > 0 || compiled.ventilation?.reported ? runSeries(variablesEso) : undefined;
+  const hvacSystems = readHvacSystemResults(compiled.hvacReport, run);
+  const unitAirStates = readUnitAirStates(compiled.hvacReport, run);
+  for (const u of unitAirStates) for (const m of u.mismatches) warnings.push(`${u.equipmentMark || u.equipmentId}: ${m.message}`);
+  for (const s of hvacSystems) {
+    if (s.cooling === null) warnings.push(`${s.equipmentMark || s.airLoopName}: no coil results were read. ${s.unavailable.find((u) => u.field === "all" || u.field.startsWith("cooling"))?.reason ?? ""}`.trim());
+  }
+  const ventilation = readVentilationResult(compiled.ventilation, run);
+  return { spaces, hvacSystems, unitAirStates, ...(ventilation ? { ventilation } : {}), warnings };
 }
 
 /**
@@ -326,7 +488,12 @@ export class WasmThermalSolver implements ThermalSolver {
 
   async solve(request: ThermalSolveRequest): Promise<ThermalSolveResult> {
     const startMs = Date.now();
-    const compiled = compileModelToEpJson(request.model, request.compileOptions);
+    let compiled: EpJsonCompileResult;
+    try {
+      compiled = compileModelToEpJson(request.model, solveCompileOptions(request));
+    } catch (error) {
+      return refusedVentilationRun(error, { engine: this.engine, engineVersion: this.engineVersion, model: request.model, startMs });
+    }
     const inputFingerprint = computeThermalInputFingerprint(request.model, compiled.watchedElementIds, {
       engine: this.engine,
       epJsonDigest: compiled.digest,
@@ -405,7 +572,7 @@ export class WasmThermalSolver implements ThermalSolver {
         };
       }
 
-      const parsed = parseEnergyPlusSummaryOutput(compiled, rawOutput.summaryJson, rawOutput.tabularCsv);
+      const parsed = parseEnergyPlusSummaryOutput(compiled, rawOutput.summaryJson, rawOutput.tabularCsv, rawOutput.variablesEso);
       return {
         engine: this.engine,
         engineVersion: runtime.version ?? this.engineVersion,
@@ -414,7 +581,11 @@ export class WasmThermalSolver implements ThermalSolver {
         watchedElementIds: compiled.watchedElementIds,
         spaces: parsed.spaces,
         totals: sumThermalSpaceLoads(parsed.spaces, floorAreaBySpace),
-        warnings: [...compiled.warnings, ...parsed.warnings],
+        ...(parsed.hvacSystems.length > 0 ? { hvacSystems: parsed.hvacSystems } : {}),
+        ...(parsed.unitAirStates.length > 0 ? { unitAirStates: parsed.unitAirStates } : {}),
+        ...(parsed.ventilation ? { ventilation: parsed.ventilation } : {}),
+        // What the loads cover comes first: hosts show only the first warnings of a long list.
+        warnings: [...parsed.warnings, ...compiled.warnings],
         diagnostics,
         durationMs: Math.max(0, Date.now() - startMs),
       };
