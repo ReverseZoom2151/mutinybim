@@ -38,7 +38,7 @@ it("separates identical lines on two views, an empty view and an unavailable own
   expect(await inspect("missing")).toEqual([{ label: "Annotations", value: { status: "owner_unavailable", ownerId: "missing" } }]);
 }, 90000);
 
-it("lists a busy view in pages that stay under the report limit", async () => {
+it.each(["", "図".repeat(92)])("lists a busy view in pages that stay under the report limit (case %#)", async prefix => {
   const busy = `
 import { defineScript, drafting, units } from "@permitzip/bim-script";
 export default defineScript({
@@ -46,7 +46,7 @@ export default defineScript({
   run(ctx) {
     ctx.note({ publicNote: "Make one synthetic detail view with 250 short lines for a paging check." });
     const view = drafting.view(ctx, { name: "Busy", scale: 16, discipline: "mechanical" });
-    for (let i = 0; i < 250; i++) drafting.line(ctx, { view, from: { x: units.mm(0), y: units.mm(i * 10) }, to: { x: units.mm(100), y: units.mm(i * 10) } });
+    for (let i = 0; i < 250; i++) drafting.line(ctx, { view, id: ${JSON.stringify(prefix)} + "item-" + i, from: { x: units.mm(0), y: units.mm(i * 10) }, to: { x: units.mm(100), y: units.mm(i * 10) } });
   },
 });`;
   const { model } = await runExample(busy, { repoRoot });
@@ -58,9 +58,12 @@ export default defineScript({
   while (start !== null) {
     const result = await runScriptThroughCoreTools(model, source, { repoRoot, values: { owner: view.id, start }, apply: false, acceptReports: true });
     const page = (result.preview?.report as readonly { value: unknown }[] | undefined)?.[0]?.value as { count: number; start: number; next: number | null; items: { id: string }[] };
-    expect(JSON.stringify(page).length).toBeLessThan(16 * 1024);
+    expect(Buffer.byteLength(JSON.stringify(result.preview?.report))).toBeLessThanOrEqual(16 * 1024);
     expect(page).toMatchObject({ count: 250, start });
+    expect(page.items.length).toBeGreaterThan(0);
     expect(page.items.length).toBeLessThanOrEqual(100);
+    if (start === 0 && !prefix) expect(page.items).toHaveLength(100);
+    if (page.next !== null) expect(page.next).toBe(start + page.items.length);
     seen.push(...page.items.map(i => i.id));
     start = page.next;
   }

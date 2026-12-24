@@ -6184,7 +6184,7 @@ Run it: `npm run example -- view-annotations --showcase`, or paste it to an assi
 // `count` is the total, and `next` is the `start` for the next page (null at the end).
 import { defineScript } from "@permitzip/bim-script";
 
-/** Keeps one page of IDs well inside the 16 KiB report limit. */
+// Limit both the count and the serialized size. Leave 2 KiB for the owner ID and report fields.
 const MAX_PAGE = 100;
 
 export default defineScript({
@@ -6205,7 +6205,18 @@ export default defineScript({
     const all = ctx.model.ofKind("drawing_item").filter(item => item.ownerId === owner.id && !item.deleted);
     const start = Math.max(0, Math.floor(Number(values.start) || 0));
     const size = Math.min(MAX_PAGE, Math.max(1, Math.floor(Number(values.page_size) || MAX_PAGE)));
-    const items = all.slice(start, start + size).map(item => ({ id: item.id, shape: item.shape }));
+    const items = [];
+    let remaining = 14 * 1024;
+    for (const { id, shape } of all.slice(start, start + size)) {
+      const item = { id, shape };
+      // Count the escaped JSON. A non-ASCII UTF-16 code unit takes at most three UTF-8 bytes.
+      const json = JSON.stringify(item);
+      let bytes = json.length + 1;
+      for (let i = 0; i < json.length; i++) if (json.charCodeAt(i) > 127) bytes += 2;
+      if (bytes > remaining) break;
+      remaining -= bytes;
+      items.push(item);
+    }
     const next = start + items.length < all.length ? start + items.length : null;
     ctx.report("Annotations", { status: "listed", ownerId, kind: owner.kind, count: all.length, start, next, items });
   },
