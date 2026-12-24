@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 async function main(args) {
-  if (args.length !== 2 || args[0] !== "--out") throw new Error("Usage: node tools/formal-verification/run-report-tests.mjs --out <new evidence directory>");
+  if (args.length !== 2 || args[0] !== "--out") throw new Error("Usage: node packages/bim-formal/run-report-tests.mjs --out <new evidence directory>");
   const out = resolve(args[1]);
   const sourceRevision = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true }).trim();
   await mkdir(out);

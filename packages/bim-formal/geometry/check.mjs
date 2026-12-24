@@ -3,7 +3,7 @@ import { roomCoverage } from "./room-coverage.mjs";
 
 const [path, ...extra] = process.argv.slice(2);
 if (!path || extra.length) {
-  console.error("Usage: node tools/formal-verification/geometry/check.mjs <plan.json>");
+  console.error("Usage: node packages/bim-formal/geometry/check.mjs <plan.json>");
   process.exitCode = 2;
 } else {
   try {

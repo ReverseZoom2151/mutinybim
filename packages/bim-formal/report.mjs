@@ -85,7 +85,7 @@ async function main(args) {
   const packetFiles = args.filter((arg) => !arg.startsWith("--"));
   const flags = args.filter((arg) => arg.startsWith("--"));
   ensure(flags.every((flag) => ["--json", "--require-all"].includes(flag)),
-    "Usage: node tools/formal-verification/report.mjs [--json] [--require-all] [evidence.json ...]");
+    "Usage: node packages/bim-formal/report.mjs [--json] [--require-all] [evidence.json ...]");
   const checks = (await Promise.all(packetFiles.map(readPacket))).flat();
   const report = summarize(checks);
   if (flags.includes("--json")) {

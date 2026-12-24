@@ -92,7 +92,7 @@ async function runModel(model, jar, out) {
 
 async function main(args) {
   if (args.length !== 4 || args[0] !== "--jar" || args[2] !== "--out") {
-    throw new Error("Usage: node tools/formal-verification/run-alloy.mjs --jar <Alloy 6.2.0 jar> --out <new evidence directory>");
+    throw new Error("Usage: node packages/bim-formal/run-alloy.mjs --jar <Alloy 6.2.0 jar> --out <new evidence directory>");
   }
   const jar = resolve(args[1]);
   const out = resolve(args[3]);
