@@ -199,6 +199,7 @@ export class VentilationEngine implements VentilationReader {
         id: unit.id,
         mark: system.systemLabel,
         outdoorAir: flow(system.unitOutdoorAirCfm),
+        ...(check?.heating ? { outdoorAirWarm: qty("flow_air", check.heating.outdoorCfm, "cfm") } : {}),
         zoneCount,
         // The zone table shows an unsettled comparison as "not compared", with the reason in systemNote.
         comparison: system.unitComparison === "insufficient_data" ? "unknown" : system.unitComparison,
@@ -280,8 +281,10 @@ function systemNote(system: MultiZoneVentilationResult, zoneCount: number, s: (t
       ? `${mark} serves ${system.zones.length} ventilation zones: Vot = Vou / Ev, with Ev ${Math.round(system.ev * 1000) / 1000} and D ${system.occupantDiversityD} (${s.code} ${s.edition} ${s.clauses.multiZone}).`
       : `${mark} serves several ventilation zones, so it needs Vot = Vou / Ev (${s.code} ${s.edition} ${s.clauses.multiZone}).`;
   const least = check?.atLeast ? ["Its need here is only the uncorrected outdoor air Vou, the least it can be: the rooms' supply airflows don't give Ev."] : [];
-  const undecided = system.unitOutdoorAirCfm === null ? [] : (check?.undecided ?? []);
-  return [how, ...(system.zoningNotes ?? []), ...least, ...undecided].join(" ");
+  const undecided = system.unitOutdoorAirCfm === null && !check?.heating ? [] : (check?.undecided ?? []);
+  // The table prints one verdict for the unit. With two airflows, say which of them it is.
+  const heating = check?.heating && check.heating.comparison !== "unknown" ? [`Its outdoor air for heating is ${check.heating.comparison === "short" ? "short of" : "enough for"} the need with warm supply air.`] : [];
+  return [how, ...(system.zoningNotes ?? []), ...least, ...heating, ...undecided].join(" ");
 }
 
 /**

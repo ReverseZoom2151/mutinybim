@@ -25,6 +25,7 @@ import {
   type MaterialDef,
   type MaterialUvTransform,
 } from "./contract";
+import { partOwnMaterial, type OwnsMaterials } from "./part-materials";
 import { projectLayerSetOf, projectMaterialOf } from "./project";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -96,7 +97,21 @@ export function materialLayerSetOf(id: string | undefined | null, packSet: PackS
   return materialLayerSetCatalogue(packSet).get(trimmed) ?? null;
 }
 
-/** Look up a material by exact id (e.g. "pack.gypsum_partition"), or case-insensitive name/alias, in O(1). */
+const PLAIN_COLOR = /^#[0-9a-f]{6}$/;
+const plainColors = new Map<string, MaterialDef>();
+
+/** A material that is only a colour, named by it (`#ffd21f`), so a part can carry its own colours to any model with nothing else to install. */
+function plainColor(ref: string): MaterialDef | null {
+  if (!PLAIN_COLOR.test(ref)) return null;
+  let found = plainColors.get(ref);
+  if (!found) {
+    if (plainColors.size >= 1000) plainColors.clear();
+    plainColors.set(ref, (found = { id: ref, name: ref, color: ref, roughness: 0.65 }));
+  }
+  return found;
+}
+
+/** Look up a material by exact id (e.g. "pack.gypsum_partition"), or case-insensitive name/alias, in O(1). A `#rrggbb` reference is that plain colour. */
 export function materialOf(ref: string | undefined | null, packSet: PackSet = activePackSet()): MaterialDef | null {
   if (!ref || typeof ref !== "string") return null;
   const trimmed = ref.trim();
@@ -109,7 +124,7 @@ export function materialOf(ref: string | undefined | null, packSet: PackSet = ac
     idx.byLowerName.get(lower) ??
     idx.byLowerId.get(lower) ??
     idx.bySuffix.get(lower.replace(/[^a-z0-9]+/g, "_")) ??
-    null
+    plainColor(lower)
   );
 }
 
@@ -561,4 +576,9 @@ export function resolveElementPlanarReflection(
   const rawOpacity = resolveNumericKey(model, el, MATERIAL_PLANAR_REFLECTION_OPACITY_KEY) ?? mat?.planarReflectionOpacity ?? 0.45;
   const opacity = Math.min(1, Math.max(0, Number.isFinite(rawOpacity) ? rawOpacity : 0.45));
   return { enabled, opacity };
+}
+
+/** What a part type's body names: its own material (`part.<word>`), or an add-on's. A model's own (`project.<word>`) is read with `materialIn`. */
+export function partMaterial(definition: OwnsMaterials, ref: string | undefined): MaterialDef | null {
+  return partOwnMaterial(definition, ref) ?? materialOf(ref);
 }
