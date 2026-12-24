@@ -78,6 +78,7 @@ partsDirectJoins = parts:direct_joins
 partsExtendedConnectors = parts:extended_connectors
 partsExtendedGeometry = parts:extended_geometry
 partsFormulaInverseTrig = parts:formula_inverse_trig_1
+partsInteractions = parts:interactions_1
 partsLineHost = parts:line_host
 partsLinkedWallFace = parts:linked_wall_face
 partsLongTextValues = parts:long_text_values
@@ -100,6 +101,7 @@ questionsForwardPerson = questions:forward_person
 questionsThreads = questions:threads
 recordSchemaVersion = schema:record_version
 routingConnectInto = routing:connect_into
+routingFittingFinish = routing:fitting_finish
 routingInsertPart = routing:insert_part
 routingPlusEveryRun = routing:plus_every_run
 routingProfilePaths = routing:profile_paths
@@ -124,6 +126,7 @@ slabsEdgeThickening = slabs:edge_thickening
 spacesBounded = spaces:bounded
 spacesBuiltinUse = spaces:builtin_use
 spacesNested = spaces:nested
+spacesOccupantsBasis = spaces:occupants_basis
 spacesParameterRates = spaces:parameter_rates
 spacesReferenceMeasurements = spaces:reference-measurements
 spacesSeparators = spaces:separators
@@ -138,6 +141,7 @@ unknownMessageAck = ack:unknown_message
 validityReliance = validity:reliance
 valuesBasis = values:basis
 viewAnalysisOverlay = views:analysis_overlay
+viewLinkCornerRadius = graphics:link_corner_radius
 viewLinkRouting = graphics:link_routing
 viewProfile = views:profile
 viewSchematicDetail = graphics:view_schematic_detail
@@ -156,6 +160,7 @@ viewsRangeAndBrowser = views:range_and_browser
 viewsSiteImagery = views:site_imagery
 viewsTemplates = views:templates
 viewsTypLabels = views:typ_labels
+viewsWalkCourse = views:walk-course
 wallsEndAttachment = walls:end_attachment
 wallsSurfaceBinding = walls:surface_binding
 wallsTopConstraint = walls:top_constraint
@@ -206,6 +211,7 @@ graph:document_evidence
 graph:requirement_states
 graph:rules
 graphics:category_overrides
+graphics:link_corner_radius
 graphics:link_routing
 graphics:symbol_scale
 graphics:view_schematic_detail
@@ -230,6 +236,7 @@ parts:datum_frames
 parts:direct_joins
 parts:extended_connectors
 parts:formula_inverse_trig_1
+parts:interactions_1
 parts:line_host
 parts:linked_wall_face
 parts:long_text_values
@@ -250,6 +257,7 @@ questions:document_refs
 questions:forward_person
 questions:threads
 routing:connect_into
+routing:fitting_finish
 routing:insert_part
 routing:plus_every_run
 routing:profile_paths
@@ -274,6 +282,7 @@ slabs:edge_thickening
 spaces:bounded
 spaces:builtin_use
 spaces:nested
+spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-measurements
 spaces:separators
@@ -296,6 +305,7 @@ views:range_and_browser
 views:site_imagery
 views:templates
 views:typ_labels
+views:walk-course
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
@@ -346,6 +356,7 @@ graph:document_evidence
 graph:requirement_states
 graph:rules
 graphics:category_overrides
+graphics:link_corner_radius
 graphics:link_routing
 graphics:symbol_scale
 graphics:view_schematic_detail
@@ -373,6 +384,7 @@ parts:datum_frames
 parts:direct_joins
 parts:extended_connectors
 parts:formula_inverse_trig_1
+parts:interactions_1
 parts:line_host
 parts:linked_wall_face
 parts:long_text_values
@@ -393,6 +405,7 @@ questions:document_refs
 questions:forward_person
 questions:threads
 routing:connect_into
+routing:fitting_finish
 routing:insert_part
 routing:plus_every_run
 routing:profile_paths
@@ -416,6 +429,7 @@ slabs:edge_thickening
 spaces:bounded
 spaces:builtin_use
 spaces:nested
+spaces:occupants_basis
 spaces:parameter_rates
 spaces:reference-measurements
 spaces:separators
@@ -438,6 +452,7 @@ views:range_and_browser
 views:site_imagery
 views:templates
 views:typ_labels
+views:walk-course
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
