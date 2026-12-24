@@ -1219,6 +1219,7 @@ const SCHEDULE_MATCH_OPTIONS = knownOptionKeys<ScheduleMatchSpec>({ elementIds: 
 function matchScheduleRows(ctx: ScriptContext, spec: ScheduleMatchSpec): ScheduleMatch {
   assertKnownOptions(spec, SCHEDULE_MATCH_OPTIONS, "matchSchedule");
   if (spec.to !== "room" && spec.to !== "space" && spec.to !== "opening") throw new ScriptRunError(`matchSchedule joins rows to "room", "space" or "opening", not ${JSON.stringify(spec.to)}.`);
+  const rows = spec.rows;
   if (!Array.isArray(spec.rows)) throw new ScriptRunError("matchSchedule needs rows: one object per schedule row.");
   if (typeof spec.key !== "string" || !spec.key.trim()) throw new ScriptRunError("matchSchedule needs key: the column that holds each row's mark.");
   const norm = (text: string): string => text.trim().toLowerCase();
@@ -1244,18 +1245,20 @@ function matchScheduleRows(ctx: ScriptContext, spec: ScheduleMatchSpec): Schedul
   const matched: { row: number; mark: string; elementIds: readonly string[] }[] = [];
   const unmatchedRows: { row: number; mark: string; reason: "no_element" | "no_mark" }[] = [];
   const rowsByMark = new Map<string, { mark: string; rows: number[] }>();
-  spec.rows.forEach((cells, i) => {
+  for (let i = 0; i < rows.length; i++) {
     const row = i + 1;
+    if (!Object.prototype.hasOwnProperty.call(rows, i)) throw new ScriptRunError(`matchSchedule is missing row ${row}. Supply an object for every row, even if its mark is blank.`);
+    const cells = rows[i];
     const value = cells && Object.prototype.hasOwnProperty.call(cells, spec.key) ? cells[spec.key] : undefined;
     const mark = value === null || value === undefined ? "" : String(value).trim();
-    if (!mark) { unmatchedRows.push({ row, mark: "", reason: "no_mark" }); return; }
+    if (!mark) { unmatchedRows.push({ row, mark: "", reason: "no_mark" }); continue; }
     const seen = rowsByMark.get(norm(mark)) ?? { mark, rows: [] };
     seen.rows.push(row);
     rowsByMark.set(norm(mark), seen);
     const hit = byMark.get(norm(mark));
     if (hit) matched.push({ row, mark, elementIds: hit.ids });
     else unmatchedRows.push({ row, mark, reason: "no_element" });
-  });
+  }
   const unscheduled = elements
     .filter((el) => !rowsByMark.has(norm(markOf(el))))
     .map((el) => ({ elementId: el.id, mark: markOf(el) }));
@@ -1267,7 +1270,7 @@ function matchScheduleRows(ctx: ScriptContext, spec: ScheduleMatchSpec): Schedul
   const missing = unmatchedRows.filter((r) => r.reason === "no_element");
   const blank = unmatchedRows.length - missing.length;
   const parts = [`${matched.length} of ${plural(spec.rows.length, "row")} match ${noun === "opening" ? "an opening" : `a ${noun}`}.`];
-  if (missing.length) parts.push(`${plural(missing.length, "row")} ${missing.length === 1 ? "names" : "name"} no ${noun} in the model${marks(missing.map((r) => r.mark))}.`);
+  if (missing.length) parts.push(`${plural(missing.length, "row")} ${missing.length === 1 ? "names" : "name"} no ${noun} in the ${scope ? "selection" : "model"}${marks(missing.map((r) => r.mark))}.`);
   if (blank) parts.push(`${plural(blank, "row")} ${blank === 1 ? "has" : "have"} no ${spec.key}.`);
   if (unscheduled.length) parts.push(`${plural(unscheduled.length, noun)} ${unscheduled.length === 1 ? "has" : "have"} no row${marks(unscheduled.map((u) => u.mark || u.elementId))}.`);
   if (duplicateRows.length) parts.push(`${plural(duplicateRows.length, "mark")} ${duplicateRows.length === 1 ? "is" : "are"} on more than one row${marks(duplicateRows.map((d) => d.mark))}.`);
