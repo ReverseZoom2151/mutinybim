@@ -1,7 +1,7 @@
 import { flattenTree, type GridCell, type GridColumn, type GridEditIntent, type GridRows } from "@permitzip/bim-grid";
 import type { CellEdit, CellRef, CellValue, ColumnValues, EditingPresence, RowSet, RowSetColumn } from "./contracts";
 import { rowIndexOf } from "./apply-patch";
-import type { ScheduleUnits } from "./units";
+import { columnDisplayOf, type ScheduleUnits } from "./units";
 
 /**
  * Maps a `RowSet` onto the generic grid: formatting through the unit
@@ -28,6 +28,7 @@ function childRowKey(parentKey: string, expandColumn: string, childKey: string):
 
 export interface GridModelInput {
   readonly rowSet: RowSet;
+  readonly editBlocked?: string | null;
   readonly units: ScheduleUnits;
   readonly expanded: ReadonlySet<string>;
   readonly overlays: ReadonlyMap<string, CellOverlay>;
@@ -89,7 +90,7 @@ export function formatValue(col: ColumnValues | undefined, column: RowSetColumn,
   if (!col) return "";
   if (col.type === "quantity") {
     const v = col.values[i] ?? NaN;
-    return Number.isNaN(v) ? "" : units.format(col.kind, v, { ...(column.unit ? { unit: column.unit } : {}), ...(column.precision ? { precision: column.precision } : {}) });
+    return Number.isNaN(v) ? "" : units.format(col.kind, v, columnDisplayOf(units, column));
   }
   if (col.type === "boolean") {
     const v = col.values[i] ?? -1;
@@ -132,7 +133,8 @@ function safeFormatCell(
 function safeHeading(units: ScheduleUnits, column: RowSetColumn): string {
   if (column.valueType !== "quantity" || !column.quantityKind) return "";
   try {
-    return units.heading(column.quantityKind, column.unit ? { unit: column.unit } : undefined);
+    const unit = columnDisplayOf(units, column).unit;
+    return units.heading(column.quantityKind, unit ? { unit } : undefined);
   } catch {
     return "";
   }
@@ -202,6 +204,7 @@ export function buildGridModel(input: GridModelInput): GridModel {
       else cell = { ...cell, state: "held", heldBy: overlay.heldBy, display: overlay.text };
     }
     if (other) cell = { ...cell, presence: { name: other.actor.name, color: other.actor.color } };
+    if (input.editBlocked && cell.state !== "locked") return { ...cell, state: "locked", lockedReason: input.editBlocked };
     if (cell.state === "locked") {
       const explain = explanations.get(key);
       cell = {
@@ -354,7 +357,8 @@ export function intentToEdits(intent: GridEditIntent, model: GridModel, units: S
     let value: CellValue;
     if (text === "") value = null;
     else if (column.valueType === "quantity" && column.quantityKind) {
-      const parsed = units.parse(text, column.quantityKind, column.unit ? { unit: column.unit } : undefined);
+      const unit = columnDisplayOf(units, column).unit;
+      const parsed = units.parse(text, column.quantityKind, unit ? { unit } : undefined);
       if (!parsed.ok) {
         refused.push({ ref, reason: parsed.message, text: e.text });
         continue;

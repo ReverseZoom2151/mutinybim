@@ -1,4 +1,4 @@
-import type { Vec2 } from "@permitzip/bim-kernel";
+import { pointInPolygon2D, type Vec2 } from "@permitzip/bim-kernel";
 import type { OcclusionIndex, RayQueryOptions } from "./occlusion";
 import type { RoomReflectances } from "./standards";
 
@@ -75,22 +75,6 @@ export interface RoomRadiosityInput {
   readonly rayOpts?: RayQueryOptions;
   /** Number of Jacobi bounce iterations (default 4, converges < 1% of infinite bounces). */
   readonly bounces?: number;
-}
-
-function pointInPolygon2D(px: number, py: number, poly: readonly Vec2[]): boolean {
-  const n = poly.length;
-  if (n < 3) return false;
-  let inside = false;
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
-      inside = !inside;
-    }
-  }
-  return inside;
 }
 
 function signedArea2D(poly: readonly Vec2[]): number {
@@ -307,14 +291,38 @@ export function solveRoomPatchRadiosity(input: RoomRadiosityInput): RoomRadiosit
     };
   }
 
-  // 1. Direct illuminance `E_0[i]` on every patch (ceiling, walls, floor)
+  // 1. Direct illuminance `E_0[i]` on every patch (ceiling, walls, floor),
+  //    culling any source completely walled off from the room's patch AABB via the kernel's exact convexity check.
+  let pMinX = Infinity;
+  let pMaxX = -Infinity;
+  let pMinY = Infinity;
+  let pMaxY = -Infinity;
+  let pMinZ = Infinity;
+  let pMaxZ = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const p = patches[i]!;
+    if (p.xMm < pMinX) pMinX = p.xMm;
+    if (p.xMm > pMaxX) pMaxX = p.xMm;
+    if (p.yMm < pMinY) pMinY = p.yMm;
+    if (p.yMm > pMaxY) pMaxY = p.yMm;
+    if (p.zMm < pMinZ) pMinZ = p.zMm;
+    if (p.zMm > pMaxZ) pMaxZ = p.zMm;
+  }
+  const visibleSources: RadiosityLuminaireSource[] = [];
+  for (let si = 0; si < input.sources.length; si++) {
+    const src = input.sources[si]!;
+    if (!input.occlusion.isBoxOccludedFromPoint(pMinX, pMaxX, pMinY, pMaxY, pMinZ, pMaxZ, src.xMm, src.yMm, src.zMm)) {
+      visibleSources.push(src);
+    }
+  }
+
   const directE = new Float64Array(n);
   let hasAnyDirect = false;
   for (let i = 0; i < n; i++) {
     const p = patches[i]!;
     let e = 0;
-    for (let si = 0; si < input.sources.length; si++) {
-      e += input.sources[si]!.directIlluminanceOnSurface(p.xMm, p.yMm, p.zMm, p.nx, p.ny, p.nz);
+    for (let si = 0; si < visibleSources.length; si++) {
+      e += visibleSources[si]!.directIlluminanceOnSurface(p.xMm, p.yMm, p.zMm, p.nx, p.ny, p.nz);
     }
     if (input.extraDirectOnPatch) {
       e += input.extraDirectOnPatch(p);

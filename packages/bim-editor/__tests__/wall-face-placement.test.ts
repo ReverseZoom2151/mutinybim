@@ -1,21 +1,27 @@
 /** @jest-environment node */
 import {
   DEFAULT_SETTINGS,
+  buildLinkedReferenceIndex,
+  drawPartSymbol,
+  linkedSnapCandidates,
   PARTS_WALL_FACE_HOST_FEATURE,
   VIEW_SYMBOL_SCALE_FEATURE,
   buildViewScene,
   builtinPartType,
   executeCommand,
   modelToPaperPoint,
+  nearestWallFace,
   viewOnPaper,
   withUpgradePolicy,
   type Command,
   type ModelState,
   type Revision,
+  type SheetReference,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { CLIENT_FEATURES, SERVER_FEATURES } from "@permitzip/bim-sync";
-import { drawingPlacementCommand, drawingPlacementTarget, isWallFaceMountable } from "../src/editor/placement";
+import { clearLinkedReference, setLinkedReferenceModels } from "../src/editor/linked-reference/linked-reference-store";
+import { dragWallFace, nearestPlacementFace, drawingPlacementCommand, drawingPlacementTarget, isWallFaceMountable } from "../src/editor/placement";
 
 installFirstPartyAddOns();
 
@@ -39,6 +45,63 @@ describe("editor wall-face placement snapping and protocol feature advertisement
     expect(SERVER_FEATURES).toContain(PARTS_WALL_FACE_HOST_FEATURE);
     expect(CLIENT_FEATURES).toContain(VIEW_SYMBOL_SCALE_FEATURE);
     expect(SERVER_FEATURES).toContain(VIEW_SYMBOL_SCALE_FEATURE);
+  });
+
+  it("places and slides a duplex on the active IFC cut with no native walls", () => {
+    const commands: Command[] = [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      { type: "create_view", viewId: "plan", name: "Power", viewType: "floor_plan",
+        crop: { min: { x: -500, y: -500 }, max: { x: 6000, y: 4000 } },
+        props: { level: "Level 1", scale: 96, discipline: "electrical" } },
+    ];
+    const model = runCmds(commands);
+    const view = model.elements.plan;
+    if (view?.kind !== "view") throw new Error("expected plan");
+    const vop = viewOnPaper(model, view, buildViewScene(model, "plan").frame);
+    const models = [{ modelId: "arch", version: "arch-v2", label: "Architect", elements: [
+      { globalId: "below", ifcClass: "IfcWall", name: "Lower", box: [0, 0, -3000, 5000, 170, 0] },
+      { globalId: "above", ifcClass: "IfcWall", name: "Upper", box: [0, 0, 3000, 5000, 170, 6000] },
+      { globalId: "here", ifcClass: "IfcWall", name: "Partition", box: [0, 0, 0, 5000, 140, 3000] },
+    ] }] as const;
+    const index = buildLinkedReferenceIndex(models);
+    const at = { x: 1500, y: 170 };
+    const linked = () => linkedSnapCandidates(index, { at, reachMm: 450, zMm: 1200 });
+    const paper = modelToPaperPoint(vop, { ...at, z: 450 });
+    const result = drawingPlacementTarget(model, vop, paper, 450, undefined, { wallSnap: true, linked });
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.target).toMatchObject({ position: { x: 1500, y: 140 }, rotationDeg: 0, host: { globalId: "here" } });
+    const segments = [0, 0, 5000, 0, 0, 123.4, 5000, 123.4];
+    const background: SheetReference = { tone: "ink", pen: "medium", plan: {
+      id: "arch-v2", level: { name: "Level 1", elevationMm: 0 }, cutHeightMm: 1200,
+      source: { file: "test.ifc", sha256: "test" }, wallCuts: { here: segments },
+      layers: [{ id: "cut", kind: "cut", category: "IFCWALL", discipline: "architecture", segments }],
+      bounds: { min: { x: 0, y: 0 }, max: { x: 5000, y: 140 } }, labels: [],
+    } };
+    expect(nearestPlacementFace(model, "L1", at, linked(), vop, [background])?.position).toEqual({ x: 1500, y: 123.4 });
+    const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+    const place = drawingPlacementCommand({ kind: "new", typeId: duplex.id, definition: duplex.definition, inModel: false, heightMm: 450, rotationDeg: 90 }, result.target, "p");
+    setLinkedReferenceModels(models);
+    const placed = runCmds([...commands, place]);
+    const part = placed.elements.p;
+    if (part?.kind !== "part") throw new Error("missing duplex");
+    const bases: number[] = [];
+    drawPartSymbol(placed, part, (a, b) => {
+      if (a.x === b.x && b.y > a.y) bases.push(a.y);
+    }, () => {}, null, "medium", { scale: 96, circle: () => {} });
+    expect(bases).toEqual([140, 140]);
+    const drag = dragWallFace(placed, ["p"], { x: 250, y: -200 }, vop)!;
+    expect(dragWallFace(placed, ["p"], { x: 250, y: 1 }, vop, [background])?.position).toEqual({ x: 1750, y: 123.4 });
+    clearLinkedReference();
+    expect(drag.rotationDeg).toBe(180);
+    const moved = runCmds([...commands, place, { type: "set_part_host", ids: ["p"], host: drag.host },
+      { type: "move_elements", ids: ["p"], delta: { x: 250, y: -30 } }]);
+    expect(moved.elements.p).toMatchObject({ position: { x: 2000, y: 0 }, rotationDeg: 180, offsetMm: 450,
+      host: { kind: "linked_wall_face", linkedModelId: "arch", globalId: "here", stationMm: 2000, side: -1 } });
+    const mixed = runCmds([...commands, { type: "add_architecture", levelId: "L1",
+      walls: [{ wallId: "w", start: { x: 0, y: 0 }, end: { x: 5000, y: 0 }, thicknessMm: 160, heightMm: 3000 }],
+      rooms: [], openings: [], casework: [] }]);
+    expect(nearestPlacementFace(mixed, "L1", at, linked())?.host.kind).toBe("linked_wall_face");
+    expect(nearestPlacementFace(mixed, "L1", { x: 1500, y: 85 }, linked())?.host.kind).toBe("wall_face");
   });
 
   it("identifies wall-mountable parts and snaps plan placement flush to the wall finish face with wall_face host", () => {
@@ -95,5 +158,79 @@ describe("editor wall-face placement snapping and protocol feature advertisement
     );
     expect(cmd.type === "place_part" && cmd.host?.kind === "wall_face").toBe(true);
     expect(cmd.type === "place_part" && cmd.rotationDeg).toBe(0);
+  });
+});
+
+describe("native wall opening snaps", () => {
+  const commands: Command[] = [
+    { type: "create_level", levelId: "level", name: "Upper", elevationMm: 3600 },
+    { type: "add_architecture", levelId: "level", rooms: [], casework: [],
+      walls: [{ wallId: "wall", start: { x: 0, y: 0 }, end: { x: 7000, y: 0 }, thicknessMm: 160, heightMm: 3000 }],
+      openings: [
+        { openingId: "door", wallId: "wall", kind: "door", offsetMm: 2000, widthMm: 900, heightMm: 2100 },
+        { openingId: "window", wallId: "wall", kind: "window", offsetMm: 4000, widthMm: 1100, heightMm: 1200 },
+      ] },
+    { type: "create_view", viewId: "plan", name: "Upper plan", viewType: "floor_plan",
+      crop: { min: { x: -500, y: -500 }, max: { x: 7500, y: 4000 } },
+      props: { level: "Upper", scale: 96 } },
+  ];
+  const model = runCmds(commands);
+  const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+  const placed = runCmds([...commands, ...[1000, 3000].map((stationMm, i): Command => ({
+    type: "place_part", partId: "p" + i, typeId: duplex.id, ...(i ? {} : { partType: duplex.definition }),
+    levelId: "level", offsetMm: 450, position: { x: stationMm, y: 80 },
+    host: { kind: "wall_face", elementId: "wall", stationMm, side: 1 },
+  }))]);
+  const move = (ids: string[], x: number, y = 0, dzMm = 0) => withUpgradePolicy(() => true, () =>
+    executeCommand(placed, { type: "move_elements", ids, delta: { x, y }, dzMm }));
+
+  it("skips both faces of a doorway, choosing another nearby solid face when possible", () => {
+    for (const y of [-100, 100]) expect(nearestWallFace(model, "level", { x: 2000, y })).toBeNull();
+    expect(nearestWallFace(model, "level", { x: 1450, y: 100 })?.wallId).toBe("wall");
+    const nearby = runCmds([...commands, { type: "add_architecture", levelId: "level", rooms: [], casework: [], openings: [],
+      walls: [{ wallId: "other", start: { x: 0, y: 500 }, end: { x: 7000, y: 500 }, thicknessMm: 160, heightMm: 3000 }] }]);
+    expect(nearestWallFace(nearby, "level", { x: 2000, y: 100 })?.wallId).toBe("other");
+  });
+
+  it("uses actual insertion height on a plan, including below a sill and above a door", () => {
+    const view = model.elements.plan;
+    if (view?.kind !== "view") throw new Error("missing plan");
+    const vop = viewOnPaper(model, view, buildViewScene(model, "plan").frame);
+    const target = (x: number, height: number, wallSnap = true) => drawingPlacementTarget(model, vop,
+      modelToPaperPoint(vop, { x, y: 110, z: 3600 + height }), height, undefined, { wallSnap });
+    expect(target(4000, 1200)).toMatchObject({ ok: false, reason: expect.stringContaining("opening") });
+    expect(target(2000, 450)).toMatchObject({ ok: false });
+    expect(target(4000, 450)).toMatchObject({ ok: true, target: { host: { elementId: "wall" } } });
+    expect(target(2000, 2350)).toMatchObject({ ok: true, target: { host: { elementId: "wall" } } });
+    expect(target(2000, 450, false)).toMatchObject({ ok: true });
+  });
+
+  it("uses the new doorway position when the opening and part slide together in either order", () => {
+    for (const ids of [["p0", "p1", "door"], ["door", "p0", "p1"]]) {
+      const moved = move(ids, 1000);
+      expect(moved).toMatchObject({ ok: true, model: { elements: {
+        p0: { host: { stationMm: 2000 } }, p1: { host: { stationMm: 4000 } }, door: { offset: 3000 },
+      } } });
+      if (!moved.ok) throw new Error(moved.error.message);
+      // The draft and committed revision can share hosted ids but not their geometry.
+      for (const x of [2000, 3000]) {
+        const at = { x, y: 100 };
+        expect(nearestWallFace(moved.model, "level", at) === null).toBe(x === 3000);
+        expect(nearestWallFace(placed, "level", at) === null).toBe(x === 2000);
+      }
+    }
+  });
+
+  it("previews a drag below a window and refuses a blocked group move without silently dropping a host", () => {
+    expect(dragWallFace(placed, ["p1"], { x: 1000, y: 0 })?.host.kind).toBe("wall_face");
+    expect(dragWallFace(placed, ["p0"], { x: 1000, y: 0 })).toBeNull();
+    expect(move(["p1", "p0"], 1000)).toMatchObject({ ok: false, error: { code: "outside_host" } });
+    expect(move(["p1"], 1000, 0, 750)).toMatchObject({ ok: false, error: { code: "outside_host" } });
+    expect(move(["p0", "p1"], 200)).toMatchObject({ ok: true, model: { elements: {
+      p0: { host: { stationMm: 1200 } }, p1: { host: { stationMm: 3200 } },
+    } } });
+    const far = move(["p0"], 1000, 900);
+    if (!far.ok || far.model.elements.p0?.kind !== "part") throw new Error("expected free move");
+    expect(far.model.elements.p0.host).toBeUndefined();
   });
 });

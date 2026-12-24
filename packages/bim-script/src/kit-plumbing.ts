@@ -1,4 +1,7 @@
+import { requiredFixturesOf, type RequiredFixturesSpec, type RequiredFixturesResult } from "@permitzip/bim-calc";
+export type { FixtureTableRow, RequiredFixtureGroup, RequiredFixturesResult, RequiredFixturesSpec } from "@permitzip/bim-calc";
 import {
+  isReadonlyArray,
   add3,
   asElementId,
   builtinPartType,
@@ -40,12 +43,16 @@ import {
   type SystemKind,
   type UnitSystem,
 } from "@permitzip/bim-kernel";
+import { compareDrainFall } from "@permitzip/bim-calc";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import type { PlacedPart, PlanPoint } from "./kit-building";
-import { routes, type RouteHandle, type RoutePoint } from "./kit-routes";
+import { routes, type MovedRiser, type RouteHandle, type RoutePoint } from "./kit-routes";
 import { levelOf } from "./levels";
-import { onWorking } from "./working";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
+import { ScriptReadError, sliceHoldsAll } from "./slice";
+import { onCompleteWorking, onWorking, requireWholeRuns, sliceOf } from "./working";
+import { serviceDemand, type ServiceDemandReport, type ServiceDemandSpec } from "./kit-service-demand";
 
 /**
  * `plumbing`: commercial & residential plumbing and fuel-gas scripting helpers.
@@ -151,6 +158,22 @@ function resolveStationMm(
     throw new ScriptRunError(`${what} fraction must be strictly between 0 and 1 (got ${frac}).`);
   }
   return Math.round(totalMm * frac * 1000) / 1000;
+}
+
+/**
+ * The code edition a kit call names, for the calc it runs. A calc's refusal
+ * asks for `plumbing_edition` / `fuel_gas_edition` (the calc tools' field
+ * names); the kit's options spell them `plumbingEdition` / `fuelGasEdition`.
+ * Both are read, so the parameter a message asks for is one that works.
+ */
+function codeEditions(o: { readonly plumbingEdition?: string; readonly plumbing_edition?: string; readonly fuelGasEdition?: string; readonly fuel_gas_edition?: string; readonly state?: string }): {
+  readonly plumbingEdition?: string;
+  readonly fuelGasEdition?: string;
+  readonly state?: string;
+} {
+  const plumbingEdition = o.plumbingEdition ?? o.plumbing_edition;
+  const fuelGasEdition = o.fuelGasEdition ?? o.fuel_gas_edition;
+  return { ...(plumbingEdition ? { plumbingEdition } : {}), ...(fuelGasEdition ? { fuelGasEdition } : {}), ...(o.state ? { state: o.state } : {}) };
 }
 
 function asRecord(v: unknown): Record<string, unknown> | null {
@@ -279,10 +302,12 @@ export interface PlumbingSizeSystemSpec {
   readonly method?: "longest_length" | "branch_length";
   /** Optional segment id inside the system to disambiguate disconnected subnets. */
   readonly elementId?: string;
-  /** Plumbing code edition (IPC family, e.g. `"2021"`). */
+  /** Plumbing code edition (IPC family, e.g. `"2021"`). `plumbing_edition`, the name a calc's refusal gives, works too. */
   readonly plumbingEdition?: string;
-  /** Fuel gas code edition (IFGC family, e.g. `"2021"`). */
+  readonly plumbing_edition?: string;
+  /** Fuel gas code edition (IFGC family, e.g. `"2021"`). `fuel_gas_edition` works too. */
   readonly fuelGasEdition?: string;
+  readonly fuel_gas_edition?: string;
   /** Two-letter state code for state-amended editions (e.g. `"VA"`). */
   readonly state?: string;
   /** Optional deterministic id prefix for any reducers created by `set_pipe_sizes`. */
@@ -300,6 +325,18 @@ export interface PlumbingPipeSizeChange {
   readonly applied: boolean;
   readonly zoneId?: string;
   readonly governs?: string;
+  /** What the pipe is sized as: "stack", "branch_vent", "vent_stack" (906.1: stack vents, vent stacks and headers)… */
+  readonly role?: string;
+  /** What it carries, in words: "24 DFU vented, 69.8 ft developed length, serving the 4\" stack (vent header joining stack 1, stack 2)". */
+  readonly carries?: string;
+  /** Vent: "stack_vent", "vent_stack", "vent_header" (904.5), or a 906.2 "individual_vent", "branch_vent" or "relief_vent". */
+  readonly ventKind?: "stack_vent" | "vent_stack" | "vent_header" | "individual_vent" | "branch_vent" | "relief_vent";
+  /** Vent: the DFU it is sized on (a stack vent or header: the stacks' DFU at their base, as `plumbing.manageStack` lists them). */
+  readonly dfu?: number;
+  /** Vent: the developed length it is sized on, ft (906.1 note a; 904.5 from the base of the most distant stack). */
+  readonly developedLengthFt?: number;
+  /** Vent: the drainage stacks a stack vent, vent stack or header serves ("stack 1", or "the stack at <pipe id>"). */
+  readonly stacks?: readonly string[];
 }
 
 export interface PlumbingSizeSystemResult {
@@ -338,8 +375,16 @@ export interface PlumbingCodeRulesSpec {
     readonly maxSpacingSmallDrainFt?: number;
     readonly spacingBySize?: readonly { readonly maxNominalIn: number; readonly spacingFt: number }[];
     readonly maxDirectionChangeDeg?: number;
+    /** One cleanout at a change of direction serves the changes in this developed length after it (ft; IPC 708.1.4: 40). */
+    readonly directionChangeRunFt?: number;
+    /** Cleanout at the base of each stack. Default by `codeBasis`: on for IPC 2015 and earlier (708.3.4), off for IPC 2018+ and the VPC 2021. */
     readonly requireAtStackBase?: boolean;
+    /** Cleanout at the upper terminal of each horizontal drain. Default by `codeBasis`: on for the UPC (707.4), off for the IPC. */
+    readonly requireAtUpperEnd?: boolean;
+    /** Cleanout near the building drain/sewer junction (IPC 708.1.3). A water closet never serves it. */
     readonly requireAtBuildingExit?: boolean;
+    /** Count cleanout equivalents (IPC 708.1.6): a water closet, and a removable P-trap for drain piping up to one size larger (708.1.5 Exception 1). Default true. */
+    readonly creditEquivalents?: boolean;
     readonly existingClearanceFt?: number;
   };
   readonly venting?: {
@@ -350,8 +395,31 @@ export interface PlumbingCodeRulesSpec {
     readonly islandVentProhibitWaterCloset?: boolean;
     readonly islandVentRequireReturnVent?: boolean;
     readonly islandVentRequireCleanout?: boolean;
+    /** Optional firm or jurisdiction limit on the stories a waste stack vent's unvented fixtures may span. Not an IPC requirement; no limit when unset. */
     readonly stackVentMaxStories?: number;
     readonly stackVentMaxDfu?: number;
+    /** IPC Table 909.1: the most developed length (ft) from trap weir to vent, by trap size in inches. Replaces the table whole. */
+    readonly trapToVentMaxFtByTrapIn?: Readonly<Record<string, number>>;
+    /** IPC 909.2: the most fall between trap and vent, in fixture drain diameters. */
+    readonly trapArmMaxFallDiameters?: number;
+    /** IPC 706.3 exception: least horizontal developed length (in.) from each back-to-back water closet to a double sanitary tee (0: no exception). */
+    readonly backToBackWcMinIn?: number;
+    /** IPC 1002.1: the most vertical drop (in.) read as a fixture's tailpiece ahead of its trap. */
+    readonly fixtureOutletToTrapMaxIn?: number;
+    /** IPC 912.2.1: the most wet-vented fixture drains upstream of the dry-vented fixture drain connection. */
+    readonly wetVentMaxUpstreamFixtures?: number;
+    /** IPC 905.4 / 905.5: rise above the flood level rim (in.) before a dry vent turns level or joins other vent piping. */
+    readonly dryVentMinRiseAboveFloodRimIn?: number;
+    /** IPC 918.4: least height (in.) of an individual or branch air admittance valve above the drain it vents. */
+    readonly aavMinAboveDrainIn?: number;
+    /** IPC 918.4: least height (in.) of a stack air admittance valve above the highest flood level rim. */
+    readonly aavStackMinAboveFloodRimIn?: number;
+    /** IPC 918.3.1: an air admittance valve vents fixtures on its own floor, on a horizontal branch. */
+    readonly aavRequireSameFloor?: boolean;
+    /** IPC 918.7: each drainage system keeps one stack vent or vent stack to the open air. */
+    readonly aavRequireOpenAirVent?: boolean;
+    /** IPC 906.2: a vent over this developed length (ft) is one nominal size larger. */
+    readonly ventUpsizeOverFt?: number;
   };
   readonly water?: {
     readonly maxColdVelocityFps?: number;
@@ -374,8 +442,11 @@ export interface PlumbingCodeRulesResolved {
     readonly maxSpacingSmallDrainFt: number;
     readonly spacingBySize: readonly { readonly maxNominalIn: number; readonly spacingFt: number }[];
     readonly maxDirectionChangeDeg: number;
+    readonly directionChangeRunFt: number;
     readonly requireAtStackBase: boolean;
+    readonly requireAtUpperEnd: boolean;
     readonly requireAtBuildingExit: boolean;
+    readonly creditEquivalents: boolean;
     readonly existingClearanceFt: number;
   };
   readonly venting: {
@@ -386,8 +457,19 @@ export interface PlumbingCodeRulesResolved {
     readonly islandVentProhibitWaterCloset: boolean;
     readonly islandVentRequireReturnVent: boolean;
     readonly islandVentRequireCleanout: boolean;
-    readonly stackVentMaxStories: number;
+    readonly stackVentMaxStories: number | null;
     readonly stackVentMaxDfu: number | null;
+    readonly trapToVentMaxFtByTrapIn: Readonly<Record<string, number>>;
+    readonly trapArmMaxFallDiameters: number;
+    readonly backToBackWcMinIn: number;
+    readonly fixtureOutletToTrapMaxIn: number;
+    readonly wetVentMaxUpstreamFixtures: number;
+    readonly dryVentMinRiseAboveFloodRimIn: number;
+    readonly aavMinAboveDrainIn: number;
+    readonly aavStackMinAboveFloodRimIn: number;
+    readonly aavRequireSameFloor: boolean;
+    readonly aavRequireOpenAirVent: boolean;
+    readonly ventUpsizeOverFt: number;
   };
   readonly water: {
     readonly maxColdVelocityFps: number;
@@ -489,8 +571,44 @@ export interface PlacePlumbingAccessoryResult {
   readonly partTypeId?: string;
 }
 
+export interface MarkOpenEndSpec {
+  /** The pipe segment (its id, or `route.segment(n)`). */
+  readonly segment: string;
+  /** Which end of the segment. */
+  readonly end: "start" | "end";
+  /** Why it stays open ("Air gap over FS-1"). Kept with the mark; 200 characters at most. */
+  readonly reason?: string;
+  /** Take the mark off again, so the end is listed as open once more. */
+  readonly clear?: boolean;
+}
+
+export interface IndirectWasteReviewSpec {
+  readonly segment: string;
+  readonly end: "start" | "end";
+  readonly receptor?: string;
+  /** Clear rectangle centred on the part insertion point, in its local axes. Rim above the part datum. */
+  readonly opening?: { readonly width: Measure; readonly depth: Measure; readonly rimOffset: Measure };
+  /** Bare outlet OD for this review only. Omit for listed sizes. */
+  readonly outsideDiameter?: Measure;
+  readonly minimumGap?: Measure;
+  readonly maximumGap?: Measure;
+}
+export type IndirectWasteReview = {
+  readonly segment: string; readonly end: "start" | "end"; readonly receptor: string | null;
+} & ({
+  readonly status: "unverified"; readonly reason: string;
+  /** Elevation difference only for a vertical downward outlet without a listed OD. No edge or limit check. */
+  readonly gap?: Measure;
+} | {
+  readonly status: "measured" | "review";
+  /** Why a review is not measured: outside_opening, at_or_below_rim, below_minimum, above_maximum, or verify_direction (the end is not a plumb drop, so its projection does not show where it discharges). Empty when measured. */
+  readonly reasons: readonly string[];
+  readonly outsideDiameter: Measure; readonly diameterSource: "catalog" | "supplied";
+  readonly gap: Measure; readonly edgeMargin: Measure; readonly offsetX: Measure; readonly offsetY: Measure;
+});
+
 export interface ProposeCleanoutsSpec {
-  /** Specific drainage segment ids to inspect (defaults to horizontal drain segments of `system` or the model). */
+  /** Specific drainage segment ids to inspect. Omit for horizontal drains of `system` or the model. An empty list is refused. */
   readonly segments?: readonly string[];
   /** Optional drainage system id or name (used when `segments` is omitted). */
   readonly system?: string;
@@ -526,9 +644,22 @@ export interface StackEntrySpec {
   readonly pipeId: string;
   readonly number?: string;
   readonly name?: string;
+  /** The system letter the tag prints ("S"), at most 24 characters; absent: from the pipe system. */
   readonly systemCode?: string;
+  /** The rooms code the tag prints ("K/L/B1/B2/MBR/PWD/LAUND"), at most 60 characters; absent: from the rooms its branches reach. */
   readonly serves?: string;
 }
+
+export interface MoveStackSpec {
+  /** The stack: any one of its pieces (a vertical pipe, a takeoff on it, a stub off it), the route that drew it, or a named stack's id, number or name. */
+  readonly stack: string | RouteHandle;
+  /** Where the stack's centreline goes, in plan. Give this or `by`. */
+  readonly to?: { readonly x: Measure; readonly y: Measure };
+  /** How far to move it, in plan. Give this or `to`. */
+  readonly by?: { readonly x: Measure; readonly y: Measure };
+}
+
+const MOVE_STACK_OPTIONS = knownOptionKeys<MoveStackSpec>({ stack: true, to: true, by: true });
 
 export type ManageStackSpec =
   | { readonly action: "name" | "create"; readonly stacks: readonly StackEntrySpec[] }
@@ -585,6 +716,7 @@ export interface GasReportOptions {
   readonly method?: "longest_length" | "branch_length";
   readonly elementId?: string;
   readonly fuelGasEdition?: string;
+  readonly fuel_gas_edition?: string;
   readonly state?: string;
 }
 
@@ -622,6 +754,7 @@ export interface WaterPressureReportInput {
 export interface WaterReportOptions {
   readonly elementId?: string;
   readonly plumbingEdition?: string;
+  readonly plumbing_edition?: string;
   readonly state?: string;
   /** Optional explicit inputs for `plumbing.pressure_report` (if omitted, derived from system design & sizing when possible). */
   readonly pressure?: WaterPressureReportInput;
@@ -741,6 +874,8 @@ const INLINE_BACKFLOW_PART_MAP: Readonly<Record<string, string>> = {
   backwater_valve: "builtin:plumbing-backwater-valve@1",
 };
 
+const VENT_KINDS: ReadonlySet<string> = new Set(["stack_vent", "vent_stack", "vent_header", "individual_vent", "branch_vent", "relief_vent"]);
+
 function parseProposalsFromDetail(detail: unknown): PlumbingPipeSizeChange[] {
   const rec = asRecord(detail);
   const rawProposals = Array.isArray(rec?.proposals) ? rec.proposals : [];
@@ -766,11 +901,32 @@ function parseProposalsFromDetail(detail: unknown): PlumbingPipeSizeChange[] {
       applied: false,
       ...(zoneId ? { zoneId } : {}),
       ...(typeof p.governs === "string" ? { governs: p.governs } : {}),
+      ...(typeof p.role === "string" ? { role: p.role } : {}),
+      ...(typeof p.carries === "string" ? { carries: p.carries } : {}),
+      ...(typeof p.ventKind === "string" && VENT_KINDS.has(p.ventKind) ? { ventKind: p.ventKind as NonNullable<PlumbingPipeSizeChange["ventKind"]> } : {}),
+      ...(typeof p.dfu === "number" ? { dfu: p.dfu } : {}),
+      ...(typeof p.developedLengthFt === "number" ? { developedLengthFt: p.developedLengthFt } : {}),
+      ...(Array.isArray(p.stacks) ? { stacks: p.stacks.filter((x): x is string => typeof x === "string") } : {}),
     });
   }
   return out;
 }
 
+/**
+ * The kit's copy of the plumbing add-on's `cleanoutEditionDefaults`: the cleanout spots a code edition asks for
+ * beyond spacing, changes of direction and the sewer junction. The base of a stack: IPC 2015 and earlier (708.3.4);
+ * the upper terminal of a horizontal drain: the UPC (707.4). The VPC 2021 (IPC 2021) asks for neither.
+ */
+function cleanoutEditionDefaults(codeBasis: string): { readonly requireAtStackBase: boolean; readonly requireAtUpperEnd: boolean } {
+  const upc = /\bUPC\b|uniform plumbing/i.test(codeBasis);
+  const year = Number(/\b(19|20)\d{2}\b/.exec(codeBasis)?.[0] ?? NaN);
+  return { requireAtStackBase: !upc && Number.isFinite(year) && year <= 2015, requireAtUpperEnd: upc };
+}
+
+/**
+ * The kit's own copy of the plumbing add-on's defaults (`DEFAULT_PLUMBING_CODE_RULES`): the kit
+ * can't import an add-on, so a test in bim-first-party holds the two equal.
+ */
 const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
   codeBasis: "IPC 2021",
   configured: false,
@@ -782,8 +938,11 @@ const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
       { maxNominalIn: 1000, spacingFt: 100 },
     ],
     maxDirectionChangeDeg: 45,
-    requireAtStackBase: true,
+    directionChangeRunFt: 40,
+    requireAtStackBase: false,
+    requireAtUpperEnd: false,
     requireAtBuildingExit: true,
+    creditEquivalents: true,
     existingClearanceFt: 3,
   },
   venting: {
@@ -794,8 +953,19 @@ const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
     islandVentProhibitWaterCloset: true,
     islandVentRequireReturnVent: true,
     islandVentRequireCleanout: true,
-    stackVentMaxStories: 1,
+    stackVentMaxStories: null,
     stackVentMaxDfu: null,
+    trapToVentMaxFtByTrapIn: { "1.25": 5, "1.5": 6, "2": 8, "3": 12, "4": 16 },
+    trapArmMaxFallDiameters: 1,
+    backToBackWcMinIn: 18,
+    fixtureOutletToTrapMaxIn: 24,
+    wetVentMaxUpstreamFixtures: 1,
+    dryVentMinRiseAboveFloodRimIn: 6,
+    aavMinAboveDrainIn: 4,
+    aavStackMinAboveFloodRimIn: 6,
+    aavRequireSameFloor: true,
+    aavRequireOpenAirVent: true,
+    ventUpsizeOverFt: 40,
   },
   water: {
     maxColdVelocityFps: 8,
@@ -814,12 +984,25 @@ const DEFAULT_SCRIPT_CODE_RULES: PlumbingCodeRulesResolved = {
   },
 };
 
+/** The venting limits that are one number or one yes/no each: read from and written to `codeRules.venting` by name. */
+const VENTING_NUMBER_KEYS = ["trapArmMaxFallDiameters", "backToBackWcMinIn", "fixtureOutletToTrapMaxIn", "wetVentMaxUpstreamFixtures", "dryVentMinRiseAboveFloodRimIn", "aavMinAboveDrainIn", "aavStackMinAboveFloodRimIn", "ventUpsizeOverFt"] as const;
+const VENTING_BOOLEAN_KEYS = ["aavRequireSameFloor", "aavRequireOpenAirVent"] as const;
+
 function readProjectPlumbingSettingsEntry(m: ModelState): Record<string, unknown> | null {
   const cat = elementsOfKind(m.elements, "service_catalog").find((c) => {
     const entry = c.entry as { type?: string; name?: string };
     return entry.type === "plumbing_settings" && entry.name === "Project";
   });
   return cat ? (cat.entry as Record<string, unknown>) : null;
+}
+
+function projectCodeSettings(ctx: ScriptContext, helper: string): Record<string, unknown> | null {
+  const entry = onWorking(ctx, helper, readProjectPlumbingSettingsEntry);
+  const slice = sliceOf(ctx);
+  if (!entry && slice && !sliceHoldsAll(slice, "service_catalog")) {
+    throw new ScriptReadError(`${helper} needs the project's plumbing settings. Include "service_catalog" in reads.kinds and run the script again.`);
+  }
+  return entry;
 }
 
 function resolveCodeRulesFromSettings(entry: Record<string, unknown> | null): PlumbingCodeRulesResolved {
@@ -858,16 +1041,29 @@ function resolveCodeRulesFromSettings(entry: Record<string, unknown> | null): Pl
     }
   }
 
+  // A project's trap to vent table replaces the built-in one whole, as the add-on reads it.
+  const trapMap = asRecord(ve?.trapToVentMaxFtByTrapIn);
+  const trapToVentMaxFtByTrapIn: Record<string, number> = {};
+  for (const [k, v] of Object.entries(trapMap ?? DEFAULT_SCRIPT_CODE_RULES.venting.trapToVentMaxFtByTrapIn)) {
+    if (typeof v === "number" && Number.isFinite(v)) trapToVentMaxFtByTrapIn[k] = v;
+  }
+  const ventingNumbers = Object.fromEntries(VENTING_NUMBER_KEYS.map((k) => [k, typeof ve?.[k] === "number" ? (ve[k] as number) : DEFAULT_SCRIPT_CODE_RULES.venting[k]])) as Pick<PlumbingCodeRulesResolved["venting"], (typeof VENTING_NUMBER_KEYS)[number]>;
+  const ventingFlags = Object.fromEntries(VENTING_BOOLEAN_KEYS.map((k) => [k, typeof ve?.[k] === "boolean" ? (ve[k] as boolean) : DEFAULT_SCRIPT_CODE_RULES.venting[k]])) as Pick<PlumbingCodeRulesResolved["venting"], (typeof VENTING_BOOLEAN_KEYS)[number]>;
+
+  const codeBasis = typeof cr?.codeBasis === "string" && cr.codeBasis.trim() ? cr.codeBasis.trim() : DEFAULT_SCRIPT_CODE_RULES.codeBasis;
   return {
-    codeBasis: typeof cr?.codeBasis === "string" && cr.codeBasis.trim() ? cr.codeBasis.trim() : DEFAULT_SCRIPT_CODE_RULES.codeBasis,
+    codeBasis,
     configured,
     cleanouts: {
       maxSpacingFt,
       maxSpacingSmallDrainFt,
       spacingBySize,
       maxDirectionChangeDeg: typeof co?.maxDirectionChangeDeg === "number" ? co.maxDirectionChangeDeg : DEFAULT_SCRIPT_CODE_RULES.cleanouts.maxDirectionChangeDeg,
-      requireAtStackBase: typeof co?.requireAtStackBase === "boolean" ? co.requireAtStackBase : DEFAULT_SCRIPT_CODE_RULES.cleanouts.requireAtStackBase,
+      directionChangeRunFt: typeof co?.directionChangeRunFt === "number" ? co.directionChangeRunFt : DEFAULT_SCRIPT_CODE_RULES.cleanouts.directionChangeRunFt,
+      requireAtStackBase: typeof co?.requireAtStackBase === "boolean" ? co.requireAtStackBase : cleanoutEditionDefaults(codeBasis).requireAtStackBase,
+      requireAtUpperEnd: typeof co?.requireAtUpperEnd === "boolean" ? co.requireAtUpperEnd : cleanoutEditionDefaults(codeBasis).requireAtUpperEnd,
       requireAtBuildingExit: typeof co?.requireAtBuildingExit === "boolean" ? co.requireAtBuildingExit : DEFAULT_SCRIPT_CODE_RULES.cleanouts.requireAtBuildingExit,
+      creditEquivalents: typeof co?.creditEquivalents === "boolean" ? co.creditEquivalents : DEFAULT_SCRIPT_CODE_RULES.cleanouts.creditEquivalents,
       existingClearanceFt: typeof co?.existingClearanceFt === "number" ? co.existingClearanceFt : DEFAULT_SCRIPT_CODE_RULES.cleanouts.existingClearanceFt,
     },
     venting: {
@@ -880,6 +1076,9 @@ function resolveCodeRulesFromSettings(entry: Record<string, unknown> | null): Pl
       islandVentRequireCleanout: typeof ve?.islandVentRequireCleanout === "boolean" ? ve.islandVentRequireCleanout : DEFAULT_SCRIPT_CODE_RULES.venting.islandVentRequireCleanout,
       stackVentMaxStories: typeof ve?.stackVentMaxStories === "number" ? ve.stackVentMaxStories : DEFAULT_SCRIPT_CODE_RULES.venting.stackVentMaxStories,
       stackVentMaxDfu: typeof ve?.stackVentMaxDfu === "number" ? ve.stackVentMaxDfu : DEFAULT_SCRIPT_CODE_RULES.venting.stackVentMaxDfu,
+      trapToVentMaxFtByTrapIn,
+      ...ventingNumbers,
+      ...ventingFlags,
     },
     water: {
       maxColdVelocityFps: typeof wa?.maxColdVelocityFps === "number" ? wa.maxColdVelocityFps : DEFAULT_SCRIPT_CODE_RULES.water.maxColdVelocityFps,
@@ -1142,7 +1341,69 @@ function levelElevationMm(model: ModelState, levelId: string): number {
 
 // ------------------------------------------------------------------ public API
 
+/** Fall per horizontal run. The source identifies the design detail or the adopted criterion. */
+export interface FallBasis {
+  readonly drop: Measure;
+  readonly per: Measure;
+  readonly source: string;
+}
+export interface DrainFallSpec {
+  readonly segment: string;
+  readonly upstream: "start" | "end";
+  readonly downstream: "start" | "end";
+  readonly design?: FallBasis;
+  readonly minimum?: FallBasis;
+}
+export interface DrainFallReport {
+  readonly segment: string;
+  readonly upstream: "start" | "end";
+  readonly downstream: "start" | "end";
+  readonly planMm: number;
+  readonly modelledDropMm: number;
+  readonly modelledRatio: number | null;
+  readonly design: { readonly ratio: number; readonly source: string } | null;
+  readonly minimum: { readonly ratio: number; readonly source: string } | null;
+  readonly designAgainstMinimum: "meets" | "short" | "unknown";
+  readonly modelAgainstDesign: "meets" | "short" | "unknown";
+}
+
+function readFallBasis(basis: FallBasis | undefined, field: string) {
+  if (basis === undefined) return null;
+  if (!basis || typeof basis.source !== "string" || !basis.source.trim() ||
+      basis.drop?.kind !== "length" || basis.per?.kind !== "length" ||
+      !Number.isFinite(basis.drop.value) || !Number.isFinite(basis.per.value) ||
+      basis.drop.value < 0 || basis.per.value <= 0 || !Number.isFinite(basis.drop.value / basis.per.value)) {
+    throw new ScriptRunError(`plumbing.drainFall needs a sourced ${field} with a nonnegative drop and positive horizontal length (per).`);
+  }
+  return { ratio: basis.drop.value / basis.per.value, source: basis.source.trim() };
+}
+
 export const plumbing = {
+  /**
+   * Mark one end of an indirect waste or condensate pipe as open on purpose, so `open-run-end` and
+   * `checks.openEnds` stop listing it with the ends left open by accident. The mark says the end is
+   * meant to stay open. It does not say the discharge is right: review the air gap and receptor with
+   * `plumbing.reviewIndirectWaste` and the `indirect-waste-no-air-gap` check.
+   */
+  markOpenEnd(ctx: ScriptContext, spec: MarkOpenEndSpec): { readonly segment: string; readonly end: "start" | "end"; readonly marked: boolean } {
+    const status = `kernel.open_end_${spec.end}`;
+    const reason = `${status}_reason`;
+    const clear = spec.clear === true;
+    ctx.edit({
+      type: "set_element_values",
+      elementIds: [spec.segment],
+      values: clear
+        ? { [status]: null, [reason]: null }
+        : { [status]: "open_as_designed", ...(spec.reason !== undefined ? { [reason]: spec.reason } : {}) },
+    });
+    return { segment: spec.segment, end: spec.end, marked: !clear };
+  },
+
+  /** Compare a bare indirect waste or condensate outlet with an explicit opening. Projection alone cannot prove capture. */
+  reviewIndirectWaste(ctx: ScriptContext, spec: IndirectWasteReviewSpec): IndirectWasteReview {
+    return ctx.read<IndirectWasteReview>("plumbing.review_indirect_waste", spec);
+  },
+
   /**
    * Configures design parameters on a pipe system via `set_system_design`:
    * fuel gas (inlet pressure, allowable drop, longest vs branch length, natural gas / propane, heating value),
@@ -1281,6 +1542,8 @@ export const plumbing = {
   ): PlumbingSizeSystemResult {
     const spec: PlumbingSizeSystemSpec = typeof specOrSystem === "string" ? { system: specOrSystem, ...(opts ?? {}) } : specOrSystem;
     const sys = onWorking(ctx, "plumbing.sizeSystem", (m) => resolvePipeSystem(m, spec.system));
+    // The calc itself refuses a read that leaves out kinds; this also catches a run on one level or zone.
+    if (sliceOf(ctx)?.areaOnly) requireWholeRuns(ctx, "plumbing.sizeSystem", onWorking(ctx, "plumbing.sizeSystem", (m) => elementsOfKind(m.elements, "run_segment").filter((s) => s.systemId === sys.id).map((s) => s.id)));
     const isGas = sys.systemKind === "natural_gas" || serviceOf(sys.systemKind) === "gas";
     const calcId = isGas ? ("plumbing.gas_system" as const) : ("plumbing.size_system" as const);
 
@@ -1293,9 +1556,7 @@ export const plumbing = {
             ...(spec.elementId ? { element_id: spec.elementId } : {}),
           }
         : { system_id: sys.id },
-      ...(spec.plumbingEdition ? { plumbingEdition: spec.plumbingEdition } : {}),
-      ...(spec.fuelGasEdition ? { fuelGasEdition: spec.fuelGasEdition } : {}),
-      ...(spec.state ? { state: spec.state } : {}),
+      ...codeEditions(spec),
     });
 
     if (!calcResult.ok) {
@@ -1654,9 +1915,18 @@ export const plumbing = {
    * optionally inserts every proposed cleanout in-line when `apply: true`.
    */
   proposeCleanouts(ctx: ScriptContext, spec: ProposeCleanoutsSpec = {}): ProposeCleanoutsResult {
+    // The project's code edition decides which spots are required (#1303): read it, as the model check does,
+    // so a proposal never answers a different code than the check.
+    projectCodeSettings(ctx, "plumbing.proposeCleanouts");
     const { segmentIds, units } = onWorking(ctx, "plumbing.proposeCleanouts", (m) => {
       const units = unitSystemOf(m);
-      if (spec.segments && spec.segments.length > 0) return { segmentIds: [...spec.segments], units };
+      if (spec.segments !== undefined) {
+        const ids = spec.segments;
+        if (!Array.isArray(ids) || ids.length === 0) {
+          throw new ScriptRunError("plumbing.proposeCleanouts needs segments to be a non-empty list. Omit segments to check the named system or all eligible drains.");
+        }
+        return { segmentIds: [...spec.segments], units };
+      }
       const sysId = spec.system ? resolvePipeSystem(m, spec.system).id : null;
       const horizontalDrains = elementsOfKind(m.elements, "run_segment")
         .filter((s) => {
@@ -1664,6 +1934,9 @@ export const plumbing = {
           if (sysId && s.systemId !== sysId) return false;
           const sys = m.elements[s.systemId];
           if (sys?.kind !== "mep_system" || serviceOf(sys.systemKind) !== "drainage") return false;
+          // IPC 708 is for sanitary and grease waste drains: a whole-model proposal leaves condensate and storm out,
+          // as the check does. Naming another drainage system still proposes nothing on it, with a note.
+          if (!sysId && sys.systemKind !== "sanitary" && sys.systemKind !== "grease_waste") return false;
           const d = sub3(s.end, s.start);
           return Math.hypot(d.x, d.y) >= Math.abs(d.z);
         })
@@ -1808,6 +2081,44 @@ export const plumbing = {
   },
 
   /**
+   * Moves a whole stack in plan in one undo step: the vertical pipe on every
+   * level, the vent continuing above it, every takeoff and every open stub.
+   * `stack` is any one piece of it, the route that drew it, or a named stack's
+   * id, number or name. The lateral from its foot keeps its slope and its
+   * takeoff follows the building drain's fall; the vertical piece at the foot
+   * takes up the change in height. A lateral of several legs takes up the
+   * move in the legs that run the way the stack moves, each on its own slope,
+   * and its takeoff stays. Branches that go on to fixtures follow by
+   * the kernel's move rules, which refuse with the reason when one cannot.
+   * Reads: `run_segment`, `run_fitting`, `part` (and `vertical_run` to find a
+   * stack by its number or name).
+   */
+  moveStack(ctx: ScriptContext, spec: MoveStackSpec): MovedRiser {
+    assertKnownOptions(spec, MOVE_STACK_OPTIONS, "plumbing.moveStack");
+    const { stack, ...where } = spec;
+    if (typeof stack !== "string") return routes.moveRiser(ctx, { riser: stack, ...where });
+    const pipeId = onWorking(ctx, "plumbing.moveStack", (m) => {
+      const direct = m.elements[stack];
+      if (direct?.kind === "run_segment" || direct?.kind === "run_fitting") return stack;
+      const named = (el: unknown): string | null => {
+        const row = asRecord(el);
+        return row?.kind === "vertical_run" && typeof row.pipeId === "string" ? row.pipeId : null;
+      };
+      if (direct) return named(direct);
+      const wanted = stack.trim().toLowerCase();
+      const matches = Object.values(m.elements).filter((el) => named(el) !== null && [Reflect.get(el, "number"), Reflect.get(el, "name")].some((v) => typeof v === "string" && v.trim().toLowerCase() === wanted));
+      if (matches.length > 1) throw new ScriptRunError(`plumbing.moveStack found ${matches.length} stacks called "${stack}". Name the one to move by its id or by one of its pipes.`);
+      return matches[0] ? named(matches[0]) : null;
+    });
+    if (!pipeId) {
+      throw new ScriptRunError(
+        `plumbing.moveStack found no stack "${stack}". Give one of its pipes' ids, or a named stack's id, number or name, and make sure \`run_segment\`, \`run_fitting\` and \`vertical_run\` are in \`reads.kinds\`.`,
+      );
+    }
+    return routes.moveRiser(ctx, { riser: pipeId, ...where });
+  },
+
+  /**
    * Manages vertical plumbing stacks: name/create stacks (`name_stacks`), edit or
    * re-assign a stack's number/name/systemCode/serves/pipe (`edit_stack`), delete stack
    * names (`delete_stacks`), set base-of-stack clearance checks (`set_stack_checks`),
@@ -1867,13 +2178,13 @@ export const plumbing = {
    * the schedule to routed pipe systems via `set_pipe_insulation`.
    */
   setInsulationSchedule(ctx: ScriptContext, spec: SetInsulationScheduleSpec): SetInsulationScheduleResult {
-    if (!spec || !Array.isArray(spec.rows) || spec.rows.length === 0) {
+    if (!spec || !isReadonlyArray(spec.rows) || spec.rows.length === 0) {
       throw new ScriptRunError(
         'plumbing.setInsulationSchedule requires a non-empty `rows` array, e.g. { rows: [{ systemKinds: ["domestic_hot_water"], belowNominal: units.in(1.5), thickness: units.in(1), material: "fiberglass" }], source: "IECC 2021" }.',
       );
     }
     for (const [idx, row] of spec.rows.entries()) {
-      if (!row || !Array.isArray(row.systemKinds) || row.systemKinds.length === 0) {
+      if (!row || !isReadonlyArray(row.systemKinds) || row.systemKinds.length === 0) {
         throw new ScriptRunError(`plumbing.setInsulationSchedule: rows[${idx}].systemKinds must be a non-empty array of pipe system kinds.`);
       }
       if (row.belowNominal === undefined || row.belowNominal === null) {
@@ -1979,8 +2290,7 @@ export const plumbing = {
         ...(opts.method ? { method: opts.method } : {}),
         ...(opts.elementId ? { element_id: opts.elementId } : {}),
       },
-      ...(opts.fuelGasEdition ? { fuelGasEdition: opts.fuelGasEdition } : {}),
-      ...(opts.state ? { state: opts.state } : {}),
+      ...codeEditions(opts),
     });
 
     if (!res.ok) {
@@ -2028,8 +2338,7 @@ export const plumbing = {
     const sizing = ctx.calc({
       calc: "plumbing.size_system",
       inputs: { system_id: sys.id },
-      ...(opts.plumbingEdition ? { plumbingEdition: opts.plumbingEdition } : {}),
-      ...(opts.state ? { state: opts.state } : {}),
+      ...codeEditions(opts),
     });
 
     const hydraulics = ctx.calc({
@@ -2092,8 +2401,7 @@ export const plumbing = {
           ...(totalWsfu !== null ? { total_wsfu: totalWsfu } : {}),
           ...(designGpm !== null ? { design_gpm: designGpm } : {}),
         },
-        ...(opts.plumbingEdition ? { plumbingEdition: opts.plumbingEdition } : {}),
-        ...(opts.state ? { state: opts.state } : {}),
+        ...codeEditions(opts),
       });
       if (pr.ok) {
         const prDetail = asRecord(pr.run.detail);
@@ -2154,10 +2462,11 @@ export const plumbing = {
    * Returns the active plumbing code rule thresholds in effect for this model
    * (merging any `plumbing_settings.codeRules` project/jurisdiction overrides over
    * IPC 2021 / ASPE defaults: cleanout spacing & turn limits, wet/circuit/island/stack
-   * venting limits, water velocity & PRV caps, and minimum drain slopes).
+   * venting limits, trap to vent distances (Table 909.1), dry vent rise, air admittance
+   * valve limits, water velocity & PRV caps, and minimum drain slopes).
    */
   getCodeRules(ctx: ScriptContext): PlumbingCodeRulesResolved {
-    const existing = onWorking(ctx, "plumbing.getCodeRules", (m) => readProjectPlumbingSettingsEntry(m));
+    const existing = projectCodeSettings(ctx, "plumbing.getCodeRules");
     return resolveCodeRulesFromSettings(existing);
   },
 
@@ -2172,7 +2481,7 @@ export const plumbing = {
     if (!spec || typeof spec !== "object") {
       throw new ScriptRunError("plumbing.configureCodeRules requires a configuration object (e.g. { codeBasis: 'UPC 2021', cleanouts: { maxDirectionChangeDeg: 135 } }).");
     }
-    const existing = onWorking(ctx, "plumbing.configureCodeRules", (m) => readProjectPlumbingSettingsEntry(m));
+    const existing = projectCodeSettings(ctx, "plumbing.configureCodeRules");
     const prevRules = spec.reset === true ? {} : (asRecord(existing?.codeRules) ?? {});
     const prevCo = asRecord(prevRules.cleanouts) ?? {};
     const prevVe = asRecord(prevRules.venting) ?? {};
@@ -2187,8 +2496,11 @@ export const plumbing = {
             ...(spec.cleanouts.maxSpacingSmallDrainFt !== undefined ? { maxSpacingSmallDrainFt: spec.cleanouts.maxSpacingSmallDrainFt } : {}),
             ...(spec.cleanouts.spacingBySize !== undefined ? { spacingBySize: [...spec.cleanouts.spacingBySize] } : {}),
             ...(spec.cleanouts.maxDirectionChangeDeg !== undefined ? { maxDirectionChangeDeg: spec.cleanouts.maxDirectionChangeDeg } : {}),
+            ...(spec.cleanouts.directionChangeRunFt !== undefined ? { directionChangeRunFt: spec.cleanouts.directionChangeRunFt } : {}),
             ...(spec.cleanouts.requireAtStackBase !== undefined ? { requireAtStackBase: spec.cleanouts.requireAtStackBase } : {}),
+            ...(spec.cleanouts.requireAtUpperEnd !== undefined ? { requireAtUpperEnd: spec.cleanouts.requireAtUpperEnd } : {}),
             ...(spec.cleanouts.requireAtBuildingExit !== undefined ? { requireAtBuildingExit: spec.cleanouts.requireAtBuildingExit } : {}),
+            ...(spec.cleanouts.creditEquivalents !== undefined ? { creditEquivalents: spec.cleanouts.creditEquivalents } : {}),
             ...(spec.cleanouts.existingClearanceFt !== undefined ? { existingClearanceFt: spec.cleanouts.existingClearanceFt } : {}),
           }
         : {}),
@@ -2213,6 +2525,8 @@ export const plumbing = {
             ...(spec.venting.islandVentRequireCleanout !== undefined ? { islandVentRequireCleanout: spec.venting.islandVentRequireCleanout } : {}),
             ...(spec.venting.stackVentMaxStories !== undefined ? { stackVentMaxStories: spec.venting.stackVentMaxStories } : {}),
             ...(spec.venting.stackVentMaxDfu !== undefined ? { stackVentMaxDfu: spec.venting.stackVentMaxDfu } : {}),
+            ...(spec.venting.trapToVentMaxFtByTrapIn !== undefined ? { trapToVentMaxFtByTrapIn: { ...spec.venting.trapToVentMaxFtByTrapIn } } : {}),
+            ...Object.fromEntries([...VENTING_NUMBER_KEYS, ...VENTING_BOOLEAN_KEYS].flatMap((k) => (spec.venting?.[k] !== undefined ? [[k, spec.venting[k]]] : []))),
           }
         : {}),
     };
@@ -2522,6 +2836,55 @@ export const plumbing = {
     };
   },
 
+  /** Read one constant-section pipe in an explicitly bound direction. Positive means falling downstream. */
+  drainFall(ctx: ScriptContext, spec: DrainFallSpec): DrainFallReport {
+    if (!spec || typeof spec.segment !== "string" || !spec.segment.trim() ||
+        !((spec.upstream === "start" && spec.downstream === "end") || (spec.upstream === "end" && spec.downstream === "start"))) {
+      throw new ScriptRunError("plumbing.drainFall needs a pipe segment and opposite upstream and downstream endpoints (start and end).");
+    }
+    const design = readFallBasis(spec.design, "design");
+    const minimum = readFallBasis(spec.minimum, "minimum");
+    return onWorking(ctx, "plumbing.drainFall", (model): DrainFallReport => {
+      const pipe = model.elements[spec.segment];
+      if (pipe?.kind !== "run_segment" || pipe.domain !== "pipe" || pipe.size.shape !== "pipe") {
+        throw new ScriptRunError(`Read a pipe segment for plumbing.drainFall. Check ${spec.segment} and include run_segment in reads.kinds.`);
+      }
+      const fall = compareDrainFall(pipe[spec.upstream], pipe[spec.downstream], design, minimum);
+      if (!fall) throw new ScriptRunError("The pipe endpoints must have finite coordinates.");
+      return { segment: pipe.id, upstream: spec.upstream, downstream: spec.downstream, ...fall };
+    });
+  },
+
+  /**
+   * Required plumbing fixtures from an occupant load, against the fixture table the person supplies, compared with
+   * the fixtures modelled (idea 52). The kit ships no code table: `table` carries its rows and where they come from,
+   * and the result repeats that source. A group no connection type is mapped to is unknown, never zero; a load that
+   * can't be read is unknown, never a pass. Read-only; needs `reads: { all: true }`.
+   */
+  requiredFixtures(ctx: ScriptContext, spec: RequiredFixturesSpec): RequiredFixturesResult {
+    return onCompleteWorking(ctx, "plumbing.requiredFixtures", (m) => {
+      try {
+        return requiredFixturesOf(m, spec);
+      } catch (error) {
+        if (error instanceof RangeError) throw new ScriptRunError(error.message);
+        throw error;
+      }
+    }, "plumbing.requiredFixtures counts fixtures and spaces in the active phase, so it needs reads: { all: true }.");
+  },
+  /**
+   * Domestic water and sewer demand for a utility service-availability letter
+   * (`plumbing.service_demand`): a unit mix (`{ "1BR": 120, "2BR": 80 }`, or the
+   * model's unit spaces) and amenities give total fixture units, peak gpm on a
+   * demand curve, average-day gpd, the meter and service size, and sewer average
+   * gpd by bedroom and use with the peak factor and peak flow. Every rate has a
+   * cited default and an override (the utility's rates govern). With `table`, a
+   * "Utility demand summary" static table is placed on a sheet. Preliminary, for
+   * coordination. The script reads `calc: ["plumbing.service_demand"]`.
+   */
+  serviceDemand(ctx: ScriptContext, spec: ServiceDemandSpec): ServiceDemandReport {
+    return serviceDemand(ctx, spec);
+  },
+
   /**
    * Audits every gravity drainage branch reaching one or all sewer connections /
    * gravity outfalls (`plumbing.outfall_audit`): checks pipe slope toward the
@@ -2538,8 +2901,7 @@ export const plumbing = {
     const res = ctx.calc({
       calc: "plumbing.outfall_audit",
       inputs: opts.outfall ? { outfall_id: opts.outfall } : {},
-      ...(opts.plumbingEdition ? { plumbingEdition: opts.plumbingEdition } : {}),
-      ...(opts.state ? { state: opts.state } : {}),
+      ...codeEditions(opts),
     });
     const detail = res.ok ? asRecord(res.run.detail) : null;
     const rawOutfalls = Array.isArray(detail?.outfalls) ? detail.outfalls : [];
@@ -2616,6 +2978,7 @@ export interface OutfallReportOptions {
   /** Specific gravity outfall / sewer manhole element id or mark (omit to audit all outfalls). */
   readonly outfall?: string;
   readonly plumbingEdition?: string;
+  readonly plumbing_edition?: string;
   readonly state?: string;
 }
 

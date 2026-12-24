@@ -1,6 +1,6 @@
 import { networkOf } from "./network";
-import { isSource, partNode, runNeighbours, type RunGraphNode } from "./routing/derive";
-import { len3, sub3 } from "./routing/geometry";
+import { isSourceNode, partNode, runNeighbours, type RunGraphNode } from "./routing/derive";
+import { segmentAxisLengthMm } from "./routing/geometry";
 import { sameSize } from "./routing/rules";
 import { RUN_DOMAINS, type RunDomain } from "./routing/types";
 import type { BimElement, ElementId, ModelState } from "./types";
@@ -80,11 +80,7 @@ function routedGraph(elements: Elements, el: BimElement): Graph | null {
     },
     root: (nodes) => {
       const sorted = [...nodes].sort();
-      const source = sorted.find((n) => {
-        if (!n.includes("#")) return false;
-        const part = elements[idOfNode(n)];
-        return part?.kind === "part" && isSource(elements, part);
-      });
+      const source = sorted.find((n) => isSourceNode(elements, n));
       return source ?? sorted.find((n) => !n.includes("#")) ?? sorted[0];
     },
     sameStretch: (a, b) => {
@@ -380,7 +376,7 @@ export function scopeSummary(model: Pick<ModelState, "elements">, ids: readonly 
     switch (el.kind) {
       case "run_segment":
         segments += 1;
-        lengthMm += len3(sub3(el.end, el.start));
+        lengthMm += segmentAxisLengthMm(el);
         domains.add(el.domain);
         systems.add(el.systemId);
         take(el.flow);

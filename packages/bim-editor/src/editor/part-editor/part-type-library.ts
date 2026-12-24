@@ -1,4 +1,4 @@
-import { partTypeDefinitionSchema } from '@permitzip/bim-kernel'
+import { partTypeDefinitionSchema, partWithoutPictures, type PartTypeDefinition } from '@permitzip/bim-kernel'
 import type { EditorDataAnswer, EditorDataHost, EditorPartPublishRequest } from '@permitzip/bim-editor-host'
 import { unavailableWords } from '@permitzip/bim-editor/host/unavailable'
 import { confirmedPartPublish, isPartPublishRefusal, type LibraryPartTypeEntry } from '../../contracts/bim/firm-part-versions'
@@ -21,6 +21,11 @@ async function bodyOf(res: EditorDataAnswer, what: string): Promise<unknown> {
     console.error(`[part-type-library] ${what}: the answer wasn't JSON`, err)
     return null
   })
+}
+
+export async function libraryErrorText(res: EditorDataAnswer): Promise<string> {
+  const body = await bodyOf(res, 'read library error')
+  return isRecord(body) && typeof body.error === 'string' ? body.error : `HTTP ${res.status}`
 }
 
 function isEntry(v: unknown): v is LibraryPartTypeEntry {
@@ -56,8 +61,9 @@ export async function fetchLibraryPartTypesFrom(port: LibraryPort): Promise<{ re
   return { canPublish: body.canPublish === true, partTypes }
 }
 
-export async function publishPartTypeFrom(port: LibraryPort, definition: unknown, baseRevision?: number, requestId?: string): Promise<PublishAnswer> {
+export async function publishPartTypeFrom(port: LibraryPort, whole: PartTypeDefinition, baseRevision?: number, requestId?: string): Promise<PublishAnswer> {
   if (!port) return { ok: false, message: unavailableWords('Publishing to the firm library') }
+  const { definition } = partWithoutPictures(whole)
   let request: EditorPartPublishRequest | undefined
   let res: EditorDataAnswer
   if (port.publishPartTypeAtRevision) {

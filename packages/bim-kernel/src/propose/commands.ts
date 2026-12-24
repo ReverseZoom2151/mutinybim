@@ -3,7 +3,8 @@ import { guard, type ExecuteResult } from "../command-core";
 import { executeSteps } from "../commands/batch";
 import { executePartCommand, type PartCommand } from "../part-commands";
 import { paramValueSchema, partTypeDefinitionSchema } from "../parts";
-import type { ModelState } from "../types";
+import { MARK_MAX_LENGTH, type ModelState } from "../types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Accepting a proposal: the devices the engineer kept, placed as one edit
@@ -15,7 +16,7 @@ import type { ModelState } from "../types";
 
 export const MAX_PLACE_DEVICES = 500;
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2Schema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
 const PARAM_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
@@ -39,7 +40,7 @@ export const proposeCommandSchemas = [
               rotationDeg: z.number().finite().min(-3600).max(3600).optional(),
               offsetMm: z.number().finite().min(-100_000).max(100_000).optional(),
               zone: z.string().min(1).max(40).optional(),
-              mark: z.string().max(40).optional(),
+              mark: z.string().max(MARK_MAX_LENGTH).optional(),
               values: z.record(z.string().regex(PARAM_NAME), paramValueSchema).optional(),
             })
             .strict(),

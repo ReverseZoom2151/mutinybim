@@ -1,7 +1,9 @@
 import {
   elementsOfKind,
   findLevelByName,
+  openingSillMm,
   parseHexColor,
+  pointInPolygon2D,
   resolveElementMaterial,
   type BimElement,
   type Ceiling,
@@ -13,8 +15,9 @@ import {
   type Slab,
   type Vec2,
   type Wall,
+  materialStatesSurface,
 } from "@permitzip/bim-kernel";
-import { collectLuminaires, collectModelSpaces } from "./calc";
+import { collectLuminaires, collectModelSpaces, emitsNormalLight } from "./calc";
 import { isGlazingMaterial, materialReflectance, materialTransmittance } from "./materials";
 import { DEFAULT_BATTERY_90MIN_DERATE } from "./parameters";
 import { extractStairs3D } from "./stairs";
@@ -97,7 +100,8 @@ export function radianceGlassTransmissivity(tVis: number): number {
 
 function rgbReflectanceFromMaterial(mat: MaterialDef | null, fallbackRho: number): readonly [number, number, number] {
   const targetRho = materialReflectance(mat, fallbackRho);
-  const rgb = mat ? parseHexColor(mat.color) : null;
+  // A colour shown only for display tints nothing: the surface stays a neutral grey of its reflectance.
+  const rgb = materialStatesSurface(mat) ? parseHexColor(mat.color) : null;
   if (rgb === null) return [targetRho, targetRho, targetRho];
   const r = srgbToLinear((rgb >> 16) & 0xff);
   const g = srgbToLinear((rgb >> 8) & 0xff);
@@ -143,18 +147,6 @@ function opKindIsWindow(op: Opening): boolean {
   return op.openingType === "window";
 }
 
-function pointInPolygon2D(px: number, py: number, poly: readonly Vec2[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
-
 /**
  * Export a MutinyBIM `ModelState` into standard LBNL Radiance `.rad`, `.ies`, and `.pts` text files.
  */
@@ -167,7 +159,9 @@ export function exportRadianceScene(
 
   // Material registry collector
   const emittedMaterials = new Map<string, string>();
-  const registerMaterial = (mat: MaterialDef | null, fallbackId: string, fallbackRho: number, forceGlazingTVis?: number): string => {
+  const registerMaterial = (given: MaterialDef | null, fallbackId: string, fallbackRho: number, forceGlazingTVis?: number): string => {
+    // An opaque colour shown only for display is no surface: the element's own default surface stands, as with none.
+    const mat = given && forceGlazingTVis === undefined && !isGlazingMaterial(given) && !materialStatesSurface(given) ? null : given;
     const id = sanitizeId(mat?.id ?? fallbackId);
     if (emittedMaterials.has(id)) return id;
 
@@ -225,8 +219,8 @@ export function exportRadianceScene(
         const halfW = Math.max(100, op.width * 0.5);
         const s0 = Math.max(0, op.offset - halfW);
         const s1 = Math.min(len, op.offset + halfW);
-        const sillVal = op.values?.["opening.sill_mm"] ?? op.values?.["arch.sill_height"] ?? op.values?.sill_height;
-        const sillMm = typeof sillVal === "number" && Number.isFinite(sillVal) ? sillVal : op.openingType === "window" ? 900 : 0;
+        // The kernel's one sill (instance, else type, else the default), as the hole, 3D and energy read it.
+        const sillMm = openingSillMm(op, model.elements);
         const oz0 = z0 + sillMm;
         const oz1 = Math.min(z1, oz0 + Math.max(100, op.height));
         return { op, s0, s1, oz0, oz1 };
@@ -403,6 +397,7 @@ export function exportRadianceScene(
   if (options.includeLuminaires !== false) {
     const lums = collectLuminaires(model, DEFAULT_BATTERY_90MIN_DERATE);
     for (const lum of lums) {
+      if (!emitsNormalLight(lum)) continue;
       luminaireCount++;
       const profileKey = sanitizeId(lum.photo.profileId || lum.id);
       const iesFilename = `${profileKey}.ies`;

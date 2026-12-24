@@ -24,6 +24,7 @@ describe("level planes in 3D", () => {
 
   it("labels a level below project zero with its sign", () => {
     expect(levelPlaneLayout([{ id: "b", name: "Basement", elevationMm: -10 * FT }], EXTENT)[0]!.text).toBe(`Basement  -10'-0"`);
+    expect(levelPlaneLayout([{ id: "m", name: "Mezzanine", elevationMm: 8 * FT + 5.0625 * 25.4 }], EXTENT)[0]!.text).toBe(`Mezzanine  8'-5 1/16"`);
   });
 
   it("builds one outline and one label per level, hides with the toggle, and frees them on dispose", () => {
@@ -109,6 +110,7 @@ describe("ModelViewer3D lens angle and settled notifications", () => {
       perspective,
       orthoView,
       cameraListeners,
+      resizeListeners: new Set<() => void>(),
       cameraSettledListeners,
       fovDirty: false,
       orbitPointPinned: false,
@@ -123,6 +125,35 @@ describe("ModelViewer3D lens angle and settled notifications", () => {
     });
     return { stub, perspective, orthoView, callOrder };
   }
+
+  it("updates projections after a stationary resize without reporting camera motion", () => {
+    const { stub, perspective, orthoView } = viewerStub();
+    const container = { clientWidth: 800, clientHeight: 400 };
+    Object.assign(stub, {
+      container,
+      renderer: { domElement: { style: {} }, setSize: jest.fn() },
+      ortho: new THREE.OrthographicCamera(-1, 1, 1, -1),
+    });
+    const moved = jest.fn();
+    const settled = jest.fn();
+    stub.onCameraChange(moved);
+    stub.onCameraSettled(settled);
+    const project = jest.fn(() => [perspective.aspect, orthoView.right, stub.canvasPointOf(0, 1000, 0)?.x]);
+    const off = stub.onProjectionChange(project);
+    const resize = () => (stub as unknown as { onContainerResize(): void }).onContainerResize();
+    resize();
+    container.clientWidth = 400;
+    resize();
+    expect(project.mock.results.map((r) => r.value)).toEqual([[2, 100, 400], [1, 50, 200]]);
+    expect(moved).not.toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
+    stub.setFovDeg(55);
+    expect(project).toHaveBeenCalledTimes(3);
+    off();
+    resize();
+    stub.setFovDeg(60);
+    expect(project).toHaveBeenCalledTimes(3);
+  });
 
   it("emits settled once after a drag gesture and immediately on direct setFovDeg calls", () => {
     const { stub } = viewerStub(45);

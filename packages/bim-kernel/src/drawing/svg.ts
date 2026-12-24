@@ -1,14 +1,15 @@
-import { smoothStrokeSvgPath } from "../annotation/markups";
+import { MARKUP_LABEL_COLOR, MARKUP_LABEL_FRAME_MM, smoothStrokeSvgPath } from "../annotation/markups";
+import { baselineDropMm } from "../annotation/text-layout";
 import { textBlockToSvg } from "../annotation/text-note";
 import { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot } from "./plan-graphics";
-import { TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
+import { TEXT_TONE_GREY, TONE_GREY, fillGrey, lineWidthMm, type SheetScene, type Tone } from "./sheet";
 
 export { collectConnectedSolidLineChain, detectCircularFill, detectSquareJunctionDot };
 
-function stroke(tone: Tone | undefined, color?: string): string {
+function stroke(tone: Tone | undefined, color?: string, greys: Record<Tone, number> = TONE_GREY): string {
   if (color && (!tone || tone === "ink")) return color;
   if (!tone || tone === "ink") return "#000";
-  const v = Math.round(TONE_GREY[tone] * 255).toString(16).padStart(2, "0");
+  const v = Math.round(greys[tone] * 255).toString(16).padStart(2, "0");
   return `#${v}${v}${v}`;
 }
 
@@ -20,7 +21,7 @@ function esc(text: string): string {
  * Render a sheet scene to SVG in paper millimetres. Same scene graph as the
  * PDF writer, so what the engineer sees is what prints.
  */
-export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: ReadonlySet<string>; readonly imageHref?: (fileId: string) => string | null; /** Every colour black, as a black-only plotter prints it. */ readonly monochrome?: boolean } = {}): string {
+export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: ReadonlySet<string>; readonly pdfPreview?: (itemId: string) => string | null; readonly imageHref?: (fileId: string) => string | null; /** Every colour black, as a black-only plotter prints it. */ readonly monochrome?: boolean } = {}): string {
   const parts: string[] = [];
   const ink = (color: string | undefined) => (opts.monochrome ? undefined : color);
   const fonts = new Map((scene.fonts ?? []).map((f) => [f.id, f]));
@@ -48,17 +49,38 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
     parts.push("</defs>");
   }
   // Pictures under the linework, as printed; one the host hasn't loaded yet shows as a labelled frame.
+  let pictureDefs = 0;
   for (const im of scene.images ?? []) {
-    const href = opts.imageHref?.(im.fileId) ?? null;
+    const href = im.pdf ? opts.pdfPreview?.(im.itemId) : im.uri ?? opts.imageHref?.(im.fileId) ?? null;
     const box = `x="${im.at.x.toFixed(2)}" y="${im.at.y.toFixed(2)}" width="${im.size.x.toFixed(2)}" height="${im.size.y.toFixed(2)}"`;
-    if (href) parts.push(`<image ${box} href="${esc(href)}" preserveAspectRatio="none" data-figure-id="${esc(im.itemId)}"/>`);
+    if (href && (im.corners || im.clip || im.opacity !== undefined || im.grayscale)) {
+      // A site aerial: turned with its plan, cut to the viewport's crop, screened and (halftone or a black-only print) greyed.
+      const n = ++pictureDefs;
+      const defs: string[] = [];
+      if (im.clip && im.clip.length >= 3) defs.push(`<clipPath id="pic-clip-${n}"><polygon points="${im.clip.map((q) => `${q.x.toFixed(2)},${q.y.toFixed(2)}`).join(" ")}"/></clipPath>`);
+      const grey = im.grayscale || opts.monochrome;
+      if (grey) defs.push(`<filter id="pic-grey-${n}" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>`);
+      const c = im.corners;
+      const place = c
+        ? `x="0" y="0" width="1" height="1" transform="matrix(${(c.tr.x - c.tl.x).toFixed(4)} ${(c.tr.y - c.tl.y).toFixed(4)} ${(c.bl.x - c.tl.x).toFixed(4)} ${(c.bl.y - c.tl.y).toFixed(4)} ${c.tl.x.toFixed(4)} ${c.tl.y.toFixed(4)})"`
+        : box;
+      const attrs = [
+        im.clip && im.clip.length >= 3 ? ` clip-path="url(#pic-clip-${n})"` : "",
+        im.opacity !== undefined && im.opacity < 1 ? ` opacity="${im.opacity.toFixed(3)}"` : "",
+      ].join("");
+      if (defs.length > 0) parts.push(`<defs>${defs.join("")}</defs>`);
+      parts.push(
+        `<g${attrs} data-figure-id="${esc(im.itemId)}"><image ${place} href="${esc(href)}" preserveAspectRatio="none"${grey ? ` filter="url(#pic-grey-${n})"` : ""}/></g>`,
+      );
+    } else if (href) parts.push(`<image ${box} href="${esc(href)}" preserveAspectRatio="none" data-figure-id="${esc(im.itemId)}"/>`);
     else
       parts.push(
         `<rect ${box} fill="none" stroke="#9ca3af" stroke-width="0.25" stroke-dasharray="1.5 1" data-figure-id="${esc(im.itemId)}"/>`,
-        `<text x="${(im.at.x + im.size.x / 2).toFixed(2)}" y="${(im.at.y + im.size.y / 2).toFixed(2)}" font-size="3" text-anchor="middle" fill="#6b7280">${esc(im.name)} (loading)</text>`,
+        `<text x="${(im.at.x + im.size.x / 2).toFixed(2)}" y="${(im.at.y + im.size.y / 2).toFixed(2)}" font-size="3" text-anchor="middle" fill="#6b7280">${esc(im.name)} ${im.pdf ? "(PDF page " + (im.pdf.originalPage ?? im.pdf.page) + ")" : "(loading)"}</text>`,
       );
   }
   const emitStroke = (p: Extract<SheetScene["primitives"][number], { kind: "stroke" }>) => {
+    if (!Number.isFinite(p.widthMm) || p.widthMm <= 0) return;
     const color = p.preserveColor ? (p.color ?? "#dc2626") : (ink(p.color) ?? "#000");
     const opacity = p.opacity !== undefined && p.opacity < 1 ? ` stroke-opacity="${p.opacity.toFixed(2)}"` : "";
     const fillOpacity = p.opacity !== undefined && p.opacity < 1 ? ` fill-opacity="${p.opacity.toFixed(2)}"` : "";
@@ -92,6 +114,8 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       overlayStrokes.push(p);
       continue;
     }
+    if ((p.kind === "line" || p.kind === "rect" || p.kind === "circle") && !(Number.isFinite(lineWidthMm(p)) && lineWidthMm(p) > 0)) continue;
+    if (p.kind === "stroke" && !(Number.isFinite(p.widthMm) && p.widthMm > 0)) continue;
     setClip(p.clipId);
     if (p.kind === "line") {
       const dot = detectSquareJunctionDot(scene.primitives, i, skipHidden);
@@ -139,8 +163,8 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
       const weight = face ? ` font-weight="${face.weight}"` : p.bold ? ' font-weight="bold"' : "";
       const styleAttr = p.italic ? ' font-style="italic"' : "";
       const safeHref = p.href && /^https?:\/\//i.test(p.href.trim()) ? p.href.trim() : null;
-      const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
-      const baselineY = p.vAlign === "middle" ? p.at.y + p.size * 0.35 : p.at.y;
+      const fill = safeHref && !opts.monochrome ? ' fill="#1d4ed8"' : p.tone && p.tone !== "ink" ? ` fill="${stroke(p.tone, undefined, TEXT_TONE_GREY)}"` : ink(p.color) ? ` fill="${ink(p.color)}"` : "";
+      const baselineY = p.at.y + baselineDropMm(p);
       const transform = p.rotate ? ` transform="rotate(${p.rotate.toFixed(2)} ${p.at.x.toFixed(2)} ${p.at.y.toFixed(2)})"` : "";
       if (p.mask && p.text.length > 0) {
         const padX = Math.max(0.45, p.size * 0.22);
@@ -175,6 +199,18 @@ export function sceneToSvg(scene: SheetScene, opts: { readonly hideNoteIds?: Rea
   }
   // Review markup strokes paint last so opaque text-block masks never hide human redlines.
   for (const s of overlayStrokes) emitStroke(s);
+  for (const { markupLabel: label } of overlayStrokes) {
+    for (const { from: a, to: b } of label?.leaders ?? []) {
+      parts.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${MARKUP_LABEL_COLOR}" stroke-width="${MARKUP_LABEL_FRAME_MM}" pointer-events="none"/>`);
+    }
+  }
+  for (const { markupLabel: label } of overlayStrokes) {
+    if (!label) continue;
+    const { at, width, height, lines, pad, step, fontSize } = label;
+    parts.push(`<g pointer-events="none" font-family="Courier,monospace" font-size="${fontSize}" fill="${MARKUP_LABEL_COLOR}" stroke="none"><rect x="${at.x}" y="${at.y}" width="${width}" height="${height}" fill="white" stroke="${MARKUP_LABEL_COLOR}" stroke-width="${MARKUP_LABEL_FRAME_MM}"/>`);
+    lines.forEach((line, i) => parts.push(`<text x="${at.x + pad}" y="${at.y + pad + fontSize + i * step}">${esc(line)}</text>`));
+    parts.push("</g>");
+  }
   parts.push("</svg>");
   return parts.join("");
 }

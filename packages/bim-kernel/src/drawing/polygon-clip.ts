@@ -1,3 +1,4 @@
+import { signedPolygonArea } from "../placement/area-pieces";
 import type { Vec2 } from "../types";
 
 /**
@@ -7,16 +8,7 @@ import type { Vec2 } from "../types";
 
 const EPS = 1e-6;
 
-/** Signed area (positive for CCW, negative for CW). */
-export function signedPolygonArea(poly: readonly Vec2[]): number {
-  let area = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    area += a.x * b.y - b.x * a.y;
-  }
-  return area / 2;
-}
+export { signedPolygonArea };
 
 /** Axis-aligned bounding box of a polygon, or null when empty. */
 export function polygonBounds(poly: readonly Vec2[]): { readonly min: Vec2; readonly max: Vec2 } | null {
@@ -200,10 +192,12 @@ function ensureCcw(poly: readonly Vec2[]): Vec2[] {
 
 /**
  * Triangulate a simple (possibly non-convex) polygon via ear clipping.
- * Returns CCW triangles; empty if degenerate.
+ * Returns CCW triangles; empty if degenerate. Drawing outlines normally
+ * drop tiny details. A solid cap must keep the original corners to meet
+ * its side faces, even on a very thin return.
  */
-export function triangulateSimplePolygon(poly: readonly Vec2[]): Array<[Vec2, Vec2, Vec2]> {
-  const verts = ensureCcw(poly);
+export function triangulateSimplePolygon(poly: readonly Vec2[], preserveCorners = false): Array<[Vec2, Vec2, Vec2]> {
+  const verts = preserveCorners ? (signedPolygonArea(poly) < 0 ? [...poly].reverse() : poly) : ensureCcw(poly);
   if (verts.length < 3) return [];
   const idx = verts.map((_, i) => i);
   const tris: Array<[Vec2, Vec2, Vec2]> = [];
@@ -245,21 +239,26 @@ export function triangulateSimplePolygon(poly: readonly Vec2[]): Array<[Vec2, Ve
   return tris;
 }
 
-/** Sutherland–Hodgman clip of `subject` against a CCW convex polygon `clip`. */
-export function clipPolygonToConvex(subject: readonly Vec2[], clip: readonly Vec2[]): Vec2[] {
+/** Clip against a CCW convex polygon, optionally moving each edge inward by `inset` in drawing units. */
+export function clipPolygonToConvex(subject: readonly Vec2[], clip: readonly Vec2[], inset = 0): Vec2[] {
   let out = [...subject];
   for (let i = 0; i < clip.length; i++) {
     if (out.length === 0) break;
     const e0 = clip[i]!;
     const e1 = clip[(i + 1) % clip.length]!;
+    // The cross product is signed distance times edge length.
+    const offset = inset === 0 ? 0 : inset * Math.hypot(e1.x - e0.x, e1.y - e0.y);
     const next: Vec2[] = [];
     for (let j = 0; j < out.length; j++) {
       const a = out[j]!;
       const b = out[(j + 1) % out.length]!;
-      const da = cross2(e0, e1, a);
-      const db = cross2(e0, e1, b);
+      const da = cross2(e0, e1, a) - offset;
+      const db = cross2(e0, e1, b) - offset;
       if (da >= -EPS) next.push(a);
       if ((da >= -EPS) !== (db >= -EPS)) {
+        // Tolerance can retain a nearby endpoint even though the entire
+        // segment lies outside. Its extension alone would meet the line.
+        if (da < 0 && db < 0) continue;
         const denom = da - db;
         if (Math.abs(denom) > 1e-12) {
           const t = da / denom;
@@ -359,4 +358,65 @@ export function clipPolygonToPieces(subject: readonly Vec2[], pieces: readonly C
     }
   }
   return results;
+}
+
+/**
+ * The uncovered part of a simple polygon as CCW triangles and trapezoids.
+ * Cuts may touch one another and the outline. They must not overlap or
+ * extend outside it. Return null instead of repairing ambiguous geometry.
+ * Unlike a triangulated ring with holes, this handles shared edges too.
+ */
+export function uncoveredPolygonPieces(outline: readonly Vec2[], cuts: readonly (readonly Vec2[])[]): Vec2[][] | null {
+  type Edge = { low: Vec2; high: Vec2 };
+  const starts = new Map<number, Edge[]>();
+  const stops = new Set<number>();
+  for (const ring of [outline, ...cuts]) {
+    if (ring.length < 3) return null;
+    let prev = ring.at(-1);
+    if (!prev) return null;
+    for (const point of ring) {
+      if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+      stops.add(point.y);
+      if (point.y !== prev.y) {
+        const [low, high] = point.y < prev.y ? [point, prev] : [prev, point];
+        const edges = starts.get(low.y) ?? [];
+        edges.push({ low, high });
+        starts.set(low.y, edges);
+      }
+      prev = point;
+    }
+  }
+  const pieces: Vec2[][] = [];
+  const xAt = ({ low, high }: Edge, y: number) => low.x + ((high.x - low.x) * (y - low.y)) / (high.y - low.y);
+  // Between consecutive vertex levels all edge orders are fixed. Taking
+  // alternating spans subtracts each covered interval regardless of winding.
+  let active: Edge[] = [];
+  let y0: number | undefined;
+  for (const y1 of [...stops].sort((a, b) => a - b)) {
+    if (y0 !== undefined) {
+      const bottom = y0;
+      const xs = active.map((e) => ({ lo: xAt(e, bottom), hi: xAt(e, y1) })).sort((a, b) => (a.lo + a.hi) - (b.lo + b.hi));
+      if (xs.length % 2) return null;
+      for (let i = 1; i < xs.length; i++) {
+        const l = xs[i - 1];
+        const r = xs[i];
+        if (!l || !r || l.lo > r.lo + EPS || l.hi > r.hi + EPS) return null;
+        if (i % 2 === 0) continue;
+        const piece = [{ x: l.lo, y: bottom }];
+        if (r.lo > l.lo + EPS) piece.push({ x: r.lo, y: bottom });
+        piece.push({ x: r.hi, y: y1 });
+        if (r.hi > l.hi + EPS) piece.push({ x: l.hi, y: y1 });
+        if (piece.length > 2) pieces.push(piece);
+      }
+    }
+    active = active.filter((e) => e.high.y > y1);
+    active.push(...(starts.get(y1) ?? []));
+    y0 = y1;
+  }
+  // Even-odd spans would add back overlaps or include an exterior cut.
+  // Reject either case by requiring conservation of the original area.
+  const area = Math.abs(signedPolygonArea(outline));
+  const covered = cuts.reduce((sum, ring) => sum + Math.abs(signedPolygonArea(ring)), 0);
+  const remaining = pieces.reduce((sum, ring) => sum + signedPolygonArea(ring), 0);
+  return area > EPS && Math.abs(covered + remaining - area) <= Math.max(EPS, area * 1e-10) ? pieces : null;
 }

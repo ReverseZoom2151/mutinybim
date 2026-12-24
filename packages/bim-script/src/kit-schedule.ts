@@ -3,16 +3,21 @@ import {
   computeGanttSchedule,
   constructionStages,
   organizationOf,
+  plannedProgressAt,
+  plannedPhaseAt,
+  plannedStageDates,
+  plannedStageStatesAt,
   previewStageCascadeShift,
   stageMembersOf,
   type CascadeShiftPreview,
   type ConstructionStageBody,
-  type GanttScheduleAnalysis,
+  type GanttScheduleAnalysis as KernelGanttScheduleAnalysis,
+  type PlannedStageState,
   type StageDependency,
   type StageSegment,
 } from "@permitzip/bim-kernel";
 import type { ScriptContext } from "./context";
-import { onWorking } from "./working";
+import { onWorking, sliceOf } from "./working";
 
 export interface ScheduleStageSummary {
   readonly id: string;
@@ -28,6 +33,8 @@ export interface ScheduleStageSummary {
   readonly dependencies: readonly StageDependency[];
   readonly segments: readonly StageSegment[];
   readonly elementCount: number;
+  /** With `stages(ctx, { on })`: what the schedule plans for this stage on that date. Absent for a stage without both planned dates. */
+  readonly plannedState?: PlannedStageState;
 }
 
 export interface AddScheduleStageSpec {
@@ -64,8 +71,32 @@ export interface EditScheduleStagePatch {
 }
 
 export interface AnalyzeGanttOptions {
+  /** The status date to report (ISO `YYYY-MM-DD`). Absent: 35% through the planned span, else null. */
   readonly dataDate?: string;
 }
+
+/** Where `analyzeGantt`'s data date came from: the option, the planned span, or nowhere (nothing is scheduled). */
+export type GanttDataDateSource = "supplied" | "planned_span" | "none";
+
+/**
+ * The CPM analysis as a script reads it. `dataDate` is the `dataDate` option
+ * when given, else 35% through the stages' planned span, else null when no
+ * stage has dates. The kit never reads the system clock, so the same script,
+ * values and slice give the same report on any day. The data date is only
+ * reported back: it feeds nothing in the critical path, float or variance.
+ */
+export interface GanttScheduleAnalysis extends Omit<KernelGanttScheduleAnalysis, "dataDate"> {
+  readonly dataDate: string | null;
+  readonly dataDateSource: GanttDataDateSource;
+}
+
+/**
+ * Stands in for the data date while the kernel analyses a schedule with no
+ * date given, so the kernel never falls back to the clock. Never returned:
+ * it is replaced by the planned-span date or by null before the result leaves
+ * the kit.
+ */
+const PLACEHOLDER_DATA_DATE = "2000-01-01";
 
 /**
  * 4D Construction Schedule & Gantt kit: stages, zero-day milestones, FS/SS/FF/SF dependencies with
@@ -73,11 +104,25 @@ export interface AnalyzeGanttOptions {
  * cascading date-shift previews. Every edit writes clean kernel `construction_stage` commands.
  */
 export const schedule = {
-  /** List all construction stages and milestones in sequence order with element counts and CPM metadata. */
-  stages(ctx: ScriptContext): readonly ScheduleStageSummary[] {
+  /** Planned playback dates, element states and the optional phase link. Does not change the view. */
+  playback(ctx: ScriptContext, on: string) {
+    return onWorking(ctx, "schedule.playback", (model) => {
+      const { date, elementIds, undatedStageIds } = plannedProgressAt(model.elements, on);
+      return { date, completeRead: sliceOf(ctx)?.complete === true, dates: plannedStageDates(model.elements), linkedPhase: plannedPhaseAt(model, on), elementIds, undatedStageIds };
+    });
+  },
+
+  /**
+   * List all construction stages and milestones in sequence order with element counts and CPM metadata.
+   * With `on` (YYYY-MM-DD), each dated stage also says what the schedule plans for it that day
+   * (`plannedState`: not-started, in-progress or complete), as the editor's 4D playback shows it.
+   * Planned dates only: it never reports what was built on site.
+   */
+  stages(ctx: ScriptContext, options: { readonly on?: string } = {}): readonly ScheduleStageSummary[] {
     return onWorking(ctx, "schedule.stages", (model) => {
       const list = constructionStages(model.elements);
       const members = stageMembersOf(model.elements);
+      const planned = options.on === undefined ? null : plannedStageStatesAt(list, options.on);
       return list.map((s) => ({
         id: String(s.id),
         name: s.stage.name,
@@ -92,6 +137,7 @@ export const schedule = {
         dependencies: s.stage.dependencies ?? [],
         segments: s.stage.segments ?? [],
         elementCount: members.byStage.get(s.id)?.size ?? 0,
+        ...(planned?.has(String(s.id)) ? { plannedState: planned.get(String(s.id)) } : {}),
       }));
     });
   },
@@ -177,7 +223,10 @@ export const schedule = {
     return preview;
   },
 
-  /** Run the kernel Critical Path Method (CPM), float, baseline variance, WBS phase rollup, and violation analysis. */
+  /**
+   * Run the kernel Critical Path Method (CPM), float, baseline variance, WBS phase rollup, and violation analysis.
+   * `dataDate`: the option, else 35% through the planned span, else null with `dataDateSource: "none"`; never the clock.
+   */
   analyzeGantt(ctx: ScriptContext, options: AnalyzeGanttOptions = {}): GanttScheduleAnalysis {
     return onWorking(ctx, "schedule.analyzeGantt", (model) => {
       const list = constructionStages(model.elements);
@@ -187,11 +236,12 @@ export const schedule = {
       for (const [sid, set] of members.byStage.entries()) {
         elementCounts.set(String(sid), set.size);
       }
-      return computeGanttSchedule(list, {
-        ...(options.dataDate ? { dataDate: options.dataDate } : {}),
-        elementCounts,
-        phases: org.phases.map((p) => ({ id: String(p.id), name: p.entry.name })),
-      });
+      const base = { elementCounts, phases: org.phases.map((p) => ({ id: String(p.id), name: p.entry.name })) };
+      if (options.dataDate) return { ...computeGanttSchedule(list, { ...base, dataDate: options.dataDate }), dataDateSource: "supplied" as const };
+      // Without a date the kernel would take today's: run it on a placeholder, then report the planned-span date, or null when nothing is scheduled.
+      const probe = computeGanttSchedule(list, { ...base, dataDate: PLACEHOLDER_DATA_DATE });
+      if (probe.projectStart === null) return { ...probe, dataDate: null, dataDateSource: "none" as const };
+      return { ...computeGanttSchedule(list, base), dataDateSource: "planned_span" as const };
     });
   },
 
@@ -201,4 +251,4 @@ export const schedule = {
   },
 } as const;
 
-export type { CascadeShiftPreview, ConstructionStageBody, GanttScheduleAnalysis, StageDependency, StageSegment };
+export type { CascadeShiftPreview, ConstructionStageBody, PlannedStageState, StageDependency, StageSegment };

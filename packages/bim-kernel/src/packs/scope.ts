@@ -11,21 +11,26 @@
  * Outside any scope the built-in set is in force, which is exactly the
  * behaviour before packs existed.
  */
-import { BUILTIN_PACK_SET, type PackSet } from "./set";
+import { BUILTIN_PACK_SET, packScopeEpoch, type PackSet } from "./set";
 import type { ModelState } from "../types";
 
 let current: PackSet | null = null;
+// Non-null only while a model-aware reader chose its default scope.
+let defaultModel: ModelPackState | null = null;
 const byModel = new Map<string, PackSet>();
 
 function isThenable(value: unknown): boolean {
   return typeof value === "object" && value !== null && "then" in value && typeof (value as { then: unknown }).then === "function";
 }
 
-/** Run `fn` with `set` in force; `null` keeps whatever is in force now. */
-export function withPackSet<R>(set: PackSet | null | undefined, fn: () => R): R {
-  if (!set || set === current) return fn();
+function inScope<R>(set: PackSet | null | undefined, model: ModelPackState | null, fn: () => R): R {
+  if (!set || (set === current && model === defaultModel)) return fn();
   const previous = current;
+  const previousModel = defaultModel;
+  const changedSet = set !== previous;
   current = set;
+  defaultModel = model;
+  if (changedSet) packScopeEpoch.value++;
   try {
     const result = fn();
     if (isThenable(result)) {
@@ -36,7 +41,14 @@ export function withPackSet<R>(set: PackSet | null | undefined, fn: () => R): R 
     return result;
   } finally {
     current = previous;
+    defaultModel = previousModel;
+    if (changedSet) packScopeEpoch.value++;
   }
+}
+
+/** Run `fn` with `set` in force; `null` keeps whatever is in force now. */
+export function withPackSet<R>(set: PackSet | null | undefined, fn: () => R): R {
+  return inScope(set, null, fn);
 }
 
 /** The set in force: the innermost scope's, else built-ins only. */
@@ -101,4 +113,16 @@ export function modelStatePackSet(model: ModelPackState): PackSet | null {
  */
 export function withModelStatePacks<R>(model: ModelPackState, fn: () => R): R {
   return withPackSet(modelStatePackSet(model), fn);
+}
+
+/**
+ * Use the model's effective packs for a standalone reader. An explicit
+ * caller scope (including built-ins only) wins; it may be narrower than
+ * the model's. A nested default read of a different model resolves its
+ * own set, so implicit reads do not inherit each other's add-ons.
+ */
+export function withDefaultModelStatePacks<R>(model: ModelPackState, fn: () => R): R {
+  if ((current && !defaultModel) || model === defaultModel) return fn();
+  const set = modelStatePackSet(model);
+  return inScope(set ?? (current ? BUILTIN_PACK_SET : null), model, fn);
 }

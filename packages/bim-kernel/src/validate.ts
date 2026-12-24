@@ -1,7 +1,7 @@
 import { fineLengthText, lengthText, unitSystemOf, type UnitSystem } from "./display-units";
 import { lineJoinRow } from "./joins/contract";
 import { distance, planWidth } from "./geometry";
-import { KernelError, anchorOf, connectorPointUnlessKept, wallLength } from "./model";
+import { KernelError, OPENING_FILL_OFFSET_KEY, anchorOf, connectorPointUnlessKept, wallLength } from "./model";
 import { deriveNetwork, establishedFacts, factsPackSet, knownConsistent, knownIssues, knownNetworkOf, knownValid, markKnownIssues, networkOf, registerColdFacts, registerFactsTranslation, sameTopology, sortBy, type NetworkIndex } from "./network";
 import { buildLedger, carryPointReads, detachedPointIndex, hasPointReads, hasUsablePointReads, installPointIndex, noteColdPass, recordInto, seedSparseLedger, settlePointReads, updateLedger, validLedger, withoutPackSetRecorder, type DetachedPointIndex, type Ledger, type UnitChecks } from "./validate-ledger";
 import { registerRevisionCarry } from "./revision-carry";
@@ -15,7 +15,10 @@ import { elementKindTable } from "./registry/element-kind-point";
 import { connectorEndsTable, type ConnectorEndsTable } from "./kinds/ends";
 import { hostedAt, type HostedAt } from "./kinds/hosted";
 import { storedField } from "./kinds";
-import { elementSlots, elementsOfKind } from "./store";
+import { finishSteps, type Steps } from "./steps";
+import { timedWork } from "./work-clock";
+import { elementCount, elementSlots, elementsOfKind } from "./store";
+import { instancesOfChangedPartTypes } from "./elements/types";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState, type PartInstance, type Profile } from "./types";
 import type { KernelErrorCode } from "./model";
 import { instanceValueIssues, partTypeIssues, partValuesIssue, type PartTypeDefinition } from "./parts";
@@ -24,6 +27,7 @@ import { canonicalJson } from "./canonical";
 import { routingIssues, routingNeighbours } from "./routing/validate";
 import { serviceIssues } from "./connections/validate";
 import { serviceNeighbours } from "./connections/model";
+import { serviceLinksByRun } from "./connections/realized";
 
 export interface ValidationIssue {
   readonly code: KernelErrorCode;
@@ -95,6 +99,10 @@ function buildingIssues(el: BimElement, issues: ValidationIssue[], get: ElementL
       return;
     }
     case "opening": {
+      const across = el.values?.[OPENING_FILL_OFFSET_KEY];
+      if (across !== undefined && (typeof across !== "number" || !Number.isFinite(across))) {
+        issues.push({ code: "invalid_value", message: "The distance across the host must be a signed length in millimetres", elementIds: [el.id] });
+      }
       const host = get(el.hostId);
       if (!host || (host.kind !== "wall" && !lineJoinRow(host.kind))) {
         missing(issues, el, el.hostId, "is hosted on");
@@ -252,15 +260,21 @@ function spacingIssues(model: ModelState, hostId: ElementId, taps: readonly { id
  * (prediction), on the sequencer (commit) and in workers.
  */
 export function validateModel(model: ModelState): ValidationIssue[] {
+  return timedWork("model checks", elementCount(model.elements), () => finishSteps(validateModelSteps(model)));
+}
+
+/** `validateModel`, one connection or element a step. */
+export function* validateModelSteps(model: ModelState): Steps<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
   // The index already resolved every connection end to a slot: read the ends by slot, not by id.
   const net = networkOf(model);
   const read = net.readerFor(model.elements);
-  model.connections.forEach((c, pos) => {
+  for (const [pos, c] of model.connections.entries()) {
     const a = net.endSlot(pos, "a");
     const b = net.endSlot(pos, "b");
     connectionIssues(model, c, issues, a < 0 ? undefined : read(a), b < 0 ? undefined : read(b));
-  });
+    yield;
+  }
 
   const tapsByHost = new Map<ElementId, { id: ElementId; s: number }[]>();
   const slots = elementSlots(model.elements);
@@ -270,6 +284,7 @@ export function validateModel(model: ModelState): ValidationIssue[] {
     const el = slots.at(slot);
     if (!el) continue;
     const hostId = elementIssues(model, el, issues, get, undefined, ends);
+    yield;
     const at = hostId === null ? null : placedOf(el, ends);
     if (hostId === null || at === null) continue;
     const list = tapsByHost.get(hostId) ?? [];
@@ -352,7 +367,11 @@ interface PointReadsJob {
   readonly hostSeen: Uint8Array;
 }
 
-let pointReadsJob: PointReadsJob | null = null;
+// Independent branch sequencers time-slice these jobs in the same process.
+// A single shared cursor would restart on each switch and never finish.
+// Key by the record already tracked by pointReadsWanted so that old heads
+// can be collected even when their last slice was abandoned.
+const pointReadsJobs = new WeakMap<object, PointReadsJob>();
 
 /** True when `model`'s record waits for its point index (`buildPointReads` has work to do). */
 export function pointReadsPending(model: ModelState): boolean {
@@ -376,14 +395,15 @@ export function pointReadsBuildStats(): Readonly<typeof pointReadsStats> {
  */
 export function buildPointReads(model: ModelState, budgetMs = Number.POSITIVE_INFINITY): boolean {
   if (!pointReadsPending(model)) {
-    if (pointReadsJob?.model === model) pointReadsJob = null;
+    pointReadsJobs.delete(model.elements);
     return true;
   }
-  let job = pointReadsJob;
+  let job = pointReadsJobs.get(model.elements) ?? null;
   if (!job || job.model.elements !== model.elements || job.model.connections !== model.connections || job.model.settings !== model.settings) {
     if (job) pointReadsStats.abandoned += 1;
     job = startPointReads(model);
-    pointReadsJob = job;
+    if (job) pointReadsJobs.set(model.elements, job);
+    else pointReadsJobs.delete(model.elements);
     if (!job) {
       pointReadsWanted.delete(model.elements);
       pointReadsStats.abandoned += 1;
@@ -398,13 +418,13 @@ export function buildPointReads(model: ModelState, budgetMs = Number.POSITIVE_IN
   } catch (err) {
     // The cold pass on this record ran these same checks without throwing; a switch still re-checks everything.
     console.error("[validate] building the point index failed; an add-on switch on this model re-checks it whole", err);
-    pointReadsJob = null;
+    pointReadsJobs.delete(model.elements);
     pointReadsWanted.delete(model.elements);
     pointReadsStats.abandoned += 1;
     return true;
   }
   if (!done) return false;
-  pointReadsJob = null;
+  pointReadsJobs.delete(model.elements);
   pointReadsWanted.delete(model.elements);
   if (establishedFacts(model)?.rules === current.rules && installPointIndex(model, current.index)) pointReadsStats.built += 1;
   else pointReadsStats.abandoned += 1;
@@ -919,8 +939,9 @@ export function firstIssueAfter(base: ModelState, after: ModelState, changed: re
 type Elements = Readonly<Record<string, BimElement>>;
 
 /** Changed elements plus the taps they host and whatever points at them: everything whose checks could differ. */
-function affectedElements(net: NetworkIndex, base: Elements, model: Elements, changed: Iterable<string>): Set<ElementId> {
+function affectedElements(net: NetworkIndex, base: Elements, model: Elements, changed: readonly string[]): Set<ElementId> {
   const out = new Set<ElementId>();
+  let assignments: ReturnType<typeof serviceLinksByRun> | undefined;
   for (const raw of changed) {
     const id = asElementId(raw);
     out.add(id);
@@ -930,9 +951,23 @@ function affectedElements(net: NetworkIndex, base: Elements, model: Elements, ch
     // Routed runs keep their links on both ends: what they link to now, and what they linked to before.
     for (const n of routingNeighbours(model[id])) out.add(n);
     for (const n of routingNeighbours(base[id])) out.add(n);
+    // Only removing or replacing a referenced segment can invalidate its assignments.
+    if (base[id]?.kind === "run_segment" && el?.kind !== "run_segment") {
+      assignments ??= serviceLinksByRun(base);
+      for (const link of assignments.get(id) ?? []) out.add(link.id);
+    }
     // Served-from links keep both ends too.
     for (const n of serviceNeighbours(model[id])) out.add(n);
     for (const n of serviceNeighbours(base[id])) out.add(n);
+  }
+  // A type parameter can move a connected port without writing its instance.
+  // Check both halves of every affected link just as a direct edit would.
+  for (const part of instancesOfChangedPartTypes(base, model, changed)) {
+    out.add(part.id);
+    for (const n of routingNeighbours(part)) out.add(n);
+    for (const n of routingNeighbours(model[part.id])) out.add(n);
+    for (const n of serviceNeighbours(part)) out.add(n);
+    for (const n of serviceNeighbours(model[part.id])) out.add(n);
   }
   return out;
 }

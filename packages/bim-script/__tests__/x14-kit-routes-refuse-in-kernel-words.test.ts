@@ -23,7 +23,9 @@ function recorder(m: ModelState): { ctx: ScriptContext; sent: Command[] } {
   const slice = sliceModel(m, { levels: true });
   const ctx: ScriptContext = {
     kind: "route",
-    model: { get: (id) => { const e = slice.elements[id]; if (!e) throw new Error(id); return e; }, find: (id) => slice.elements[id], ofKind: () => [], levels: () => Object.values(slice.elements).filter((e) => e.kind === "level"), selection: () => [], partTypes: () => [], libraryPart: () => undefined, linkedWalls: () => [], linkedOpenings: () => [], linkedSpaces: () => [], linkedElements: () => [], snapToLinkedWall: () => null, revision: slice.revision },
+    partTravelContact: () => { throw new Error("Unexpected travel query in routing test"); },
+    history: { begin: jest.fn(), commit: jest.fn(), undo: jest.fn() },
+    model: { get: (id) => { const e = slice.elements[id]; if (!e) throw new Error(id); return e; }, find: (id) => slice.elements[id], ofKind: () => [], levels: () => Object.values(slice.elements).filter((e) => e.kind === "level"), selection: () => [], partTypes: () => [], libraryPart: () => undefined, linkedModels: () => [], linkedPointSamples: () => [], linkedWalls: () => [], linkedOpenings: () => [], linkedSpaces: () => [], linkedElements: () => [], snapToLinkedWall: () => null, revision: slice.revision },
     id: (p) => `${p ?? "x"}-1`,
     random: () => 0.5,
     edit: (c) => void sent.push(c as Command),
@@ -31,6 +33,7 @@ function recorder(m: ModelState): { ctx: ScriptContext; sent: Command[] } {
     report: () => undefined,
     render: () => undefined,
     export: () => undefined,
+    analyze: () => undefined,
     reads: () => [],
     read: () => { throw new Error("not in this recorder"); },
     proposers: () => [],
@@ -42,6 +45,7 @@ function recorder(m: ModelState): { ctx: ScriptContext; sent: Command[] } {
     calc: () => ({ ok: false, reason: "not in this recorder" }),
     note: () => undefined,
     reviewActions: () => undefined,
+    consequences: () => { throw new Error("not in this recorder"); },
     decisions: {
       record: () => "det-1",
       supersede: () => "det-2",
@@ -165,6 +169,24 @@ describe("x14 kit helpers", () => {
     expect(a.end).toEqual({ x: 20 * 304.8, y: 0, z: 10 * 304.8 });
     expect(a.links.end?.elementId).toBe(elbows[0]?.id);
     expect(b.start).toEqual(a.end);
+  });
+
+  it("routes.branch preserves both face offsets and lateral angles on the branch endpoint", () => {
+    const { ctx, sent } = recorder(model());
+    routes.branch(ctx, {
+      level: "L1", domain: "duct", size: routes.round(units.in(8)), system: SUPPLY,
+      trunk: "duct-s1", face: "bottom", offset: units.in(-2), height: units.ft(9),
+      points: [{ x: units.ft(10), y: units.in(2) }, { x: units.ft(10), y: units.ft(8) }],
+    });
+    routes.branch(ctx, {
+      level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "pvc"), system: { id: "drain", kind: "sanitary" },
+      trunk: "drain-s1", angleDeg: 45,
+      points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(5), y: units.ft(5) }],
+    });
+    expect(sent[0]).toMatchObject({ from: { kind: "run_branch", segmentId: "duct-s1", face: "bottom", t: -50.8 } });
+    expect(sent[1]).toMatchObject({ from: { kind: "run_branch", segmentId: "drain-s1", angleDeg: 45 } });
+    expect(sent[0]).not.toHaveProperty("from.angleDeg");
+    expect(sent[1]).not.toHaveProperty("from.t");
   });
 
   it("routes.branch never sends turnAtStart, even from a spread RouteSpec that carries it", () => {

@@ -17,6 +17,9 @@ import {
   type Vec2,
 } from "@permitzip/bim-kernel";
 
+import { dischargeProjection } from "@permitzip/bim-pack-plumbing";
+import { measure, measureIn } from "@permitzip/bim-units";
+
 const IN = 25.4;
 const pt = (xIn: number, yIn: number): Vec2 => ({
   x: Math.round(xIn * IN * 1000) / 1000,
@@ -35,7 +38,8 @@ function run(model: ModelState, commands: readonly Command[]): ModelState {
   return cur;
 }
 
-class DetailBuilder {
+/** Builds one drafted detail's commands (lines, regions, components, break lines, dimensions, notes). */
+export class DetailBuilder {
   private seq = 0;
   readonly commands: Command[] = [];
   constructor(
@@ -127,7 +131,7 @@ class DetailBuilder {
   component(
     symbolId: string,
     at: Vec2,
-    opts: { widthIn: number; heightIn: number; rotationDeg?: number; mirror?: boolean },
+    opts: { widthIn?: number; heightIn?: number; rotationDeg?: number; mirror?: boolean; options?: Readonly<Record<string, string | number | boolean>> },
   ): void {
     this.commands.push({
       type: "add_drawing_item",
@@ -137,10 +141,11 @@ class DetailBuilder {
       points: [at],
       component: {
         symbolId,
-        widthMm: opts.widthIn * IN,
-        heightMm: opts.heightIn * IN,
+        ...(opts.widthIn !== undefined ? { widthMm: opts.widthIn * IN } : {}),
+        ...(opts.heightIn !== undefined ? { heightMm: opts.heightIn * IN } : {}),
         ...(opts.rotationDeg !== undefined ? { rotationDeg: opts.rotationDeg } : {}),
         ...(opts.mirror ? { mirror: true } : {}),
+        ...(opts.options ? { options: opts.options } : {}),
       },
     });
   }
@@ -284,7 +289,7 @@ class DetailBuilder {
 
 /**
  * Appends Sheet M-501 (Mechanical Details) with two CAD-standard 2D drafting details
- * tailored to the Showcase building's RTU-1 (Carrier 50FC-A06) and restroom exhaust
+ * tailored to the Showcase building's RTU-1 (design allowance) and restroom exhaust
  * assembly: lineweight hierarchy, hatched assemblies, detail components, break lines
  * with cut masks, real CAD dimensions, and opaque-masked aligned callout stacks.
  */
@@ -319,14 +324,14 @@ export function appendShowcaseDetails(model: ModelState): ModelState {
   rtu.component("mechanical.roof_curb_rail", pt(-2, 1.5), { widthIn: 8, heightIn: 14 });
   rtu.component("mechanical.roof_curb_rail", pt(58, 1.5), { widthIn: 8, heightIn: 14, mirror: true });
 
-  // Carrier 50FC-A06 RTU-1 cabinet + condenser discharge shroud + OA intake hood
+  // Schematic RTU-1 cabinet + condenser discharge shroud + OA intake hood
   rtu.regionRect(0, 15.5, 64, 34, { hatch: "solid", tone: "screened", boundary: false });
   rtu.rect(0, 15.5, 64, 34, "wide");
   rtu.line(pt(24, 15.5), pt(24, 49.5), "thin");
   rtu.line(pt(48, 15.5), pt(48, 49.5), "thin");
   rtu.rect(8, 49.5, 22, 4, "medium");
   rtu.chain([pt(64, 39.5), pt(74, 31.5), pt(74, 23.5), pt(64, 23.5)], "medium");
-  rtu.note(pt(8, 37.5), 2.9, "CARRIER 50FC-A06 PACKAGED RTU\nRTU-1 (5-TON, 480V/3PH)\nEAST PARAPET ROOF DECK", {
+  rtu.note(pt(8, 37.5), 2.9, "TRANE YHK072 CANDIDATE\nRTU-1 (6-TON, 460V/3PH)\nADAPTER BY SUBMITTAL", {
     align: "center",
     bold: true,
     textHeightIn: 0.1,
@@ -359,10 +364,10 @@ export function appendShowcaseDetails(model: ModelState): ModelState {
 
   // Aligned margin callouts (zero overlaps)
   rtu.calloutStack("left", -54, 20, 2.85, [
-    { text: '14" INSULATED ROOF CURB\n(CRRFCURB) W/ CANT & FLASHING', to: pt(0.5, 11.5) },
+    { text: '14" INSULATED ROOF CURB\nW/ CANT & FLASHING', to: pt(0.5, 11.5) },
   ]);
   rtu.calloutStack("left", -54, 3.5, 2.85, [
-    { text: "FLAT ROOF METAL DECK\nW/ RIGID INSULATION & MEMBRANE", to: pt(-28, -0.5) },
+    { text: "FLAT CONCRETE ROOF DECK\nW/ RIGID INSULATION & MEMBRANE", to: pt(-28, -0.5) },
   ]);
   rtu.calloutStack("left", -54, -16, 2.85, [
     { text: "SUPPLY DROP DUCT W/ BAL. DAMPER\nSEAL ALL JOINTS (SMACNA CLASS A)", to: pt(10, -20) },
@@ -372,8 +377,8 @@ export function appendShowcaseDetails(model: ModelState): ModelState {
     { text: "OUTDOOR AIR INTAKE HOOD\nW/ BIRD SCREEN & MOTORIZED DAMPER", to: pt(74, 29) },
   ]);
   rtu.calloutStack("right", 106, -16, 2.95, [
-    { text: 'RETURN DROP DUCT W/ 1" INTERNAL\nACOUSTIC DUCT LINER (NFPA 90A)', to: pt(54, -20) },
-    { text: "PLENUM TRANSITION & CONCENTRIC BOX\nCONNECT TO 10'-8\" PLENUM TRUNKS", to: pt(56, -46) },
+    { text: 'RETURN DROP W/ 1/2" INTERNAL\nACOUSTIC DUCT LINER (NFPA 90A)', to: pt(54, -20) },
+    { text: "OFFSET CURB ADAPTER TO SEPARATE\n20x10 SUPPLY AND 18x12 RETURN", to: pt(56, -46) },
   ]);
 
   // ── DETAIL 2: RESTROOM EXHAUST FAN & EXTERIOR WALL CAP ──
@@ -574,8 +579,15 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
   // Bottom relief valve + air-gap funnel piped to floor drain
   rpz.rect(-1, 28, 6, 5, "medium");
   rpz.chain([pt(-1, 26), pt(5, 26), pt(3, 22), pt(1, 22), pt(-1, 26)], "medium");
-  rpz.line(pt(2, 22), pt(2, 2), "medium");
-  rpz.rect(-1, -1.5, 6, 1.5, "wide"); // floor drain grate
+  const outlet = pt(2, 2), rim = pt(2, 0), grate = pt(6, 1.5);
+  rpz.line(pt(2, 22), outlet, "medium");
+  rpz.rect((rim.x - grate.x / 2) / IN, (rim.y - grate.y) / IN, grate.x / IN, grate.y / IN, "wide");
+  // The drafted line is a centreline. Only the vertical gap is dimensioned.
+  const section = dischargeProjection({
+    offset: measure("length", outlet.x - rim.x, "mm"), span: measure("length", grate.x, "mm"),
+    outletRadius: measure("length", 0, "mm"), outletBottom: measure("length", outlet.y, "mm"), rim: measure("length", rim.y, "mm"),
+  });
+  const projectedGap = measureIn(section.gap, "mm");
 
   // CAD dimensions
   rpz.dimension(pt(-18, 0), pt(-18, 36), -0.9, " AFF (12\"-60\")");
@@ -588,9 +600,13 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
   ]);
   rpz.calloutStack("right", 32, 48, 3.0, [
     { text: "RPZ BACKFLOW PREVENTER (RPZ-1)\nASSE 1013 W/ 4 TEST COCKS\nMIN 24\" CLEAR TEST ACCESS (IPC 608)", to: pt(8, 41) },
-    { text: "FACTORY AIR-GAP FUNNEL &\nFULL-SIZE INDIRECT RELIEF DRAIN\nTO FLOOR DRAIN (NO DIRECT CONN.)", to: pt(4, 24) },
+    { text: `FACTORY AIR-GAP FUNNEL &\nFULL-SIZE INDIRECT RELIEF DRAIN\nNO DIRECT CONNECTION\nVERIFY GAP AT FLOOD RIM`, to: pt(4, 24) },
     { text: "PIPE SUPPORT STAND TO FLOOR\nANCHOR WITH STAINLESS STUDS", to: pt(22, 20) },
   ]);
+
+  // Keep the measured separation at the outlet, distinct from the factory
+  // funnel above. A drawing dimension follows the active model units.
+  rpz.dimension(rim, { x: rim.x, y: rim.y + projectedGap }, -0.9, " GAP");
 
   // ── P-501 DETAIL 3: EXTERIOR GRADE CLEANOUT (LINKED TO GCO-1) ──
   const fcoScale = 12;

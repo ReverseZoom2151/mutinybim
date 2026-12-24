@@ -12,7 +12,9 @@ const FT = 0.3048;
 const FT_US = 1200 / 3937;
 const IN = 0.0254;
 const LB = 0.45359237;
-const LBF = 4.4482216152605;
+/** Conventional standard acceleration of gravity in m/s² (ISO 80000-3). */
+export const STANDARD_GRAVITY = 9.80665;
+const LBF = LB * STANDARD_GRAVITY;
 const PSI = LBF / (IN * IN);
 const GAL = 3.785411784e-3;
 const FT2 = FT * FT;
@@ -25,6 +27,7 @@ const LENGTH = dim({ L: 1 });
 const AREA = dim({ L: 2 });
 const VOLUME = dim({ L: 3 });
 const SECOND_MOMENT = dim({ L: 4 });
+const WARPING = dim({ L: 6 });
 const MASS = dim({ M: 1 });
 const TIME = dim({ T: 1 });
 const ANGLE = dim({ A: 1 });
@@ -87,7 +90,8 @@ const LIST: readonly UnitDefinition[] = [
   unit("1", "Unitless", DIMENSIONLESS, 1, "", { ucum: "1", aliases: ["none", "ratio"] }),
   unit("%", "Percent", DIMENSIONLESS, 0.01, "%", { ucum: "%", aliases: ["pct", "percent"] }),
   unit("in/ft", "Inches per foot", DIMENSIONLESS, 1 / 12, "in/ft", { aliases: ["in per ft", "\"/ft", "in_per_ft"] }),
-  unit("ft/ft", "Feet per foot", DIMENSIONLESS, 1, "ft/ft", { ucum: "[ft_i]/[ft_i]", aliases: ["ft per ft", "ft_per_ft", "m/m"] }),
+  unit("ft/ft", "Feet per foot", DIMENSIONLESS, 1, "ft/ft", { ucum: "[ft_i]/[ft_i]", aliases: ["ft per ft", "ft_per_ft"] }),
+  unit("m/m", "Metres per metre", DIMENSIONLESS, 1, "m/m", { ucum: "m/m", aliases: ["m per m", "m_per_m"] }),
   unit("ea", "Each", COUNT, 1, "ea", { ucum: "{each}", ifc: ["COUNTUNIT", "EACH"], aliases: ["EA", "each", "count", "no."] }),
   unit("ls", "Lump sum", COUNT, 1, "LS", { aliases: ["LS", "lump sum"] }),
   unit("occ", "Occupants", COUNT, 1, "occ", { aliases: ["occupants", "persons", "people"] }),
@@ -124,6 +128,9 @@ const LIST: readonly UnitDefinition[] = [
   unit("mm4", "Millimetres to the fourth", SECOND_MOMENT, 1e-12, "mm⁴", { ucum: "mm4", aliases: ["mm^4", "mm⁴"] }),
   unit("cm4", "Centimetres to the fourth", SECOND_MOMENT, 1e-8, "cm⁴", { ucum: "cm4", aliases: ["cm^4", "cm⁴"] }),
   unit("in4", "Inches to the fourth", SECOND_MOMENT, IN ** 4, "in⁴", { ucum: "[in_i]4", aliases: ["in^4", "in⁴"] }),
+  unit("mm6", "Millimetres to the sixth", WARPING, 1e-18, "mm⁶", { ucum: "mm6", aliases: ["mm^6", "mm⁶"] }),
+  unit("cm6", "Centimetres to the sixth", WARPING, 1e-12, "cm⁶", { ucum: "cm6", aliases: ["cm^6", "cm⁶"] }),
+  unit("in6", "Inches to the sixth", WARPING, IN ** 6, "in⁶", { ucum: "[in_i]6", aliases: ["in^6", "in⁶"] }),
 
   unit("kg", "Kilograms", MASS, 1, "kg", { ucum: "kg", ifc: ["MASSUNIT", "KILO GRAM"] }),
   unit("g", "Grams", MASS, 1e-3, "g", { ucum: "g", ifc: ["MASSUNIT", "GRAM"] }),

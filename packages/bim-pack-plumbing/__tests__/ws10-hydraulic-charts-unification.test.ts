@@ -3,12 +3,10 @@ import {
   buildSheetSceneFor,
   elementsOfKind,
   evaluateDiagram,
-  registerChartKind,
 } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import {
-  BIM_CALC_CHART_KINDS,
   FRICTION_LOSS_CHART_KIND,
   HUNTER_CHART_KIND,
   frictionLossChart,
@@ -27,7 +25,6 @@ import {
 
 beforeAll(() => {
   installFirstPartyAddOns();
-  for (const kind of BIM_CALC_CHART_KINDS) registerChartKind(kind);
 });
 
 describe("Hydraulic charts & Hunter curve unification (kernel, plumbing pack, bim-script, showcase)", () => {
@@ -38,7 +35,7 @@ describe("Hydraulic charts & Hunter curve unification (kernel, plumbing pack, bi
     expect(dcw!.method.demandCurve).toBe("ashrae_d");
     expect(dcw!.method.demandCurveLabel).toContain("ASHRAE Curve D");
     expect(dcw!.totalFixtureUnits).toBeGreaterThan(40);
-    // ASHRAE Curve D at ~52 WSFU is ~12.7 gpm (far lower than power fit or Curve A)
+    // ASHRAE Curve D at 50 WSFU is 12.5 gpm (far lower than power fit or Curve A)
     expect(dcw!.peakGpm).toBeGreaterThan(10);
     expect(dcw!.peakGpm).toBeLessThan(18);
 
@@ -83,7 +80,7 @@ describe("Hydraulic charts & Hunter curve unification (kernel, plumbing pack, bi
         },
       },
     };
-    const evaluated = evaluateDiagram(model.elements, withCapacity);
+    const evaluated = evaluateDiagram(model.elements, withCapacity, "imperial");
     expect(evaluated).not.toBeNull();
     const texts = evaluated!.items
       .filter((i) => i.shape === "text")
