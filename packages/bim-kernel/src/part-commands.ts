@@ -858,8 +858,12 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts, beams, columns and components`, [id]);
     const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
+    // A copied assembly keeps its local mount. A guest copied alone stays on the original carrier.
+    const host = src.host;
+    const mount = isPartMount(host) ? { ...host, elementId: idMap.get(host.elementId) ?? host.elementId } : undefined;
     working[newId] = {
       ...unconnected,
+      ...(mount ? { host: mount } : {}),
       values,
       id: newId,
       version: 0,

@@ -7,6 +7,7 @@
  * where it now is; with the bollard gone its host is reported missing.
  */
 import { DEFAULT_SETTINGS, executeCommand, hostState, withUpgradePolicy, type Command, type ModelState, type PartInstance, type PartTypeDefinition } from "../src";
+import { straightPiece, IN } from "./fixtures/j9-pieces";
 
 const BOLLARD: PartTypeDefinition = {
   familyName: "Site Bollard",
@@ -80,6 +81,15 @@ describe("a part mounted on another part", () => {
     expect(hostState(m, part(m, "cr-1")).status).toBe("seated");
   });
 
+  it("copies the reader with its carrier even when selected first", () => {
+    let m = run(site(), { type: "place_part", partId: "cr-1", typeId: "pt-reader", levelId: "L1", position: { x: 0, y: 0 }, host: ON_BOLLARD });
+    m = run(m, { type: "copy_elements", ids: ["cr-1", "bol-1"], newIds: ["cr-2", "bol-2"], delta: { x: 2000, y: 0 } });
+    expect(part(m, "cr-2").host).toEqual({ ...ON_BOLLARD, elementId: "bol-2" });
+    m = run(m, { type: "move_elements", ids: ["bol-2"], delta: { x: 300, y: 100 } });
+    expect(part(m, "cr-2").position).toEqual({ x: 3300, y: 2175 });
+    expect(part(m, "cr-1").position).toEqual({ x: 1000, y: 2075 });
+  });
+
   it("moved on its own, the reader stays mounted where it now is", () => {
     let m = run(site(), { type: "place_part", partId: "cr-1", typeId: "pt-reader", levelId: "L1", position: { x: 0, y: 0 }, mark: "CR-1", host: ON_BOLLARD });
     m = run(m, { type: "move_elements", ids: ["cr-1"], delta: { x: 0, y: 25 } });
@@ -94,6 +104,33 @@ describe("a part mounted on another part", () => {
     expect(part(m, "cr-1")).toMatchObject({ position: { x: 1000, y: 2075 }, offsetMm: 900 });
     m = run(m, { type: "delete_elements", ids: ["bol-1"], policy: "disconnect" });
     expect(hostState(m, part(m, "cr-1"))).toMatchObject({ status: "missing", label: "Its host part bol-1 (deleted) is gone" });
+  });
+
+  it("follows a change to the carrier's level elevation while keeping its own level", () => {
+    let m = run(site(), { type: "create_level", levelId: "L2", name: "Upper", elevationMm: 4000 });
+    m = run(m, { type: "place_part", partId: "reader", typeId: "pt-reader", levelId: "L1", position: { x: 0, y: 0 }, host: ON_BOLLARD });
+    m = run(m, { type: "set_part_level", ids: ["bol-1"], levelId: "L2" });
+    expect(part(m, "reader").offsetMm).toBe(4800);
+    m = run(m, { type: "update_level", levelId: "L2", elevationMm: 5000 });
+    expect(part(m, "reader")).toMatchObject({ levelId: "L1", offsetMm: 5800, host: ON_BOLLARD });
+    expect(hostState(m, part(m, "reader")).status).toBe("seated");
+  });
+
+  it("translates a straight run between two moving guests once, even along its axis", () => {
+    let m = run(site(), { type: "save_part_types", types: [{ typeId: "pt-end", definition: straightPiece("Mounted end") }] });
+    for (const [partId, x] of [["west", 0], ["east", 2000]] as const) {
+      m = run(m, { type: "place_part", partId, typeId: "pt-end", levelId: "L1", position: { x: 0, y: 0 }, host: { ...ON_BOLLARD, at: { x, y: 75 } } });
+    }
+    m = run(m, {
+      type: "route_run", idPrefix: "bridge", levelId: "L1", domain: "duct", size: { shape: "round", diameter: 12 * IN },
+      elevationMm: 900, system: { id: "sys-sa", kind: "supply_air" }, points: [],
+      from: { kind: "part", partId: "west", connectorId: "b" }, to: { kind: "part", partId: "east", connectorId: "a" },
+    });
+    expect(m.elements["bridge-s1"]).toMatchObject({ start: { x: 1150 }, end: { x: 2850 } });
+    m = run(m, { type: "move_elements", ids: ["bol-1"], delta: { x: 250, y: 0 } });
+    expect(m.elements["bridge-s1"]).toMatchObject({ start: { x: 1400, y: 2075, z: 900 }, end: { x: 3100, y: 2075, z: 900 } });
+    expect(part(m, "west").position.x).toBe(1250);
+    expect(part(m, "east").position.x).toBe(3250);
   });
 
   it("refuses to mount an existing carrier and distinguishes live parts from line hosts", () => {
@@ -118,6 +155,15 @@ describe("mounting on a native point component", () => {
     placement: { kind: "point", position: { x: 1000, y: 2000 }, rotationDeg: 90 } };
   const host = { ...ON_BOLLARD, kind: "point_component", elementId: "post" } as const;
   const place = { type: "place_part", partId: "reader", typeId: "pt-reader", levelId: "L1", position: { x: 0, y: 0 }, host } as const;
+  it("copies the mount in the rotated point component's frame", () => {
+    let m = run(run(site(), post), place);
+    m = run(m, { type: "copy_elements", ids: ["post", "reader"], newIds: ["post-2", "reader-2"], delta: { x: 2000, y: 0 } });
+    expect(part(m, "reader-2").host).toEqual({ ...host, elementId: "post-2" });
+    m = run(m, { type: "move_elements", ids: ["post-2"], delta: { x: 100, y: 0 } });
+    expect(part(m, "reader-2").position).toEqual({ x: 3025, y: 2000 });
+    expect(part(m, "reader").position).toEqual({ x: 925, y: 2000 });
+  });
+
   it("uses the component frame and retains the mount kind after moving the reader", () => {
     let m = run(run(site(), post), place);
     expect(part(m, "reader")).toMatchObject({ position: { x: 925, y: 2000 }, offsetMm: 1000, rotationDeg: 90, host });
@@ -125,6 +171,23 @@ describe("mounting on a native point component", () => {
     m = run(m, { type: "move_elements", ids: ["post"], delta: { x: 100, y: 0 } });
     expect(part(m, "reader")).toMatchObject({ position: { x: 1025, y: 2050 }, host: { ...host, at: { x: 50, y: 75 } } });
     expect(hostState(m, part(m, "reader"))).toMatchObject({ status: "seated", label: "Mounted on component Pedestal" });
+  });
+
+  it("follows the final anchored position of the post when its column moves", () => {
+    let m = run(site(), { type: "create_element", kind: "column", elementId: "col", levelId: "L1", placement: { kind: "point", position: { x: 1000, y: 2000 } } });
+    m = run(run(m, post), { type: "set_element_anchor", elementId: "post", anchor: { kind: "element", id: "col" } });
+    m = run(run(m, place), { type: "move_elements", ids: ["col"], delta: { x: 250, y: -100 } });
+    expect(m.elements.post).toMatchObject({ position: { x: 1250, y: 1900 } });
+    expect(part(m, "reader")).toMatchObject({ position: { x: 1175, y: 1900 }, host });
+    expect(hostState(m, part(m, "reader")).status).toBe("seated");
+  });
+
+  it("tracks a point component on a different level when that level rises", () => {
+    let m = run(site(), { type: "create_level", levelId: "L2", name: "Upper", elevationMm: 4000 });
+    m = run(run(m, { ...post, levelId: "L2" }), place);
+    m = run(m, { type: "update_level", levelId: "L2", elevationMm: 5000 });
+    expect(part(m, "reader")).toMatchObject({ levelId: "L1", offsetMm: 5900, host });
+    expect(hostState(m, part(m, "reader")).status).toBe("seated");
   });
 
   it("guides a misplaced line or slab reference to a point mount on an existing device", () => {
