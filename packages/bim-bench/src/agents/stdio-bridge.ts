@@ -4,7 +4,7 @@
  * stdin/stdout and the run's HTTP endpoint, so the model stays in the runner
  * and every call is still recorded there.
  *
- *   node --import tsx tools/mutinybench/agents/stdio-bridge.ts http://127.0.0.1:<port>/mcp
+ *   node --import tsx packages/bim-bench/src/agents/stdio-bridge.ts http://127.0.0.1:<port>/mcp
  */
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";

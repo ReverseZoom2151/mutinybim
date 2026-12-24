@@ -1,14 +1,14 @@
 /**
  * @jest-environment node
  */
-import type { RunChecks } from "../check";
+import type { RunChecks } from "../src/check";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkReport, checkRunFolder, passKOf } from "../check-run";
-import { parseRunArgs, runKeys, type BenchRequest, type RunOptions } from "../plan";
-import { passK, passKLines, repetitionRecords, requiredCheckIds, requiredCoverage } from "../reps";
-import type { RunSummary } from "../run-one";
+import { checkReport, checkRunFolder, passKOf } from "../src/check-run";
+import { parseRunArgs, runKeys, type BenchRequest, type RunOptions } from "../src/plan";
+import { passK, passKLines, repetitionRecords, requiredCheckIds, requiredCoverage } from "../src/reps";
+import type { RunSummary } from "../src/run-one";
 
 // --reps k: each request k times, reported as passes out of k and pass^k, per request and per family.
 

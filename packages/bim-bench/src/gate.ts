@@ -4,7 +4,7 @@ import { checkChangeRules } from "./change-preflight";
 import { checkRunFolder } from "./check-run";
 import { CONTROL_KINDS, controlAgent, controlGate, controlTarget, controlWasAttempted, defaultControlsDir, type ControlKind, type ControlProblem } from "./controls";
 import { parseRequestSet, parseRunArgs, selectRequests, type RunOptions } from "./plan";
-import { DEFAULT_OUT, DEFAULT_REQUESTS, readSummaries, runCommand } from "./runner";
+import { DEFAULT_OUT, DEFAULT_REQUESTS, benchPath, readSummaries, runCommand } from "./runner";
 import { physicalPath } from "./sealed";
 
 /**
@@ -43,7 +43,7 @@ export async function gateControls(argv: readonly string[], log: (line: string) 
   }
   const gateId = parsed.runId ?? `controls-${stamp(new Date())}`;
   const outDir = path.resolve(parsed.out ?? DEFAULT_OUT);
-  const requestsFile = physicalPath(parsed.requests ?? DEFAULT_REQUESTS);
+  const requestsFile = physicalPath(parsed.requests ? benchPath(parsed.requests) : DEFAULT_REQUESTS);
   const text = readFileSync(requestsFile, "utf8");
   const bank = parseRequestSet(text);
   if (!checkChangeRules(text, bank, log)) return 2;

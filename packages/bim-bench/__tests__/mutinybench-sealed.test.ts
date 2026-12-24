@@ -4,10 +4,10 @@
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gateControls } from "../gate";
-import { parseRunArgs, type RunOptions } from "../plan";
-import { DEFAULT_OUT, REPO_ROOT, checkoutRoots, runCommand } from "../runner";
-import { DEFAULT_EXTERNAL_LABEL, isInside, physicalPath, requestSetRecord, sealedRunProblem } from "../sealed";
+import { gateControls } from "../src/gate";
+import { parseRunArgs, type RunOptions } from "../src/plan";
+import { DEFAULT_OUT, REPO_ROOT, checkoutRoots, runCommand } from "../src/runner";
+import { DEFAULT_EXTERNAL_LABEL, isInside, physicalPath, requestSetRecord, sealedRunProblem } from "../src/sealed";
 
 // A request set kept outside the repository (a private holdout): recorded by hash, never written into the checkout.
 

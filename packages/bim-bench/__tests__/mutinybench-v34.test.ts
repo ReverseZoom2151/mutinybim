@@ -2,10 +2,10 @@
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { V34_PROFILE } from "../case-checks-v34";
-import { CHECKS_SCHEMA, counts, evaluateRun, referenceGateProblems, verdictOf, type RunFacts } from "../check";
-import { requiredCheckIds, requiredCoverage } from "../reps";
-import { parseRequestSet } from "../plan";
+import { V34_PROFILE } from "../src/case-checks-v34";
+import { CHECKS_SCHEMA, counts, evaluateRun, referenceGateProblems, verdictOf, type RunFacts } from "../src/check";
+import { requiredCheckIds, requiredCoverage } from "../src/reps";
+import { parseRequestSet } from "../src/plan";
 
 const readBank = (file: string) => parseRequestSet(readFileSync(path.join(__dirname, "..", "requests", file), "utf8"));
 const saved = (elements: Record<string, unknown>, revision = 1) => ({

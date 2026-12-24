@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { runAgent, stopAllAgents } from "../agent-process";
+import { runAgent, stopAllAgents } from "../src/agent-process";
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..", "..");
 const posixOnly = process.platform === "win32" ? test.skip : test;
@@ -93,7 +93,7 @@ describe("agent processes stop with the runner", () => {
     writeFileSync(
       runnerScript,
       [
-        `import { runAgent } from ${JSON.stringify(pathToFileURL(path.join(REPO_ROOT, "tools", "mutinybench", "agent-process.ts")).href)};`,
+        `import { runAgent } from ${JSON.stringify(pathToFileURL(path.join(REPO_ROOT, "packages", "bim-bench", "src", "agent-process.ts")).href)};`,
         `void runAgent({ command: ${JSON.stringify(command)}, cwd: ${JSON.stringify(dir)}, env: process.env, timeLimitMs: 120_000, stdoutPath: ${JSON.stringify(path.join(dir, "out.txt"))}, stderrPath: ${JSON.stringify(path.join(dir, "err.txt"))} });`,
       ].join("\n"),
     );

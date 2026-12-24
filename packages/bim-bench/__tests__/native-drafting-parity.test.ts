@@ -9,7 +9,7 @@ import { createBimToolServer, LOCAL_SCHEMAS } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer, starterModel } from "@permitzip/bim-mcp/local";
 import { parseScriptOutput, sliceModel } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
-import { DEFAULT_DRAFT_SETTINGS, shapeCommand } from "../../../packages/bim-editor/src/editor/views-sheets/draft/draft-input";
+import { DEFAULT_DRAFT_SETTINGS, shapeCommand } from "../../bim-editor/src/editor/views-sheets/draft/draft-input";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const ID = "parity-detail-line";

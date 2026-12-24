@@ -10,9 +10,9 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { MAY_CHANGE_FORMS, ModelView, evaluateNothingElse, unreadableMayChange } from "../check";
-import { checkChangeRules } from "../change-preflight";
-import { parseRequestSet } from "../plan";
+import { MAY_CHANGE_FORMS, ModelView, evaluateNothingElse, unreadableMayChange } from "../src/check";
+import { checkChangeRules } from "../src/change-preflight";
+import { parseRequestSet } from "../src/plan";
 
 const line = (id: string, may_change: unknown) => ({ id, nothing_else_changed: { may_add: "nothing", may_remove: "nothing", may_change } });
 

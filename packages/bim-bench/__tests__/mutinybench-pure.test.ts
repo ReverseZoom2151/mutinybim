@@ -1,15 +1,15 @@
 /**
  * @jest-environment node
  */
-import { agentServiceFault, attributionOf, effectiveAttribution, environmentFault, isRunnerStartFailure, runnerHealthVerdict } from "../attribution";
-import { DEFAULT_PROMPT_TEMPLATE, agentEnv, quoteArg, readAgentReport, renderCommand, renderPrompt, type AgentVars } from "../command";
-import { diffFingerprints, fingerprintElement, fingerprintModel, stableJson } from "../fingerprint";
-import { actionFor, classifyRun, parseRequestSet, parseRunArgs, planRuns, resumeProblems, runKeys, selectRequests, type RunIdentity } from "../plan";
-import { checkedNotes, readerHtml } from "../reader";
+import { agentServiceFault, attributionOf, effectiveAttribution, environmentFault, isRunnerStartFailure, runnerHealthVerdict } from "../src/attribution";
+import { DEFAULT_PROMPT_TEMPLATE, agentEnv, quoteArg, readAgentReport, renderCommand, renderPrompt, type AgentVars } from "../src/command";
+import { diffFingerprints, fingerprintElement, fingerprintModel, stableJson } from "../src/fingerprint";
+import { actionFor, classifyRun, parseRequestSet, parseRunArgs, planRuns, resumeProblems, runKeys, selectRequests, type RunIdentity } from "../src/plan";
+import { checkedNotes, readerHtml } from "../src/reader";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import { declaredReads, landingCall } from "../script-flow";
-import { WireRecorder, toolResultBody, type TraceEvent } from "../wire";
+import { declaredReads, landingCall } from "../src/script-flow";
+import { WireRecorder, toolResultBody, type TraceEvent } from "../src/wire";
 
 // The pure parts of the MutinyBench runner. No model, no tool server and no agent is started here.
 

@@ -24,7 +24,7 @@ import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRe
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
 import { MAY_CHANGE_FORMS, unreadableMayChange } from "./check";
-import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, checkoutRoots, readSummaries, runCommand } from "./runner";
+import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, benchPath, checkoutRoots, readSummaries, runCommand } from "./runner";
 import { isInside, physicalPath, sealedRunProblem } from "./sealed";
 
 function say(line: string): void {
@@ -75,7 +75,7 @@ export function selftestProblems(agent: string, summaries: readonly RunSummary[]
   return problems;
 }
 
-async function main(argv: readonly string[]): Promise<number> {
+export async function main(argv: readonly string[]): Promise<number> {
   const [first, ...rest] = argv;
   if (first === "feedback-report") {
     if (rest.length !== 1 || !rest[0]) {
@@ -92,7 +92,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === "list") {
     const at = rest.indexOf("--requests");
-    const requests = parseRequestSet(readFileSync(at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS, "utf8"));
+    const requests = parseRequestSet(readFileSync(at >= 0 && rest[at + 1] ? benchPath(rest[at + 1] as string) : DEFAULT_REQUESTS, "utf8"));
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
   }
@@ -102,7 +102,7 @@ async function main(argv: readonly string[]): Promise<number> {
       return 2;
     }
     const at = rest.indexOf("--requests");
-    const file = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS;
+    const file = at >= 0 && rest[at + 1] ? benchPath(rest[at + 1] as string) : DEFAULT_REQUESTS;
     const unread = unreadableMayChange(parseRequestSet(readFileSync(file, "utf8")));
     for (const u of unread) say(`${u.id}\tmay_change ${JSON.stringify(u.piece)} isn't read (in ${JSON.stringify(u.text)})`);
     if (unread.length === 0) {
@@ -146,7 +146,7 @@ async function main(argv: readonly string[]): Promise<number> {
         say("Give --requests once followed by the overlay file, or omit it to grade from traces.");
         return 2;
       }
-      const requestsFile = file ? physicalPath(file) : null;
+      const requestsFile = file ? physicalPath(benchPath(file)) : null;
       // checks.json holds every check's text: an external set's checks stay out of the checkout too.
       const root = physicalPath(REPO_ROOT);
       const outside = requestsFile !== null && !isInside(requestsFile, root);
@@ -171,7 +171,7 @@ async function main(argv: readonly string[]): Promise<number> {
       const summaries = readSummaries(dir);
       const at = rest.indexOf("--requests");
       // An external set isn't named in the manifest: give it again.
-      const requestFile = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : manifest.request_set.file ? path.resolve(REPO_ROOT, manifest.request_set.file) : null;
+      const requestFile = at >= 0 && rest[at + 1] ? benchPath(rest[at + 1] as string) : manifest.request_set.file ? benchPath(path.resolve(REPO_ROOT, manifest.request_set.file)) : null;
       if (requestFile === null) {
         say("This run used a request set kept outside the repository, and the manifest doesn't say where it is. Name it again: selftest <run-id> --requests <file.jsonl>.");
         return 2;

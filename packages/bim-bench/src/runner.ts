@@ -25,10 +25,29 @@ import { buildModel, servedTools } from "./session";
  *   <out>/<run-id>/index.json, reader.html  written at the end (reader.ts)
  */
 
-export const REPO_ROOT = path.resolve(__dirname, "../..");
+/** The bim-bench package folder: requests/ and fixtures/ sit beside src/. */
+export const PACKAGE_DIR = path.resolve(__dirname, "..");
+export const REPO_ROOT = path.resolve(PACKAGE_DIR, "../..");
 export const BENCH_DIR = __dirname;
 export const DEFAULT_OUT = path.join(REPO_ROOT, ".mutinybench", "runs");
-export const DEFAULT_REQUESTS = path.join(BENCH_DIR, "requests", "requests.v3.jsonl");
+export const DEFAULT_REQUESTS = path.join(PACKAGE_DIR, "requests", "requests.v3.jsonl");
+/** Where MutinyBench lived before it became the bim-bench package. */
+export const LEGACY_BENCH_DIR = path.join(REPO_ROOT, "tools", "mutinybench");
+
+/**
+ * Resolves a file the person named. A path under the old tools/mutinybench
+ * folder that no longer exists there (a request set, a controls folder, a
+ * manifest's request file) resolves to the same file in this package, so old
+ * commands and old run folders keep working. Any other path is only resolved.
+ */
+export function benchPath(file: string): string {
+  const abs = path.resolve(file);
+  if (existsSync(abs)) return abs;
+  const rel = path.relative(LEGACY_BENCH_DIR, abs);
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return abs;
+  const moved = path.join(PACKAGE_DIR, rel);
+  return existsSync(moved) ? moved : abs;
+}
 export const MANIFEST_SCHEMA = "mutinybench.manifest/1";
 export const BUILTIN_AGENTS: readonly string[] = ["noop", "echo", "reference", "reference-stdio", ...CONTROL_KINDS.map(controlAgent)];
 export const DEFAULT_JOBS = 2;
@@ -164,7 +183,7 @@ function flagWords(s: RunSummary): string {
 }
 
 export async function runCommand(options: RunOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`)): Promise<number> {
-  const requestsFile = physicalPath(options.requests ?? DEFAULT_REQUESTS);
+  const requestsFile = physicalPath(options.requests ? benchPath(options.requests) : DEFAULT_REQUESTS);
   const requestsBytes = readFileSync(requestsFile);
   const requestsText = requestsBytes.toString("utf8");
   const all = parseRequestSet(requestsText);
@@ -180,7 +199,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const promptTemplate = options.promptTemplateFile ? readFileSync(path.resolve(options.promptTemplateFile), "utf8") : DEFAULT_PROMPT_TEMPLATE;
   const usesReference = builtin && options.agent.startsWith("reference");
   const control = builtin ? controlKindOf(options.agent) : null;
-  const controlsDir = path.resolve(options.controls ?? defaultControlsDir(requestsFile));
+  const controlsDir = options.controls ? benchPath(options.controls) : path.resolve(defaultControlsDir(requestsFile));
   const controlScript = (id: string) => {
     const file = path.join(controlsDir, `${id}.ts`);
     return existsSync(file) ? file : null;

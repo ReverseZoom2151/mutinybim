@@ -1,7 +1,7 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { pairedFeedbackReport } from "../feedback-report";
-import { readAgentReport } from "../command";
+import { pairedFeedbackReport } from "../src/feedback-report";
+import { readAgentReport } from "../src/command";
 
 const pin = (marker: string) => "sha512:" + marker.repeat(128);
 const green = { checked: 1, redlines: 0, notChecked: 0 };

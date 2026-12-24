@@ -12,8 +12,8 @@ import { createLocalHost, startInMemoryModelServer, starterModel } from "@permit
 import { parseScriptOutput, sliceModel } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { serverProtocol } from "@permitzip/bim-sync";
-import { toolById } from "../../../packages/bim-editor/src/editor/architecture/tools/catalog";
-import { clickDraft, keyDraft, startDraft, type DraftContext } from "../../../packages/bim-editor/src/editor/architecture/tools/draft";
+import { toolById } from "../../bim-editor/src/editor/architecture/tools/catalog";
+import { clickDraft, keyDraft, startDraft, type DraftContext } from "../../bim-editor/src/editor/architecture/tools/draft";
 
 const ROOT = resolve(__dirname, "../../..");
 const LEVEL = "level-1";

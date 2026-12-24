@@ -1,14 +1,14 @@
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Button } from "../../packages/bim-ui/src/ui/button";
-import { Card, Input, Label, NativeSelect, Textarea } from "../../packages/bim-ui/src/ui/form";
-import { Badge } from "../../packages/bim-ui/src/ui/primitives";
+import { Button } from "../../bim-ui/src/ui/button";
+import { Card, Input, Label, NativeSelect, Textarea } from "../../bim-ui/src/ui/form";
+import { Badge } from "../../bim-ui/src/ui/primitives";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 // The theme file only, not the package index: the index pulls in the React components.
-import { themeStyleSheet } from "../../packages/bim-ui/src/theme-css";
+import { themeStyleSheet } from "../../bim-ui/src/theme-css";
 import { effectiveAttribution, environmentFault } from "./attribution";
 import type { RunChecks } from "./check";
 import type { RunSummary } from "./run-one";

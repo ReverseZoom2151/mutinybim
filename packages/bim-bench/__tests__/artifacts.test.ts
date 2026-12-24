@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import { PDFDocument } from "pdf-lib";
-import { artifactExpectations, checkArtifacts, collectArtifacts } from "../artifacts";
-import { requiredCoverage } from "../reps";
-import { checkReport, checkRun } from "../check-run";
-import { diffFingerprints, fingerprintModel } from "../fingerprint";
-import { parseRequestSet, summaryRequest } from "../plan";
+import { artifactExpectations, checkArtifacts, collectArtifacts } from "../src/artifacts";
+import { requiredCoverage } from "../src/reps";
+import { checkReport, checkRun } from "../src/check-run";
+import { diffFingerprints, fingerprintModel } from "../src/fingerprint";
+import { parseRequestSet, summaryRequest } from "../src/plan";
 
 /** A minimal archive writer independent of the bench workbook reader. */
 function packageBytes(parts: Readonly<Record<string, string>>): Buffer {

@@ -3,13 +3,13 @@
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
-import type { RunChecks } from "../check";
-import { CONTROL_KINDS, controlAgent, controlGate, controlKindOf, controlTarget, controlWasAttempted, defaultControlsDir } from "../controls";
-import { checkReport } from "../check-run";
-import { gateControls } from "../gate";
-import { parseRequestSet, parseRunArgs, type BenchRequest, type RunOptions } from "../plan";
-import { BUILTIN_AGENTS } from "../runner";
-import type { RunSummary } from "../run-one";
+import type { RunChecks } from "../src/check";
+import { CONTROL_KINDS, controlAgent, controlGate, controlKindOf, controlTarget, controlWasAttempted, defaultControlsDir } from "../src/controls";
+import { checkReport } from "../src/check-run";
+import { gateControls } from "../src/gate";
+import { parseRequestSet, parseRunArgs, type BenchRequest, type RunOptions } from "../src/plan";
+import { BUILTIN_AGENTS } from "../src/runner";
+import type { RunSummary } from "../src/run-one";
 
 // The known-wrong controls: which requests each targets, and the gate that every one of them must fail.
 

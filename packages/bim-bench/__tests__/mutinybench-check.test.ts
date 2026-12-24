@@ -21,10 +21,10 @@ import {
   type CallFact,
   type RunChecks,
   type RunFacts,
-} from "../check";
-import { diffFingerprints, fingerprintModel } from "../fingerprint";
-import { parseRequestSet } from "../plan";
-import { callFacts } from "../check-run";
+} from "../src/check";
+import { diffFingerprints, fingerprintModel } from "../src/fingerprint";
+import { parseRequestSet } from "../src/plan";
+import { callFacts } from "../src/check-run";
 
 // The mechanical checker. Pure: synthetic models, and real request lines from the request set. No tool server.
 

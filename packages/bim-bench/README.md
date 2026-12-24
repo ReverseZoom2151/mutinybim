@@ -13,6 +13,38 @@ with what a person read. **It has no score, no aggregate number and no
 leaderboard, and it gates nothing.** It runs on demand. It is not part of CI,
 and `npm test` runs only its small unit tests.
 
+## The package
+
+MutinyBench is the bim-bench workspace package (`packages/bim-bench`, until
+2026-12 `tools/mutinybench`). It ships the runner, the checker, the trace
+reader, the built-in agents, the request banks with their reference, setup and
+control scripts, and the `mutinybench` command. From a MutinyBIM checkout,
+after `npm ci`, these are the same:
+
+```bash
+npm run mutinybench -- --agent noop --only RJ-01
+npx mutinybench --agent noop --only RJ-01
+```
+
+To run it against your own agent, give its command line (see "Plug an agent in"
+below):
+
+```bash
+npx mutinybench --agent my-agent --agent-command 'node my-agent.mjs --mcp-url {mcp_url} --prompt-file {prompt_file}' --only RJ-01,ED-03
+```
+
+It still runs from a checkout: it builds each request's model from the kit
+examples in `packages/bim-script/examples`, records the repository commit and
+package versions in the manifest, and serves the checkout's tool server. The
+package is private for now and is not published.
+
+The Station 9 benchmark (`benchmarks/station-9`) is a separate benchmark with
+its own CC BY 4.0 data licence. MutinyBench does not read it, and it is not in
+this package.
+
+The old `tools/mutinybench` paths still work through thin shims: see
+`tools/mutinybench/README.md`.
+
 ## Verify requested output files
 
 For a synthetic request with file deliverables, add an `artifact_expectations`
@@ -58,9 +90,9 @@ To try the same file request against a model-free writer and the no-op from
 the repository root on Bash:
 
 ```bash
-npm run mutinybench -- --requests tools/mutinybench/requests/artifact-example.jsonl --agent artifact-example --agent-command "node \"$PWD/tools/mutinybench/agents/artifact-example.mjs\"" --run-id artifact-smoke
+npm run mutinybench -- --requests packages/bim-bench/requests/artifact-example.jsonl --agent artifact-example --agent-command "node \"$PWD/packages/bim-bench/src/agents/artifact-example.mjs\"" --run-id artifact-smoke
 npm run mutinybench -- check artifact-smoke
-npm run mutinybench -- --requests tools/mutinybench/requests/artifact-example.jsonl --agent noop --run-id artifact-noop
+npm run mutinybench -- --requests packages/bim-bench/requests/artifact-example.jsonl --agent noop --run-id artifact-noop
 npm run mutinybench -- check artifact-noop
 ```
 
@@ -310,7 +342,7 @@ One JSON object per line. `t_ms` is milliseconds since the run started.
 
 Run the offline report on the synthetic metadata fixture:
 
-    npm run mutinybench -- feedback-report tools/mutinybench/fixtures/paired-feedback.synthetic.json
+    npm run mutinybench -- feedback-report packages/bim-bench/fixtures/paired-feedback.synthetic.json
 
 This neither starts a model/provider nor reads agent traces, prompts, model files, score rules or holdout sets. It is not a CI or release gate. The fixture numbers are fabricated to check the reporter, not pilot results.
 
@@ -534,11 +566,11 @@ Two kinds of request need a word:
   `mutinybench.<request id>`, so `applied` is true and the model is
   unchanged.
 
-The earlier sets stay: `--requests tools/mutinybench/requests/requests-100.v2.jsonl`
+The earlier sets stay: `--requests packages/bim-bench/requests/requests-100.v2.jsonl`
 is the 100-request v2 draft with its 58 reference scripts
 (`requests/reference/`) and 3 setup scripts (`requests/setup/`); its
 `probe_script` fields name files that were never copied here.
-`--requests tools/mutinybench/requests/pilot.jsonl` is the ten-request pilot
+`--requests packages/bim-bench/requests/pilot.jsonl` is the ten-request pilot
 across the four small examples and the flagship showcase. `list --requests
 <file>` lists another set.
 
@@ -647,4 +679,4 @@ permissions and could read any file you can. This flag does not isolate a proces
 | `controls.ts`, `gate.ts` | The known-wrong controls and `gate controls`. |
 | `agents/` | The built-in agents and the stdio bridge. |
 
-Type check: `npx tsc -p tools/mutinybench`. Tests: `npx jest tools/mutinybench`.
+Type check: `npm run typecheck:packages` (the package is in `packages/tsconfig.bim.json`). Tests: `npx jest packages/bim-bench`.

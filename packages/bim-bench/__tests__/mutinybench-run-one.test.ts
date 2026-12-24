@@ -3,12 +3,12 @@ import { DEFAULT_SETTINGS, asRevision, type ModelState } from "@permitzip/bim-ke
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runAgent } from "../agent-process";
-import { runOne } from "../run-one";
-import { startSession } from "../session";
+import { runAgent } from "../src/agent-process";
+import { runOne } from "../src/run-one";
+import { startSession } from "../src/session";
 
-jest.mock("../agent-process", () => ({ runAgent: jest.fn() }));
-jest.mock("../session", () => ({ startSession: jest.fn() }));
+jest.mock("../src/agent-process", () => ({ runAgent: jest.fn() }));
+jest.mock("../src/session", () => ({ startSession: jest.fn() }));
 
 test.each([false, true])("a model-service 429 only flags runner_down if a script runner also failed (%s)", async (runnerFailed) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "mutinybench-usage-"));

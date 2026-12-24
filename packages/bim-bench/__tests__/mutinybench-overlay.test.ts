@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { scoreRunFolder, scoreSources, scoreSourcesLine } from "../check-run";
+import { scoreRunFolder, scoreSources, scoreSourcesLine } from "../src/check-run";
 
 const BANK = { external: false, file: "tools/mutinybench/requests/requests.v3.jsonl", sha256: "b".repeat(64), count: 80 };
 const REQUEST = { id: "QA-01", task: "question", request: "Reply ok", model: "empty", setup_script: null, check_positive: [{ on: "reply", any: ["done"] }] };
