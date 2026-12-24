@@ -291,7 +291,7 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "View annotations",
     builds: "Read annotation IDs and shapes on one view or sheet, in pages of at most 100 with the total count and the start of the next page. On Showcase compare view-plan-l1 with its A-101 sheet using sheet-a101.",
     fixture: "showcase",
-    topics: ["list view annotations", "drawing items", "ownerId", "sheet annotations", "detail lines", "tags", "dimensions", "notes", "page", "paging", "bim_list_view_annotations"],
+    topics: ["list view annotations", "view-annotations", "annotation IDs", "drawing items", "ownerId", "sheet annotations", "detail lines", "tags", "dimensions", "notes", "page", "paging", "bim_list_view_annotations"],
   },
   { name: "door-type-tag", title: "Assigned door type", builds: "Places a door type tag on a plan and reads the same type from the door schedule.",
     topics: ["door", "type", "tag", "schedule", "opening"] },
