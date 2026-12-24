@@ -24,6 +24,9 @@ import {
   quantityAllowance,
   quantityHandoff,
   type HandoffAreaBasis,
+  repeatingAssemblyTakeoff,
+  type AssemblyPattern,
+  type AssemblyTakeoff,
   type AuditPricingIntegrityOptions,
   type BidLevelingComparison,
   type CompareCostSourcesOptions,
@@ -44,6 +47,8 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 
 export type {
+  AssemblyPattern,
+  AssemblyTakeoff,
   AuditPricingIntegrityOptions,
   BidLevelingComparison,
   BidLevelingLine,
@@ -124,6 +129,10 @@ export interface AreaAllowance {
 }
 
 export const cost = {
+  /** Apply a declared repeating pattern to one face, separately from model totals. */
+  repeatingAssembly(ctx: ScriptContext, faceId: string, pattern: AssemblyPattern): AssemblyTakeoff {
+    return onWorking(ctx, "cost.repeatingAssembly", (model) => repeatingAssemblyTakeoff(model.elements, faceId, pattern));
+  },
   /** Compute native QTO rollups on the working model (quantities only; never writes money). */
   takeoff(ctx: ScriptContext, options?: Parameters<typeof takeoffTotals>[1]): readonly TakeoffTotal[] {
     return onWorking(ctx, "cost.takeoff", (model) => takeoffTotals(model.elements, options));
