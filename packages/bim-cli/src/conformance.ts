@@ -10,6 +10,7 @@ import { FindingLedger } from "@permitzip/bim-kernel/findings";
 import { bindModelPacks, installedFirstPartyPacks, PackSet, PackSetError, unbindModelPacks, type Pack } from "@permitzip/bim-kernel/packs";
 import { runPackConformance, type KnownPoint } from "@permitzip/bim-pack";
 import { ELECTRICAL_POINTS } from "@permitzip/bim-pack-electrical";
+import { THERMAL_POINTS } from "@permitzip/bim-pack-thermal";
 import { runExample } from "@permitzip/bim-mcp/examples";
 import { starterModel } from "@permitzip/bim-mcp/local";
 import { KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES_PATH, RUNNER_CONTRACT } from "@permitzip/bim-script";
@@ -196,9 +197,9 @@ async function packProfile(target: string | undefined, deps: ConformanceDeps): P
   let packageDir: string | null = null;
   if (target === undefined) {
     // No target: the first-party packs this build installs, as a self-check, with the points
-    // first-party packs declare for themselves (Electrical's), as the pack contract tests run them.
+    // first-party packs declare for themselves (Electrical's and Thermal's), as the pack contract tests run them.
     packs = [...installedFirstPartyPacks()];
-    points = [...ELECTRICAL_POINTS];
+    points = [...ELECTRICAL_POINTS, ...THERMAL_POINTS];
     results.push(pass("pack:load"));
   } else {
     try {

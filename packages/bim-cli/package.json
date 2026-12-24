@@ -44,6 +44,7 @@
     "@permitzip/bim-mcp-packs": "*",
     "@permitzip/bim-pack": "*",
     "@permitzip/bim-pack-electrical": "*",
+    "@permitzip/bim-pack-thermal": "*",
     "@permitzip/bim-script-runner": "*",
     "@permitzip/bim-script": "*",
     "@permitzip/bim-sheets": "*",
