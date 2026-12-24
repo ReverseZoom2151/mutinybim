@@ -30,7 +30,7 @@ export function showcaseKeynoteConsistencySheet(): readonly Command[] {
       crop: { min: pt(30 * FT, -2 * FT), max: pt(56 * FT, 16 * FT) },
       props: { level: "Level 1", scale: 24, viewTemplateId: "vt-mech-hvac" },
     },
-    { type: "create_sheet", sheetId: KEYNOTE_CHECK_SHEET, number: "M-153", name: "DESIGN STUDIO ENLARGED PLAN (KEYNOTE CROSS-CHECK)", discipline: "mechanical", group: "Mechanical", sortOrder: 453 },
+    { type: "create_sheet", sheetId: KEYNOTE_CHECK_SHEET, number: "M-153", name: "DESIGN STUDIO KEYNOTE CROSS-CHECK", discipline: "mechanical", group: "Mechanical", sortOrder: 453 },
     { type: "place_viewport", viewportId: "vp-m153-studio", sheetId: KEYNOTE_CHECK_SHEET, viewId: KEYNOTE_CHECK_PLAN, center: { x: 260, y: 300 } },
     { type: "add_drawing_item", itemId: "ktag-m153-m1", ownerId: KEYNOTE_CHECK_PLAN, shape: "tag", points: [pt(48.5 * FT, 2.0 * FT)], tag: { elementId: "sd-1", template: "fields", fields: ["keynote"], leader: true } },
     {
