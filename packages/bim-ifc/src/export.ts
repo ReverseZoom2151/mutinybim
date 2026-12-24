@@ -2325,6 +2325,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
     g.add("IFCRELDEFINESBYTYPE", [str(guids.rel("IfcRelDefinesByType", [typeGuid])), $, $, $, list(instances), assemblyType]);
     counts.assemblies += instances.length;
+    for (let i = 0; i < instances.length; i++) tally("IfcElementAssembly");
     for (const inst of instances) containIn(t.levelId, null, inst);
   };
   for (const [groupId, t] of [...typicalMembers].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
