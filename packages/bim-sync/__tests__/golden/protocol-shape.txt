@@ -60,6 +60,8 @@ lineagesGrants = lineages:grants
 lineagesReview = lineages:review
 lineagesRoles = lineages:roles
 linksDesign = links:design
+materialsPaint = materials:paint_1
+meetings = presence:meetings
 modelPerformanceData = organization:performance_data_1
 modelWriteAccess = model:write_access
 organizationElementLocks = organization:element_locks
@@ -68,6 +70,7 @@ packsOutsidePins = packs:outside_pins
 packsPins = packs:pins
 pagedBoot = boot:paged
 partitionClassDisciplines = partition:class_disciplines
+partsBehaviors = parts:behaviors_1
 partsClassSolids = parts:class_solids
 partsConnectorDispositions = parts:connector_dispositions
 partsConnectorEndTypes = parts:connector_end_types
@@ -78,10 +81,13 @@ partsDirectJoins = parts:direct_joins
 partsExtendedConnectors = parts:extended_connectors
 partsExtendedGeometry = parts:extended_geometry
 partsFormulaInverseTrig = parts:formula_inverse_trig_1
+partsInteractionGrips = parts:interaction_grips_1
 partsInteractions = parts:interactions_1
+partsInteractions2 = parts:interactions_2
 partsLineHost = parts:line_host
 partsLinkedWallFace = parts:linked_wall_face
 partsLongTextValues = parts:long_text_values
+partsMaterials = parts:materials_1
 partsPackValues = parts:pack_values
 partsPositionValues = parts:position_values_1
 partsSavedSlider = parts:saved_slider
@@ -141,7 +147,9 @@ unknownMessageAck = ack:unknown_message
 validityReliance = validity:reliance
 valuesBasis = values:basis
 viewAnalysisOverlay = views:analysis_overlay
+viewChart = views:chart
 viewLinkCornerRadius = graphics:link_corner_radius
+viewLinkLoadLines = graphics:link_load_lines
 viewLinkRouting = graphics:link_routing
 viewProfile = views:profile
 viewSchematicDetail = graphics:view_schematic_detail
@@ -161,6 +169,11 @@ viewsSiteImagery = views:site_imagery
 viewsTemplates = views:templates
 viewsTypLabels = views:typ_labels
 viewsWalkCourse = views:walk-course
+viewsWalkGame = views:walk-game_2
+viewsWalker = views:walker
+walkDrive = presence:walk_drive
+walkRound = presence:walk_round
+walkUses = presence:walk_uses
 wallsEndAttachment = walls:end_attachment
 wallsSurfaceBinding = walls:surface_binding
 wallsTopConstraint = walls:top_constraint
@@ -212,6 +225,7 @@ graph:requirement_states
 graph:rules
 graphics:category_overrides
 graphics:link_corner_radius
+graphics:link_load_lines
 graphics:link_routing
 graphics:symbol_scale
 graphics:view_schematic_detail
@@ -221,6 +235,7 @@ levels:building-story
 levels:starter
 library:addon_rows
 links:design
+materials:paint_1
 organization:element_locks
 organization:performance_data_1
 organization:project_parameters
@@ -228,6 +243,7 @@ organization:project_publication
 organization:setup
 packs:pins
 partition:class_disciplines
+parts:behaviors_1
 parts:connector_dispositions
 parts:connector_end_types
 parts:connector_role
@@ -236,10 +252,13 @@ parts:datum_frames
 parts:direct_joins
 parts:extended_connectors
 parts:formula_inverse_trig_1
+parts:interaction_grips_1
 parts:interactions_1
+parts:interactions_2
 parts:line_host
 parts:linked_wall_face
 parts:long_text_values
+parts:materials_1
 parts:pack_values
 parts:position_values_1
 parts:saved_slider
@@ -250,6 +269,9 @@ parts:wall_face_host
 pipes:addon_products
 pipes:open_specs
 placement:anchors
+presence:walk_drive
+presence:walk_round
+presence:walk_uses
 qto:classification
 questions:answers
 questions:custody
@@ -293,6 +315,7 @@ underlays:cad_3d_placement
 validity:reliance
 views:analysis_overlay
 views:annotated_3d
+views:chart
 views:component_footprints
 views:floor_underlay
 views:flythrough
@@ -306,6 +329,8 @@ views:site_imagery
 views:templates
 views:typ_labels
 views:walk-course
+views:walk-game_2
+views:walker
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
@@ -357,6 +382,7 @@ graph:requirement_states
 graph:rules
 graphics:category_overrides
 graphics:link_corner_radius
+graphics:link_load_lines
 graphics:link_routing
 graphics:symbol_scale
 graphics:view_schematic_detail
@@ -366,6 +392,7 @@ levels:building-story
 levels:starter
 library:addon_rows
 links:design
+materials:paint_1
 model:saved_snapshot_receipts
 model:welcome_parts
 model:write_access
@@ -376,6 +403,7 @@ organization:project_publication
 organization:setup
 packs:pins
 partition:class_disciplines
+parts:behaviors_1
 parts:connector_dispositions
 parts:connector_end_types
 parts:connector_role
@@ -384,10 +412,13 @@ parts:datum_frames
 parts:direct_joins
 parts:extended_connectors
 parts:formula_inverse_trig_1
+parts:interaction_grips_1
 parts:interactions_1
+parts:interactions_2
 parts:line_host
 parts:linked_wall_face
 parts:long_text_values
+parts:materials_1
 parts:pack_values
 parts:position_values_1
 parts:saved_slider
@@ -398,6 +429,10 @@ parts:wall_face_host
 pipes:addon_products
 pipes:open_specs
 placement:anchors
+presence:meetings
+presence:walk_drive
+presence:walk_round
+presence:walk_uses
 qto:classification
 questions:answers
 questions:custody
@@ -440,6 +475,7 @@ underlays:cad_3d_placement
 validity:reliance
 views:analysis_overlay
 views:annotated_3d
+views:chart
 views:component_footprints
 views:floor_underlay
 views:flythrough
@@ -453,6 +489,8 @@ views:site_imagery
 views:templates
 views:typ_labels
 views:walk-course
+views:walk-game_2
+views:walker
 walls:end_attachment
 walls:surface_binding
 walls:top_constraint
