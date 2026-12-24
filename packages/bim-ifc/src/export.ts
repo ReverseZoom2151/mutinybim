@@ -709,6 +709,23 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   return writeIfc(opts, IFC_SCHEMA);
 }
 
+/** A chosen product the writer has no shape for. The format point turns it into a refusal; nothing is written. */
+export class IfcSelectionShapeError extends Error {
+  constructor(readonly elementId: string) {
+    super(`IFC has no shape to write for the chosen product "${elementId}".`);
+    this.name = "IfcSelectionShapeError";
+  }
+}
+
+/**
+ * Write IFC 4.3 for an exact record list: the chosen products and their levels. The whole model is still read for
+ * classes, placement, insulation, types, systems and fitting geometry, so a chosen product is written as it is in a
+ * full export. The format point checks the list before it calls this.
+ */
+export function exportIfcSelection(opts: IfcExportOptions, records: readonly BimElement[]): IfcExportResult {
+  return writeIfc(opts, IFC_SCHEMA, records);
+}
+
 /** Export a bounded IFC4 architecture profile, refusing unsupported native data. */
 export function exportIfc4Architecture(opts: IfcExportOptions): IfcExportResult<typeof IFC4_ARCHITECTURE_SCHEMA> {
   return writeIfc(opts, IFC4_ARCHITECTURE_SCHEMA);
@@ -722,7 +739,7 @@ function recordCatalogue(bag: PropertyBag, profile: NonNullable<ReturnType<typeo
   bag.set("MutinyBIM_Placement", { kind: "number", name: "DrawnSectionArea", value: (sectionProperties(profile.outline).areaMm2 - voidArea) / 1e6, unit: "m2" });
 }
 
-function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema): IfcExportResult<Schema> {
+function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SCHEMA>(opts: IfcExportOptions, schema: Schema, records?: readonly BimElement[]): IfcExportResult<Schema> {
   const { model } = opts;
   const projectName = opts.project.name || "Project";
   const buildingName = [opts.project.number, opts.project.name].filter((s): s is string => !!s && s.trim() !== "").join(" ") || "Building";
@@ -772,9 +789,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const g = new StepGraph();
   const units = new UnitSet();
   const index = buildClassIndex(registry, model);
+  const elements: BimElement[] = (records ? [...records] : Object.values(model.elements)).sort(byId);
   // Resolve required dimensions before the per-product writer can downgrade an error to a warning.
   const pileLengths = new Map<string, number>();
-  for (const el of Object.values(model.elements).sort(byId)) {
+  for (const el of elements) {
     if (el.kind === "component" && (el.category === "pile" || el.classId === "struct.pile")) {
       const field = fields.field("struct.pile", "pile_length") ?? (opts.registry && fieldProviderRegistry().field("struct.pile", "pile_length"));
       // Standalone IFC can still export a stored instance or type value without the Structural pack.
@@ -793,7 +811,6 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const org = organizationOf(model);
   const lastPhase = Math.max(0, org.phases.length - 1);
 
-  const elements: BimElement[] = Object.values(model.elements).sort(byId);
   const els = model.elements;
   const skipped: Record<string, number> = {};
   const byEntity: Record<string, number> = {};
@@ -1301,6 +1318,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   };
 
   const writeElement = (el: BimElement, cls: ResolvedIfcClass, name: string | null, tag: string | null, placement: StepRef | null, body: StepRef | null, extra: Readonly<Record<string, number | StepValue>> = {}): Product => {
+    if (records && !body) throw new IfcSelectionShapeError(el.id);
     const guid = guids.record(el);
     const tail = ownAttributes(cls.entity).map((a): StepValue => {
       if (a === "PredefinedType") return cls.predefinedType ? en(cls.predefinedType) : $;
@@ -1470,8 +1488,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const resolved = resolveIfcClass(registry, index, el, el.kind === "part" ? (partTypeOf(el)?.definition ?? null) : null, routeHint);
     // A separation line bounds rooms and is never built.
     let cls: ResolvedIfcClass = el.kind === "space_separator" ? { ...resolved, entity: "IfcVirtualElement", predefinedType: "BOUNDARY", note: null } : resolved;
-    const levelId = levelOf(el);
-    const placementLevelId = placementLevelOf(el);
+    const levelId = records && el.kind === "slab" ? el.placement?.levelId ?? null : levelOf(el);
+    const placementLevelId = records ? levelId : placementLevelOf(el);
     const frame = frameOf(placementLevelId);
     const bag = new PropertyBag();
     let product: Product;

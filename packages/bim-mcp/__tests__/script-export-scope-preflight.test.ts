@@ -2,7 +2,7 @@
  * @jest-environment node
  *
  * A file request its format can't write is refused before any work is done
- * (#1958). IFC writes the whole model only, so IFC of one level can never
+ * (#1958). IFC writes the whole model or chosen elements, so IFC of one level can never
  * succeed.
  *
  * Fails on main: a script that edits the model and asks for that file is
@@ -75,7 +75,7 @@ describe("file requests a format can't write", () => {
     const before = (await models.head("demo"))!.revision;
     const preview = await call("bim_run_script", { model_id: "demo", script: script(true, [LEVEL_IFC]) });
     expect(preview).toMatchObject({ status: "has_issues", export_manifest: { status: "not_ready" } });
-    expect(preview.message).toBe('File request "Level 1 only" can\'t be written: IFC writes the whole model, not one level.');
+    expect(preview.message).toBe('File request "Level 1 only" can\'t be written: IFC writes the whole model or chosen elements, not one level.');
     expect(preview.apply_with).toBeUndefined();
     expect((await models.head("demo"))!.revision).toBe(before);
     expect(exporterCalls).toBe(0);
@@ -93,7 +93,7 @@ describe("file requests a format can't write", () => {
   it("names the bad request of a read-only batch", async () => {
     const answer = await call("bim_run_script", { model_id: "demo", script: script(false, [MODEL_IFC, LEVEL_IFC]) });
     expect(answer.exported_files).toBeUndefined();
-    expect(answer.export_note).toContain('File request "Level 1 only" can\'t be written: IFC writes the whole model, not one level. Nothing was written.');
+    expect(answer.export_note).toContain('File request "Level 1 only" can\'t be written: IFC writes the whole model or chosen elements, not one level. Nothing was written.');
   }, 120_000);
 
   it("refuses before the first file of the batch is built", async () => {
