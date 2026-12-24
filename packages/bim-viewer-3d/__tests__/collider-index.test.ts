@@ -96,6 +96,8 @@ describe("walk colliders", () => {
     const moved = resolveHorizontalSlide(new THREE.Vector3(0, 1.65, 0.6), new THREE.Vector3(0, 0, -0.5), [root], 0.32, index);
     expect(moved.x).toBeGreaterThan(0.1);
     expect(moved.x + moved.z).toBeCloseTo(0, 1);
+    const unindexed = resolveHorizontalSlide(new THREE.Vector3(0, 1.65, 0.6), new THREE.Vector3(0, 0, -0.5), [root], 0.32);
+    expect(unindexed.distanceTo(moved)).toBeLessThan(1e-6);
   });
 
   it("holds a walker up on a slab wider than the index used to accept", () => {
@@ -127,18 +129,44 @@ describe("walk colliders", () => {
     floor.position.set(n * 2.5, -0.1, n * 2.5);
     const root = new THREE.Group().add(storey(n), floor);
     const camera = new THREE.PerspectiveCamera();
-    camera.position.set(152, 1.65, 152);
+    // Follow the aligned doorways between x=153.8 and x=154.9 so all three runs keep moving.
+    camera.position.set(154.35, 1.65, 152);
     const walk = new GameWalkController();
     walk.start(camera, null, () => [root]);
     const time = () => {
+      const startZ = camera.position.z;
       const from = performance.now();
       window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyW" }));
       for (let i = 0; i < 100; i++) walk.step(1 / 60);
-      return (performance.now() - from) / 100;
+      const frameMs = (performance.now() - from) / 100;
+      expect(startZ - camera.position.z).toBeGreaterThan(4);
+      return frameMs;
     };
     // The best of three passes a busy machine. One mesh per storey took over 60 ms a frame.
     expect(Math.min(time(), time(), time())).toBeLessThan(4);
-    expect(camera.position.distanceTo(new THREE.Vector3(152, 1.65, 152))).toBeGreaterThan(0.5);
     walk.stop();
   });
+});
+
+it("identifies the specific wall control reached in an instanced batch without reaching through walls", () => {
+  const switches = new THREE.InstancedMesh(new THREE.BoxGeometry(.12, .12, .04), material, 2);
+  switches.setMatrixAt(0, new THREE.Matrix4().makeTranslation(-.4, 1.65, -1));
+  switches.setMatrixAt(1, new THREE.Matrix4().makeTranslation(.4, 1.65, -1));
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(3, 3, .06), material);
+  wall.position.set(0, 1.5, -.5);
+  wall.visible = false;
+  const walk = new GameWalkController();
+  const eye = new THREE.PerspectiveCamera();
+  eye.position.y = 1.65;
+  walk.start(eye, null, () => [switches, wall]);
+  try {
+    const point = new THREE.Vector3(.4, 1.65, -1);
+    const second = walk.reachHit(point);
+    expect(second?.object === switches).toBe(true);
+    expect(second?.instanceId).toBe(1);
+    expect(walk.reachHit(new THREE.Vector3(-.4, 1.65, -1))?.instanceId).toBe(0);
+    wall.visible = true;
+    walk.invalidateColliders();
+    expect(walk.reachHit(point)?.object === wall).toBe(true);
+  } finally { walk.stop(); }
 });

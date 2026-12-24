@@ -192,6 +192,8 @@ describe("LandXML 1.2 PipeNetworks & Alignments parser", () => {
     expect(cb2.xMm).toBeCloseTo(200 * FT_MM, 4);
     expect(cb2.yMm).toBeCloseTo(100 * FT_MM, 4);
     expect(cb2.elevRimMm).toBeCloseTo(100.5 * FT_MM, 4);
+    expect(cb2.elevSumpMm).toBeCloseTo(96.3 * FT_MM, 4);
+    expect(cb2.invertMm).toBeCloseTo(96.5 * FT_MM, 4);
 
     // Distinct per-pipe inverts on MH-1 (SD-101 in 95.00, SD-102 in 95.20, SD-103 out 94.80).
     const sd101 = storm.pipes.find((p) => p.name === "SD-101")!;
@@ -227,6 +229,7 @@ describe("LandXML 1.2 PipeNetworks & Alignments parser", () => {
     expect(water.systemClassId).toBe("civil.water_system");
     expect(water.structures.find((s) => s.name === "GV-1")?.classId).toBe("civil.gate_valve");
     expect(water.structures.find((s) => s.name === "FH-1")?.classId).toBe("civil.fire_hydrant");
+    expect(water.structures.find((s) => s.name === "GV-1")?.invertMm).toBeCloseTo(95 * FT_MM, 4);
     const wm301 = water.pipes[0]!;
     expect(wm301.materialId).toBe("civil.dip");
     expect(wm301.baseMaterial).toBe("steel");
@@ -493,6 +496,16 @@ describe("IMPORT_LANDXML_PIPE_NETWORKS_COMMAND & round-trip export", () => {
     for (const pipe of result.pipes) expect(pipe.gravity?.slope).toBeCloseTo(0.005, 8);
     const exported = exportLandXmlPipeNetworks(model.elements, { linearUnit: "meter" });
     const back = commit(empty(), { type: IMPORT_LANDXML_PIPE_NETWORKS, landXml: exported.xml });
+    // The basin floor sits 500 mm below its outlet. Keep both elevations on exchange.
+    expect(back.model.elements["st-station-0-cb1"]).toMatchObject({
+      offsetMm: 500,
+      values: { "civil.sump_elevation_mm": 500, [CIVIL_PARAM.invertElevation]: 1000 },
+    });
+    // With no separate sump the lowest port remains the default bottom.
+    expect(back.model.elements["st-station-0-mh0"]).toMatchObject({
+      offsetMm: 900,
+      values: { "civil.sump_elevation_mm": 900, [CIVIL_PARAM.invertElevation]: 900 },
+    });
     const read = Object.values(back.model.elements).filter((e): e is RunSegment => e.kind === "run_segment");
     expect(read).toHaveLength(2);
     for (const run of runs) expect(read).toContainEqual(expect.objectContaining({ start: run.start, end: run.end }));

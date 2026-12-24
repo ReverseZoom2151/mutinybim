@@ -66,6 +66,7 @@ const IN_MM = 25.4;
 const DEFAULT_PIPE_Z_MM = 300;
 const PIPE_NAME_KEY = "civil.pipe_name";
 const STRUCTURE_DIAMETER_KEY = "civil.structure_diameter_mm";
+const STRUCTURE_SUMP_KEY = "civil.sump_elevation_mm";
 const STRUCTURE_DESC_KEY = "civil.structure_desc";
 const HAZEN_WILLIAMS_KEY = "civil.hazen_williams_c";
 
@@ -144,7 +145,7 @@ export interface LandXmlStructure {
   readonly elevSumpMm?: number;
   readonly structureKind?: "catchBasin" | "manhole" | "tee" | "chamber" | "outfall";
   readonly orificeDiameterMm?: number;
-  /** Resolved structure invert (lowest pipe invert or elevSump) in mm. */
+  /** Lowest explicit pipe invert in mm, falling back to elevSump when none is given. */
   readonly invertMm?: number;
   readonly shape?: LandXmlStructShape;
   readonly inverts: readonly LandXmlPipeInvert[];
@@ -909,12 +910,15 @@ function parseStructNode(
     });
   }
 
-  let invertMm = elevSumpMm;
+  let invertMm: number | undefined;
   for (const inv of inverts) {
     if (invertMm === undefined || inv.elevMm < invertMm) {
       invertMm = inv.elevMm;
     }
   }
+
+  // A sump can sit below every pipe. Its floor is not the outlet elevation.
+  invertMm ??= elevSumpMm;
 
   const classId = classifyLandXmlStructure(name, desc, networkType);
   return {
@@ -1967,12 +1971,13 @@ export function exportLandXmlPipeNetworks(
         const desc = stringVal(p.values, STRUCTURE_DESC_KEY) ?? STRUCTURE_CLASS_LABELS[classId] ?? "Manhole";
         const rimMm = finiteVal(p.values, CIVIL_PARAM.rimElevation);
         const invMm = finiteVal(p.values, CIVIL_PARAM.invertElevation);
+        const sumpMm = finiteVal(p.values, STRUCTURE_SUMP_KEY) ?? invMm;
         const diaMm = finiteVal(p.values, STRUCTURE_DIAMETER_KEY) ?? 1219.2;
         const invs = invertsByPart.get(p.id) ?? [];
 
         const attrs: string[] = [`name="${escapeXml(stName)}"`, `desc="${escapeXml(desc)}"`];
         if (rimMm !== undefined) attrs.push(`elevRim="${fmtNum(rimMm / linearFactorMm)}"`);
-        if (invMm !== undefined) attrs.push(`elevSump="${fmtNum(invMm / linearFactorMm)}"`);
+        if (sumpMm !== undefined) attrs.push(`elevSump="${fmtNum(sumpMm / linearFactorMm)}"`);
         lines.push(`        <Struct ${attrs.join(" ")}>`);
         lines.push(`          <Center>${fmtNum(p.position.y / linearFactorMm)} ${fmtNum(p.position.x / linearFactorMm)}</Center>`);
         for (const inv of invs) {
@@ -1990,7 +1995,8 @@ export function exportLandXmlPipeNetworks(
           xMm: p.position.x,
           yMm: p.position.y,
           ...(rimMm !== undefined ? { elevRimMm: rimMm } : {}),
-          ...(invMm !== undefined ? { elevSumpMm: invMm, invertMm: invMm } : {}),
+          ...(sumpMm !== undefined ? { elevSumpMm: sumpMm } : {}),
+          ...(invMm !== undefined ? { invertMm: invMm } : {}),
           shape: { kind: "circular", diameterMm: diaMm },
           inverts: invs,
         });
@@ -2447,7 +2453,7 @@ export function writePipeNetworks(
       if (st.invertMm !== undefined) values[CIVIL_PARAM.invertElevation] = round3(st.invertMm);
       if (st.shape?.kind === "circular") values[STRUCTURE_DIAMETER_KEY] = round3(st.shape.diameterMm);
       if (st.structureKind) values["civil.structure_kind"] = st.structureKind;
-      if (st.elevSumpMm !== undefined) values["civil.sump_elevation_mm"] = st.elevSumpMm;
+      if (st.elevSumpMm !== undefined) values[STRUCTURE_SUMP_KEY] = st.elevSumpMm;
       if (st.orificeDiameterMm !== undefined) values["civil.orifice_diameter_mm"] = st.orificeDiameterMm;
       if (st.structureKind === "chamber" && st.shape?.kind === "rectangular") {
         values["civil.storage_m3"] = round3(st.shape.widthMm * st.shape.lengthMm * height / 1e9);
