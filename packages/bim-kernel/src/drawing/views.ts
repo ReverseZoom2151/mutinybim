@@ -1,17 +1,18 @@
 import { keynoteTagFilter } from "../annotation/keynotes";
 import { ceilingInSection, slabSectionCuts } from "./section-cuts";
-import { organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, elementHeightRange, STOREY_REACH_MM, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
-export { leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
-import { lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
+import { organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, elementHeightRange, STOREY_REACH_MM, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planHeightRangeExcludes, planCutLeavesOut, planCutHeightMm, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
+export { leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planCutLeavesOut, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
+import { elevationText, lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
 import { activePackSet, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { registerRevisionCarry } from "../revision-carry";
-import { disciplineCovers } from "../disciplines/registry";
+import { disciplineCovers, disciplineListCovers } from "../disciplines/registry";
 import { memberCategoryOf } from "../annotation/members";
 import { linkedAnchorModelsOf, withLinkedReferenceModels } from "../reference-geometry/linked-anchors";
 import { siteImageryCorners, siteOf } from "../site";
 import { OVERHANG_TOLERANCE_MM, frameOverhang, sheetDrawingArea, type ViewportOverhang } from "../layout/sheet-layout";
+import { estimatedTextBox } from "./printed-text";
 import { drawNorthArrow, viewRotationDeg, viewportNorthArrow } from "./north";
 import { drawTitleBlock } from "./title-block";
 import { columnSectionHolePlan, columnSectionPlan } from "../elements/member-section";
@@ -21,7 +22,6 @@ import { DOCUMENT_ZONE, documentIndex, viewContentItems, viewportAnchorSize } fr
 import { TEXT_WIDTH_PER_CHAR, effectiveCrop, rectCenter, viewWindow, windowPaperSize, type Rect } from "../crop";
 import {
   DEFAULT_ANNOTATION_CROP_OFFSET_MM,
-  DEFAULT_CUT_HEIGHT_MM,
   DEFAULT_RCP_CUT_HEIGHT_MM,
   DEFAULT_DETAIL_SCALE,
   DEFAULT_PLAN_SCALE,
@@ -477,7 +477,7 @@ export function referenceMemberLabelHidden(model: Pick<ModelState, "elements">, 
   if (!discipline || look.halftone !== null || memberCategoryOf(el) === null) return false;
   const own = (el.partition ?? DEFAULT_PARTITION).discipline;
   if (disciplineCovers(discipline, own)) return false;
-  return !(view.props?.showReferenceDisciplines ?? []).some((d) => d === "all" || disciplineCovers(d, own));
+  return !disciplineListCovers(view.props?.showReferenceDisciplines ?? [], own);
 }
 
 /** An element's tone: its category's halftone where the view sets one, otherwise by the view's discipline. */
@@ -534,10 +534,6 @@ export function planElements(model: ModelState, view: ViewElement): BimElement[]
   const others = otherLevelElementsInRange(model, view);
   const own = levelElements(model, view);
   return others.length === 0 ? own : [...own, ...others];
-}
-
-function planCutHeightMm(view: Pick<ViewElement, "viewType" | "props">): number {
-  return view.props?.cutHeightMm ?? (view.viewType === "ceiling_plan" ? DEFAULT_RCP_CUT_HEIGHT_MM : DEFAULT_CUT_HEIGHT_MM);
 }
 
 /** `PlanGraphicsContext.cutHeightMmOf` for a plan, the same for the printed plan and the live one. */
@@ -610,13 +606,14 @@ function planVisibility(model: ModelState, rawView: ViewElement, listed?: PlanLi
   if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") return { elements: [], shows: () => false };
   const shownAs = organizationDisplay(model, view);
   const outsideRange = planViewRangeExcludes(model, view);
+  const aboveCut = planCutLeavesOut(model, view);
   const others = listed?.others ?? otherLevelReach(model, view).map((x) => x.el);
   const reached = new Set(others.map((el) => el.id));
   const own = listed?.own ?? levelElements(model, view);
   return {
     elements: others.length > 0 ? [...own, ...others] : own,
     shows: (el) =>
-      !leftOutOfDisciplineView(view, el) && elementLook(model, view, el).visible && (reached.has(el.id) || !outsideRange?.(el)) && shownAs(el).visible,
+      !leftOutOfDisciplineView(view, el) && elementLook(model, view, el).visible && !(reached.has(el.id) ? aboveCut?.(el) : outsideRange?.(el)) && shownAs(el).visible,
   };
 }
 
@@ -1081,7 +1078,8 @@ function drawPlan(
   const openingMarks: number[] = [];
   const floor = viewFloor(model, view);
   const shownAs = organizationDisplay(model, view);
-  const outsideRange = planViewRangeExcludes(model, view);
+  const outsideRange = planHeightRangeExcludes(model, view);
+  const aboveCut = planCutLeavesOut(model, view);
   const resolvedLevel = viewModelLevel(model, view.props?.level);
   const planRange = planReachRange(model, view) ?? { lowMm: floor - 1, highMm: floor + 3500 };
   const matchesPlanUnderlay = (u: Extract<BimElement, { kind: "drawing_underlay" }>) =>
@@ -1198,7 +1196,8 @@ function drawPlan(
   const near = nearWindow(model, p);
   const pushLayered = (list: readonly BimElement[]) => {
     for (const el of list) {
-      if (!near(el)) continue;
+      // Looking down, what is above the cut isn't there: no lines, no mark, and nothing hidden under it.
+      if (!near(el) || (!ceiling && aboveCut?.(el))) continue;
       const k = el.kind;
       const bucket = k === "slab" || k === "ceiling" ? 0 : k === "wall" || k === "column" ? 1 : k === "opening" ? 2 : k === "grid" ? 4 : 3;
       layerBuckets[bucket].push(el);
@@ -1286,12 +1285,15 @@ function drawPlan(
       // acts as an invisible hidden-line occluder erasing under-slab or underground runs!
       if (graphics.length === 0) continue;
       if (body) bodies.push(el);
+      // Looking up, a roof overhead has no linework, but its body still hides what stands on it.
+      if (aboveCut?.(el)) continue;
       const isOpening = el.kind === "opening" || elementViewCategory(model.elements, el) === "doors_windows";
       const showLabel = (isOpening ? openingTagsShown : tagsShown) && !taggedHere.has(el.id) && !referenceMemberLabelHidden(model, view, el, look);
       drawPlanGraphics(p, el, graphics, { line, screened: lineToned("halftone") }, tone, showLabel, look.lineWeights.cut ?? (el.kind === "wall" ? "medium" : "heavy"));
       continue;
     }
     if (body) bodies.push(el);
+    if (aboveCut?.(el)) continue;
     if (ownerNotLoaded(el)) {
       drawStoredOutline(el, lineToned("halftone"));
       continue;
@@ -2150,6 +2152,7 @@ export function spaceLabelAnchor(model: ModelState, space: Space): Vec2 | null {
 }
 
 type ModelBox = { readonly min: Vec2; readonly max: Vec2 };
+type ViewportPrintBox = ModelBox & { readonly part: "frame" | "title" | "north arrow" };
 
 function boundsOfPoints(points: readonly Vec2[]): ModelBox {
   const min = { x: Infinity, y: Infinity };
@@ -2944,9 +2947,8 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
     heads.push({ kind: "fill", points: quad(Math.PI, (3 * Math.PI) / 2), grey: 0 });
     heads.push({ kind: "line", a: { x: c.x - r * 1.35, y: c.y }, b: { x: c.x + r * 1.35, y: c.y }, pen: "thin" });
     heads.push({ kind: "line", a: { x: c.x, y: c.y - r * 1.35 }, b: { x: c.x, y: c.y + r * 1.35 }, pen: "thin" });
-    const sign = l.elevationMm < 0 ? "-" : "";
     const nameStr = l.name.toUpperCase();
-    const elevStr = `EL. ${units === "metric" ? lengthText(l.elevationMm, units) : sign + feetInches(l.elevationMm)}`;
+    const elevStr = `EL. ${elevationText(l.elevationMm, units)}`;
     // Crisp white-masked callout sitting cleanly beside the right datum target
     const tx = c.x + r + 1.8;
     const estW = Math.max(nameStr.length, elevStr.length) * 1.55 + 1.5;
@@ -3280,16 +3282,17 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
   const hi = p.toPaper({ x: p.max.x, y: p.min.y });
   const window = { min: { x: Math.min(lo.x, hi.x), y: Math.min(lo.y, hi.y) }, max: { x: Math.max(lo.x, hi.x), y: Math.max(lo.y, hi.y) } };
   const showKeynote = keynoteTagFilter(model, view);
+  const aboveCut = hostsDrawn ? planCutLeavesOut(model, view) : null;
   for (const item of items) {
     const [a, b] = item.points;
     if (!a) continue;
     const look = categoryLook(view, draftingCategoryId(categoryOf(item)));
     if (!look.visible) continue;
     if (item.shape === "tag" && item.tag && !showKeynote(item.tag)) continue;
-    // A tag on a beam, column or component that this plan doesn't draw stays off it. Other hosts (rooms, spaces, runs) and tags with no element keep their old drawing.
+    // A tag on a beam, column or component that this plan doesn't draw, or on a roof above its cut, stays off it. Other hosts (rooms, spaces, runs) and tags with no element keep their old drawing.
     if (hostsDrawn && item.shape === "tag" && item.tag) {
       const tagged = model.elements[item.tag.elementId];
-      if (!planTagDrawn(tagged, hostsDrawn)) continue;
+      if (!planTagDrawn(tagged, hostsDrawn, aboveCut)) continue;
     }
     if (item.shape === "tag" && !tagVisibleInView(p, model, view, item)) continue;
     const from = p.prims.length;
@@ -3786,17 +3789,116 @@ export function sheetViewports(model: ModelState, sheet: Sheet): Array<{ viewpor
   return out.map((entry, i) => ({ ...entry, number: i + 1 }));
 }
 
+/** Measure the very same ink we send to the sheet. Keep moved annotations
+ * separate so blank space between a title, arrow and frame stays usable.
+ * The first box is always the frame. Schedules carry their own header. */
+export function viewportPrintBoxes(model: ModelState, viewport: Viewport, view: ViewElement, number: number, frame: ViewFrame, prims: Primitive[] = []): readonly [ViewportPrintBox, ...ViewportPrintBox[]] {
+  const boxes: [ViewportPrintBox, ...ViewportPrintBox[]] = [{ ...grown({ min: frame.center, max: frame.center }, frame.size.x / 2, frame.size.y / 2), part: "frame" }];
+  if (view.viewType === "schedule") return boxes;
+  const start = prims.length;
+  const shown = viewportTitleShows(viewport.title);
+  const scaleText =
+    view.viewType === "three_d"
+      ? view.props?.camera3d
+        ? "3D VIEW, NOT TO SCALE"
+        : "NOT TO SCALE (ISOMETRIC)"
+      : view.viewType === "profile" && view.props?.profile
+        ? `SCALE: ${dualScaleLabel(view.props.profile.horizontalScale, view.props.profile.verticalScale, unitSystemOf(model))}`
+        : view.viewType === "detail" && (viewport.scale === 1 || view.props?.diagram)
+          ? "SCALE: NONE"
+          : `SCALE: ${scaleLabel(viewport.scale, unitSystemOf(model))}`;
+  const backRef = referencingSheet(model, view);
+  const bubble = !!backRef && shown.number;
+  const tl = viewportTitleLayout(frame, viewport, view.name, !!backRef);
+  if (viewportHasTitle(viewport.title)) {
+    if (bubble && backRef) {
+      // NCS / Revit back-referenced view title: split circle (detail# / referencing sheet) + rule + title/scale.
+      drawViewTitleBubble(tl.bubbleCenter, String(number), backRef.sheetNumber, prims);
+    }
+    if (shown.rule) prims.push({ kind: "line", a: { x: tl.ruleStartX, y: tl.ruleY }, b: { x: tl.ruleEndX, y: tl.ruleY }, pen: "wide" });
+    if (bubble) {
+      if (shown.name) prims.push({ kind: "text", at: { x: tl.textX, y: tl.ruleY - 1.5 }, text: view.name.toUpperCase(), size: 3.5, anchor: "start", bold: true });
+      if (shown.scale) prims.push({ kind: "text", at: { x: tl.textX, y: tl.ruleY + 4.0 }, text: scaleText, size: 2.2, anchor: "start" });
+    } else {
+      const heading = [shown.number ? String(number) : "", shown.name ? view.name.toUpperCase() : ""].filter((part) => part.length > 0).join("  ");
+      if (heading) prims.push({ kind: "text", at: { x: tl.textX, y: tl.titleY }, text: heading, size: 3.5, anchor: "start", bold: true });
+      if (shown.scale) prims.push({ kind: "text", at: { x: tl.textX, y: tl.titleY + 5.5 }, text: scaleText, size: 2.2, anchor: "start" });
+    }
+  }
+  const titleEnd = prims.length;
+  const arrow = viewportNorthArrow(model, viewport, view);
+  if (arrow) drawNorthArrow(prims, tl.northArrowCenter, arrow.deg);
+  for (const [from, to, part] of [[start, titleEnd, "title"], [titleEnd, prims.length, "north arrow"]] as const) {
+    const points: Vec2[] = [];
+    for (let i = from; i < to; i++) {
+      const p = prims[i];
+      if (!p) continue;
+      if (p.kind === "line") points.push(p.a, p.b);
+      else if (p.kind === "text") points.push(...estimatedTextBox(p));
+      else if (p.kind === "fill" || p.kind === "stroke") points.push(...p.points);
+      else if (p.kind === "circle") points.push({ x: p.at.x - p.r, y: p.at.y - p.r }, { x: p.at.x + p.r, y: p.at.y + p.r });
+    }
+    if (points.length) boxes.push({ ...boundsOfPoints(points), part });
+  }
+  return boxes;
+}
+
 /** Viewports on a sheet whose printed frame runs past its drawing area (a live diagram or schedule that grew, a frame too big for the sheet), in sheet order. */
 export function sheetViewportOverhangs(model: ModelState, sheetId: string): ViewportOverhang[] {
   const sheet = model.elements[sheetId];
   if (sheet?.kind !== "sheet" || sheet.deleted) return [];
   const out: ViewportOverhang[] = [];
-  for (const { viewport, view } of sheetViewports(model, sheet)) {
+  for (const { viewport, view, number } of sheetViewports(model, sheet)) {
     const frame = frameForViewport(model, viewport, view);
-    const found = frameOverhang(sheet, view, viewport.id, { x: frame.center.x - frame.size.x / 2, y: frame.center.y - frame.size.y / 2 }, frame.size, unitSystemOf(model));
-    if (found) out.push(found);
+    const boxes = viewportPrintBoxes(model, viewport, view, number, frame);
+    // Match the stored frame dimensions exactly. If only annotations run
+    // over the border, identify the one to move at its own paper position.
+    const units = unitSystemOf(model);
+    for (const { part, min, max } of boxes) {
+      const size = part === "frame" ? frame.size : { x: max.x - min.x, y: max.y - min.y };
+      const found = frameOverhang(sheet, view, viewport.id, min, size, units);
+      if (!found) continue;
+      out.push(part === "frame" ? found : {
+        ...found,
+        at: { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 },
+        message: `The ${part} for viewport "${view.name}" on sheet ${sheet.number} runs past the drawing area. Move the ${part} inside the border and clear of the title block.`,
+      });
+      break;
+    }
   }
   return out;
+}
+
+/** Keep the first collision as the proof marker (frames first). Count the full
+ * shared area once, even where moved annotations overlap their own frame. */
+export function printedIntersection(left: readonly ModelBox[], right: readonly ModelBox[]): (ModelBox & { readonly areaMm2: number }) | null {
+  const hits: ModelBox[] = [];
+  for (const a of left) {
+    for (const b of right) {
+      const min = { x: Math.max(a.min.x, b.min.x), y: Math.max(a.min.y, b.min.y) };
+      const max = { x: Math.min(a.max.x, b.max.x), y: Math.min(a.max.y, b.max.y) };
+      if (max.x - min.x > OVERHANG_TOLERANCE_MM && max.y - min.y > OVERHANG_TOLERANCE_MM) hits.push({ min, max });
+    }
+  }
+  const first = hits[0];
+  if (!first) return null;
+  if (hits.length === 1) return { ...first, areaMm2: (first.max.x - first.min.x) * (first.max.y - first.min.y) };
+  // At most nine intersections for two frame/title/arrow groups. In each
+  // vertical strip the covered y intervals are constant, so merge them once.
+  const edges = [...new Set(hits.flatMap(({ min, max }) => [min.x, max.x]))].sort((a, b) => a - b);
+  hits.sort((a, b) => a.min.y - b.min.y);
+  let areaMm2 = 0;
+  for (const [i, x] of edges.entries()) {
+    const next = edges[i + 1];
+    if (next === undefined) break;
+    let bottom = -Infinity;
+    for (const { min, max } of hits) {
+      if (min.x > x || max.x < next || max.y <= bottom) continue;
+      areaMm2 += (next - x) * (max.y - Math.max(min.y, bottom));
+      bottom = max.y;
+    }
+  }
+  return { ...first, areaMm2 };
 }
 
 /** Two viewports on one sheet whose printed frames overlap: what one prints lands on the other. */
@@ -3818,18 +3920,17 @@ export function sheetViewportOverlaps(model: ModelState, sheetId: string): Viewp
   const sheet = model.elements[sheetId];
   if (sheet?.kind !== "sheet" || sheet.deleted) return [];
   const units = unitSystemOf(model);
-  const boxes = sheetViewports(model, sheet).map(({ viewport, view }) => {
-    const f = frameForViewport(model, viewport, view);
-    return { viewport, view, min: { x: f.center.x - f.size.x / 2, y: f.center.y - f.size.y / 2 }, max: { x: f.center.x + f.size.x / 2, y: f.center.y + f.size.y / 2 } };
-  });
+  const boxes = sheetViewports(model, sheet).map(({ viewport, view, number }) => ({
+    viewport, view, printed: viewportPrintBoxes(model, viewport, view, number, frameForViewport(model, viewport, view)),
+  }));
   const out: ViewportOverlap[] = [];
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i]!;
       const b = boxes[j]!;
-      const min = { x: Math.max(a.min.x, b.min.x), y: Math.max(a.min.y, b.min.y) };
-      const max = { x: Math.min(a.max.x, b.max.x), y: Math.min(a.max.y, b.max.y) };
-      if (max.x - min.x <= OVERHANG_TOLERANCE_MM || max.y - min.y <= OVERHANG_TOLERANCE_MM) continue;
+      const shared = printedIntersection(a.printed, b.printed);
+      if (!shared) continue;
+      const { min, max } = shared;
       out.push({
         sheetId,
         viewportIds: [a.viewport.id, b.viewport.id],
@@ -4173,12 +4274,6 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
   const clipRegions: Record<string, SheetClipRegion> = {};
   for (const { viewport, view, number } of sheetViewports(model, sheet)) {
     const frame = frameForViewport(model, viewport, view);
-    viewportObstacles.push({
-      minX: frame.center.x - frame.size.x / 2,
-      minY: frame.center.y - frame.size.y / 2,
-      maxX: frame.center.x + frame.size.x / 2,
-      maxY: frame.center.y + frame.size.y / 2,
-    });
     const firstPrim = prims.length;
     const firstTag = tags.length;
     const firstBlock = blocks.length;
@@ -4195,39 +4290,9 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       }
       if (!texts.some(t => t.clipId)) collect.set(viewport, { frame, texts, tags: tags.slice(firstTag), blocks: blocks.slice(firstBlock) });
     }
-    // A schedule carries its own title row.
-    if (view.viewType === "schedule") continue;
-    const shown = viewportTitleShows(viewport.title);
-    const scaleText =
-      view.viewType === "three_d"
-        ? view.props?.camera3d
-          ? "3D VIEW, NOT TO SCALE"
-          : "NOT TO SCALE (ISOMETRIC)"
-        : view.viewType === "profile" && view.props?.profile
-          ? `SCALE: ${dualScaleLabel(view.props.profile.horizontalScale, view.props.profile.verticalScale, unitSystemOf(model))}`
-          : view.viewType === "detail" && (viewport.scale === 1 || view.props?.diagram)
-            ? "SCALE: NONE"
-            : `SCALE: ${scaleLabel(viewport.scale, unitSystemOf(model))}`;
-    const backRef = referencingSheet(model, view);
-    const bubble = !!backRef && shown.number;
-    const tl = viewportTitleLayout(frame, viewport, view.name, !!backRef);
-    if (viewportHasTitle(viewport.title)) {
-      if (bubble && backRef) {
-        // NCS / Revit back-referenced view title: split circle (detail# / referencing sheet) + rule + title/scale.
-        drawViewTitleBubble(tl.bubbleCenter, String(number), backRef.sheetNumber, prims);
-      }
-      if (shown.rule) prims.push({ kind: "line", a: { x: tl.ruleStartX, y: tl.ruleY }, b: { x: tl.ruleEndX, y: tl.ruleY }, pen: "wide" });
-      if (bubble) {
-        if (shown.name) prims.push({ kind: "text", at: { x: tl.textX, y: tl.ruleY - 1.5 }, text: view.name.toUpperCase(), size: 3.5, anchor: "start", bold: true });
-        if (shown.scale) prims.push({ kind: "text", at: { x: tl.textX, y: tl.ruleY + 4.0 }, text: scaleText, size: 2.2, anchor: "start" });
-      } else {
-        const heading = [shown.number ? String(number) : "", shown.name ? view.name.toUpperCase() : ""].filter((part) => part.length > 0).join("  ");
-        if (heading) prims.push({ kind: "text", at: { x: tl.textX, y: tl.titleY }, text: heading, size: 3.5, anchor: "start", bold: true });
-        if (shown.scale) prims.push({ kind: "text", at: { x: tl.textX, y: tl.titleY + 5.5 }, text: scaleText, size: 2.2, anchor: "start" });
-      }
+    for (const { min, max } of viewportPrintBoxes(model, viewport, view, number, frame, prims)) {
+      viewportObstacles.push({ minX: min.x, minY: min.y, maxX: max.x, maxY: max.y });
     }
-    const arrow = viewportNorthArrow(model, viewport, view);
-    if (arrow) drawNorthArrow(prims, tl.northArrowCenter, arrow.deg);
   }
 
   const itemBounds: Record<string, SheetItemBox> = {};
@@ -4921,7 +4986,9 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
   const reachedList = needCandidates ? otherLevelReach(model, view) : [];
   const reached = new Map<string, number>(reachedList.map((x) => [x.el.id, x.floorMm]));
   const others = reachedList.map((x) => x.el);
-  const candidates = others.length === 0 ? own : [...own, ...others];
+  const aboveCut = needCandidates ? planCutLeavesOut(model, view) : null;
+  const listed = others.length === 0 ? own : [...own, ...others];
+  const candidates = aboveCut ? listed.filter((el) => !aboveCut(el)) : listed;
   const display = displayOf(model, view);
   const shownAs = organizationDisplay(model, view);
   const symScale = view.props?.symbolScale ?? 1;
