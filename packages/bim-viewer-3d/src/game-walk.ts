@@ -1,7 +1,8 @@
 import * as THREE from "three";
-import { ColliderSpatialIndex } from "./collider-index";
+import { ColliderSpatialIndex, interactionHit } from "./collider-index";
 import { isInstancedMesh } from "./scene-objects";
-import { walkKeyOf, type WalkKey } from "./walk-keys";
+import { WALK_SPEED_WHEEL_LOG_STEP } from "./walk";
+import { GAME_WALK_ACTIONS, walkKeyOf, type WalkKey } from "./walk-keys";
 import { wheelMagnification, WheelSourceTracker, WHEEL_STREAM_GAP_MS } from "./wheel-zoom";
 import type { CameraModeClaim } from "./viewer";
 
@@ -44,6 +45,8 @@ export interface GameWalkConfig {
   readonly resolveHorizontal?: HorizontalResolver;
   /** Mouse look angular sensitivity in radians per CSS pixel (default 0.0022). */
   readonly lookSensitivity: number;
+  /** Keep the cursor visible and continue looking at the edges. Default Walk binds click to pointer lock. */
+  readonly cursorMode?: "visible" | "capture";
 }
 
 export const DEFAULT_GAME_WALK_CONFIG: GameWalkConfig = {
@@ -55,6 +58,14 @@ export const DEFAULT_GAME_WALK_CONFIG: GameWalkConfig = {
   maxStepUpM: 0.45,
   lookSensitivity: 0.0022,
 };
+
+/** Scale each axis independently so a stationary cursor can keep turning even in a corner. */
+function edgeRate(offset: number, size: number): number {
+  const band = Math.min(92, size * 0.12);
+  if (band <= 0) return 0;
+  const depth = 1 - Math.min(offset, size - offset) / band;
+  return 720 * Math.sign(offset - size / 2) * THREE.MathUtils.clamp(depth, 0, 1);
+}
 
 const MAX_PITCH_RAD = THREE.MathUtils.degToRad(82);
 const MAX_STEP_DELTA_SEC = 0.1;
@@ -71,13 +82,13 @@ const DOUBLE_TAP_MS = 300;
 const GRAVITY_MPS2 = 9.81;
 const JUMP_SPEED_MPS = 3.6;
 const HEAD_CLEARANCE_M = 0.12;
-const UP_DIR = new THREE.Vector3(0, 1, 0);
 const DOWN_DIR = new THREE.Vector3(0, -1, 0);
 
 export { ColliderSpatialIndex };
 
 const SHARED_GROUND_RAYCASTER = new THREE.Raycaster();
 const SHARED_GROUND_ORIGIN = new THREE.Vector3();
+const SWEEP_DIRECTION = new THREE.Vector3();
 const SHARED_HORIZ_RAYCASTER = new THREE.Raycaster();
 const SHARED_HORIZ_ORIGIN = new THREE.Vector3();
 const SHARED_NORMAL_MATRIX = new THREE.Matrix3();
@@ -189,7 +200,7 @@ function sweepHorizontalRays(
         const worldNormal = new THREE.Vector3();
         if (hit.face) {
           let world = hit.object.matrixWorld;
-          if (maxStepY !== undefined && hit.instanceId !== undefined && isInstancedMesh(hit.object)) {
+          if (hit.instanceId !== undefined && isInstancedMesh(hit.object)) {
             hit.object.getMatrixAt(hit.instanceId, SHARED_INSTANCE_WORLD);
             world = SHARED_INSTANCE_WORLD.premultiply(world);
           }
@@ -357,7 +368,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 function movementKeyFromCode(code: string): WalkKey | null {
   const wk = walkKeyOf(code);
-  if (wk === "forward" || wk === "back" || wk === "left" || wk === "right") return wk;
+  if (wk && wk !== "up") return wk; // E is reserved for interacting with the model.
   switch (code) {
     case "ArrowUp":
       return "forward";
@@ -407,6 +418,7 @@ export class GameWalkController {
   private yaw = 0;
   private pitch = 0;
   private lookDirty = false;
+  private readonly edge = new THREE.Vector2();
   private footY = 0;
   private supportY = 0;
   private hasSupport = false;
@@ -453,13 +465,60 @@ export class GameWalkController {
     const distance = direction.length();
     if (!distance || distance > 3) return;
     const ray = new THREE.Raycaster(origin, direction.normalize(), 0, distance);
-    return ray.intersectObjects(this.spatialIndex.query(origin.x, origin.z, distance), false)[0];
+    return interactionHit(ray.intersectObjects(this.spatialIndex.query(origin.x, origin.z, distance), false)[0]);
+  }
+
+  /** Changes each time the collider index is built. */
+  colliderBuild(): number {
+    return this.spatialIndex.builds;
   }
 
   /** Mark static collider geometry stale so the 2D spatial hash rebuilds lazily on the next step. */
   invalidateColliders(): void {
     this.collidersDirty = true;
     this.groundSettled = false;
+  }
+
+  private partMovers: readonly THREE.Mesh[] = [];
+  private doorMovers: readonly THREE.Mesh[] = [];
+
+  /** A scripted part can start or stop moving while a door is in use. */
+  setDoorMovers(doors: readonly THREE.Mesh[]): void {
+    this.doorMovers = doors;
+    this.spatialIndex.setMovers([...this.partMovers, ...doors]);
+  }
+
+  /** Parts now moving, tested where they are on every probe (`ColliderSpatialIndex.setMovers`). */
+  setMovers(movers: readonly THREE.Mesh[]): void {
+    this.partMovers = movers;
+    this.spatialIndex.setMovers(this.doorMovers.length ? [...movers, ...this.doorMovers] : movers);
+  }
+
+  /** The floor under the walker may have moved: look again, even if they stand still. */
+  unsettle(): void {
+    this.groundSettled = false;
+  }
+
+  /** What a ray from near this point could touch. Targets can stand in for part of a mesh, so read `userData`. */
+  collidersNear(x: number, z: number, radius: number): THREE.Object3D[] {
+    return this.spatialIndex.query(x, z, radius);
+  }
+
+  /** Where the walker's feet rest, in scene metres; null in the air or over nothing. */
+  standingAt(): { readonly x: number; readonly y: number; readonly z: number } | null {
+    if (!this.active || !this.camera || this.airborne || !this.hasSupport) return null;
+    return { x: this.camera.position.x, y: this.supportY, z: this.camera.position.z };
+  }
+
+  /** Throw a standing walker upward at this speed, as a jump does. False when they aren't standing on anything. */
+  launch(speedMps: number): boolean {
+    const at = this.standingAt();
+    if (!at || !(speedMps > 0)) return false;
+    this.footY = at.y;
+    this.takeoff.set(at.x, at.y, at.z);
+    this.airborne = true;
+    this.verticalSpeed = speedMps;
+    return true;
   }
 
   /** Return a `CameraModeClaim` compatible descriptor for exclusive viewer camera coordination. */
@@ -516,6 +575,7 @@ export class GameWalkController {
   resetFromCamera(): void {
     const { camera, getColliders } = this;
     if (!this.active || !camera || !getColliders) return;
+    this.edge.set(0, 0);
     this.resetAir();
     this.crouched = false;
     this.sprinting = false;
@@ -599,13 +659,27 @@ export class GameWalkController {
     } else if (!toggle) return;
     if (toggle) {
       this.flying = !this.flying;
+      this.heldKeys.delete("down");
       this.onFlight?.(this.flying);
     }
     this.verticalSpeed = toggle ? 0 : JUMP_SPEED_MPS;
   }
 
+  /** Cast from the previous position to the new head or foot, including any slide in plan. */
+  private verticalHit(position: THREE.Vector3, origin: number, dy: number, slide?: THREE.Vector3) {
+    const dx = slide?.x ?? 0, dz = slide?.z ?? 0;
+    const active = this.spatialIndex.query(position.x - dx / 2, position.z - dz / 2, SOLE_RADIUS_M + Math.max(Math.abs(dx), Math.abs(dz)) / 2);
+    const length = SWEEP_DIRECTION.set(dx, dy, dz).length();
+    SWEEP_DIRECTION.normalize();
+    SHARED_GROUND_ORIGIN.set(position.x - dx, origin, position.z - dz).addScaledVector(SWEEP_DIRECTION, -RAY_EPS);
+    SHARED_GROUND_RAYCASTER.set(SHARED_GROUND_ORIGIN, SWEEP_DIRECTION);
+    SHARED_GROUND_RAYCASTER.near = 0;
+    SHARED_GROUND_RAYCASTER.far = length + 2 * RAY_EPS;
+    return SHARED_GROUND_RAYCASTER.intersectObjects(active, false)[0];
+  }
+
   /** Sweep the entire vertical step before moving, even at maximum pace or a low frame rate. */
-  private stepAir(position: THREE.Vector3, dt: number): void {
+  private stepAir(position: THREE.Vector3, dt: number, slide?: THREE.Vector3): void {
     const dy = this.flying
       ? this.velocity.y * dt
       : (this.verticalSpeed - GRAVITY_MPS2 * dt / 2) * dt;
@@ -614,14 +688,11 @@ export class GameWalkController {
     const rising = dy > 0;
     const offset = rising ? this.currentEyeHeight + HEAD_CLEARANCE_M : 0;
     const origin = this.footY + offset;
-    const active = this.spatialIndex.query(position.x, position.z, SOLE_RADIUS_M);
-    SHARED_GROUND_ORIGIN.set(position.x, origin + (rising ? -RAY_EPS : RAY_EPS), position.z);
-    SHARED_GROUND_RAYCASTER.set(SHARED_GROUND_ORIGIN, rising ? UP_DIR : DOWN_DIR);
-    SHARED_GROUND_RAYCASTER.near = 0;
-    SHARED_GROUND_RAYCASTER.far = Math.abs(dy) + 2 * RAY_EPS;
-    const hit = SHARED_GROUND_RAYCASTER.intersectObjects(active, false)[0];
+    const hit = this.verticalHit(position, origin, dy, slide);
     if (hit) {
       this.footY = hit.point.y - offset;
+      // Finish this frame level after contact. Input is sampled again on the next frame.
+      if (this.flying) this.velocity.y = 0;
       this.verticalSpeed = 0;
       if (!rising && !this.flying) {
         this.airborne = false;
@@ -679,6 +750,8 @@ export class GameWalkController {
     this.onExit = null;
     this.onSpeedStep = null;
     this.spatialIndex.clear();
+    this.doorMovers = [];
+    this.setMovers([]);
     this.collidersDirty = true;
     this.groundSettled = false;
 
@@ -691,6 +764,12 @@ export class GameWalkController {
 
   isPointerLocked(): boolean {
     return this.pointerLocked;
+  }
+
+  /** Touch controls use the same movement and look paths as keyboard and mouse. */
+  holdDirection(key: WalkKey, pressed: boolean): void {
+    if (pressed && this.active) this.heldKeys.add(key);
+    else this.heldKeys.delete(key);
   }
 
   setCrouch(crouched: boolean): void {
@@ -718,6 +797,7 @@ export class GameWalkController {
 
     let moved = false;
 
+    this.applyLookDelta(this.edge.x * dt, this.edge.y * dt);
     if (this.lookDirty) {
       this.scratchEuler.set(this.pitch, this.yaw, 0, "YXZ");
       camera.quaternion.setFromEuler(this.scratchEuler);
@@ -727,7 +807,7 @@ export class GameWalkController {
 
     // In flight, forward follows the camera. Strafing stays level, and the
     // vertical keys can override pitch for precise adjustments beside equipment.
-    const lift = this.flying ? Number(this.spaceHeld) - Number(this.sprinting) : 0;
+    const lift = this.flying ? Number(this.spaceHeld) - Number(this.heldKeys.has("down")) : 0;
     if (this.flying && !lift) this.scratchForward.set(0, 0, -1).applyQuaternion(camera.quaternion);
     else this.scratchForward.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
     this.scratchRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -738,7 +818,7 @@ export class GameWalkController {
     if (this.heldKeys.has("right")) this.scratchDesiredVel.add(this.scratchRight);
     if (this.heldKeys.has("left")) this.scratchDesiredVel.sub(this.scratchRight);
 
-    const baseSpeed = !this.flying && this.sprinting && !this.crouched ? this.config.sprintSpeedMps : this.config.walkSpeedMps;
+    const baseSpeed = this.sprinting && (this.flying || !this.crouched) ? this.config.sprintSpeedMps : this.config.walkSpeedMps;
     const speed = baseSpeed * this.speedScale;
     if (this.scratchDesiredVel.lengthSq() > 0) {
       this.scratchDesiredVel.normalize().multiplyScalar(speed);
@@ -788,7 +868,7 @@ export class GameWalkController {
           // the underside of an obstruction between the start and end points.
           camera.position.x += safeDelta.x;
           camera.position.z += safeDelta.z;
-          this.stepAir(camera.position, dt / steps);
+          this.stepAir(camera.position, dt / steps, safeDelta);
           continue;
         }
         if (Math.abs(safeDelta.x) <= 1e-6 && Math.abs(safeDelta.z) <= 1e-6) break;
@@ -843,13 +923,12 @@ export class GameWalkController {
 
     // Smooth standing <-> crouched eye height transition
     const targetEyeHeight = this.crouched ? Math.min(this.config.crouchEyeHeightM, this.config.eyeHeightM) : this.config.eyeHeightM;
-    if (Math.abs(targetEyeHeight - this.currentEyeHeight) < 1e-3) {
-      this.currentEyeHeight = targetEyeHeight;
-    } else {
-      const eyeAlpha = 1 - Math.exp(-dt * EYE_SMOOTH_RATE);
-      this.currentEyeHeight += (targetEyeHeight - this.currentEyeHeight) * eyeAlpha;
-    }
-
+    const change = targetEyeHeight - this.currentEyeHeight;
+    const rise = Math.abs(change) < 1e-3 ? change : change * (1 - Math.exp(-dt * EYE_SMOOTH_RATE));
+    // Standing up moves the head even with stationary feet, including while hovering.
+    const head = this.footY + this.currentEyeHeight + HEAD_CLEARANCE_M;
+    const ceiling = rise > 0 ? this.verticalHit(camera.position, head, rise) : undefined;
+    this.currentEyeHeight += ceiling ? THREE.MathUtils.clamp(ceiling.point.y - head, 0, rise) : rise;
     camera.position.y = this.footY + this.currentEyeHeight;
 
     if (
@@ -886,8 +965,9 @@ export class GameWalkController {
   private bindEvents(onLens?: (fovDeg: number, settle: boolean) => void): void {
     const dom = this.domElement;
     let dragged = false;
-    let hoverReady = true;
-    const pauseHover = () => { hoverReady = false; };
+    let steering: { id: number; x: number; y: number } | undefined;
+    let hoverReady = this.config.cursorMode !== "visible";
+    const pauseHover = () => { hoverReady = false; this.edge.set(0, 0); };
 
     if (typeof window !== "undefined") {
       const onKeyDown = (e: KeyboardEvent) => {
@@ -902,42 +982,43 @@ export class GameWalkController {
         }
         if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
         if (e.target instanceof Element && e.target.closest('[role="slider"], [role="textbox"], [contenteditable="true"]')) return;
-        if (e.code === "Space") {
+        if (e.code === GAME_WALK_ACTIONS.jump) {
           if (e.target instanceof Element && e.target.closest('button, a[href], summary, [role="button"], [role="checkbox"], [role="switch"], [role="menuitem"]')) return;
           e.preventDefault();
           if (!e.repeat) this.pressSpace(e.timeStamp);
           return;
         }
-        if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
+        if (GAME_WALK_ACTIONS.sprint.includes(e.code)) {
           this.sprinting = true;
           return;
         }
-        if (e.code === "KeyC" && !e.repeat) {
+        if (e.code === GAME_WALK_ACTIONS.crouch && !e.repeat) {
           e.preventDefault();
           this.crouched = !this.crouched;
           return;
         }
         const dir = movementKeyFromCode(e.code);
-        if (dir) {
+        if (dir && (dir !== "down" || this.flying)) {
           e.preventDefault();
-          this.heldKeys.add(dir);
+          this.holdDirection(dir, true);
         }
       };
 
       const onKeyUp = (e: KeyboardEvent) => {
         if (!this.active) return;
-        if (e.code === "Space") this.spaceHeld = false;
-        if (e.code === "ShiftLeft" || e.code === "ShiftRight") {
+        if (e.code === GAME_WALK_ACTIONS.jump) this.spaceHeld = false;
+        if (GAME_WALK_ACTIONS.sprint.includes(e.code)) {
           this.sprinting = false;
           return;
         }
         const dir = movementKeyFromCode(e.code);
         if (dir) {
-          this.heldKeys.delete(dir);
+          this.holdDirection(dir, false);
         }
       };
 
       const onBlur = () => {
+        steering = undefined;
         pauseHover();
         this.spaceHeld = false;
         this.lastSpaceAt = -Infinity;
@@ -980,6 +1061,10 @@ export class GameWalkController {
           // Free look over the model only. Ignore the jump from a menu, another tab or lock release.
           if (hoverReady) this.applyLookDelta(e.movementX, e.movementY);
           hoverReady = true;
+          if (this.config.cursorMode === "visible") {
+            const rect = dom.getBoundingClientRect();
+            this.edge.set(edgeRate(e.clientX - rect.left, rect.width), edgeRate(e.clientY - rect.top, rect.height));
+          }
         }
       };
 
@@ -999,7 +1084,7 @@ export class GameWalkController {
 
     if (dom) {
       const onClick = () => {
-        if (!this.active || this.pointerLocked || dragged) return;
+        if (!this.active || this.pointerLocked || dragged || this.config.cursorMode === "visible") return;
         const lockFn = (dom as HTMLElement & { requestPointerLock?: () => Promise<void> | void }).requestPointerLock;
         if (typeof lockFn === "function") {
           try {
@@ -1018,6 +1103,7 @@ export class GameWalkController {
       const onMouseDown = (e: MouseEvent) => {
         if (!this.active || this.pointerLocked) return;
         if (e.button !== 0) return;
+        this.edge.set(0, 0);
         dragged = false;
         this.draggingLook = true;
         this.lastDragX = e.clientX;
@@ -1048,7 +1134,9 @@ export class GameWalkController {
         } else if (sources.classify(e, e.timeStamp) === "trackpad") {
           this.applyLookDelta(-e.deltaX, -e.deltaY);
         } else if (e.deltaY !== 0) {
-          this.onSpeedStep?.(e.deltaY < 0 ? 1 : -1);
+          const direction = e.deltaY < 0 ? 1 : -1;
+          if (this.onSpeedStep) this.onSpeedStep(direction);
+          else this.setSpeedScale(this.speedScale * 10 ** (direction * WALK_SPEED_WHEEL_LOG_STEP));
         }
       };
       // Safari reports cumulative pinch scale rather than Ctrl-wheel deltas.
@@ -1066,6 +1154,34 @@ export class GameWalkController {
       const gestures = ["gesturestart", "gesturechange", "gestureend"];
       for (const type of gestures) dom.addEventListener(type, onGesture, { passive: false });
 
+      if (this.config.cursorMode === "visible") {
+        // The movement button can own the primary touch. Steer with the first
+        // touch that starts on this canvas, using its implicit touch capture.
+        const beginSwipe = (e: PointerEvent) => {
+          if (e.pointerType !== "touch" || steering) return;
+          pauseHover();
+          steering = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        };
+        const swipe = (e: PointerEvent) => {
+          if (!steering || e.pointerId !== steering.id) return;
+          // Touch movementX/Y may be zero even when the finger moves.
+          this.applyLookDelta(e.clientX - steering.x, e.clientY - steering.y);
+          steering.x = e.clientX;
+          steering.y = e.clientY;
+        };
+        const endSwipe = (e: PointerEvent) => {
+          if (e.pointerId === steering?.id) steering = undefined;
+        };
+        const ends = ["pointerup", "pointercancel", "lostpointercapture"] as const;
+        dom.addEventListener("pointerdown", beginSwipe);
+        dom.addEventListener("pointermove", swipe);
+        for (const type of ends) dom.addEventListener(type, endSwipe);
+        this.cleanupListeners.push(() => {
+          dom.removeEventListener("pointerdown", beginSwipe);
+          dom.removeEventListener("pointermove", swipe);
+          for (const type of ends) dom.removeEventListener(type, endSwipe);
+        });
+      }
       dom.addEventListener("mouseleave", pauseHover);
       dom.addEventListener("click", onClick);
       dom.addEventListener("mousedown", onMouseDown);

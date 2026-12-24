@@ -468,6 +468,37 @@ describe("evaluateMultiZoneSystemFromModel & ventilationMultiZoneCalc end-to-end
   const dining = () => space("sp-dining", "101", "Dining", 0, 0, 40, 25, { use: pinned("restaurant_dining") });
   const kitchen = () => space("sp-kitchen", "102", "Kitchen", 50, 0, 25, 20, { use: pinned("kitchen_cooking") });
 
+  it("keeps missing splits visible when the model checks the unit and its minimum again", () => {
+    const full = new VentilationEngine({ uses: catalog });
+    const check = (outdoor: number) => {
+      const m = model([
+        dining(), kitchen(),
+        zone("z-dining", "Dining", ["sp-dining"], "rtu-1", { supply_cfm: 1200 }),
+        zone("z-kitchen", "Kitchen", ["sp-kitchen"], "rtu-1", { supply_cfm: 800 }),
+        part("rtu-1", "type-rtu", "RTU-1", -10, 0, { outdoor_cfm: outdoor, min_outdoor_cfm: 950 }),
+      ]);
+      return evaluateMultiZoneSystemFromModel(m.elements, asElementId("rtu-1"), {
+        standard: "ashrae_62_1", occupantDiversityD: 0.8,
+        // This reader supplies the totals but lacks the population behind each one.
+        engine: {
+          id: full.id,
+          zone: (els, id) => full.zone(els, id),
+          space: (els, id) => {
+            const room = full.space(els, id);
+            return room && { ...room, occupants: null };
+          },
+        },
+      });
+    };
+    // People-only and area-only limits are 672 / 0.7485 and 840 / 0.8325 cfm.
+    const short = check(800);
+    expect(short.unitComparison).toBe("short");
+    expect(short.conflicts[0]).toContain("below the unit's stated minimum");
+    expect(short.conflicts[0]).not.toContain("meets Vot");
+    expect(short.issues.some((issue) => issue.message.includes("meets Vot"))).toBe(false);
+    expect(check(950)).toMatchObject({ unitComparison: "insufficient_data", votCfm: null, unitMarginCfm: null });
+  });
+
   it("reads served zones, space Voz, supply airflows (from zone values AND supply air_terminals), and unit OA from the model", () => {
     const supplyDiffType = starterPartType("builtin:supply-diffuser-24@1", "type-sd");
     const returnGrilleType = starterPartType("builtin:return-grille-24@1", "type-rg");

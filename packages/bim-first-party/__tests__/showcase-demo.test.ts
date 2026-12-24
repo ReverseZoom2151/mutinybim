@@ -58,7 +58,7 @@ import { SMALL_AIR_TERMINALS_PART_IDS } from "../src/seed/showcase-small-air-ter
 import { AIRFLOW_GRILLES, AIRFLOW_SYSTEM } from "../src/seed/showcase-air-terminal-airflow";
 import { NECK_SWAP_GRILLES } from "../src/seed/showcase-terminal-neck-swap";
 import { codeOfRecordCalcBasis, supportedCodeOfRecordEditionOf } from "@permitzip/bim-calc";
-import { codesOfRecord, projectJurisdiction, commandSchema, highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
+import { codesOfRecord, playInteractions, projectJurisdiction, commandSchema, highestRoofTopAt, technicalRoomFitSchedule } from "@permitzip/bim-kernel";
 import { SHOWCASE_TECHNICAL_ROOM_FIT } from "../src/seed/showcase-technical-room";
 
 describe("createShowcaseDemoModel", () => {
@@ -683,6 +683,18 @@ describe("createShowcaseDemoModel", () => {
     expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
   });
 
+  it("prints the pitch of each plane falling to the RTU-1 sump on the East Studio roof on A-102", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-a102", { projectName: "Showcase" });
+    const svg = sceneToSvg(sheet);
+    const pitches = [...svg.matchAll(/>(\d+(?:\.\d+)?)%<\/text>/g)].map((m) => m[1]).sort();
+    expect(pitches).toEqual(["2", "2.19", "2.19", "3.07"]);
+  });
+
+  it("draws the East Studio roof at its roof type's thickness with an opening through two of its slopes", () => {
+    expect(model.elements["roof-east-flat"]).toMatchObject({ typeId: "type-roof-flat-concrete", thicknessMm: Math.round(8 * 25.4), holes: [expect.any(Array)] });
+    expect(model.elements["roof-east-flat"]).not.toHaveProperty("size");
+  });
+
   it("binds the U-stair at the south edge of the Level 2 opening on A-102", () => {
     const sheet = buildSheetSceneFor(model, "sheet-a102", { projectName: "Showcase" });
     expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("south edge of the opening");
@@ -787,8 +799,8 @@ describe("createShowcaseDemoModel", () => {
     expect(count("space")).toBe(22); // 19 parent spaces, the two sub-rooms in 219, and M-309's return plenum.
     expect(count("grid")).toBe(30); // 17, plus S-520's five anchored-footing grid lines and S-530's eight grid-head demonstration lines
     // Three building roofs plus the P-001 vent detail, M-212 wing, A-202 partition,
-    // A-501 cool roof, A-1097 gable roof, A-1110 clay barrel tile gable, the M-307 stand-in roof, A-203's five bays and the one A-204's sloped wall follows.
-    expect(count("architecture.roof")).toBe(16);
+    // A-501 cool roof, A-1097 gable roof, A-1110 clay barrel tile gable, the M-307 stand-in roof, A-203's five bays, the one A-204's sloped wall follows and A-205's three.
+    expect(count("architecture.roof")).toBe(19);
     expect(count("architecture.stair")).toBe(1);
     expect(count("part")).toBeGreaterThanOrEqual(70);
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
@@ -1176,6 +1188,7 @@ describe("createShowcaseDemoModel", () => {
       "A-202",
       "A-203",
       "A-204",
+      "A-205",
       "A-301",
       "A-302",
       "A-501",
@@ -1189,6 +1202,7 @@ describe("createShowcaseDemoModel", () => {
       "BA-203",
       "BA-204",
       "BA-205",
+      "BA-206",
       "C-001",
       "C-100",
       "C-101",
@@ -1228,6 +1242,7 @@ describe("createShowcaseDemoModel", () => {
       "G-075",
       "G-439",
       "G-440",
+      "G-441",
       "G-700",
       "G-704",
       "G-705",
@@ -1278,6 +1293,7 @@ describe("createShowcaseDemoModel", () => {
       "M-218",
       "M-219",
       "M-220",
+      "M-221",
       "M-301",
       "M-302",
       "M-303",
@@ -1293,6 +1309,7 @@ describe("createShowcaseDemoModel", () => {
       "M-313",
       "M-314",
       "M-315",
+      "M-316",
       "M-401",
       "M-402",
       "M-403",
@@ -1436,6 +1453,14 @@ describe("createShowcaseDemoModel", () => {
         expect(scene.primitives.length).toBeGreaterThanOrEqual(40);
         const svg = sceneToSvg(scene);
         for (const mark of ["RAIL-1", "SHUTTLE-1", "POST-1"]) expect(svg).toContain(mark);
+      } else if (sh.number === "G-441") {
+        // The play yard, in 3D and in plan. Each part can be used while walking.
+        const svg = sceneToSvg(scene);
+        for (const mark of ["PLAY-1", "PLAY-2", "PLAY-3", "PLAY-4", "PLAY-5"]) expect(svg).toContain(mark);
+        for (const id of ["trampoline", "panel", "button", "gate"]) {
+          const type = model.elements[`showcase-play-${id}-type`];
+          expect(type?.kind === "part_type" ? playInteractions(type.definition).length : 0).toBeGreaterThan(0);
+        }
       } else if (sh.number === "A-1076") {
         const voids = hostVoidsOf(model.elements, "showcase-sill-wall");
         const verticalExtents = (id: string) => {
@@ -1702,6 +1727,7 @@ describe("createShowcaseDemoModel", () => {
           "BA-203": ["Duct smoke detector in alarm", "1,300 ppm for 10 min", "NOT SIMULATED", "it covers gas heat, and this unit has electric heat"],
           "BA-204": ["DEVICE 1081", "RTU-81 Electric heat", "HT1", "DMP-P", "RH-C"],
           "BA-205": ["STATE POINTS AND ENERGYPLUS PARTS", "HOT GAS REHEAT, ", "Room humidity control"],
+          "BA-206": ["Hot gas reheat, stage 2", "Supply CFM 1,100 1,100 1,600", "ASSUMED", "Compressor minimum off", "60% RH", "65 °F"],
         };
         // One space between lines, so a phrase is found where it wraps.
         const text = sceneToSvg(scene).replace(/<[^>]*>/g, " ").replace(/[\s\u00a0]+/g, " ");
@@ -1726,6 +1752,11 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const mark of ["W-1", "W-2", "W-3", "W-4", "BUP-1", "HDR-1", "CD-1", "CD-2", "CD-3", "BX-1", "BX-2", "BX-3", "BX-4"]) expect(printed).toContain(mark);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-a204-studs")).toBe(true);
+      } else if (sh.number === "M-316") {
+        // Four ducts in one section, the ceilings over them, and what the check says.
+        const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        for (const mark of ["SA-1", "SA-2", "SA-3", "SA-4"]) expect(printed).toContain(mark);
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-m316-ceilings")).toBe(true);
       } else if (sh.number !== "Q-211") {
         expect(scene.primitives.length).toBeGreaterThan(200);
       }
@@ -1863,6 +1894,7 @@ describe("createShowcaseDemoModel", () => {
         expect(plainSvg).toContain("Liquid cooling supply");
         expect(plainSvg).toContain("Remove chilled-water header");
         expect(plainSvg).toContain("-$4,800.00");
+        for (const text of ["SLATTED SOFFIT", "WASTE (10%)", "20 slats", "60 m", "6 m", "66 m", "22 pieces", "16 slats", "48 m", "4.8 m", "52.8 m", "18 pieces", "54 m"]) expect(plainSvg).toContain(text);
       }
       if (sh.number === "G-902") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
