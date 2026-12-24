@@ -198,6 +198,8 @@ export * from "./quantities";
 export * from "./quantities/input";
 export * from "./load-points";
 export * from "./part-model/clearance";
+export * from "./part-model/interactions";
+export * from "./part-model/play";
 export * from "./spatial";
 export * from "./commands/spatial";
 export * from "./annotation/callouts";
@@ -367,7 +369,8 @@ export * from "./coordination/technical-room-fit";
 export * from "./coordination/element-removals";
 export * from "./coordination/register-crosswalk";
 // Field-level 3-way merge, conflict resolution & command/proposal rebase primitives.
-export { hasMergeResolutionValue, MAX_MERGE_RESOLUTIONS, mergeResolutionInputSchema, mergeResolutionsInputSchema } from "./branches/merge-types";
+export { hasMergeResolutionValue, MAX_MERGE_RESOLUTIONS, MAX_MERGE_INTO_CHOICES, mergeIntoResolutionsInputSchema, mergeResolutionInputSchema, mergeResolutionsInputSchema } from "./branches/merge-types";
+export { expandMergeIntoResolutions, groupedKeepRefusal, type ExpandedMergeIntoResolutions } from "./branches/merge-into";
 export { threeWayMerge, resolveThreeWayMerge, landMergePart, mergeParts, partDeltaDigest } from "./branches/merge";
 export type {
   ConnectionChanges,
@@ -376,6 +379,8 @@ export type {
   MergeConflict,
   MergeConflictKind,
   MergeFieldConflict,
+  MergeIntoKeepGroup,
+  MergeIntoResolutionInput,
   MergePart,
   MergeProposal,
   MergeResolution,
