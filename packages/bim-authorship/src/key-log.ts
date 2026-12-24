@@ -1,5 +1,8 @@
-import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalize, sha256HexOf } from "./canonical";
+
+// The built-in predicate narrows readonly lists to any[]. Keep known element
+// types intact (the same one-liner as the kernel's is-readonly-array).
+const isReadonlyArray: (value: unknown) => value is readonly unknown[] = Array.isArray;
 
 /**
  * A person's signing-key history (round 9 lane S9): one append-only,

@@ -1,5 +1,5 @@
-import { CONTENT_DIGEST_RE } from "../graph/document-evidence";
 import { PROVIDER_ID, authorWords, readAuthorRef, sameAuthor, writeAuthorRef, type AuthorRefJson } from "./author";
+import { CONTENT_DIGEST_RE } from "./canonical";
 import { AuthorshipWriteError, type Attribution, type AuthorshipRead, type SignatureEnvelope } from "./types";
 
 /** The envelope format this release writes. */

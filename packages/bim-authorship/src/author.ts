@@ -1,4 +1,3 @@
-import type { Actor } from "../changeset";
 import { AuthorshipWriteError, type AuthorRef, type AuthorshipRead } from "./types";
 
 /** A provider id: lower case, dots, colons or dashes between parts ("host", "acme.oidc"). */
@@ -44,7 +43,19 @@ export function agentAuthor(person: AuthorRef, runId: string, displayName?: stri
  * names its person in its id; an agent id that names no one comes back with
  * no `onBehalfOf`, which every writer refuses.
  */
-export function authorFromActor(actor: Actor, sessionProvider: string): AuthorRef {
+/**
+ * The parts of a changeset actor (the bim-kernel package's `Actor`) that
+ * authorship reads. Declared here so this package needs nothing from the
+ * kernel; the kernel's `Actor` satisfies it.
+ */
+export interface AuthorActor {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: "human" | "agent";
+  readonly provider?: string | undefined;
+}
+
+export function authorFromActor(actor: AuthorActor, sessionProvider: string): AuthorRef {
   const provider = actor.provider ?? sessionProvider;
   if (actor.kind === "human") return { provider, subject: actor.id, kind: "person", displayName: actor.name };
   const parsed = parseAgentSubject(actor.id);

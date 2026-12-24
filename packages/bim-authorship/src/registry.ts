@@ -1,23 +1,7 @@
-import { defineExtensionPoint } from "../packs/contract";
-import type { PackSet } from "../packs/set";
 import { PROVIDER_ID, authorWords, sameAuthor } from "./author";
 import { parseDigest, payloadDigest } from "./canonical";
 import type { AuthorClaims, AuthorRef, IdentityProviderDef, SignatureEnvelope, VerifyOutcome } from "./types";
 import { UNSIGNED_PROVIDER } from "./unsigned";
-
-/**
- * Identity providers (contract 1.6.0): another firm's login, a certificate
- * authority, a board's credential wallet. An add-on's provider ids carry its
- * namespace ("acme.oidc"); a host hands its own to the registry
- * in its process. The built-in `unsigned` provider is always there.
- */
-export const IDENTITY_PROVIDER_POINT = defineExtensionPoint<IdentityProviderDef>({
-  id: "kernel.identity_provider",
-  version: 1,
-  label: "Identity providers",
-  idOf: (p) => p.id,
-  builtins: () => [UNSIGNED_PROVIDER],
-});
 
 export class IdentityProviderError extends Error {
   constructor(message: string) {
@@ -108,9 +92,4 @@ export class IdentityProviderRegistry {
     }
     return outcome;
   }
-}
-
-/** A registry with a model's pack set's providers (built-ins included), then the host's own. */
-export function identityRegistryFor(set: PackSet, host: readonly IdentityProviderDef[] = []): IdentityProviderRegistry {
-  return new IdentityProviderRegistry([...set.items(IDENTITY_PROVIDER_POINT), ...host]);
 }
