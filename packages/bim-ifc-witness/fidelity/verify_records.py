@@ -1,4 +1,4 @@
-"""Run python tools/ifc-fidelity-witness/verify_records.py <records-directory>."""
+"""Run python packages/bim-ifc-witness/fidelity/verify_records.py <records-directory>."""
 
 import json
 from pathlib import Path

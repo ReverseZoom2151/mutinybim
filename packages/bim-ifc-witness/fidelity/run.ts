@@ -8,11 +8,11 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc, readIfcSource } from "@permitzip/bim-ifc";
 import { runExample } from "@permitzip/bim-mcp/examples";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
-import { IfcText, hostModel, mechanicalAndSprinkler } from "../../packages/bim-ifc/__tests__/i9-fixtures";
-import { foreignCampus, nativeDrain } from "../../packages/bim-ifc/__tests__/plumbing-campus-fixtures";
-import { landImportOnBranch } from "../../services/bim-authority/src/import/land";
+import { IfcText, hostModel, mechanicalAndSprinkler } from "../../../packages/bim-ifc/__tests__/i9-fixtures";
+import { foreignCampus, nativeDrain } from "../../../packages/bim-ifc/__tests__/plumbing-campus-fixtures";
+import { landImportOnBranch } from "../../../services/bim-authority/src/import/land";
 
-const REPO = fileURLToPath(new URL("../../", import.meta.url));
+const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 const ACTOR = { id: "witness", name: "Synthetic proof author", kind: "human" } as const;
 const PROJECT = { id: "ifc-structured-fidelity", name: "Synthetic IFC fidelity witness" };
 const TIME = "2026-12-06T00:00:00";
@@ -227,7 +227,7 @@ async function main() {
   ]);
   const generate = mode === undefined ? fixtures : generators.get(mode);
   if (!dest || process.argv.length > 4 || !generate) {
-    throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/run.ts <new-output-folder> [--beams|--pressure|--classes|--inline|--campus]");
+    throw new Error("Usage: node --import tsx packages/bim-ifc-witness/fidelity/run.ts <new-output-folder> [--beams|--pressure|--classes|--inline|--campus]");
   }
   // Refuse existing directories and files so the earlier proof cannot be overwritten.
   await mkdir(dest);

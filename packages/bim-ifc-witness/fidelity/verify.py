@@ -229,5 +229,5 @@ def verify(directory):
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        raise SystemExit("Usage: python tools/ifc-fidelity-witness/verify.py <capture-folder>")
+        raise SystemExit("Usage: python packages/bim-ifc-witness/fidelity/verify.py <capture-folder>")
     print(json.dumps(verify(Path(sys.argv[1])), indent=2, ensure_ascii=True))

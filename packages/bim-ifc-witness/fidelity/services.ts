@@ -1,8 +1,8 @@
 /**
  * Synthetic sources only. Run from the repository root with a new output directory.
- *   node --import tsx tools/ifc-fidelity-witness/services.ts service-proof
- *   python tools/ifc-fidelity-witness/verify_services.py service-proof
- *   python tools/ifc-fidelity-witness/mutate_services.py service-proof
+ *   node --import tsx packages/bim-ifc-witness/fidelity/services.ts service-proof
+ *   python packages/bim-ifc-witness/fidelity/verify_services.py service-proof
+ *   python packages/bim-ifc-witness/fidelity/mutate_services.py service-proof
  *
  * IfcOpenShell reads the emitted files. The size oracle is the installed product
  * table, so this detects export disagreement, not mistakes in the table itself.
@@ -17,12 +17,12 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { exportIfc } from "@permitzip/bim-ifc";
 import { runExample } from "@permitzip/bim-mcp/examples";
 
-const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
+const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const names = ["plumbing-riser", "commercial-kitchen-dwv-grease", "domestic-water-recirc-pressure-loss", "fuel-gas-hybrid-pressure"];
 
 async function capture() {
   const dest = process.argv[2];
-  if (!dest || process.argv.length !== 3) throw new Error("Usage: node --import tsx tools/ifc-fidelity-witness/services.ts <new-output-folder>");
+  if (!dest || process.argv.length !== 3) throw new Error("Usage: node --import tsx packages/bim-ifc-witness/fidelity/services.ts <new-output-folder>");
   await mkdir(dest);
   installFirstPartyAddOns();
   for (const name of names) {

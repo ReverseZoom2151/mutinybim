@@ -1,13 +1,13 @@
-/** Run with node --import tsx tools/ifc-fidelity-witness/records.ts <new-directory>. */
+/** Run with node --import tsx packages/bim-ifc-witness/fidelity/records.ts <new-directory>. */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { ELEMENT_KIND_POINT, asElementId, elementKindTable, kindRowOf, type BimElement, type ElementKindItem } from "@permitzip/bim-kernel";
-import { kernelKindRowKinds } from "../../packages/bim-kernel/src/registry/element-kind-point";
+import { kernelKindRowKinds } from "../../../packages/bim-kernel/src/registry/element-kind-point";
 import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { exportIfc, importIfc } from "@permitzip/bim-ifc";
-import { syntheticModel } from "../../packages/bim-ifc/__tests__/c5i-model";
-import { hostModel } from "../../packages/bim-ifc/__tests__/i9-fixtures";
+import { syntheticModel } from "../../../packages/bim-ifc/__tests__/c5i-model";
+import { hostModel } from "../../../packages/bim-ifc/__tests__/i9-fixtures";
 
 const rows: ElementKindItem[] = [
   { kind: "sample.goal", label: "Target", nature: "intent" },

@@ -1,6 +1,6 @@
 /** Capture a synthetic two-level LandXML import for verify_terrain.py.
- * node --import tsx tools/ifc-fidelity-witness/terrain.ts <new-directory>
- * python tools/ifc-fidelity-witness/verify_terrain.py <same-directory>
+ * node --import tsx packages/bim-ifc-witness/fidelity/terrain.ts <new-directory>
+ * python packages/bim-ifc-witness/fidelity/verify_terrain.py <same-directory>
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
