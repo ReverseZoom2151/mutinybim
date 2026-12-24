@@ -6182,10 +6182,11 @@ import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-
 
 export default defineScript({
   kind: "route",
-  reads: { levels: true, kinds: ["sheet", "run_segment", "run_fitting", "mep_system", "vertical_run", "space", "room"] },
+  // Reading all runs and parts includes the load points and catalog entries used to total DFU.
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "mep_system", "vertical_run", "space", "room"] },
   parameters: {},
   run(ctx) {
-    if (!ctx.model.find("sheet-p001")) {
+    if (ctx.model.revision === 0 && ctx.model.ofKind("run_segment").length === 0) {
       const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
       const stack = routes.along(ctx, {
         level, domain: "pipe", size: routes.pipe(units.in(1.5), "copper"),
