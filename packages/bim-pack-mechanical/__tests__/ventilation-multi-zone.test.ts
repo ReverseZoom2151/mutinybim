@@ -499,6 +499,41 @@ describe("evaluateMultiZoneSystemFromModel & ventilationMultiZoneCalc end-to-end
     expect(check(950)).toMatchObject({ unitComparison: "insufficient_data", votCfm: null, unitMarginCfm: null });
   });
 
+  it("judges a unit's own outdoor airflow for heating at both split limits too", () => {
+    const full = new VentilationEngine({ uses: catalog });
+    const rtuType: BimElement = {
+      id: asElementId("type-rtu"), kind: "part_type", version: 1, authoredRev: {},
+      definition: { familyName: "Unit", typeName: "Unit", category: "mechanical_equipment", typeParams: [], typeValues: {}, instanceParams: ["outdoor_cfm", "heating_outdoor_cfm"].map((name) => ({ name, label: name, kind: "number" as const, unit: "cfm" as const })), connectors: [], geometry: [], symbol: [], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "test" } },
+    };
+    const check = (outdoor: number, heating: number) => {
+      const m = model([
+        dining(), kitchen(), rtuType,
+        zone("z-dining", "Dining", ["sp-dining"], "rtu-1", { supply_cfm: 1200 }),
+        zone("z-kitchen", "Kitchen", ["sp-kitchen"], "rtu-1", { supply_cfm: 800 }),
+        part("rtu-1", "type-rtu", "RTU-1", -10, 0, { outdoor_cfm: outdoor, heating_outdoor_cfm: heating }),
+      ]);
+      return evaluateMultiZoneSystemFromModel(m.elements, asElementId("rtu-1"), {
+        standard: "ashrae_62_1", occupantDiversityD: 0.8,
+        engine: {
+          id: full.id,
+          zone: (els, id) => full.zone(els, id),
+          space: (els, id) => {
+            const room = full.space(els, id);
+            return room && { ...room, occupants: null };
+          },
+        },
+      });
+    };
+    // The need lies between 672 / 0.7485 and 840 / 0.8325 cfm, so 950 cfm for heating settles nothing.
+    const enoughCool = check(1100, 950);
+    expect(enoughCool.unitCheck?.heating?.comparison).toBe("unknown");
+    expect(enoughCool.unitComparison).not.toBe("meets");
+    expect(check(800, 950).unitCheck?.heating?.comparison).toBe("unknown");
+    // Below the people limit and above the area limit, heating is settled either way.
+    expect(check(1100, 850)).toMatchObject({ unitComparison: "short", unitCheck: { heating: { comparison: "short" } } });
+    expect(check(1100, 1050)).toMatchObject({ unitComparison: "meets", unitCheck: { heating: { comparison: "meets" } } });
+  });
+
   it("reads served zones, space Voz, supply airflows (from zone values AND supply air_terminals), and unit OA from the model", () => {
     const supplyDiffType = starterPartType("builtin:supply-diffuser-24@1", "type-sd");
     const returnGrilleType = starterPartType("builtin:return-grille-24@1", "type-rg");
