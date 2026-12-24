@@ -669,7 +669,7 @@ export const electrical = {
    * hang on, have none of their own, and their load counts there. `on: false` clears it.
    */
   supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on = true): readonly string[] {
-    const refs = Array.isArray(parts) ? parts : [parts];
+    const refs = isReadonlyArray(parts) ? parts : [parts];
     const elementIds = onWorking(ctx, "electrical.supplyFromHost", (m) => refs.map((r) => {
       const id = typeof r === "string" ? r : r.id;
       const el = m.elements[id];

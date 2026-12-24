@@ -299,8 +299,6 @@ export class ElectricalLoadEngine {
     const memberLoads: MemberLoad[] = [];
     const parts: Inventory[] = [];
     const refusals: Array<{ elementId: ElementId; message: string }> = [];
-    /** Members that heads take their supply through. */
-    const carriers = new Set<string>();
     let typicalMax = 1;
     let maxMemberPoles = 0;
     for (const m of link.members) {
@@ -331,21 +329,23 @@ export class ElectricalLoadEngine {
       if (typical.count > 1) typicalMax = Math.max(typicalMax, typical.count);
       parts.push(typical.spec !== null && rotatesPhases(typical.spec, false) ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => memberInventory(load, rotated(phases, step, hotConductors(info.system)))) : scaleInventory(memberInventory(load, phases), typical.count));
       // Parts mounted on this member that take their supply from it (heads on a powered rail): on this circuit through it.
-      for (const hung of partsHostedOnParts(elements, elements, new Set([member.id]))) deps.push([hung.id, hung]);
+      for (const hung of partsHostedOnParts(elements, elements, new Set([member.id]))) {
+        // A type edit can enable inheritance by changing two power inputs to one.
+        deps.push([hung.id, hung], [hung.typeId, elements[hung.typeId]]);
+      }
       for (const head of loadsThroughHost(elements, member)) {
-        deps.push([head.typeId, elements[head.typeId]]);
         const connection = head.values.connection_type;
         if (typeof connection === "string" && connection.trim() !== "") {
           const id = catalogElementId("connection_type", connection);
           deps.push([id, elements[id]]);
         }
-        const connector = electricalConnectorIds(elements, head)[0] ?? "power";
+        const [connector] = electricalConnectorIds(elements, head);
+        if (connector === undefined) continue;
         // Inheriting a circuit does not exempt a device from its electrical constraints.
         const mismatch = branchRefusal(elements, info, link.source.positions, { part: head, connector });
         if (mismatch) refusals.push({ elementId: head.id, message: mismatch });
         const through: MemberLoad = { ...electricalLoadOf(elements, link, { elementId: head.id, connector }, electricalName(elements, head), this.rules), throughHost: member.id };
         memberLoads.push(through);
-        carriers.add(member.id);
         parts.push(typical.spec !== null && rotatesPhases(typical.spec, false)
           ? onRotatedPhases(typical.count, hotConductors(info.system), (step) => memberInventory(through, rotated(phases, step, hotConductors(info.system))))
           : scaleInventory(memberInventory(through, phases), typical.count));
@@ -353,10 +353,10 @@ export class ElectricalLoadEngine {
     }
     // The schedule counts a branch without members as a spare. An assigned
     // device without load data is different, even when its subtotal is zero.
-    // Heads supplied through a member are extra rows, not missing members, and
-    // a rail that only carries them has no load of its own to record.
+    // Inherited rows do not fill missing direct members. A carrier needs its own
+    // load evidence, including an explicit zero for a passive rail.
     const direct = memberLoads.filter((m) => m.throughHost === undefined);
-    const incomplete = direct.length !== link.members.length || memberLoads.some((m) => !m.demolished && m.from === "none" && !(m.throughHost === undefined && carriers.has(m.elementId)));
+    const incomplete = direct.length !== link.members.length || memberLoads.some((m) => !m.demolished && m.from === "none");
     return { ...base, ...(incomplete ? { incomplete: true } : {}), phases, inventory: combineNode(undefined, parts, inventoryMonoid), members: memberLoads, feeds: null, refusals, ...(typicalMax > 1 ? { typicalCount: typicalMax } : {}) };
   }
 
@@ -443,10 +443,17 @@ export class ElectricalLoadEngine {
             if (host?.kind === "part") for (const linkId of Object.values(host.served ?? {})) sourceOf(els, linkId);
           }
           for (const linkId of Object.values(el.served ?? {})) sourceOf(els, linkId);
-          // A device's load that names a source counts there until the device is circuited.
-          for (const lid of loadIndexOf(els).ofPart(el.id)) {
-            const lp = els[lid];
-            if (lp?.kind === "load_point" && lp.servedBy) stale.add(lp.servedBy);
+          // Connecting or disconnecting a rail also changes where its heads count.
+          const index = loadIndexOf(els);
+          const invalidateEstimate = (id: ElementId) => {
+            for (const lid of index.ofPart(id)) {
+              const lp = els[lid];
+              if (lp?.kind === "load_point" && lp.servedBy) stale.add(lp.servedBy);
+            }
+          };
+          invalidateEstimate(el.id);
+          if (el.served) {
+            for (const head of partsHostedOnParts(els, els, new Set([el.id]))) invalidateEstimate(head.id);
           }
         }
       }
@@ -774,22 +781,27 @@ function findingsOf(elements: Elements, part: PartInstance, info: DistributionIn
     out.push({ kind: "fed_from_text_mismatch", severity: "warning", message: `${info.name}'s typed Fed from says "${typed.typed}", but its feeder comes from ${typed.linkedSourceName}; schedules print ${typed.linkedSourceName}. Clear the typed text or re-feed ${info.name}`, elementIds: [part.id, typed.linkedSourceId] });
   }
   for (const l of loads.links) {
-    if (l.role !== "branch" || l.members.length !== 1) continue;
-    const m = l.members[0];
-    const member = m ? elements[m.elementId] : undefined;
-    if (!m || member?.kind !== "part") continue;
-    const plate = equipmentNameplate(elements, member);
+    if (l.role !== "branch") continue;
+    // One direct connection can supply several devices. Check the nameplate on
+    // that connection and on every device inheriting its protection.
+    const single = l.members.filter((m) => m.throughHost === undefined).length === 1;
     const ocpd = effectiveOcpdFor(elements, part, info, l);
-    if (ocpd !== null) {
-      const ids = [...new Set<ElementId>([...ocpd.elementIds, l.linkId, member.id])];
-      if (plate.mocpA !== null && ocpd.ratingA > plate.mocpA + 1e-9) {
-        out.push({ kind: "equipment_protection", severity: "error", message: `${ocpd.label}: ${m.name}'s ${amps(ocpd.ratingA)} ${ocpd.deviceKind} is above its ${amps(plate.mocpA)} maximum overcurrent protection (nameplate); use ${amps(plate.mocpA)} or less`, elementIds: ids });
-      } else if (plate.mcaA !== null && ocpd.ratingA + 1e-9 < plate.mcaA) {
-        out.push({ kind: "equipment_protection", severity: "warning", message: `${ocpd.label}: ${m.name}'s minimum circuit ampacity is ${amps(plate.mcaA)}, more than its ${amps(ocpd.ratingA)} ${ocpd.deviceKind}; the ${ocpd.deviceKind === "fuses" ? "fuses would blow" : "breaker would trip"} under normal load`, elementIds: ids });
+    for (const m of l.members) {
+      if (!single && m.throughHost === undefined) continue;
+      const member = elements[m.elementId];
+      if (member?.kind !== "part") continue;
+      const plate = equipmentNameplate(elements, member);
+      if (ocpd !== null) {
+        const ids = [...new Set<ElementId>([...ocpd.elementIds, l.linkId, member.id])];
+        if (plate.mocpA !== null && ocpd.ratingA > plate.mocpA + 1e-9) {
+          out.push({ kind: "equipment_protection", severity: "error", message: `${ocpd.label}: ${m.name}'s ${amps(ocpd.ratingA)} ${ocpd.deviceKind} is above its ${amps(plate.mocpA)} maximum overcurrent protection (nameplate); use ${amps(plate.mocpA)} or less`, elementIds: ids });
+        } else if (plate.mcaA !== null && ocpd.ratingA + 1e-9 < plate.mcaA) {
+          out.push({ kind: "equipment_protection", severity: "warning", message: `${ocpd.label}: ${m.name}'s minimum circuit ampacity is ${amps(plate.mcaA)}, more than its ${amps(ocpd.ratingA)} ${ocpd.deviceKind}; the ${ocpd.deviceKind === "fuses" ? "fuses would blow" : "breaker would trip"} under normal load`, elementIds: ids });
+        }
       }
-    }
-    if (info.kind === "disconnect" && info.busA !== null && plate.mcaA !== null && info.busA + 1e-9 < plate.mcaA) {
-      out.push({ kind: "equipment_protection", severity: "warning", message: `${info.name}: ${m.name}'s minimum circuit ampacity is ${amps(plate.mcaA)}, more than its ${amps(info.busA)} switch rating; switch rating is below MCA`, elementIds: [part.id, l.linkId, member.id] });
+      if (info.kind === "disconnect" && info.busA !== null && plate.mcaA !== null && info.busA + 1e-9 < plate.mcaA) {
+        out.push({ kind: "equipment_protection", severity: "warning", message: `${info.name}: ${m.name}'s minimum circuit ampacity is ${amps(plate.mcaA)}, more than its ${amps(info.busA)} switch rating; switch rating is below MCA`, elementIds: [part.id, l.linkId, member.id] });
+      }
     }
   }
   const unloaded = loads.links.flatMap((l) => l.members.filter((m) => m.from === "none" && !m.demolished).map((m) => ({ m, l })));

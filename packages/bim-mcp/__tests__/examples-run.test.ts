@@ -1179,7 +1179,9 @@ describe("examples: every showcase script runs through the core tools", () => {
   }, 120_000);
 
   it("track-supply saves two heads with one shared branch", async () => {
-    const { model } = await run("track-supply");
+    const { model, report } = await run("track-supply");
+    expect(report?.filter(row => row.label === "Track circuit")).toMatchObject([{ value: { linkId: "sample-track", inventory: { va: 100 } } }]);
+    expect(report?.find(row => row.label === "Track circuit")?.value).not.toHaveProperty("incomplete");
     expect(model.elements["sample-track"]).toMatchObject({ members: [{ elementId: "sample-rail" }] });
     for (const id of ["sample-head-1", "sample-head-2"]) {
       expect(model.elements[id]).toMatchObject({ host: { kind: "part", elementId: "sample-rail" }, values: { "electrical.supply_from_host": true } });

@@ -58,6 +58,67 @@ describe("a part takes its circuit from the part it hangs on (idea #242)", () =>
     expect(report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).links.find((l) => l.linkId === "c-track")?.inventory.va).toBeCloseTo(100, 6);
   });
 
+  it("counts the same 50 VA only once when a provisional head load names another panel", () => {
+    const b = railWithHeads(true);
+    b.ok({ type: "create_load", loads: [{ id: "estimate", anchor: { kind: "part", partId: "hd-1" }, values: { va: 50 }, servedBy: "h1" }] } as Command);
+    const cached = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const check = (track: number, estimate: number) => {
+      for (const engine of [cached, new ElectricalLoadEngine(CONNECTED_LOAD_ONLY)]) {
+        expect(report(engine, b).connectedVa).toBe(track);
+        expect(engine.report(b.head, "h1")?.connectedVa).toBe(estimate);
+      }
+    };
+    check(100, 0);
+    const removed = withUpgradePolicy(ALL, () => b.ok({ type: "delete_elements", ids: ["c-track"], policy: "disconnect" }));
+    cached.advance(b.head, [...removed.elements.map((el) => el.id), "c-track"]);
+    check(0, 50);
+    const restored = withUpgradePolicy(ALL, () => b.ok({ type: "undo", revision: removed.revision }));
+    cached.advance(b.head, restored.elements.map((el) => el.id));
+    check(100, 0);
+  });
+
+  it("keeps unknown carrier VA incomplete until the rail explicitly declares zero", () => {
+    const b = referenceDistribution();
+    b.place("rail", "light", { voltage: 120 });
+    b.ok({ type: "create_service_link", linkId: "c-track", sourceId: "l1", positions: [21], members: [{ elementId: "rail" }] });
+    head(b, "hd-1", 0, true);
+    const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    expect(report(engine, b).links[0]).toMatchObject({ incomplete: true, inventory: { va: 50 } });
+    expect(report(engine, b).capacity.headroomA).toBeNull();
+    b.ok({ type: "set_parameters", id: "rail", scope: "instance", values: { load_va: 0 } });
+    expect(report(engine, b).links[0]?.incomplete).toBeUndefined();
+    expect(report(engine, b).connectedVa).toBe(50);
+  });
+
+  it("keeps the carrier and head nameplate limits on the same breaker", () => {
+    const b = railWithHeads(true);
+    b.ok({ type: "edit_service_link", linkId: "c-track", electrical: { ratingA: 20 } });
+    for (const id of ["rail", "hd-1"]) {
+      withUpgradePolicy(ALL, () => b.ok({ type: "set_parameters", id, scope: "instance", values: { mocp: 15 } }));
+    }
+    const issues = report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).findings.filter((f) => f.kind === "equipment_protection");
+    expect(issues).toHaveLength(2);
+    for (const id of ["rail", "hd-1"]) {
+      expect(issues).toContainEqual(expect.objectContaining({ severity: "error", elementIds: expect.arrayContaining(["c-track", id]) }));
+    }
+  });
+
+  it("leaves a head with two power inputs uncircuited instead of choosing the first", () => {
+    const b = railWithHeads(true);
+    const port = TYPES.light.connectors[0]!;
+    withUpgradePolicy(ALL, () => b.ok({
+      type: "place_part", partId: "dual", typeId: "dual-head", levelId: "lvl-1", position: { x: 0, y: 0 },
+      values: { voltage: 120, [SUPPLY_FROM_HOST_KEY]: true },
+      host: { kind: "part", elementId: "rail", at: { x: 0, y: 0 }, heightMm: -50 },
+      partType: { ...TYPES.light, typeName: "Dual head", connectors: [{ ...port, flow: 50 }, { ...port, id: "aux", flow: 75 }] },
+    }));
+    const dual = b.el("dual");
+    if (dual.kind !== "part") throw new Error("Missing head");
+    expect(circuitThroughHost(b.head.elements, dual)).toBeNull();
+    expect(uncircuitedLoads(b.head).map((o) => o.id)).toContain("dual");
+    expect(report(new ElectricalLoadEngine(CONNECTED_LOAD_ONLY), b).connectedVa).toBe(100);
+  });
+
   it("does not charge both branches when the host has two independent feeds", () => {
     const b = referenceDistribution();
     const port = TYPES.light.connectors[0]!;
