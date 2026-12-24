@@ -4,7 +4,7 @@ import { diskObjectStore } from "@permitzip/bim-object-store/disk";
 import { listFolder } from "@permitzip/bim-object-store/list-folder";
 import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import { savedDrawingsApart } from "@permitzip/bim-mcp";
-import type { LinkedModelStoreys } from "@permitzip/bim-editor/contracts/building-model/linked-levels-contract";
+import type { LinkedModelStoreys } from "@permitzip/bim-editor-contracts/building-model/linked-levels-contract";
 import { localFileLink, localFirmClasses, localSheetTitle, localSheetImages, localSheetPdfStore } from "../views/local";
 import { memoryBlockSnapshotStore, type BlockSnapshotStore } from "./block-snapshots";
 import {
