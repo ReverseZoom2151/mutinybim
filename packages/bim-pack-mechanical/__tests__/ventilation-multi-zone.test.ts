@@ -200,6 +200,12 @@ describe("evaluateMultiZoneVentilation — classic ASHRAE 62.1-2019 3-zone AHU",
     const split = zones.map((zone, i) => ({ ...zone, rpPzCfm: (i + 1) * 100, raAzCfm: 100 }));
     const spec = { zones, method: "appendix_a" as const, occupantDiversityD: 0.8, systemPrimaryAirflowVpsCfm: 1400, unitOutdoorAirCfm: 470 };
     expect(evaluateMultiZoneVentilation({ ...spec, zones: split })).toMatchObject({ unitComparison: "short", votCfm: 481.25 });
+    // 400 is short for every split. The separate minimum of 470 could still fail (481.25 above).
+    const uncertainMinimum = evaluateMultiZoneVentilation({ ...spec, unitOutdoorAirCfm: 400, unitMinOutdoorAirCfm: 470 });
+    expect(uncertainMinimum.unitComparison).toBe("short");
+    expect(uncertainMinimum.conflicts[0]).toContain("below the unit's stated minimum");
+    expect(uncertainMinimum.conflicts[0]).not.toContain("meets Vot");
+    expect(uncertainMinimum.issues.some((issue) => issue.message.includes("meets Vot"))).toBe(false);
     const missing = evaluateMultiZoneVentilation(spec);
     expect(missing).toMatchObject({ unitComparison: "insufficient_data", votCfm: null, vot: null, unitMarginCfm: null });
     expect(missing.issues.some(i => /Insufficient data.*West, East/.test(i.message))).toBe(true);

@@ -856,8 +856,9 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
   }
 
   if (unitOutdoorAirCfm !== null && unitMinOutdoorAirCfm !== null && unitOutdoorAirCfm + 1e-6 < unitMinOutdoorAirCfm) {
+    // A definite shortfall for the command does not prove that a different minimum meets both limits.
     const complianceSuffix =
-      votCfm !== null && unitOutdoorAirCfm + 1e-6 < votCfm && unitMinOutdoorAirCfm + 1e-6 >= votCfm
+      missingSplits.length === 0 && votCfm !== null && unitOutdoorAirCfm + 1e-6 < votCfm && unitMinOutdoorAirCfm + 1e-6 >= votCfm
         ? ` (commanded ${fmtCfm(unitOutdoorAirCfm)} cfm is short of Vot ${fmtCfm(votCfm)} cfm, whereas stated minimum ${fmtCfm(unitMinOutdoorAirCfm)} cfm meets Vot)`
         : "";
     const msg = `${systemLabel}: scheduled/commanded outdoor air (${fmtCfm(unitOutdoorAirCfm)} cfm) is below the unit's stated minimum outdoor air (${fmtCfm(unitMinOutdoorAirCfm)} cfm)${complianceSuffix}; resolve the schedule conflict rather than silently adopting one value.`;
