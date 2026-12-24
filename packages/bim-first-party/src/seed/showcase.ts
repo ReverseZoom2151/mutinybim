@@ -3,7 +3,7 @@ import { SEQUENCE_GROUP, SEQUENCE_PART_IDS, SEQUENCE_STAGES } from "./showcase-s
 import { REGISTER_DETAIL_GROUP, REGISTER_DETAIL_IDS, showcaseRegisterRuns, showcaseRegisterSheet } from "./showcase-duct-registers";
 import { DRACO_COFFEE_TABLE_URI } from "./showcase-draco-table";
 import { SHOWCASE_SITE_AERIAL_BOUNDS, SHOWCASE_SITE_AERIAL_CREDIT, SHOWCASE_SITE_AERIAL_URI } from "./showcase-site-aerial";
-import { DEFAULT_DIMENSION_STYLE, formatLength, modelAnchor, OPENING_SHAPE_KEY, OPENING_SILL_KEY, reviewPartition, roundBore } from "@permitzip/bim-kernel";
+import { lengthLabelText, modelAnchor, OPENING_SHAPE_KEY, OPENING_SILL_KEY, reviewPartition, roundBore } from "@permitzip/bim-kernel";
 import { showcaseSiteDem } from "./showcase-site-dem";
 import {
   AUTO_TAG_CATEGORIES,
@@ -8604,21 +8604,32 @@ function buildShowcase(modelId: string): ModelState {
     size: { shape: "round", diameter: 200 }, elevationMm: grille.offsetMm,
     system: { id: "spot-system", kind: "supply_air", name: "Spot sample" }, points: [pt(0, 0), pt(4000, 0)],
   }]);
-  const spotText = (elementId: string, anchor: "mid" | "insertion") => {
+  const spotZ = (elementId: string, anchor: "mid" | "insertion") => {
     const point = modelAnchor(spotModel, { elementId, anchor });
     if (!point) throw new Error("Missing spot anchor " + elementId);
-    return (point.z < 0 ? "-" : "+") + formatLength(point.z, DEFAULT_DIMENSION_STYLE);
+    return point.z;
   };
-  m = runCmds(m, [{
-    type: "create_text_note", itemId: "note-m301-spots", ownerId: "sheet-m301", at: { x: 422, y: 505 }, width: 340, textSize: 4,
-    paragraphs: [
-      { runs: [{ text: "LEVEL 2  /  PROJECT SPOT ELEVATIONS", bold: true }] },
-      { runs: [{ text: "Sample duct midpoint   EL. " + spotText("spot-duct-s1", "mid") }] },
-      { runs: [{ text: "Exhaust grille insertion   EL. " + spotText(grille.id, "insertion") }] },
-      { runs: [{ text: "Height above this floor   " + formatLength(grille.offsetMm, DEFAULT_DIMENSION_STYLE) }] },
-      { runs: [{ text: "Run spot-elevation for a plan with associated labels." }] },
-    ],
-  }]);
+  // Store measured captions so the sheet can change units without parsing the printed text.
+  const spotRow = (id: string, y: number, title: string, mm: number, project: boolean): Command => {
+    const prefix = title + "   " + (project ? (mm < 0 ? "EL. " : "EL. +") : "");
+    const lengthLabel = { kind: "length" as const, mm, prefix, suffix: "", units: unitSystemOf(m) };
+    return {
+      type: "add_drawing_item", itemId: "note-m301-spots-" + id, ownerId: "sheet-m301", shape: "text",
+      points: [{ x: 422, y }], textSize: 4, lengthLabel, text: lengthLabelText(lengthLabel),
+    };
+  };
+  m = runCmds(m, [
+    {
+      type: "create_text_note", itemId: "note-m301-spots", ownerId: "sheet-m301", at: { x: 422, y: 505 }, width: 340, textSize: 4,
+      paragraphs: [
+        { runs: [{ text: "LEVEL 2  /  PROJECT SPOT ELEVATIONS", bold: true }] },
+        { runs: [{ text: "Run spot-elevation for a plan with associated labels." }] },
+      ],
+    },
+    spotRow("duct", 525, "Sample duct midpoint", spotZ("spot-duct-s1", "mid"), true),
+    spotRow("grille", 533, "Exhaust grille insertion", spotZ(grille.id, "insertion"), true),
+    spotRow("height", 541, "Height above this floor", grille.offsetMm, false),
+  ]);
   m = runCmds(m, showcaseShortTakeoffRuns());
   m = runCmds(m, showcaseShortTakeoffSheet(m));
   m = runCmds(m, showcaseCrossBusLineup());

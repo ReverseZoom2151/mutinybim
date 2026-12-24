@@ -6,7 +6,7 @@ import { z } from "zod";
 import { paperTextWidth, readableAngleDeg } from "./text-layout";
 export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
-import { segmentAxisLengthMm } from "../routing/geometry";
+import { segmentAxisLengthMm, segmentAxisMidpoint } from "../routing/geometry";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
 import { insulatedSizeLabel, insulationLabel } from "../routing/run-insulation";
@@ -17,6 +17,7 @@ import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
 import { DEFAULT_UNIT_SYSTEM, elevationText, paperLengthText, quantityText, roundedMark, unitSystemOf, type UnitSystem } from "../display-units";
+import { isPlaced } from "../placement/types";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
 import { fieldProviderRegistry } from "../fields/providers";
@@ -439,6 +440,7 @@ export function isPointInsideHostArea(model: Pick<ModelState, "elements">, eleme
 function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | null {
   switch (el.kind) {
     case "part":
+      if (!isPlaced(el)) return null;
       return { ...el.position, z: levelZ(model, el.levelId) + el.offsetMm };
     case "column": {
       const fallback = viewModelLevel(model, el.partition?.level)?.elevationMm ?? 0;
@@ -505,6 +507,10 @@ export function modelAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef)
   const el = model.elements[ref.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   if ((BOX_EDGE_ANCHORS as readonly string[]).includes(ref.anchor)) return boxEdgeAnchor(model, el, ref.anchor);
+  if (el.kind === "run_segment" && el.flex && (ref.anchor === "mid" || ref.anchor === "center" || ref.anchor === "insertion")) {
+    const mid = segmentAxisMidpoint(el);
+    return { ...mid, z: levelZ(model, el.levelId) + mid.z };
+  }
   const line = lineOf(model, el);
   if (line) {
     const [a, b] = line;

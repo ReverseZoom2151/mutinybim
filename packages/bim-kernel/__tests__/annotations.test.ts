@@ -10,7 +10,9 @@ import {
   buildViewScene,
   commandSchema,
   dimensionLabels,
+  dimensionPoints,
   dimensionValues,
+  flexCurve,
   documentIndex,
   executeCommand,
   formatLength,
@@ -208,11 +210,48 @@ describe("associative dimensions", () => {
       expect(dimensionValues(m, null, item)[0]).toBeCloseTo(projectFt * ft);
       expect(dimensionLabels(m, null, item)).toEqual(["EL. " + (projectFt < 0 ? "-" : "+") + Math.abs(projectFt) + "'-0\""]);
     }
+    const part = m.elements.part;
+    if (part?.kind !== "part") throw new Error("Missing part");
+    const planned = { ...part, planned: {}, offsetMm: 0 };
+    expect(modelAnchor({ elements: { ...m.elements, part: planned } }, { elementId: part.id, anchor: "insertion" })).toBeNull();
     const sloped: ModelState = { ...m, elements: { ...m.elements, duct: { ...record("duct"), ...segment, end: { ...segment.end, z: 10 * ft } } } };
     for (const [i, anchor] of (["start", "mid", "end"] as const).entries()) {
       expect(modelAnchor(sloped, { elementId: "duct", anchor })?.z).toBeCloseTo((projectFt + i) * ft);
     }
     expect(segment.start.z).toBe(8 * ft);
+  });
+
+  it("anchors a flex spot halfway along the 3D path and adds the level once", () => {
+    const base = planModel();
+    const levelId = asElementId("flex-level");
+    const start = { x: 0, y: 0, z: 2000 }, end = { x: 1200, y: 0, z: 2000 };
+    const path = flexCurve(start, { x: 0.6, y: 0.48, z: 0.64 }, end, { x: -0.6, y: 0.48, z: 0.64 }, 200);
+    const duct = {
+      id: asElementId("flex-duct"), kind: "run_segment", domain: "duct", levelId, version: 1, authoredRev: {},
+      systemId: asElementId("sys"), size: { shape: "round", diameter: 200 }, start, end, flex: { path }, flow: 0, branches: [], links: {},
+    } as const;
+    const m: ModelState = { ...base, elements: { ...base.elements,
+      [levelId]: { id: levelId, kind: "level", name: "Flex level", version: 1, authoredRev: {}, elevationMm: 3000 },
+      [duct.id]: duct,
+    } };
+    const ref = { elementId: duct.id, anchor: "mid" } as const;
+    const labeled = run(m, { type: "add_drawing_item", itemId: "flex-spot", ownerId: "plan", shape: "dimension",
+      points: [{ x: 0, y: 0 }, { x: 900, y: 500 }], dim: { kind: "spot_elevation", refs: [ref], offsetMm: 0 } });
+    const item = labeled.elements["flex-spot"];
+    const view = labeled.elements.plan;
+    if (item?.kind !== "drawing_item" || view?.kind !== "view") throw new Error("Missing flex spot or plan");
+    // Symmetry puts half the length at t=1/2. Both controls reach 420 mm and carry a combined weight of 3/4.
+    const tip = dimensionPoints(labeled, view, item).points[0];
+    expect(tip?.x).toBeCloseTo(600);
+    expect(tip?.y).toBeCloseTo(151.2);
+    expect(dimensionValues(labeled, view, item)[0]).toBeCloseTo(5201.6);
+    expect(modelAnchor(m, { ...ref, anchor: "start" })).toEqual({ ...start, z: 5000 });
+    expect(modelAnchor(m, { ...ref, anchor: "end" })).toEqual({ ...end, z: 5000 });
+
+    // Uneven chords of 500 and 900 mm put the midpoint 200 mm into the final chord.
+    const uneven = { ...duct, end: { ...end, z: 2400 }, flex: { path: [{ x: 300, y: 0, z: 2400 }] } };
+    const bent = { elements: { ...m.elements, [duct.id]: uneven } };
+    expect(modelAnchor(bent, ref)).toEqual({ x: 500, y: 0, z: 5400 });
   });
 
   it("spot elevation of a duct in a plan reads its height", () => {
