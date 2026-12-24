@@ -1,5 +1,6 @@
 import { spaceOf } from "@permitzip/bim-kernel/spaces";
 import { roomOf, paramValue, resolveConnectors, elementsOfKind, type BimElement, type ModelState, type PartInstance, type PartTypeElement, linkServing, linksFedFrom, occupiedPositions, serviceLinkName, type ServiceLink, type ServiceRole, typicalMultiplier, organizationOf, phaseCreatedOf } from "@permitzip/bim-kernel";
+import { measure, measureIn, type Measure } from "@permitzip/bim-units";
 import { electricalLinkDesign } from "../catalog/feeder-types";
 import { electricalLoadOf } from "./loads";
 import { electricalAdapter } from "./adapter";
@@ -103,10 +104,11 @@ export function connectorLoadVa(elements: Elements, part: PartInstance, connecto
 }
 
 /** Use the circuit's member load once linked, otherwise the connector's declared VA. */
-export function deviceLoadVa(elements: Elements, part: PartInstance, connector: string, link: ServiceLink | null): number | null {
-  if (!link) return connectorLoadVa(elements, part, connector);
-  const load = electricalLoadOf(elements, link, { elementId: part.id, connector }, memberName(elements, part));
-  return load.va > 0 ? load.va : null;
+export function deviceLoad(elements: Elements, part: PartInstance, connector: string, link: ServiceLink | null = linkServing(elements, part.id, connector)): Measure | null {
+  const va = link
+    ? electricalLoadOf(elements, link, { elementId: part.id, connector }, memberName(elements, part)).va
+    : connectorLoadVa(elements, part, connector);
+  return va !== null && va > 0 ? measure("power_apparent", va, "VA") : null;
 }
 
 /** How a device or piece of equipment is named in circuit lists: its mark, else its family. */
@@ -295,13 +297,14 @@ export function electricalConnections(elements: Elements, partId: string): Elect
     const demand = electricalConnectorOf(elements, part, connector);
     const link = linkServing(elements, part.id, connector);
     const src = link ? partOf(elements, link.source.elementId) : null;
+    const load = d ? null : deviceLoad(elements, part, connector, link);
     return {
       connector,
       role: d ? "input" : "load",
       voltage: demand?.voltage ?? null,
       ...(demand?.ratings ? { ratedVoltages: demand.ratings } : {}),
       poles: demand?.poles ?? null,
-      loadVa: d ? null : deviceLoadVa(elements, part, connector, link),
+      loadVa: load === null ? null : measureIn(load, "VA"),
       circuit: link ? { linkId: link.id, name: serviceLinkName(elements, link), sourceId: link.source.elementId, sourceName: src ? electricalName(elements, src) : link.source.elementId } : null,
     };
   });

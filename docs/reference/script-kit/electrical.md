@@ -10,7 +10,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.powerScenario`](#electricalpowerscenario): Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins.
 - [`electrical.schoolLightingMinimum2020`](#electricalschoollightingminimum2020): Check the NEC 2020 Table 220.12 general lighting minimum for a school or university.
 - [`electrical.luminaireSourceEvidence`](#electricalluminairesourceevidence): Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
-- [`electrical.deviceLoadVa`](#electricaldeviceloadva): Read a device's effective circuit load in VA, including its connection type.
+- [`electrical.deviceLoadVa`](#electricaldeviceloadva): Read a device's effective circuit load as a power_apparent Measure, including its connection type.
 - [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata and the emergency role (emergencyRole: "luminaire", "emergency_heads" or "exit_sign", which wins over a guess from the fixture's name), to one or more placed luminaires or all instances of a luminaire part type.
 - [`electrical.saveDemandProfile`](#electricalsavedemandprofile): Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id.
 - [`electrical.applyLibraryDemandProfile`](#electricalapplylibrarydemandprofile): Saves a copy of a firm library's demand profile item (type demand_profile) in this project, recording the library item id and revision it came from.
@@ -165,10 +165,10 @@ export default defineScript({
 
 ## electrical.deviceLoadVa
 
-Read a device's effective circuit load in VA, including its connection type. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. Read part, part_type, service_link and service_catalog.
+Read a device's effective circuit load as a power_apparent Measure, including its connection type. Convert with units.in_ to VA or kVA. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. Read part, part_type, service_link and service_catalog.
 
 ```ts
-deviceLoadVa(ctx: ScriptContext, partId: string): number | null
+deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null
 ```
 
 Topics: device load, circuit load, effective load, connection type, receptacle, VA, Needs
@@ -177,7 +177,7 @@ Topics: device load, circuit load, effective load, connection type, receptacle, 
 
 ```ts
 /** Read the load shown under Needs after choosing a connection type on Showcase R-01. */
-import { defineScript, electrical } from "@permitzip/bim-script";
+import { defineScript, electrical, units } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
@@ -192,9 +192,10 @@ export default defineScript({
     const panel = ctx.read<{ links: { linkId: string; members: { elementId: string; va: number }[] }[] }>("electrical.loads", { panel: "lp-1" });
     const circuit = panel.links.find((l) => l.members.some((m) => m.elementId === device.id));
     const member = circuit?.members.find((m) => m.elementId === device.id);
+    const load = electrical.deviceLoadVa(ctx, device.id);
     ctx.report("R-01 load", {
       device: device.id,
-      needsVa: electrical.deviceLoadVa(ctx, device.id),
+      needsVa: load === null ? null : units.in_(load, "VA"),
       circuitId: circuit?.linkId ?? null,
       memberVa: member?.va ?? null,
     });

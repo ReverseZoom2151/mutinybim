@@ -3619,8 +3619,8 @@ export default defineScript({
   },
   {
     name: "electrical.deviceLoadVa",
-    summary: "Read a device's effective circuit load in VA, including its connection type. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. Read part, part_type, service_link and service_catalog.",
-    signature: "deviceLoadVa(ctx: ScriptContext, partId: string): number | null",
+    summary: "Read a device's effective circuit load as a power_apparent Measure, including its connection type. Convert with units.in_ to VA or kVA. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. Read part, part_type, service_link and service_catalog.",
+    signature: "deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null",
     example: kitExampleSource("effective-device-load"),
     topics: ["device load", "circuit load", "effective load", "connection type", "receptacle", "VA", "Needs"],
   },

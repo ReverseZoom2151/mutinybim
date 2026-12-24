@@ -1,5 +1,5 @@
 /** Read the load shown under Needs after choosing a connection type on Showcase R-01. */
-import { defineScript, electrical } from "@permitzip/bim-script";
+import { defineScript, electrical, units } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
@@ -14,9 +14,10 @@ export default defineScript({
     const panel = ctx.read<{ links: { linkId: string; members: { elementId: string; va: number }[] }[] }>("electrical.loads", { panel: "lp-1" });
     const circuit = panel.links.find((l) => l.members.some((m) => m.elementId === device.id));
     const member = circuit?.members.find((m) => m.elementId === device.id);
+    const load = electrical.deviceLoadVa(ctx, device.id);
     ctx.report("R-01 load", {
       device: device.id,
-      needsVa: electrical.deviceLoadVa(ctx, device.id),
+      needsVa: load === null ? null : units.in_(load, "VA"),
       circuitId: circuit?.linkId ?? null,
       memberVa: member?.va ?? null,
     });

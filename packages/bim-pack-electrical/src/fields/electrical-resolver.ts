@@ -4,7 +4,8 @@ import { electricalLinkDesign, linkConstruction } from "../catalog/feeder-types"
 import { linkServing, serviceLinkName, paperLengthText, type ConductorSet, type ServiceLink, formatParam, paramValue, type BimElement, type ElementId, type ParamValue, type PartInstance, type PartTypeElement, formatFieldTemplateAt, type FieldOptions, type FieldPathInfo, type FieldResolverDef, type FieldScalar, type ResolvedField } from "@permitzip/bim-kernel";
 import { circuitLoadClassOverride, electricalLoadOf } from "../connections/loads";
 import { loadClassLabel } from "../catalog/load-classes";
-import { deviceLoadVa, memberName } from "../connections/panel";
+import { measureIn } from "@permitzip/bim-units";
+import { deviceLoad, memberName } from "../connections/panel";
 import {
   distributionOf,
   electricalConnectorIds,
@@ -648,9 +649,10 @@ function loadField(elements: Elements, part: PartInstance, field: string): Field
         const load = link ? electricalLoadOf(elements, link, { elementId: part.id, connector }, memberName(elements, part)) : null;
         return load ? { text: loadClassLabel(load.loadClass) } : null;
       }
-      const va = deviceLoadVa(elements, part, connector, link);
-      if (va === null || !(va > 0)) return null;
-      return field === "load_kva" ? numbered(kva(va), va / 1000) : numbered(n0(va), va);
+      const load = deviceLoad(elements, part, connector, link);
+      if (load === null) return null;
+      const va = measureIn(load, "VA");
+      return field === "load_kva" ? numbered(kva(va), measureIn(load, "kVA")) : numbered(n0(va), va);
     }
     case "poles":
       return demand ? numbered(String(demand.poles), demand.poles) : null;

@@ -1,4 +1,4 @@
-import { isReadonlyArray, resolveField, elementsOfKind, type ModelState, type ParamValue, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
+import { isReadonlyArray, elementsOfKind, type ModelState, type ParamValue, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME, type RunResult } from "@permitzip/bim-calc";
 import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
@@ -415,13 +415,9 @@ export const electrical = {
     }
     ctx.edit({ type: "set_element_values", elementIds: [id], values });
   },
-  /** Connected VA on the first power connector, as shown in Properties and schedules. */
-  deviceLoadVa(ctx: ScriptContext, partId: string): number | null {
-    return onWorking(ctx, "electrical.deviceLoadVa", (model) => {
-      if (model.elements[partId]?.kind !== "part") throw new Error("Read a device part before checking its load.");
-      const load = resolveField(model.elements, partId, "load").value;
-      return typeof load === "number" ? load : null;
-    });
+  /** Apparent power on the first device connector, as shown in Properties and schedules. */
+  deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null {
+    return ctx.read<Measure | null>("electrical.device_load", { partId });
   },
 
   /**
