@@ -34,7 +34,7 @@ const SELECTABLE_KINDS: ReadonlySet<BimElement["kind"]> = new Set(["slab", "run_
  * The exact records an `elements` scope writes: each chosen product and its level, checked before anything is
  * written. A level can hold other buildings; it gives the chosen product its storey but never adds products.
  */
-function selectedRecords({ model, scope }: ExportTargetInput): BimElement[] | undefined {
+function selectedRecords({ model, scope }: Pick<ExportTargetInput, "model" | "scope">): BimElement[] | undefined {
   if (scope.kind === "model") return undefined;
   if (scope.kind !== "elements" || scope.ids.length === 0) throw new ExportTargetError("Select one or more slab or run segment ids for IFC. Nothing was written.");
   const records = new Map<string, BimElement>();
@@ -63,6 +63,7 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
   extension: ".ifc",
   mediaType: "application/x-step",
   scopes: ["model", "elements"],
+  checkSelection(input) { selectedRecords(input); },
   write: (input) => {
     const records = selectedRecords(input);
     const opts = {
