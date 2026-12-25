@@ -82,6 +82,7 @@ export type { ScheduledFlowSource, UnitFlowLoadPoint, UnitFlowRow, UnitFlowTermi
 export type { WhichChangedGroup, WhichChangedReport, WhichChangedSpec } from "./which-changed";
 export * from "./kit-cost";
 export * from "./kit-schedule";
+export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsReadOptions, BillOfMaterialsRow, BillSubmittal, LeadTimeInput } from "./kit-bill-of-materials";
 export * from "./kit-electrical";
 export * from "./kit-fire-alarm";
 export * from "./kit-plumbing";

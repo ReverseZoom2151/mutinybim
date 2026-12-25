@@ -174,6 +174,27 @@ const SAMPLE_COST_BOOK = `const ownerParty = { kind: "owner", id: "owner-1", lab
 
 const KIT_ENTRIES_ALL: readonly KitEntry[] = [
   {
+    name: "schedule.billOfMaterials",
+    summary: "Bill of materials by product type: one row per part type with placed parts, with its count, product (or \"Generic, not selected\"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. Nothing is guessed; reads part, part_type and submittal.",
+    signature: "billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials",
+    topics: ["bill of materials", "bom", "procurement", "long lead", "lead time", "cut sheet", "submittal", "product type", "count", "quantities"],
+    example: kitExampleSource("bill-of-materials"),
+  },
+  {
+    name: "parts.setLeadTime",
+    summary: "Store a lead time on a part type in the model: weeks from order to delivery, where the figure came from (required: a lead time with no source is refused), and optionally its basis rung. Kept on the type as type values; every other value and the geometry are kept.",
+    signature: "setLeadTime(ctx: ScriptContext, partTypeRef: string, input: LeadTimeInput): { readonly typeId: string }",
+    topics: ["lead time", "long lead", "procurement", "bill of materials", "part type", "basis"],
+    example: kitExampleSource("bill-of-materials"),
+  },
+  {
+    name: "documents.billOfMaterialsSchedule",
+    summary: "Create a live bill of materials schedule view: one row per part type (family and type) with its count, product or \"Generic, not selected\", model, a linked cut sheet column, the stored lead time and its source, and LONG LEAD over longLeadOver. Prints the same rows as schedule.billOfMaterials. Returns the view id.",
+    signature: "billOfMaterialsSchedule(ctx: ScriptContext, input?: BillOfMaterialsReadOptions & { name?: string; id?: string }): string",
+    topics: ["bill of materials", "bom", "schedule", "cut sheet", "long lead", "procurement"],
+    example: kitExampleSource("bill-of-materials"),
+  },
+  {
     name: "cost.procurementPlanDigest",
     summary: "Pin a separately retained procurement plan before reviewing it. The digest does not approve spend or confirm a date.",
     signature: "procurementPlanDigest(plan: ProcurementPlan): string",

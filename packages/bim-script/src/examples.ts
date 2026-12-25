@@ -595,6 +595,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["IFC4", "interchange", "shared coordinates", "opening geometry", "wall", "door", "window"],
   },
   {
+    name: "bill-of-materials",
+    title: "Bill of materials by product type",
+    builds: "Places two switchboards with a product and a cut sheet reference and one generic fan, stores the switchboard's lead time with its source, then reads the bill and creates a live schedule that flags it long-lead and says the fan is generic, not selected.",
+    topics: ["bill of materials", "bom", "procurement", "long lead", "lead time", "cut sheet", "submittal", "product type", "schedule"],
+  },
+  {
     name: "procurement-only-ledger",
     title: "Procurement-only work and exclusions",
     builds: "Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.",
