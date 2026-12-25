@@ -108,6 +108,19 @@ export const scriptReadsSchema = z
      * The host reads it on the script's branch; the slice also holds every element it touched.
      */
     undo: z.union([z.number().int().min(1), z.literal(true)]).optional(),
+    /**
+     * The quantity change between two saved versions of this model (`cost.versionDelta`, #2274): each a
+     * version id or its exact name from the Versions panel, earlier first. The host reads it before the
+     * script runs, from the model's history; quantities only, never a price.
+     */
+    versionDelta: z.object({
+      from: text(100),
+      to: text(100),
+      /** Every measure, not only each class's primary one. */
+      all: z.boolean().optional(),
+      /** Group by this classification system's codes. */
+      system: text(100).optional(),
+    }).strict().optional(),
   })
   .strict();
 export type ScriptReads = z.infer<typeof scriptReadsSchema>;

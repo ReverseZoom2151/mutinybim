@@ -34,6 +34,7 @@ import {
   type AudienceWithheld,
   type BimElement,
   type Changeset,
+  type QuantityDeltaEvidence,
   type Connection,
   type Level,
   type LinkedModelSummary,
@@ -181,7 +182,33 @@ export interface ModelSlice {
   readonly linkedSamples?: readonly LinkedPointSample[];
   /** `reads.undo`: the history an undo step is decided on, read by the host on this slice's branch, or why it couldn't be read. */
   readonly undo?: ScriptUndoHistory;
+  /** `reads.versionDelta`: the quantity change between two saved versions, read by the host, or why it couldn't be read (#2274). */
+  readonly versionDelta?: ScriptVersionDelta;
 }
+
+/** One end of `reads.versionDelta`: the saved version it resolved to. */
+export interface ScriptSavedVersion {
+  readonly versionId: string;
+  readonly name: string;
+  readonly revision: number;
+}
+
+/**
+ * What `reads.versionDelta` gives a run: the saved versions it resolved, how
+ * many elements changed between them, one quantity line per measure and group
+ * (with the elements that account for it) and the lines' digest; or the
+ * host's reason, in words, that it couldn't read them.
+ */
+export type ScriptVersionDelta =
+  | {
+      readonly modelId: string;
+      readonly from: ScriptSavedVersion;
+      readonly to: ScriptSavedVersion;
+      readonly changedCount: number;
+      readonly lines: readonly QuantityDeltaEvidence[];
+      readonly digest: string;
+    }
+  | { readonly refused: string };
 
 /** Most changesets a slice carries for `reads.undo` (the model server's own `undo_history` limit). */
 export const MAX_SLICE_UNDO_CHANGESETS = 300;
@@ -230,6 +257,8 @@ export interface SliceModelOptions {
    * changesets touched joins the slice, so the undo restores and removes against what stands now.
    */
   readonly undo?: ScriptUndoHistory;
+  /** `reads.versionDelta`: what the host read between the two saved versions (or why it couldn't). */
+  readonly versionDelta?: ScriptVersionDelta;
 }
 
 /** The calculation registry scripts run (pure: no files, no network). */
@@ -347,6 +376,10 @@ const linkedSurfaceSourceSchema = z.object({
   storeys: z.array(z.object({ name: z.string().max(200), elevationMm: z.number().finite() })).max(500).optional(),
 });
 
+/** Most quantity lines a slice carries for `reads.versionDelta`. */
+export const MAX_SLICE_VERSION_DELTA_LINES = 5000;
+const savedVersionSchema = z.object({ versionId: z.string().min(1).max(200), name: z.string().max(200), revision: z.number().int().min(0) });
+
 /** For reading a slice a host sent (the runner's input). Elements and settings stay the kernel's to check when commands run. */
 export const modelSliceSchema = z.object({
   format: z.literal(SLICE_FORMAT),
@@ -386,6 +419,17 @@ export const modelSliceSchema = z.object({
     z.object({
       actorId: z.string().min(1).max(300),
       history: z.array(z.custom<Changeset>((v) => typeof v === "object" && v !== null && typeof (v as { revision?: unknown }).revision === "number")).max(MAX_SLICE_UNDO_CHANGESETS),
+    }),
+    z.object({ refused: z.string().min(1).max(2000) }),
+  ]).optional(),
+  versionDelta: z.union([
+    z.object({
+      modelId: z.string().min(1).max(200),
+      from: savedVersionSchema,
+      to: savedVersionSchema,
+      changedCount: z.number().int().min(0),
+      lines: z.array(z.custom<QuantityDeltaEvidence>((v) => typeof v === "object" && v !== null && typeof (v as { measure?: unknown }).measure === "string" && typeof (v as { delta?: unknown }).delta === "number")).max(MAX_SLICE_VERSION_DELTA_LINES),
+      digest: z.string().min(1).max(200),
     }),
     z.object({ refused: z.string().min(1).max(2000) }),
   ]).optional(),
@@ -896,6 +940,7 @@ function sliceNow(
     ...(options.linkedSources && options.linkedSources.length > 0 ? { linkedSources: options.linkedSources } : {}),
     ...(reads.linkedPoints && options.linkedSamples ? { linkedSamples: options.linkedSamples } : {}),
     ...(undo ? { undo: "history" in undo ? { actorId: undo.actorId, history: undo.history.map((cs) => historyForSlice(cs, includePrivateNotes)) } : undo } : {}),
+    ...(reads.versionDelta && options.versionDelta ? { versionDelta: options.versionDelta } : {}),
   };
 }
 

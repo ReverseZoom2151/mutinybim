@@ -738,6 +738,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change order", "cost", "price book", "quantity delta", "owner", "gc", "no price", "5d"],
   },
   {
+    name: "version-delta",
+    title: "Quantity change between two saved versions",
+    builds: "Reads the quantity change between the saved versions named Issue 1 and Issue 2 with cost.versionDelta: the versions it resolved, how many elements changed, and one line per measure and group with the elements behind it. Quantities only; pass the lines to cost.priceDelta with your own book. Reports why when the model server keeps no saved versions. Saves nothing.",
+    topics: ["saved version", "versions", "what changed", "change summary", "quantity delta", "issue", "revision", "compare versions", "cost.versionDelta"],
+  },
+  {
     name: "source-intake-review",
     title: "Source intake and alias review",
     builds: "Reviews synthetic mount witnesses, ambiguous sources and per-row copy/link destination collisions. Run report-only or preview an unissued review sheet. No source filesystem access.",

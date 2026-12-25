@@ -19,6 +19,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`cost.proForma`](#costproforma): A schematic development pro forma of the working model, one column per design phase (phaseCreated), 4D construction stage, building or the whole project: gross floor area by use from each floor's use tag (struct.occupancy, measured as cost.takeoff measures it), dwelling units (elements tagged development.unit_type) and parking stalls (development.parking_stalls or civil.stall_count) from the model when drawn, else from the inputs; then hard cost (per ft2/m2, per unit or per stall), soft cost, land, total development cost, gross potential rent, vacancy, EGI, opex, NOI, yield on cost, value at the cap rate, profit, margin and residual land value. `sources` says whether each count came from the model or an input; `warnings` names untagged or unmapped floors, zero areas, inputs in conflict with the model's counts, and opex, vacancy or soft cost nobody gave (the figures then include none; give 0 to mean none); `table` is a printable summary.
 - [`cost.price`](#costprice): Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns).
 - [`cost.priceDelta`](#costpricedelta): Price a change order's quantity lines (`+184 ft of 26 25 00`) with one party's private CostSourceDef, in memory.
+- [`cost.versionDelta`](#costversiondelta): The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set).
 - [`cost.repeatingAssembly`](#costrepeatingassembly): Count slats, boards or baffles at regular spacing on a flat, axis-aligned ceiling or slab without openings.
 - [`cost.takeoff`](#costtakeoff): Compute native QTO totals from the working model grouped by classification code, stage, type/class, sizeGroup, and MEP system (`classId`, `systemId`, `systemKind` — separating e.g. domestic water vs refrigerant copper and sanitary vs condensate PVC).
 - [`cost.fundingBasis`](#costfundingbasis): Read the saved model ID and revision to retain alongside exact quantity evidence.
@@ -619,6 +620,63 @@ export default defineScript({
     ];
     const priced = cost.priceDelta(ctx, deltas, "owner-csi", "owner-1", { sources: [book] });
     ctx.report("Change order priced", { coverage: priced.coverage.status, total: priced.total, noPrice: priced.noRate.map((l) => l.label) });
+  },
+});
+```
+
+</details>
+
+## cost.versionDelta
+
+The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set). Declare reads: { versionDelta: { from, to } } with each version's id or exact name from the Versions panel, earlier first; the host reads the model's history before the script runs, never a full diff. Returns the versions resolved, changedCount, one line per measure and group (+98 ft of 15" reinforced concrete pipe) with the elements behind it, and the lines' digest. Quantities only: pass lines to cost.priceDelta with your own book. Refuses another model's version, a backwards pair and more than 20,000 changed elements, in words.
+
+```ts
+versionDelta(ctx: ScriptContext, spec?: VersionDeltaSpec): VersionDelta
+```
+
+Topics: cost, change summary, what changed, saved version, versions, issue, revision, quantity delta, quantity change, delta, compare versions, change order, reissue, 5d
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * What changed between two saved versions, in quantities (#2274).
+ *
+ * Save a version named "Issue 1" in the Versions panel, make the revision,
+ * then save "Issue 2". This script reads the quantity change between them:
+ * the host resolves both names through the model's saved versions and reads
+ * only the elements that changed, before the script runs. Each line names
+ * the elements behind it. Nothing is priced: pass `change.lines` to
+ * `cost.priceDelta` with your own book when you want money. Saves nothing.
+ *
+ * On a model server without saved versions (or before both are saved) the
+ * script reports why, in words.
+ *
+ * Read-only start: npm run example -- version-delta --showcase
+ */
+import { cost, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { versionDelta: { from: "Issue 1", to: "Issue 2" } },
+  notes: { publicNote: "Read the quantity change between two saved versions of the model. Quantities only." },
+  parameters: {},
+  run(ctx) {
+    let change;
+    try {
+      change = cost.versionDelta(ctx, { from: "Issue 1", to: "Issue 2" });
+    } catch (err) {
+      ctx.report("Version change", { compared: false, reason: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    ctx.report("Version change", {
+      compared: true,
+      from: `${change.fromName} (version ${change.fromRevision})`,
+      to: `${change.toName} (version ${change.toRevision})`,
+      changedElements: change.changedCount,
+      lines: change.lines.map((line) => ({ change: line.label, elements: (line.contributors ?? []).map((c) => c.elementId) })),
+      digest: change.digest,
+    });
   },
 });
 ```

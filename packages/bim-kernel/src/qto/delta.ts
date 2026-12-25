@@ -92,6 +92,19 @@ export function quantityDeltaLabel(def: MeasureDef, group: QtoGroup, delta: numb
   return `${sign}${rounded(value)} ${word} of ${groupWords(group, 2)}`;
 }
 
+/**
+ * A size group's row label: `4" cast iron` + `Pipe` reads `4" cast iron Pipe`. A size
+ * group that already names the group's word (a pack material printing
+ * `15" Reinforced concrete pipe`) is the label on its own, so a change never
+ * says "pipe pipe" (#2656). Case and a plural group word are ignored.
+ */
+export function sizedGroupLabel(sizeGroup: string, groupLabel: string): string {
+  const size = sizeGroup.trim().toLowerCase();
+  const word = groupLabel.trim().toLowerCase();
+  const words = word.endsWith("s") ? [word, word.slice(0, -1)] : [word];
+  return words.some((w) => w !== "" && (size === w || size.endsWith(` ${w}`))) ? sizeGroup : `${sizeGroup} ${groupLabel}`;
+}
+
 interface Acc {
   def: MeasureDef;
   group: QtoGroup;
@@ -112,7 +125,7 @@ function addMeasured(acc: Map<string, Acc>, elements: Elements, el: BimElement, 
     let row = acc.get(key);
     if (row) row.delta += sign * v;
     else {
-      row = { def: m.sizeGroup ? { ...def, from: `${def.from} (${m.sizeGroup})` } : def, group: m.sizeGroup ? { ...group, key: `${group.key}|${m.sizeGroup}`, label: `${m.sizeGroup} ${group.label}` } : group, delta: sign * v };
+      row = { def: m.sizeGroup ? { ...def, from: `${def.from} (${m.sizeGroup})` } : def, group: m.sizeGroup ? { ...group, key: `${group.key}|${m.sizeGroup}`, label: sizedGroupLabel(m.sizeGroup, group.label) } : group, delta: sign * v };
       if (opts.explain) row.byElement = new Map();
       acc.set(key, row);
     }

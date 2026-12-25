@@ -33,13 +33,15 @@ import {
   type PricingBaseline,
   type PricingIntegrityAudit,
   type QuantityDelta,
+  type QuantityDeltaEvidence,
   type ReaderParty,
   type TakeoffTotal,
 } from "@permitzip/bim-kernel";
 import { activePackSet, modelPackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { schematicProForma, type ProFormaInput, type ProFormaReport } from "@permitzip/bim-pack-development";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf, workingSlice } from "./working";
+import type { ScriptVersionDelta } from "./slice";
 
 export type {
   AssemblyPattern,
@@ -86,6 +88,8 @@ export type {
   PricingIntegrityAudit,
   PricingIntegrityFinding,
   QuantityDelta,
+  QuantityDeltaEvidence,
+  QuantityContributor,
   TakeoffTotal,
 } from "@permitzip/bim-kernel";
 export type { MoneyAmount } from "@permitzip/bim-units";
@@ -106,6 +110,28 @@ export type {
   ProFormaUseLine,
   ProFormaWarning,
 } from "@permitzip/bim-pack-development";
+
+/** The two saved versions `cost.versionDelta` compares: each a version id or exact name, earlier first. */
+export interface VersionDeltaSpec {
+  readonly from?: string;
+  readonly to?: string;
+}
+
+/** The quantity change between two saved versions (`cost.versionDelta`). */
+export interface VersionDelta {
+  readonly fromVersion: string;
+  readonly toVersion: string;
+  readonly fromName: string;
+  readonly toName: string;
+  readonly fromRevision: number;
+  readonly toRevision: number;
+  /** Elements that changed between the two revisions. */
+  readonly changedCount: number;
+  /** One line per measure and group: `measure`, `group`, `delta`, `unit`, `label` and the `contributors` behind it. */
+  readonly lines: readonly QuantityDeltaEvidence[];
+  /** `sha256:<hex>` of the lines without contributors, as a change order signs them. */
+  readonly digest: string;
+}
 
 /**
  * Unified 5D cost, bid-leveling & pricing-integrity kit for scripts and agents.
@@ -146,6 +172,43 @@ export const cost = {
     } catch (err) {
       throw new ScriptRunError(err instanceof Error ? err.message : String(err));
     }
+  },
+  /**
+   * The quantity change between two saved versions of this model (#2274), read by the host before the
+   * script runs: declare `reads: { versionDelta: { from, to } }` with each version's id or exact name from
+   * the Versions panel, earlier first. Returns the versions it resolved, how many elements changed, one
+   * line per measure and group (`"+98 ft of 15\" reinforced concrete pipe"`, with the elements that account
+   * for it) and the lines' digest. Quantities only: pass `lines` to `cost.priceDelta` with your own book.
+   * A version of another model, a backwards pair or more changed elements than one comparison reads
+   * (20,000) is refused in words.
+   */
+  versionDelta(ctx: ScriptContext, spec?: VersionDeltaSpec): VersionDelta {
+    const helper = "cost.versionDelta";
+    if (spec !== undefined && (spec === null || typeof spec !== "object" || Array.isArray(spec))) {
+      throw new ScriptRunError(`${helper}(ctx, { from, to }) takes the two saved versions your script declares in reads.versionDelta.`);
+    }
+    const slice = workingSlice(ctx, helper);
+    const declared = slice?.reads.versionDelta;
+    const asked = spec && (spec.from !== undefined || spec.to !== undefined) ? spec : declared;
+    const declare = (from: string, to: string) => `declare reads: { versionDelta: { from: ${JSON.stringify(from)}, to: ${JSON.stringify(to)} } } so the host reads the change between those saved versions before the script runs.`;
+    if (!declared) throw new ScriptRunError(`${helper}: ${declare(asked?.from ?? "<earlier version>", asked?.to ?? "<later version>")}`);
+    if (asked && (asked.from !== declared.from || asked.to !== declared.to)) {
+      throw new ScriptRunError(`${helper}: this script reads ${JSON.stringify(declared.from)} to ${JSON.stringify(declared.to)}. To compare other versions, ${declare(asked.from ?? declared.from, asked.to ?? declared.to)}`);
+    }
+    const read: ScriptVersionDelta | undefined = slice?.versionDelta;
+    if (!read) throw new ScriptRunError(`${helper}: this host didn't read saved versions. Run the script through a model server that keeps saved versions (the Versions panel).`);
+    if ("refused" in read) throw new ScriptRunError(`${helper}: ${read.refused}`);
+    return {
+      fromVersion: read.from.versionId,
+      toVersion: read.to.versionId,
+      fromName: read.from.name,
+      toName: read.to.name,
+      fromRevision: read.from.revision,
+      toRevision: read.to.revision,
+      changedCount: read.changedCount,
+      lines: read.lines,
+      digest: read.digest,
+    };
   },
   /** Hot-swap and level 2+ contractor bids or engineer estimates directly against the working model. */
   compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison {

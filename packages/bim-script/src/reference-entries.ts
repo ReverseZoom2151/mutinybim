@@ -393,6 +393,13 @@ export default defineScript({
 `,
   },
   {
+    name: "cost.versionDelta",
+    summary: "The quantity change between two saved versions of this model (what changed between issue 1 and issue 2 of a set). Declare reads: { versionDelta: { from, to } } with each version's id or exact name from the Versions panel, earlier first; the host reads the model's history before the script runs, never a full diff. Returns the versions resolved, changedCount, one line per measure and group (+98 ft of 15\" reinforced concrete pipe) with the elements behind it, and the lines' digest. Quantities only: pass lines to cost.priceDelta with your own book. Refuses another model's version, a backwards pair and more than 20,000 changed elements, in words.",
+    signature: "versionDelta(ctx: ScriptContext, spec?: VersionDeltaSpec): VersionDelta",
+    topics: ["cost", "change summary", "what changed", "saved version", "versions", "issue", "revision", "quantity delta", "quantity change", "delta", "compare versions", "change order", "reissue", "5d"],
+    example: kitExampleSource("version-delta"),
+  },
+  {
     name: "cost.repeatingAssembly",
     summary: "Count slats, boards or baffles at regular spacing on a flat, axis-aligned ceiling or slab without openings. Declare one member per full pitch across X or Y and one unspliced stock piece per run. Set allowancePct to 10 for 10% waste. The report separates face area, installed length, allowance, required length and whole pieces to order. Missing pitch or convention and partial modules return not_assessed.",
     signature: "repeatingAssembly(ctx: ScriptContext, faceId: string, pattern: AssemblyPattern): AssemblyTakeoff",
