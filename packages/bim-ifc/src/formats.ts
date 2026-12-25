@@ -1,6 +1,6 @@
 import { typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
 import { ExportTargetError, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
-import { IfcSelectionShapeError, exportIfc, exportIfcSelection, legacySlabLevels, skippedKinds, type IfcExportReport } from "./export";
+import { IfcSelectionIdentityError, IfcSelectionShapeError, exportIfc, exportIfcSelection, legacySlabLevels, skippedKinds, type IfcExportReport } from "./export";
 import { readIfcSource } from "./import";
 
 /**
@@ -82,6 +82,7 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
     try {
       result = records ? exportIfcSelection(opts, records) : exportIfc(opts);
     } catch (error) {
+      if (error instanceof IfcSelectionIdentityError) throw new ExportTargetError(`${error.message} Check the whole export report. Nothing was written.`);
       if (error instanceof IfcSelectionShapeError) throw new ExportTargetError(`IFC could not write "${error.elementId}": it has no shape to write. Fix or redraw it, then export again. Nothing was written.`);
       throw error;
     }

@@ -156,6 +156,26 @@ describe("whole-model identity in chosen exports", () => {
     expect(rootedEntities(part).filter(e => e.type === "IFCSLAB").map(e => e.globalId)).toEqual([ids.second]);
   });
 
+  it("refuses a native slab when an earlier import owns its generated GlobalId", () => {
+    const { first, second, level } = twoSlabs();
+    const base = { ...model, connections: [], elements: { [level.id]: level, second } };
+    const ids = (on: ModelState) => exportIfc({ model: on, project, timeStamp: TIME_STAMP }).report.globalIds;
+    const generated = ids(base).second;
+    if (!generated) throw new Error("Missing native slab");
+    const imported = { ...first, provenance: { ifcGlobalId: generated } };
+    const on = { ...base, elements: { ...base.elements, first: imported } };
+    const whole = ids(on);
+    expect(whole.first).toBe(generated);
+    expect(whole.second).toBeUndefined();
+
+    // A failed import releases its claim, so the native slab can still be selected.
+    const damaged = { ...on, elements: { ...on.elements, first: { ...imported, outline: [{ x: Infinity, y: 0 }, ...first.outline] } } };
+    expect(ids(damaged).second).toBe(generated);
+    const part = readStep(decode(chosen([second.id], damaged).bytes));
+    expect(rootedEntities(part).filter(e => e.type === "IFCSLAB").map(e => e.globalId)).toEqual([generated]);
+    expect(() => chosen([second.id], on)).toThrow(ExportTargetError);
+  });
+
   it("releases an imported ID when the first claimant fails and is skipped", () => {
     const { first, second, level } = twoSlabs();
     const provenance = { ifcGlobalId: "0YvctVUKr0kugbFTf53O9L" };

@@ -764,27 +764,37 @@ function selectionPlan(opts: IfcExportOptions, records: readonly BimElement[]): 
     return ids;
   };
   const wanted = new Set(records.flatMap(claims));
-  if (!lastByType.size && !wanted.size) return undefined;
 
   const candidates = new Set(records);
   const competingIds = new Set<string>();
   const owners = new Map<string, BimElement[]>();
   const all = elementValues(els);
+  let hasDerivedClaim = false;
   for (const el of all) {
     if (lastByType.size) {
       const typeId = stringField(el, "typeId");
       if (typeId && el.id < (lastByType.get(typeId) ?? "")) candidates.add(el);
     }
-    if (wanted.size) for (const guid of claims(el)) push(owners, guid, el);
+    for (const guid of claims(el)) {
+      push(owners, guid, el);
+      if (guid[14] === "5") hasDerivedClaim = true;
+    }
   }
-  // A reimport can also name a native product's generated UUIDv5. Other versions cannot match.
+  // An explicit UUID can name another product's generated identity, even
+  // when the selected product itself has neither a UUID nor an imported ID.
+  const ns = hasDerivedClaim ? projectNamespace(opts.project.id) : undefined;
+  const includeDerived = (el: BimElement) => {
+    if (!ns) return;
+    const generated = uuidV5(ns, `element:${el.id}`);
+    if (owners.has(generated)) wanted.add(generated);
+  };
+  for (const el of candidates) includeDerived(el);
   let indexedDerived = false;
   for (const guid of wanted) {
-    if (!indexedDerived && guid[14] === "5") {
-      const ns = projectNamespace(opts.project.id);
+    if (!indexedDerived && ns && guid[14] === "5") {
       for (const el of all) {
         const generated = uuidV5(ns, `element:${el.id}`);
-        if (wanted.has(generated) || owners.has(generated)) push(owners, generated, el);
+        if (owners.has(generated)) push(owners, generated, el);
       }
       indexedDerived = true;
     }
@@ -793,11 +803,23 @@ function selectionPlan(opts: IfcExportOptions, records: readonly BimElement[]): 
       competingIds.add(el.id);
       candidates.add(el);
       for (const fallback of claims(el)) wanted.add(fallback);
+      includeDerived(el);
     }
   }
   if (candidates.size === records.length) return undefined;
   for (const level of elementsOfKind(els, "level")) candidates.add(level);
-  return writeIfc(opts, IFC_SCHEMA, { mode: "identities", records: [...candidates], competingIds });
+  const plan = writeIfc(opts, IFC_SCHEMA, { mode: "identities", records: [...candidates], competingIds });
+  for (const el of records) {
+    if (competingIds.has(el.id) && !plan.records.has(el.id)) throw new IfcSelectionIdentityError(el.id);
+  }
+  return plan;
+}
+
+export class IfcSelectionIdentityError extends Error {
+  constructor(readonly elementId: string) {
+    super(`The whole IFC export could not assign a GlobalId to "${elementId}".`);
+    this.name = "IfcSelectionIdentityError";
+  }
 }
 
 /** A chosen product the writer has no shape for. The format point turns it into a refusal; nothing is written. */
