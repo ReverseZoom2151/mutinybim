@@ -1,6 +1,6 @@
 import type { ValidationIssue } from "../validate";
 import type { BimElement, ElementId } from "../types";
-import { linksFedFrom, serviceLinkName, tradeAdapter } from "./model";
+import { serviceHasMember, linksFedFrom, serviceLinkName, tradeAdapter } from "./model";
 import { SERVICE_ROLES, linkAdapterId } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -21,7 +21,7 @@ export function serviceIssues(elements: Elements, el: BimElement, issues: Valida
   if (el.kind !== "part") return;
   for (const [connector, linkId] of Object.entries(el.served ?? {})) {
     const link = elements[linkId];
-    if (link?.kind !== "service_link" || !link.members.some((m) => m.elementId === el.id && m.connector === connector)) {
+    if (link?.kind !== "service_link" || !serviceHasMember(link, el.id, connector)) {
       issues.push({ code: "disconnected", message: `${el.mark || el.id} says it is served by ${linkId} on ${connector}, but that circuit doesn't list it`, elementIds: [el.id] });
     }
   }
@@ -62,6 +62,16 @@ function linkIssues(elements: Elements, link: Extract<BimElement, { kind: "servi
   }
   if (link.role === "feeder" && link.members.length > 1) {
     issues.push({ code: "invalid_value", message: `${name} is a feeder with ${link.members.length} members; a feeder feeds one piece of equipment`, elementIds: [link.id] });
+  }
+  const assigned = new Set<ElementId>();
+  for (const id of link.realizedBy ?? []) {
+    const target = elements[id];
+    if (target?.kind !== "run_segment") {
+      issues.push({ code: target ? "wrong_kind" : "element_not_found", message: `${name} needs run segment ${id}. Clear or replace the assignment on ${link.id} first.`, elementIds: [link.id, id] });
+    } else if (assigned.has(id)) {
+      issues.push({ code: "invalid_value", message: `${name} lists run segment ${id} twice`, elementIds: [link.id, id] });
+    }
+    assigned.add(id);
   }
   const seen = new Set<string>();
   for (const m of link.members) {

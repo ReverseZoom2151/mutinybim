@@ -32,7 +32,7 @@
  *          live 30,000 = 20 psf × 30 × 50 ft; equipment 2,000; total 37,130 lbf.
  */
 import { to } from "@permitzip/bim-units";
-import { CALC_POINT, CLASS_POINT, DERIVED_ZONE_RULE_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PARAMETER_SET_POINT, PackSet, SERVICE_POINT, SPACE_USE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, ZONE_PURPOSE_POINT, adapterForService, bindModelPacks, unbindModelPacks, contribute, definePack, evaluateParameterRates, networkForService, packFieldRegistry, runPackConformance, runPackLint, runPackNetwork, withPackSet } from "@permitzip/bim-pack";
+import { CALC_POINT, CALC_SHEET_POINT, CLASS_POINT, DERIVED_ZONE_RULE_POINT, LINT_RULE_POINT, NETWORK_ADAPTER_POINT, PARAMETER_SET_POINT, PackSet, SERVICE_POINT, SPACE_USE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, ZONE_PURPOSE_POINT, adapterForService, bindModelPacks, unbindModelPacks, contribute, definePack, evaluateParameterRates, networkForService, packFieldRegistry, runPackConformance, runPackLint, runPackNetwork, withPackSet } from "@permitzip/bim-pack";
 import { installedFirstPartyPacks } from "@permitzip/bim-pack";
 import { installFirstPartyPacks } from "@permitzip/bim-kernel/packs";
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
@@ -50,7 +50,7 @@ import { activeClassRegistry, buildClassIndex } from "@permitzip/bim-kernel/regi
 import { serviceById } from "@permitzip/bim-kernel/services";
 import { derivedZonePlacements, derivedZoneRule, derivedZonesOfHost, resolveDerivedZone } from "@permitzip/bim-kernel/spaces";
 import { asElementId, type BimElement, type ModelState } from "@permitzip/bim-kernel/types";
-import { FOOTING_UNSUPPORTED_RULE, LIVE_LOAD_RATE_KEY, LOAD_KEYS, STRUCTURAL_CLASSES, STRUCTURAL_PACK, STRUCT_CLASSES, footingUnsupportedAll, liveLoadRate, structuralLoadPath, type CaseLoads } from "../src";
+import { FOOTING_UNSUPPORTED_RULE, LIVE_LOAD_RATE_KEY, LOAD_KEYS, STRUCTURAL_CLASSES, STRUCTURAL_PACK, STRUCT_CLASSES, STRUCT_PARAMETER_SET, footingUnsupportedAll, liveLoadRate, structuralLoadPath, type CaseLoads } from "../src";
 import { FT, twoBayFrame } from "./two-bay-frame";
 
 const SET = PackSet.create([...FIRST_PARTY_PACKS, STRUCTURAL_PACK]);
@@ -103,7 +103,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(seen()).toEqual({ cls: null, service: null, rule: null });
     expect(addedBy(CLASS_POINT, (c) => c.id)).toEqual([...STRUCTURAL_CLASSES, ...STRUCT_CLASSES].map((c) => c.id));
     expect(addedBy(SERVICE_POINT, (r) => r.id)).toEqual(["struct.gravity_load"]);
-    expect(PackSet.create([]).packItems(DERIVED_ZONE_RULE_POINT).map((r) => r.id)).toEqual(["dedicated"]);
+    expect(PackSet.create([]).packItems(DERIVED_ZONE_RULE_POINT).map((r) => r.id)).toEqual(["dedicated", "opening.keep_out"]);
     expect(addedBy(DERIVED_ZONE_RULE_POINT, (r) => r.id)).toEqual(["struct.tributary"]);
     expect(addedBy(ZONE_PURPOSE_POINT, (r) => r.id)).toEqual(["struct.tributary"]);
     expect(addedBy(SPACE_USE_RATE_POINT, (r) => r.key)).toEqual(["struct.live_load"]);
@@ -111,8 +111,9 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(addedBy(SPACE_USE_RATE_VALUE_POINT, (r) => r.useId)).toEqual(["office_space", "corridor", "retail_sales", "storage"]);
     expect(addedBy(NETWORK_ADAPTER_POINT, (r) => r.id)).toEqual(["struct.load_path"]);
     expect(addedBy(PARAMETER_SET_POINT, (r) => r.id)).toEqual(["struct.framing"]);
-    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported"]);
-    expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam"]);
+    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.stem_wall_support", "struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.steel_connectivity", "struct.column_on_beam", "struct.column_head_contact", "struct.pile_length_required", "struct.anchor_assembly_geometry", "struct.anchor_assembly_review", "struct.footing_outline_invalid", "struct.footing_butt_inactive", "struct.beam_section_unresolved"]);
+    expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.gravity_load_path", "struct.prestressed_member", "struct.spread_footing", "struct.wall_footing", "struct.rc_column", "struct.pad_footing_assembly", "struct.wood_beam"]);
+    expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member", "struct.spread_footing", "struct.pad_footing_assembly", "struct.wood_beam"]);
     // The beam class is the pack's own since round 14 (first-party, so built-in in a host that installs it); the electrical adapter is still there.
     expect(inPack(() => activeClassRegistry().getClass("struct.beam")?.source)).toBe("provider:pack:struct");
     expect(inPack(() => adapterForService("power"))).not.toBeNull();
@@ -135,6 +136,21 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(packFieldRegistry(OTHERS).field("struct.beam", "struct.section")).toBeUndefined();
   });
 
+  it("registers typed member design settings with explicit applicability, units and boundary choices", () => {
+    const byKey = Object.fromEntries(STRUCT_PARAMETER_SET.parameters.map((parameter) => [parameter.key, parameter]));
+    expect(byKey["struct.section_behavior"]).toMatchObject({ valueType: "choice", choices: ["Non-composite", "Composite"] });
+    expect(byKey["struct.boundary_condition"]).toMatchObject({ valueType: "choice", choices: ["Fixed–Fixed", "Pinned–Pinned", "Fixed–Pinned", "Pinned–Fixed", "Cantilever"] });
+    expect(byKey["struct.top_flange_continuously_restrained"]).toMatchObject({ valueType: "boolean", classes: ["struct.beam_steel"] });
+    expect(byKey["struct.bottom_flange_continuously_restrained"]).toMatchObject({ valueType: "boolean", classes: ["struct.beam_steel"] });
+    expect(byKey["struct.unbraced_length"]).toMatchObject({ valueType: "quantity", kind: "length", unit: "mm", classes: ["struct.beam_steel"] });
+    expect(byKey["struct.moment_gradient_factor"]).toMatchObject({ valueType: "quantity", kind: "dimensionless", unit: "1", classes: ["struct.beam_steel"] });
+    expect(byKey["struct.serviceability.relative_deflection_limit"]).toMatchObject({ valueType: "quantity", kind: "dimensionless", unit: "1", classes: ["struct.beam_steel", "struct.beam_precast"] });
+    expect(byKey["struct.serviceability.absolute_deflection_limit"]).toMatchObject({ valueType: "quantity", kind: "length", unit: "mm", classes: ["struct.beam_steel", "struct.beam_precast"] });
+    expect(byKey["struct.elastic_modulus"]).toBeDefined(); // backward-compatible legacy field, not newly surfaced in the settings panel
+    expect(byKey["struct.design_method"]).toBeUndefined();
+    expect(byKey["struct.design_code"]).toBeUndefined();
+  });
+
   it("the kernel's class index puts each frame element in its pack class (what the IFC exporter and schedules read)", () => {
     const model = twoBayFrame();
     const classes = inPack(() => {
@@ -154,13 +170,34 @@ describe("c5x the Structural pack goes through the contract", () => {
   });
 
   it("every class carries the IFC hint the exporter reads", () => {
-    const ifc = Object.fromEntries(STRUCT_CLASSES.map((c) => [c.id, c.ifc ? `${c.ifc.entity}/${c.ifc.predefinedType ?? ""}` : null]));
-    expect(ifc).toEqual({ "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR" });
+    // The precast classes write as their parents' IfcBeam / IfcColumn: a hint of their own would claim every imported IfcBeam BEAM.
+    // A framing part writes as the generic model it is a child of (a proxy; an imported plate stays an IfcPlate). Export only: no imported proxy lands as structure by guessing.
+    expect(STRUCT_CLASSES.find((c) => c.id === "struct.framing_part")?.ifc).toMatchObject({ exportOnly: true });
+    const ifc = Object.fromEntries(STRUCT_CLASSES.filter((c) => !c.id.endsWith("_precast")).map((c) => [c.id, c.ifc ? `${c.ifc.entity}/${c.ifc.predefinedType ?? ""}` : null]));
+    expect(STRUCT_CLASSES.filter((c) => c.id.endsWith("_precast")).map((c) => c.ifc ?? null)).toEqual([null, null]);
+    expect(ifc).toEqual({ "struct.anchor_assembly": "IfcPlate/BASE_PLATE", "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR", "struct.framing_part": "IfcBuildingElementProxy/", "struct.wood_truss": "IfcElementAssembly/TRUSS" });
   });
 });
 
 describe("c5x two-bay frame: the load path reaches the right footings (hand check in the header)", () => {
   const model = twoBayFrame();
+
+  it("withholds all four footing reactions without a bearing column and keeps a supported zero", () => {
+    const pad = el(model, "F2A");
+    if (pad.kind !== "component" || pad.placement?.kind !== "point") throw new Error("missing F2A");
+    const position = { x: -50 * FT, y: pad.position.y };
+    const moved = { ...pad, position, placement: { ...pad.placement, position } };
+    const detached = { ...model, elements: { ...model.elements, [pad.id]: moved } };
+    const registry = packFieldRegistry(SET);
+    const reactions = (m: ModelState, id: string) => inPack(() =>
+      ["gravity_dead", "gravity_live", "gravity_equipment", "gravity_total"].map((key) =>
+        registry.field("struct.footing_pad", key)?.read?.(el(m, id), { elements: m.elements }),
+      ),
+    );
+    expect(reactions(detached, "F2A")).toEqual([null, null, null, null]);
+    expect(reactions(detached, "F1A")[2]).toBe(0);
+    expect(reactions(model, "F2A")[2]).toBeCloseTo((2000 * 2 / 3) * N_PER_LBF, 2);
+  });
 
   it("tributary areas are derived zones the kernel resolves: 375, 750, 375 ft²", () => {
     const areaFt2 = (id: string) =>
@@ -349,7 +386,7 @@ describe("c5x struct.footing_unsupported", () => {
     const after: ModelState = { ...model, elements: rest };
     // The edit's scope is the removed footing alone (it has no box any more).
     const flagged = (set: PackSet) => runPackLint(after, set, { ids: ["F2B"] }).filter((f) => f.rule === "struct.footing_unsupported").map((f) => f.elementIds.join(","));
-    expect(FOOTING_UNSUPPORTED_RULE.reads).toEqual(["component", "column"]);
+    expect(FOOTING_UNSUPPORTED_RULE.reads).toEqual(["component", "column", "level", "element_type"]);
     expect(flagged(SET)).toEqual(["C2B"]);
     // The same rule without `reads` (the old contract) leaves C2B unflagged until someone touches it.
     const noReads = definePack({ id: "nreads", name: "No reads", version: "1.0.0", kernel: "^1.2.0" }, [contribute(LINT_RULE_POINT, [{ ...FOOTING_UNSUPPORTED_RULE, id: "nreads.footing_unsupported", pack: "nreads", reads: undefined }])]);

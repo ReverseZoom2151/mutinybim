@@ -12,6 +12,9 @@ import { AGENT_TOOL_POINT, PACK_READ_POINT, runPackConformance } from "@permitzi
 import { installedFirstPartyPacks, PLUMBING_GAS_MANIFEST } from "@permitzip/bim-kernel/packs";
 import { PLUMBING_GAS_ADDON } from "@permitzip/bim-first-party";
 import { PLUMBING_AGENT_TOOLS, PLUMBING_CALCS, PLUMBING_GAS_PACK, PLUMBING_STARTER_CONNECTION_TYPES } from "../src";
+import { commercialHeaterConnections } from "../src/library/commercial-heaters";
+import { equipmentConnectionTypes } from "../src/library/equipment-products";
+import { fixtureConnectionTypes } from "../src/library/fixture-products";
 
 const byPoint = (id: string) => PLUMBING_GAS_PACK.contributions.filter((c) => c.pointId === id).flatMap((c) => c.items);
 
@@ -34,6 +37,7 @@ describe("the Plumbing and gas add-on", () => {
         "calc.calc",
         "kernel.agent_tool",
         "kernel.block_table",
+        "kernel.chart_kind",
         "kernel.command",
         "kernel.connection_quantity_check",
         "kernel.connector_end_type",
@@ -51,9 +55,13 @@ describe("the Plumbing and gas add-on", () => {
         "kernel.network_adapter",
         "kernel.network_coupling",
         "kernel.pack_read",
+        // The cleanout access parameters (installation-specific access and plan reach, #1301).
+        "kernel.parameter_set",
         "kernel.part_type",
         "kernel.pipe_product",
         "kernel.pipe_run_check",
+        // What someone walking in with a guest link sees of its values.
+        "kernel.play_values",
         "kernel.serves_rule",
         "kernel.starter_connection_type",
         "kernel.system_label",
@@ -67,7 +75,9 @@ describe("the Plumbing and gas add-on", () => {
         "kernel.fitting_family",
         "kernel.load_section",
         "kernel.service",
+        "kernel.service_branch",
         "kernel.service_line_code",
+        "kernel.service_open_end",
         "kernel.view_graphics",
         // Round 14: the riser and isometric layouts, moved out of the kernel.
         "kernel.diagram_layout",
@@ -82,7 +92,12 @@ describe("the Plumbing and gas add-on", () => {
     expect(byPoint("kernel.diagram_layout").map((d) => (d as { kind: string }).kind)).toEqual(["plumbing_riser", "plumbing_isometric"]);
     expect(byPoint("kernel.form_schedule").map((f) => (f as { kind: string }).kind)).toEqual(["gas_equipment", "gas_connections", "pipe_insulation"]);
     expect(byPoint("calc.calc")).toEqual([...PLUMBING_CALCS]);
-    expect(byPoint("kernel.starter_connection_type")).toEqual([...PLUMBING_STARTER_CONNECTION_TYPES]);
+    // Preserve every legacy starter in order, followed by the product-specific entries.
+    const connections = [...PLUMBING_STARTER_CONNECTION_TYPES, ...equipmentConnectionTypes, ...commercialHeaterConnections, ...fixtureConnectionTypes];
+    expect(byPoint("kernel.starter_connection_type")).toEqual(connections);
+    const designators = connections.map((entry) => entry.designator);
+    expect(new Set(designators).size).toBe(designators.length);
+    expect(designators).toEqual(expect.arrayContaining(["BTH199", "DRE52-18", "DRE52-24", "LAV-38"]));
     expect(byPoint(AGENT_TOOL_POINT.id)).toEqual([...PLUMBING_AGENT_TOOLS]);
     expect(byPoint(PACK_READ_POINT.id).length).toBeGreaterThan(0);
     expect(byPoint("kernel.part_type").length).toBeGreaterThan(0);

@@ -41,6 +41,8 @@ export function quantityHandoff(model: ModelState, options: {
       size: row.sizeGroup,
       stageId: row.stageId,
       typeId: row.typeId,
+      ...(row.systemId ? { systemId: row.systemId } : {}),
+      ...(row.systemKind ? { systemKind: row.systemKind } : {}),
       measure: row.measure.key,
       kind: row.measure.kind,
       unit: row.measure.unit,
@@ -69,7 +71,7 @@ export function quantityHandoff(model: ModelState, options: {
   const nativeByKey = new Map(modelQuantities.map((row) => [row.key, row]));
   const referenceByUnderlay = new Map<string, Map<string, typeof pdfMeasurements[number]>>();
   for (const row of pdfMeasurements) {
-    const entries = referenceByUnderlay.get(row.underlayId) ?? new Map();
+    const entries = referenceByUnderlay.get(row.underlayId) ?? new Map<string, typeof pdfMeasurements[number]>();
     entries.set(row.id, row);
     referenceByUnderlay.set(row.underlayId, entries);
   }

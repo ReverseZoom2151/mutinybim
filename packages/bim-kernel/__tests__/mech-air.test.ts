@@ -24,6 +24,9 @@ import {
   placedGeometry,
   placedSymbol,
   planCommit,
+  reviewRouteSelection,
+  scopeSummary,
+  tagFieldValue,
   validateModel,
   viewLevelElements,
   type BimElement,
@@ -36,6 +39,7 @@ import {
   type RunSegment,
   type ViewElement,
 } from "../src";
+import { elementRecord } from "../src/schedules/records";
 import { elementSolid } from "../src/drawing/solids";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 
@@ -237,7 +241,7 @@ describe("air terminal mount (bug log #14, orientation)", () => {
 });
 
 describe("outdoor air on built-in equipment (bug log #19)", () => {
-  it.each(["builtin:rtu-5-ton@2", "builtin:makeup-air-unit-480@2", "builtin:inline-fan-oa-10@1"])("%s has an outdoor-air opening carrying its outdoor airflow", (id) => {
+  it.each(["builtin:rtu-5-ton@3", "builtin:makeup-air-unit-480@2", "builtin:inline-fan-oa-10@1"])("%s has an outdoor-air opening carrying its outdoor airflow", (id) => {
     const t = lib(id);
     const oa = placedConnectors({ id: t.id, kind: "part_type", version: 0, authoredRev: {}, definition: t.definition } as PartTypeElement, { values: {} }).filter((c) => c.systemKind === "outside_air");
     expect(oa.length).toBeGreaterThan(0);
@@ -255,7 +259,7 @@ describe("outdoor air on built-in equipment (bug log #19)", () => {
     expect(builtinPartType("builtin:makeup-air-unit-480@1")).toBeDefined();
     const offered = new Set(builtinPartTypes().map((t) => t.id));
     expect(offered.has("builtin:rtu-5-ton@1")).toBe(false);
-    expect(offered.has("builtin:rtu-5-ton@2")).toBe(true);
+    expect(offered.has("builtin:rtu-5-ton@3")).toBe(true);
   });
 });
 
@@ -321,6 +325,28 @@ describe("flex duct (mechanical WS4 T2)", () => {
     expect(said).toMatch(/^8"Ø flex, \d+'-\d+(?: \d+\/\d+)?", from /);
   });
 
+  it("reports the full axis through the stored flex points in reviews, selections and schedules", () => {
+    const m = withBranch();
+    m.ok({ type: "route_flex", segmentId: "fx-1", from: openEnd(m), to: { partId: "sd-1", connectorId: "neck" } });
+    const flex = m.el("fx-1");
+    if (flex.kind !== "run_segment" || !flex.flex) throw new Error("missing flex");
+    const points = [flex.start, ...flex.flex.path, flex.end];
+    let mm = 0;
+    for (const [i, a] of points.entries()) {
+      const b = points[i + 1];
+      if (b) mm += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    }
+    const review = reviewRouteSelection(m.head, { system: SA.id, members: [flex.id] });
+    expect(review.members[0]?.axisLength?.value).toBeCloseTo(mm / 1000, 8);
+    expect(scopeSummary(m.head, [flex.id]).lengthMm).toBe(Math.round(mm));
+    const record = elementRecord(m.head, flex, new Map());
+    expect(record?.numbers.length).toBeCloseTo(mm, 6);
+    const inches = Math.round(mm / IN);
+    expect(record?.values.length).toBe(`${Math.floor(inches / 12)}'-${inches % 12}"`);
+    expect(tagFieldValue(m.head, flex, "length")).toBe(`${Math.floor(inches / 12)}'-${inches % 12}"`);
+    expect(tagFieldValue({ ...m.head, settings: { ...m.head.settings, unitSystem: "metric" } }, flex, "length")).toBe(String(Math.round(mm)));
+  });
+
   it("bends to follow the diffuser when it moves, still linked", () => {
     const m = withBranch();
     m.ok({ type: "route_flex", segmentId: "fx-1", from: openEnd(m), to: { partId: "sd-1", connectorId: "neck" } });
@@ -341,6 +367,21 @@ describe("flex duct (mechanical WS4 T2)", () => {
     const grille = lib("builtin:return-grille-24@1");
     place(m, "rg-1", grille, "lvl-1", 20 * FT, 5 * FT, { offsetMm: 9 * FT });
     expect(m.refused({ type: "route_flex", segmentId: "fx-bad", from: { elementId: "fx-far", port: "start" }, to: { partId: "rg-1", connectorId: "neck" } })).toMatch(/already connected|return air/);
+  });
+
+  it("expresses both flex warning lengths in metric without changing the route", () => {
+    const m = withBranch();
+    place(m, "sd-far", DIFFUSER, "lvl-1", 26 * FT, 4 * FT, { offsetMm: 9 * FT, mark: "SD-2" });
+    const command = { type: "route_flex", segmentId: "fx-far", from: openEnd(m), to: { partId: "sd-far", connectorId: "neck" } } as const;
+    const imperial = executeCommand(m.head, command);
+    const metric = executeCommand({ ...m.head, settings: { ...m.head.settings, unitSystem: "metric" } }, command);
+    if (!imperial.ok || !metric.ok) throw new Error("The control flex route must succeed in both display profiles");
+    const warning = metric.summary?.[1];
+    expect(warning).toContain("Longer than 1 828 mm");
+    expect(warning).toContain("1 524 mm to 1 828 mm");
+    expect(warning).not.toContain(" ft");
+    expect(imperial.summary?.[1]).toContain("5 to 6 ft");
+    expect(metric.model.elements["fx-far"]).toEqual(imperial.model.elements["fx-far"]);
   });
 
   it("draws in plan as two curved edges with ticks across, labelled flex", () => {

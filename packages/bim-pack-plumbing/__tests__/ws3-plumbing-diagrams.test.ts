@@ -132,7 +132,7 @@ describe("WS-3.1 Dedicated ASPE Fuel Gas Riser", () => {
       cropMax: { x: 1000, y: 1000 },
       props: { diagram: { kind: "plumbing_riser", hints: { systemKinds: ["natural_gas"] } } },
     };
-    const ev = evaluateDiagram(m.elements, view);
+    const ev = evaluateDiagram(m.elements, view, "imperial");
     expect(ev).not.toBeNull();
     const words = evalTexts(ev);
 
@@ -237,6 +237,34 @@ describe("WS-3.1 Dedicated ASPE Fuel Gas Riser", () => {
 // ---------------------------------------------------------------------------
 
 describe("WS-3.2 Water Riser: DHWR, Expansion/Buffer Tanks & Backflow Taxonomy", () => {
+  it("pairs a pump-rooted return with its actual heater regardless of root order or repeated marks", () => {
+    const supply = (id: string, ...heaterIds: string[]) =>
+      makeNode(id, "domestic_cold_water", "source", "CW", [], {
+        children: heaterIds.map((heater) => makeNode(heater, "domestic_cold_water", "terminal", "WH-1", [], {
+          children: [makeNode(`${heater}-hot`, "domestic_hot_water", "terminal", "LAV", [])],
+        })),
+      });
+    const loop = makeNode("pump", "domestic_hot_water_return", "source", "RP-1", [], {
+      children: [makeNode("return-end", "domestic_hot_water_return", "terminal", "WH-1", [], { elementId: asElementId("actual") })],
+    });
+    const other = supply("unrelated", "other");
+    const fed = supply("supply", "earlier", "actual");
+    for (const roots of [[other, fed, loop], [loop, fed, other]]) {
+      const layout = layoutWaterRiser(roots, LEVELS_1);
+      const dot = layout.items.find((i) => i.nodeId === "hwr-wh-dot");
+      if (dot?.shape !== "polyline") throw new Error("Missing return connection");
+      const target = layout.nodes.find((n) => n.id === "actual")!;
+      expect(Math.abs(dot.points[0]!.x - target.center.x)).toBeLessThan(10);
+      expect(layout.items.filter((i) => i.nodeId === "hwr-tap")).toHaveLength(1);
+    }
+    // A missing heater, an ambiguous supply, or multiple loops: never invent a connection.
+    for (const roots of [[other, loop], [fed, supply("duplicate", "actual"), loop], [fed, loop, { ...loop, id: "pump-2" }]]) {
+      const layout = layoutWaterRiser(roots, LEVELS_1);
+      expect(layout.items.some((i) => i.nodeId === "hwr-wh-dot" || i.nodeId === "hwr-tap")).toBe(false);
+      expect(layout.nodes.some((n) => n.id === "pump")).toBe(true);
+    }
+  });
+
   it("renders distinct DHWR line with recirc pump, check valve, balancing valve, return chevrons, and HWR legend", () => {
     const lavHw = makeNode("lav-1-hw", "domestic_hot_water", "terminal", "L-1", [{ text: "L-1", bold: true }, { text: "1.5 WFU" }], {
       elementId: asElementId("lav-1"),
@@ -698,10 +726,10 @@ describe("WS-3.4 Isometric Layout: Labeled Devices, Configurable Azimuths & Floo
       props: { diagram: { kind: "plumbing_isometric", hints: hints as DiagramHints } },
     });
 
-    const swEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-sw", { azimuth: "sw" }))!;
-    const seEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-se", { azimuth: "se" }))!;
-    const nwEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-nw", { azimuth: "nw" }))!;
-    const neEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-ne", { azimuth: "ne" }))!;
+    const swEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-sw", { azimuth: "sw" }), "imperial")!;
+    const seEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-se", { azimuth: "se" }), "imperial")!;
+    const nwEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-nw", { azimuth: "nw" }), "imperial")!;
+    const neEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-ne", { azimuth: "ne" }), "imperial")!;
 
     // All four azimuths render valid piping AND produce distinct projected coordinates for non-origin fixtures
     const boxPos = (ev: DiagramEvaluation, id: string) => {
@@ -721,11 +749,15 @@ describe("WS-3.4 Isometric Layout: Labeled Devices, Configurable Azimuths & Floo
     }
 
     // Optional light floor datum reference lines & elevations
-    const datumEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-datums", { azimuth: "se", showFloorDatums: true }))!;
+    const datumEv = evaluateDiagram(s.head.elements, makeIsoView("v-iso-datums", { azimuth: "se", showFloorDatums: true }), "imperial")!;
     const datumWords = evalTexts(datumEv);
     expect(datumWords.some((w) => w.includes("LEVEL 1") && w.includes("0'-0\""))).toBe(true);
     expect(datumWords.some((w) => w.includes("LEVEL 2") && w.includes("12'-0\""))).toBe(true);
     expect(datumWords.some((w) => w.includes("LEVEL 3") && w.includes("24'-0\""))).toBe(true);
+    // Each at its own elevation, to 1/16 in.: a level 3/8 in. up printed as 12'-0" before.
+    const raised = Object.fromEntries(Object.entries(s.head.elements).map(([id, el]) => [id, el.kind === "level" && el.name === "Level 2" ? { ...el, elevationMm: el.elevationMm + 0.375 * 25.4 } : el]));
+    const raisedWords = evalTexts(evaluateDiagram(raised, makeIsoView("v-iso-raised", { azimuth: "se", showFloorDatums: true }), "imperial")!);
+    expect(raisedWords.some((w) => w.includes("LEVEL 2") && w.includes("12'-0 3/8\""))).toBe(true);
     // Floor datum lines are light dashed lines ordered strictly upward (L3 > L2 > L1)
     const datumLines = datumEv.items.filter(
       (i) => i.shape === "line" && i.lineStyle?.weight === "thin" && i.lineStyle?.pattern === "dashed" && Math.abs(i.points[0]!.y - i.points[1]!.y) < 0.05,
@@ -1065,7 +1097,7 @@ describe("WS-8 Batch 2 Showcase Riser Overhaul (Gas, Water & DWV)", () => {
 
     // Moving WC-1 via evaluateDiagram pins moves WC-1 and does NOT move RPZ-1!
     const baseView = m.elements["view-plumb-riser-water"] as ViewElement;
-    const evBase = evaluateDiagram(m.elements, baseView)!;
+    const evBase = evaluateDiagram(m.elements, baseView, "imperial")!;
     const pinnedView: ViewElement = {
       ...baseView,
       props: {
@@ -1079,7 +1111,7 @@ describe("WS-8 Batch 2 Showcase Riser Overhaul (Gas, Water & DWV)", () => {
         },
       },
     };
-    const evMovedWc1 = evaluateDiagram(m.elements, pinnedView)!;
+    const evMovedWc1 = evaluateDiagram(m.elements, pinnedView, "imperial")!;
     const wc1BoxBase = evBase.boxes.find((b) => b.elementId === wc1!.id && !b.pipe)!;
     const wc1BoxMoved = evMovedWc1.boxes.find((b) => b.elementId === wc1!.id && !b.pipe)!;
     const rpzBoxBase = evBase.boxes.find((b) => b.elementId === rpz!.id && !b.pipe)!;

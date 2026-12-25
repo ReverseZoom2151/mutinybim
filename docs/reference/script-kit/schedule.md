@@ -6,24 +6,53 @@
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`schedule.playback`](#scheduleplayback): Read a planned 4D playback frame for YYYY-MM-DD.
 - [`schedule.stages`](#schedulestages): List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete.
 - [`schedule.addStage`](#scheduleaddstage): Add a 4D construction stage or zero-duration milestone with optional parent Design Phase, planned/baseline dates, FS/SS/FF/SF dependencies with lag/lead, split work segments, recorded % complete, and element assignment.
 - [`schedule.editStage`](#scheduleeditstage): Edit a 4D construction stage's dates, task/milestone kind, parent phase, baseline dates, recorded % complete, FS/SS/FF/SF dependencies, or split work segments.
 - [`schedule.reorderStages`](#schedulereorderstages): Reorder all construction stages and milestones in the model.
 - [`schedule.assignElements`](#scheduleassignelements): Assign (or unassign with null) 3D model elements to a 4D construction stage.
 - [`schedule.shiftStage`](#scheduleshiftstage): Shift a construction stage by deltaDays (optionally cascading across downstream FS/SS/FF/SF dependents and shifting split work segments).
-- [`schedule.analyzeGantt`](#scheduleanalyzegantt): Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks.
+- [`schedule.analyzeGantt`](#scheduleanalyzegantt): Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks. `dataDate` is the option, else 35% through the planned span, else null with `dataDateSource: "none"`; the kit never reads the clock.
 - [`schedule.previewCascadeShift`](#schedulepreviewcascadeshift): Read-only preview of how shifting one stage by deltaDays cascades across downstream FS/SS/FF/SF dependents.
+
+## schedule.playback
+
+Read a planned 4D playback frame for YYYY-MM-DD. Returns start and finish dates, assigned element IDs by planned state, undated stages, and the optional linked phase (latest started phase or earliest link before work begins). A partial read returns only the selected stages and members with completeRead false. Use reads.all for full membership. The live view keeps its phase until Follow linked phases is selected. Other visibility filters still apply. Leaves recorded progress unchanged.
+
+```ts
+playback(ctx: ScriptContext, on: string): SchedulePlayback
+```
+
+Topics: schedule, 4d, playback, phase, planned progress, construction stage
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, schedule } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const frame = schedule.playback(ctx, "2026-06-20");
+    ctx.report("Linked phase", frame.linkedPhase);
+    ctx.report("Planned active elements", frame.elementIds["in-progress"]);
+  },
+});
+```
+
+</details>
 
 ## schedule.stages
 
-List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete.
+List all 4D construction stages and milestones in sequence order with element counts, planned/baseline dates, dependencies, split segments, and recorded % complete. With `{ on: "YYYY-MM-DD" }` each dated stage also gets `plannedState` (not-started, in-progress or complete): what the schedule plans that day, as the editor's Play 4D schedule shows it. Planned dates only, never site progress.
 
 ```ts
-stages(ctx: ScriptContext): readonly ScheduleStageSummary[]
+stages(ctx: ScriptContext, options?: { readonly on?: string }): readonly ScheduleStageSummary[]
 ```
 
-Topics: schedule, 4d, gantt, stages, milestones, cpm, timeline
+Topics: schedule, 4d, gantt, stages, milestones, cpm, timeline, playback, planned progress, as of
 
 <details><summary>Example script</summary>
 
@@ -36,6 +65,9 @@ export default defineScript({
   run(ctx) {
     const list = schedule.stages(ctx);
     ctx.report("Construction stages", list.length);
+    // Step through every planned start and finish date, as a 4D playback does.
+    const dates = [...new Set(list.flatMap((s) => [s.plannedStart, s.plannedFinish]).filter((d): d is string => !!d))].sort();
+    ctx.report("Planned 4D frames", dates.map((on) => ({ on, stages: schedule.stages(ctx, { on }).map((s) => `${s.name}: ${s.plannedState ?? "undated"}`) })));
   },
 });
 ```
@@ -191,7 +223,7 @@ export default defineScript({
 
 ## schedule.analyzeGantt
 
-Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks.
+Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks. `dataDate` is the option, else 35% through the planned span, else null with `dataDateSource: "none"`; the kit never reads the clock.
 
 ```ts
 analyzeGantt(ctx: ScriptContext, options?: { readonly dataDate?: string }): GanttScheduleAnalysis
@@ -208,7 +240,7 @@ export default defineScript({
   reads: { kinds: ["construction_stage", "organization", "part"] },
   parameters: {},
   run(ctx) {
-    const analysis = schedule.analyzeGantt(ctx);
+    const analysis = schedule.analyzeGantt(ctx, { dataDate: "2026-08-15" });
     ctx.report("CPM summary", { stages: analysis.stages.length, critical: analysis.criticalStageIds.length, violations: analysis.dependencyViolations.length });
   },
 });

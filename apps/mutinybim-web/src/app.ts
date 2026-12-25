@@ -5,19 +5,25 @@
  * and an optional quote link.
  * One Node process, no framework; see README.md.
  */
+import { GuestLinks, guestClosing, type Admission } from "./guest-links";
+import { GUEST_CLOSED, GUEST_LINE } from "./walk-contract";
+import { byteRange, mediaType, uploadInput } from "./uploads";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import postcss from "postcss";
 import { WebSocketServer, type WebSocket } from "ws";
-import { parseAgentSubject, parseBranchModelId } from "@permitzip/bim-kernel";
-import { TOOL_FAMILIES } from "@permitzip/bim-mcp";
+import { parseAgentSubject, parseBranchModelId, timedWork } from "@permitzip/bim-kernel";
+import { createDefaultThermalAnalysisRunner, RenderJobError, renderServiceRenderer, resolveThermalWorkerEnv, scriptMachineRunner, TOOL_FAMILIES, type PresentationRenderer, type RenderServiceClientOptions, type ScriptMachineClientOptions } from "@permitzip/bim-mcp";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import {
   AnalyticalDesignDaySolver,
@@ -26,31 +32,46 @@ import {
   extractThermalEnvelopeAndAssumptions,
   validateEpJsonDocument,
 } from "@permitzip/bim-pack-thermal";
+import { previewPart } from "@permitzip/bim-script-runner";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
-import { principalForAgentKey, readClientMessage, type HubConnection, type SyncHub } from "@permitzip/bim-sync";
+import { principalForAgentKey, readClientMessage, type ClientMessage, type HubConnection } from "@permitzip/bim-sync";
 import { createEditorDemo, type EditorDemo } from "../../../packages/bim-editor/demo/server";
+import { PlanCutFailure } from "./ifc-plan-backgrounds";
 import { hostedEditorInputs } from "./editor-inputs";
+import { BODY_LIMIT } from "./body-limit";
+import { errorSummary, mergeLogin, MergeRefusal, mergeRequest } from "./hosted-merges";
+import { parseHostedApprovalDetail, parseHostedApprovalList, parseHostedApprovalSubmission, type HostedApprovalProvider, type HostedApprovalSubmission } from "./hosted-approvals";
 import { ApprovalBook, approvalTitle } from "./assistant-approvals";
-import { approveAuthorize, checkAuthorize, errorRedirect, type AssistantAuthOptions } from "./assistant-auth";
+import { approveAuthorize, checkAuthorize, errorRedirect, verifyAccessToken, type AssistantAuthOptions } from "./assistant-auth";
 import { createAssistantTools, type AttachModel, type ModelEndpoint } from "./assistant-tools";
 import type { OAuthProviderConfig, WebConfig } from "./config";
-import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
+import { DEFAULT_RUNNER_DIR, localScripts, ScriptSandbox, scriptMachineIssue, scriptMachineScripts, scriptsOff, sealedScripts, type HostedScripts } from "./script-sandbox";
 import { isColorScheme, openDb, type Db, type ModelAccess, type ModelRow, type ShareRole, type UserRow } from "./db";
 import { withoutInternalNotesOnWire } from "./internal-note-wire";
 import { NotePublication } from "./note-publication";
 import { openSupabaseStore } from "./db-supabase";
 import { createThermalWorkerFetch } from "./thermal-fetch";
+import { messagesNamed, startRequest } from "./loop-delay";
 import { esc, formatWhen, setWaitingApprovals, type Flash } from "./ui";
-import { DEFAULT_STARTER, ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
-import { ModelCreator } from "./model-creation";
-import { createModelFileStore } from "./model-file-store";
-import { downloadName } from "./model-files";
+import { DEFAULT_STARTER, type ModelStore, isStarterKind, previewOfStarter, summarize } from "./models";
+import { createLocalWebStorage, type WebModelHub, type WebModels, type WebStorage, type WebStorageFactory } from "./web-storage";
+import { watchReview } from "./review-watch";
+import { parseReviewPublicationRequest, parseReviewPublicationResponse } from "./model-reviews";
+import { parseReviewAlternativeRequest, parseReviewAlternativeResponse, parseReviewProposal } from "./model-reviews";
+import { comparisonContextAvailable } from "./review-comparison";
+import { parseReviewList, parseReviewListRequest, parseModelReviews, parseReviewDetail, parseReviewDetailRequest, parseReviewContext, parseReviewSelection, ReviewAccessDenied, ReviewContextChanged, type ModelReview, type ModelReviewProvider, type ReviewContext } from "./model-reviews";
+import { createSiteContextHandler } from "@permitzip/bim-site-context";
+import type { StoredObject } from "@permitzip/bim-object-store";
+import type { ObjectStoreError } from "@permitzip/bim-object-store/errors";
+import type { Result } from "@permitzip/bim-object-store/result";
+import { downloadName, isBearerExport } from "./model-files";
 import { finishSignIn, SignInError, startSignIn, type Fetch } from "./oauth";
 import { createLinkedHosts, LINK_STATE_PREFIX, linkedReturnFor, readLinkKeys, type LinkedProvider, type LinkKeys } from "./linked-hosts";
 import { readReviewFeedback, requestedPlanReview, returnedPlanReview } from "./approval-feedback";
+import { earlyAccessPage, invitationStatus, readChoice, type EarlyAccessProvider } from "./early-access";
 import { approvalPlanMode } from "./approval-plan-view";
-import { approvalPlanEvidence } from "./approval-plan";
-import { approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch } from "./pages";
+import { approvalPlanEvidence, approvalStanding, standingAllowsApproval, type ApprovalPlanEvidence, type ApprovalStanding } from "./approval-plan";
+import { hostedApprovalUnavailablePage, hostedApprovalPage, approvalPage, approvalsPage, assistantConsentPage, confirmEmailPage, connectPage, copyAccessPage, filesPage, forgotPage, forkPage, invitationPage, landingPage, linkedOfferPage, loginPage, messagePage, modelsPage, notePublicationPage, privacyPage, quotePage, resetPage, settingsPage, sharePage, signupPage, supabaseResetPage, termsPage, type LinkedModelsView, type LinkedSwitch, type MeetRow, meetPage } from "./pages";
 import { confirmMail, EMAIL_SHAPE, invitationMail, resetMail, smtpMailer, type Mailer } from "./mailer";
 import { INVITATION_DAYS, normalizeInviteEmail, type InvitationRole } from "./model-invitations";
 import { bindOAuthState, CONFIRM_LINK_HOURS, digest, hashPassword, issueEmailConfirmation, issuePasswordReset, pkcePair, randomToken, verifyPassword } from "./secrets";
@@ -66,7 +87,6 @@ const SESSION_DAYS = 30;
 const SESSION_TOUCH_MS = 5 * 60_000;
 const PRE_AUTH_WS_BYTES = 64 * 1024;
 const PRE_AUTH_WS_TIMEOUT_MS = 15_000;
-const BODY_LIMIT = 64 * 1024;
 /** After a linked sign-in, a password can be set without the old one for this long (the recovery path). */
 const RECOVERY_WINDOW_MS = 10 * 60_000;
 
@@ -121,7 +141,25 @@ function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   return req.socket.remoteAddress ?? "?";
 }
 
-export interface AppOptions {
+export type { HostedApprovalProvider, HostedApprovalTarget, HostedApprovalCard, HostedApprovalDetail, HostedApprovalSubmission } from "./hosted-approvals";
+export type { ModelReview, ModelReviewProvider, ModelReviewTarget, ReviewDetail, ReviewProposal, ReviewAlternativeRequest, ReviewAlternativeResponse } from "./model-reviews";
+
+/** Identity read from the app's existing native session, never from a request body. */
+export interface VerifiedWebSession { readonly id: string; readonly userId: string }
+
+export interface AppOptions<Models extends WebModels = ModelStore> {
+  /** A prepared records backend, independent of the login provider. The app owns its lifetime. */
+  readonly records?: (config: WebConfig) => Db;
+  /** Run one HTTP request or socket message with its verified native session; null for other authentication. */
+  readonly withVerifiedSession?: <T>(session: VerifiedWebSession | null, action: () => Promise<T>) => Promise<T>;
+  /** A complete host storage bundle. Omit to retain the personal/self-hosted disk stores. */
+  readonly storage?: WebStorageFactory<Models>;
+  /** Optional reader for the signed-in person's published reviews of this exact model head. */
+  readonly reviews?: ModelReviewProvider;
+  /** Optional human checkpoints in the existing Approvals pages; absent in personal deployments. */
+  readonly approvalProvider?: HostedApprovalProvider;
+  /** Optional host contact list. Personal deployments have no invitation or signup routes. */
+  readonly earlyAccess?: EarlyAccessProvider;
   /** Used by tests to answer the sign-in provider's addresses. */
   readonly fetchImpl?: Fetch;
   /** Skip the editor bundle (tests that only need accounts and sync). */
@@ -130,6 +168,8 @@ export interface AppOptions {
   readonly resolveHost?: (hostname: string) => Promise<readonly string[]>;
   /** How long an assistant's change waits on the approvals page inside its tool call (tests shorten it). */
   readonly approvalWaitMs?: number;
+  /** How long an assistant's bim_apply_output works before it answers pending (tests shorten it; default from bim-mcp). */
+  readonly applyAnswerMs?: number;
   /** Where assistants' scripts run (tests pass a runner on this computer); default from the config. */
   readonly scripts?: HostedScripts;
   /** The key linked-host passes are kept under (tests); default MUTINYBIM_WEB_LINK_KEY. null: linked hosts off. */
@@ -138,21 +178,73 @@ export interface AppOptions {
   readonly mailer?: Mailer | null;
 }
 
-/** The scripts setting as a runner: the sealed box (default), off, or this computer's own runner (loopback servers only). */
-function scriptsFor(config: WebConfig): HostedScripts {
-  const chosen = config.scripts ?? { mode: "sealed" };
-  if (chosen.mode === "off") return scriptsOff("Scripts are off on this server. Turn on a tool family with bim_enable_pack and use its tools, or run the script with the open-source kit on your own computer and send its output to bim_apply_output.");
-  if (chosen.mode === "local") {
-    console.warn("[mutinybim-web] scripts run in plain local processes (MUTINYBIM_WEB_SCRIPTS=local): for one person's own computer only");
-    return localScripts(new LocalScriptRunner({ repoRoot: path.resolve(APP_DIR, "../..") }));
+/**
+ * Who makes presentation renders: the render machine when one is configured,
+ * else (undefined) a render job on this machine, as before. A render machine
+ * that can't be reached refuses the render in words unless the operator chose
+ * MUTINYBIM_WEB_RENDER_FALLBACK=local: rendering here instead would load the
+ * shared machine the render machine exists to spare, and hide the outage.
+ */
+export function renderMachineFor(
+  config: Pick<WebConfig, "render">,
+  log: (line: string) => void = (line) => console.warn(`[mutinybim-web] ${line}`),
+  /** Tests shorten how long a stopped render machine is waited for. */
+  client: Pick<RenderServiceClientOptions, "wakeMs"> = {},
+): PresentationRenderer | undefined {
+  const chosen = config.render;
+  if (!chosen) return undefined;
+  if ("issue" in chosen) {
+    log(chosen.issue);
+    return async () => {
+      throw new RenderJobError(chosen.issue);
+    };
   }
-  return sealedScripts(new ScriptSandbox({ runnerDir: chosen.runnerDir ?? DEFAULT_RUNNER_DIR, workDir: path.join(os.tmpdir(), "mutinybim-script-requests"), ...(chosen.maxRunning ? { maxRunning: chosen.maxRunning } : {}) }));
+  return renderServiceRenderer({ ...client, url: chosen.url, secret: chosen.secret, fallback: chosen.fallback, ...(chosen.build ? { build: chosen.build } : {}), log });
 }
 
-export interface App {
+/**
+ * Sealed scripts on the script machine when one is configured, else
+ * (undefined) in this machine's box, as before. A script machine that can't
+ * be reached refuses the script in words unless the operator chose
+ * MUTINYBIM_WEB_SCRIPT_FALLBACK=local: running here instead would load the
+ * shared machine the script machine exists to spare, and hide the outage.
+ */
+export function scriptMachineFor(
+  config: Pick<WebConfig, "scriptMachine" | "scripts">,
+  /** This machine's own box: used only for MUTINYBIM_WEB_SCRIPT_FALLBACK=local. */
+  local: () => Pick<ScriptSandbox, "runHere">,
+  log: (line: string) => void = (line) => console.warn(`[mutinybim-web] ${line}`),
+  /** Tests shorten how long a stopped script machine is waited for. */
+  client: Pick<ScriptMachineClientOptions, "wakeMs"> = {},
+): HostedScripts | undefined {
+  const chosen = config.scriptMachine;
+  if (!chosen || (config.scripts?.mode ?? "sealed") !== "sealed") return undefined;
+  if ("issue" in chosen) {
+    log(chosen.issue);
+    return scriptMachineIssue(chosen.issue);
+  }
+  const box = chosen.fallback === "local" ? local() : null;
+  const machine = scriptMachineRunner({ ...client, url: chosen.url, secret: chosen.secret, fallback: chosen.fallback, ...(box ? { local: { run: (request) => box.runHere(request) } } : {}), ...(chosen.build ? { build: chosen.build } : {}), log });
+  return scriptMachineScripts(machine, { ...(config.scripts?.maxRunning ? { maxRunning: config.scripts.maxRunning } : {}) });
+}
+
+/** The scripts setting as a runner: the sealed box (default; on the script machine when one is set), off, or this computer's own runner (loopback servers only). */
+function scriptsFor(config: WebConfig): { readonly scripts: HostedScripts; readonly dispose?: () => void } {
+  const chosen = config.scripts ?? { mode: "sealed" };
+  if (chosen.mode === "off") return { scripts: scriptsOff("Scripts are off on this server. Turn on a tool family with bim_enable_pack and use its tools, or run the script with the open-source kit on your own computer and send its output to bim_apply_output.") };
+  if (chosen.mode === "local") {
+    console.warn("[mutinybim-web] scripts run in plain local processes (MUTINYBIM_WEB_SCRIPTS=local): for one person's own computer only");
+    const runner = new LocalScriptRunner({ repoRoot: path.resolve(APP_DIR, "../..") });
+    return { scripts: localScripts(runner), dispose: () => runner.dispose() };
+  }
+  const box = () => new ScriptSandbox({ runnerDir: chosen.runnerDir ?? DEFAULT_RUNNER_DIR, workDir: path.join(os.tmpdir(), "mutinybim-script-requests"), ...(chosen.maxRunning ? { maxRunning: chosen.maxRunning } : {}) });
+  return { scripts: scriptMachineFor(config, box) ?? sealedScripts(box()) };
+}
+
+export interface App<Models extends WebModels = ModelStore> {
   readonly server: Server;
   readonly db: Db;
-  readonly models: ModelStore;
+  readonly models: Models;
   listen(): Promise<void>;
   /** Waits for work the app finished after replying, such as sending email. */
   settled(): Promise<void>;
@@ -165,19 +257,60 @@ class Refusal extends Error {
   }
 }
 
+/** An opened stored file, or a refusal saying the file store isn't answering (the failure is logged, never shown). */
+function openedOrRefuse<T>(opened: Result<T, ObjectStoreError>, fileId: string): T {
+  if (opened.ok) return opened.value;
+  const { error } = opened;
+  console.error("[mutinybim-web] a stored file couldn't be opened", {
+    fileId, error: error._tag, ...(error._tag === "ObjectStoreUnavailable" ? { operation: error.operation, backend: error.backend, detail: error.detail } : {}),
+  });
+  throw new Refusal(503, "The file store isn't answering right now. Try the download again in a minute.");
+}
+
+/** RFC 8187 attr-char excludes these four characters left by encodeURIComponent. */
+function uploadAttachment(name: string): string {
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, ch => "%" + ch.charCodeAt(0).toString(16).toUpperCase());
+  return "attachment; filename*=UTF-8''" + encoded;
+}
+
+/** Send an opened stored file as a private download. Its stream is cancelled when the response can't start. */
+async function sendStored(res: ServerResponse, stored: StoredObject, headers: Record<string, string>, status = 200): Promise<void> {
+  try {
+    res.writeHead(status, { "content-length": String(stored.info.sizeBytes), "cache-control": "private, no-store", "x-content-type-options": "nosniff", ...headers });
+  } catch (error) {
+    await stored.body.cancel().catch(() => undefined);
+    throw error;
+  }
+  // SAFETY: Node's web ReadableStream and the DOM lib's are the same runtime class; TypeScript sees two declarations.
+  const body = Readable.fromWeb(stored.body as NodeReadableStream<Uint8Array>);
+  // Someone cancelling a download isn't an error.
+  await pipeline(body, res).catch((err: unknown) => {
+    if (errorCode(err) !== "ERR_STREAM_PREMATURE_CLOSE") throw err;
+  });
+}
+
 function send(res: ServerResponse, status: number, type: string, body: string | Uint8Array, headers: Record<string, string> = {}): void {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...headers });
   res.end(body);
 }
 
-function html(res: ServerResponse, status: number, body: string, headers: Record<string, string> = {}): void {
+function html(res: ServerResponse, status: number, body: string, headers: Record<string, string> = {}, uploadOrigin?: string): void {
+  // Allow an explicitly configured local development bucket on upload pages only.
+  const local = uploadOrigin && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?$/.test(uploadOrigin) ? " " + uploadOrigin : "";
   send(res, status, "text/html; charset=utf-8", body, {
-    "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: https:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:",
+    "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss: https:" + local + "; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:",
     "x-content-type-options": "nosniff",
     "referrer-policy": "same-origin",
     ...headers,
   });
 }
+
+function uploadPage(url: URL) {
+  const raw = url.searchParams.get("page");
+  return raw && /^[0-9]{1,6}$/.test(raw) ? Number(raw) : 0;
+}
+
+const compress = promisify(gzip);
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   send(res, status, "application/json", JSON.stringify(body));
@@ -261,8 +394,26 @@ function errorCode(err: unknown): string {
   return typeof err;
 }
 
+/** Relay access outlives most meetings. The editor asks again before it runs out. */
+const MEETING_RELAY_MS = 2 * 60 * 60_000;
+/** A guest's page asks again when this runs out. */
+const GUEST_RELAY_MS = 30 * 60_000;
+/** What a guest may have sent that hasn't been read yet, while their building is being made. */
+const GUEST_WAITING = { messages: 400, chars: 512 * 1024 };
+/** A guest whose line is this far behind is let go: what they are owed is kept in memory until they take it. */
+const GUEST_BEHIND_BYTES = 32 * 1024 * 1024;
+
 function baseModelOf(modelId: string): string {
   return parseBranchModelId(modelId)?.baseModelId ?? modelId;
+}
+
+/**
+ * Sent many times a minute, and it changes nothing saved, so it isn't worth reading the accounts for each one.
+ * Taking away someone's access or session closes their connection at once, which ends these too.
+ */
+function routine(message: ClientMessage): boolean {
+  return message.type === "heartbeat" || message.type === "presence" ||
+    (message.type === "meeting" && (message.act.kind === "signal" || message.act.kind === "flags"));
 }
 
 /** Per-address attempt counter for sign-in forms (resets each window). */
@@ -281,24 +432,53 @@ class Throttle {
   }
 }
 
-export function createApp(config: WebConfig, options: AppOptions = {}): App {
+export function createApp(config: WebConfig, options?: AppOptions): App;
+export function createApp<Models extends WebModels>(config: WebConfig, options: AppOptions<Models> & { readonly storage: WebStorageFactory<Models> }): App<Models>;
+export function createApp(config: WebConfig, options: AppOptions<WebModels> = {}): App<WebModels> {
   installFirstPartyAddOns();
-  const db: Db = config.supabase?.secretKey
+  const db: Db = options.records !== undefined ? options.records(config) : config.supabase?.secretKey
     ? openSupabaseStore({ url: config.supabase.url, secretKey: config.supabase.secretKey, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) })
     : openDb(path.join(config.dataDir, "accounts.sqlite"));
-  const models = new ModelStore(path.join(config.dataDir, "models"), (modelId) => {
-    void db.touchModel(modelId).catch((err: unknown) => console.error("[mutinybim-web] touching model updated_at failed", { modelId, err }));
-  });
-  const creator = new ModelCreator(db, path.join(config.dataDir, "models"));
-  const fileStore = createModelFileStore({
-    root: path.join(config.dataDir, "assistant-files"), files: db.files, origin: config.origin,
-    canPublishFrom: (modelId, legacy) => models.filesCanPublishFrom(modelId, legacy),
-    canExportCopy: async ({ personId, modelId, approvedWrite, revision }) => {
-      const copy = await copyExportAccess(personId, modelId);
-      if (!copy || (approvedWrite && !copy.canWrite)) return false;
-      return (await models.headFor(baseModelOf(modelId), modelId))?.revision === revision;
-    },
-  });
+  let storage: WebStorage | undefined;
+  try {
+    storage = (options.storage === undefined ? createLocalWebStorage : options.storage)({ config, db });
+    return buildApp(config, options, db, storage);
+  } catch (err) {
+    void closeStorage(db, storage).catch((problem: unknown) =>
+      console.error("[mutinybim-web] startup cleanup failed", { code: errorCode(problem) }));
+    throw err;
+  }
+}
+
+async function closeStorage(db: Db, storage?: WebStorage): Promise<void> {
+  try { if (storage) await storage.close(); }
+  finally { await db.close(); }
+}
+
+function buildApp(config: WebConfig, options: AppOptions<WebModels>, db: Db, storage: WebStorage): App<WebModels> {
+  const reviews = options.reviews;
+  let closing: Promise<void> | undefined;
+  // Closing a transport cannot cancel work already admitted to the backend.
+  const inFlight = new Set<Promise<unknown>>();
+  function track(work: Promise<unknown>): void {
+    inFlight.add(work);
+    const done = () => { inFlight.delete(work); };
+    void work.then(done, done);
+  }
+  const { models, creator, files: fileStore, library: libraryAssetStore, uploads, ifc } = storage;
+  const bucketTests = new Throttle(6, 60_000);
+  const planCuts = new Throttle(30, 60_000);
+  const fileUploads = new Throttle(30, 60_000);
+  const meetingRelays = new Throttle(20, 10 * 60_000);
+  const libraryWrites = new Throttle(60, 60_000);
+  const libraryUploads = new Throttle(12, 60_000);
+  const siteContextHandler = createSiteContextHandler();
+  const guestLinks = new GuestLinks(db, models);
+  const guestRelays = new Throttle(6, 10 * 60_000);
+  /** Joining again makes a new guest, so everyone on one link is counted together too: its six places in the meeting, a few times each. */
+  const linkRelays = new Throttle(24, 10 * 60_000);
+  const joins = new Throttle(60, 60_000);
+  const starts = new Throttle(12, 60_000);
   const throttle = new Throttle(20, 10 * 60_000);
   const mailer = options.mailer !== undefined ? options.mailer : config.mail ? smtpMailer(config.mail) : null;
   // A few reset emails per address per hour, so nobody can flood an inbox or keep replacing its link.
@@ -316,7 +496,13 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     const found = await db.accessTo(personId, baseId);
     return Boolean(found && (await models.copyAdmission(baseId, modelId, personId, found.access !== "view"))?.canWrite);
   };
-  const approvals = new ApprovalBook(db, canReviewPlan);
+  // #1401: compare with the exact model or branch the plan changes; later work that touches none of its ids leaves it approvable.
+  const planStanding = async (review: ApprovalPlanEvidence, modelId: string): Promise<ApprovalStanding> => {
+    const baseModelId = baseModelOf(modelId);
+    return approvalStanding(review, modelId, await models.headFor(baseModelId, modelId),
+      async (revision) => await models.changesSinceOn?.(baseModelId, modelId, revision) ?? null);
+  };
+  const approvals = new ApprovalBook(db, canReviewPlan, planStanding);
   const notePublication = new NotePublication(db, models);
   setWaitingApprovals((userId) => approvals.cachedWaiting(userId));
   const linkedHosts = createLinkedHosts({ config, db, keys: options.linkKeys !== undefined ? options.linkKeys : readLinkKeys(), ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
@@ -334,15 +520,16 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
           authority: async () => ({ error: "Open the model from My models." }),
         });
 
-  let settingsJs: Promise<string> | null = null;
-  const bundleSettings = (): Promise<string> => {
-    settingsJs ??= build({ entryPoints: [path.join(APP_DIR, "client/settings.ts")], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022", minify: true, logLevel: "silent" })
+  const scripts = new Map<string, Promise<string>>();
+  const bundleClient = (name: "settings" | "uploads"): Promise<string> => {
+    const script = scripts.get(name) ?? build({ entryPoints: [path.join(APP_DIR, `client/${name}.ts`)], bundle: true, write: false, format: "esm", platform: "browser", target: "es2022", minify: true, logLevel: "silent" })
       .then((r) => r.outputFiles[0]?.text ?? "")
       .catch((err: unknown) => {
-        settingsJs = null;
+        scripts.delete(name);
         throw err;
       });
-    return settingsJs;
+    scripts.set(name, script);
+    return script;
   };
 
   let appCss: Promise<string> | null = null;
@@ -365,7 +552,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     if (last !== undefined && nowMs - last < SESSION_TOUCH_MS) return;
     sessionTouchAt.set(tokenHash, nowMs);
     if (sessionTouchAt.size > 4096) sessionTouchAt.clear();
-    void db.touchSession(tokenHash).catch(() => {});
+    track(db.touchSession(tokenHash).catch(() => {}));
   };
 
   const sessionToken = (req: IncomingMessage): string | null => cookies(req).get(SESSION_COOKIE) ?? null;
@@ -459,11 +646,160 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     return found ? models.copyAdmission(baseId, modelId, personId, found.access !== "view") : null;
   }
 
+  /** A share can outlive a signed-out browser. Verify both after storage I/O. */
+  async function liveFileGrant<T>(req: IncomingMessage, user: UserRow, lookup: Promise<T>): Promise<T | null> {
+    const grant = await lookup;
+    return grant && (await sessionUser(req))?.id === user.id ? grant : null;
+  }
+
+  /** Recheck the grant after bucket I/O, immediately before releasing a bearer URL. */
+  async function redirectDownload(res: ServerResponse, fileId: string, key: string, name: string, contentType: string,
+    stillAllowed: () => Promise<boolean>, expectedBytes?: number): Promise<void> {
+    const store = fileStore.remoteDownloads;
+    if (!store?.signReadUrl) throw new Refusal(503, "This store cannot sign download links.");
+    const info = openedOrRefuse(await store.head(key), fileId);
+    if (!info || (expectedBytes !== undefined && info.sizeBytes !== expectedBytes)) throw new Refusal(404, NO_FILE);
+    const url = openedOrRefuse(await store.signReadUrl(key, { expiresInSeconds: 300, downloadName: name, contentType }), fileId);
+    if (!await stillAllowed()) throw new Refusal(404, NO_FILE);
+    res.writeHead(302, { location: url, "cache-control": "private, no-store", "referrer-policy": "no-referrer" });
+    res.end();
+  }
+
+  /**
+   * Who is asking for a stored file: the browser's signed-in person, or the
+   * person behind an assistant's or CLI's bearer token, so an assistant can
+   * fetch the `download_url` its own export returned. A bearer request never
+   * falls back to the browser's cookie. A CLI grant reaches only the one model
+   * or copy it names (a copy grant only a proposal or private copy, as its
+   * tools do); a `models` grant reaches what its person can open. `current`
+   * rechecks the session or grant after storage I/O, immediately before bytes
+   * or a signed link leave the app.
+   */
+  interface FileReader {
+    readonly person: UserRow;
+    readonly exportsOnly: boolean;
+    readonly reaches: (modelId: string, copyRole?: string) => boolean;
+    readonly current: () => Promise<boolean>;
+  }
+  async function fileReader(req: IncomingMessage, user: UserRow | null): Promise<FileReader | "refused" | null> {
+    // Only a bearer token is an assistant's. A browser behind a proxy's Basic sign-in still uses its cookie.
+    const bearer = req.headers.authorization;
+    if (bearer === undefined || !/^bearer(?:\s|$)/i.test(bearer)) {
+      return user ? { person: user, exportsOnly: false, reaches: () => true, current: async () => (await sessionUser(req))?.id === user.id } : null;
+    }
+    // Scoped stores verify the browser session only; they take no bearer here, as uploads take none.
+    const signed = options.withVerifiedSession ? null : await verifyAccessToken(bearer, assistantAuth);
+    if (!signed) return "refused";
+    const { cli } = signed;
+    return {
+      person: signed.user, exportsOnly: true,
+      reaches: (modelId, copyRole) => !cli || (cli.target === modelId &&
+        (cli.kind !== "branch" || copyRole === "proposal" || copyRole === "private_option")),
+      current: async () => {
+        const now = await verifyAccessToken(bearer, assistantAuth);
+        return now?.grantId === signed.grantId && now.scope === signed.scope && now.user.id === signed.user.id;
+      },
+    };
+  }
+
+  /** A stored file's download (`/files/<id>`, its issue manifest, or a copy's export): true when this request was one. */
+  async function serveStoredFile(req: IncomingMessage, res: ServerResponse, pathname: string, user: UserRow | null): Promise<boolean> {
+    if (req.method !== "GET") return false;
+    const copyFileRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files\/copy\/([A-Za-z0-9_-]{1,64})\/(f-[0-9a-f]{32})$/);
+    const fileRoute = copyFileRoute ? null : pathname.match(/^\/files\/(f-[0-9a-f]{32})(\/manifest)?$/);
+    if (!copyFileRoute && !fileRoute) return false;
+    const reader = await fileReader(req, user);
+    if (reader === null) return false;
+    if (reader === "refused") {
+      res.writeHead(401, { "content-type": "application/json", "cache-control": "no-store", "www-authenticate": 'Bearer error="invalid_token"' });
+      res.end(JSON.stringify({ error: "This server did not accept that access token. It may have expired or been revoked. Reconnect the assistant, then fetch the link again." }));
+      return true;
+    }
+    const person = reader.person;
+    if (copyFileRoute?.[1] && copyFileRoute[2] && copyFileRoute[3]) {
+      const scope = `${copyFileRoute[1]}~${copyFileRoute[2]}`;
+      const readable = async () => {
+        const copy = await copyExportAccess(person.id, scope);
+        return Boolean(copy && reader.reaches(scope, copy.role));
+      };
+      if (!await readable()) throw new Refusal(404, NO_FILE);
+      const file = await fileStore.copyExport(scope, copyFileRoute[3]);
+      if (!file || (reader.exportsOnly && !isBearerExport(file.kind, file.content_type))) throw new Refusal(404, NO_FILE);
+      const stillAllowed = async () => await readable() && await reader.current();
+      if (fileStore.remoteDownloads?.signReadUrl) {
+        await redirectDownload(res, file.id, file.storage_key, file.download_name, file.content_type, stillAllowed, file.size_bytes);
+        return true;
+      }
+      const stored = openedOrRefuse(await fileStore.open(file), file.id);
+      if (!stored) throw new Refusal(404, NO_FILE);
+      let sendable = false;
+      try {
+        // Checked again after opening: access can change while the file opens.
+        sendable = stored.info.sizeBytes === file.size_bytes && await stillAllowed();
+      } finally {
+        if (!sendable) await stored.body.cancel().catch(() => undefined);
+      }
+      if (!sendable) throw new Refusal(404, NO_FILE);
+      await sendStored(res, stored, {
+        "content-type": file.content_type,
+        "content-disposition": `attachment; filename="${file.download_name}"`,
+        etag: `"${file.sha256}"`,
+      });
+      return true;
+    }
+    if (!fileRoute?.[1]) return false;
+    const file = await db.files.byId(fileRoute[1]);
+    // A model export grant does not include printed sets, issued sets or their manifests.
+    if (reader.exportsOnly && (!file || !isBearerExport(file.kind, file.content_type))) throw new Refusal(404, NO_FILE);
+    const found = file && reader.reaches(file.model_id) ? await db.accessTo(person.id, file.model_id) : null;
+    if (!file || !found) throw new Refusal(404, NO_FILE);
+    const manifest = Boolean(fileRoute[2]);
+    if (manifest && (!fileStore.remoteDownloads || file.kind !== "issued_set" || !/\/issues\/[^/]+\/[^/]+\.pdf$/.test(file.storage_key))) {
+      throw new Refusal(404, NO_FILE);
+    }
+    const key = manifest ? file.storage_key.replace(/[^/]+$/, "manifest.json") : file.storage_key;
+    const name = manifest ? "manifest.json" : downloadName(found.model.name, file);
+    const contentType = manifest ? "application/json" : file.content_type;
+    const stillAllowed = async () => Boolean(await db.accessTo(person.id, file.model_id)) && await reader.current();
+    if (fileStore.remoteDownloads?.signReadUrl) {
+      await redirectDownload(res, file.id, key, name, contentType, stillAllowed);
+      return true;
+    }
+    const stored = openedOrRefuse(await fileStore.open({ storage_key: key }), file.id);
+    if (!stored) {
+      console.error("[mutinybim-web] a listed file's contents are missing from storage", { fileId: file.id, modelId: file.model_id });
+      throw new Refusal(404, "That file's contents are no longer stored on this server. Print or issue the set again.");
+    }
+    // A share, session or grant may have changed while the file opened.
+    let sendable = false;
+    try { sendable = await stillAllowed(); }
+    finally { if (!sendable) await stored.body.cancel().catch(() => undefined); }
+    if (!sendable) throw new Refusal(404, NO_FILE);
+    await sendStored(res, stored, {
+      "content-type": contentType,
+      "content-disposition": `attachment; filename="${name}"`,
+    });
+    return true;
+  }
+
   const reachableModel = async (user: UserRow, modelId: string): Promise<{ readonly model: ModelRow; readonly access: ModelAccess }> => {
     const found = await db.accessTo(user.id, modelId);
     if (!found) throw new Refusal(404, NOT_YOURS);
     return found;
   };
+
+  async function reviewRevision(user: UserRow, modelId: string, branch: string | null): Promise<number> {
+    const { model, access } = await reachableModel(user, modelId);
+    const requested = branch === null ? model.id : `${model.id}~${branch}`;
+    if (branch !== null && (!parseBranchModelId(requested) ||
+        !await models.copyAdmission(model.id, requested, user.id, access !== "view"))) {
+      throw new Refusal(404, NOT_YOURS);
+    }
+    const head = await models.headFor(model.id, requested);
+    if (!head) throw new Refusal(404, NOT_YOURS);
+    return head.revision;
+  }
+
   /** Renaming, deleting and sharing are the owner's alone. */
   const ownModel = async (user: UserRow, modelId: string): Promise<ModelRow> => {
     const found = await reachableModel(user, modelId);
@@ -523,13 +859,20 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     );
   }
 
-  async function modelsView(user: UserRow, flash: Flash | null, status = 200, fresh = false): Promise<{ status: number; body: string }> {
-    const [own, shared, linked, pending, inbox, invitations] = await Promise.all([
+  async function modelsView(user: UserRow, flash: Flash | null, status = 200, fresh = false, response?: string | null): Promise<{ status: number; body: string }> {
+    const [own, shared, linked, pending, inbox, invitations, usage, early] = await Promise.all([
       db.modelsOf(user.id), db.sharedWith(user.id), linkedModelsView(user, fresh), db.pendingCreations(user.id), db.transfers.inbox(user.id),
       // Invitations wait for a confirmed address: until then the account may not be the inbox's owner.
       user.email_confirmed_at ? db.invitations.inbox(user.email) : Promise.resolve([]),
+      uploads?.usage(user.id),
+      invitationStatus(options.earlyAccess, user.id),
     ]);
-    return { status, body: modelsPage(config, user, own, shared, flash ?? undefined, linked, pending, inbox, invitations) };
+    const offer = early?.state === "invite" && (user.email_confirmed_at || mailer) ? options.earlyAccess?.offer : undefined;
+    let notice: Flash = null;
+    if (response === "later" && early?.state === "later") notice = { kind: "ok", text: "We’ll show the invitation again in two weeks. You can join sooner in Settings." };
+    if (response === "decline" && early?.state === "declined") notice = { kind: "ok", text: "Invitation dismissed. You can join later in Settings." };
+    if (response === "withdraw" && early?.state === "declined") notice = { kind: "ok", text: "You’re off the list. No signup details are on file." };
+    return { status, body: modelsPage(config, user, own, shared, flash ?? notice ?? undefined, linked, pending, inbox, invitations, usage, offer) };
   }
 
   /** Runs work after the reply has gone; `settled()` and `close()` wait for it. */
@@ -607,7 +950,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   }
 
   /** The Settings page, which knows whether this server sends email and lists active sessions. */
-  const settings = (person: UserRow, linked: readonly string[], opts: Parameters<typeof settingsPage>[3] = {}): string => settingsPage(config, person, linked, { ...opts, mail: mailer !== null });
+  const settings = (person: UserRow, linked: readonly string[], opts: Parameters<typeof settingsPage>[3] = {}): string => settingsPage(config, person, linked, { ...opts, mail: mailer !== null, earlyAccess: options.earlyAccess?.offer.name });
 
   async function settingsSessions(userId: string, req: IncomingMessage) {
     const token = sessionToken(req);
@@ -634,15 +977,17 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       readonly linkedModels?: NonNullable<Parameters<typeof settingsPage>[3]>["linkedModels"];
     } = {},
   ): Promise<string> {
-    const [linked, linkedModels, sessions] = await Promise.all([
+    const [linked, linkedModels, sessions, usage] = await Promise.all([
       db.identitiesOf(person.id),
       opts.linkedModels ? Promise.resolve(opts.linkedModels) : linkedSwitches(person),
       settingsSessions(person.id, req),
+      uploads?.usage(person.id),
     ]);
     return settings(person, linked, {
       ...(opts.flash ? { flash: opts.flash } : {}),
       ...(opts.passwordFree !== undefined ? { passwordFree: opts.passwordFree } : {}),
       linkedModels,
+      usage,
       sessions,
     });
   }
@@ -781,7 +1126,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     const host = provider.label.replace(/^Log in with /i, "");
     const error = url.searchParams.get("error");
     if (error) {
-      const words = error === "access_denied" ? `You didn't allow it on ${host}. Nothing changed; you can turn it on later under Settings.` : `${host} stopped (${error}${url.searchParams.get("error_description") ? `: ${url.searchParams.get("error_description")}` : ""}). Try again.`;
+      const words = error === "access_denied" ? `You didn't allow it on ${host}. Nothing changed; you can turn it on later under Settings.` : `${host} stopped the connection. Try again.`;
       const view = await modelsView(current, { kind: "error", text: words }, 400);
       return html(res, view.status, view.body, { "set-cookie": clearBind });
     }
@@ -809,16 +1154,216 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     }
 
     // The tool server and its sign-in addresses take requests from assistants (other origins, bearer tokens, no cookies).
-    if (await assistantTools.handle(req, res, url)) return;
+    if (!options.withVerifiedSession && await assistantTools.handle(req, res, url)) return;
 
     if (method === "POST" && !sameOrigin(req)) throw new Refusal(403, "That form came from another site, so it was not accepted. Reload this app and try again.");
 
+    if (editor && method === "GET" && pathname === "/walk") {
+      return html(res, 200, editorHtml("Guest", JSON.stringify({ direct: !config.meetingIce }), "system"), { "referrer-policy": "no-referrer", "x-robots-tag": "noindex" });
+    }
+    if (method === "POST" && (pathname === "/api/walk/join" || pathname === "/api/walk/ice")) {
+      if (!joins.allow(ipOf(req))) throw new Refusal(429, "Too many guests at once. Try again in one minute.");
+      const text = await readBody(req);
+      let input: unknown;
+      try { input = JSON.parse(text); }
+      catch { throw new Refusal(400, "Open the link again."); }
+      if (pathname === "/api/walk/join") {
+        const result = await guestLinks.join(input);
+        if ("error" in result) throw new Refusal(result.status, result.error);
+        return json(res, 200, result);
+      }
+      // Relay access costs money and works for any call, so only someone who has a place in the meeting gets it, for a short time.
+      const guest = guestLinks.inMeeting(input);
+      if (!guest) throw new Refusal(403, "Join the meeting first.");
+      if (!guestRelays.allow(guest.guest) || !linkRelays.allow(guest.link)) throw new Refusal(429, "You've joined a lot of times in a few minutes. Wait a while, then try again.");
+      const expiresAt = Date.now() + GUEST_RELAY_MS;
+      return json(res, 200, { iceServers: await config.meetingIce?.(expiresAt) ?? [], expiresAt });
+    }
+    const walk = pathname.match(/^\/api\/models\/([a-z0-9-]+(?:~[A-Za-z0-9_-]{1,64})?)\/walk\/(copy|status|keep|end)$/);
+    if (method === "POST" && walk?.[1] && walk[2]) {
+      if (!user) throw new Refusal(401, "Sign in to manage guest links.");
+      const session = walk[1], base = baseModelOf(session);
+      await ownModel(user, base);
+      if (walk[2] === "end") return json(res, 200, guestLinks.finish(session, user.id));
+      const told = async ({ active }: Awaited<ReturnType<typeof guestLinks.status>>) =>
+        json(res, 200, { active: active && { ...active, linkedModels: (await ifc?.session(base))?.length ?? 0, direct: !config.meetingIce } });
+      if (walk[2] === "keep") {
+        const kept = await guestLinks.extend(session, user.id);
+        if ("error" in kept) throw new Refusal(kept.status, kept.error);
+        return told(kept);
+      }
+      if (walk[2] === "status") return told(await guestLinks.status(session, user.id));
+      if (!starts.allow(user.id)) throw new Refusal(429, "Wait a minute before copying again.");
+      const text = await readBody(req);
+      let body: unknown;
+      try { body = text ? JSON.parse(text) : {}; }
+      catch { throw new Refusal(400, "Reload the page, then copy the link again."); }
+      const hub = await models.copyAdmission(base, session, user.id, true) && await models.hubFor(base, session);
+      if (!hub) throw new Refusal(404, "That branch was closed or no longer exists. Switch back to Main.");
+      const result = await guestLinks.copy({ base, model: session, owner: user.id, hub, body });
+      if ("error" in result) throw new Refusal(result.status, result.error);
+      return told(result);
+    }
+
+    const reference = pathname.match(/^\/api\/models\/([a-z0-9-]+)\/uploads\/ifc(?:\/([a-f0-9-]{36}))?$/);
+    const upload = reference ?? pathname.match(/^\/api\/models\/([a-z0-9-]+)\/uploads(?:\/([a-f0-9-]{36})(?:\/(commit|cancel|content))?)?$/);
+    if (uploads && upload?.[1]) {
+      // Bearer access is limited to this route and the named Main model.
+      // Never fall back to ambient cookies when a bearer grant is invalid.
+      const bearer = req.headers.authorization;
+      const signed = bearer !== undefined && !options.withVerifiedSession ? await verifyAccessToken(bearer, assistantAuth) : null;
+      if (bearer !== undefined && ((signed?.cli?.kind !== "links" && signed?.cli?.kind !== "files") || signed.cli.target !== upload[1])) {
+        return json(res, 403, { error: "Authorize model files for this model." });
+      }
+      const actor = signed?.user ?? user;
+      if (!actor) return json(res, 401, { error: "Sign in first." });
+      const model = upload[1], id = upload[2], action = upload[3];
+      const grant = async () => {
+        const lookup = db.accessTo(actor.id, model);
+        if (!signed) return liveFileGrant(req, actor, lookup);
+        const access = await lookup;
+        const now = await verifyAccessToken(bearer, assistantAuth);
+        return now?.grantId === signed.grantId && now.scope === signed.scope && now.user.id === actor.id ? access : null;
+      };
+      const access = await grant();
+      if (!access) throw new Refusal(404, NO_FILE);
+      if (reference) {
+        if (!ifc) throw new Refusal(404, NO_FILE);
+        if (method === "GET" && !id) {
+          const result = url.searchParams.has("session") ? await ifc.session(model)
+            : await ifc.panel(model, access.access !== "view" && (!signed || signed.cli?.kind === "links"));
+          if (!await grant()) throw new Refusal(404, NO_FILE);
+          return json(res, 200, result);
+        }
+        if (method === "GET" && id) {
+          const stored = await ifc.open(model, id);
+          if (!stored) throw new Refusal(404, NO_FILE);
+          if (!await grant().catch(() => null)) {
+            await stored.body.cancel();
+            throw new Refusal(404, NO_FILE);
+          }
+          return sendStored(res, stored, { "content-type": "application/octet-stream", "content-disposition": "attachment" }, 200);
+        }
+        if (url.searchParams.has("plan")) {
+          if (method !== "POST" || id || signed || req.headers.origin !== config.origin) throw new Refusal(403, "Open plans in this model.");
+          if (!planCuts.allow(actor.id)) throw new Refusal(429, "Wait before requesting another cut.");
+          let input: unknown;
+          try { input = JSON.parse(await readBody(req)); } catch { throw new Refusal(400, "Invalid view settings."); }
+          const result = await ifc.plans(model, input, async () => !!await grant())
+            .catch((error: unknown) => error instanceof PlanCutFailure ? error : null);
+          if (!result || !await grant()) return json(res, 409, { error: "The linked plan is unavailable. Check access and reload the view." });
+          if (result instanceof PlanCutFailure) return json(res, 409, { error: result.message });
+          return json(res, 200, result);
+        }
+        if (method !== "POST" || id) throw new Refusal(405, "Method not allowed.");
+        if (access.access === "view" || (signed ? signed.cli?.kind !== "links" : req.headers.origin !== config.origin))
+          throw new Refusal(403, "Authorize IFC changes for this model.");
+        if (!fileUploads.allow(actor.id)) throw new Refusal(429, "Wait before changing another link.");
+        const raw = await readBody(req);
+        let body: unknown;
+        try { body = JSON.parse(raw); } catch { throw new Refusal(400, "Invalid IFC details."); }
+        const result = await ifc.change(model, actor.id, actor.display_name, body, canWrite).catch(() => null);
+        if (!result) return json(res, 409, { error: "Couldn’t save this link. Check the IFC, refresh the list and retry when conversion is available." });
+        return json(res, 200, result);
+      }
+      if (method === "PUT" && action === "content" && id) {
+        if (access.access === "view" || !sameOrigin(req) || (!signed && req.headers.origin !== config.origin))
+          throw new Refusal(403, "Edit access is required.");
+        if (req.headers["if-none-match"] !== "*" || req.headers["content-type"] !== "application/octet-stream" ||
+            !await uploads.receive(actor.id, model, id, Number(req.headers["content-length"]), req, canWrite))
+          throw new Refusal(409, "Upload unavailable or incomplete.");
+        return json(res, 201, { id });
+      }
+      if (method === "POST") {
+        if (access.access === "view" || (!signed && req.headers.origin !== config.origin)) throw new Refusal(403, "Edit access is required.");
+        if (!id) {
+          if (!fileUploads.allow(actor.id)) throw new Refusal(429, "Wait a minute before uploading more files.");
+          const raw = await readBody(req);
+          let body: unknown;
+          try { body = JSON.parse(raw); } catch { throw new Refusal(400, "Invalid file details."); }
+          const input = uploadInput.safeParse(body);
+          if (!input.success) throw new Refusal(400, "Choose a supported file up to 512 MiB or an IFC up to 150 MiB.");
+          const target = await uploads.start(actor.id, model, input.data);
+          if (target === "full") throw new Refusal(413, "There isn’t enough upload space for this file.");
+          if (!target || !await canWrite()) throw new Refusal(404, NO_FILE);
+          return json(res, 201, target);
+        }
+        if (action === "cancel") {
+          await uploads.cancel(actor.id, model, id);
+          return json(res, 200, { cancelled: true });
+        }
+        if (action === "commit") {
+          const item = await uploads.find(model, id, actor.id);
+          if (!item) throw new Refusal(404, NO_FILE);
+          if (!await uploads.finish(actor.id, item, canWrite)) throw new Refusal(409, "Upload expired, incomplete or access changed.");
+          return json(res, 200, { id });
+        }
+      }
+      async function canWrite() {
+        const current = await grant();
+        return !!current && current.access !== "view";
+      }
+      if (method === "GET" && !id) {
+        const files = await uploads.list(model, uploadPage(url));
+        if (!await grant()) throw new Refusal(404, NO_FILE);
+        return json(res, 200, { more: files.length > 100, files: files.slice(0, 100).map(({ id, name, category, size_bytes }) => ({ id, name, category, sizeBytes: size_bytes })) });
+      }
+      if ((method === "GET" || method === "HEAD") && id && !action) {
+        const item = await uploads.find(model, id);
+        if (!item) throw new Refusal(404, NO_FILE);
+        // Panel links expire when the reference is switched or unlinked. Ordinary Files downloads stay independent.
+        const pinned = url.searchParams.has("referenceId") || url.searchParams.has("versionId");
+        const currentSource = async () => !pinned || !!await ifc?.isCurrentSource(model, item, url.searchParams);
+        if (!await currentSource()) throw new Refusal(404, NO_FILE);
+        if (method === "GET" && url.searchParams.has("metadata")) {
+          if (!await grant()) throw new Refusal(404, NO_FILE);
+          return json(res, 200, { id, name: item.name, sizeBytes: item.size_bytes, category: item.category });
+        }
+        const total = item.size_bytes;
+        const range = req.headers.range ? byteRange(req.headers.range, total) : undefined;
+        if (range === null) return send(res, 416, "application/octet-stream", "", { "content-range": `bytes */${total}` });
+        const type = mediaType(item.name) ?? (/\.png$/i.test(item.name) ? "image/png" : /\.jpe?g$/i.test(item.name) ? "image/jpeg" : undefined);
+        const headers = {
+          "content-type": type ?? "application/octet-stream", "accept-ranges": "bytes",
+          "content-disposition": type && !url.searchParams.has("download") ? "inline" : uploadAttachment(item.name),
+          "content-security-policy": "default-src 'none'; sandbox", "cross-origin-resource-policy": "same-origin",
+          ...(range && { "content-range": `bytes ${range.start}-${range.end}/${total}` }),
+        };
+        const stored = await uploads.open(item, range);
+        if (!stored) throw new Refusal(404, NO_FILE);
+        // Opening remote storage can outlast a version change or unlink.
+        if (!await currentSource().catch(() => false) || !await grant().catch(() => null)) {
+          await stored.body.cancel();
+          throw new Refusal(404, NO_FILE);
+        }
+        if (method === "HEAD") {
+          await stored.body.cancel();
+          res.writeHead(range ? 206 : 200, { ...headers, "cache-control": "private, no-store", "content-length": stored.info.sizeBytes });
+          res.end();
+          return;
+        }
+        return sendStored(res, stored, headers, range ? 206 : 200);
+      }
+      throw new Refusal(405, "Method not allowed.");
+    }
+
+    if ((method === "GET" || method === "HEAD") && pathname === "/media/showcase-flythrough-theme.ogg") {
+      const theme = await readFile(path.join(APP_DIR, "../../packages/bim-devserver/assets/showcase-flythrough-theme.ogg"));
+      const range = req.headers.range ? byteRange(req.headers.range, theme.length) : undefined;
+      if (range === null) return send(res, 416, "audio/ogg", "", { "content-range": `bytes */${theme.length}` });
+      const bytes = range ? theme.subarray(range.start, range.end + 1) : theme;
+      return send(res, range ? 206 : 200, "audio/ogg", bytes, {
+        "accept-ranges": "bytes", "content-length": String(bytes.length), "cache-control": "public, max-age=3600",
+        ...(range && { "content-range": `bytes ${range.start}-${range.end}/${theme.length}` }),
+      });
+    }
     if (method === "GET" && pathname === "/healthz") return json(res, 200, { ok: true });
     if (method === "GET" && pathname === "/static/app.css") return send(res, 200, "text/css; charset=utf-8", await bundleCss(), { "cache-control": "public, max-age=300" });
     if (method === "GET" && pathname === "/static/confirm.js") return send(res, 200, "text/javascript; charset=utf-8", await readFile(path.join(APP_DIR, "public/confirm.js")), { "cache-control": "public, max-age=300" });
     if (method === "GET" && pathname === "/static/approvals.js") return send(res, 200, "text/javascript; charset=utf-8", await readFile(path.join(APP_DIR, "public/approvals.js")), { "cache-control": "public, max-age=300" });
     if (method === "GET" && pathname === "/static/approval-feedback.js") return send(res, 200, "text/javascript; charset=utf-8", await readFile(path.join(APP_DIR, "public/approval-feedback.js")), { "cache-control": "public, max-age=300" });
-    if (method === "GET" && pathname === "/static/settings.js") return send(res, 200, "text/javascript; charset=utf-8", await bundleSettings(), { "cache-control": "public, max-age=300" });
+    if (method === "GET" && pathname === "/static/uploads.js") return send(res, 200, "text/javascript; charset=utf-8", await bundleClient("uploads"));
+    if (method === "GET" && pathname === "/static/settings.js") return send(res, 200, "text/javascript; charset=utf-8", await bundleClient("settings"), { "cache-control": "public, max-age=300" });
 
     if (method === "GET" && pathname === "/") return user ? redirect(res, "/models") : html(res, 200, landingPage(config));
 
@@ -1084,11 +1629,91 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       }
     }
 
+    // Stored files answer a signed-in browser or an assistant's bearer token.
+    if (await serveStoredFile(req, res, pathname, user)) return;
+
     // Everything below needs a signed-in person.
     if (!user) {
       if (pathname.startsWith("/api/")) return json(res, 401, { error: "You are signed out. Log in again." });
-      if (method === "GET" && (pathname.startsWith("/m/") || pathname.startsWith("/models/") || pathname.startsWith("/files/") || ["/models", "/settings", "/connect", "/quote", "/approvals"].includes(pathname) || pathname.startsWith("/approvals/") || pathname === "/oauth/authorize")) {
+      if (method === "GET" && (pathname.startsWith("/m/") || pathname.startsWith("/models/") || pathname.startsWith("/files/") || ["/models", "/meet", "/settings", "/connect", "/quote", "/approvals"].includes(pathname) || pathname.startsWith("/approvals/") || pathname === "/oauth/authorize")) {
         return redirect(res, `/login?return_to=${encodeURIComponent(pathname + url.search)}`);
+      }
+    }
+
+    if (user && pathname === "/api/hosted/merges") {
+      if (method !== "POST") return json(res, 405, { error: "Use the editor to review a merge." });
+      const token = sessionToken(req);
+      if (!token || !req.headers.origin || req.headers["x-merge-user"] !== user.id ||
+          req.headers["content-type"]?.split(";")[0] !== "application/json") {
+        return json(res, 403, { error: "Reload the editor before reviewing merges." });
+      }
+      const body = await readBody(req);
+      let input;
+      try { input = mergeRequest.parse(JSON.parse(body)); }
+      catch { return json(res, 400, { error: "Invalid merge request." }); }
+      const access = await db.accessTo(user.id, input.projectId);
+      if (!access || access.access === "view") return json(res, 404, { error: "This merge isn't available to you." });
+      try {
+        const merges = await models.mergesFor?.(input.projectId);
+        if (!merges) return json(res, 503, { error: "This host does not support branch review." });
+        const result = await merges.handle({ userId: user.id, tokenHash: digest(token) }, input.request);
+        // Only the on-demand comparison carries two full model snapshots.
+        if ("comparison" in result && result.comparison && req.headers["accept-encoding"]?.split(",").some(v => v.trim() === "gzip")) {
+          const compressed = await compress(JSON.stringify(result), { level: 1 });
+          return send(res, 200, "application/json", compressed, { "content-encoding": "gzip", vary: "Accept-Encoding" });
+        }
+        return json(res, 200, result);
+      } catch (err) {
+        if (err instanceof MergeRefusal) return json(res, err.status, { error: err.message });
+        console.error("[mutinybim-web] merge review unavailable", { action: input.request.action, ...errorSummary(err) });
+        return json(res, 503, { error: "Merge review is unavailable. Try again." });
+      }
+    }
+
+    if (user && pathname.startsWith("/api/library/")) {
+      // Model sharing does not grant catalog publishing rights. Until the host
+      // has a library role and verified team, only personal saves are allowed.
+      if (await libraryAssetStore.handleNodeRequest(req, res, {
+        actorUserId: user.id,
+        actorTeamId: null,
+        authorizeWrite: async (_request, scope) => {
+          if (scope !== undefined && scope !== "personal") {
+            return { ok: false, status: 403, error: "Shared library publishing is unavailable." };
+          }
+          if (!libraryWrites.allow(user.id) || (pathname === "/api/library/blobs" && !libraryUploads.allow(user.id))) {
+            return { ok: false, status: 429, error: "Too many library writes. Try again in a minute." };
+          }
+          return { ok: true };
+        },
+      })) return;
+    }
+
+    if (user && pathname === "/api/site-context") {
+      if (await siteContextHandler(req, res, url)) return;
+    }
+
+    if (options.earlyAccess && pathname === "/early-access") {
+      const provider = options.earlyAccess;
+      if (!user) return redirect(res, "/login?return_to=%2Fearly-access");
+      if (method === "POST") {
+        if (req.headers.origin !== config.origin || req.headers["content-type"]?.split(";")[0] !== "application/x-www-form-urlencoded") {
+          throw new Refusal(403, "Return to My models and try again.");
+        }
+        const choice = readChoice(await readForm(req), user, provider.offer);
+        if (!choice || (await sessionUser(req))?.id !== user.id) {
+          return html(res, 400, messagePage(config, user, "Check your signup", "Check your account, name, firm, role and contact permission.", { href: "/early-access", label: "Review details" }));
+        }
+        try {
+          await provider.respond(user.id, choice);
+        } catch {
+          return html(res, 503, messagePage(config, user, "Couldn’t save your choice", "Try again in a moment.", { href: "/early-access", label: "Try again" }));
+        }
+        return redirect(res, choice.action === "join" ? "/early-access" : "/models?early=" + choice.action);
+      }
+      if (method === "GET") {
+        const status = await invitationStatus(provider, user.id);
+        if (!status) return html(res, 503, messagePage(config, user, "Early access is unavailable", "Try again later.", { href: "/models", label: "Back to my models" }));
+        return html(res, 200, earlyAccessPage(config, user, provider.offer, status, url.searchParams));
       }
     }
 
@@ -1118,6 +1743,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
                 : null),
           200,
           url.searchParams.get("fresh") === "1" || Boolean(linkedProvider),
+          url.searchParams.get("early"),
         );
         return html(res, view.status, view.body);
       }
@@ -1159,6 +1785,16 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         }
         return redirect(res, `/m/${result.model_id}?view=plan`);
       }
+    }
+    if (user && method === "GET" && pathname === "/meet") return html(res, 200, meetPage(config, user, await meetRows(user)));
+    // Loading the page never makes relay access, only joining does. A foreign site can't ask for it (checked for every POST above).
+    const meetingIce = pathname.match(/^\/api\/models\/([a-z0-9-]+)\/meeting\/ice$/);
+    if (user && meetingIce?.[1]) {
+      if (method !== "POST") return json(res, 405, { error: "Method not allowed." });
+      await reachableModel(user, meetingIce[1]);
+      if (!meetingRelays.allow(user.id)) return json(res, 429, { error: "You've joined a lot of meetings in a few minutes. Wait a while, then try again." });
+      const expiresAt = Date.now() + MEETING_RELAY_MS;
+      return json(res, 200, { iceServers: await config.meetingIce?.(expiresAt) ?? [], expiresAt });
     }
     if (user && method === "POST" && pathname === "/models/creations/cancel") {
       const form = await readForm(req);
@@ -1210,6 +1846,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       const stored = await db.files.of(model.id);
       if (!(await db.deleteModel(model.id, user.id))) throw new Refusal(404, NOT_YOURS);
       disconnect(model.id, null);
+      guestLinks.modelGone(model.id);
       // Before the model's own file is set aside: this never throws, so the files go even if that fails.
       await fileStore.removeStored(model.id, stored);
       await models.remove(model.id);
@@ -1400,63 +2037,24 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
 
     const filesRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files$/);
     if (user && method === "GET" && filesRoute?.[1]) {
-      const { model, access } = await reachableModel(user, filesRoute[1]);
+      const { model } = await reachableModel(user, filesRoute[1]);
       const branchId = url.searchParams.get("branch");
       if (branchId !== null) {
         const scope = `${model.id}~${branchId}`;
-        const copy = await copyExportAccess(user.id, scope);
-        if (!copy) throw new Refusal(404, NO_FILE);
-        const files = await fileStore.copyExports(scope);
         if (!await copyExportAccess(user.id, scope)) throw new Refusal(404, NO_FILE);
+        const files = await fileStore.copyExports(scope);
+        const copy = await liveFileGrant(req, user, copyExportAccess(user.id, scope));
+        if (!copy) throw new Refusal(404, NO_FILE);
         return html(res, 200, filesPage(config, user, model, copy.canWrite ? "edit" : "view", files, new Map(), { id: branchId, name: copy.name }), { "cache-control": "private, no-store" });
       }
       const files = await db.files.of(model.id);
-      return html(res, 200, filesPage(config, user, model, access, files, await fileStore.describe(files)));
-    }
-    const copyFileRoute = pathname.match(/^\/models\/([a-z0-9-]+)\/files\/copy\/([A-Za-z0-9_-]{1,64})\/(f-[0-9a-f]{32})$/);
-    if (user && method === "GET" && copyFileRoute?.[1] && copyFileRoute[2] && copyFileRoute[3]) {
-      const scope = `${copyFileRoute[1]}~${copyFileRoute[2]}`;
-      if (!await copyExportAccess(user.id, scope)) throw new Refusal(404, NO_FILE);
-      const file = await fileStore.copyExport(scope, copyFileRoute[3]);
-      const stored = file ? await fileStore.open(file) : null;
-      if (!file || !stored || stored.sizeBytes !== file.size_bytes) throw new Refusal(404, NO_FILE);
-      if (!await copyExportAccess(user.id, scope)) throw new Refusal(404, NO_FILE);
-      res.writeHead(200, {
-        "content-type": file.content_type,
-        "content-length": String(stored.sizeBytes),
-        "content-disposition": `attachment; filename="${file.download_name}"`,
-        "cache-control": "private, no-store",
-        "x-content-type-options": "nosniff",
-        etag: `"${file.sha256}"`,
-      });
-      // Someone cancelling a download isn't an error.
-      await pipeline(createReadStream(stored.path), res).catch((err: unknown) => {
-        if (errorCode(err) !== "ERR_STREAM_PREMATURE_CLOSE") throw err;
-      });
-      return;
-    }
-    const fileRoute = pathname.match(/^\/files\/(f-[0-9a-f]{32})$/);
-    if (user && method === "GET" && fileRoute?.[1]) {
-      const file = await db.files.byId(fileRoute[1]);
-      const found = file ? await db.accessTo(user.id, file.model_id) : null;
-      if (!file || !found) throw new Refusal(404, NO_FILE);
-      const stored = await fileStore.open(file);
-      if (!stored) {
-        console.error("[mutinybim-web] a listed file's contents are missing from the data folder", { fileId: file.id, modelId: file.model_id });
-        throw new Refusal(404, "That file's contents are no longer stored on this server. Print or issue the set again.");
-      }
-      res.writeHead(200, {
-        "content-type": file.content_type,
-        "content-length": String(stored.sizeBytes),
-        "content-disposition": `attachment; filename="${downloadName(found.model.name, file)}"`,
-        "cache-control": "private, no-store",
-        "x-content-type-options": "nosniff",
-      });
-      // Someone cancelling a download isn't an error.
-      await pipeline(createReadStream(stored.path), res).catch((err: unknown) => {
-        if (errorCode(err) !== "ERR_STREAM_PREMATURE_CLOSE") throw err;
-      });
-      return;
+      const page = uploadPage(url);
+      const [details, items, usage] = await Promise.all([
+        fileStore.describe(files), uploads?.list(model.id, page), uploads?.usage(user.id),
+      ]);
+      const current = await liveFileGrant(req, user, db.accessTo(user.id, model.id));
+      if (!current) throw new Refusal(404, NO_FILE);
+      return html(res, 200, filesPage(config, user, current.model, current.access, files, details, undefined, items && usage ? { items, usage, page } : undefined), {}, uploads?.origin);
     }
 
     const inviteLink = pathname.match(/^\/invitations\/([A-Za-z0-9_-]{20,80})$/);
@@ -1610,6 +2208,16 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       const fresh = (await db.userById(user.id)) ?? user;
       return html(res, 200, await renderSettings(fresh, req, { flash: { kind: "ok", text: "Password saved. All other browsers, agent keys, and AI assistant connections were signed out." } }));
     }
+    if (user && uploads?.personal && pathname === "/settings/storage" && method === "POST") {
+      if (req.headers.origin !== config.origin || req.headers.authorization) throw new Refusal(403, "Open Settings to connect storage.");
+      if (!bucketTests.allow(user.id)) throw new Refusal(429, "Wait a minute before testing another connection.");
+      const action = await uploads.personal.configure(user.id, await readForm(req)).catch(() => null);
+      if (action === "save" || action === "disconnect") return redirect(res, "/settings#storage");
+      return html(res, action ? 200 : 400, messagePage(config, user, action ? "Connection verified" : "Couldn’t connect",
+        action ? "This bucket supports create-only uploads. Save the connection to use it." :
+          "Check your provider, region and keys. The bucket must support create-only writes and allow reads and deletes.",
+        { href: "/settings#storage", label: "Storage settings" }), { "cache-control": "no-store" });
+    }
     if (user && pathname === "/settings/scheme" && method === "POST") {
       const json = (req.headers["content-type"] ?? "").startsWith("application/json");
       const raw = json ? await readJson(req) : (await readForm(req)).get("scheme");
@@ -1645,7 +2253,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         // which no source list can name in advance.
         const csp = `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'`;
         const [ownModels, sharedModels] = await Promise.all([db.modelsOf(user.id), db.sharedWith(user.id)]);
-        return html(res, 200, assistantConsentPage(config, user, { clientName: checked.request.client.client_name, backTo: web ? back.host : back.protocol.replace(/:$/, ""), request: params.toString(), models: ownModels.length, shared: sharedModels.length }), { "content-security-policy": csp });
+        return html(res, 200, assistantConsentPage(config, user, { scope: checked.request.scope, clientName: checked.request.client.client_name, backTo: web ? back.host : back.protocol.replace(/:$/, ""), request: params.toString(), models: ownModels.length, shared: sharedModels.length }), { "content-security-policy": csp });
       }
       if (form.get("decision") !== "allow") {
         console.log("[mutinybim-web] a person declined an assistant", { userId: user.id, clientId: checked.request.client.client_id });
@@ -1654,8 +2262,39 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       return redirect(res, await approveAuthorize(checked.request, user, assistantAuth));
     }
 
-    if (user && pathname === "/approvals" && method === "GET") return html(res, 200, approvalsPage(config, user, await approvals.of(user.id)));
-    const approvalRoute = pathname.match(/^\/approvals\/([0-9a-f-]{36})$/);
+    const checkpointSession = async () => {
+      if (!user || req.headers.authorization) throw new Error("Native sign-in required");
+      const token = sessionToken(req);
+      const loginHash = token ? digest(token) : null;
+      const login = loginHash ? await db.session(loginHash) : null;
+      if (!login || login.user.id !== user.id || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(login.id)) throw new Error("Native sign-in required");
+      return {
+        target: { userId: user.id, sessionId: login.id },
+        recheck: async () => {
+          const current = loginHash ? await db.session(loginHash) : null;
+          if (current?.user.id !== user.id || current.id !== login.id) throw new Error("Sign-in changed");
+        },
+      };
+    };
+    if (user && pathname === "/approvals" && method === "GET") {
+      const pending = await approvals.of(user.id);
+      if (!options.approvalProvider) return html(res, 200, approvalsPage(config, user, pending));
+      try {
+        const login = await checkpointSession();
+        let hosted: ReturnType<typeof parseHostedApprovalList>;
+        try {
+          hosted = parseHostedApprovalList(await options.approvalProvider.list(login.target));
+        } catch {
+          await login.recheck();
+          return html(res, 503, approvalsPage(config, user, pending, [], true), { "cache-control": "no-store" });
+        }
+        await login.recheck();
+        return html(res, 200, approvalsPage(config, user, pending, hosted.filter(item => !pending.some(existing => existing.id === item.id))), { "cache-control": "no-store" });
+      } catch {
+        return html(res, 503, messagePage(config, user, "Approvals unavailable", "Your project checkpoints could not be read. Reload this page to try again.", { href: "/approvals", label: "Reload approvals" }), { "cache-control": "no-store" });
+      }
+    }
+    const approvalRoute = pathname.match(/^\/approvals\/([0-9a-fA-F-]{36})$/);
     if (user && approvalRoute?.[1]) {
       const id = approvalRoute[1];
       const hidden = "That approval request isn't yours, or you no longer have access to review it. Nothing changed.";
@@ -1665,25 +2304,57 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       const notFound = () => wantsJson ? json(res, 404, { error: hidden }) : html(res, 404, messagePage(config, user, "Not found", hidden, { href: "/approvals", label: "Approvals" }), headers);
       if (method === "GET" || method === "POST") {
         const pending = await approvals.get(user.id, id);
-        if (!pending) return notFound();
+        if (!pending) {
+          if (!options.approvalProvider) return notFound();
+          // The host receives only the persisted native identity. It must authorize the exact
+          // action inside its transaction; neither this form nor a prior GET confers authority.
+          let login: Awaited<ReturnType<typeof checkpointSession>> | undefined;
+          let submission: HostedApprovalSubmission | undefined;
+          try {
+            login = await checkpointSession();
+            if (method === "POST" && (req.headers.origin !== config.origin || !sameOrigin(req) || req.headers["content-type"]?.split(";")[0] !== "application/x-www-form-urlencoded")) {
+              return html(res, 403, messagePage(config, user, "Request unavailable", "Open this request in the app before submitting it.", { href: "/approvals", label: "Approvals" }), headers);
+            }
+            if (method === "POST") {
+              const parsed = parseHostedApprovalSubmission(await readForm(req));
+              await login.recheck();
+              submission = parsed;
+            }
+            const detail = submission
+              ? await options.approvalProvider.act(login.target, id, submission)
+              : await options.approvalProvider.read(login.target, id);
+            if (!detail) return html(res, 404, messagePage(config, user, "Request unavailable", "This request is unavailable in your current sign-in.", { href: "/approvals", label: "Approvals" }), headers);
+            const checked = parseHostedApprovalDetail(detail, id);
+            await login.recheck();
+            return html(res, 200, hostedApprovalPage(config, user, checked), headers);
+          } catch {
+            // A transport failure after a decision does not prove that decision rolled back.
+            // Only the original live sign-in may receive the exact retry controls.
+            if (login && submission) {
+              try { await login.recheck(); } catch { submission = undefined; }
+            }
+            return html(res, 409, hostedApprovalUnavailablePage(config, user, id, submission), headers);
+          }
+        }
         const form = method === "POST" ? await readForm(req) : null;
-        let stale = false;
+        let standing: ApprovalStanding = { state: "current" };
         const review = pending.kind === "retry" ? approvalPlanEvidence(pending.landing) : undefined;
         const returned = pending.kind === "retry" ? returnedPlanReview(pending.landing) : undefined;
         if ((review || returned) && !await canReviewPlan(user.id, pending.modelId)) return notFound();
         if (review) {
-          const baseModelId = baseModelOf(pending.modelId);
-          const head = await models.headFor(baseModelId, pending.modelId);
-          if (!head) return notFound();
-          stale = head.modelId !== pending.modelId || head.revision !== review.baseRevision;
+          if (!await models.headFor(baseModelOf(pending.modelId), pending.modelId)) return notFound();
+          standing = await planStanding(review, pending.modelId);
         }
-        if (!form) return html(res, 200, approvalPage(config, user, pending, mode, stale), headers);
+        const stale = !standingAllowsApproval(standing);
+        if (!form) return html(res, 200, approvalPage(config, user, pending, mode, stale, standing), headers);
         // The editor's notice answers in the background and reads the result as JSON; a page form gets the page.
         const decision = form.get("decision");
         if (decision !== "approve" && decision !== "decline" && decision !== "return") throw new Refusal(400, "Choose Approve, Decline or Return for changes. Nothing changed.");
         if (decision !== "decline" && stale) {
-          const words = "The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.";
-          return wantsJson ? json(res, 409, { error: words }) : html(res, 409, approvalPage(config, user, pending, mode, true), headers);
+          const words = standing.state === "conflict"
+            ? `Changes since this proposal touched what it changes (${standing.ids.slice(0, 8).join(", ")}${standing.ids.length > 8 ? ", …" : ""}). Nothing changed from this request. Ask your assistant to preview it again.`
+            : "The saved revision changed since this proposal. Nothing changed from this request. Ask your assistant to preview it again.";
+          return wantsJson ? json(res, 409, { error: words }) : html(res, 409, approvalPage(config, user, pending, mode, true, standing), headers);
         }
         if (decision === "return") {
           const recipient = requestedPlanReview(pending.landing)?.recipientGrant;
@@ -1734,9 +2405,232 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       return html(res, 200, quotePage(config, config.quote, user, list, chosen, summary));
     }
 
+    if (pathname === "/api/part-preview") {
+      res.setHeader("cache-control", "no-store");
+      if (!user || req.headers.origin !== config.origin || req.headers["x-part-user"] !== user.id) {
+        return json(res, 403, { error: "Sign in again to preview a part." });
+      }
+      if (!hostedScripts.sealed) return json(res, 503, { error: "This server has no sealed runner. Import a part definition or runner JSON." });
+      const answer = await previewPart(req, user.id, hostedScripts);
+      return json(res, answer.status, answer.body);
+    }
+
     // What is waiting for this person's answer (the editor's notice and the header count read it every few seconds).
     if (user && method === "GET" && pathname === "/api/hosted/approvals/waiting") return json(res, 200, { waiting: await approvals.waiting(user.id) });
 
+    const reviewRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/reviews(\/detail|\/watch|\/list|\/alternative|\/publication)?$/);
+    if (user && reviewRoute?.[1]) {
+      if (!reviews) return json(res, 404, { error: "Reviews are not enabled." });
+      if (reviews.listWatch && (!reviews.context || !reviews.detail || !reviews.watch ||
+          !reviews.listWatch.read || !reviews.listWatch.watch)) {
+        return json(res, 503, { error: "Live access checks are unavailable." });
+      }
+      const subroute = reviewRoute[2];
+      const publishing = subroute === "/publication";
+      if (publishing && (!reviews.publication || !reviews.context)) return json(res, 404, { error: "Publication is not enabled." });
+      const responding = subroute === "/alternative";
+      if (responding && (!reviews.alternative || !reviews.watch)) return json(res, 404, { error: "Responses are not enabled." });
+      const listing = subroute === "/list";
+      if (listing && !reviews.listWatch) return json(res, 404, { error: "Live access checks are not enabled." });
+      const watching = reviewRoute[2] === "/watch";
+      if (watching && !reviews.watch) return json(res, 404, { error: "Live access checks are not enabled." });
+      if (subroute && !publishing && (!reviews.context || !reviews.detail)) return json(res, 404, { error: "Shared markups are not enabled." });
+      if (subroute ? method !== "POST" : method !== "GET" && !(method === "POST" && reviews.context)) return json(res, 405, { error: "Method not allowed." });
+      // The page ID only detects an account switch. The session owns the identity.
+      if (!sameOrigin(req) || req.headers["x-review-user"] !== user.id) {
+        return json(res, 403, { error: "Reload the editor before reading reviews." });
+      }
+      const modelId = reviewRoute[1];
+      const branch = url.searchParams.get("branch");
+      if (url.searchParams.size !== (branch === null ? 0 : 1)) return json(res, 400, { error: "Invalid review request." });
+      // Two sign-ins for one account may have different review permissions.
+      // Legacy sessions can have a shortened token hash in place of an ID.
+      const token = sessionToken(req);
+      const loginHash = token ? digest(token) : null;
+      const login = loginHash ? await db.session(loginHash) : null;
+      if (!login || login.user.id !== user.id || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(login.id)) {
+        return json(res, 401, { error: "Sign in again to read reviews." });
+      }
+      let selection, requested, responseRequest, publicationRequest;
+      if (method === "POST") {
+        if (!req.headers.origin || req.headers["content-type"]?.split(";")[0] !== "application/json") {
+          return json(res, 400, { error: "Use the review controls in this editor." });
+        }
+        const body = await readBody(req);
+        try {
+          const input: unknown = JSON.parse(body);
+          if (listing || (watching && input && typeof input === "object" && "listKey" in input)) {
+            if (!reviews.listWatch) return json(res, 404, { error: "Live access checks are not enabled." });
+            requested = parseReviewListRequest(input);
+          } else if (publishing) {
+            publicationRequest = parseReviewPublicationRequest(input);
+          } else if (responding) {
+            responseRequest = parseReviewAlternativeRequest(input);
+            requested = responseRequest;
+          } else if (subroute) requested = parseReviewDetailRequest(input);
+          else selection = parseReviewSelection(input);
+        }
+        catch { return json(res, 400, { error: "Refresh and try again." }); }
+      }
+      const revision = await reviewRevision(user, modelId, branch);
+      const target = { userId: user.id, sessionId: login.id, modelId, branch, revision };
+      let context, detail, listKey;
+      let responseFirm: string | undefined;
+      const selectedName = (value: ReviewContext) => value.choices.find(choice => choice.key === value.selected)?.name;
+      let denied = false;
+      let items: readonly ModelReview[] = [];
+      // A provider call may outlast the sign-in, a share, or the revision it described.
+      const recheck = async () => {
+        const current = loginHash ? await db.session(loginHash) : null;
+        if (current?.user.id !== user.id || current.id !== login.id) throw new Refusal(401, "You are signed out. Log in again.");
+        if (await reviewRevision(current.user, modelId, branch) !== revision || items.some(item => item.revision !== revision)) {
+          throw new Refusal(409, "The reviews do not match this revision.");
+        }
+      };
+      // A deferred write can outlive a share. Let the provider check again
+      // inside its transaction, while the write can still be rolled back.
+      const current = async () => {
+        try {
+          await recheck();
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      // The publishing firm may have no recipient access. Do not read its
+      // incoming reviews or infer permission to publish from that list.
+      if (publishing) {
+        if (!publicationRequest || !reviews.publication || !reviews.context) return json(res, 404, { error: "Publication is not enabled." });
+        try {
+          const active = parseReviewContext(await reviews.context(target));
+          // The displayed name may change without a selection change. It
+          // can invalidate a stale screen, never authorize a different firm.
+          const firm = selectedName(active);
+          if (!firm || req.headers["x-review-firm"] !== encodeURIComponent(firm) || active.version !== publicationRequest.version ||
+              (publicationRequest.method !== "list" && publicationRequest.revision !== revision)) throw new ReviewContextChanged();
+          await recheck();
+          const reply = await reviews.publication(target, publicationRequest, current);
+          const result = parseReviewPublicationResponse(reply, publicationRequest);
+          if ("choices" in result && result.choices.some(choice => choice.revision !== revision)) throw new ReviewContextChanged();
+          if ("choice" in result && result.detail.comparison) {
+            const shownId = branch ? `${modelId}~${branch}` : modelId;
+            const shown = await models.headFor(modelId, shownId);
+            if (!shown || shown.modelId !== shownId || shown.revision !== revision ||
+                !comparisonContextAvailable(result.detail.comparison, shown)) throw new ReviewContextChanged();
+          }
+          const latest = parseReviewContext(await reviews.context(target));
+          if (latest.version !== active.version || latest.selected !== active.selected ||
+              selectedName(latest) !== firm) throw new ReviewContextChanged();
+          await recheck();
+          return json(res, 200, result);
+        } catch (error) {
+          if (error instanceof Refusal) throw error;
+          if (error instanceof ReviewContextChanged) return json(res, 409, { error: "Refresh and check the recorded review." });
+          if (error instanceof ReviewAccessDenied) return json(res, 403, { error: "Check your access and reopen the model." });
+          return json(res, 503, { error: "Reopen the model to check the review." });
+        }
+      }
+      try {
+        if (reviews.context) {
+          context = parseReviewContext(await reviews.context(target, selection));
+          if (selection && context.selected !== selection.key) throw new ReviewContextChanged();
+        }
+        // Pin the read to the displayed choice even if another tab changes firms.
+        if (requested && (!context?.selected || context.version !== requested.version || revision !== requested.revision)) {
+          throw new ReviewContextChanged();
+        }
+        if (reviews.listWatch && context?.selected && (!requested || "listKey" in requested)) {
+          const list = parseReviewList(await reviews.listWatch.read(target, context.version));
+          listKey = list.listKey;
+          items = list.reviews;
+          if (requested && requested.listKey !== listKey) throw new ReviewContextChanged();
+        } else if (!context || context.selected) {
+          items = parseModelReviews(await reviews(target, context?.version), !!(context && reviews.detail));
+        }
+        const detailKey = requested && "detailKey" in requested ? requested.detailKey : undefined;
+        const card = detailKey && items.find(item => item.detailKey === detailKey && item.revision === revision);
+        if (detailKey && !card) throw new ReviewContextChanged();
+        if (requested && watching && reviews.watch) {
+          const key = "listKey" in requested ? requested.listKey : requested.detailKey;
+          const watch = "listKey" in requested ? reviews.listWatch?.watch.bind(reviews.listWatch) : reviews.watch.bind(reviews);
+          if (!watch) throw new ReviewContextChanged();
+          const version = requested.version;
+          const controller = new AbortController();
+          if (res.destroyed) return;
+          res.once("close", () => controller.abort());
+          return watchReview(controller, signal => watch(target, version, key, signal), async () => {
+            const current = loginHash ? await db.session(loginHash) : null;
+            if (current?.user.id !== user.id || current.id !== login.id ||
+                await reviewRevision(current.user, modelId, branch) !== revision) throw new ReviewContextChanged();
+            if (controller.signal.aborted) return;
+            if (!res.headersSent) res.writeHead(200, {
+              "content-type": "application/octet-stream", "cache-control": "private, no-store, no-transform",
+              "x-content-type-options": "nosniff", "x-accel-buffering": "no",
+            });
+            if (!res.write(Uint8Array.of(1))) throw new Error("Review connection stalled");
+          }, () => {
+            if (res.headersSent) res.end();
+            else json(res, 403, { error: "Check your access and reopen the model." });
+          });
+        }
+        if (requested && "detailKey" in requested) {
+          if (!card || !reviews.detail || !reviews.context) throw new ReviewContextChanged();
+          detail = parseReviewDetail(await reviews.detail(target, requested.version, requested.detailKey), requested);
+          if (detail.comparison) {
+            // Read only this already-authorized copy. Never hydrate a private
+            // catalog merely to render a provider's selected after geometry.
+            const shownId = branch ? `${modelId}~${branch}` : modelId;
+            const shown = await models.headFor(modelId, shownId);
+            if (!shown || shown.modelId !== shownId || shown.revision !== revision || !comparisonContextAvailable(detail.comparison, shown)) {
+              throw new ReviewContextChanged();
+            }
+          }
+          items = [card];
+          // A label can disqualify a stale choice, never authorize one.
+          if (reviews.alternative && reviews.watch && context && selectedName(context) === card.firm) responseFirm = card.firm;
+        }
+        if (requested && reviews.context) {
+          const latest = parseReviewContext(await reviews.context(target));
+          if (latest.version !== requested.version || latest.selected !== context?.selected) throw new ReviewContextChanged();
+          if (responseFirm !== selectedName(latest)) responseFirm = undefined;
+        }
+      } catch (error) {
+        if (error instanceof ReviewContextChanged) return json(res, 409, { error: "Refresh and check the current firm." });
+        if (!(error instanceof ReviewAccessDenied)) return json(res, 503, { error: "Reviews are unavailable right now." });
+        denied = true;
+      }
+      await recheck();
+      const publication = reviews.publication && context?.selected && (!subroute || listing) ? { publication: true } : {};
+      if (denied) return json(res, 403, { context, ...publication, error: "Check your access and reopen the model." });
+      if (responding) {
+        if (!responseFirm || !responseRequest || !detail || !reviews.alternative || !reviews.context || !reviews.watch) {
+          return json(res, 409, { error: "Reopen the sheet before responding." });
+        }
+        if (responseRequest.method !== "read") {
+          try { parseReviewProposal(responseRequest.proposal, detail.sheet); }
+          catch { return json(res, 400, { error: "Check the marks against this sheet." }); }
+        }
+        try {
+          const result = parseReviewAlternativeResponse(await reviews.alternative(target, responseRequest, current), responseRequest, detail.sheet);
+          const latest = parseReviewContext(await reviews.context(target));
+          if (latest.version !== responseRequest.version || latest.selected !== context?.selected ||
+              selectedName(latest) !== responseFirm) throw new ReviewContextChanged();
+          await recheck();
+          return json(res, 200, result);
+        } catch (error) {
+          if (error instanceof Refusal) throw error;
+          if (error instanceof ReviewContextChanged) return json(res, 409, { error: "Refresh and check the current response." });
+          if (error instanceof ReviewAccessDenied) return json(res, 403, { error: "Check your access and reopen the model." });
+          return json(res, 503, { error: "Reopen the sheet to check the current response." });
+        }
+      }
+      // Start a list subscription with the opaque snapshot only. The browser
+      // reopens that exact list after the provider's first positive pulse.
+      if (listKey) return json(res, 200, { context, ...publication, watch: true, listKey, revision, reviews: listing ? items : [] });
+      return json(res, 200, { context, ...publication, reviews: items, detail,
+        ...(responseFirm && { alternatives: true }),
+        ...(reviews.watch && reviews.detail && reviews.context && { watch: true }) });
+    }
     const summaryRoute = pathname.match(/^\/api\/hosted\/models\/([a-z0-9-]+)\/summary$/);
     if (user && method === "GET" && summaryRoute?.[1]) {
       const { model } = await reachableModel(user, summaryRoute[1]);
@@ -1830,8 +2724,8 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       if (!editor) return html(res, 503, messagePage(config, user, "The editor is off", "This server was started without the editor."));
       const owner = access === "owner" ? null : ((await db.userById(model.owner_id))?.display_name ?? "its owner");
       const pageAccess = copy ? (copy.canWrite ? (access === "owner" ? "owner" : "edit") : "view") : access;
-      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, quoteLabel: config.quote?.label ?? null, access: pageAccess, owner, colorScheme: user.color_scheme }).replace(/</g, "\\u003c");
-      return html(res, 200, editorHtml(model.name, pageData, user.color_scheme));
+      const pageData = JSON.stringify({ modelId: model.id, modelName: model.name, userId: user.id, displayName: user.display_name, uploads: !!uploads, ifc: !!ifc, quoteLabel: config.quote?.label ?? null, access: pageAccess, owner, colorScheme: user.color_scheme, ...(reviews && { reviewsEnabled: true }) }).replace(/</g, "\\u003c");
+      return html(res, 200, editorHtml(model.name, pageData, user.color_scheme), {}, uploads?.origin);
     }
 
     if (editor && (pathname.startsWith("/dist/") || pathname.startsWith("/assets/") || (pathname.startsWith("/mutinybim/") && !/^\/mutinybim\/[^/]+\/?$/.test(pathname)) || pathname.startsWith("/pdfjs/") || pathname.startsWith("/api/") || /\.(wasm|mjs)$/.test(pathname))) {
@@ -1859,12 +2753,23 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
 <link rel="icon" type="image/svg+xml" href="/assets/bim-ui/mutiny-icon.svg">
 <link rel="stylesheet" href="/dist/styles.css">
 <script type="application/json" id="mutinybim-page">${pageData}</script>
-</head><body><div id="app"><p style="font:15px system-ui,sans-serif;padding:24px;color:#5d6670" id="loading">Opening the editor…</p></div>
+</head><body><div id="app"><p style="font:15px system-ui,sans-serif;padding:24px;color:#5d6670" id="loading">Opening MutinyBIM…</p></div>
 <script type="module" src="/dist/app.js"></script></body></html>`;
   }
 
+  async function requestWithSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!options.withVerifiedSession) return handle(req, res);
+    // Let the assistant router claim its own requests before touching any browser account.
+    const url = new URL(req.url ?? "/", config.origin);
+    if (await options.withVerifiedSession(null, () => assistantTools.handle(req, res, url))) return;
+    const token = sessionToken(req);
+    const session = token ? await db.session(digest(token)) : null;
+    return options.withVerifiedSession(session ? { id: session.id, userId: session.user.id } : null, () => handle(req, res));
+  }
   const server = createServer((req, res) => {
-    handle(req, res).catch(async (err: unknown) => {
+    if (closing) { res.destroy(); return; }
+    const answered = startRequest(req);
+    track(requestWithSession(req, res).finally(answered).catch(async (err: unknown) => {
       if (err instanceof Refusal) {
         const user = await sessionUser(req).catch(() => null);
         if ((req.url ?? "").startsWith("/api/")) return json(res, err.status, { error: err.words });
@@ -1880,7 +2785,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         console.error("[mutinybim-web] the error page itself failed; answering in plain text", { pageErr });
         send(res, 500, "text/plain; charset=utf-8", words);
       }
-    });
+    }));
   });
 
   type ConnectionAuth =
@@ -1890,7 +2795,10 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
 
   // The model server: one address for every model and branch; the first hello names the model.
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024, perMessageDeflate: false });
+  // Guests say little, so a long message is refused before it is read. Their session is in the offered protocols: answer with the name alone.
+  const guestSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024, perMessageDeflate: false, handleProtocols: () => GUEST_LINE });
   server.on("upgrade", (req, socket, head) => {
+    if (closing) { socket.destroy(); return; }
     const onPreUpgradeError = () => {
       socket.destroy();
     };
@@ -1901,10 +2809,22 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       }
       socket.destroy();
     };
-    void (async () => {
+    track((async () => {
       const url = new URL(req.url ?? "/", config.origin);
       if (url.pathname !== "/sync") {
         socket.destroy();
+        return;
+      }
+      const offered = req.headers["sec-websocket-protocol"]?.split(",").map((part) => part.trim()) ?? [];
+      if (offered.includes(GUEST_LINE)) {
+        // A guest is never a signed-in person too: whatever cookie came along is not read.
+        const session = offered.find((part) => part !== GUEST_LINE);
+        // Each line is sent the whole building, so opening them is counted with joining.
+        const admission = sameOrigin(req) && session && joins.allow(ipOf(req)) ? await guestLinks.admit(session) : null;
+        if (!admission) return rejectUpgrade(401, "Unauthorized", "This link ended. Ask the host for a new one.");
+        if (socket.destroyed || closing) { socket.destroy(); return; }
+        socket.off("error", onPreUpgradeError);
+        guestSockets.handleUpgrade(req, socket, head, (ws) => serveGuest(ws, admission));
         return;
       }
       const key = url.searchParams.get("key");
@@ -1939,7 +2859,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         rejectUpgrade(401, "Unauthorized", "Sign in (or use an agent key from Connect an assistant) to open this model.");
         return;
       }
-      if (socket.destroyed) return;
+      if (socket.destroyed || closing) { socket.destroy(); return; }
       socket.off("error", onPreUpgradeError);
       const resolvedPerson = person;
       const resolvedAuth = auth;
@@ -1947,7 +2867,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     })().catch((err: unknown) => {
       console.error("[mutinybim-web] model socket upgrade failed", { err });
       socket.destroy();
-    });
+    }));
   });
 
   /** Open model connections, by base model, so losing access or revoking a session disconnects at once. */
@@ -1960,6 +2880,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     readonly auth: ConnectionAuth;
     active: boolean;
     readonly endpoint: ModelEndpoint;
+    readonly hub: WebModelHub;
   }
   interface TrackedSocket {
     readonly ws: WebSocket;
@@ -2027,6 +2948,26 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     }
   }
 
+  /** The models this person can open, with the meetings on now (on Main, and on copies they can open). Only connected models are asked. */
+  async function meetRows(user: UserRow): Promise<MeetRow[]> {
+    const [own, shared] = await Promise.all([db.modelsOf(user.id), db.sharedWith(user.id)]);
+    const rows = await Promise.all([
+      ...own.map((model) => ({ model, owner: null, access: "owner" as ModelAccess })),
+      ...shared.map((model) => ({ model, owner: model.owner_name, access: model.role as ModelAccess })),
+    ].map(async ({ model, owner, access }): Promise<MeetRow> => {
+      const hubs = new Map<string, WebModelHub>();
+      for (const entry of live.get(model.id) ?? []) if (entry.active) hubs.set(entry.modelId, entry.hub);
+      const meetings: { modelId: string; people: number }[] = [];
+      for (const [modelId, hub] of hubs) {
+        const people = hub.meetingPeople?.() ?? 0;
+        if (people > 0 && (modelId === model.id || await models.copyAdmission(model.id, modelId, user.id, access !== "view"))) meetings.push({ modelId, people });
+      }
+      return { id: model.id, name: model.name, owner, changed: model.updated_at, meetings };
+    }));
+    const people = (row: MeetRow) => row.meetings.reduce((sum, m) => sum + m.people, 0);
+    return rows.sort((a, b) => people(b) - people(a) || b.changed.localeCompare(a.changed));
+  }
+
   /** A copy grant changes only the live connections whose copy access changed. */
   async function refreshCopyAccess(modelId: string, userId: string): Promise<void> {
     await Promise.all([...(live.get(modelId) ?? [])].filter((entry) => entry.userId === userId && entry.modelId !== modelId)
@@ -2077,10 +3018,11 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
         // Existing view and edit grants do not distinguish internal staff from
         // outside reviewers. Until a grant explicitly names an internal team,
         // only the model owner receives private note fields on this transport.
-        endpoint.send(withoutInternalNotesOnWire(data, entry?.access === "owner"));
+        endpoint.send(timedWork("hold back private notes", undefined, () => withoutInternalNotesOnWire(data, entry?.access === "owner")));
       },
+      waitingBytes: () => endpoint.waitingBytes?.() ?? 0,
     };
-    let joined: SyncHub | null = null;
+    let joined: WebModelHub | null = null;
     async function authStillValid(binding: LiveModelConnection): Promise<boolean> {
       if (binding.auth.kind === "session") {
         if (!(await db.session(binding.auth.tokenHash))) {
@@ -2167,7 +3109,7 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
           if (!admitted) return deny("That branch was closed or no longer exists. Switch back to Main.");
           const hub = await models.hubFor(base, requested);
           if (!hub) return deny("That branch was closed or no longer exists. Switch back to Main.");
-          entry = { base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint };
+          entry = { base, modelId: requested, userId: person.id, access: found.access, canWrite: admitted.canWrite, auth, active: true, endpoint, hub };
           const set = live.get(base) ?? new Set();
           set.add(entry);
           live.set(base, set);
@@ -2183,15 +3125,21 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
           joined.join(conn, {
             actorId: resolvedActorId,
             actorKind: resolvedActorKind,
+            displayName: person.display_name,
             ...(canonicalActor ? { canonicalActor } : {}),
             canWrite: admitted.canWrite,
+            canManage: found.access === "owner",
             reportWriteAccess: true,
             lineage: admitted.lineage,
             ...(verifiedNoteAccountId ? { verifiedNoteAccountId } : {}),
           });
         } else if (entry) {
           const message = readClientMessage(raw);
-          if (message.ok && message.message.type !== "heartbeat" && message.message.type !== "presence" && !(await current(entry))) return;
+          if (message.ok && !routine(message.message) && !(await current(entry))) return;
+          if (message.ok && (message.message.type === "merge_preview" || message.message.type === "merge_apply") && auth.kind === "session") {
+            const hub = joined;
+            return mergeLogin.run({ userId: person.id, tokenHash: auth.tokenHash }, () => hub.handle(conn, raw));
+          }
         }
         await joined.handle(conn, raw);
       },
@@ -2203,17 +3151,30 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
   }
 
   const attach: AttachModel = (person, actorId, modelFromUrl, endpoint, savedSnapshotReceipts) =>
-    attachConnection(person, actorId, modelFromUrl, endpoint, savedSnapshotReceipts, { kind: "assistant" });
+    messagesNamed(attachConnection(person, actorId, modelFromUrl, endpoint, savedSnapshotReceipts, { kind: "assistant" }));
 
-  const hostedScripts = options.scripts ?? scriptsFor(config);
+  const { scripts: hostedScripts, dispose: disposeScripts } = options.scripts ? { scripts: options.scripts, dispose: undefined } : scriptsFor(config);
+  const renderer = renderMachineFor(config);
+  const thermalAnalysisRunner = createDefaultThermalAnalysisRunner({
+    resolveWorker: () => resolveThermalWorkerEnv(process.env),
+    fetchImpl: createThermalWorkerFetch(),
+  });
   const assistantTools = createAssistantTools({
+    ...(models.mergesFor ? { mergesFor: (modelId: string) => models.mergesFor!(modelId) } : {}),
+    track,
     auth: assistantAuth, db, dataDir: config.dataDir, approvals, landNotePublication: (item, person) => notePublication.land(item, person), attach, scripts: hostedScripts, linked: linkedHosts, clientIp: ipOf,
     canEditCopy: async (personId, modelId, access) => models.copyAdmission(baseModelOf(modelId), modelId, personId, access !== "view"),
     keepCopyExportBasis: (modelId, revision) => models.keepExactCopyRevision(baseModelOf(modelId), modelId, revision),
-    reviewRevision: async (modelId) => (await models.headFor(baseModelOf(modelId), modelId))?.revision ?? null,
+    modelHead: modelId => models.headFor(baseModelOf(modelId), modelId),
     canPublishFilesFrom: (modelId) => models.filesCanPublishFrom(modelId),
+    bearerExportDownloads: !options.withVerifiedSession,
     setFiles: (personId) => fileStore.setFilesFor(personId), saveExport: (input) => fileStore.saveExport(input),
+    ...(renderer ? { renderer } : {}),
+    ...(ifc ? { ifcPlans: ifc.plans, ifcSurfaces: ifc.surfaces, ifcRegistrationEmpty: ifc.registrationEmpty } : {}),
+    ...(ifc && uploads ? { ifcPlacement: { references: ifc, allow: (user: string) => fileUploads.allow(user) } } : {}),
+    runAnalyses: thermalAnalysisRunner,
     ...(options.approvalWaitMs !== undefined ? { approvalWaitMs: options.approvalWaitMs } : {}),
+    ...(options.applyAnswerMs !== undefined ? { applyAnswerMs: options.applyAnswerMs } : {}),
   });
 
   async function connectView(user: UserRow, newKey: string | null, flash?: Flash): Promise<string> {
@@ -2240,26 +3201,102 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
       }
     };
     const viaAgentKey = auth.kind === "agentKey";
-    const attachment = attachConnection(
+    const attachment = messagesNamed(attachConnection(
       person,
       person.id,
       modelFromUrl,
-      { send: (data) => socket.send(data), close: (code, reason) => socket.close(code, reason) },
+      { send: (data) => socket.send(data), close: (code, reason) => socket.close(code, reason), waitingBytes: () => socket.bufferedAmount },
       viaAgentKey ? true : undefined,
       auth,
       clearHelloTimer,
-    );
+    ));
+    const left = Promise.withResolvers<void>();
+    track(left.promise);
+    let sessionFailed = false;
     let queue: Promise<void> = Promise.resolve();
     socket.on("message", (data) => {
       const raw = data.toString();
-      queue = queue.then(() => attachment.receive(raw)).catch((err: unknown) => console.error("[mutinybim-web] model message failed", { err }));
+      queue = queue.then(async () => {
+        if (!options.withVerifiedSession) return attachment.receive(raw);
+        let verified: VerifiedWebSession | null = null;
+        if (auth.kind === "session") {
+          // A failed lookup must end the subscription as well as reject this message.
+          if (sessionFailed) return;
+          let session;
+          try { session = await db.session(auth.tokenHash); }
+          catch (err) {
+            sessionFailed = true;
+            socket.close(1011, "Could not verify this session.");
+            console.error("[mutinybim-web] socket session lookup failed", { code: errorCode(err) });
+            return;
+          }
+          if (!session || session.id !== auth.sessionId || session.user.id !== person.id) {
+            sessionFailed = true;
+            socket.close(4401, "This session was signed out.");
+            return;
+          }
+          verified = { id: session.id, userId: session.user.id };
+        }
+        return options.withVerifiedSession(verified, () => attachment.receive(raw));
+      }).catch((err: unknown) => console.error("[mutinybim-web] model message failed", { err }));
     });
     socket.on("close", () => {
       clearHelloTimer();
       liveSockets.delete(tracked);
-      queue = queue.then(() => attachment.leave()).catch((err: unknown) => console.error("[mutinybim-web] leaving a model failed", { err }));
+      queue = queue.then(() => attachment.leave()).catch((err: unknown) => console.error("[mutinybim-web] leaving a model failed", { err })).finally(left.resolve);
     });
     socket.on("error", (err) => console.error("[mutinybim-web] model socket error", { err }));
+  }
+
+  /** One guest's line: no account, no model to name, and only the hub their link is on (guest-links.ts). */
+  function serveGuest(socket: WebSocket, admission: Admission): void {
+    const conn: HubConnection = {
+      id: randomUUID(),
+      send(data: string) {
+        if (socket.bufferedAmount > GUEST_BEHIND_BYTES) return socket.terminate();
+        socket.send(data);
+      },
+      waitingBytes: () => socket.bufferedAmount,
+    };
+    const left = Promise.withResolvers<void>();
+    track(left.promise);
+    const arrived = admission.arrive(conn, (why) => socket.close(GUEST_CLOSED, guestClosing(why)));
+    const line = messagesNamed({ receive: (raw: string) => admission.receive(conn, raw) });
+    let queue: Promise<void> = arrived.then(() => {});
+    const failed = (err: unknown) => console.error("[mutinybim-web] a guest's message failed", { code: errorCode(err) });
+    const unread = { messages: 0, chars: 0 };
+    socket.on("message", (data) => {
+      const raw = data.toString();
+      unread.messages += 1;
+      unread.chars += raw.length;
+      if (unread.messages > GUEST_WAITING.messages || unread.chars > GUEST_WAITING.chars) return socket.terminate();
+      queue = queue.then(() => line.receive(raw)).catch(failed).finally(() => {
+        unread.messages -= 1;
+        unread.chars -= raw.length;
+      });
+    });
+    socket.on("close", () => {
+      queue = queue.then(async () => (await arrived)()).catch(failed).finally(left.resolve);
+    });
+    socket.on("error", (err) => console.error("[mutinybim-web] a guest's line failed", { code: errorCode(err) }));
+  }
+
+  async function shutdown(): Promise<void> {
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    guestLinks.close();
+    for (const client of [...wss.clients, ...guestSockets.clients]) client.terminate();
+    // Disconnect streams before draining their handlers.
+    server.closeAllConnections();
+    try {
+      // A handler may be waiting on a failed write. End retries before draining.
+      try { await storage.beginShutdown?.(); }
+      finally { await assistantTools.close(); }
+    } finally {
+      await closed;
+      while (inFlight.size || afterReply.size) await Promise.allSettled([...inFlight, ...afterReply]);
+      disposeScripts?.();
+      await closeStorage(db, storage);
+    }
   }
 
   return {
@@ -2285,16 +3322,9 @@ export function createApp(config: WebConfig, options: AppOptions = {}): App {
     async settled() {
       while (afterReply.size > 0) await Promise.all(afterReply);
     },
-    async close() {
-      for (const client of wss.clients) client.terminate();
-      await assistantTools.close();
-      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
-      // Long-lived assistant streams would hold the close open; they reconnect to the next server.
-      server.closeAllConnections();
-      await closed;
-      while (afterReply.size > 0) await Promise.all(afterReply);
-      await models.flush();
-      await db.close();
+    close() {
+      closing ??= shutdown();
+      return closing;
     },
   };
 }

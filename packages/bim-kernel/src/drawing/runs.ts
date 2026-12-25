@@ -1,10 +1,14 @@
-import { add, perp, scale, sub, unit } from "../geometry";
+import { add, dot, perp, scale, sub, unit } from "../geometry";
+import { paperTextWidth } from "../annotation/text-layout";
 import { partToWorld } from "../parts";
-import { flexPlanLines } from "../routing/flex";
-import { FaceIndex, cellFor, planProjector, projectSolid, splitHidden } from "./projection";
-import { elementSolid } from "./solids";
-import { fittingBody, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
-import { drawnWidth } from "../routing/pipe/geometry";
+import { flexPlanLines, flexPlanPoints } from "../routing/flex";
+import { FaceIndex, planProjector, projectSolid, splitHidden } from "./projection";
+import { elementSolid, ringPoints, type ElementSolid } from "./solids";
+import { fittingBody, segmentRings, segmentWidthAxis, straightPiece, type Ring } from "../routing/fittings/geometry";
+import { resolveFitting } from "../routing/fittings/library";
+import { resolveSegmentFlowDirection } from "../routing/flow-direction";
+import { pipeBranchStyle, type PipeBranchStyle } from "../routing/pipe/families";
+import { drawnWidth, hostedHalfLength } from "../routing/pipe/geometry";
 import { sizeLabel, sizeWidth } from "../routing/rules";
 import type { BimElement, ModelState, PartInstance, RunFitting, RunSegment, Vec2 } from "../types";
 import { elementsOfKind } from "../store";
@@ -42,6 +46,8 @@ export interface TextDrawStyle {
   readonly fontFamily?: string;
   readonly mask?: boolean;
   readonly color?: string;
+  /** Counter-clockwise rotation angle in model space (degrees) when text turns with an element. */
+  readonly rotationDeg?: number;
 }
 
 export type LineFn = (a: Vec2, b: Vec2, pen: Pen, dash?: number[]) => void;
@@ -82,16 +88,40 @@ export class PartLabelIndex {
     }
   }
 
-  overlaps(box: PartLabelBox): boolean {
+  private visitOverlaps(box: PartLabelBox, found: (other: PartLabelBox) => boolean): boolean {
     const [x0, x1, y0, y1] = this.range(box);
     for (let x = x0; x <= x1; x++) {
       for (let y = y0; y <= y1; y++) {
         const list = this.cells.get(`${x},${y}`);
         if (!list) continue;
-        for (const other of list) if (boxesOverlap(box, other)) return true;
+        for (const other of list) if (boxesOverlap(box, other) && found(other)) return true;
       }
     }
     return false;
+  }
+
+  overlaps(box: PartLabelBox): boolean {
+    return this.visitOverlaps(box, () => true);
+  }
+
+  /** Whether the box covers printed words (a mark, a tag, a size label, a room name); linework doesn't count. */
+  overlapsWords(box: PartLabelBox, segment?: readonly [Vec2, Vec2]): boolean {
+    return this.visitOverlaps(box, (other) => other.words === true && (!segment || visibleParamRange(...segment, other) !== null));
+  }
+
+  /** Only used for congested labels. An obstacle spanning multiple cells counts once. */
+  overlapArea(box: PartLabelBox): number {
+    let area = 0;
+    const seen = new Set<PartLabelBox>();
+    this.visitOverlaps(box, (other) => {
+      if (!seen.has(other)) {
+        seen.add(other);
+        area += (Math.min(box.max.x, other.max.x) - Math.max(box.min.x, other.min.x)) *
+          (Math.min(box.max.y, other.max.y) - Math.max(box.min.y, other.min.y));
+      }
+      return false;
+    });
+    return area;
   }
 }
 
@@ -108,7 +138,17 @@ function overlapsLabelStore(store: PartLabelStore, box: PartLabelBox): boolean {
   return store.some((t) => boxesOverlap(box, t));
 }
 
+function overlapsWordsInStore(store: PartLabelStore, box: PartLabelBox, segment?: readonly [Vec2, Vec2]): boolean {
+  if (store instanceof PartLabelIndex) return store.overlapsWords(box, segment);
+  return store.some((t) => t.words === true && boxesOverlap(box, t) && (!segment || visibleParamRange(...segment, t) !== null));
+}
+
+/** The same box, marked as printed words. */
+const asWords = (box: PartLabelBox): PartLabelBox => ({ min: box.min, max: box.max, words: true });
+
 export interface DrawPartSymbolOptions {
+  /** A matching plan already resolved for this draw pass when choosing paint order. */
+  readonly resolvedPlan?: ReturnType<typeof resolvePartPlan>;
   /** View scale (model mm per paper mm). Used to size paper-space symbols and smart label offsets. Default 48. */
   readonly scale?: number;
   /** View-level multiplier for paper-space symbols and `minPaperMm` floors (0.5–3.0). Default 1. */
@@ -121,6 +161,10 @@ export interface DrawPartSymbolOptions {
   readonly circle?: (center: Vec2, radius: number, pen: Pen) => void;
   /** Occupied label/symbol boxes in model mm so auto-placed marks avoid colliding with symbols and each other. */
   readonly takenBoxes?: PartLabelStore;
+  /** Runs that print over a mark: a mark takes a spot clear of them when it has one. */
+  readonly coveringRuns?: PartLabelIndex;
+  /** Whether a candidate baseline and its printed width fit the view's annotation crop. */
+  readonly markFits?: (baseline: Vec2, text: string, sizeMm: number, width: number) => boolean;
   /** Optional sink notified whenever an automatic part mark is placed (used for interactive mark picking/dragging). */
   readonly onMarkPlaced?: (mark: { readonly partId: string; readonly text: string; readonly at: Vec2; readonly sizeMm: number }) => void;
   /** Skip per-part clearance rendering when the caller batches and merges clearances across all visible parts. */
@@ -128,6 +172,11 @@ export interface DrawPartSymbolOptions {
 }
 
 export interface RunDrawOptions {
+  /** Draw a vertical's true cross-section when the caller needs an isolated
+   * run outline. Standard plans leave the rise/drop symbol to the fitting. */
+  readonly verticalProfile?: boolean;
+  /** Where the plan prints its room names: a crowded size label steps further out before covering one. */
+  readonly roomNames?: PartLabelIndex;
   /** Resolved detail level for this run (category override ?? view detailLevel). */
   readonly detail?: DetailLevel;
   /** Runs narrower than this nominal width (mm) draw single-line; at or above draw double-line. */
@@ -144,16 +193,24 @@ export interface RunDrawOptions {
   readonly fittingIsSingleLine?: (f: RunFitting) => boolean;
   /** Optional 2D plan-only perpendicular display offset (model mm) for separating vertically stacked single-line runs without moving 3D geometry. */
   readonly displayOffset?: Vec2;
+  /** Optional start-endpoint display offset override (model mm) when a linked fitting shifted differently from this segment. */
+  readonly startDisplayOffset?: Vec2;
+  /** Optional end-endpoint display offset override (model mm) when a linked fitting shifted differently from this segment. */
+  readonly endDisplayOffset?: Vec2;
   /** Optional normalized [t0, t1] break intervals along a single-line segment where a higher run crosses over it. */
   readonly crossingGaps?: readonly (readonly [number, number])[];
   /** Optional true vector circle callback for rise/drop transitions so circles never look faceted. */
   readonly circle?: (center: Vec2, radius: number, pen: Pen) => void;
   /** Optional shared obstacle index so run labels avoid colliding with marks and symbols. */
   readonly takenBoxes?: PartLabelIndex;
+  /** Plans postpone movable labels until every run's fixed inline codes are known. */
+  readonly deferLabel?: (place: (codes: PartLabelIndex) => void) => void;
   /** Annotative symbol scale multiplier (`ViewProps.symbolScale`, default `1`): scales schematic fitting ticks, elbow radii, and rise/drop symbols uniformly across all run trades. */
   readonly symbolScale?: number;
   /** Optional formatted auto-label text (e.g. from the model's default pipe `TagStyle`) replacing the default `sizeLabel(seg.size)`. */
   readonly labelText?: string;
+  /** Whether to draw run and fitting insulation graphics in plan (default `true`). */
+  readonly showInsulation?: boolean;
 }
 
 const plan = (p: { x: number; y: number }): Vec2 => ({ x: p.x, y: p.y });
@@ -183,6 +240,14 @@ export function isSingleLineRun(domain: RunSegment["domain"], size: RunSegment["
   if (detail === "coarse") return true;
   if (detail === "fine") return false;
   return domain !== "duct";
+}
+
+/** Whether a section or elevation draws this run as its centreline, which hides nothing. */
+export function drawsCentreline(solid: ElementSolid, look: { readonly singleLineBelowMm: number | null }, detail: DetailLevel): boolean {
+  if (!solid.centerline || solid.centerline.length === 0) return false;
+  if (solid.category !== "duct" && solid.category !== "duct_fitting" && solid.category !== "pipe") return false;
+  if (look.singleLineBelowMm !== null) return look.singleLineBelowMm > 0 && (solid.sizeMm ?? 0) < look.singleLineBelowMm;
+  return isSingleLineRun(solid.category === "pipe" ? "pipe" : "duct", solid.sizeMm !== undefined ? { shape: "round", diameter: solid.sizeMm } : undefined, detail, null);
 }
 
 /** The system's line pattern and weight (system-graphics.ts): vent dashed, cold water dash-dot, gas long dash, or the system's own. */
@@ -459,6 +524,62 @@ function elbowOffsetMm(model: ModelState, f: RunFitting, scaleMmPerPaperMm: numb
   return maxR;
 }
 
+/** Resolve a branch fitting's schematic style from its family's `pipe.branch` metadata (not `fittingType` alone). */
+function resolvedBranchStyle(model: ModelState, f: RunFitting): PipeBranchStyle {
+  const sysEl = model.elements[f.systemId];
+  const sys = sysEl?.kind === "mep_system" ? sysEl : null;
+  const rf = resolveFitting(sys, f);
+  if (rf?.family.pipe?.branch) return pipeBranchStyle(rf.family);
+  if (f.fittingType === "wye") {
+    const ang = f.angleDeg ?? f.host?.angleDeg;
+    if (ang !== undefined && Math.abs(ang - 45) <= 1) return "wye";
+    return "combo_wye";
+  }
+  return "tee";
+}
+
+/**
+ * Coordinated schematic sweep length for swept branch fittings (combo-wye / legacy 90° wye),
+ * clamped to connected branch and host spans so short arms never gap or double-draw.
+ */
+function wyeSweepLenMm(model: ModelState, f: RunFitting, scaleMmPerPaperMm: number): number {
+  let maxS = SCHEMATIC_FITTING_OFFSET_MM * 1.45 * scaleMmPerPaperMm;
+  for (const pt of f.ports) {
+    const seg = pt.link ? model.elements[pt.link.elementId] : undefined;
+    if (seg?.kind === "run_segment") {
+      const legLen = Math.hypot(seg.end.x - seg.start.x, seg.end.y - seg.start.y);
+      if (legLen > 1e-3) maxS = Math.min(maxS, legLen * 0.42);
+    }
+  }
+  if (f.host) {
+    const host = model.elements[f.host.segmentId];
+    if (host?.kind === "run_segment") {
+      const hostLen = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y);
+      const distEnd = Math.min(f.host.s, Math.max(0, hostLen - f.host.s));
+      if (distEnd > 1e-3) maxS = Math.min(maxS, distEnd * 0.8);
+    }
+  }
+  return maxS;
+}
+
+/** Plan-projected downstream unit flow vector along a horizontal host segment. */
+function hostPlanFlowDir(model: ModelState, host: RunSegment): Vec2 {
+  const flow = resolveSegmentFlowDirection(model.elements, host);
+  const plen = Math.hypot(flow.x, flow.y);
+  if (plen > 1e-6) return { x: flow.x / plen, y: flow.y / plen };
+  return unit(sub(plan(host.end), plan(host.start)));
+}
+
+/** True when a hosted branch port already runs at ~45° to its host rather than 90° square. */
+function portIsAngledLateral(model: ModelState, f: RunFitting): boolean {
+  const pa = f.ports[0];
+  const host = f.host ? model.elements[f.host.segmentId] : undefined;
+  if (!pa || host?.kind !== "run_segment" || vertical(host) || !flatDir(pa.direction)) return false;
+  const bd = unit(plan(pa.direction));
+  const td = hostPlanFlowDir(model, host);
+  return Math.abs(bd.x * td.x + bd.y * td.y) > 0.3;
+}
+
 /** How far to trim a single-line segment's endpoint back so curved elbows and rise circles draw cleanly without lines bleeding through. */
 function schematicEndTrimMm(model: ModelState, seg: RunSegment, end: "start" | "end", scaleMmPerPaperMm: number, detail: DetailLevel, singleLineBelowMm: number | null, fittingIsSingleLine?: (f: RunFitting) => boolean): number {
   const link = seg.links[end];
@@ -486,9 +607,12 @@ function schematicEndTrimMm(model: ModelState, seg: RunSegment, end: "start" | "
       return 0;
     }
   }
-  if (f.fittingType === "wye" && f.host && f.ports[0] && flatDir(f.ports[0].direction)) {
-    // Stop the horizontal branch leg where the 45° wye lateral sweep begins so the junction reads as a true wye, not a 90° tee.
-    return SCHEMATIC_FITTING_OFFSET_MM * 1.45 * scaleMmPerPaperMm;
+  if ((f.fittingType === "wye" || f.fittingType === "tee" || f.fittingType === BRANCH_TAP_FITTING) && f.host && f.ports[0] && flatDir(f.ports[0].direction)) {
+    const style = resolvedBranchStyle(model, f);
+    // Combo-wye sweeps from 90° into 45° downstream: trim the 90° branch leg back by the exact coordinated sweep length.
+    if (style === "combo_wye") return wyeSweepLenMm(model, f, scaleMmPerPaperMm);
+    // Legacy 90° port with a 45° wye family also trims back for its diagonal lateral; a true 45° branch already meets the trunk at 45°.
+    if (style === "wye" && !portIsAngledLateral(model, f)) return wyeSweepLenMm(model, f, scaleMmPerPaperMm);
   }
   return 0;
 }
@@ -526,6 +650,8 @@ function visibleParamRange(a: Vec2, b: Vec2, clip: { readonly min: Vec2; readonl
   return [t0, t1];
 }
 
+const INLINE_CODE_MM = 1.8;
+
 /** Draw a single-line run, breaking for repeating inline service codes ("CW", "SAN", "G") when configured and actually placed. */
 function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | undefined, line: LineFn, scaleMmPerPaperMm: number, lineCode: string | undefined, inlineText: InlineTextFn | undefined, clipBounds?: { readonly min: Vec2; readonly max: Vec2 }): void {
   const len = Math.hypot(b.x - a.x, b.y - a.y);
@@ -535,7 +661,7 @@ function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | und
     return;
   }
   const paperLen = len / scaleMmPerPaperMm;
-  const textSize = 1.8;
+  const textSize = INLINE_CODE_MM;
   // Conservative glyph width (1.0 * cap height per char + generous end padding) so wide glyphs like W/M never get struck through.
   const gapPaper = lineCode.length * textSize * 1.0 + 2.8;
   if (paperLen < gapPaper + 12) {
@@ -573,11 +699,37 @@ function drawSingleLineWithCode(a: Vec2, b: Vec2, pen: Pen, dash: number[] | und
   if (len - cursor > 1e-3) line(add(a, scale(u, cursor)), b, pen, dash);
 }
 
+function drawRunLabel(label: TextFn, base: Vec2, text: string, size: number, scale: number, opts?: RunDrawOptions, opposite?: Vec2): void {
+  const place = (codes?: PartLabelIndex) => {
+    const spot = opts?.takenBoxes ? placeRunLabel(base, text, size, scale, opts.takenBoxes, opposite, opts.clipBounds, codes, opts.roomNames) : { at: base, size };
+    label(spot.at, text, spot.size, "middle", { mask: true });
+  };
+  if (opts?.deferLabel) opts.deferLabel(place);
+  else place();
+}
+
+function runLabelHalfExtents(text: string, size: number, scaleMmPerPaperMm: number): Vec2 {
+  // At least half the printed width and its mask's side padding, so a mark beside it never touches its letters.
+  return { x: Math.max(size * 0.8, text.length * size * 0.36, paperTextWidth(text, size) / 2 + 0.3) * scaleMmPerPaperMm, y: size * 0.72 * scaleMmPerPaperMm };
+}
+
 /** Place a run size/flex label avoiding existing marks and symbols in `taken`. */
-function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex): Vec2 {
-  const halfW = Math.max(sizeMm * 0.8, text.length * sizeMm * 0.36) * scaleMmPerPaperMm;
-  const halfH = sizeMm * 0.72 * scaleMmPerPaperMm;
-  const boxAt = (c: Vec2): PartLabelBox => ({ min: { x: c.x - halfW, y: c.y - halfH }, max: { x: c.x + halfW, y: c.y + halfH } });
+function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaperMm: number, taken: PartLabelIndex, opposite?: Vec2, clip?: PartLabelBox, codes?: PartLabelIndex, names?: PartLabelIndex): { at: Vec2; size: number } {
+  const { x: halfW, y: halfH } = runLabelHalfExtents(text, sizeMm, scaleMmPerPaperMm);
+  // The label prints on its baseline at `c`: its letters and white mask rise a cap height and the mask's
+  // padding above it and drop a little below. The box is where it prints, not centred on the baseline,
+  // or a mark placed after it lands on its upper half.
+  const above = (sizeMm + Math.max(0.32, sizeMm * 0.16)) * scaleMmPerPaperMm;
+  const below = sizeMm * 0.3 * scaleMmPerPaperMm;
+  const boxAt = (c: Vec2, k = 1): PartLabelBox => ({ min: { x: c.x - halfW * k, y: c.y - below * k }, max: { x: c.x + halfW * k, y: c.y + above * k } });
+  // Run text sits on the baseline. Its white mask reaches a full cap
+  // height plus the SVG/PDF padding above that line, not half a line.
+  const masksName = (c: Vec2, size = sizeMm) => {
+    if (!names) return false;
+    const b = boxAt(c, size / sizeMm);
+    const top = c.y + (size + Math.max(0.32, size * 0.16)) * scaleMmPerPaperMm;
+    return names.overlaps({ min: b.min, max: { x: b.max.x, y: top } });
+  };
   const step = Math.max(halfH * 2.2, 4.0 * scaleMmPerPaperMm);
   const candidates: Vec2[] = [
     base,
@@ -588,15 +740,67 @@ function placeRunLabel(base: Vec2, text: string, sizeMm: number, scaleMmPerPaper
     { x: base.x + halfW * 1.2, y: base.y + step },
     { x: base.x - halfW * 1.2, y: base.y - step },
   ];
+  // In dense views keep the first symbol-free site if no candidate clears both layers.
+  let fallback: Vec2 | undefined;
   for (const c of candidates) {
     const b = boxAt(c);
-    if (!taken.overlaps(b)) {
-      taken.add(b);
-      return c;
+    if (!taken.overlaps(b) && !masksName(c)) {
+      if (codes?.overlaps(b)) {
+        fallback ??= c;
+        continue;
+      }
+      taken.add(asWords(b));
+      return { at: c, size: sizeMm };
     }
   }
-  taken.add(boxAt(base));
-  return base;
+  // The primary side can be occupied across its full width by a mounted part.
+  // Try the other side of the run before masking the symbol with a label.
+  if (opposite) {
+    const box = boxAt(opposite);
+    const inside = !clip || (box.min.x >= clip.min.x && box.max.x <= clip.max.x && box.min.y >= clip.min.y && box.max.y <= clip.max.y);
+    if (inside && !taken.overlaps(box) && !codes?.overlaps(box) && !masksName(opposite)) {
+      taken.add(asWords(box));
+      return { at: opposite, size: sizeMm };
+    }
+  }
+  // Crowded on both sides: rather than print across a room's name, go one step further out.
+  if (!fallback && masksName(base)) {
+    for (const [dx, dy] of [[1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2], [1, 2], [-1, 2], [1, -2], [-1, -2]] as const) {
+      const c = { x: base.x + dx * halfW * 1.2, y: base.y + dy * step };
+      const box = boxAt(c);
+      if (clip && (box.min.x < clip.min.x || box.max.x > clip.max.x || box.min.y < clip.min.y || box.max.y > clip.max.y)) continue;
+      if (taken.overlaps(box) || codes?.overlaps(box) || masksName(c)) continue;
+      taken.add(asWords(box));
+      return { at: c, size: sizeMm };
+    }
+  }
+  // A large symbol may enclose every candidate. Keep the tag close to
+  // the run, but favour the gap between symbols over the middle of a symbol.
+  let at = fallback ?? base;
+  let size = sizeMm;
+  if (!fallback && opposite && codes?.overlaps(boxAt(opposite))) {
+    // Compare fractional coverage so small lettering is only used if it clears
+    // extra geometry. Never reduce below the inline code's own text height.
+    const score = (box: PartLabelBox) => taken.overlapArea(box) / ((box.max.x - box.min.x) * (box.max.y - box.min.y));
+    let least = score(boxAt(base));
+    const shift = 4.5 * scaleMmPerPaperMm;
+    for (const trial of sizeMm > INLINE_CODE_MM ? [sizeMm, INLINE_CODE_MM] : [sizeMm]) {
+      for (const x of [base.x - shift, base.x + shift]) {
+        const c = { x, y: base.y };
+        const box = boxAt(c, trial / sizeMm);
+        if (clip && (box.min.x < clip.min.x || box.max.x > clip.max.x || box.min.y < clip.min.y || box.max.y > clip.max.y)) continue;
+        if (codes.overlaps(box) || masksName(c, trial)) continue;
+        const area = score(box);
+        if (area < least - 1e-6) {
+          least = area;
+          at = c;
+          size = trial;
+        }
+      }
+    }
+  }
+  taken.add(asWords(boxAt(at, size / sizeMm)));
+  return { at, size };
 }
 
 /** Draw a single-line segment with optional crossing-gap breaks where higher runs pass over it. */
@@ -647,17 +851,39 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
   const { dash, weight } = systemLine(model, seg.systemId);
   const singlePen = weight ?? opts?.singleLinePen ?? "wide";
   const off = singleLine ? opts?.displayOffset : undefined;
-  const a = off ? add(plan(seg.start), off) : plan(seg.start);
-  const b = off ? add(plan(seg.end), off) : plan(seg.end);
+  let a = off ? add(plan(seg.start), off) : plan(seg.start);
+  let b = off ? add(plan(seg.end), off) : plan(seg.end);
+  let startBridge: Vec2 | undefined;
+  let endBridge: Vec2 | undefined;
+  if (singleLine && !seg.flex && !vertical(seg)) {
+    const rawLen = Math.hypot(b.x - a.x, b.y - a.y);
+    if (rawLen > 1e-3) {
+      const ru = { x: (b.x - a.x) / rawLen, y: (b.y - a.y) / rawLen };
+      const rn = { x: -ru.y, y: ru.x };
+      if (opts?.startDisplayOffset) {
+        const sPt = add(plan(seg.start), opts.startDisplayOffset);
+        const perpDelta = Math.abs((sPt.x - a.x) * rn.x + (sPt.y - a.y) * rn.y);
+        if (perpDelta <= 1.5) a = sPt;
+        else startBridge = sPt;
+      }
+      if (opts?.endDisplayOffset) {
+        const ePt = add(plan(seg.end), opts.endDisplayOffset);
+        const perpDelta = Math.abs((ePt.x - b.x) * rn.x + (ePt.y - b.y) * rn.y);
+        if (perpDelta <= 1.5) b = ePt;
+        else endBridge = ePt;
+      }
+    }
+  }
   if (seg.flex) {
     if (singleLine) {
-      const pts = seg.flex.path;
+      const pts = flexPlanPoints(seg);
       for (let i = 0; i + 1 < pts.length; i++) {
         const p0 = pts[i];
         const p1 = pts[i + 1];
-        if (p0 && p1) line(plan(p0), plan(p1), singlePen, dash);
+        if (p0 && p1) line(p0, p1, singlePen, dash);
       }
     } else {
+      if (opts?.showInsulation !== false) drawInsulationPlan(model, seg, line);
       // Flex: both edges along its curve with ticks across, plus round collar ring where it turns down into a device neck.
       for (const [p, q, what] of flexPlanLines(seg)) line(p, q, what === "edge" ? "medium" : "thin");
       if (seg.end.z < seg.start.z - 50) {
@@ -667,20 +893,28 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     }
     const mid = seg.flex.path[Math.floor(seg.flex.path.length / 2)] ?? seg.start;
     if (label) {
-      const txt = opts?.labelText ?? `${sizeLabel(seg.size)} FLEX`;
+      const txt = opts?.labelText ?? `${sizeLabel(seg.size, model.settings.unitSystem)} FLEX`;
       const tagSz = resolveTextStyle(model, "tag")?.textSizeMm ?? 2.4;
       const fdx = Math.abs(seg.end.x - seg.start.x);
       const fdy = Math.abs(seg.end.y - seg.start.y);
       const pad = (singleLine ? 0 : sizeWidth(seg.size) / 2) + 4.5 * scaleMmPerPaperMm;
       // Offset label perpendicular to the flex run's dominant plan direction so vertical runs don't collide with horizontal trunks.
       const baseAt = fdy > fdx ? add(plan(mid), { x: pad + txt.length * 0.45 * tagSz * scaleMmPerPaperMm, y: 0 }) : add(plan(mid), { x: 0, y: pad });
-      const at = opts?.takenBoxes ? placeRunLabel(baseAt, txt, tagSz, scaleMmPerPaperMm, opts.takenBoxes) : baseAt;
-      label(at, txt, tagSz, "middle", { mask: true });
+      drawRunLabel(label, baseAt, txt, tagSz, scaleMmPerPaperMm, opts);
     }
     return;
   }
-  drawInsulationPlan(model, seg, line);
+  if (opts?.showInsulation !== false) drawInsulationPlan(model, seg, line);
   if (vertical(seg)) {
+    if (opts?.verticalProfile) {
+      const profile = ringPoints(segmentRings(model.elements, seg).start);
+      let previous = profile.at(-1);
+      for (const point of profile) {
+        if (previous) line(plan(previous), plan(point), weight ?? "medium");
+        previous = point;
+      }
+      return;
+    }
     // A drop, rise, or through-riser seen from above.
     const ownedByFitting = [seg.links.start, seg.links.end].some((l) => {
       const f = l ? model.elements[l.elementId] : undefined;
@@ -711,11 +945,10 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
     // Label full-storey vertical stacks/risers (>= 1.8 m vertical span) cleanly on floor plans.
     if (label && singleLine && dz >= 1800) {
       const code = opts?.lineCode ? ` ${opts.lineCode}` : "";
-      const txt = opts?.labelText ?? `${sizeLabel(seg.size)}${code} ${vertDir}`;
+      const txt = opts?.labelText ?? `${sizeLabel(seg.size, model.settings.unitSystem)}${code} ${vertDir}`;
       const tagSz = Math.min(2.2, resolveTextStyle(model, "tag")?.textSizeMm ?? 2.2);
       const baseAt = add(a, { x: h + (txt.length * 0.34 * tagSz + 2.5) * scaleMmPerPaperMm, y: 2.2 * scaleMmPerPaperMm });
-      const at = opts?.takenBoxes ? placeRunLabel(baseAt, txt, tagSz, scaleMmPerPaperMm, opts.takenBoxes) : baseAt;
-      label(at, txt, tagSz, "middle", { mask: true });
+      drawRunLabel(label, baseAt, txt, tagSz, scaleMmPerPaperMm, opts);
     }
     return;
   }
@@ -727,19 +960,67 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
   const piece = !singleLine && fromLibrary ? straightPiece(model.elements, seg) : null;
   const u = unit(sub(b, a));
   const n = perp(u);
+  const drawDoubleWalls = (pa: Vec2, pb: Vec2): void => {
+    const spanLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    if (spanLen < 1e-6) return;
+    const gaps: Array<[number, number]> = [];
+    if (seg.domain === "pipe" && seg.branches.length > 0) {
+      const sysEl = model.elements[seg.systemId];
+      const sys = sysEl?.kind === "mep_system" ? sysEl : null;
+      for (const bid of seg.branches) {
+        const bf = model.elements[bid];
+        if (bf?.kind !== "run_fitting" || !bf.host) continue;
+        const rf = resolveFitting(sys, bf);
+        if (!rf?.family.pipe) continue;
+        const half = hostedHalfLength(model.elements, bf, rf);
+        if (half <= 1e-3) continue;
+        const fp = plan(bf.position);
+        const along = (fp.x - pa.x) * u.x + (fp.y - pa.y) * u.y;
+        const lo = Math.max(0, along - half);
+        const hi = Math.min(spanLen, along + half);
+        if (hi > lo + 1e-3) gaps.push([lo, hi]);
+      }
+    }
+    const wallPen = weight ?? "medium";
+    if (gaps.length === 0) {
+      line(add(pa, scale(n, w / 2)), add(pb, scale(n, w / 2)), wallPen, dash);
+      line(add(pa, scale(n, -w / 2)), add(pb, scale(n, -w / 2)), wallPen, dash);
+      return;
+    }
+    gaps.sort((x, y) => x[0] - y[0]);
+    const merged: Array<[number, number]> = [];
+    for (const [g0, g1] of gaps) {
+      const last = merged[merged.length - 1];
+      if (last && g0 <= last[1]) last[1] = Math.max(last[1], g1);
+      else merged.push([g0, g1]);
+    }
+    let cur = 0;
+    for (const [g0, g1] of merged) {
+      if (g0 > cur + 1e-3) {
+        const p0 = add(pa, scale(u, cur));
+        const p1 = add(pa, scale(u, g0));
+        line(add(p0, scale(n, w / 2)), add(p1, scale(n, w / 2)), wallPen, dash);
+        line(add(p0, scale(n, -w / 2)), add(p1, scale(n, -w / 2)), wallPen, dash);
+      }
+      cur = Math.max(cur, g1);
+    }
+    if (spanLen - cur > 1e-3) {
+      const p0 = add(pa, scale(u, cur));
+      line(add(p0, scale(n, w / 2)), add(pb, scale(n, w / 2)), wallPen, dash);
+      line(add(p0, scale(n, -w / 2)), add(pb, scale(n, -w / 2)), wallPen, dash);
+    }
+  };
   if (piece) {
     // Fittings meeting end to end leave no straight run to draw.
     if (piece.lengthMm > 0) {
       const pa = plan(piece.start);
       const pb = plan(piece.end);
-      line(add(pa, scale(n, w / 2)), add(pb, scale(n, w / 2)), weight ?? "medium", dash);
-      line(add(pa, scale(n, -w / 2)), add(pb, scale(n, -w / 2)), weight ?? "medium", dash);
+      drawDoubleWalls(pa, pb);
       if (!seg.links.start) line(add(pa, scale(n, w / 2)), add(pa, scale(n, -w / 2)), "medium");
       if (!seg.links.end) line(add(pb, scale(n, w / 2)), add(pb, scale(n, -w / 2)), "medium");
     }
   } else if (!singleLine) {
-    line(add(a, scale(n, w / 2)), add(b, scale(n, w / 2)), weight ?? "medium", dash);
-    line(add(a, scale(n, -w / 2)), add(b, scale(n, -w / 2)), weight ?? "medium", dash);
+    drawDoubleWalls(a, b);
     // An open end shows as its end line.
     if (!seg.links.start) line(add(a, scale(n, w / 2)), add(a, scale(n, -w / 2)), "medium");
     if (!seg.links.end) line(add(b, scale(n, w / 2)), add(b, scale(n, -w / 2)), "medium");
@@ -768,14 +1049,49 @@ export function drawRunSegment(model: ModelState, seg: RunSegment, line: LineFn,
       }
     }
     drawSingleLineWithGaps(pa, pb, singlePen, dash, line, scaleMmPerPaperMm, opts?.lineCode, opts?.inlineText, opts?.clipBounds, gaps);
+    if (startBridge) line(startBridge, a, singlePen, dash);
+    if (endBridge) line(b, endBridge, singlePen, dash);
   }
   const run = Math.hypot(b.x - a.x, b.y - a.y);
   if (label && run / scaleMmPerPaperMm > 25) {
-    const txt = opts?.labelText ?? sizeLabel(seg.size);
+    const txt = opts?.labelText ?? sizeLabel(seg.size, model.settings.unitSystem);
     const tagSz = resolveTextStyle(model, "tag")?.textSizeMm ?? 2.4;
-    const baseAt = add(scale(add(a, b), 0.5), scale(n, (!singleLine ? w / 2 : 0) + 6 * scaleMmPerPaperMm));
-    const at = opts?.takenBoxes ? placeRunLabel(baseAt, txt, tagSz, scaleMmPerPaperMm, opts.takenBoxes) : baseAt;
-    label(at, txt, tagSz, "middle", { mask: true });
+    const mid = scale(add(a, b), 0.5);
+    // A schematic line has no drawn throat or vanes to protect. Let the
+    // existing label solver keep its preferred side and avoid nearby symbols
+    // and inline system codes, even when a branch crosses the midpoint.
+    if (singleLine) {
+      const offset = scale(n, 6 * scaleMmPerPaperMm);
+      drawRunLabel(label, add(mid, offset), txt, tagSz, scaleMmPerPaperMm, opts, sub(mid, offset));
+      return;
+    }
+    // Text stays horizontal. Clear the drawn edges even on a north-south run.
+    const half = runLabelHalfExtents(txt, tagSz, scaleMmPerPaperMm);
+    const extent = (axis: Vec2) => Math.abs(axis.x) * half.x + Math.abs(axis.y) * half.y;
+    const clearance = Math.max(6 * scaleMmPerPaperMm, extent(n) + 1.5 * scaleMmPerPaperMm);
+    const offset = scale(n, w / 2 + clearance);
+    const primary = add(mid, offset);
+    const opposite = sub(mid, offset);
+    // A main's size printed on a takeoff can read as the branch size and
+    // obscure the fitting. Prefer the free side, using only this run's taps.
+    let primaryBusy = false;
+    let oppositeBusy = false;
+    for (const id of seg.branches) {
+      const fitting = model.elements[id];
+      if (fitting?.kind !== "run_fitting") continue;
+      for (const port of fitting.ports) {
+        if (Math.abs(dot(sub(port.position, mid), u)) > extent(u) + sizeWidth(port.size) / 2) continue;
+        const side = dot(port.direction, n);
+        if (side > 1e-6) primaryBusy = true;
+        if (side < -1e-6) oppositeBusy = true;
+      }
+    }
+    const clip = opts?.clipBounds;
+    const flip = primaryBusy && !oppositeBusy && (!clip || (
+      opposite.x - half.x >= clip.min.x && opposite.x + half.x <= clip.max.x &&
+      opposite.y - half.y >= clip.min.y && opposite.y + half.y <= clip.max.y
+    ));
+    drawRunLabel(label, flip ? opposite : primary, txt, tagSz, scaleMmPerPaperMm, opts, flip ? primary : opposite);
   }
 }
 
@@ -884,7 +1200,8 @@ function drawSchematicFitting(
       return;
     }
     case "tee":
-    case BRANCH_TAP_FITTING: {
+    case BRANCH_TAP_FITTING:
+    case "wye": {
       const rd = classifyRiseDrop(model, f);
       const flatPorts = f.ports.filter((pt) => flatDir(pt.direction));
       if (rd) {
@@ -908,36 +1225,19 @@ function drawSchematicFitting(
         }
         return;
       }
-      for (const pt of flatPorts) {
-        const pp = displayOffset ? add(plan(pt.position), displayOffset) : plan(pt.position);
-        // Hosted branch ports sit on the trunk's outer face; bridge back to the single-line trunk centreline.
-        if (Math.hypot(pp.x - p.x, pp.y - p.y) > 1) line(p, pp, pen);
-        jointTick(pp, unit(plan(pt.direction)), offset, tickHalf, line);
-      }
-      return;
-    }
-    case "wye": {
-      const rd = classifyRiseDrop(model, f);
-      if (rd) {
-        const fSize = fittingSize(model, f);
-        drawRiseDropSymbol({
-          kind: rd.kind,
-          center: p,
-          axis: rd.axis,
-          singleLine: true,
-          shape: fSize?.shape === "rect" ? "rect" : "round",
-          radius: nodeR,
-          scaleMmPerPaperMm,
-          pen,
-          line,
-          circle: circleFn,
-        });
+      const style = resolvedBranchStyle(model, f);
+      if (style === "tee" || style === "swept_tee") {
+        for (const pt of flatPorts) {
+          const pp = displayOffset ? add(plan(pt.position), displayOffset) : plan(pt.position);
+          // Hosted branch ports sit on the trunk's outer face; bridge back to the single-line trunk centreline.
+          if (Math.hypot(pp.x - p.x, pp.y - p.y) > 1) line(p, pp, pen);
+          jointTick(pp, unit(plan(pt.direction)), offset, tickHalf, line);
+        }
         return;
       }
-      // ASPE/AIA 1D wye symbol: swept 45° lateral joining trunk in flow direction (distinct from a 90° tee).
-      const flatPorts = f.ports.filter((pt) => flatDir(pt.direction));
+      // Data-driven wye / combo-wye schematic symbol aligned with resolved downstream flow direction.
       const hostSeg = f.host ? model.elements[f.host.segmentId] : undefined;
-      const sweepLen = offset * 1.45;
+      const sweepLen = wyeSweepLenMm(model, f, scaleMmPerPaperMm);
       if (flatPorts.length >= 3) {
         const dirs = flatPorts.map((pt) => unit(plan(pt.direction)));
         let branchIdx = 2;
@@ -952,7 +1252,7 @@ function drawSchematicFitting(
         }
         for (let i = 0; i < flatPorts.length; i++) {
           const pt = flatPorts[i]!;
-          const pp = plan(pt.position);
+          const pp = displayOffset ? add(plan(pt.position), displayOffset) : plan(pt.position);
           if (i !== branchIdx && Math.hypot(pp.x - p.x, pp.y - p.y) > 1) line(p, pp, pen);
           jointTick(pp, unit(plan(pt.direction)), i === branchIdx ? sweepLen : offset, tickHalf, line);
         }
@@ -962,27 +1262,44 @@ function drawSchematicFitting(
           const branchPt = add(p, scale(bd, sweepLen));
           const trunkPt = add(p, scale(md, sweepLen));
           line(branchPt, trunkPt, pen);
-          const bp = flatPorts[branchIdx] ? plan(flatPorts[branchIdx]!.position) : p;
+          const bp = flatPorts[branchIdx] ? (displayOffset ? add(plan(flatPorts[branchIdx]!.position), displayOffset) : plan(flatPorts[branchIdx]!.position)) : p;
           if (Math.hypot(bp.x - p.x, bp.y - p.y) > 1) line(branchPt, bp, pen);
         }
       } else if (pa) {
-        // Hosted combination wye on a continuous trunk: sweep 45° downstream into flow direction.
         const bd = unit(plan(pa.direction));
-        let trunkDir: Vec2;
-        if (hostSeg?.kind === "run_segment" && !vertical(hostSeg)) {
-          const segDir = unit(sub(plan(hostSeg.end), plan(hostSeg.start)));
-          // Sweep downhill along sloped gravity drains so flow direction reads immediately on plan.
-          trunkDir = hostSeg.end.z < hostSeg.start.z - 0.5 ? segDir : hostSeg.start.z < hostSeg.end.z - 0.5 ? scale(segDir, -1) : segDir;
-        } else {
-          trunkDir = perp(bd);
+        const trunkDir: Vec2 =
+          hostSeg?.kind === "run_segment" && !vertical(hostSeg) ? hostPlanFlowDir(model, hostSeg) : perp(bd);
+        if (style === "wye" && Math.abs(bd.x * trunkDir.x + bd.y * trunkDir.y) > 0.3) {
+          // True 45° lateral wye: the branch segment itself already runs at 45° into `p` along downstream flow.
+          const tickOff = Math.min(offset, sweepLen);
+          jointTick(p, bd, tickOff, tickHalf, line);
+          jointTick(p, trunkDir, tickOff, tickHalf, line);
+          jointTick(p, scale(trunkDir, -1), tickOff, tickHalf, line);
+          return;
         }
         const branchPt = add(p, scale(bd, sweepLen));
         const trunkPt = add(p, scale(trunkDir, sweepLen));
-        // Only draw the swept 45° diagonal (never a straight branch-to-trunk chord that turns a wye into a T+Y).
-        line(branchPt, trunkPt, pen);
+        if (style === "combo_wye") {
+          // Smooth curved 90°->45° combination wye sweep tangent to branch at `branchPt` and downstream trunk at `trunkPt`.
+          const steps = 6;
+          let prev = branchPt;
+          for (let i = 1; i <= steps; i++) {
+            const t = i / steps;
+            const mt = 1 - t;
+            const q: Vec2 = {
+              x: mt * mt * branchPt.x + 2 * mt * t * p.x + t * t * trunkPt.x,
+              y: mt * mt * branchPt.y + 2 * mt * t * p.y + t * t * trunkPt.y,
+            };
+            line(prev, q, pen);
+            prev = q;
+          }
+        } else {
+          // Straight 45° diagonal lateral sweep.
+          line(branchPt, trunkPt, pen);
+        }
         jointTick(p, bd, sweepLen, tickHalf, line);
         jointTick(p, trunkDir, sweepLen, tickHalf, line);
-        jointTick(p, scale(trunkDir, -1), offset, tickHalf, line);
+        jointTick(p, scale(trunkDir, -1), Math.min(offset, sweepLen), tickHalf, line);
       }
       return;
     }
@@ -1063,8 +1380,8 @@ function fittingSize(model: ModelState, f: RunFitting): RunSegment["size"] | und
   return undefined;
 }
 
-export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "displayOffset" | "symbolScale">): void {
-  drawInsulationPlan(model, f, line);
+export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, vanes = true, scaleMmPerPaperMm = 48, opts?: Pick<RunDrawOptions, "detail" | "singleLineBelowMm" | "singleLinePen" | "circle" | "displayOffset" | "symbolScale" | "showInsulation">): void {
+  if (opts?.showInsulation !== false) drawInsulationPlan(model, f, line);
   const detail = opts?.detail ?? (vanes ? "fine" : "medium");
   const threshold = opts?.singleLineBelowMm ?? null;
   const symScaleMm = scaleMmPerPaperMm * (opts?.symbolScale ?? 1);
@@ -1186,14 +1503,12 @@ export function drawRunFitting(model: ModelState, f: RunFitting, line: LineFn, v
 }
 
 /** A modeled part seen from above: its sharp and outline edges, with the ones it hides itself left out. */
-function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn): void {
-  const solid = elementSolid(model, part, 0);
+function drawPartModelPlan(model: ModelState, part: PartInstance, line: LineFn, detail: DetailLevel): void {
+  const solid = elementSolid(model, part, 0, "display", undefined, detail);
   if (!solid?.mesh) return;
   const projected = projectSolid(solid, planProjector(false));
   if (projected.faces.length === 0) return;
-  const xs = projected.faces.flatMap((f) => [f.minU, f.maxU]);
-  const ys = projected.faces.flatMap((f) => [f.minV, f.maxV]);
-  const index = new FaceIndex(cellFor(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)));
+  const index = new FaceIndex();
   for (const f of projected.faces) index.add(f);
   for (const e of projected.edges) {
     for (const [a, b] of splitHidden(e.a, e.b, index).visible) line({ x: a.u, y: a.v }, { x: b.u, y: b.v }, "medium");
@@ -1237,19 +1552,64 @@ function boxesOverlap(a: PartLabelBox, b: PartLabelBox): boolean {
   return a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y;
 }
 
-function worldTextBox(at: Vec2, text: string, sizeMm: number, viewScale: number, anchor: "start" | "middle" | "end" = "middle"): PartLabelBox {
+function worldTextMetrics(text: string, sizeMm: number, viewScale: number) {
   const h = sizeMm * viewScale;
-  const w = Math.max(h * 0.75, text.length * sizeMm * 0.74 * viewScale);
+  // Never narrower than the words print: wide letters and quote marks outrun a per-letter guess.
+  const w = Math.max(h * 0.75, text.length * sizeMm * 0.74 * viewScale, paperTextWidth(text, sizeMm) * viewScale);
   const padX = 1.2 * viewScale;
   const padY = 0.55 * viewScale;
-  const minX = anchor === "start" ? at.x : anchor === "end" ? at.x - w : at.x - w / 2;
-  return {
-    min: { x: minX - padX, y: at.y - h / 2 - padY },
-    max: { x: minX + w + padX, y: at.y + h / 2 + padY },
-  };
+  return { w, h, padX, padY };
 }
 
-/** Pick a collision-free world-mm position for a part's default mark outside its symbol bounds. */
+function worldTextBox(at: Vec2, text: string, sizeMm: number, viewScale: number, anchor: "start" | "middle" | "end" = "middle", rotationDeg = 0): PartLabelBox {
+  const { w, h, padX, padY } = worldTextMetrics(text, sizeMm, viewScale);
+  const x0 = (anchor === "start" ? 0 : anchor === "end" ? -w : -w / 2) - padX;
+  const x1 = x0 + w + 2 * padX;
+  const y0 = -h / 2 - padY;
+  const y1 = h / 2 + padY;
+  if (!rotationDeg) {
+    return {
+      min: { x: at.x + x0, y: at.y + y0 },
+      max: { x: at.x + x1, y: at.y + y1 },
+    };
+  }
+  const rad = (rotationDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [lx, ly] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as const) {
+    const wx = at.x + lx * c - ly * s;
+    const wy = at.y + lx * s + ly * c;
+    if (wx < minX) minX = wx;
+    if (wy < minY) minY = wy;
+    if (wx > maxX) maxX = wx;
+    if (wy > maxY) maxY = wy;
+  }
+  return { min: { x: minX, y: minY }, max: { x: maxX, y: maxY } };
+}
+
+/** Rings (in multiples of the 1.8 mm paper gap) a mark tries beside its symbol, and further off on a leader when none of those is clear. */
+const MARK_NEAR_RINGS = [1, 2.1, 3.2] as const;
+const MARK_NEAR_RINGS_UNDER_RUNS = [1, 2.1, 3.2, 4.5, 6] as const;
+const MARK_LEADER_RINGS = [5, 7.5, 10] as const;
+/** Paper mm between a mark's box and its symbol past which the mark draws a leader to it. */
+const MARK_LEADER_GAP_MM = 3;
+
+/**
+ * Where a part's automatic mark goes (world mm, its centre) and whether it
+ * needs a leader back to its part. The first spot beside the symbol clear of
+ * every symbol, wall and printed word in `taken` (other marks, placed tags,
+ * size labels, room names) and of the runs printed over marks wins. With none,
+ * the mark moves further off on a leader to the first clear spot there; only
+ * then does it settle under a run, and as a last resort it takes the first
+ * spot that covers no other words (a symbol or wall line at worst), never
+ * another tag when a spot without one exists. An in-line part a foot or two
+ * up a run from the terminal it serves crowds both marks into the same few
+ * spots; this keeps the second off the first.
+ */
 function placePartMark(
   part: PartInstance,
   mark: string,
@@ -1258,7 +1618,9 @@ function placePartMark(
   taken: PartLabelStore | undefined,
   hasCenterText: boolean,
   markSizeMm = MARK_SIZE_MM,
-): Vec2 {
+  coveringRuns?: PartLabelIndex,
+  fits?: DrawPartSymbolOptions["markFits"],
+) {
   const textH = markSizeMm * viewScale;
   const textW = Math.max(textH * 0.75, mark.length * markSizeMm * 0.72 * viewScale);
   const gap = 1.8 * viewScale;
@@ -1269,29 +1631,18 @@ function placePartMark(
   const bh = box.max.y - box.min.y;
   // Large parts with empty interior (e.g. wide boxes) can keep their mark centered when clear.
   const canCenter = !hasCenterText && bw >= textW * 1.6 && bh >= textH * 2.2;
-  const candidates: Vec2[] = [];
-  if (canCenter) candidates.push({ x: cx, y: cy });
   // Prefer the room-facing side (+Y in part local coordinates) first so wall-mounted devices never stamp marks onto their host wall.
   const normal = sub(partToWorld(part, { x: 0, y: 1 }), part.position);
   const nLen = Math.hypot(normal.x, normal.y) || 1;
   const nx = normal.x / nLen;
   const ny = normal.y / nLen;
-  for (const ring of [1, 2.1, 3.2]) {
-    const dx = textW / 2 + gap * ring;
-    const dy = textH / 2 + gap * ring;
-    const roomSide: Vec2 = {
-      x: cx + nx * (bw / 2 + dx) + (Math.abs(nx) < 0.2 ? 0 : 0),
-      y: cy + ny * (bh / 2 + dy),
-    };
-    const roomDiagR: Vec2 = {
-      x: roomSide.x + (Math.abs(ny) > 0.5 ? dx * 0.7 : 0),
-      y: roomSide.y + (Math.abs(nx) > 0.5 ? dy * 0.8 : 0),
-    };
-    const roomDiagL: Vec2 = {
-      x: roomSide.x - (Math.abs(ny) > 0.5 ? dx * 0.7 : 0),
-      y: roomSide.y - (Math.abs(nx) > 0.5 ? dy * 0.8 : 0),
-    };
-    candidates.push(
+  const ring = (k: number): Vec2[] => {
+    const dx = textW / 2 + gap * k;
+    const dy = textH / 2 + gap * k;
+    const roomSide: Vec2 = { x: cx + nx * (bw / 2 + dx), y: cy + ny * (bh / 2 + dy) };
+    const roomDiagR: Vec2 = { x: roomSide.x + (Math.abs(ny) > 0.5 ? dx * 0.7 : 0), y: roomSide.y + (Math.abs(nx) > 0.5 ? dy * 0.8 : 0) };
+    const roomDiagL: Vec2 = { x: roomSide.x - (Math.abs(ny) > 0.5 ? dx * 0.7 : 0), y: roomSide.y - (Math.abs(nx) > 0.5 ? dy * 0.8 : 0) };
+    return [
       roomSide,
       roomDiagR,
       roomDiagL,
@@ -1303,19 +1654,52 @@ function placePartMark(
       { x: box.max.x + dx * 0.85, y: box.min.y - dy * 0.75 }, // bottom-right
       { x: box.min.x - dx * 0.85, y: box.max.y + dy * 0.75 }, // top-left
       { x: box.min.x - dx * 0.85, y: box.min.y - dy * 0.75 }, // bottom-left
-    );
-  }
-  if (!taken) return candidates[0] ?? part.position;
-  for (const at of candidates) {
-    const tb = worldTextBox(at, mark, markSizeMm, viewScale);
-    if (!overlapsLabelStore(taken, tb)) {
-      addLabelBox(taken, tb);
-      return at;
+    ];
+  };
+  // Measure once per mark, even when a crowded view needs every ring.
+  const { w: width, padX, padY } = worldTextMetrics(mark, markSizeMm, viewScale);
+  const halfW = width / 2 + padX;
+  const halfH = textH / 2 + padY;
+  const own = bounds ?? { min: part.position, max: part.position };
+  type Candidate = { at: Vec2; baseline: Vec2; head: PartLabelBox; leader?: readonly [Vec2, Vec2] };
+  let best: Candidate | undefined;
+  let bestCost = Infinity;
+  const near = coveringRuns ? MARK_NEAR_RINGS_UNDER_RUNS : MARK_NEAR_RINGS;
+  const rings = canCenter ? [0, ...near, ...MARK_LEADER_RINGS] : [...near, ...MARK_LEADER_RINGS];
+  search: for (const k of rings) {
+    for (const at of k ? ring(k) : [{ x: cx, y: cy }]) {
+      const baseline = { x: at.x, y: at.y - textH * 0.35 };
+      if (fits && !fits(baseline, mark, markSizeMm, width)) continue;
+      const head = { min: { x: at.x - halfW, y: at.y - halfH }, max: { x: at.x + halfW, y: at.y + halfH } };
+      // Prefer unobstructed text to a spot under a run, then linework, then words.
+      // Even ranks leave a tie-break for a leader that crosses text.
+      let cost = 0;
+      if (taken && overlapsLabelStore(taken, head)) cost = overlapsWordsInStore(taken, head) ? 6 : 4;
+      else if (coveringRuns?.overlaps(head)) cost = 2;
+      if (cost >= bestCost) continue;
+      const tail = nearestOnBox(own, at);
+      const start = nearestOnBox(head, tail);
+      const leader = k >= MARK_LEADER_RINGS[0] || Math.hypot(start.x - tail.x, start.y - tail.y) > MARK_LEADER_GAP_MM * viewScale
+        ? [start, tail] as const : undefined;
+      // Of equally clear heads prefer one whose leader doesn't strike through another label.
+      const crosses = leader && taken && overlapsWordsInStore(taken, {
+        min: { x: Math.min(start.x, tail.x), y: Math.min(start.y, tail.y) },
+        max: { x: Math.max(start.x, tail.x), y: Math.max(start.y, tail.y) },
+      }, leader);
+      const score = cost + (crosses ? 1 : 0);
+      if (score >= bestCost) continue;
+      best = { at, baseline, head, leader };
+      bestCost = score;
+      if (score === 0) break search;
     }
   }
-  const fallback = candidates[0] ?? part.position;
-  addLabelBox(taken, worldTextBox(fallback, mark, markSizeMm, viewScale));
-  return fallback;
+  if (best) addLabelBox(taken, asWords(best.head));
+  return best;
+}
+
+/** The point of `box` nearest to `p`. */
+function nearestOnBox(box: PartLabelBox, p: Vec2): Vec2 {
+  return { x: Math.max(box.min.x, Math.min(box.max.x, p.x)), y: Math.max(box.min.y, Math.min(box.max.y, p.y)) };
 }
 
 /**
@@ -1334,10 +1718,10 @@ export function drawPartSymbol(
 ): void {
   const viewScale = opts.scale ?? DEFAULT_SYMBOL_SCALE;
   const symScale = opts.symbolScale ?? 1;
-  const resolved = resolvePartPlan(model, part, planSymbol, detail, viewScale, symScale);
+  const resolved = opts.resolvedPlan === undefined ? resolvePartPlan(model, part, planSymbol, detail, viewScale, symScale) : opts.resolvedPlan;
   if (!resolved) return;
   const w = (q: Vec2) => partToWorld(part, q);
-  if (resolved.planDisplay === "model" || resolved.planDisplay === "both") drawPartModelPlan(model, part, line);
+  if (resolved.planDisplay === "model" || resolved.planDisplay === "both") drawPartModelPlan(model, part, line, detail);
   const symbols = resolved.symbols;
   const fill = opts.fill;
   const bb = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -1446,34 +1830,48 @@ export function drawPartSymbol(
       case "text": {
         const baseAt = w(s.at);
         const uScale = s.units === "paper" ? viewScale * symScale : 1;
+        const withPart = s.orientation === "with_part";
+        const rotDeg = withPart ? part.rotationDeg : 0;
         let anchor = s.anchor;
         let rawAt = baseAt;
         if (s.uprightOffset) {
-          let ox = s.uprightOffset[0];
-          const oy = s.uprightOffset[1];
-          // When a wall-mounted part faces -X (mounted on an east/right wall), a positive
-          // start-anchored uprightOffset (+X) would push the label back into the host wall;
-          // mirror it to the room-facing side (-X, end-anchored) so labels stay clear of walls.
-          const normal = sub(w({ x: 0, y: 1 }), part.position);
-          if (anchor === "start" && ox > 0 && normal.x < -0.5) {
-            ox = -ox;
-            anchor = "end";
-          } else if (anchor === "end" && ox < 0 && normal.x > 0.5) {
-            ox = -ox;
-            anchor = "start";
+          if (withPart) {
+            rawAt = w({ x: s.at.x + s.uprightOffset[0] * uScale, y: s.at.y + s.uprightOffset[1] * uScale });
+          } else {
+            let ox = s.uprightOffset[0];
+            const oy = s.uprightOffset[1];
+            // When a wall-mounted part faces -X (mounted on an east/right wall), a positive
+            // start-anchored uprightOffset (+X) would push the label back into the host wall;
+            // mirror it to the room-facing side (-X, end-anchored) so labels stay clear of walls.
+            const normal = sub(w({ x: 0, y: 1 }), part.position);
+            if (anchor === "start" && ox > 0 && normal.x < -0.5) {
+              ox = -ox;
+              anchor = "end";
+            } else if (anchor === "end" && ox < 0 && normal.x > 0.5) {
+              ox = -ox;
+              anchor = "start";
+            }
+            rawAt = { x: baseAt.x + ox * uScale, y: baseAt.y + oy * uScale };
           }
-          rawAt = { x: baseAt.x + ox * uScale, y: baseAt.y + oy * uScale };
         }
         // Paper-space symbols plot at fixed paper mm (`heightMm * symScale`); model-space symbols plot
         // proportionally to their geometry (`heightMm / viewScale`, already scaled by `minPaperMm` boost in `part-outline.ts`).
         const sizeMm = s.units === "paper" ? s.heightMm * symScale : Math.max(0.65, Math.min(4.5, s.heightMm / viewScale));
-        // SVG/PDF text `y` is the baseline; shift down by 0.35em (negative world Y) so centered glyphs ("S", "J", "OS") sit dead-center.
-        const at = { x: rawAt.x, y: rawAt.y - sizeMm * 0.35 * viewScale };
-        text(at, s.text, sizeMm, anchor, s.mask ? { mask: true } : undefined);
-        const tb = worldTextBox(rawAt, s.text, sizeMm, viewScale, anchor ?? "middle");
+        // SVG/PDF text `y` is the baseline; shift down by 0.35em along local -Y so centered glyphs sit dead-center.
+        const shift = sizeMm * 0.35 * viewScale;
+        const rad = (rotDeg * Math.PI) / 180;
+        const at = withPart && rotDeg
+          ? { x: rawAt.x + Math.sin(rad) * shift, y: rawAt.y - Math.cos(rad) * shift }
+          : { x: rawAt.x, y: rawAt.y - shift };
+        const style: TextDrawStyle | undefined =
+          s.mask || rotDeg
+            ? { ...(s.mask ? { mask: true } : {}), ...(rotDeg ? { rotationDeg: rotDeg } : {}) }
+            : undefined;
+        text(at, s.text, sizeMm, anchor, style);
+        const tb = worldTextBox(rawAt, s.text, sizeMm, viewScale, anchor ?? "middle", rotDeg);
         growBox(bb, tb.min);
         growBox(bb, tb.max);
-        addLabelBox(opts.takenBoxes, tb);
+        addLabelBox(opts.takenBoxes, asWords(tb));
         if (Math.hypot(s.at.x, s.at.y) < 1e-3) hasCenterText = true;
         break;
       }
@@ -1491,24 +1889,26 @@ export function drawPartSymbol(
     const markStyle = resolveTextStyle(model, "part_mark");
     const markText = markStyle?.uppercase ? rawMark.toUpperCase() : rawMark;
     const markSize = markStyle?.textSizeMm ?? MARK_SIZE_MM;
-    const markAt = placePartMark(part, markText, symbolBox, viewScale, opts.takenBoxes, hasCenterText, markSize);
-    // Center the mark vertically on markAt (SVG/PDF text y is baseline).
-    text(
-      { x: markAt.x, y: markAt.y - markSize * 0.35 * viewScale },
-      markText,
-      markSize,
-      "middle",
-      markStyle
-        ? {
-            mask: markStyle.mask,
-            bold: markStyle.bold,
-            italic: markStyle.italic,
-            fontFamily: markStyle.fontFamily,
-            color: markStyle.color,
-          }
-        : undefined,
-    );
-    opts.onMarkPlaced?.({ partId: part.id, text: markText, at: markAt, sizeMm: markSize });
+    const placed = placePartMark(part, markText, symbolBox, viewScale, opts.takenBoxes, hasCenterText, markSize, opts.coveringRuns, opts.markFits);
+    if (placed) {
+      if (placed.leader) line(...placed.leader, "thin");
+      text(
+        placed.baseline,
+        markText,
+        markSize,
+        "middle",
+        markStyle
+          ? {
+              mask: markStyle.mask,
+              bold: markStyle.bold,
+              italic: markStyle.italic,
+              fontFamily: markStyle.fontFamily,
+              color: markStyle.color,
+            }
+          : undefined,
+      );
+      opts.onMarkPlaced?.({ partId: part.id, text: markText, at: placed.at, sizeMm: markSize });
+    }
   }
   if (!opts.skipClearances) drawPartClearances(model, part, line, text, viewScale, opts.takenBoxes);
 }
@@ -1551,12 +1951,18 @@ function wrapClearanceText(label: string, maxWorldW: number, fontMm: number, vie
   return lines;
 }
 
+/** Where else in its zone a clearance note may go, as fractions of the room around it: nearest the middle first. */
+const CLEARANCE_LABEL_SHIFTS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0.5], [0, -0.5], [0.5, 0], [-0.5, 0], [0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1],
+];
+
 function drawClearanceLabel(
   label: string,
-  candidates: ReadonlyArray<{ readonly mid: Vec2; readonly w: number; readonly h: number }>,
+  candidates: ReadonlyArray<{ readonly mid: Vec2; readonly w: number; readonly h: number; readonly along?: Vec2 }>,
   text: TextFn,
   viewScale: number,
   takenBoxes?: PartLabelStore,
+  coveringRuns?: PartLabelIndex,
 ): void {
   const short = compactClearanceLabel(label);
   const textsToTry = short !== label ? [label, short] : [label];
@@ -1578,19 +1984,32 @@ function drawClearanceLabel(
       const totalH = (lines.length - 1) * stepWorld;
       const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), "");
       const baseBox = worldTextBox(cand.mid, longest, fontMm, viewScale);
-      const fullBox: PartLabelBox = {
-        min: { x: baseBox.min.x, y: cand.mid.y - (totalH + fontMm * viewScale) / 2 },
-        max: { x: baseBox.max.x, y: cand.mid.y + (totalH + fontMm * viewScale) / 2 },
-      };
+      const halfW = (baseBox.max.x - baseBox.min.x) / 2;
+      const halfH = (totalH + fontMm * viewScale) / 2;
+      const boxAt = (c: Vec2): PartLabelBox => ({ min: { x: c.x - halfW, y: c.y - halfH }, max: { x: c.x + halfW, y: c.y + halfH } });
       // Never draw clearance text over an existing equipment mark or symbol.
-      if (takenBoxes && overlapsLabelStore(takenBoxes, fullBox)) continue;
+      const clear = (c: Vec2) => !takenBoxes || !overlapsLabelStore(takenBoxes, boxAt(c));
+      let mid = cand.mid;
+      if (coveringRuns?.overlaps(boxAt(mid))) {
+        // A run prints over the middle of the zone: use another spot inside it when one is clear.
+        const u = cand.along ?? { x: 1, y: 0 };
+        const reachU = Math.max(0, cand.w * 0.47 - halfW);
+        const reachV = Math.max(0, cand.h * 0.45 - halfH);
+        const moved = CLEARANCE_LABEL_SHIFTS.map(([a, b]) => ({
+          x: cand.mid.x + u.x * a * reachU - u.y * b * reachV,
+          y: cand.mid.y + u.y * a * reachU + u.x * b * reachV,
+        })).find((c) => clear(c) && !coveringRuns.overlaps(boxAt(c)));
+        if (moved) mid = moved;
+      }
+      if (!clear(mid)) continue;
+      const fullBox = boxAt(mid);
 
       const baselineShift = fontMm * 0.35 * viewScale;
       for (let i = 0; i < lines.length; i++) {
-        const p: Vec2 = { x: cand.mid.x, y: cand.mid.y + totalH / 2 - i * stepWorld - baselineShift };
+        const p: Vec2 = { x: mid.x, y: mid.y + totalH / 2 - i * stepWorld - baselineShift };
         text(p, lines[i]!, fontMm, "middle");
       }
-      addLabelBox(takenBoxes, fullBox);
+      addLabelBox(takenBoxes, asWords(fullBox));
       return;
     }
   }
@@ -1608,6 +2027,7 @@ export function drawPartClearancesBatch(
   zones: readonly BatchedClearanceZone[],
   viewScale = DEFAULT_SYMBOL_SCALE,
   takenBoxes?: PartLabelStore,
+  coveringRuns?: PartLabelIndex,
 ): void {
   if (zones.length === 0) return;
   const MERGE_TOL_MM = 50;
@@ -1683,7 +2103,7 @@ export function drawPartClearancesBatch(
         const zoneW = Math.max(1, Math.max(...xs) - Math.min(...xs));
         const zoneH = Math.max(1, Math.max(...ys) - Math.min(...ys));
         const mid: Vec2 = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
-        drawClearanceLabel(rep.label, [{ mid, w: zoneW, h: zoneH }], rep.zone.text, viewScale, takenBoxes);
+        drawClearanceLabel(rep.label, [{ mid, w: zoneW, h: zoneH }], rep.zone.text, viewScale, takenBoxes, coveringRuns);
         continue;
       }
 
@@ -1749,16 +2169,16 @@ export function drawPartClearancesBatch(
       }
       // Pick candidate interior positions inside the merged polygon's largest filled sub-rectangles
       // (never in the empty notch of an L-shaped merged clearance), largest first.
-      const labelCands: Array<{ readonly mid: Vec2; readonly w: number; readonly h: number; readonly area: number }> = [];
+      const labelCands: Array<{ readonly mid: Vec2; readonly w: number; readonly h: number; readonly area: number; readonly along: Vec2 }> = [];
       for (const b of cluster) {
         const w = Math.max(1, b.maxU - b.minU);
         const h = Math.max(1, b.maxV - b.minV);
         const cx = (b.minU + b.maxU) / 2;
         const cy = (b.minV + b.maxV) / 2;
-        labelCands.push({ mid: toWorld(cx, cy), w, h, area: w * h });
+        labelCands.push({ mid: toWorld(cx, cy), w, h, area: w * h, along: { x: cos, y: sin } });
       }
       labelCands.sort((a, b) => b.area - a.area);
-      drawClearanceLabel(rep.label, labelCands, rep.zone.text, viewScale, takenBoxes);
+      drawClearanceLabel(rep.label, labelCands, rep.zone.text, viewScale, takenBoxes, coveringRuns);
     }
   }
 }

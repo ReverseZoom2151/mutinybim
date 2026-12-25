@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import { computeGanttSchedule, constructionStages, organizationOf, sha256HexOf, stageMembersOf, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { mapConstructionActivities } from "@permitzip/bim-kernel/schedules";
 
@@ -254,7 +255,6 @@ export function activityMapShowcaseCommands(model: ModelState): readonly Command
   const report = mapConstructionActivities(model, { activitySource, mappingSource, activities, links });
   const stageWindow = new Map<string, string>(constructionStages(model.elements).map((s) => [String(s.id), `${s.stage.plannedStart ?? "TBD"} -> ${s.stage.plannedFinish ?? "TBD"}`]));
   const sheetId = "sheet-g721-activity-map";
-  const p = (text: string, bold = false) => ({ runs: [{ text, bold }] });
 
   const activityRows = report.activities.flatMap((item) =>
     item.links.length === 0
@@ -282,7 +282,7 @@ export function activityMapShowcaseCommands(model: ModelState): readonly Command
       name: "4D Sequencing — Phase 1 (Site Clearing & Building A)",
       viewType: "floor_plan",
       crop: { min: pt(-48 * FT, -38 * FT), max: pt(96 * FT, 66 * FT) },
-      props: { level: "Level 1", scale: 192, cutHeightMm: 1400, discipline: "architecture" },
+      props: { level: "Level 1", scale: 192, cutHeightMm: 1400, discipline: "architecture", ...CAMPUS_KEY_PLAN },
     },
     {
       type: "create_view",
@@ -290,7 +290,7 @@ export function activityMapShowcaseCommands(model: ModelState): readonly Command
       name: "4D Sequencing — Phase 2 (Building B Data Center & Yard)",
       viewType: "floor_plan",
       crop: { min: pt(104 * FT, -14 * FT), max: pt(244 * FT, 98 * FT) },
-      props: { level: "Level 1", scale: 192, cutHeightMm: 3400, discipline: "architecture" },
+      props: { level: "Level 1", scale: 192, cutHeightMm: 3400, discipline: "architecture", ...CAMPUS_KEY_PLAN },
     },
     { type: "create_sheet", sheetId, number: "G-721", name: "CAMPUS 4D SEQUENCING & GANTT SCHEDULE", discipline: "general", group: "Coordination", sortOrder: 721 },
     { type: "place_viewport", viewportId: "vp-4d-phase1", sheetId, viewId: "view-4d-phase1", center: { x: 215, y: 175 } },
@@ -298,21 +298,23 @@ export function activityMapShowcaseCommands(model: ModelState): readonly Command
 
     // Left lower half: structured 4D Master Schedule & Staged QTO tables
     {
-      type: "create_text_note",
+      type: "add_field_block",
       itemId: "note-g721-activity-map",
-      ownerId: sheetId,
+      sheetId,
       at: { x: 40, y: 300 },
-      width: 332,
       textSize: 2.1,
-      paragraphs: [
-        p("CAMPUS 4D SCHEDULE & NATIVE MODEL STAGE MAP", true),
-        p("Schedule Activity | Type | Linked Stage | Planned Window | Quantity Basis"),
-        ...activityRows.map((row) => p(row)),
-        p("Section: Native Model Stage Quantity Breakdown"),
-        p("Stage ID | Stage Name | Members | Key Staged Quantities"),
-        ...stageRows.map((row) => p(row)),
-        p(`INFO: Open Manage -> Construction stages in the editor for the interactive 4D Gantt timeline and phase linkage.`),
-      ],
+      block: {
+        title: "CAMPUS 4D SCHEDULE & NATIVE MODEL STAGE MAP",
+        graphics: { maxWidthMm: 220 },
+        template: [
+          "Schedule Activity | Type | Linked Stage | Planned Window | Quantity Basis",
+          ...activityRows,
+          "Section: Native Model Stage Quantity Breakdown",
+          "Stage ID | Stage Name | Members | Key Staged Quantities",
+          ...stageRows,
+          `INFO: Open Manage -> Construction stages in the editor for the interactive 4D Gantt timeline and phase linkage.`,
+        ].join("\n"),
+      },
     },
 
     // Right lower half: native vector 4D Gantt Bar Chart!

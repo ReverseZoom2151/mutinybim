@@ -1,5 +1,6 @@
-import { elementsOfKind, hostVoidsOf, nextStoryLevel, type BimElement, type ElementKindItem, type FacePair, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
-import { RAILING_KIND_ROW } from "./railing";
+import { areaConvexPieces, elementsOfKind, isConvexRing, nextStoryLevel, planHostHoles, planRings, pointInOutline, segmentSpansInOutline, signedPolygonArea, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidContext, type KindSolidShape, type PlanGraphic, type SectionGraphic, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { creationOnlyValueRefusal } from "./creation-only";
+import { SLOPE_ZONE_KEY_PREFIX, isSlopeZoneKey, parseSlopeZones, slopeZoneValues, storedZones, translatedZones, zoneBlocks, zonedRiseAt, zonePlane, type RoofSlopeZone } from "./roof-zones";
 
 /**
  * The Architecture add-on's own kinds: roofs and stairs.
@@ -12,10 +13,11 @@ import { RAILING_KIND_ROW } from "./railing";
  *   level, rising to the level above; risers and treads come from the
  *   level-to-level height (or the risers asked for).
  *
- * A roof's slope is one plane rising from its low edge (`roofPlane`); its
+ * A roof's slope is one plane rising from its low edge (`roofPlane`), or one
+ * plane per slope zone (`roof-zones.ts`) for a roof that falls to drains; its
  * body is drawn pitched and its faces are offered to walls run to its
- * underside (`kernel.surface_face`). A footprint is drawn as its convex hull
- * when cut.
+ * underside (`kernel.surface_face`). Native openings and hosted voids cut the
+ * actual plan footprint, including concave edges.
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -42,12 +44,17 @@ export interface RoofRecord {
   readonly kind: typeof ROOF_KIND;
   readonly levelId: string;
   readonly outline: readonly Vec2[];
+  readonly holes?: readonly (readonly Vec2[])[];
+  /** The shared roof type (`element_type` for `architecture.roof`) it takes its thickness and assembly values from. */
+  readonly typeId?: string;
   readonly thicknessMm: number;
   /** Bottom above the level, mm. */
   readonly baseOffsetMm: number;
   /** Roof form: flat, single-slope shed, two-slope gable, or four-slope hip. */
   readonly form?: RoofForm;
   readonly slope?: RoofSlope;
+  /** Slope zones that tile the outline, each with its own plane (`roof-zones.ts`). When present, form and slope are absent. */
+  readonly zones?: readonly RoofSlopeZone[];
 }
 
 export type StairForm = "straight" | "l_shape" | "u_shape";
@@ -59,6 +66,8 @@ export interface StairRecord {
   readonly levelId: string;
   /** The level it rises to. Absent: the next level up. */
   readonly topLevelId?: string;
+  /** Intended walking surface at the last flight's exit. Independent of rise and run. */
+  readonly arrivalSlabId?: string;
   /** Foot of the run and the top nosing line's centre, in plan (for L/U stairs: foot and direction of Flight 1). */
   readonly start: Vec2;
   readonly end: Vec2;
@@ -93,6 +102,17 @@ export interface StairFlightLayout {
   readonly treadMm: number;
 }
 
+/** The walking surface of one tread in the resolved flight. Shared by the solid and import fidelity check. */
+export function stairTread(f: StairFlightLayout, index: number): { readonly outline: readonly Vec2[]; readonly zTop: number } {
+  const at = (d: number, side: number): Vec2 => ({
+    x: f.start.x + f.u.x * d + f.n.x * (f.widthMm / 2) * side,
+    y: f.start.y + f.u.y * d + f.n.y * (f.widthMm / 2) * side,
+  });
+  const a = index * f.treadMm;
+  const b = (index + 1) * f.treadMm;
+  return { outline: [at(a, 1), at(b, 1), at(b, -1), at(a, -1)], zTop: f.z0 + (index + 1) * f.riserMm };
+}
+
 export interface StairLandingLayout {
   readonly outline: readonly Vec2[];
   readonly zTop: number;
@@ -122,12 +142,15 @@ const ROOF_FORM_SET = new Set<string>(["flat", "shed", "gable", "hip"]);
 /** A stored record as a roof, or null when it isn't one in this shape (kept as stored). */
 export function asRoof(el: BimElement): RoofRecord | null {
   const r: Record<string, unknown> = { ...el };
-  if (r.kind !== ROOF_KIND || typeof r.levelId !== "string" || !Array.isArray(r.outline) || !r.outline.every(isVec) || num(r.thicknessMm) === null) return null;
+  if (r.kind !== ROOF_KIND || typeof r.levelId !== "string" || !Array.isArray(r.outline) || num(r.thicknessMm) === null) return null;
+  const rings = planRings(el);
+  if (!rings) return null;
   const slope = r.slope;
   const okSlope = typeof slope === "object" && slope !== null && num((slope as { directionDeg?: unknown }).directionDeg) !== null && num((slope as { rise?: unknown }).rise) !== null;
   const rawForm = typeof r.form === "string" ? r.form.toLowerCase() : undefined;
   const form = rawForm && ROOF_FORM_SET.has(rawForm) ? (rawForm as RoofForm) : undefined;
-  return { id: el.id, kind: ROOF_KIND, levelId: r.levelId, outline: r.outline, thicknessMm: num(r.thicknessMm) ?? 0, baseOffsetMm: num(r.baseOffsetMm) ?? 0, ...(form ? { form } : {}), ...(okSlope ? { slope: slope as RoofSlope } : {}) };
+  const zones = storedZones(r.zones);
+  return { id: el.id, kind: ROOF_KIND, levelId: r.levelId, outline: rings.outline, ...(rings.holes.length ? { holes: rings.holes } : {}), ...(typeof r.typeId === "string" ? { typeId: r.typeId } : {}), thicknessMm: num(r.thicknessMm) ?? 0, baseOffsetMm: num(r.baseOffsetMm) ?? 0, ...(form ? { form } : {}), ...(okSlope ? { slope: slope as RoofSlope } : {}), ...(zones ? { zones } : {}) };
 }
 
 /** A stored record as a stair, or null. */
@@ -135,6 +158,7 @@ export function asStair(el: BimElement): StairRecord | null {
   const r: Record<string, unknown> = { ...el };
   if (r.kind !== STAIR_KIND || typeof r.levelId !== "string" || !isVec(r.start) || !isVec(r.end) || num(r.widthMm) === null) return null;
   const vals = typeof r.values === "object" && r.values !== null ? (r.values as Record<string, unknown>) : undefined;
+  const arrivalSlabId = vals?.["architecture.arrival_slab"];
   const risers = num(vals?.["architecture.risers"]) ?? num(r.risers);
   const flight1Risers = num(vals?.["architecture.flight1_risers"]) ?? num(r.flight1Risers);
   const rawForm = typeof vals?.["architecture.stair_form"] === "string" ? String(vals["architecture.stair_form"]).toLowerCase() : typeof r.form === "string" ? r.form.toLowerCase() : undefined;
@@ -151,6 +175,7 @@ export function asStair(el: BimElement): StairRecord | null {
     end: r.end,
     widthMm: num(r.widthMm) ?? 0,
     ...(typeof r.topLevelId === "string" ? { topLevelId: r.topLevelId } : {}),
+    ...(typeof arrivalSlabId === "string" ? { arrivalSlabId } : {}),
     ...(risers !== null && risers >= 2 ? { risers: Math.round(risers) } : {}),
     ...(flight1Risers !== null && flight1Risers >= 2 ? { flight1Risers: Math.round(flight1Risers) } : {}),
     ...(form ? { form } : {}),
@@ -323,6 +348,125 @@ export function stairLayout(s: StairRecord, g: StairGeometry, z0: number): Stair
 
 // ── geometry ────────────────────────────────────────────────────────────────
 
+/** The same native accessory blocks for the viewer and read-only coordination;
+ * the IFC body intentionally stays with its normal treads, risers and landings. */
+function stairDisplaySupplement(el: BimElement, ctx: KindSolidContext): KindSolidShape | null {
+  const raw: Record<string, unknown> = { ...el };
+  const values = typeof raw.values === "object" && raw.values !== null ? raw.values as Record<string, unknown> : undefined;
+  const specified = (key: string, legacy: string): unknown => values?.[key] ?? raw[legacy];
+  const supported = (v: unknown, choices: ReadonlySet<string>) => v === undefined || typeof v === "string" && choices.has(v.toLowerCase());
+  const nonnegative = (v: unknown) => v === undefined || typeof v === "number" && Number.isFinite(v) && v >= 0;
+  const count = (v: unknown) => v === undefined || typeof v === "number" && Number.isInteger(v) && v >= 2 && v <= 10000;
+  // The viewer historically drew a default rail from legacy values. Only a
+  // complete-geometry caller refuses unknown or invalid authored inputs.
+  if (ctx.whole && (!supported(specified("architecture.stair_form","form"), STAIR_FORM_SET) ||
+    !supported(specified("architecture.stair_turn","turn"), STAIR_TURN_SET) ||
+    !nonnegative(specified("architecture.landing_depth_mm","landingDepthMm")) ||
+    !nonnegative(specified("architecture.well_gap_mm","wellGapMm")) ||
+    !count(specified("architecture.risers","risers")) || !count(specified("architecture.flight1_risers","flight1Risers")))) return null;
+  const stair = asStair(el);
+  if (!stair) return null;
+  const string = (key: string, field: string, fallback: string): string =>
+    (typeof values?.[key] === "string" ? String(values[key]) : typeof raw[field] === "string" ? String(raw[field]) : fallback).toLowerCase();
+  const number = (key: string, field: string) => typeof values?.[key] === "number" ? Number(values[key]) : typeof raw[field] === "number" ? Number(raw[field]) : undefined;
+  const form = string("architecture.stair_form","form","straight");
+  const risers = number("architecture.risers","risers");
+  const flight1 = number("architecture.flight1_risers","flight1Risers");
+  const landingDepthMm = number("architecture.landing_depth_mm","landingDepthMm");
+  const wellGapMm = number("architecture.well_gap_mm","wellGapMm");
+  const {landingDepthMm:_landing,wellGapMm:_gap,risers:_risers,flight1Risers:_flight,...base} = stair;
+  const display: StairRecord = {...base, form:form==="straight"||form==="l_shape"?form:"u_shape",
+    turn:string("architecture.stair_turn","turn","right")==="left"?"left":"right",
+    ...(risers!==undefined && risers>=2?{risers:Math.round(risers)}:{}),
+    ...(flight1!==undefined && flight1>=2?{flight1Risers:Math.round(flight1)}:{}),
+    ...(landingDepthMm!==undefined && (form!=="straight" || landingDepthMm>0)?{landingDepthMm}:{}),
+    ...(wellGapMm!==undefined?{wellGapMm}:{}),
+  };
+  const geom = stairGeometry(display, ctx.elements);
+  if (!geom || geom.runMm < 100) return null;
+  const floor = elevationOf(ctx.elements, stair.levelId);
+  if (floor === null) return null;
+  if (ctx.whole && (!(stair.widthMm > 0 && geom.risers <= 10000) ||
+    ![geom.runMm, geom.heightMm, stair.widthMm, floor].every(Number.isFinite))) return null;
+  const layout = stairLayout(display, geom, floor);
+  const railEdges = layout.landings.flatMap((land) => {
+    // Preserve the straight resting landing edges' original orientation for post placement.
+    const [a,b,c,d] = land.outline;
+    const edges = layout.form === "straight" && a && b && c && d ? [[a,d],[b,c]] as const : land.openEdges;
+    return edges.map(([a,b]) => ({a,b,z:land.zTop}));
+  });
+
+  const railH = 915; // 36" code handrail height
+  const barHalf = 18;
+  const blocks: Array<Extract<KindSolidShape,{form:"prisms"}>["blocks"][number]> = [];
+
+  for (const f of layout.flights) {
+    const halfW = f.widthMm / 2;
+    const fRise = f.z1 - f.z0;
+    const pitch = fRise / Math.max(1, f.runMm);
+    const tilt = { at: f.start, rise: { x: f.u.x * pitch, y: f.u.y * pitch } };
+    const railW = Math.min(36 / Math.max(1, halfW), 0.09);
+    const at = (d: number, side: number): Vec2 => ({
+      x: f.start.x + f.u.x * d + f.n.x * halfW * side,
+      y: f.start.y + f.u.y * d + f.n.y * halfW * side,
+    });
+    // Close the top riser solidly up to f.z1 in 3D (flush with the landing / upper floor slab)
+    // without adding an extra block to the kernel/IFC body so IFC round-trip preserves exact step counts.
+    const capMm = Math.min(60, f.runMm * 0.05);
+    if (capMm > 1) {
+      blocks.push({
+        outline: [at(f.runMm - capMm, 1), at(f.runMm, 1), at(f.runMm, -1), at(f.runMm - capMm, -1)],
+        z0: Math.max(f.z0, f.z1 - 215),
+        z1: f.z1,
+        finishRole: "body",
+      });
+    }
+    for (const side of [-1, 1] as const) {
+      const sOut = side;
+      const sIn = side * (1 - railW * 2);
+      blocks.push({ outline: [at(0, sOut), at(f.runMm, sOut), at(f.runMm, sIn), at(0, sIn)], z0: f.z0 + railH - 42, z1: f.z0 + railH, tilt0: tilt, tilt1: tilt });
+      blocks.push({ outline: [at(0, sOut), at(f.runMm, sOut), at(f.runMm, sIn), at(0, sIn)], z0: f.z0 + railH * 0.52 - 16, z1: f.z0 + railH * 0.52 + 16, tilt0: tilt, tilt1: tilt });
+      const posts = Math.max(3, Math.round(f.runMm / 1100) + 1);
+      const stepDrop = Math.min(200, fRise / Math.max(2, Math.round(f.runMm / 280) + 1));
+      for (let i = 0; i < posts; i++) {
+        const frac = i / (posts - 1);
+        const d0 = Math.max(0, frac * f.runMm - barHalf);
+        const d1 = Math.min(f.runMm, d0 + barHalf * 2);
+        const baseZ = f.z0 + frac * fRise;
+        blocks.push({ outline: [at(d0, sOut), at(d1, sOut), at(d1, sIn), at(d0, sIn)], z0: Math.max(f.z0, baseZ - stepDrop - 20), z1: baseZ + railH - 36 });
+      }
+    }
+  }
+
+  for (const edge of railEdges) {
+    const ex = edge.b.x - edge.a.x;
+    const ey = edge.b.y - edge.a.y;
+    const elen = Math.hypot(ex, ey);
+    if (elen < 40) continue;
+    const eux = ex / elen;
+    const euy = ey / elen;
+    const enx = -euy * barHalf;
+    const eny = eux * barHalf;
+    const rect = (d0: number, d1: number): Vec2[] => [
+      { x: edge.a.x + eux * d0 + enx, y: edge.a.y + euy * d0 + eny },
+      { x: edge.a.x + eux * d1 + enx, y: edge.a.y + euy * d1 + eny },
+      { x: edge.a.x + eux * d1 - enx, y: edge.a.y + euy * d1 - eny },
+      { x: edge.a.x + eux * d0 - enx, y: edge.a.y + euy * d0 - eny },
+    ];
+    blocks.push({ outline: rect(0, elen), z0: edge.z + railH - 42, z1: edge.z + railH });
+    blocks.push({ outline: rect(0, elen), z0: edge.z + railH * 0.52 - 16, z1: edge.z + railH * 0.52 + 16 });
+    const posts = Math.max(2, Math.round(elen / 1100) + 1);
+    for (let i = 0; i < posts; i++) {
+      const d = (i / (posts - 1)) * elen;
+      const d0 = Math.max(0, d - barHalf);
+      const d1 = Math.min(elen, d0 + barHalf * 2);
+      blocks.push({ outline: rect(d0, d1), z0: edge.z - 20, z1: edge.z + railH - 36 });
+    }
+  }
+
+  return blocks.length ? {form:"prisms",blocks,category:"structure",role:"architecture"} : null;
+}
+
 function hull(points: readonly Vec2[]): Vec2[] {
   const p = [...points].sort((a, b) => a.x - b.x || a.y - b.y);
   if (p.length < 3) return p;
@@ -338,26 +482,6 @@ function hull(points: readonly Vec2[]): Vec2[] {
     upper.push(q);
   }
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
-}
-
-/** A convex polygon clipped to `axis` (x or y) between `lo` and `hi`. */
-function clip(poly: readonly Vec2[], axis: "x" | "y", lo: number, hi: number): Vec2[] {
-  const half = (pts: readonly Vec2[], keep: (p: Vec2) => number): Vec2[] => {
-    const out: Vec2[] = [];
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i] as Vec2;
-      const b = pts[(i + 1) % pts.length] as Vec2;
-      const da = keep(a);
-      const db = keep(b);
-      if (da >= 0) out.push(a);
-      if (da >= 0 !== db >= 0) {
-        const t = da / (da - db);
-        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-      }
-    }
-    return out;
-  };
-  return half(half(poly, (p) => p[axis] - lo), (p) => hi - p[axis]);
 }
 
 function area(poly: readonly Vec2[]): number {
@@ -379,43 +503,85 @@ interface Box {
 
 const boxOf = (pts: readonly Vec2[]): Box => ({ x0: Math.min(...pts.map((p) => p.x)), x1: Math.max(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), y1: Math.max(...pts.map((p) => p.y)) });
 
-/** The footprint's hull left in blocks round the voids' boxes: strips across x, each broken in y where a void sits. */
+/** The edit that leaves a roof with these openings and nothing else about it changed: its place, slopes and type stay. */
+export function roofHolesCommand(roof: RoofRecord, holes: readonly (readonly Vec2[])[]): { readonly type: "set_element_placement"; readonly elementId: string; readonly placement: { readonly kind: "area"; readonly levelId: string; readonly outline: Vec2[]; readonly holes: Vec2[][]; readonly offsetMm: 0; readonly vertical: "bottom" } } {
+  return { type: "set_element_placement", elementId: roof.id, placement: { kind: "area", levelId: roof.levelId, outline: [...roof.outline], holes: holes.map((hole) => [...hole]), offsetMm: 0, vertical: "bottom" } };
+}
+
+/** Split the actual footprint round all profiles, without filling re-entrant corners. */
 export function roofBlocks(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[]): Vec2[][] {
-  const fp = hull(outline);
-  if (holes.length === 0) return [fp];
-  const boxes = holes.map(boxOf).sort((a, b) => a.x0 - b.x0);
-  const cuts = [...new Set(boxes.flatMap((b) => [b.x0, b.x1]))].sort((a, b) => a - b);
-  const xs = [-Infinity, ...cuts, Infinity];
-  const out: Vec2[][] = [];
-  for (let i = 0; i < xs.length - 1; i++) {
-    const lo = xs[i] as number;
-    const hi = xs[i + 1] as number;
-    const strip = clip(fp, "x", lo, hi);
-    if (area(strip) < 1e-6) continue;
-    const mid = Number.isFinite(lo) && Number.isFinite(hi) ? (lo + hi) / 2 : Number.isFinite(lo) ? lo + 1 : hi - 1;
-    const inside = boxes.filter((b) => b.x0 < mid && b.x1 > mid).sort((a, b) => a.y0 - b.y0);
-    let y = -Infinity;
-    for (const b of inside) {
-      const piece = clip(strip, "y", y, b.y0);
-      if (area(piece) > 1e-6) out.push(piece);
-      y = Math.max(y, b.y1);
-    }
-    const last = clip(strip, "y", y, Infinity);
-    if (area(last) > 1e-6) out.push(last);
+  if (!holes.length && outline.length >= 3 && isConvexRing(outline)) {
+    return [signedPolygonArea(outline) < 0 ? [...outline].reverse() : [...outline]];
+  }
+  return areaConvexPieces(outline, holes);
+}
+
+/** The stretches of a line that no ring covers. Rings that overlap leave one gap. */
+function outsideRings(a: Vec2, b: Vec2, rings: readonly (readonly Vec2[])[]): (readonly [Vec2, Vec2])[] {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  const covered = rings.flatMap((ring) => segmentSpansInOutline(ring, a, b)).sort((p, q) => p[0] - q[0]);
+  if (!covered.length) return [[a, b]];
+  const at = (d: number): Vec2 => ({ x: a.x + ((b.x - a.x) * d) / len, y: a.y + ((b.y - a.y) * d) / len });
+  const out: (readonly [Vec2, Vec2])[] = [];
+  let from = 0;
+  for (const [s0, s1] of [...covered, [len, len] as const]) {
+    if (s0 - from > 1e-6) out.push([at(from), at(s0)]);
+    from = Math.max(from, s1);
   }
   return out;
 }
 
 const centroid = (pts: readonly Vec2[]): Vec2 => ({ x: pts.reduce((s, p) => s + p.x, 0) / Math.max(1, pts.length), y: pts.reduce((s, p) => s + p.y, 0) / Math.max(1, pts.length) });
 
+/** Where a roof's pitch is written: its middle, or the middle of the largest piece of roof left when that is over an opening. */
+function calloutPoint(outline: readonly Vec2[], holes: readonly (readonly Vec2[])[]): Vec2 {
+  const middle = centroid(outline);
+  if (!holes.some((hole) => pointInOutline(middle, hole))) return middle;
+  const pieces = roofBlocks(outline, holes);
+  return pieces.length ? centroid(pieces.reduce((largest, piece) => (area(piece) > area(largest) ? piece : largest))) : middle;
+}
+
+/** Where a gable or hip roof's pitch is written: on its largest slope, clear of the ridge and hip lines and of the openings. */
+function pitchPoint(r: RoofRecord, holes: readonly (readonly Vec2[])[]): Vec2 {
+  return calloutPoint(roofFacets(r).reduce<readonly Vec2[]>((largest, { outline }) => (area(outline) > area(largest) ? outline : largest), []), holes);
+}
+
+/** A slope arrow from `c` pointing up the slope, with its pitch callout offset behind it (never on the shaft). */
+function slopeArrow(c: Vec2, directionDeg: number, text: string, length = 1200): PlanGraphic[] {
+  const a = (directionDeg * Math.PI) / 180;
+  const dx = Math.cos(a);
+  const dy = Math.sin(a);
+  const tip = { x: c.x + dx * length, y: c.y + dy * length };
+  const nx = -dy;
+  const ny = dx;
+  return [
+    { form: "line", a: c, b: tip, pen: "thin" },
+    { form: "line", a: { x: tip.x - dx * 220 + nx * 130, y: tip.y - dy * 220 + ny * 130 }, b: tip, pen: "thin" },
+    { form: "line", a: { x: tip.x - dx * 220 - nx * 130, y: tip.y - dy * 220 - ny * 130 }, b: tip, pen: "thin" },
+    { form: "text", at: { x: c.x - dx * 380, y: c.y - dy * 380 }, text, heightMm: 2.2, rotationDeg: 0, anchor: "middle" },
+  ];
+}
+
 // ── rows ────────────────────────────────────────────────────────────────────
 
 export const ROOF_KIND_ROW: ElementKindItem = {
   kind: ROOF_KIND,
   label: "Roof",
+  // A roof takes a shared roof type (set_element_type): the type's thickness comes with it.
+  applyTypeSize(el, size) {
+    if (size.thicknessMm === undefined || size.thicknessMm === asRoof(el)?.thicknessMm) return el;
+    return { ...el, thicknessMm: size.thicknessMm } as BimElement;
+  },
   nature: "physical",
+  play: { fields: ["levelId", "outline", "holes", "thicknessMm", "baseOffsetMm", "form", "slope", "zones"] },
   newForOlderPeers: true,
-  shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
+  hiddenAboveCut: true,
+  shape: { fields: [{ name: "levelId", form: "id" }, { name: "outline", form: "points" }, { name: "holes", form: "architecture.rings", optional: true }, { name: "typeId", form: "id", optional: true }, { name: "thicknessMm", form: "number" }, { name: "baseOffsetMm", form: "number", optional: true }, { name: "form", form: "string", optional: true }, { name: "slope", form: "architecture.slope", optional: true }, { name: "zones", form: "architecture.slope_zones", optional: true }], points: (el) => asRoof(el)?.outline ?? [] },
+  validateValues(el, incoming) {
+    const zoneKey = Object.keys(incoming).find((k) => isSlopeZoneKey(k) && incoming[k] !== null);
+    if (zoneKey) return `${zoneKey} is read only when a roof is made, so setting it now would store a value the roof never uses. To change the slope zones, delete the roof and make it again with them`;
+    return creationOnlyValueRefusal(el, incoming, "roof");
+  },
   anchor: (el) => {
     const r = asRoof(el);
     return r ? centroid(r.outline) : null;
@@ -430,61 +596,91 @@ export const ROOF_KIND_ROW: ElementKindItem = {
       const baseOffsetMm = num(input.values?.["architecture.base_offset_mm"]) ?? 0;
       const rawForm = typeof input.values?.["architecture.roof_form"] === "string" ? input.values["architecture.roof_form"].toLowerCase() : undefined;
       const form = rawForm && ROOF_FORM_SET.has(rawForm) ? (rawForm as RoofForm) : undefined;
-      const effectiveRise = rise !== null && rise !== 0 ? rise : form === "gable" || form === "hip" ? 0.5 : null;
+      const zoneValues = slopeZoneValues(input.values);
+      let zones: readonly RoofSlopeZone[] | undefined;
+      if (zoneValues) {
+        if (form === "gable" || form === "hip") return { refused: `A ${form} roof has its own planes; leave the ${SLOPE_ZONE_KEY_PREFIX}<n> values out, or make a flat or shed roof with zones` };
+        if (rise !== null) return { refused: `A roof with slope zones takes each zone's own rise and direction; leave the roof's slope rise out` };
+        const parsed = parseSlopeZones(zoneValues, input.placement.outline);
+        if ("refused" in parsed) return parsed;
+        zones = parsed;
+      }
+      const effectiveRise = zones ? null : rise !== null && rise !== 0 ? rise : form === "gable" || form === "hip" ? 0.5 : null;
+      // The zones live on the record; their JSON text isn't kept as values as well.
+      const values = input.values && zones ? Object.fromEntries(Object.entries(input.values).filter(([k]) => !isSlopeZoneKey(k))) : input.values;
       const roof: RoofRecord = {
         id: input.id,
         kind: ROOF_KIND,
         levelId: input.levelId,
         outline: input.placement.outline,
+        ...(input.placement.holes.length ? { holes: input.placement.holes } : {}),
         thicknessMm,
         baseOffsetMm,
         ...(form ? { form } : {}),
         ...(effectiveRise !== null ? { slope: { directionDeg, rise: effectiveRise } } : {}),
+        ...(zones ? { zones } : {}),
       };
       const lvl = elements[input.levelId];
       const levelName = lvl?.kind === "level" ? lvl.name : input.levelId;
       return {
         ...roof,
         ...(input.typeId ? { typeId: input.typeId } : {}),
-        ...(input.values ? { values: input.values } : {}),
+        ...(values && Object.keys(values).length > 0 ? { values } : {}),
         partition: { level: levelName, zone: "*", discipline: "architecture" },
         version: 0,
         authoredRev: {},
       } as unknown as BimElement;
+    },
+    // A same-level move: the saved roof on a new outline. Its thickness, base offset, form and slope stay as stored.
+    relocate(saved, placement) {
+      if (placement.kind !== "area") return { refused: "A roof moves as an area: give its corners" };
+      const roof = asRoof(saved);
+      if (!roof) return { refused: "This roof's record is missing its outline or thickness, so it can't be moved; draw it again" };
+      if (placement.outline.length < 3) return { refused: "A roof needs at least 3 corners" };
+      // Slope zones follow a roof that slides; a reshaped outline no longer matches them.
+      const zones = roof.zones ? translatedZones(roof.outline, placement.outline, roof.zones) : undefined;
+      if (zones === null) return { refused: "This roof falls to its drains in slope zones, which only follow a move that keeps its shape. Slide it without reshaping it, or delete it and make it again with new zones" };
+      return { ...saved, outline: placement.outline, ...(placement.holes.length || roof.holes ? { holes: placement.holes } : {}), ...(zones ? { zones } : {}) } as unknown as BimElement;
     },
   },
   planGraphics(el, ctx) {
     const r = asRoof(el);
     if (!r || r.levelId !== ctx.levelId) return null;
     const out: PlanGraphic[] = [{ form: "polyline", points: r.outline, closed: true, pen: "medium" }];
-    for (const v of hostVoidsOf(ctx.elements, el.id)) out.push({ form: "polyline", points: v.profile, closed: true, pen: "thin" });
+    const holes = planHostHoles(ctx.elements, el, ctx.standing);
+    for (const points of holes) out.push({ form: "polyline", points, closed: true, pen: "thin" });
+    // A line between two planes stops at an opening and carries on past it: there is no roof in between.
+    const seam = (a: Vec2, b: Vec2, pen: "medium" | "thin"): PlanGraphic[] => outsideRings(a, b, holes).map(([from, to]) => ({ form: "line", a: from, b: to, pen }));
+    if (r.zones) {
+      for (const zone of r.zones) {
+        out.push(...(holes.length ? zone.outline.flatMap((p, i) => seam(p, zone.outline[(i + 1) % zone.outline.length] ?? p, "thin")) : [{ form: "polyline", points: zone.outline, closed: true, pen: "thin" } as const]));
+        if (zone.rise === 0) continue;
+        const c = calloutPoint(zone.outline, holes);
+        const box = boxOf(zone.outline);
+        const width = box.x1 - box.x0;
+        const depth = box.y1 - box.y0;
+        // Leave the horizontal centreline free for grid lines and the low point.
+        const y = c.y + Math.abs(Math.cos(zone.directionDeg * Math.PI / 180)) * Math.min(300, depth / 16);
+        const length = Math.min(1200, width / 5, depth / 5);
+        out.push(...slopeArrow({ x: c.x, y }, zone.directionDeg, `${Math.round(zone.rise * 10000) / 100}%`, length));
+      }
+      return out;
+    }
     const form = roofFormOf(r);
     if (form === "gable" && r.slope) {
       const g = gableSpec(r);
       if (g) {
-        out.push({ form: "line", a: g.ridgeA, b: g.ridgeB, pen: "medium" });
-        const c = centroid(r.outline);
-        out.push({ form: "text", at: c, text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2, rotationDeg: 0, anchor: "middle" });
+        out.push(...seam(g.ridgeA, g.ridgeB, "medium"));
+        out.push({ form: "text", at: pitchPoint(r, holes), text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2, rotationDeg: 0, anchor: "middle" });
       }
     } else if (form === "hip" && r.slope) {
       const hp = hipPlanes(r);
       if (hp) {
-        for (const edge of hp.ridges) out.push({ form: "line", a: edge[0], b: edge[1], pen: "medium" });
-        out.push({ form: "text", at: centroid(r.outline), text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2, rotationDeg: 0, anchor: "middle" });
+        for (const edge of hp.ridges) out.push(...seam(edge[0], edge[1], "medium"));
+        out.push({ form: "text", at: pitchPoint(r, holes), text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2, rotationDeg: 0, anchor: "middle" });
       }
     } else if (r.slope) {
-      const c = centroid(r.outline);
-      const a = (r.slope.directionDeg * Math.PI) / 180;
-      const dx = Math.cos(a);
-      const dy = Math.sin(a);
-      const tip = { x: c.x + dx * 1200, y: c.y + dy * 1200 };
-      const nx = -dy;
-      const ny = dx;
-      // Crisp slope arrow + offset pitch callout text (never colliding with the shaft)
-      out.push({ form: "line", a: c, b: tip, pen: "thin" });
-      out.push({ form: "line", a: { x: tip.x - dx * 220 + nx * 130, y: tip.y - dy * 220 + ny * 130 }, b: tip, pen: "thin" });
-      out.push({ form: "line", a: { x: tip.x - dx * 220 - nx * 130, y: tip.y - dy * 220 - ny * 130 }, b: tip, pen: "thin" });
-      out.push({ form: "text", at: { x: c.x - dx * 380, y: c.y - dy * 380 }, text: `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`, heightMm: 2.2, rotationDeg: 0, anchor: "middle" });
+      out.push(...slopeArrow(calloutPoint(r.outline, holes), r.slope.directionDeg, `${Math.round(r.slope.rise * 12 * 10) / 10} in 12`));
     }
     return out;
   },
@@ -492,6 +688,14 @@ export const ROOF_KIND_ROW: ElementKindItem = {
     const r = asRoof(el);
     if (!r) return null;
     const z0 = (elevationOf(ctx.elements, r.levelId) ?? ctx.floorMm) + r.baseOffsetMm;
+    const holes = planHostHoles(ctx.elements, el, ctx.standing);
+    if (r.zones) {
+      const blocks = zoneBlocks(r.zones).flatMap((piece) => {
+        const tilt = piece.rise.x === 0 && piece.rise.y === 0 ? undefined : { at: piece.low, rise: piece.rise };
+        return roofBlocks(piece.outline, holes).map((outline) => ({ outline, z0, z1: z0 + r.thicknessMm, ...(tilt ? { tilt0: tilt, tilt1: tilt } : {}) }));
+      });
+      return { form: "prisms", ...(blocks.length > r.zones.length ? { divided: true } : {}), blocks, category: "structure", role: "architecture" };
+    }
     const form = roofFormOf(r);
     if (form === "gable" && r.slope) {
       const g = gableSpec(r);
@@ -500,9 +704,9 @@ export const ROOF_KIND_ROW: ElementKindItem = {
         for (const half of [g.negHalf, g.posHalf]) {
           if (half.poly.length < 3 || area(half.poly) < 1e-3) continue;
           const tilt = { at: half.low, rise: half.rise };
-          blocks.push({ outline: half.poly, z0, z1: z0 + r.thicknessMm, tilt0: tilt, tilt1: tilt });
+          for (const outline of roofBlocks(half.poly, holes)) blocks.push({ outline, z0, z1: z0 + r.thicknessMm, tilt0: tilt, tilt1: tilt });
         }
-        if (blocks.length > 0) return { form: "prisms", blocks, category: "structure", role: "architecture" };
+        if (blocks.length > 0) return { form: "prisms", ...(blocks.length > 2 ? { divided: true } : {}), blocks, category: "structure", role: "architecture" };
       }
     }
     if (form === "hip" && r.slope) {
@@ -510,21 +714,18 @@ export const ROOF_KIND_ROW: ElementKindItem = {
       if (hp) {
         const blocks = hp.faces
           .filter((f) => f.poly.length >= 3 && area(f.poly) > 1e-3)
-          .map((f) => {
+          .flatMap((f) => {
             const tilt = { at: f.low, rise: f.rise };
-            return { outline: f.poly, z0, z1: z0 + r.thicknessMm, tilt0: tilt, tilt1: tilt };
+            return roofBlocks(f.poly, holes).map(outline => ({ outline, z0, z1: z0 + r.thicknessMm, tilt0: tilt, tilt1: tilt }));
           });
-        if (blocks.length > 0) return { form: "prisms", blocks, category: "structure", role: "architecture" };
+        if (blocks.length > 0) return { form: "prisms", ...(blocks.length > hp.faces.length ? { divided: true } : {}), blocks, category: "structure", role: "architecture" };
       }
     }
     // Single-slope shed or flat roof.
     const plane = roofPlane(r);
     const tilt = plane ? { at: plane.low, rise: plane.rise } : undefined;
-    const blocks = roofBlocks(
-      r.outline,
-      hostVoidsOf(ctx.elements, el.id).map((v) => v.profile),
-    ).map((outline) => ({ outline, z0, z1: z0 + r.thicknessMm, ...(tilt ? { tilt0: tilt, tilt1: tilt } : {}) }));
-    const shape: KindSolidShape = { form: "prisms", blocks, category: "structure", role: "architecture" };
+    const blocks = roofBlocks(r.outline, holes).map((outline) => ({ outline, z0, z1: z0 + r.thicknessMm, ...(tilt ? { tilt0: tilt, tilt1: tilt } : {}) }));
+    const shape: KindSolidShape = { form: "prisms", ...(blocks.length > 1 ? { divided: true } : {}), blocks, category: "structure", role: "architecture" };
     return shape;
   },
 };
@@ -650,12 +851,39 @@ export function roofPlane(r: RoofRecord): { readonly low: Vec2; readonly rise: V
   return { low, rise: { x: u.x * r.slope.rise, y: u.y * r.slope.rise } };
 }
 
+/** One face of a roof's body in plan: its outline, and its underside's plane (rising `rise` per unit run from `low`). */
+export interface RoofFacet {
+  readonly outline: readonly Vec2[];
+  readonly low: Vec2;
+  readonly rise: Vec2;
+}
+
+/**
+ * The faces a roof's body is drawn as, before any void: one for a flat or shed roof, two for a gable, four for a
+ * hip, or one per slope zone. Each face's underside is `baseOffsetMm` above the level at `low` and rises `rise` per unit run from there.
+ */
+export function roofFacets(r: RoofRecord): readonly RoofFacet[] {
+  if (r.zones) return r.zones.map(zone => ({ outline: zone.outline, ...zonePlane(zone) }));
+  const form = roofFormOf(r);
+  const gable = form === "gable" ? gableSpec(r) : null;
+  if (gable) return [gable.negHalf, gable.posHalf].map((h) => ({ outline: h.poly, low: h.low, rise: h.rise }));
+  const hip = form === "hip" ? hipPlanes(r) : null;
+  if (hip) return hip.faces.map((f) => ({ outline: f.poly, low: f.low, rise: f.rise }));
+  const plane = roofPlane(r);
+  return [{ outline: r.outline, low: plane?.low ?? r.outline[0] ?? { x: 0, y: 0 }, rise: plane?.rise ?? { x: 0, y: 0 } }];
+}
+
 interface RoofFaceGeometry {
   readonly facets: readonly (readonly Vec2[])[];
   undersideAt(baseMm: number, p: Vec2): number;
 }
 
 function roofFaceGeometry(r: RoofRecord): RoofFaceGeometry {
+  const zones = r.zones;
+  if (zones) return {
+    facets: zones.map((z) => z.outline),
+    undersideAt: (baseMm, p) => baseMm + zonedRiseAt(zones, p),
+  };
   const form = roofFormOf(r);
   const gable = form === "gable" ? gableSpec(r) : null;
   if (gable) return {
@@ -692,6 +920,8 @@ export function roofFaceAt(r: RoofRecord, elements: Elements, p: Vec2): FacePair
 interface StoredRoofSurface {
   readonly roof: RoofRecord;
   readonly geometry: RoofFaceGeometry;
+  /** The facets with the roof's own openings cut out of them. */
+  readonly openFacets: readonly (readonly Vec2[])[];
 }
 
 // Revisions reuse untouched immutable records. Levels remain a separate lookup in the caller's elements.
@@ -702,9 +932,14 @@ function storedRoofSurface(el: BimElement): StoredRoofSurface | null {
   if (cached !== undefined) return cached;
   const roof = asRoof(el);
   let geometry: RoofFaceGeometry | undefined;
+  let openFacets: RoofFaceGeometry["facets"] | undefined;
   const surface: StoredRoofSurface | null = roof && {
     roof,
     get geometry() { return geometry ??= roofFaceGeometry(roof); },
+    get openFacets() {
+      const holes = roof.holes;
+      return openFacets ??= holes?.length ? this.geometry.facets.flatMap((facet) => roofBlocks(facet, holes)) : this.geometry.facets;
+    },
   };
   storedRoofSurfaces.set(el, surface);
   return surface;
@@ -719,9 +954,10 @@ export const ROOF_SURFACE_FACE_ROW: SurfaceFaceRow = {
     const r = storedRoofSurface(el)?.roof;
     return r && r.outline.length >= 3 ? r.outline : null;
   },
-  planarFacets(el) {
+  planarFacets(el, _elements, whole) {
     const surface = storedRoofSurface(el);
-    return surface && surface.roof.outline.length >= 3 ? surface.geometry.facets : null;
+    if (!surface || surface.roof.outline.length < 3) return null;
+    return whole ? surface.geometry.facets : surface.openFacets;
   },
   faceAt(el, elements, p) {
     const surface = storedRoofSurface(el);
@@ -732,10 +968,40 @@ export const ROOF_SURFACE_FACE_ROW: SurfaceFaceRow = {
   },
 };
 
+/** Only check a new assignment. An existing reference survives deletion for Coordination to diagnose. */
+function arrivalSlabProblem(target: unknown, elements: Elements): string | null {
+  if (target === undefined || target === null) return null;
+  if (typeof target !== "string" || elements[target]?.kind !== "slab") return "architecture.arrival_slab must name an existing floor slab";
+  return null;
+}
+
+/**
+ * A stair's run checked by the rules every stair meets, new or moved, with the risers it has (a count it was given or
+ * imported with, else the fewest the height allows): it rises to a level, Flight 2 keeps at least 2 risers, and a
+ * straight single flight with treads under 240 mm is stretched to 280 mm treads (IBC / IRC; L/U stairs size each flight
+ * in `stairLayout`).
+ */
+function checkedStairRun(s: StairRecord, elements: Elements, trackRead?: TrackKindRead): StairRecord | { readonly refused: string } {
+  const geom = stairGeometry(s, elements);
+  if (!geom) return { refused: "A stair rises to the level above, and this level has none; add a level above or pick the level it rises to" };
+  // The resolved rise sets the tread count, including when no top was named.
+  trackRead?.(geom.topLevelId, { inferred: s.topLevelId === undefined, baseId: s.levelId, riseMm: geom.heightMm });
+  if (s.flight1Risers !== undefined && s.flight1Risers > geom.risers - 2) {
+    return { refused: `architecture.flight1_risers (${s.flight1Risers}) must leave at least 2 risers for Flight 2 (total risers: ${geom.risers})` };
+  }
+  if ((!s.form || s.form === "straight") && !(s.landingDepthMm && s.landingDepthMm > 0) && geom.runMm > 0 && geom.treadMm < 240) {
+    const k = (geom.treads * 280) / geom.runMm;
+    return { ...s, end: { x: Math.round(s.start.x + (s.end.x - s.start.x) * k), y: Math.round(s.start.y + (s.end.y - s.start.y) * k) } };
+  }
+  return s;
+}
+
 export const STAIR_KIND_ROW: ElementKindItem = {
+  displaySupplement: stairDisplaySupplement,
   kind: STAIR_KIND,
   label: "Stair",
   nature: "physical",
+  play: { fields: ["levelId", "topLevelId", "arrivalSlabId", "start", "end", "widthMm", "risers", "flight1Risers", "form", "turn", "landingDepthMm", "wellGapMm"] },
   newForOlderPeers: true,
   spansLevels: true,
   ifcPredefinedType(el, cls) {
@@ -762,11 +1028,15 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     points: (el) => { const s = asStair(el); return s ? [s.start, s.end] : []; },
   },
   validateValues(el, incoming, elements) {
+    const creationOnly = creationOnlyValueRefusal(el, incoming, "stair");
+    if (creationOnly) return creationOnly;
     for (const k of Object.keys(incoming)) {
       if (k === "risers") return 'Use "architecture.risers" (not bare "risers") on a stair so geometry updates';
       if (STAIR_FLIGHT1_SHADOW_KEYS.has(k)) return `Use "architecture.flight1_risers" (not "${k}") on a stair to set Flight 1's riser count`;
       if (STAIR_WIDTH_SHADOW_KEYS.has(k)) return `${k} is a geometry field on a stair, not a stored value — set_element_values will not resize it; recreate the stair with the new width`;
     }
+    const problem = arrivalSlabProblem(incoming["architecture.arrival_slab"], elements);
+    if (problem) return problem;
     const inRisers = incoming["architecture.risers"];
     if (inRisers !== undefined && inRisers !== null && (typeof inRisers !== "number" || !Number.isFinite(inRisers) || !Number.isInteger(inRisers) || inRisers < 2)) {
       return "architecture.risers must be a whole number of at least 2";
@@ -799,8 +1069,12 @@ export const STAIR_KIND_ROW: ElementKindItem = {
   },
   create: {
     placements: ["line"],
-    make(input, elements) {
+    make(input, elements, trackRead) {
       if (input.placement.kind !== "line") return { refused: "A stair is drawn as a run: click its foot, then its top" };
+      const arrival = input.values?.["architecture.arrival_slab"];
+      if (typeof arrival === "string") trackRead?.(arrival);
+      const problem = arrivalSlabProblem(arrival, elements);
+      if (problem) return { refused: problem };
       const top = typeof input.values?.["architecture.top_level"] === "string" ? String(input.values["architecture.top_level"]) : undefined;
       const rawRisersVal = input.values?.["architecture.risers"];
       const risers = num(rawRisersVal);
@@ -837,24 +1111,21 @@ export const STAIR_KIND_ROW: ElementKindItem = {
         ...(landingDepthMm !== null && landingDepthMm > 0 ? { landingDepthMm } : {}),
         ...(wellGapMm !== null && wellGapMm >= 0 ? { wellGapMm } : {}),
       };
-      const geom = stairGeometry(rawStair, elements);
-      if (!geom) return { refused: "A stair rises to the level above, and this level has none; add a level above or pick the level it rises to" };
-      if (flight1Risers !== null && flight1Risers > geom.risers - 2) {
-        return { refused: `architecture.flight1_risers (${flight1Risers}) must leave at least 2 risers for Flight 2 (total risers: ${geom.risers})` };
-      }
-      // IBC / IRC code guard: for straight single-flight stairs, extend run if tread < 240 mm (L/U stairs size each flight automatically in stairLayout).
-      let end = input.placement.end;
-      if ((!form || form === "straight") && !(landingDepthMm && landingDepthMm > 0) && geom.runMm > 1 && geom.treadMm < 240) {
-        const minRun = geom.treads * 280;
-        const dx = end.x - rawStair.start.x;
-        const dy = end.y - rawStair.start.y;
-        const s = minRun / geom.runMm;
-        end = { x: Math.round(rawStair.start.x + dx * s), y: Math.round(rawStair.start.y + dy * s) };
-      }
-      const stair: StairRecord = { ...rawStair, end };
+      const stair = checkedStairRun(rawStair, elements, trackRead);
+      if ("refused" in stair) return stair;
       const lvl = elements[input.levelId];
       const levelName = lvl?.kind === "level" ? lvl.name : input.levelId;
       return { ...stair, ...(input.values ? { values: input.values } : {}), partition: { level: levelName, zone: "*", discipline: "architecture" }, version: 0, authoredRev: {} } as unknown as BimElement;
+    },
+    // A same-level move: the saved stair, whatever it keeps (risers, landing, form, an import's own fields), on a new run,
+    // checked by the same rules as a new stair. Only its foot and top change.
+    relocate(saved, placement, elements, trackRead) {
+      if (placement.kind !== "line") return { refused: "A stair moves as a run: give its foot, then its top" };
+      const s = asStair(saved);
+      if (!s) return { refused: "This stair's record is missing its run or width, so it can't be moved; draw it again" };
+      const stair = checkedStairRun({ ...s, start: placement.start, end: placement.end }, elements, trackRead);
+      if ("refused" in stair) return stair;
+      return { ...saved, start: stair.start, end: stair.end } as unknown as BimElement;
     },
   },
   planGraphics(el, ctx) {
@@ -1011,22 +1282,12 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     if (!s || !g) return null;
     const z0 = elevationOf(ctx.elements, s.levelId) ?? ctx.floorMm;
     const layout = stairLayout(s, g, z0);
-    const halfW = s.widthMm / 2;
     const waistMm = 215;
     const blocks: Array<{ readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number }> = [];
     for (const f of layout.flights) {
-      const at = (d: number, side: number): Vec2 => ({
-        x: f.start.x + f.u.x * d + f.n.x * halfW * side,
-        y: f.start.y + f.u.y * d + f.n.y * halfW * side,
-      });
       for (let i = 0; i < f.treads; i++) {
-        const stepTop = f.z0 + (i + 1) * f.riserMm;
-        const stepBot = Math.max(f.z0, stepTop - waistMm);
-        blocks.push({
-          outline: [at(i * f.treadMm, 1), at((i + 1) * f.treadMm, 1), at((i + 1) * f.treadMm, -1), at(i * f.treadMm, -1)],
-          z0: stepBot,
-          z1: stepTop,
-        });
+        const { outline, zTop } = stairTread(f, i);
+        blocks.push({ outline, z0: Math.max(f.z0, zTop - waistMm), z1: zTop });
       }
     }
     for (const land of layout.landings) {
@@ -1114,5 +1375,3 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     return out;
   },
 };
-
-export const ARCHITECTURE_KIND_ROWS: readonly ElementKindItem[] = [ROOF_KIND_ROW, STAIR_KIND_ROW, RAILING_KIND_ROW];

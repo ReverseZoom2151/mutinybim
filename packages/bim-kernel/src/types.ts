@@ -1,3 +1,4 @@
+import type { StraightSliderAttachment } from "./straight-slider";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
 import { readStoredPackPins } from "./packs/pin";
 
@@ -5,7 +6,7 @@ import { readStoredPackPins } from "./packs/pin";
  * MutinyBIM domain model. All lengths are millimetres in plan coordinates
  * (x east, y north). Identity is stable and never derived from geometry.
  */
-import type { PartTypeDefinition } from "./parts";
+import type { ConnectorDisposition, PartTypeDefinition } from "./parts";
 import type { ClearanceOverrides } from "./part-model/clearance";
 import type { PartHost } from "./spatial";
 import type { PortRef, RunElement } from "./routing/types";
@@ -20,6 +21,7 @@ import type { IntakeChoice } from "./part-model/intake-hood";
 import type { MountingPlane } from "./mounting-plane";
 import type { PlannedPlacement } from "./placement/types";
 import type { GeometricPlacement } from "./placement/geometric";
+import type { PlacementAnchor } from "./placement/anchor";
 import type { DrawingUnderlay, Space, SpaceSeparator, Zone } from "./spaces/types";
 import type { PackPin } from "./packs/set";
 import type { GraphElement } from "./graph/types";
@@ -90,6 +92,8 @@ export interface Partition {
 export type NetworkService = "air" | "water" | "sprinkler" | "power" | (string & {});
 
 export interface ModelElementBase {
+  /** Attribution and usage notice supplied by the source of an imported element. */
+  readonly sourceNotice?: string;
   readonly id: ElementId;
   readonly version: number;
   readonly authoredRev: AuthoredRevisions;
@@ -145,18 +149,32 @@ export interface LockState {
 }
 
 /** What a layer does in its assembly. Open: a pack adds its own (`fp.rated_board`). */
-export const KNOWN_MATERIAL_LAYER_FUNCTIONS = ["structure", "substrate", "insulation", "membrane", "air_gap", "finish"] as const;
+export const KNOWN_MATERIAL_LAYER_FUNCTIONS = ["structure", "substrate", "insulation", "membrane", "air_gap", "finish", "air_barrier", "vapor_retarder"] as const;
 export type MaterialLayerFunction = (typeof KNOWN_MATERIAL_LAYER_FUNCTIONS)[number] | (string & {});
+
+const NAMESPACED_LAYER_FUNCTION = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
+
+/** Whether a layer may name `f`: one of the kernel's words, or an add-on's `<pack>.<word>`. Every writer (project sets, add-on rows) checks this one rule. */
+export function isMaterialLayerFunction(f: string): boolean {
+  return (KNOWN_MATERIAL_LAYER_FUNCTIONS as readonly string[]).includes(f) || NAMESPACED_LAYER_FUNCTION.test(f);
+}
 
 export interface MaterialLayer {
   readonly materialId: string;
   readonly thicknessMm: number;
   readonly function?: MaterialLayerFunction;
+  /**
+   * Contract 1.23.0. True: framing members with open or insulated space between them, so a post, a pipe or a box can
+   * stand in this layer. False: solid, whatever its material. Absent: see `isStudSpaceLayer`.
+   */
+  readonly studSpace?: boolean;
 }
 
 /** A wall, slab or roof build-up, exterior (or top) first. Referenced by id from a type's or an element's `values` (`elements/material-layers.ts`). */
 export interface MaterialLayerSet {
   readonly id: string;
+  /** Optional human-readable assembly name shown in pickers and schedules. */
+  readonly name?: string;
   readonly layers: readonly MaterialLayer[];
 }
 
@@ -175,12 +193,100 @@ export interface LinkedCopyStamp {
   readonly fingerprint: string;
 }
 
+/** Source identity shared by imported records in every discipline. */
+export interface ImportProvenance {
+  readonly ifcGlobalId?: string;
+  /** Stable linked model id, even if the host omits the version history. */
+  readonly ifcReferenceId?: string;
+  /** Source parts folded into this one record by the import rule. Older imports only identify the whole. */
+  readonly ifcPartGlobalIds?: readonly string[];
+  readonly source?: string;
+  /**
+   * Every property set and quantity set the file gave the object, its type's first, kept as the file has them when
+   * it converted to a native element (`import/kept-sets.ts`). A set several elements of the import carry alike is
+   * stored once, on an `ifc_set` record, and stands here as `{ shared: <its id> }`. Read through `keptSetsOf`. Fields
+   * the model maps are read from these too, but an edit changes the field, not this copy.
+   */
+  readonly ifcSets?: readonly IfcKeptSetEntry[];
+  /**
+   * A fingerprint of the element as it landed, taken without its provenance. The kept quantity sets describe that
+   * shape: once the element no longer matches it, they are no longer written to IFC (`keptSetsCurrent`).
+   */
+  readonly ifcSetsOf?: string;
+}
+
+/** A text, number or truth value as a file gives it in a property. */
+export type IfcKeptScalar = string | number | boolean;
+
+/**
+ * How a number is measured, as the file says. `measure`: the IFC measure type it is written as (`IFCLENGTHMEASURE`,
+ * `IFCLABEL`). `unit`: the bim-units code its number is in, when the file settles one; a number whose measure has a
+ * unit the file doesn't settle keeps the file's number and no `unit`.
+ */
+export interface IfcKeptMeasure {
+  readonly measure?: string;
+  readonly unit?: string;
+}
+
+/** What one property or quantity holds, kept as the file writes it: one value, a list, a range, a choice, a table or a group of properties. */
+export type IfcKeptValue =
+  | (IfcKeptMeasure & { readonly kind: "single"; readonly value: IfcKeptScalar | null })
+  | (IfcKeptMeasure & { readonly kind: "list"; readonly values: readonly IfcKeptScalar[] })
+  | (IfcKeptMeasure & { readonly kind: "bounded"; readonly lower?: IfcKeptScalar; readonly upper?: IfcKeptScalar; readonly setPoint?: IfcKeptScalar })
+  | (IfcKeptMeasure & {
+      readonly kind: "enumerated";
+      readonly values: readonly IfcKeptScalar[];
+      /** The enumeration the values are chosen from, when the file names one. */
+      readonly enumeration?: { readonly name: string; readonly choices: readonly IfcKeptScalar[] };
+    })
+  | {
+      readonly kind: "table";
+      readonly defining: readonly IfcKeptScalar[];
+      readonly defined: readonly IfcKeptScalar[];
+      readonly definingMeasure?: IfcKeptMeasure;
+      readonly definedMeasure?: IfcKeptMeasure;
+      readonly expression?: string;
+      /** IFC4's `CurveInterpolation` (`LINEAR`, `LOG_LINEAR`, …). */
+      readonly interpolation?: string;
+    }
+  | { readonly kind: "complex"; readonly usage?: string; readonly properties: readonly IfcKeptProperty[] }
+  | {
+      readonly kind: "quantity";
+      /** The quantity's kind: `length`, `area`, `volume`, `weight`, `time`, `count` or `number` (IFC4.3's IfcQuantityNumber). */
+      readonly quantity: IfcKeptQuantityKind;
+      readonly value: number;
+      readonly unit?: string;
+      readonly formula?: string;
+    };
+
+export type IfcKeptQuantityKind = "length" | "area" | "volume" | "weight" | "time" | "count" | "number";
+
+export interface IfcKeptProperty {
+  readonly name: string;
+  readonly description?: string;
+  readonly value: IfcKeptValue;
+}
+
+/** A property set (`properties`) or quantity set (`quantities`) as the file gives it. */
+/** What a kept-set list holds where a set shared by several imported elements stands: its `ifc_set` record's id. */
+export interface IfcKeptSetRef {
+  readonly shared: string;
+}
+
+/** A kept set, or a reference to a shared one, as an element's `provenance.ifcSets` stores it. */
+export type IfcKeptSetEntry = IfcKeptSet | IfcKeptSetRef;
+
+export interface IfcKeptSet {
+  readonly name: string;
+  readonly kind: "properties" | "quantities";
+  readonly description?: string;
+  readonly properties: readonly IfcKeptProperty[];
+}
+
 export interface ClassifiedCore {
   /** The class it is (`arch.wall`, a pack's `zz.partition`). Absent: recognised from its kind and fields. An explicit class wins over recognition. */
   readonly classId?: string;
-  readonly provenance?: {
-    readonly ifcGlobalId?: string;
-    readonly source?: string;
+  readonly provenance?: ImportProvenance & {
     readonly basis?: ValueBasis;
     /** Copied from a linked model's element and kept in step with it (`reference-geometry/linked-copies.ts`). */
     readonly linkedCopy?: LinkedCopyStamp;
@@ -223,6 +329,14 @@ export interface ElementCore extends ClassifiedCore {
   readonly constructionStageId?: string;
 }
 
+/**
+ * The longest mark (an opening's, a part's, a load point's) the model keeps: IFC's
+ * `Tag` is an IfcIdentifier of up to 255 characters, so a mark round-trips whole.
+ * Every writer, import and intake path checks this one limit. It was 40 before; a
+ * model saved then is still valid (a longer limit accepts every older mark).
+ */
+export const MARK_MAX_LENGTH = 255;
+
 export const KNOWN_OPENING_TYPES = ["door", "window"] as const;
 export type OpeningType = (typeof KNOWN_OPENING_TYPES)[number] | (string & {});
 
@@ -231,6 +345,12 @@ export type ComponentCategory = (typeof KNOWN_COMPONENT_CATEGORIES)[number] | (s
 
 export const KNOWN_COLUMN_MATERIALS = ["concrete", "steel"] as const;
 export type ColumnMaterial = (typeof KNOWN_COLUMN_MATERIALS)[number] | (string & {});
+
+/** The other wall and the part that one end of this wall is intended to meet in plan. */
+export interface WallEndAttachment {
+  readonly wallId: ElementId;
+  readonly part: "start" | "end" | "face" | (string & {});
+}
 
 export interface Wall extends ModelElementBase, ElementCore {
   readonly kind: "wall";
@@ -241,11 +361,15 @@ export interface Wall extends ModelElementBase, ElementCore {
   readonly thickness: number;
   readonly height: number;
   readonly wallType: string;
+  /** Opt-in, one-sided intent. The current join is derived independently from geometry. */
+  readonly endAttachments?: Readonly<Partial<Record<"start" | "end", WallEndAttachment>>>;
   /**
-   * Derived, when a surface its top or base is bound to isn't level along it
-   * (a sloped roof over it, two slabs of different depth): its base and top
-   * above its level at stations from its start. Absent: flat. `height` is then
-   * the tallest stretch.
+   * Non-level wall base/top along its length, in mm above its level at stations
+   * from its start: either derived from a non-level top/base surface binding (a
+   * sloped roof over it, two slabs of different depth) or preserved from an
+   * imported sloped, stepped, or gable wall body. Absent: flat. `height` is
+   * then the tallest stretch. Editing placement/height on an unbound wall
+   * without a surface binding flattens `bodyProfile` back to `height`.
    */
   readonly bodyProfile?: readonly WallBodyPoint[];
 }
@@ -261,6 +385,50 @@ export interface Slab extends ModelElementBase, ElementCore {
   readonly kind: "slab";
   readonly outline: readonly Vec2[];
   readonly thickness: number;
+  /**
+   * Turned-down or thickened edges: concrete hanging below the slab's underside
+   * along its edges (`placement/slab-edge-thickening.ts`). Absent: none, and
+   * the slab is exactly its outline and `thickness`. `thickness` stays the
+   * slab's own; an edge thickening never changes what a reader takes from it.
+   */
+  readonly edgeThickenings?: readonly SlabEdgeThickening[];
+}
+
+/** A slab edge's cross-section: a plain rectangle, or narrower at the bottom than at the slab's underside. */
+export type SlabEdgeThickeningProfile = "rectangular" | "tapered";
+
+/**
+ * Which stretch of a slab's outline a thickening follows. The slab's outline has
+ * no vertex ids, so the reference is the stretch's two end points as drawn
+ * (walking the outline counter-clockwise, `from` to `to`), with the edge's place in
+ * the outline as a fallback for a drag or move of the whole outline. Edits made
+ * through `set_element_placement` refresh it; see `readSlabEdgeThickenings`.
+ */
+export interface SlabEdgeRun {
+  readonly from: Vec2;
+  readonly to: Vec2;
+  /** Index of the first edge of the run in the counter-clockwise outline (edge i runs from vertex i to i + 1). */
+  readonly ordinal: number;
+  /** Edges in the run, at least 1 and fewer than the outline's. */
+  readonly edgeCount: number;
+  /** Vertices of the outline when the run was bound. */
+  readonly vertexCount: number;
+}
+
+/**
+ * One turned-down or thickened edge: a band `widthMm` wide inside the slab's
+ * edge along `run`, hanging `depthMm` below the slab's underside, its outer face
+ * flush with the slab's edge. A `tapered` one narrows to `bottomWidthMm` at its bottom.
+ */
+export interface SlabEdgeThickening {
+  /** Unique within the slab; the command names it. */
+  readonly id: string;
+  readonly run: SlabEdgeRun;
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly profile: SlabEdgeThickeningProfile;
+  /** Tapered only: the width at the bottom, over 0 and under `widthMm`. */
+  readonly bottomWidthMm?: number;
 }
 
 /** A door or window hosted in a wall, placed by distance along the wall from its start. */
@@ -274,7 +442,7 @@ export interface Opening extends ModelElementBase, ElementCore {
   readonly offset: number;
   readonly width: number;
   readonly height: number;
-  /** Derived: world position of the centre on the host wall. */
+  /** Derived: world position of the fill centre, or the cut centre when unfilled. */
   readonly position: Vec2;
 }
 
@@ -284,6 +452,12 @@ export interface Room extends ModelElementBase, ElementCore {
   readonly name: string;
   readonly outline: readonly Vec2[];
   readonly areaSqM: number;
+  /**
+   * Floor to ceiling, mm, as the room's body was drawn (an imported space's extrusion depth). Absent: not stated; an
+   * IFC export then sweeps the room to the next storey, or a display height it names. Its floor is the area
+   * placement's `offsetMm` above its level (absent: on the level). See `roomBody`.
+   */
+  readonly heightMm?: number;
 }
 
 export interface GridLine extends ModelElementBase, ElementCore {
@@ -291,6 +465,15 @@ export interface GridLine extends ModelElementBase, ElementCore {
   readonly label: string;
   readonly start: Vec2;
   readonly end: Vec2;
+}
+
+/**
+ * A corner of a beam's or column's own cross-section outline, mm (`elements/member-section.ts`):
+ * a beam's across its line (x to its left, y up from its top), a column's in plan around its point.
+ */
+export interface SectionPoint {
+  readonly x: number;
+  readonly y: number;
 }
 
 export interface Column extends ModelElementBase, ElementCore {
@@ -301,13 +484,38 @@ export interface Column extends ModelElementBase, ElementCore {
   readonly size: Vec2;
   /** Unconnected or level-tied height, mm. Absent on older records (falls back to storey height). */
   readonly height?: number;
+  /**
+   * Its own plan section, one closed outer ring (an imported I or H), in its turned axes around
+   * `position`. `size` stays its outer box, which is what a reader that can't use an outline draws. Counts only
+   * while `size` matches its box (`memberSectionOutline`). Absent: a rectangle of `size`.
+   */
+  readonly sectionOutline?: readonly SectionPoint[];
+  /** A void inside the outline: one closed ring, in the same frame. Its interior contributes no material. */
+  readonly sectionHole?: readonly SectionPoint[];
 }
+
+/** Default cross-section width for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
+export const DEFAULT_BEAM_WIDTH_MM = 200;
+/** Default cross-section depth for a plain rectangular beam when neither the beam nor its type specifies one, mm. */
+export const DEFAULT_BEAM_DEPTH_MM = 400;
 
 export interface Beam extends ModelElementBase, ElementCore {
   readonly kind: "beam";
   readonly sectionName: string;
   readonly start: Vec2;
   readonly end: Vec2;
+  /** Rectangular cross-section width across the beam's line, mm. Absent on older records (falls back to type size or 200 mm). */
+  readonly widthMm?: number;
+  /** Cross-section depth, mm. Absent on older records (falls back to type size or 400 mm). */
+  readonly depthMm?: number;
+  /**
+   * Its own cross-section, one closed outer ring (an imported I, L or angle), across its line, y up. The
+   * outline's top is placed at the beam's line, whatever height it was drawn at (`beamSectionFromTop`). `widthMm` / `depthMm` stay its outer box, which is what a reader that can't use an outline draws.
+   * Counts only while they match its box (`memberSectionOutline`). Absent: a rectangle of `widthMm` × `depthMm`.
+   */
+  readonly sectionOutline?: readonly SectionPoint[];
+  /** A void inside the outline: one closed ring, in the same frame. Its interior contributes no material. */
+  readonly sectionHole?: readonly SectionPoint[];
 }
 
 /** One level's piece of a vertical riser. All pieces sharing `riserId` are one riser through the building. */
@@ -371,6 +579,22 @@ export interface Component extends ModelElementBase, ElementCore {
   readonly position: Vec2;
   readonly size: Vec2;
   readonly rotationDeg: number;
+  /**
+   * Furniture and casework: its height, mm, from its base (its point placement's offset above its level).
+   * Absent: drawn at its category's height from the floor, as before (`elements/component-box.ts`).
+   */
+  readonly height?: number;
+  /**
+   * Placement: what its plan position follows (a column, a grid intersection, a grid line), plus an eccentric
+   * offset. Absent: placed by hand, as before. Written by `set_element_anchor`; resolved inside every edit
+   * (`placement/anchor-follow.ts`). Not a statement about what it supports or carries.
+   */
+  readonly anchor?: PlacementAnchor;
+  /**
+   * What it is built to carry: element ids (any class, imported ones included), geometry and bookkeeping only.
+   * Moves nothing and derives no load. Written by `set_element_supports`. Absent: none stated.
+   */
+  readonly supports?: readonly ElementId[];
 }
 
 /**
@@ -441,6 +665,8 @@ export interface ElementTypeElement extends ModelElementBase, ValuedCore {
 /** A placed instance of a part type, hosted to a level. */
 export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly kind: "part";
+  /** Optional child-owned named slider relation, separate from its actual parked geometry. */
+  readonly straightSlider?: StraightSliderAttachment;
   readonly typeId: ElementId;
   readonly levelId: ElementId;
   /** Insertion point in plan. Authored. */
@@ -458,6 +684,8 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly served?: Readonly<Record<string, ElementId>>;
   /** Served-from links this part is the source of, in the order they were made. */
   readonly feeds?: readonly ElementId[];
+  /** One straight run this hardware bears against. A contact declaration, never a network port or motion constraint. */
+  readonly supportedRunId?: ElementId;
   /** The slab or roof it stands on (spatial.ts). Authored. */
   readonly host?: PartHost;
   /** Curb or rail height between its host and its base, mm. Authored. */
@@ -470,6 +698,8 @@ export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly mount?: PartMount;
   /** Authored: hood, louver or screen per duct opening, over the type's (part-model/intake-hood.ts). */
   readonly intakes?: Readonly<Record<string, IntakeChoice>>;
+  /** Authored: connectors intentionally left unconnected, by connector id. */
+  readonly connectorDispositions?: Readonly<Record<string, ConnectorDisposition>>;
   /** Authored: the mounting plane it was placed on; changing the plane's height moves it (mounting-plane.ts). */
   readonly planeId?: ElementId;
   /**
@@ -532,6 +762,13 @@ export interface ModelState {
   readonly elements: Readonly<Record<string, BimElement>>;
   readonly connections: readonly Connection[];
   readonly settings: ModelSettings;
+  /**
+   * Run segments whose saved flow an edit must keep, because this copy was not
+   * given everything on their systems (a script's partial read): a flow worked
+   * out from what is here would be too low. Set on a working copy only, never
+   * saved or sent. Absent: the copy holds the whole model.
+   */
+  readonly storedFlows?: ReadonlySet<string>;
 }
 
 export interface ModelSettings {
@@ -568,6 +805,30 @@ export interface ModelSettings {
    * Absent: feet and inches. Values stay in mm either way.
    */
   readonly unitSystem?: "imperial" | "metric";
+  /**
+   * Whether an agent's script results on this model's branches wait for a
+   * person's approval at each step (`branchApprovalsOf`). Read from Main
+   * only, set on Main by a model manager (its owner) with
+   * `set_branch_approvals`; Main itself always asks. Absent: "each_step".
+   */
+  readonly branchApprovals?: BranchApprovals;
+}
+
+/**
+ * The branch approval rule (#1402): "none" lets an agent's ordinary model
+ * edits on a verified development branch land without a per-step approval, for anyone who may edit
+ * that branch; "each_step" asks a person for every result, as on Main.
+ * Sign-offs and locks, writes outside the model, file exports, proposing a
+ * merge to Main and closing a branch always ask.
+ */
+export type BranchApprovals = "each_step" | "none";
+
+/** Existing and new models require approval until the owner opts in on Main. */
+export const DEFAULT_BRANCH_APPROVALS: BranchApprovals = "each_step";
+
+/** The branch approval rule in force on a model, read from its Main settings. */
+export function branchApprovalsOf(settings: Pick<ModelSettings, "branchApprovals"> | undefined): BranchApprovals {
+  return settings?.branchApprovals ?? DEFAULT_BRANCH_APPROVALS;
 }
 
 export const DEFAULT_PARTITION: Partition = { level: "L1", zone: "Z1", discipline: "mechanical" };
@@ -609,12 +870,15 @@ export function readModelSettings(raw: unknown): ModelSettings {
   const strictProvenance = typeof rawStrictProvenance === "boolean" ? rawStrictProvenance : undefined;
   const rawUnitSystem = (value as Record<string, unknown>).unitSystem;
   const unitSystem = rawUnitSystem === "imperial" || rawUnitSystem === "metric" ? rawUnitSystem : undefined;
+  const rawBranchApprovals = (value as Record<string, unknown>).branchApprovals;
+  const branchApprovals = rawBranchApprovals === "each_step" || rawBranchApprovals === "none" ? rawBranchApprovals : undefined;
   return {
     ...out,
     ...(packs ? { packs } : {}),
     ...(requirementsSources ? { requirementsSources } : {}),
     ...(strictProvenance !== undefined ? { strictProvenance } : {}),
     ...(unitSystem !== undefined ? { unitSystem } : {}),
+    ...(branchApprovals !== undefined ? { branchApprovals } : {}),
   };
 }
 

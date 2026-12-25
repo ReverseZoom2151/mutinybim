@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+import { CAMPUS_KEY_PLAN } from "./showcase-campus-labels";
 import {
   costReportDigest,
   elementValues,
   payloadDigest,
   pricedTakeoffToCostReport,
   priceTakeoff,
+  priceQuantityDeltas,
+  quantityDeltasBetween,
   reconcileCostReports,
   utf8Bytes,
   type Command,
@@ -14,6 +17,7 @@ import {
   type CostSourceDef,
   type ModelState,
 } from "@permitzip/bim-kernel";
+import { activePackSet } from "@permitzip/bim-kernel/packs";
 
 const FT = 304.8;
 const pt = (x: number, y: number) => ({ x: Math.round(x), y: Math.round(y) });
@@ -62,16 +66,49 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       rate("22 30 00", "qto.count", "ea", 925_000),
       rate("23 74 00", "qto.count", "ea", 2_425_000),
       rate("23 64 26", "qto.length", "ft", 32_000),
-      rate("23 64 26", "qto.count", "ea", 6_800_000),
+      // The code covers the cooling pipe too, which the length rate prices: a count rate is for the machines only.
+      { ...rate("23 64 26", "qto.count", "ea", 6_800_000), classId: "mep.mechanical_equipment" },
       rate("26 24 00", "qto.count", "ea", 8_500_000),
       rate("26 25 00", "qto.length", "ft", 42_000),
       rate("27 05 36", "qto.length", "ft", 16_500),
       rate("27 11 16", "qto.count", "ea", 1_250_000),
+      // Native class/system rates (no CSI classification required): separate domestic water vs sanitary piping & electrical conductors
+      {
+        classId: "mep.pipe",
+        systemKind: "domestic_cold_water",
+        measure: "qto.length",
+        per: "ft",
+        unitRate: usd(3_400),
+        provenance: { ownedBy: { party: party.id }, source: "campus-ref-2026", date: "2026-12-01" },
+      },
+      {
+        classId: "mep.pipe",
+        systemKind: "sanitary",
+        measure: "qto.length",
+        per: "ft",
+        unitRate: usd(4_200),
+        provenance: { ownedBy: { party: party.id }, source: "campus-ref-2026", date: "2026-12-01" },
+      },
+      {
+        classId: "mep.service_link",
+        measure: "qto.conductor_length",
+        per: "ft",
+        unitRate: usd(450),
+        provenance: { ownedBy: { party: party.id }, source: "campus-ref-2026", date: "2026-12-01" },
+      },
     ],
   };
 
   // 1. Live in-memory 5D pricing directly from the Showcase 3D model's QTO
   const livePriced = priceTakeoff(model, campusPriceBook.id, party.id, { sources: [campusPriceBook] });
+
+  // Hypothetical removal only. Measure this header without changing the campus estimate.
+  const headerId = "show-hall-supply-s1";
+  const withoutHeader = { ...model.elements };
+  delete withoutHeader[headerId];
+  const removal = quantityDeltasBetween(model.elements, withoutHeader, [headerId], { system: "firm:csi_2018" });
+  const change = priceQuantityDeltas(removal, activePackSet(), campusPriceBook.id, party.id, [campusPriceBook]);
+  const credit = change.coverage.status === "complete" && change.lines.length ? fmtUsd(change.total.minor) : "UNPRICED";
 
   const budgetWorkbookDigest = payloadDigest(utf8Bytes("campus-approved-budget-xlsx:r2"));
   const estimateWorkbookDigest = payloadDigest(utf8Bytes("campus-live-qto-priced:r5"));
@@ -86,6 +123,8 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       "firm:csi_2018:05 12 00": { category: "Bldg B — Shell & Structure", line: "Structural steel columns & girders (05 12 00)" },
       "firm:csi_2018:22 30 00": { category: "Bldg A — HVAC & Plumbing", line: "Water heater & backflow (22 30 00)" },
       "firm:csi_2018:23 74 00": { category: "Bldg A — HVAC & Plumbing", line: "RTU and exhaust fan (23 74 00)" },
+      "class:mep.pipe": { category: "Bldg A — HVAC & Plumbing", line: "Domestic water & sanitary piping (native class/system QTO)" },
+      "class:mep.service_link": { category: "Bldg A — Electrical Distribution", line: "Branch circuit conductors (native qto.conductor_length)" },
       "firm:csi_2018:23 64 26": {
         category: "Bldg B — Data Hall Cooling",
         line: "Liquid cooling supply & return + chillers (23 64 26)",
@@ -137,6 +176,8 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       },
       { category: "Bldg A — HVAC & Plumbing", line: "Controls allowance (unmodeled)", sourceLine: "Budget!B13:F13", amount: usd(1_250_000) },
       { category: "Bldg A — HVAC & Plumbing", line: "Water heater & backflow (22 30 00)", sourceLine: "Budget!B17:F17", amount: usd(Math.max(0, liveTotalFor("Water heater & backflow (22 30 00)") - 250_000)) },
+      { category: "Bldg A — HVAC & Plumbing", line: "Domestic water & sanitary piping (native class/system QTO)", sourceLine: "Budget!B18:F18", amount: usd(liveTotalFor("Domestic water & sanitary piping (native class/system QTO)")) },
+      { category: "Bldg A — Electrical Distribution", line: "Branch circuit conductors (native qto.conductor_length)", sourceLine: "Budget!B18A:F18A", amount: usd(liveTotalFor("Branch circuit conductors (native qto.conductor_length)")) },
       { category: "Bldg B — Shell & Structure", line: "Concrete slabs & pad footings (03 30 00)", sourceLine: "Budget!B19:F19", amount: usd(liveTotalFor("Concrete slabs & pad footings (03 30 00)")) },
       { category: "Bldg B — Shell & Structure", line: "Structural steel columns & girders (05 12 00)", sourceLine: "Budget!B20:F20", amount: usd(liveTotalFor("Structural steel columns & girders (05 12 00)")) },
       {
@@ -175,7 +216,6 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
   };
 
   const sheetId = "sheet-g901-budget-review";
-  const p = (text: string, bold = false) => ({ runs: [{ text, bold }] });
 
   return [
     {
@@ -184,42 +224,41 @@ export function showcaseBudgetReview(model: ModelState): readonly Command[] {
       name: "5D Cost Scope Key Plan (Unified Campus Buildings A & B)",
       viewType: "floor_plan",
       crop: { min: pt(-48 * FT, -40 * FT), max: pt(260 * FT, 108 * FT) },
-      props: { level: "Level 1", scale: 360, cutHeightMm: 1400, discipline: "architecture" },
+      props: { level: "Level 1", scale: 360, cutHeightMm: 1400, discipline: "architecture", ...CAMPUS_KEY_PLAN },
     },
     { type: "create_sheet", sheetId, number: "G-901", name: "CAMPUS 5D BUDGET & LIVE QTO ESTIMATE", discipline: "general", group: "General", sortOrder: 901 },
     { type: "place_viewport", viewportId: "vp-5d-campus-key", sheetId, viewId: "view-5d-campus-key", center: { x: 385, y: 165 } },
     {
-      type: "create_text_note",
+      type: "add_field_block",
       itemId: "note-g901-budget-review",
-      ownerId: sheetId,
+      sheetId,
       at: { x: 45, y: 268 },
-      width: 680,
       textSize: 2.35,
-      paragraphs: [
-        p("CAMPUS 5D BUDGET VS. LIVE-PRICED 3D MODEL QTO RECONCILIATION (USD — DIRECT COSTS BEFORE TAX)", true),
-        p("Trade / Building | Cost Line (CSI 2018) | Approved Budget | Live Priced QTO | Variance | Model Elements | Evidence Pin | Standing"),
-        ...report.lines.map((row) =>
-          p(
+      block: {
+        title: "CAMPUS 5D BUDGET VS. LIVE-PRICED 3D MODEL QTO RECONCILIATION (USD — DIRECT COSTS BEFORE TAX)",
+        graphics: { maxWidthMm: 380 },
+        template: [
+          "Trade / Building | Cost Line (CSI 2018) | Approved Budget | Live Priced QTO | Variance | Model Elements | Evidence Pin | Standing",
+          ...report.lines.map((row) =>
             `${row.category} | ${row.line} | ${fmtUsd(row.budget?.amount.minor)} | ${fmtUsd(row.estimate?.amount.minor)} | ${variance(row)} | ${objCount(row)} cited | ${srcPin(row)} | ${statusLabel[row.status]}`,
           ),
-        ),
-        p("Section: Live 5D Pipeline Governance Summary"),
-        p("Approved Budget | Live QTO Estimate | Live Priced Total | Unmatched | Variances | Net Scope Ruling"),
-        p(
-          `${report.budget.id} (${report.budget.revision}) | ${report.estimate.id} (${report.estimate.revision}) | ${fmtUsd(livePriced.total.minor)} | ${report.overall.missingLines} | ${report.overall.materialLines} | ${report.overall.netStatus === "incomplete" ? "INCOMPLETE SCOPE — NET WITHHELD" : statusLabel[report.overall.netStatus]}`,
-        ),
-        p("INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 quantities via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling."),
-      ],
+          "Section: Live 5D Pipeline Governance Summary",
+          "Approved Budget | Live QTO Estimate | Live Priced Total | Pricing Coverage | Variances | Net Scope Ruling",
+          `${report.budget.id} (${report.budget.revision}) | ${report.estimate.id} (${report.estimate.revision}) | ${fmtUsd(livePriced.total.minor)} | ${livePriced.coverage.status.toUpperCase()} (${livePriced.coverage.pricedCount} priced / ${livePriced.coverage.unpricedCount} unpriced) | ${report.overall.materialLines} | ${report.overall.netStatus === "incomplete" ? "INCOMPLETE SCOPE — NET WITHHELD" : statusLabel[report.overall.netStatus]}`,
+          `Change order example — Remove chilled-water header (${removal[0]?.label ?? "quantity unavailable"}) · ${credit} · Excluded from the budget above`,
+          "INFO: Detailed Estimate rows above are priced LIVE from the 3D model's CSI 2018 + native class/system QTO via priceTakeoff() -> pricedTakeoffToCostReport(). Open Schedules -> Campus Quantity Takeoff -> Price with... to inspect Material/Labor/Crew breakdown & Contractor Bid Leveling.",
+        ].join("\n"),
+      },
     },
     // Native vector 5D Cost Comparison Bar Chart (Approved Budget vs. Live Priced QTO per trade category)
     ...(() => {
       const cx0 = 45;
       const cx1 = 725;
-      const cy0 = 420;
-      const lblW = 155;
+      const cy0 = 442;
+      const lblW = 165;
       const barX0 = cx0 + lblW;
       const barMaxW = cx1 - barX0 - 85;
-      const rowH = 22;
+      const rowH = 19;
       const cats = report.categories;
       const maxMinor = Math.max(1, ...cats.flatMap((c) => [c.budget.minor, c.estimate.minor]));
       const cy1 = cy0 + 18 + cats.length * rowH + 10;

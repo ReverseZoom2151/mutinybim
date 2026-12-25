@@ -490,6 +490,8 @@ export interface WebStore {
 
   accessTo(userId: string, modelId: string): Promise<{ readonly model: ModelRow; readonly access: ModelAccess } | null>;
   sharedWith(userId: string): Promise<readonly SharedModelRow[]>;
+  /** Editor grants on this model, including team grants. Never a directory or a handover grant. */
+  modelEditors(modelId: string): Promise<readonly Pick<UserRow, "id" | "display_name">[]>;
   /** Personal grants only. A model handover offer binds to one of these grants. */
   sharesOf(modelId: string): Promise<readonly ShareRow[]>;
   changeShareRole(modelId: string, userId: string, ownerId: string, grantId: string, role: ShareRole): Promise<boolean>;
@@ -524,8 +526,8 @@ export interface WebStore {
   assistantGrantExists(id: string): Promise<boolean>;
 
   saveAssistantApproval(row: AssistantApprovalRow): Promise<void>;
-  /** Change an approval's mutable fields only if it still has the expected state. */
-  updateAssistantApproval(row: AssistantApprovalRow, expected: AssistantApprovalState): Promise<boolean>;
+  /** Change an approval only if its state and any supplied prior outcome still match. */
+  updateAssistantApproval(row: AssistantApprovalRow, expected: AssistantApprovalState, expectedOutcome?: string): Promise<boolean>;
   assistantApproval(id: string): Promise<AssistantApprovalRow | null>;
   assistantApprovalsOf(userId: string): Promise<readonly AssistantApprovalRow[]>;
   expireAssistantApprovals(cutoff: number, dropBefore: number, outcome: string): Promise<void>;
@@ -1126,6 +1128,11 @@ export function openDb(file: string): WebStore {
     async sharedWith(userId) {
       return db.prepare(SQLITE_SHARED_MODELS).all(userId, userId).flatMap((r) => toSharedModel(r) ?? []);
     },
+    async modelEditors(modelId) {
+      return db.prepare(`SELECT DISTINCT u.id, u.display_name FROM model_share_sources s
+        JOIN users u ON u.id = s.user_id WHERE s.model_id = ? AND s.role = 'edit' ORDER BY u.id`)
+        .all(modelId).map(r => ({ id: str(r, "id"), display_name: str(r, "display_name") }));
+    },
     async sharesOf(modelId) {
       return db
         .prepare("SELECT s.grant_id, s.user_id, u.email, u.display_name, s.role, s.created_at FROM model_shares s JOIN users u ON u.id = s.user_id WHERE s.model_id = ? ORDER BY s.created_at")
@@ -1276,9 +1283,9 @@ export function openDb(file: string): WebStore {
         "INSERT INTO assistant_approvals (id, user_id, client_name, model_id, model_name, summary, details, kind, key, state, outcome, landing, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET state = excluded.state, outcome = excluded.outcome, landing = excluded.landing",
       ).run(row.id, row.user_id, row.client_name, row.model_id, row.model_name, row.summary, JSON.stringify(row.details), row.kind, row.key, row.state, row.outcome, row.landing === null || row.landing === undefined ? null : JSON.stringify(row.landing), row.created_at);
     },
-    async updateAssistantApproval(row, expected) {
-      return db.prepare("UPDATE assistant_approvals SET state = ?, outcome = ?, landing = ? WHERE id = ? AND user_id = ? AND state = ?")
-        .run(row.state, row.outcome, row.landing == null ? null : JSON.stringify(row.landing), row.id, row.user_id, expected).changes === 1;
+    async updateAssistantApproval(row, expected, expectedOutcome) {
+      return db.prepare("UPDATE assistant_approvals SET state = ?, outcome = ?, landing = ? WHERE id = ? AND user_id = ? AND state = ? AND (? IS NULL OR outcome = ?)")
+        .run(row.state, row.outcome, row.landing == null ? null : JSON.stringify(row.landing), row.id, row.user_id, expected, expectedOutcome ?? null, expectedOutcome ?? null).changes === 1;
     },
     async assistantApproval(id) {
       return toApproval(db.prepare("SELECT * FROM assistant_approvals WHERE id = ?").get(id));

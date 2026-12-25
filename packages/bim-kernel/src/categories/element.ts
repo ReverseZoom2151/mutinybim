@@ -105,7 +105,7 @@ function recognizerFor(categories: CategoryRegistry): Recognizer {
   return out;
 }
 
-const classCache = new WeakMap<CategoryRegistry, WeakMap<BimElement, ClassId | null>>();
+const classCache = new WeakMap<CategoryRegistry, WeakMap<BimElement, { type: BimElement | undefined; id: ClassId | null }>>();
 
 /** The most specific class that recognizes the element (deepest in the class tree; the first registered on a tie), or null. */
 export function elementClass(elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): ClassId | null {
@@ -114,10 +114,11 @@ export function elementClass(elements: Elements, el: BimElement, categories: Cat
     perRegistry = new WeakMap();
     classCache.set(categories, perRegistry);
   }
-  const hit = perRegistry.get(el);
-  if (hit !== undefined) return hit;
-  const r = recognizerFor(categories);
+  // Reloading a type can reclassify its placements without replacing their objects.
   const type = el.kind === "part" ? elements[el.typeId] : undefined;
+  const hit = perRegistry.get(el);
+  if (hit && hit.type === type) return hit.id;
+  const r = recognizerFor(categories);
   const candidates = [...(r.byKind.get(el.kind) ?? []), ...(type?.kind === "part_type" ? (r.byPartCategory.get(type.definition.category) ?? []) : []), ...r.anyKind];
   let best: ClassId | null = null;
   let bestDepth = -1;
@@ -139,7 +140,7 @@ export function elementClass(elements: Elements, el: BimElement, categories: Cat
     bestDepth = d;
     bestConditions = conds;
   }
-  perRegistry.set(el, best);
+  perRegistry.set(el, { type, id: best });
   return best;
 }
 
@@ -210,6 +211,41 @@ export function elementSymbolId(elements: Elements, el: BimElement, categories: 
     if (symbolId !== undefined) return symbolId;
   }
   return null;
+}
+
+/** Whether drawings keep the lines where an element's own solids meet flush (`drawsJoints`), by its class or the nearest one up the line that says. */
+export function elementDrawsJoints(elements: Elements, el: BimElement, categories: CategoryRegistry = activeCategoryRegistry()): boolean {
+  if (!categories.classesPlaceElements) return false;
+  const cls = elementClass(elements, el, categories);
+  if (cls === null) return false;
+  for (const id of categories.classes.ancestors(cls)) {
+    const joints = categories.classes.getClass(id)?.drawsJoints;
+    if (joints !== undefined) return joints;
+  }
+  return false;
+}
+
+/** The classes whose members a plan leaves out above its cut: framing, with the discipline whose plans keep it, and covers, which no plan keeps. */
+export interface OverheadClasses {
+  readonly framing: ReadonlyMap<ClassId, string>;
+  readonly covers: ReadonlySet<ClassId>;
+}
+const overheadClasses = new WeakMap<CategoryRegistry, OverheadClasses>();
+
+/** Every class that says `hiddenAboveCut`, itself or by the nearest class up the line that says. */
+export function classesHiddenAboveCut(categories: CategoryRegistry = activeCategoryRegistry()): OverheadClasses {
+  const held = overheadClasses.get(categories);
+  if (held) return held;
+  const framing = new Map<ClassId, string>();
+  const covers = new Set<ClassId>();
+  for (const cls of categories.classes.listClasses({ includeAbstract: true })) {
+    const says = categories.classes.ancestors(cls.id).map((id) => categories.classes.getClass(id)?.hiddenAboveCut).find((flag) => flag !== undefined);
+    if (says === "every_plan") covers.add(cls.id);
+    else if (says) framing.set(cls.id, cls.discipline);
+  }
+  const out: OverheadClasses = { framing, covers };
+  overheadClasses.set(categories, out);
+  return out;
 }
 
 const NO_CHAIN: readonly CategoryId[] = [];

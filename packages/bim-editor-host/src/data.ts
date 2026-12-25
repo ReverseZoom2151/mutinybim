@@ -29,6 +29,9 @@ export interface EditorFileAnswer {
   readonly ok: boolean
   readonly status: number
   arrayBuffer(): Promise<ArrayBuffer>
+  /** With `body`, lets the editor turn a file away for its size before it has all come. A host that gives neither has the whole file read first. */
+  readonly headers?: { get(name: string): string | null }
+  readonly body?: ReadableStream<Uint8Array> | null
 }
 
 /** A JSON object the editor sends as a request body. */
@@ -84,10 +87,12 @@ export interface EditorCoordinationPort {
  * `{ error }` where the person (or the host) can't save.
  */
 export interface EditorFirmLibraryPort {
-  /** Body: `{ scopes, capabilities }`. */
-  scopes(): Promise<EditorDataAnswer>
+  /** Body: `{ scopes, capabilities }`. `projectId`: the project open, so its own library scope is included when the host keeps one. */
+  scopes(input?: { readonly projectId?: string }): Promise<EditorDataAnswer>
   /** One item type in one scope. Body: `{ items: [...] }`. */
   listOfType(input: { readonly scope: string; readonly type: string }): Promise<EditorDataAnswer>
+  /** One whole item (its content, not a summary), from the first scope that holds it. Body: `{ item }` (a stored library item, with its scope). Optional: a host without it lists details by name only. */
+  get?(input: { readonly id: string; readonly revision?: number; readonly projectId?: string }): Promise<EditorDataAnswer>
   /** A search across one scope. Body: `{ items: [...] }`. */
   search(query: { readonly scope: string; readonly type?: string; readonly text?: string; readonly includeDeprecated?: boolean }): Promise<EditorDataAnswer>
   /** Save one item revision (`baseRevision` 0 for a new one). Body: a publish result, or `{ error }` / `{ message }`; 409 when someone changed it first. */
@@ -110,6 +115,16 @@ export interface EditorFirmLibraryPort {
   /** The firm's schedule templates. Body: `{ canWrite, firm: [...] }`; 401/403 when the person can't read them. */
   scheduleTemplates(): Promise<EditorDataAnswer>
   saveScheduleTemplate(input: { readonly kind: string; readonly name: string; readonly template: unknown; readonly makeDefault: boolean }): Promise<EditorDataAnswer>
+  /** Optional hosted visual asset catalog (personal, firm, and community `.glb` assets). Body: `{ assets: [...] }`. */
+  listVisualAssets?(query?: { readonly scope?: 'personal' | 'firm' | 'community' | 'all'; readonly domain?: string; readonly text?: string }): Promise<EditorDataAnswer>
+  /** Save a visual asset metadata record + storage key to the hosted library. */
+  saveVisualAsset?(input: { readonly scope: 'personal' | 'firm' | 'community'; readonly asset: unknown }): Promise<EditorDataAnswer>
+  /** Optional hosted custom PBR materials catalog (personal, firm, and community). Body: `{ materials: [...] }`. */
+  listCustomMaterials?(query?: { readonly scope?: 'personal' | 'firm' | 'community' | 'all'; readonly category?: string; readonly text?: string }): Promise<EditorDataAnswer>
+  /** Save a custom PBR material definition to the hosted library. */
+  saveCustomMaterial?(input: { readonly scope: 'personal' | 'firm' | 'community'; readonly material: unknown }): Promise<EditorDataAnswer>
+  /** Upload a binary `.glb` or PBR texture blob into content-addressed storage. Body: `{ key, url, sha256, byteSize, contentType }`. */
+  uploadLibraryBlob?(input: { readonly filename: string; readonly contentType: string; readonly bytes: Uint8Array }): Promise<EditorDataAnswer>
 }
 
 /** One confirmed edit intent. Keep this entire request for retries until the library answers. */
@@ -135,12 +150,26 @@ export interface EditorCodeAdoptionPort {
 
 /** Export IFC: the model's IFC exports, starting one, and a download link. */
 export interface EditorIfcExportPort {
-  /** Body: `{ exports: [...] }`. */
-  list(input: { readonly projectId: string }): Promise<EditorDataAnswer>
+  /** Body: `{ exports: [...] }`. Browser history requires the exact live model, including its branch. */
+  list(input: { readonly projectId: string; readonly modelId?: string }): Promise<EditorDataAnswer>
   /** Body: the new export. */
   start(input: { readonly projectId: string; readonly modelId: string }): Promise<EditorDataAnswer>
   /** Body: `{ url }`. */
-  download(input: { readonly projectId: string; readonly artifactId: string }): Promise<EditorDataAnswer>
+  download(input: { readonly projectId: string; readonly artifactId: string; readonly modelId?: string }): Promise<EditorDataAnswer>
+  /**
+   * Optional: write the file from the saved model the editor already holds (a kernel `ModelState`), with no
+   * server reading the model, and keep it for this tab only. When a host gives it, the editor calls it in place
+   * of `start`. Body: the new export, as `start` answers, with its optional `review`.
+   */
+  startFromModel?(input: {
+    readonly projectId: string
+    readonly modelId: string
+    readonly model: unknown
+    /** Recheck the snapshot after asynchronously loading the writer. */
+    readonly isCurrent?: () => boolean
+    readonly signal?: AbortSignal
+    readonly project?: { readonly name: string; readonly number?: string }
+  }): Promise<EditorDataAnswer>
 }
 
 /** Propose changes to this model from a linked model's IFC (an agreement, a run, its progress). */
@@ -166,6 +195,8 @@ export interface EditorTitleBlocksPort {
 
 /** Print set and Issue set: the host prints and issues, and keeps the set's history. */
 export interface EditorDrawingSetsPort {
+  /** The issue log only. No drawing comparison is needed to browse revisions. */
+  history?(input: { readonly projectId: string; readonly modelId: string }): Promise<EditorDataAnswer>
   /** Body: `{ check, history, codeCheck? }`. */
   status(input: { readonly projectId: string; readonly modelId: string; readonly sheets?: readonly string[] }): Promise<EditorDataAnswer>
   print(input: { readonly projectId: string; readonly modelId: string; readonly input: { readonly sheets?: readonly string[]; readonly title?: string } }): Promise<EditorDataAnswer>
@@ -175,9 +206,9 @@ export interface EditorDrawingSetsPort {
 /** Pictures placed on sheets: kept as files of the project, read through a short-lived link. */
 export interface EditorSheetImagesPort {
   /** Body: `{ download_url, download_error?, error? }`; 404 when the file is gone. */
-  link(input: { readonly projectId: string; readonly fileId: string }): Promise<EditorDataAnswer>
-  /** The bytes behind a link `link` gave. */
-  bytes(input: { readonly url: string }): Promise<EditorFileAnswer>
+  link(input: { readonly projectId: string; readonly fileId: string; readonly signal?: AbortSignal }): Promise<EditorDataAnswer>
+  /** The bytes behind a link `link` gave. A host that passes `signal` to its request stops a download nobody waits for any more. */
+  bytes(input: { readonly url: string; readonly signal?: AbortSignal }): Promise<EditorFileAnswer>
   /** Body: `{ results: [{ ok, id?, error? }], error? }`; 403 when the person can't add files. */
   upload(input: { readonly projectId: string; readonly file: Blob }): Promise<EditorDataAnswer>
 }
@@ -372,6 +403,12 @@ export interface EditorReferencesPort {
   bytes(input: { readonly url: string }, options?: EditorRequestOptions): Promise<EditorFileAnswer>
   /** A reference's element parameters, or the devices its IFC left out, at a `url` built from `revitParametersUrl`. Body: `{ available, ... }`. */
   read(input: { readonly url: string }, options?: EditorRequestOptions): Promise<EditorDataAnswer>
+  /**
+   * A mesh file the model names, by its digest (`sha384:<hex>`): an imported object's exact shape, kept beside the
+   * model. The editor checks it against the digest before drawing it. Absent: this host keeps none, and parts shaped
+   * by one say their file isn't loaded.
+   */
+  meshFile?(input: { readonly digest: string }, options?: EditorRequestOptions): Promise<EditorFileAnswer>
 }
 
 /** One person's memory of each view on a project: where they left each 3D view, and whether each view opens on the live model or its printed drawing. */
@@ -409,9 +446,73 @@ export interface EditorModelMembersPort {
   change(modelId: string, input: { personId: string; expectedRole: EditorMemberRole | null; role: EditorMemberRole | null }): Promise<EditorDataAnswer>
 }
 
+export type EditorSiteContextLayer = 'buildings' | 'terrain' | 'imagery'
+
+/**
+ * Host-owned georeferenced site-context provider port (OSM / Overture
+ * footprints, DEM terrain grids, and ortho aerial tiles). Hosts proxy live GIS
+ * providers or serve deterministic local context without leaking network calls
+ * into the kernel.
+ */
+export interface EditorSiteContextPort {
+  /**
+   * Fetch georeferenced site context centered on `(latitudeDeg, longitudeDeg)`
+   * within `radiusM`. Body: `{ buildingsGeoJson?, demGrid?, imagery?, attribution?, provider?, previewOnly? }`.
+   * Set previewOnly when any layer is simulated, including partial fallbacks.
+   */
+  fetchContext(
+    input: {
+      readonly latitudeDeg: number
+      readonly longitudeDeg: number
+      readonly radiusM: number
+      readonly layers: readonly EditorSiteContextLayer[]
+      readonly elevationMm?: number
+    },
+    options?: EditorRequestOptions,
+  ): Promise<EditorDataAnswer>
+}
+
+/**
+ * Which build of its page the host serves, for a tab left open across a
+ * deploy. Leave it out when another part of the app already tells the person.
+ */
+export interface EditorPageBuildPort {
+  /** The build this tab is running, or null when the page doesn't know. Opaque: only ever compared. */
+  running(): string | null
+  /** The build a reload would load now. Body: `{ build }`; 404 from a server that doesn't say. */
+  read(options: EditorRequestOptions): Promise<EditorDataAnswer>
+}
+
+/** The owner's link that lets people without an account walk, play and talk in one model or branch. */
+export interface EditorGuestLink {
+  /** When it ends, in ms. */
+  readonly expires: number
+  /** False: it lets nobody else in. Whoever is in stays. */
+  readonly open: boolean
+  readonly guests: number
+  /** What guests can't see of the building: how many of each kind nobody has said how to share, the parts and pictures that come from a file, and the game's sounds that come from an address. */
+  readonly leftOut: { readonly kinds: Readonly<Record<string, number>>; readonly fileParts: number; readonly pictures: number; readonly sounds: number }
+  readonly linkedModels?: number
+  /** This server has no relay, so people who talk can see each other's internet address. */
+  readonly direct?: boolean
+}
+
+export interface EditorGuestLinkPort {
+  /** Null: no link is on. */
+  status(branch: string | null): Promise<EditorGuestLink | null>
+  /** The link that is on, or a new one. Guests start in this view. */
+  copy(branch: string | null, startViewId: string | null): Promise<EditorGuestLink & { readonly url: string }>
+  /** The same link and everyone on it, for two more hours. */
+  keep(branch: string | null): Promise<EditorGuestLink | null>
+  end(branch: string | null): Promise<void>
+}
+
 /** Everything the editor asks of a host's server. Every port is optional. */
 export interface EditorDataHost {
+  /** Explicit showcase fixture switch. Absent on real projects, including external models. */
+  readonly sampleDecisionTemplates?: boolean
   readonly modelMembers?: EditorModelMembersPort
+  readonly siteContext?: EditorSiteContextPort
   readonly blocks?: EditorBlocksPort
   readonly threadBranch?: EditorThreadBranchPort
   readonly codeStudy?: EditorCodeStudyPort
@@ -423,15 +524,30 @@ export interface EditorDataHost {
   readonly levels?: EditorLevelsPort
   readonly titleBlocks?: EditorTitleBlocksPort
   readonly drawingSets?: EditorDrawingSetsPort
+  /** Save an explicitly selected render to the current model's shared files. */
+  readonly saveRender?: (file: File, signal: AbortSignal) => Promise<void>
+  /** Short-lived relay access for voice in a meeting on this model. Absent: browsers connect directly where they can. */
+  readonly meetingRelay?: (signal: AbortSignal) => Promise<{ readonly iceServers: RTCIceServer[]; readonly expiresAt: number }>
+  /** A fresh worker running `@permitzip/bim-meetings/voice-worker`, which encrypts meeting voice. Absent: meetings here have no voice. */
+  readonly meetingVoiceWorker?: () => Worker
+  /** Only for someone who may let guests into this project. */
+  readonly guestLink?: EditorGuestLinkPort
   readonly sheetImages?: EditorSheetImagesPort
   readonly linkedModels?: EditorLinkedModelsPort
   readonly layoutPrefs?: EditorLayoutPrefsPort
   readonly modelSchedules?: EditorModelSchedulesPort
   readonly schedulePrefs?: EditorSchedulePrefsPort
+  /** Original drawings that the editor can parse with the same CAD/vector PDF reader as local files. */
+  readonly drawingFiles?: {
+    list(projectId: string, signal: AbortSignal): Promise<readonly { id: string; name: string }[]>
+    read(projectId: string, id: string): Promise<Blob>
+  }
   readonly underlays?: EditorUnderlaysPort
   readonly routeDefaults?: EditorRouteDefaultsPort
   readonly costSource?: EditorCostSourcePort
   readonly responsibilities?: EditorResponsibilitiesPort
+  /** Optional collaboration on the same merge records as responsibilities. */
+  readonly pullRequests?: import('@permitzip/bim-sync').PullRequestPort
   readonly changeOrders?: EditorChangeOrdersPort
   readonly codeChange?: EditorCodeChangePort
   readonly questions?: EditorQuestionsPort
@@ -440,4 +556,5 @@ export interface EditorDataHost {
   readonly viewBackgrounds?: EditorViewBackgroundsPort
   readonly references?: EditorReferencesPort
   readonly copies?: EditorCopiesPort
+  readonly pageBuild?: EditorPageBuildPort
 }

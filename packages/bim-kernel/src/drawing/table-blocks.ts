@@ -157,7 +157,22 @@ export function estimateTextWidthMm(text: string, capHeightMm: number, bold = fa
   return units * em * boldFactor * 1.06;
 }
 
-function wrapTextToWidth(text: string, widthMm: number, textSizeMm: number, bold = false): string[] {
+/** Size the legend and fit its text with the same glyph widths used for tables. */
+export function fitTextToWidth(text: string, size: number, width: number, bold = false): string {
+  if (estimateTextWidthMm(text, size, bold) <= width) return text;
+  let room = width - estimateTextWidthMm("…", size, bold);
+  if (room < 0) return "";
+  let prefix = "";
+  for (const ch of text) {
+    room -= estimateTextWidthMm(ch, size, bold);
+    if (room < 0) break;
+    prefix += ch;
+  }
+  return `${prefix.trimEnd()}…`;
+}
+
+/** Text as lines no wider than `widthMm`, broken at words, then inside a word that is too long alone. */
+export function wrapTextToWidth(text: string, widthMm: number, textSizeMm: number, bold = false): string[] {
   const clean = text.trim();
   if (!clean) return [""];
   const maxW = Math.max(6, widthMm);
@@ -202,16 +217,35 @@ function wrapTextToWidth(text: string, widthMm: number, textSizeMm: number, bold
   return lines.length > 0 ? lines : [""];
 }
 
-function computeColumnWidths(headers: readonly string[], rows: ReadonlyArray<readonly string[]>, totalWidthMm: number, textSizeMm = 1.9): number[] {
+/**
+ * Widens any column whose header has a word that would not fit on one line
+ * (`VALUE` in a narrow calc block), taking the room from the `donors` (the
+ * columns that wrap words anyway) in proportion to what each has to spare.
+ * Widths are unchanged when every header word already fits or the donors have
+ * nothing to give.
+ */
+function withHeaderWordRoom(widths: readonly number[], headers: readonly string[], textSizeMm: number, padXMm: number, donors: readonly number[]): number[] {
+  const need = headers.map((h) => Math.max(0, ...h.split(/\s+/).map((w) => estimateTextWidthMm(w, textSizeMm, true))) + padXMm * 2 + 0.05);
+  const short = widths.map((w, i) => (donors.includes(i) ? 0 : Math.max(0, need[i]! - w)));
+  const shortfall = short.reduce((a, b) => a + b, 0);
+  if (shortfall <= 0) return [...widths];
+  const spare = widths.map((w, i) => (donors.includes(i) ? Math.max(0, w - need[i]!) : 0));
+  const spareSum = spare.reduce((a, b) => a + b, 0);
+  if (spareSum < shortfall) return [...widths];
+  return widths.map((w, i) => w + short[i]! - (shortfall * spare[i]!) / spareSum);
+}
+
+function computeColumnWidths(headers: readonly string[], rows: ReadonlyArray<readonly string[]>, totalWidthMm: number, textSizeMm = 1.9, padXMm = 1.6): number[] {
   const cols = headers.length;
   if (cols === 4 && /^line$/i.test(headers[0] ?? "") && /^how$/i.test(headers[3] ?? "")) {
-    // Standard 4-column calculation layout: Line / Value / Unit / Basis (extra room for explicit basis evidence)
-    return [
+    // Standard 4-column calculation layout: Line / Value / Unit / Basis (extra room for explicit basis evidence).
+    // A narrow block still keeps each header word whole: Line and How give up the room.
+    return withHeaderWordRoom([
       totalWidthMm * 0.34,
       totalWidthMm * 0.13,
       totalWidthMm * 0.09,
       totalWidthMm * 0.44,
-    ];
+    ], headers, textSizeMm, padXMm, [0, 3]);
   }
   const weights = headers.map((h, ci) => {
     const longestHeaderWord = Math.max(...h.split(/\s+/).map((w) => w.length), 0);
@@ -225,7 +259,7 @@ function computeColumnWidths(headers: readonly string[], rows: ReadonlyArray<rea
   const minWidths = headers.map((h, ci) => {
     const isNum = looksNumericColumn(rows, ci);
     const longestToken = Math.max(
-      ...h.split(/\s+/).map((w) => estimateTextWidthMm(w.toUpperCase(), textSizeMm, true)),
+      ...h.split(/\s+/).map((w) => estimateTextWidthMm(w, textSizeMm, true)),
       ...(isNum
         ? rows.map((r) => estimateTextWidthMm((r[ci] ?? "").trim(), textSizeMm, false))
         : rows.flatMap((r) => (r[ci] ?? "").split(/\s+/).map((w) => estimateTextWidthMm(w, textSizeMm, false)))),
@@ -253,6 +287,8 @@ function looksNumericColumn(rows: ReadonlyArray<readonly string[]>, colIndex: nu
 }
 
 export interface StructuredTableRenderOptions {
+  /** Preserve case-sensitive symbols in headings, including those of subtables. */
+  readonly preserveHeaderCase?: boolean;
   /** Maximum table width in paper mm (default 175 mm). */
   readonly widthMm?: number;
   /** Base body cap height in paper mm (default 1.9 mm). */
@@ -292,7 +328,10 @@ export function renderStructuredTablePrimitives(
   const requestedWidth = g?.maxWidthMm ?? opts.widthMm ?? 175;
   const maxAllowedWidth = opts.maxRightXMm !== undefined ? Math.max(85, opts.maxRightXMm - origin.x) : requestedWidth;
   const widthMm = Math.round(Math.min(requestedWidth, maxAllowedWidth) * 100) / 100;
-  const colWidths = computeColumnWidths(table.headers, table.rows, widthMm, baseTextSize);
+  // Measure and wrap exactly what we print. A case change can change the unit.
+  const headings = (row: readonly string[]) => opts.preserveHeaderCase ? row : row.map((h) => h.toUpperCase());
+  const headers = headings(table.headers);
+  const colWidths = computeColumnWidths(headers, table.rows, widthMm, baseTextSize, Math.max(0.6, Math.min(6, g?.cellPaddingMm ?? 1.6)));
   const colLefts: number[] = [];
   let accX = origin.x;
   for (const w of colWidths) {
@@ -343,7 +382,7 @@ export function renderStructuredTablePrimitives(
 
   // 2. Column Header Row (wrapped to column width so wide schedules never collide across headers)
   const headerTopY = curY;
-  const headerWrapped = table.headers.map((h, c) => wrapTextToWidth(h.toUpperCase(), Math.max(8, colWidths[c]! - padX * 2), baseTextSize, true));
+  const headerWrapped = headers.map((h, c) => wrapTextToWidth(h, Math.max(8, colWidths[c]! - padX * 2), baseTextSize, true));
   const headerMaxLines = Math.max(1, ...headerWrapped.map((ls) => ls.length));
   const headerH = headerMaxLines * lineStep + padY * 1.8;
   if (hdrGrey !== null) rectFill(origin.x, curY, widthMm, headerH, hdrGrey);
@@ -437,7 +476,8 @@ export function renderStructuredTablePrimitives(
       prims.push({ kind: "line", a: { x: origin.x, y: curY }, b: { x: origin.x + widthMm, y: curY }, pen: "medium", ...owner });
     }
 
-    const sColWidths = computeColumnWidths(sec.headers, sec.rows, widthMm);
+    const subHeaders = headings(sec.headers);
+    const sColWidths = computeColumnWidths(subHeaders, sec.rows, widthMm);
     const sColLefts: number[] = [];
     let sx = origin.x;
     for (const w of sColWidths) {
@@ -446,7 +486,7 @@ export function renderStructuredTablePrimitives(
     }
     const sNumeric = sec.headers.map((_, i) => looksNumericColumn(sec.rows, i));
     const sHeaderTopY = curY;
-    const sHeaderWrapped = sec.headers.map((h, c) => wrapTextToWidth(h.toUpperCase(), Math.max(8, sColWidths[c]! - padX * 2), subTextSize, true));
+    const sHeaderWrapped = subHeaders.map((h, c) => wrapTextToWidth(h, Math.max(8, sColWidths[c]! - padX * 2), subTextSize, true));
     const sHeaderMaxLines = Math.max(1, ...sHeaderWrapped.map((ls) => ls.length));
     const sHeaderH = sHeaderMaxLines * subStep + padY * 1.6;
     if (hdrGrey !== null) rectFill(origin.x, curY, widthMm, sHeaderH, hdrGrey);
@@ -613,7 +653,30 @@ function textBlockRawLines(block: TextBlock): { readonly firstBoldTitle: string 
   return { firstBoldTitle, text: body.join("\n") };
 }
 
+/**
+ * Older drawings store tables as notes. Only infer a table when the first
+ * paragraph after any bold title is a header and its rows line up. Do this
+ * before the calculation parser pads short rows or discards extra cells.
+ */
+function isTableNote(text: string, titled: boolean): boolean {
+  const [first, ...lines] = text.trim().split("\n");
+  if (!first || !hasDelimiter(first)) return false;
+  const headers = splitRowCells(first);
+  if (headers.length < 2 || headers.some((h) => !/\p{L}/u.test(h) || /[:=]/.test(h))) return false;
+  // Untitled detail tables use capitalized headings above measured values.
+  if (!titled && headers.some((h) => h !== h.toUpperCase() || /\d/.test(h))) return false;
+  let rows = 0;
+  for (const line of lines) {
+    if (!hasDelimiter(line)) break;
+    if (splitRowCells(line).length !== headers.length) return false;
+    rows++;
+  }
+  return titled ? rows >= 2 : rows > 0 && /\d/.test(lines[0] ?? "");
+}
+
 export interface ExpandStructuredTableOptions {
+  /** Preserve case-sensitive symbols in headings, including those of subtables. */
+  readonly preserveHeaderCase?: boolean;
   /** Optional sheet obstacles (placed viewports and schedules) to clamp table right edges clear of. */
   readonly obstacles?: readonly SheetObstacleRect[];
   /** Optional per-item shared `SheetTableGraphics` overrides (from `FieldBlockSpec.graphics`). */
@@ -643,7 +706,7 @@ export function expandStructuredTableBlocks(scene: SheetScene, opts: ExpandStruc
 
   for (const block of blocks) {
     const { firstBoldTitle, text } = textBlockRawLines(block);
-    const parsed = parseStructuredBlockTable(text, firstBoldTitle);
+    const parsed = block.sourceShape === "text" && !isTableNote(text, firstBoldTitle !== null) ? null : parseStructuredBlockTable(text, firstBoldTitle);
     if (!parsed) {
       keptBlocks.push(block);
       continue;
@@ -675,6 +738,7 @@ export function expandStructuredTableBlocks(scene: SheetScene, opts: ExpandStruc
 
     const itemGraphics = opts.graphicsByItemId?.[block.itemId];
     const rendered = renderStructuredTablePrimitives(parsed, block.origin, {
+      preserveHeaderCase: opts.preserveHeaderCase === true,
       widthMm: targetWidth,
       textSizeMm: baseSize,
       maxRightXMm,
