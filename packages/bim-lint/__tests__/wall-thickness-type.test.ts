@@ -39,6 +39,19 @@ describe("a wall's thickness checked against its type (idea 283)", () => {
     expect(findings(m)).toEqual([]);
   });
 
+  it("locates a thicker wall at its raised base and honors the tolerance boundary", () => {
+    const m = model();
+    m.ok({ type: "create_element", elementId: "raised", kind: "wall", levelId: "L2", placement: LINE,
+      typeId: "zz.type.ext", baseOffsetMm: 200, size: { thicknessMm: 457.4 } });
+    const hits = findings(m);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.message).toContain("25.4 mm thicker");
+    expect(hits[0]?.at.z_ft).toBeCloseTo(4200 / 304.8, 4);
+    const engine = new LintEngine();
+    engine.build(m.head);
+    expect(engine.check({ config: { ...DEFAULT_LINT_CONFIG, tolerance_in: 1 }, onlyRules: [RULE] })).toEqual([]);
+  });
+
   it("clears once the wall is set to its type's thickness", () => {
     const m = model();
     m.ok({ type: "create_element", elementId: "w", kind: "wall", levelId: "L1", placement: LINE, typeId: "zz.type.ext", size: { thicknessMm: 367 } });
