@@ -36,6 +36,19 @@ it("keeps the host's sample in the slice only when the script reads point clouds
   expect(sliceFor({ levels: true }).pointClouds).toBeUndefined();
 });
 
+it("preserves newer cloud metadata through the runner schema without relaxing known limits", () => {
+  const slice = sliceModel(model(), { levels: true, pointClouds: true }, [], SERVER_FEATURES, {}, { pointClouds: [cloud] });
+  const enriched = {
+    ...cloud, sourceVersion: 2,
+    basis: { ...cloud.basis, sourceLabel: "survey" },
+    crs: { ...cloud.crs, records: [{ where: "vlr", recordId: 2112, bytes: 10, note: "test" }], revision: 3 },
+    headerBounds: { ...cloud.headerBounds, exact: false },
+    boundsMm: { ...cloud.boundsMm, sampled: true },
+  };
+  expect(modelSliceSchema.parse({ ...slice, pointClouds: [enriched] }).pointClouds?.[0]).toEqual(enriched);
+  expect(modelSliceSchema.safeParse({ ...slice, pointClouds: [{ ...enriched, points: [1, 2] }] }).success).toBe(false);
+});
+
 it("refuses a scan read the script didn't declare", async () => {
   await expect(run({ levels: true }, (ctx) => { building.scanLinks(ctx); })).rejects.toThrow(/Declare reads: \{ pointClouds: true \}/);
 });

@@ -97,6 +97,15 @@ describe("reading a linked LAS file", () => {
     expect(cloud.points.slice(0, 3)).toEqual([1, 1, 1]);
   });
 
+  it("rebuckets repeatedly when only the last point exceeds the sample cap", () => {
+    const points: [number, number, number][] = [];
+    for (let x = 0; x <= 100; x++) points.push([x, 0, 0]);
+    const cloud = readScanCloud(writeLas12(points), LINK, { samplePoints: 100 });
+    expect(cloud.pointCount).toBe(101);
+    expect(cloud.points.length).toBeLessThanOrEqual(3 * 100);
+    expect(cloud.voxelMm).toBe(1280);
+  });
+
   it("keeps the sample within its cap by coarsening the spacing", () => {
     const r = seeded(1);
     const points: [number, number, number][] = [];
@@ -176,6 +185,21 @@ describe("fitting walls to a cut", () => {
 });
 
 describe("deviation from the scan", () => {
+  it("measures only the part of the face present at a station on a sloped wall", () => {
+    const wall = { id: "slope", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, thicknessMm: 200,
+      baseMm: 5000, topMm: 9000, profile: [{ atMm: 0, baseMm: 5000, topMm: 7000 }, { atMm: 4000, baseMm: 5000, topMm: 9000 }] };
+    expect(scanWallDeviation([500, 100, 8000], [wall], 10)[0]).toMatchObject({ status: "no_points" });
+    expect(scanWallDeviation([3500, 100, 8000], [wall], 10)[0]).toMatchObject({ status: "within", pointCount: 1 });
+  });
+
+  it("applies the search radius on both sides of each face, including the boundary", () => {
+    const walls = [{ id: "wide", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 }, thicknessMm: 400, baseMm: 0, topMm: 2700 }];
+    const check = (...offsets: number[]) => scanWallDeviation(offsets.flatMap((y) => [1000, y, 1200]), walls, 10, { searchMm: 50 })[0];
+    expect(check(0, 149, -149, 251, -251)).toMatchObject({ status: "no_points", pointCount: 0 });
+    expect(check(150, -150, 250, -250)).toMatchObject({ status: "beyond", pointCount: 4, meanMm: 50, maxMm: 50 });
+    expect(check(0, 200, -200)).toMatchObject({ status: "within", pointCount: 2, maxMm: 0 });
+  });
+
   it("says a straight wall is within tolerance and a bowed one isn't", () => {
     const r = seeded(8);
     const pts: [number, number, number][] = [];

@@ -21,18 +21,22 @@ export function demoPointCloudLinks(repoRoot: string): readonly LocalPointCloudL
   return [{ link: SCAN_SHOWCASE_LINK, file: join(repoRoot, "packages/bim-script/examples/fixtures", SCAN_SHOWCASE_FILE) }];
 }
 
-/** A `pointClouds` provider over these links. A file is read once per digest and kept for later runs. */
+/** A `pointClouds` provider over these links. Reuse decoded samples only after rechecking the file on every run. */
 export function localPointClouds(links: readonly LocalPointCloudLink[]): NonNullable<ScriptToolHost["pointClouds"]> {
-  const read = new Map<string, Promise<ScanCloud>>();
+  const decoded = new Map<ScanLink, ScanCloud>();
   const load = async ({ link, file }: LocalPointCloudLink): Promise<ScanCloud> => {
     const problem = scanLinkProblem(link);
     if (problem) throw new ScanReadError(problem);
     const size = (await stat(file)).size;
     if (size > SCAN_LIMITS.bytes) throw new ScanReadError(`Point cloud ${link.id} is over 250 MB.`);
-    const bytes = new Uint8Array(await readFile(file));
+    const bytes = await readFile(file);
     const digest = `sha384:${createHash("sha384").update(bytes).digest("hex")}`;
     if (digest !== link.digest) throw new ScanReadError(`Point cloud ${link.id}: the file no longer matches the digest it was linked with. Link it again.`);
-    return readScanCloud(bytes, link);
+    const cached = decoded.get(link);
+    if (cached) return cached;
+    const cloud = readScanCloud(bytes, link);
+    decoded.set(link, cloud);
+    return cloud;
   };
   return async (_extra, _projectId, _modelId, wanted) => {
     const chosen = wanted === true ? links : links.filter((l) => wanted.includes(l.link.id));
@@ -41,15 +45,8 @@ export function localPointClouds(links: readonly LocalPointCloudLink[]): NonNull
     const notes: string[] = [];
     if (missing.length) notes.push(`No point cloud is linked as ${missing.join(", ")} here.`);
     for (const l of chosen) {
-      const key = `${l.link.id}\0${l.link.digest}\0${l.file}`;
-      let pending = read.get(key);
-      if (!pending) {
-        pending = load(l);
-        read.set(key, pending);
-        pending.catch(() => read.delete(key));
-      }
       try {
-        clouds.push(await pending);
+        clouds.push(await load(l));
       } catch (err) {
         notes.push(err instanceof ScanReadError ? err.message : `Point cloud ${l.link.id} could not be read: ${err instanceof Error ? err.message : String(err)}`);
       }

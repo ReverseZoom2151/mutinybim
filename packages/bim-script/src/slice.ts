@@ -358,7 +358,7 @@ const linkedSurfaceSourceSchema = z.object({
 
 const scanTriple = z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]);
 /** A linked point cloud's sample as a host sends it (`ScanCloud` in the kernel). */
-const scanCloudSchema = z.object({
+const scanCloudSchema = z.looseObject({
   linkId: z.string().min(1).max(64),
   label: z.string().max(200),
   digest: z.string().regex(/^sha384:[0-9a-f]{96}$/),
@@ -367,19 +367,19 @@ const scanCloudSchema = z.object({
   pointFormat: z.number().int().min(0).max(10),
   units: z.enum(["m", "mm", "ft", "us_ft"]),
   basis: z.union([
-    z.object({ kind: z.literal("file_origin") }),
-    z.object({ kind: z.literal("stated"), translationMm: z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }), rotationDeg: z.number().finite() }),
+    z.looseObject({ kind: z.literal("file_origin") }),
+    z.looseObject({ kind: z.literal("stated"), translationMm: z.looseObject({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }), rotationDeg: z.number().finite() }),
   ]),
   synthetic: z.boolean(),
-  crs: z.object({
-    records: z.array(z.object({ where: z.enum(["vlr", "evlr"]), recordId: z.number().int(), bytes: z.number().int().min(0) })).max(32),
+  crs: z.looseObject({
+    records: z.array(z.looseObject({ where: z.enum(["vlr", "evlr"]), recordId: z.number().int(), bytes: z.number().int().min(0) })).max(32),
     wkt: z.string().max(400).nullable(),
     interpreted: z.literal(false),
   }),
   pointCount: z.number().int().min(1),
-  headerBounds: z.object({ min: scanTriple, max: scanTriple }),
+  headerBounds: z.looseObject({ min: scanTriple, max: scanTriple }),
   voxelMm: z.number().positive(),
-  boundsMm: z.object({ min: scanTriple, max: scanTriple }),
+  boundsMm: z.looseObject({ min: scanTriple, max: scanTriple }),
   points: z.array(z.number().finite()).max(3 * 60_000).refine((p) => p.length % 3 === 0, "three numbers a point"),
 });
 

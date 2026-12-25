@@ -219,7 +219,7 @@ export function readScanCloud(bytes: Uint8Array, link: ScanLink, limits: { reado
     const k = keyOf(x, y, z);
     if (!kept.has(k)) {
       kept.set(k, [x, y, z]);
-      if (kept.size > cap) rebucket();
+      while (kept.size > cap) rebucket();
     }
   }
   const points: number[] = [];

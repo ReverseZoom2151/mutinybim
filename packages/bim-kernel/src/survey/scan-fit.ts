@@ -8,6 +8,9 @@
  * with no thickness: the scan saw one side only, and the thickness and which side the wall lies on are the person's.
  */
 
+import { wallProfileAt } from "../placement/wall-span";
+import type { WallBodyPoint } from "../types";
+
 /** A horizontal cut through a cloud's sample: x y pairs in model mm. */
 export interface ScanCut {
   readonly atMm: number;
@@ -285,6 +288,8 @@ export interface DeviationWall {
   readonly thicknessMm: number;
   readonly baseMm: number;
   readonly topMm: number;
+  /** World elevations at stations measured from the start. */
+  readonly profile?: readonly WallBodyPoint[];
 }
 
 /** How far a placed wall's faces are from the scan points nearest them. */
@@ -325,9 +330,13 @@ export function scanWallDeviation(points: readonly number[], walls: readonly Dev
       const px = x - f.w.start.x; const py = y - f.w.start.y;
       const t = px * f.ux + py * f.uy;
       if (t < 0 || t > f.len) return;
+      if (f.w.profile?.length) {
+        const span = wallProfileAt(f.w.profile, t);
+        if (z < span.baseMm + edge || z > span.topMm - edge) return;
+      }
       const off = Math.abs(px * -f.uy + py * f.ux);
       const d = Math.abs(off - f.w.thicknessMm / 2);
-      if (off > f.w.thicknessMm / 2 + search) return;
+      if (d > search) return;
       if (d < bestD) { bestD = d; bestWall = k; }
     });
     if (bestWall >= 0) hits[bestWall]?.push(bestD);

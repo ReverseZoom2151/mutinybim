@@ -193,7 +193,8 @@ export function scanDeviation(ctx: ScriptContext, spec: ScanDeviationSpec): Scan
     const profile = wallBodyProfile(wall);
     const base = profile ? Math.min(...profile.map((p) => p.baseMm)) : 0;
     const top = profile ? Math.max(...profile.map((p) => p.topMm)) : wall.height;
-    return { id, start: wall.start, end: wall.end, thicknessMm: wall.thickness, baseMm: z + base, topMm: z + top };
+    return { id, start: wall.start, end: wall.end, thicknessMm: wall.thickness, baseMm: z + base, topMm: z + top,
+      ...(profile ? { profile: profile.map((p) => ({ ...p, baseMm: z + p.baseMm, topMm: z + p.topMm })) } : {}) };
   }));
   const rows = scanWallDeviation(cloud.points, walls, toleranceMm, { searchMm });
   return { link: cloud.linkId, toleranceMm, walls: rows, beyond: rows.filter((r) => r.status === "beyond").length };
