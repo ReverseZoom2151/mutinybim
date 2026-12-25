@@ -1484,6 +1484,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["pdf", "print pdf", "sheet pdf", "print sheet", "review print", "export pdf", "vector pdf"],
   },
   {
+    name: "layout-points",
+    title: "Layout points for a total station",
+    fixture: "showcase",
+    builds: "Lists every grid intersection and wall sleeve on Level 1 by name with its northing, easting and elevation in the saved survey system, and writes them as a CSV point file for a total station or layout tool (G-945 on Showcase). A model with no survey basis gets the points and what to set, with no file.",
+    topics: ["layout points", "point file", "total station", "robotic total station", "layout tool", "stakeout", "set out", "field layout", "northing easting", "site coordinates", "state plane", "grid intersections", "sleeves", "csv", "layout-points-csv", "survey basis", "documents.layoutPoints", "G-945"],
+  },
+  {
     name: "export-ifc",
     title: "Export the model as IFC 4.3",
     builds: "Write the saved model as one IFC 4.3 file, with what it holds and each kind of record it left out, and why, in metadata.skipped.",

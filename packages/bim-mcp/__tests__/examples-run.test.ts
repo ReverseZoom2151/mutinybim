@@ -3028,6 +3028,26 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(report?.[0]?.value).toMatchObject({ still: { width: 640, height: 360 }, frames: { frames: 13, fps: 6 } });
   }, 120_000);
 
+  it("layout-points writes Showcase's Level 1 grid intersections and sleeves as a CSV point file in site coordinates", async () => {
+    const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["layout-points"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    const [file] = exported ?? [];
+    expect([file?.target, file?.mime, file?.fileName]).toEqual(["layout-points-csv", "text/csv", "L1-layout.csv"]);
+    const listed = report?.find((r) => r.label === "Layout points")?.value as { name: string; code: string; northing: number }[];
+    expect(file?.metadata).toMatchObject({ counts: { points: listed.length } });
+    expect(String(file?.metadata?.summary)).toContain("EPSG:2283");
+    expect(String(file?.metadata?.summary)).toContain("grid scale factor 0.99995");
+    const lines = (await readFile(file!.filePath!, "utf8")).trim().split("\r\n");
+    expect(lines[0]).toBe("name,northing,easting,elevation,code");
+    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(listed.map((p) => p.name));
+    expect(lines).toContain(`A-1,0.0000,0.0000,${(102 * 304.8 / (1_200_000 / 3937)).toFixed(4)},grid`);
+  }, 120_000);
+
+  it("layout-points on a model with no survey basis lists the points it can, says what to set and writes no file", async () => {
+    const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["layout-points"] ?? "", { repoRoot: REPO_ROOT, modelId: "layout-no-basis", start: "starter" });
+    expect(exported).toBeUndefined();
+    expect(String(report?.find((r) => r.label === "Point file")?.value)).toMatch(/no saved survey basis/);
+  }, 120_000);
+
   it("schedule-footer-notes: sets, patches, and removes list schedule footer notes in one undo step (#1334)", async () => {
     const { model: m, report, label } = await run("schedule-footer-notes");
     const view = m.elements["sched-condensate-footer"];
