@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
@@ -119,18 +119,33 @@ export async function runConformance(options: ConformanceOptions): Promise<Confo
 
 // ---------------------------------------------------------------- pack
 
-/** A value a module exports that has a pack's shape (`definePack` returns one). */
+/** Check the module boundary. Each point checks its own item values later, against the pack set. */
+const callable = z.custom((v) => typeof v === "function");
+const exportedPack = z.object({
+  manifest: z.object({
+    id: z.string(), name: z.string(), version: z.string(), kernel: z.string(),
+    description: z.string().optional(), firstParty: z.boolean().optional(),
+    requires: z.array(z.object({ id: z.string(), range: z.string() })).optional(),
+  }),
+  contributions: z.array(z.object({
+    pointId: z.string(), pointVersion: z.number(), pointLabel: z.string(),
+    items: z.array(z.unknown()), idOf: callable.nullable(), namespaced: z.boolean(),
+  })),
+});
+
 function isPack(value: unknown): value is Pack {
-  if (typeof value !== "object" || value === null) return false;
-  const { manifest, contributions } = value as { manifest?: unknown; contributions?: unknown };
-  return typeof manifest === "object" && manifest !== null && typeof (manifest as { id?: unknown }).id === "string" && Array.isArray(contributions);
+  if (typeof value !== "object" || value === null || !("manifest" in value && "contributions" in value)) return false;
+  const read = exportedPack.safeParse(value);
+  if (!read.success) {
+    const issue = read.error.issues[0];
+    throw new Error(`Invalid pack export at ${issue?.path.join(".")}: ${issue?.message}`);
+  }
+  return true;
 }
 
-/** A value a module exports that has a declared extension point's shape (`declaredPoint` returns one). */
+const exportedPoint = z.object({ id: z.string(), version: z.number(), label: z.string(), check: callable, builtinCounts: callable });
 function isDeclaredPoint(value: unknown): value is KnownPoint {
-  if (typeof value !== "object" || value === null) return false;
-  const p = value as Partial<Record<keyof KnownPoint, unknown>>;
-  return typeof p.id === "string" && typeof p.version === "number" && typeof p.label === "string" && typeof p.check === "function" && typeof p.builtinCounts === "function";
+  return exportedPoint.safeParse(value).success;
 }
 
 /** The extension points a module declares for its own packs (as Electrical exports ELECTRICAL_POINTS). */
@@ -178,6 +193,20 @@ async function readPackageJson(dir: string): Promise<z.infer<typeof packageJson>
   return read.data;
 }
 
+/** Node visits active import conditions in declaration order, including nested conditions. */
+function importEntry(value: unknown): string | undefined {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(importEntry).find((entry) => entry !== undefined);
+  if (value && typeof value === "object") {
+    for (const [condition, entry] of Object.entries(value)) {
+      if (!["import", "node", "default", "node-addons"].includes(condition)) continue;
+      const found = importEntry(entry);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
 /** The module a pack target names: a file, or a package folder's `exports["."]`, `main`, or src/index.ts. */
 async function packEntry(target: string): Promise<{ readonly entry: string; readonly packageDir: string | null }> {
   const at = resolve(target);
@@ -185,21 +214,21 @@ async function packEntry(target: string): Promise<{ readonly entry: string; read
   const manifest = join(at, "package.json");
   if (!(await isFile(manifest))) throw new Error(`${target} is neither a module file nor a package folder with a package.json.`);
   const pkg = await readPackageJson(at);
-  const dot = typeof pkg.exports === "object" ? pkg.exports["."] : pkg.exports;
-  const relative = (typeof dot === "string" ? dot : undefined) ?? pkg.main ?? "src/index.ts";
+  const dot = typeof pkg.exports === "object" && "." in pkg.exports ? pkg.exports["."] : pkg.exports;
+  const relative = importEntry(dot) ?? pkg.main ?? "src/index.ts";
   return { entry: join(at, relative), packageDir: at };
 }
 
 async function packProfile(target: string | undefined, deps: ConformanceDeps): Promise<ConformanceCheck[]> {
   const results: ConformanceCheck[] = [];
   let packs: Pack[];
-  let points: KnownPoint[] = [];
+  const points: KnownPoint[] = [...ELECTRICAL_POINTS, ...THERMAL_POINTS];
   let packageDir: string | null = null;
   if (target === undefined) {
     // No target: the first-party packs this build installs, as a self-check, with the points
     // first-party packs declare for themselves (Electrical's and Thermal's), as the pack contract tests run them.
     packs = [...installedFirstPartyPacks()];
-    points = [...ELECTRICAL_POINTS, ...THERMAL_POINTS];
+    if (packs.length === 0) return [fail("pack:load", "No first-party packs are installed to check.")];
     results.push(pass("pack:load"));
   } else {
     try {
@@ -207,7 +236,7 @@ async function packProfile(target: string | undefined, deps: ConformanceDeps): P
       packageDir = found.packageDir;
       const mod = await deps.importModule(found.entry);
       packs = packsOfModule(mod);
-      points = declaredPointsOfModule(mod);
+      for (const point of declaredPointsOfModule(mod)) if (!points.some((p) => p.id === point.id)) points.push(point);
     } catch (err) {
       return [fail("pack:load", `The pack module didn't load: ${message(err)}`)];
     }
@@ -219,10 +248,16 @@ async function packProfile(target: string | undefined, deps: ConformanceDeps): P
     const id = pack.manifest.id;
     // The suite adds the installed first-party packs itself; `with` is only the target's other packs.
     const others = packs.filter((p) => p !== pack && !firstParty.has(p.manifest.id));
-    const conformance = runPackConformance(pack, { with: others, points });
-    results.push(conformance.ok ? pass(`pack:conformance:${id}`) : fail(`pack:conformance:${id}`, listed(conformance.problems)));
-    const problems = openValuesProblems([pack, ...others]);
-    results.push(problems.length === 0 ? pass(`pack:open-values:${id}`) : fail(`pack:open-values:${id}`, listed(problems)));
+    const check = (name: string, read: () => readonly string[]) => {
+      try {
+        const problems = read();
+        results.push(problems.length === 0 ? pass(name) : fail(name, listed(problems)));
+      } catch (err) {
+        results.push(fail(name, message(err)));
+      }
+    };
+    check(`pack:conformance:${id}`, () => runPackConformance(pack, { with: others, points }).problems);
+    check(`pack:open-values:${id}`, () => openValuesProblems([pack, ...others]));
   }
   results.push(target === undefined
     ? skip("pack:tests", "The self-check runs the first-party packs, whose tests run in this repository's own suite. Give --target a pack's package folder to run its tests.")
@@ -339,7 +374,8 @@ export function openValuesProblems(packs: readonly Pack[]): string[] {
 /** Every kit example file is in the catalogue the reference serves, with the same source (as examples-run.test.ts holds it). */
 async function kitCatalogue(repoRoot: string): Promise<ConformanceCheck> {
   const id = "kit:catalogue";
-  const dir = join(repoRoot, KIT_EXAMPLES_PATH);
+  // The packaged CLI runs from the containing node_modules directory.
+  const dir = basename(repoRoot) === "node_modules" ? join(repoRoot, "@permitzip/bim-script/examples") : join(repoRoot, KIT_EXAMPLES_PATH);
   let files: string[];
   try {
     files = (await readdir(dir)).filter((f) => f.endsWith(".ts")).map((f) => f.slice(0, -3)).sort();
@@ -364,6 +400,7 @@ async function kitCatalogue(repoRoot: string): Promise<ConformanceCheck> {
 }
 
 async function kitProfile(repoRoot: string, only: readonly string[] | undefined, deps: ConformanceDeps): Promise<ConformanceCheck[]> {
+  if (only?.length === 0) throw new UsageError("--only needs at least one kit example name.");
   const all = deps.kitExamples();
   const unknown = (only ?? []).filter((n) => !all.some((e) => e.name === n));
   if (unknown.length) throw new UsageError(`No kit example named ${unknown.join(", ")}. List them with \`mutiny examples\`.`);

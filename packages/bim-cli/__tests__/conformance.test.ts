@@ -7,13 +7,15 @@
  * reason; an example that throws fails the kit profile; the command prints
  * one result per check and exits 1 on any failure.
  */
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { contribute, definePack, type Pack } from "@permitzip/bim-kernel/packs";
+import { contribute, definePack, FIRST_PARTY_PACK_IDS, type Pack } from "@permitzip/bim-kernel/packs";
 import { FINDING_SOURCE_POINT, type FindingSourceRow } from "@permitzip/bim-kernel/findings";
 import { starterModel } from "@permitzip/bim-mcp/local";
+import { LOAD_CLASS_POINT } from "@permitzip/bim-pack-electrical";
 import { PLANTER_PACK } from "@permitzip/bim-pack-tutorial";
 import { runMutiny, type MutinyIo } from "../src/cli";
 import {
@@ -119,6 +121,36 @@ describe("conformance: the pack profile", () => {
     expect(packsOfModule({ default: PLANTER_PACK, PLANTER_PACK, ALL: [PLANTER_PACK], other: 3 })).toEqual([PLANTER_PACK]);
   });
 
+  it("reports malformed pack exports without accepting the valid exports alone", async () => {
+    for (const bad of [{ manifest: { id: "bad" }, contributions: [] }, { manifest: PLANTER_PACK.manifest, contributions: [null] }]) {
+      const report = await runConformance({ profile: "pack", target: TUTORIAL, repoRoot: REPO_ROOT, deps: { importModule: async () => ({ PLANTER_PACK, bad }) } });
+      expect(report.results).toEqual([{ id: "pack:load", status: "failed", reason: expect.stringContaining("Invalid pack export") }]);
+    }
+  });
+
+  it("checks a target against installed points even when the target doesn't export them", async () => {
+    const ev = definePack({ id: "evx", name: "EV", version: "1.0.0", kernel: "^1.11.0" },
+      [contribute(LOAD_CLASS_POINT, [{ id: "ev_charging", label: "EV charging" }])]);
+    const report = await runConformance({ profile: "pack", target: TUTORIAL, repoRoot: REPO_ROOT, deps: { importModule: async () => ({ ev }) } });
+    expect(statusOf(report, "pack:conformance:evx")).toEqual({ id: "pack:conformance:evx", status: "passed" });
+  });
+
+  it("imports the compiled entry selected by conditional root exports", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "conformance-exports-"));
+    try {
+      const conditions = { types: "./index.d.ts", node: { require: "./index.cjs", import: "./dist/index.js" }, default: "./fallback.js" };
+      for (const exports of [conditions, { ".": conditions }]) {
+        await writeFile(path.join(dir, "package.json"), JSON.stringify({ exports }));
+        const importModule = jest.fn(async (_entry: string) => ({ PLANTER_PACK }));
+        const report = await runConformance({ profile: "pack", target: dir, repoRoot: REPO_ROOT, deps: { importModule } });
+        expect(importModule).toHaveBeenCalledWith(path.join(dir, "dist/index.js"));
+        expect(report.failed).toBe(0);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("runs the pack's own test script and fails with the end of its output", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "conformance-pack-"));
     try {
@@ -164,6 +196,11 @@ describe("conformance: the kit profile", () => {
       { id: "kit:example:no-level", status: "failed", reason: "The model it left has no Level 1; it should keep the one level-1 a new model starts with." },
     ]);
     expect(report).toMatchObject({ passed: 2, failed: 2, skipped: 0 });
+  });
+
+  it("reads the installed kit catalogue from the scoped script package", async () => {
+    const report = await runConformance({ profile: "kit", repoRoot: path.join(REPO_ROOT, "node_modules"), only: ["ok"], deps });
+    expect(statusOf(report, "kit:catalogue")).toEqual({ id: "kit:catalogue", status: "passed" });
   });
 
   it("--only runs just the examples named, and refuses a name it doesn't know", async () => {
@@ -218,6 +255,28 @@ describe("conformance: the command", () => {
       results: [{ id: "kit:example:a", status: "passed" }, { id: "kit:example:b", status: "failed", reason: "it threw" }],
     });
     expect(text).toBe("pass  kit:example:a\nFAIL  kit:example:b  it threw\n\nconformance 1.0.0, profile kit: 1 passed, 1 failed");
+  });
+
+  it("--json checks every first-party pack in a fresh CLI process", () => {
+    // The test host already has add-ons installed. The CLI must install its own.
+    const bin = path.join(REPO_ROOT, "packages/bim-cli/bin/mutiny.mjs");
+    const run = spawnSync(process.execPath, [bin, "conformance", "--profile", "pack", "--json"], {
+      encoding: "utf8", timeout: 110_000,
+    });
+    expect(run.error).toBeUndefined();
+    expect(run.status).toBe(0);
+    const report = JSON.parse(run.stdout) as ConformanceReport;
+    expect(report.failed).toBe(0);
+    for (const id of FIRST_PARTY_PACK_IDS) {
+      expect(statusOf(report, `pack:conformance:${id}`)?.status).toBe("passed");
+      expect(statusOf(report, `pack:open-values:${id}`)?.status).toBe("passed");
+    }
+  }, 120_000);
+
+  it("rejects an empty kit selection instead of checking only the catalogue", async () => {
+    const result = await mutiny("conformance", "--profile", "kit", "--only", " , ");
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("--only needs at least one kit example name");
   });
 
   it("--json gives the report and exits 0 when everything passed", async () => {
