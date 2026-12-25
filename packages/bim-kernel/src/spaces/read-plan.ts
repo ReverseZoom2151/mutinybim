@@ -702,7 +702,7 @@ export function readRegisteredPlan(vectors: UnderlayVectorData, frame: PlanFrame
   const residualsMm = controls.map(({sheet, modelMm}, i) => {
     const p = at(sheet.x, sheet.y);
     const error = Math.hypot(p.x - modelMm.x, p.y - modelMm.y);
-    if (error > toleranceMm) throw new Error(`Grid control ${i + 1} misses by ${error.toFixed(3)} mm. Check the scale and orientation of this plan.`);
+    if (error > toleranceMm) throw new Error(`Grid control ${i + 1} misses by ${lengthText(error, units ?? DEFAULT_UNIT_SYSTEM)}. Check the scale and orientation of this plan.`);
     return error;
   });
   const kept: number[] = [];
