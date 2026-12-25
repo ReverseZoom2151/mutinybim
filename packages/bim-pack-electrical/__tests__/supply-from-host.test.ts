@@ -136,6 +136,34 @@ describe("a part takes its circuit from the part it hangs on (idea #242)", () =>
     expect(branches.map(l => l.inventory.va)).toEqual([0, 0]);
   });
 
+  it("stops supplying live heads when only the rail is demolished and restores them on undo", () => {
+    const b = railWithHeads(true);
+    withUpgradePolicy(ALL, () => b.ok({ type: "set_element_phases", ids: ["rail"], phaseCreated: "phase-existing" }));
+    const cached = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);
+    const check = (supplied: boolean) => {
+      const open = uncircuitedLoads(b.head).map((o) => o.id);
+      for (const id of ["hd-1", "hd-2"]) {
+        const part = b.el(id);
+        if (part.kind !== "part") throw new Error("Missing head");
+        expect(part.phaseDemolished).toBeUndefined();
+        expect(circuitThroughHost(b.head.elements, part)?.id ?? null).toBe(supplied ? "c-track" : null);
+        expect(open.includes(part.id)).toBe(!supplied);
+      }
+      for (const engine of [cached, new ElectricalLoadEngine(CONNECTED_LOAD_ONLY)]) {
+        const panel = report(engine, b);
+        expect(panel.links.find((l) => l.linkId === "c-track")?.inventory.va).toBe(supplied ? 100 : 0);
+        expect(panel.connectedVa).toBe(supplied ? 100 : 0);
+      }
+    };
+    check(true);
+    const demo = withUpgradePolicy(ALL, () => b.ok({ type: "demolish_elements", ids: ["rail"], phaseId: "phase-new" }));
+    cached.advance(b.head, demo.elements.map((el) => el.id));
+    check(false);
+    const undo = withUpgradePolicy(ALL, () => b.ok({ type: "undo", revision: demo.revision }));
+    cached.advance(b.head, undo.elements.map((el) => el.id));
+    check(true);
+  });
+
   it("deleting the rail leaves both heads unsupplied and removes their loads", () => {
     const b = railWithHeads(true);
     const engine = new ElectricalLoadEngine(CONNECTED_LOAD_ONLY);

@@ -1,4 +1,5 @@
 import { linkServing, partsHostedOnParts, type ModelState, type PackParameterSet, type PartInstance, type ServiceLink } from "@permitzip/bim-kernel";
+import { isDemolished } from "./loads";
 import { electricalConnectorIds } from "./systems";
 
 /**
@@ -31,11 +32,11 @@ export const ELECTRICAL_SUPPLY_PARAMETER_SET: PackParameterSet = {
 
 type Elements = ModelState["elements"];
 
-/** The part `part` takes its supply from, when it is mounted on a placed part and says it takes supply from it; else null. */
+/** The part `part` takes its supply from, when it is mounted on a placed, non-demolished part and says it takes supply from it; else null. */
 export function supplyHostOf(elements: Elements, part: PartInstance): PartInstance | null {
   if (part.values[SUPPLY_FROM_HOST_KEY] !== true || part.planned !== undefined || part.host?.kind !== "part") return null;
   const host = elements[part.host.elementId];
-  return host?.kind === "part" && host.planned === undefined ? host : null;
+  return host?.kind === "part" && host.planned === undefined && !isDemolished(elements, host) ? host : null;
 }
 
 /** Parts mounted on `hostId` that take their supply from it, in id order. */
