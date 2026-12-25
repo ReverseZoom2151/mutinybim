@@ -1990,6 +1990,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["building code", "ibc", "stairs", "riser", "guard", "parking garage", "clear height", "openness", "vehicle barrier", "code check"],
   },
   {
+    name: "fall-hazards",
+    title: "Fall-hazard review of slab and roof edges",
+    builds: "A small upper floor with a railing, a low parapet, an open edge, an open floor opening and a rooftop unit near the edge. Reports the unguarded runs, the opening and the unit nearby against a guard height and drop the script supplies. With the showcase option it reads the Showcase main building's floor, terrace and east roof instead and builds nothing.",
+    topics: ["fall hazard", "unguarded edge", "slab edge", "roof edge", "parapet", "guard", "railing", "floor opening", "roof hatch", "rooftop unit", "safety review"],
+  },
+  {
     name: "prestressed-double-tee",
     title: "Prestressed double tee check",
     builds: "A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with struct.prestressed_member to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn against Mu, 1.2 Mcr, shear at h/2, camber with the PCI long-time multipliers and live-load deflection. The same check goes on sheet S-502 as a live calculation block that reads the span from the tee.",

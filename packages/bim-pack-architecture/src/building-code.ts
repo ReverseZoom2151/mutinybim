@@ -374,7 +374,7 @@ function headroom(scene: CodeScene, el: BimElement, p: CodeParams, once: Once): 
 
 // ── Open edges: guards and vehicle barriers ───────────────────────────────────
 
-interface EdgeSpec {
+export interface EdgeSpec {
   readonly a: Vec2;
   readonly b: Vec2;
   /** Unit normal away from the walking surface. */
@@ -405,6 +405,23 @@ export interface EdgeScan {
   readonly guardIds: readonly string[];
 }
 
+/** One station of an edge walk: its drop and, where the drop calls for one, what stands at the edge. */
+export interface EdgeStation {
+  /** Distance of the station's middle along the edge from `a`, mm. */
+  readonly s: number;
+  /** Half the station's length along the edge, mm. */
+  readonly halfMm: number;
+  readonly p: Vec2;
+  /** Walking height at the station, mm. */
+  readonly z: number;
+  readonly dropMm: number;
+  /** `clear`: the drop is within the limit. Otherwise the guard found is `ok`, `low` or `missing` (25 mm or less). */
+  readonly state: "clear" | "ok" | "low" | "missing";
+  /** Height of the guard found above the walking surface, mm (0 where the drop is within the limit). */
+  readonly guardMm: number;
+  readonly guardIds: readonly string[];
+}
+
 /**
  * Walk an open edge in stations. At each, find the drop within `reachMm`
  * outward (the highest surface below, else grade), and where it is more
@@ -412,17 +429,13 @@ export interface EdgeScan {
  * stacked from the walking surface up with gaps no larger than `maxGapMm`.
  * Floors, roofs and stairs are somewhere to stand, never a guard.
  */
-export function scanEdge(scene: CodeScene, e: EdgeSpec): EdgeScan {
+export function scanEdgeStations(scene: CodeScene, e: EdgeSpec): EdgeStation[] {
   const len = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
   const ux = (e.b.x - e.a.x) / len, uy = (e.b.y - e.a.y) / len;
   const step = Math.max(300, len / 60);
   const n = Math.max(1, Math.round(len / step));
   const reaches = [25, e.reachMm / 3, (2 * e.reachMm) / 3, e.reachMm].filter((r, i, all) => r > 0 && all.indexOf(r) === i);
-  let needed = 0, ok = 0, low = 0, missing = 0, maxDrop = 0;
-  let lowest: number | undefined;
-  let worst: { p: Vec2; z: number } | undefined;
-  let worstRank = -1;
-  const guardIds = new Set<string>();
+  const stations: EdgeStation[] = [];
   for (let i = 0; i < n; i++) {
     const s = ((i + 0.5) * len) / n;
     const p = { x: e.a.x + ux * s, y: e.a.y + uy * s };
@@ -439,9 +452,11 @@ export function scanEdge(scene: CodeScene, e: EdgeSpec): EdgeScan {
       floor = Math.min(floor, top);
     }
     const drop = w - floor;
-    if (drop > maxDrop) maxDrop = drop;
-    if (drop <= e.dropMm + EPS) continue;
-    needed++;
+    const station = { s, halfMm: len / n / 2, p, z: w, dropMm: drop };
+    if (drop <= e.dropMm + EPS) {
+      stations.push({ ...station, state: "clear", guardMm: 0, guardIds: [] });
+      continue;
+    }
     let best = 0;
     let bestIds: string[] = [];
     for (let o = -e.bandMm; o <= e.bandMm + 1e-6; o += Math.max(25, Math.min(75, e.bandMm / 4 || 25))) {
@@ -463,18 +478,36 @@ export function scanEdge(scene: CodeScene, e: EdgeSpec): EdgeScan {
         bestIds = ids;
       }
     }
-    for (const id of bestIds) guardIds.add(id);
-    const rank = best <= 25 ? 1 : best < e.requiredMm - EPS ? 2 : 0;
+    stations.push({ ...station, state: best <= 25 ? "missing" : best < e.requiredMm - EPS ? "low" : "ok", guardMm: best, guardIds: bestIds });
+  }
+  return stations;
+}
+
+/** `scanEdgeStations` summed up: how many stations need a guard and how many have one, too low or none. */
+export function scanEdge(scene: CodeScene, e: EdgeSpec): EdgeScan {
+  const len = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
+  const stations = scanEdgeStations(scene, e);
+  let needed = 0, ok = 0, low = 0, missing = 0, maxDrop = 0;
+  let lowest: number | undefined;
+  let worst: { p: Vec2; z: number } | undefined;
+  let worstRank = -1;
+  const guardIds = new Set<string>();
+  for (const st of stations) {
+    if (st.dropMm > maxDrop) maxDrop = st.dropMm;
+    if (st.state === "clear") continue;
+    needed++;
+    for (const id of st.guardIds) guardIds.add(id);
+    const rank = st.state === "missing" ? 1 : st.state === "low" ? 2 : 0;
     if (rank === 1) missing++;
     else if (rank === 2) low++;
     else ok++;
-    if (rank === 2 && (lowest === undefined || best < lowest)) lowest = best;
-    if (rank > worstRank || (rank === 2 && lowest === best)) {
+    if (rank === 2 && (lowest === undefined || st.guardMm < lowest)) lowest = st.guardMm;
+    if (rank > worstRank || (rank === 2 && lowest === st.guardMm)) {
       worstRank = rank;
-      worst = { p, z: w };
+      worst = { p: st.p, z: st.z };
     }
   }
-  return { lengthMm: len, needed, ok, low, missing, stations: n, maxDropMm: maxDrop, ...(lowest !== undefined ? { lowestMm: lowest } : {}), ...(worst ? { worst } : {}), guardIds: [...guardIds].sort() };
+  return { lengthMm: len, needed, ok, low, missing, stations: stations.length, maxDropMm: maxDrop, ...(lowest !== undefined ? { lowestMm: lowest } : {}), ...(worst ? { worst } : {}), guardIds: [...guardIds].sort() };
 }
 
 function edgeItem(rule: string, section: string, subject: string, owner: string, level: string, scan: EdgeScan, need: number, what: string): CodeCheckItem | null {

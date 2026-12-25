@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: Apache-2.0
+/** @jest-environment node */
+import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState, type PartTypeDefinition, type Revision, type Vec2 } from "@permitzip/bim-kernel";
+import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
+import { ARCHITECTURE_PACK, fallHazards, type FallHazardSpec } from "../src";
+
+const IN = 25.4;
+const FT = 304.8;
+const packs = PackSet.create([ARCHITECTURE_PACK]);
+const rect = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [
+  { x: x0 * FT, y: y0 * FT }, { x: x1 * FT, y: y0 * FT }, { x: x1 * FT, y: y1 * FT }, { x: x0 * FT, y: y1 * FT },
+];
+const at = (x: number, y: number): Vec2 => ({ x: x * FT, y: y * FT });
+
+function build(commands: readonly Command[]): ModelState {
+  const initial: ModelState = { modelId: "falls", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+  return withPackSet(packs, () => withUpgradePolicy(() => true, () => commands.reduce((model, command) => {
+    const result = executeCommand(model, command);
+    if (!result.ok) throw new Error(`${command.type}: ${result.error.message}`);
+    return result.model;
+  }, initial)));
+}
+
+const level = (levelId: string, elevationFt: number): Command => ({ type: "create_level", levelId, name: levelId, elevationMm: elevationFt * FT });
+const slab = (elementId: string, levelId: string, outline: Vec2[], thicknessIn: number, holes?: Vec2[][]): Command => ({
+  type: "create_element", kind: "slab", elementId, levelId, size: { thicknessMm: thicknessIn * IN },
+  placement: { kind: "area", outline, ...(holes ? { holes } : {}) },
+});
+const wall = (elementId: string, levelId: string, a: [number, number], b: [number, number], heightIn: number): Command => ({
+  type: "create_element", kind: "wall", elementId, levelId, size: { heightMm: heightIn * IN, thicknessMm: 8 * IN },
+  placement: { kind: "line", start: at(...a), end: at(...b) },
+});
+const railing = (elementId: string, levelId: string, a: [number, number], b: [number, number], heightIn: number): Command => ({
+  type: "create_element", kind: "architecture.railing", elementId, levelId,
+  placement: { kind: "line", start: at(...a), end: at(...b) }, size: { heightMm: heightIn * IN },
+  values: { "architecture.railing_height_mm": heightIn * IN, "architecture.railing_style": "glass" },
+});
+const RTU: PartTypeDefinition = {
+  familyName: "Test unit", typeName: "3 x 2 x 4 ft", category: "mechanical_equipment", typeParams: [], typeValues: {}, instanceParams: [], connectors: [], tagFields: ["mark"],
+  geometry: [{ kind: "box", center: [0, 0, 2 * FT], size: [3 * FT, 2 * FT, 4 * FT] }],
+  symbol: [{ kind: "rect", center: [0, 0], size: [3 * FT, 2 * FT] }],
+  source: { kind: "builtin", libraryVersion: "test" },
+};
+const unit = (partId: string, levelId: string, x: number, y: number): Command =>
+  ({ type: "place_part", partId, typeId: "t-rtu", partType: RTU, levelId, position: at(x, y), offsetMm: 0, mark: partId.toUpperCase() }) as Command;
+
+// A 20 x 12 ft upper floor 12 ft over a ground slab: a 42 in railing south, a 36 in parapet east,
+// nothing north, a full-height wall west, and an unguarded 3 x 3 ft opening.
+const floor = (more: readonly Command[] = []) => build([
+  level("L1", 0), level("L2", 12),
+  slab("ground", "L1", rect(-10, -10, 40, 30), 6),
+  slab("upper", "L2", rect(0, 0, 20, 12), 8, [rect(14, 4, 17, 7)]),
+  railing("rail-s", "L2", [0, 0.25], [20, 0.25], 42),
+  wall("parapet-e", "L2", [20, 0], [20, 12], 36),
+  wall("wall-w", "L2", [0, 0], [0, 12], 120),
+  ...more,
+]);
+
+const read = (model: ModelState, spec: Partial<FallHazardSpec> = {}) =>
+  withPackSet(packs, () => fallHazards(model, { guardHeightMm: 42 * IN, minDropMm: 30 * IN, ...spec }));
+
+describe("fall hazards: unguarded edges and openings", () => {
+  it("passes a 42 in railing, reports a 36 in parapet as low and an open edge as unguarded", () => {
+    const r = read(floor(), { ids: ["upper"] });
+    expect(r.checked).toEqual(["upper"]);
+    const outline = r.edges;
+    // The railing's edge is not listed; the parapet's is low; the north edge has nothing.
+    expect(outline.map((e) => e.guard).sort()).toEqual(["low", "none"]);
+    const low = outline.find((e) => e.guard === "low")!;
+    expect(low).toMatchObject({ surfaceId: "upper", guardIds: ["parapet-e"], dropMm: Math.round(12 * FT) });
+    // The parapet stands on the level; the floor's top is at the level, so it stands 36 in above it.
+    expect(low.guardMm).toBe(Math.round(36 * IN));
+    expect(low.from.x).toBeCloseTo(20 * FT, 0);
+    expect(low.lengthMm).toBe(Math.round(12 * FT));
+    const open = outline.find((e) => e.guard === "none")!;
+    expect(open.lengthMm).toBe(Math.round(20 * FT));
+    expect(open.guardIds).toEqual([]);
+    expect(r.surfaces).toEqual([expect.objectContaining({ id: "upper", guardIds: expect.arrayContaining(["rail-s", "wall-w"]) })]);
+    expect(r.edges.map((e) => e.tag)).toEqual(r.edges.map((_, i) => `FH-${i + 1}`));
+    expect(r.note).toContain("not a code compliance check");
+  });
+
+  it("reports an open floor opening with its size, drop and no guard", () => {
+    const r = read(floor(), { ids: ["upper"] });
+    expect(r.openings).toEqual([expect.objectContaining({
+      tag: "FO-1", surfaceId: "upper", opening: 1, widthMm: Math.round(3 * FT), depthMm: Math.round(3 * FT),
+      dropMm: Math.round(12 * FT), covered: false, guarded: "none", hazard: true,
+    })]);
+    // The opening is reported once, as an opening, not as edge runs.
+    expect(r.edges).toHaveLength(2);
+    expect(r.openings[0]!.unguardedMm).toBe(Math.round(12 * FT));
+    expect(r.summary.openingHazards).toBe(1);
+    // An opening smaller than the size given is counted, not listed.
+    const small = read(floor(), { ids: ["upper"], minOpeningMm: 4 * FT });
+    expect(small.openings).toEqual([]);
+    expect(small.summary.smallOpenings).toBe(1);
+    expect(small.edges).toHaveLength(2);
+  });
+
+  it("guards an opening with railings round it", () => {
+    const r = read(floor([
+      railing("rail-h1", "L2", [14, 4], [17, 4], 42), railing("rail-h2", "L2", [17, 4], [17, 7], 42),
+      railing("rail-h3", "L2", [17, 7], [14, 7], 42), railing("rail-h4", "L2", [14, 7], [14, 4], 42),
+    ]), { ids: ["upper"] });
+    expect(r.openings[0]).toMatchObject({ guarded: "all", hazard: false, unguardedMm: 0 });
+    expect(r.surfaces[0]!.guardIds).toEqual(expect.arrayContaining(["rail-h1", "rail-h2", "rail-h3", "rail-h4"]));
+  });
+
+  it("lists a unit near an unguarded edge within the distance given, and not one further off", () => {
+    const r = read(floor([unit("rtu-near", "L2", 10, 10), unit("rtu-far", "L2", 6, 3)]), { ids: ["upper"], nearMm: 5 * FT });
+    const north = r.edges.find((e) => e.guard === "none")!;
+    expect(north.nearby.map((n) => n.id)).toContain("rtu-near");
+    expect(north.nearby.map((n) => n.id)).not.toContain("rtu-far");
+    expect(north.nearby.find((n) => n.id === "rtu-near")).toMatchObject({ kind: "part" });
+    expect(north.nearby.find((n) => n.id === "rtu-near")!.distanceMm).toBeLessThan(2 * FT);
+    // Without a distance nothing nearby is listed.
+    expect(read(floor([unit("rtu-near", "L2", 10, 10)]), { ids: ["upper"] }).edges.every((e) => e.nearby.length === 0)).toBe(true);
+  });
+
+  it("leaves out an edge whose drop is within the one supplied", () => {
+    const r = read(floor(), { ids: ["upper"], minDropMm: 13 * FT });
+    expect(r.edges).toEqual([]);
+    expect(r.openings[0]).toMatchObject({ guarded: "not_needed", hazard: false });
+  });
+
+  it("walks the roof laid on a deck and not the deck, and takes the roof's own top", () => {
+    const model = build([
+      level("L1", 0), level("R", 12),
+      slab("ground", "L1", rect(-10, -10, 40, 30), 6),
+      slab("deck", "R", rect(0, 0, 10, 10), 4),
+      { type: "create_element", elementId: "roof", levelId: "R", kind: "architecture.roof", placement: { kind: "area", outline: rect(0, 0, 10, 10) }, size: { thicknessMm: 250 }, values: { "architecture.roof_form": "flat" } } as Command,
+      // A 36 in parapet stands on the level, so it rises 36 in less the roof's 250 mm above the roof.
+      wall("para-s", "R", [0, 0], [10, 0], 36),
+    ]);
+    const r = read(model, { levelIds: ["R"] });
+    expect(r.checked).toEqual(["roof"]);
+    expect(r.skipped).toEqual([{ id: "deck", reason: expect.stringContaining("Roof roof is laid on it") }]);
+    expect(r.edges).toHaveLength(4);
+    const south = r.edges.find((e) => e.guardIds.includes("para-s"))!;
+    expect(south).toMatchObject({ guard: "low", guardMm: Math.round(36 * IN - 250), elevationMm: Math.round(12 * FT + 250) });
+    expect(r.edges.filter((e) => e.guard === "none")).toHaveLength(3);
+  });
+
+  it("names ids that are not slabs or roofs and refuses a missing guard height", () => {
+    const r = read(floor(), { ids: ["upper", "wall-w", "nothing"] });
+    expect(r.skipped).toEqual([
+      { id: "nothing", reason: "No element has this id." },
+      { id: "wall-w", reason: expect.stringContaining("only slabs and roofs") },
+    ]);
+    expect(() => read(floor(), { guardHeightMm: 0 })).toThrow("guard height");
+    expect(() => read(floor(), { minDropMm: -1 })).toThrow("drop");
+  });
+});
