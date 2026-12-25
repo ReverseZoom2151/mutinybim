@@ -5,6 +5,7 @@ import { resolveViewElement } from "../documents";
 import { modelToPaper, turnedFrame, viewCropAndWindow, viewScale } from "../drawing/views";
 import { viewRotationDeg } from "../drawing/north";
 import { siteOf } from "../site";
+import { elementsOfKind } from "../store";
 import type { ModelState, Vec2, ViewElement } from "../types";
 import { DIMENSION_MAX_OFFSET_MM, anchorInView, dimensionChainLimitProblem, type AnchorRef, type DimSpec } from "./annotations";
 import { gridBubbleEndpoints } from "./callouts";
@@ -98,8 +99,8 @@ function dimensionKey(dim: DimSpec): string | null {
 /** The live dimensions drawn in this view that follow their elements, keyed as `dimensionKey`. Overridden text is not equivalent geometry. */
 function dimensionKeysIn(model: Pick<ModelState, "elements">, viewId: string): Set<string> {
   const keys = new Set<string>();
-  for (const e of Object.values(model.elements)) {
-    if (e?.kind !== "drawing_item" || e.ownerId !== viewId || e.shape !== "dimension" || e.deleted || !e.dim || e.dim.textOverride !== undefined) continue;
+  for (const e of elementsOfKind(model.elements, "drawing_item")) {
+    if (e.ownerId !== viewId || e.shape !== "dimension" || e.deleted || !e.dim || e.dim.textOverride !== undefined) continue;
     const key = dimensionKey(e.dim);
     if (key) keys.add(key);
   }
