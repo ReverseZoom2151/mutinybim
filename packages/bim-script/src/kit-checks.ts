@@ -80,7 +80,10 @@ import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit
 import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
+import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
+export { evaluateRiskReport, RISK_SOURCES } from "./risk-report";
+export type { RiskBucket, RiskBucketKind, RiskLocatedBy, RiskReport, RiskSource } from "./risk-report";
 
 export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
@@ -1299,6 +1302,16 @@ function contactPointMm(p: Point3Spec) {
 
 export type MoveCheckSpec = Omit<import("@permitzip/bim-moves").StraightMove, "fromMm" | "toMm"> & { from: Measure; to: Measure };
 
+/** `checks.riskReport`: which findings to count, how to bucket them, and where to look. */
+export interface RiskReportSpec extends RiskReportOptions {
+  /** Default `["clashes", "questions:open"]`. `"clashes"` is the coordination check; `"ruleset:documents"` (or `default`, `coordination`, `issue`) one lint rule set. */
+  readonly sources?: readonly RiskSource[];
+  /** Passed to each clash or rule-set source (default scope "all"): `level`, `ids`, `types`, `minSeverity`, `onlyRules`... */
+  readonly clashes?: Omit<ClashCheckSpec, "ruleset" | "maxFindings">;
+}
+
+const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: true, bucket: true, levels: true, rooms: true, units: true, maxBuckets: true });
+
 const REGISTER_OPTIONS = knownOptionKeys<CompareRegistersSpec>({ a: true, b: true, key: true, fields: true });
 const REGISTER_SIDE_OPTIONS = knownOptionKeys<RegisterSide>({ name: true, rows: true });
 
@@ -1623,6 +1636,41 @@ export const checks = {
   /** Bounded findings grouped by rule and level, with actual rule coverage on the native model the script read. */
   groupedClashReport(ctx: ScriptContext, spec: GroupedLintOptions = {}): GroupedLintReport {
     return onWorking(ctx, "checks.groupedClashReport", (model) => evaluateGroupedLint(model, spec, sliceOf(ctx)?.complete === true));
+  },
+  /**
+   * Where the design is weakest: every finding from the chosen sources (clashes, a lint rule set, open
+   * questions) put once in the room or space it is in, else its level, with counts by source and
+   * category, density per 1,000 sf (or per 100 m²) and the elements named. No score: buckets are
+   * sorted by count and ranking is the reader's call. A finding with no point, element or level is
+   * `unlocated`. Reads levels, rooms (or spaces), questions and what the clash check reads.
+   */
+  riskReport(ctx: ScriptContext, spec: RiskReportSpec = {}): RiskReport {
+    assertKnownOptions(spec, RISK_OPTIONS, "checks.riskReport");
+    const sources = spec.sources ?? (["clashes", "questions:open"] as const);
+    if (!Array.isArray(sources) || sources.length === 0) throw new ScriptBuildError(`checks.riskReport: sources is a list of ${RISK_SOURCES.map((s) => `"${s}"`).join(", ")}.`);
+    for (const source of sources) {
+      if (!RISK_SOURCES.includes(source)) {
+        throw new ScriptBuildError(`checks.riskReport: "${String(source)}" is not a source. Use ${RISK_SOURCES.map((s) => `"${s}"`).join(", ")}${nearestOf(String(source), RISK_SOURCES) ? `; did you mean "${nearestOf(String(source), RISK_SOURCES)}"?` : "."}`);
+      }
+    }
+    if (spec.bucket !== undefined && !RISK_BUCKETS.includes(spec.bucket)) throw new ScriptBuildError(`checks.riskReport: bucket is "room" or "level"; "${String(spec.bucket)}" was given.`);
+    if (spec.units !== undefined && spec.units !== "imperial" && spec.units !== "metric") throw new ScriptBuildError(`checks.riskReport: units is "imperial" or "metric"; "${String(spec.units)}" was given.`);
+    if (spec.maxBuckets !== undefined && (typeof spec.maxBuckets !== "number" || !Number.isFinite(spec.maxBuckets) || spec.maxBuckets < 1)) throw new ScriptBuildError("checks.riskReport: maxBuckets is a whole number, 1 or more.");
+    const inputs: RiskFindingInput[] = [];
+    for (const source of new Set(sources)) {
+      if (source === "questions:open") continue;
+      const ruleset: Ruleset = source === "clashes" ? "coordination" : (source.slice("ruleset:".length) as Ruleset);
+      inputs.push({ source, findings: checks.clashes(ctx, { ...spec.clashes, scope: spec.clashes?.scope ?? "all", ruleset }) });
+    }
+    const options: RiskReportOptions = {
+      ...(spec.bucket !== undefined ? { bucket: spec.bucket } : {}),
+      ...(spec.levels !== undefined ? { levels: spec.levels } : {}),
+      ...(spec.rooms !== undefined ? { rooms: spec.rooms } : {}),
+      ...(spec.units !== undefined ? { units: spec.units } : {}),
+      ...(spec.maxBuckets !== undefined ? { maxBuckets: spec.maxBuckets } : {}),
+    };
+    return onWorking(ctx, "checks.riskReport", (model) =>
+      evaluateRiskReport(model, inputs, sources.includes("questions:open") ? openQuestionsOf(model) : null, options));
   },
   /** Collapse consecutive repetitive micro-commits on the same lane & actor into expandable groups while preserving tips, tags, fork points, and merge endpoints. */
   collapseHistoryRows(
