@@ -8,7 +8,10 @@
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asRevision, DEFAULT_SETTINGS, evaluateDiagram, executeCommand, withUpgradePolicy, type Command, type ModelState, type ViewElement } from "@permitzip/bim-kernel";
-import { SERVER_FEATURES } from "@permitzip/bim-sync";
+import { serverProtocol } from "@permitzip/bim-sync";
+
+/** What a current model server reads, schematic hints included: the example scopes its schematic to its relay panel. */
+const SERVER_FEATURES = serverProtocol().features;
 import { controls, defineScript, documents, mechanical, runScript, sliceModel, type ControlPointsReport, type ScriptContext } from "../src";
 import example from "../examples/control-points";
 
