@@ -1,6 +1,6 @@
 import { typicalOfGroup, type BimElement } from "@permitzip/bim-kernel";
 import { ExportTargetError, registerBuiltinExportTarget, registerBuiltinImportSource, type ExportTargetDef, type ExportTargetInput, type ExportTargetOutput, type ImportSourceDef } from "@permitzip/bim-kernel/formats";
-import { IfcSelectionShapeError, exportIfc, exportIfcSelection, skippedKinds, type IfcExportReport } from "./export";
+import { IfcSelectionShapeError, exportIfc, exportIfcSelection, legacySlabLevels, skippedKinds, type IfcExportReport } from "./export";
 import { readIfcSource } from "./import";
 
 /**
@@ -38,6 +38,7 @@ function selectedRecords({ model, scope }: Pick<ExportTargetInput, "model" | "sc
   if (scope.kind === "model") return undefined;
   if (scope.kind !== "elements" || scope.ids.length === 0) throw new ExportTargetError("Select one or more slab or run segment ids for IFC. Nothing was written.");
   const records = new Map<string, BimElement>();
+  let legacyLevel: ReturnType<typeof legacySlabLevels> | undefined;
   for (const id of scope.ids) {
     const el = model.elements[id];
     if (!el || el.id !== id || !SELECTABLE_KINDS.has(el.kind)) {
@@ -46,7 +47,10 @@ function selectedRecords({ model, scope }: Pick<ExportTargetInput, "model" | "sc
     if (typicalOfGroup(model.elements, el.groupId)) {
       throw new ExportTargetError(`"${id}" is a copy inside a repeated group. Choose the group's own slab or segment, or export the whole model. Nothing was written.`);
     }
-    const levelId = el.kind === "slab" ? el.placement?.levelId : el.kind === "run_segment" ? el.levelId : undefined;
+    // An explicit but stale placement must still fail, even if the partition names a valid floor.
+    const levelId = el.kind === "slab" && el.placement === undefined
+      ? (legacyLevel ??= legacySlabLevels(model))(el)
+      : el.kind === "slab" ? el.placement?.levelId : el.kind === "run_segment" ? el.levelId : undefined;
     const level = levelId ? model.elements[levelId] : undefined;
     if (level?.kind !== "level" || !Number.isFinite(level.elevationMm)) {
       throw new ExportTargetError(`"${id}" has no valid level. Put it on a level, then export again. Nothing was written.`);

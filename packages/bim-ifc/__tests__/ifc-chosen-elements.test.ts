@@ -8,9 +8,9 @@
  * Fails on main: the IFC target takes the whole model only, so every `elements` scope is refused.
  */
 import { IFC_CHOSEN_SAMPLES, createShowcaseDemoModel, showcaseIfcChosenRows } from "@permitzip/bim-first-party/seed";
-import { asElementId, type BimElement, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
+import { activeClassRegistry, asElementId, withPackClasses, type BimElement, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportTo } from "@permitzip/bim-kernel/formats";
-import { danglingReferences, entityCounts, exportIfc, readIfcSource, readStep, rootedEntities } from "../src";
+import { IFC_EXPORT_TARGET, danglingReferences, entityCounts, exportIfc, exportIfcSelection, readIfcSource, readStep, rootedEntities } from "../src";
 
 const project = { id: "proj-chosen", name: "Showcase", number: "SC-1" };
 const TIME_STAMP = "2026-12-24T00:00:00Z";
@@ -85,6 +85,121 @@ it("reads back each chosen piece as the importer reads it from a whole-model fil
     }
   }
 }, 240_000);
+
+describe("whole-model identity in chosen exports", () => {
+  function twoSlabs() {
+    const source = model.elements["slab-dh-l1"];
+    if (source?.kind !== "slab" || !source.placement?.levelId) throw new Error("Expected a placed slab");
+    const level = model.elements[source.placement.levelId];
+    if (level?.kind !== "level") throw new Error("Expected its storey");
+    const type = { kind: "element_type" as const, id: asElementId("shared"), name: "Shared slab", version: 1, authoredRev: {}, forKinds: ["slab"] };
+    const first = { ...source, id: asElementId("first"), typeId: type.id };
+    const second = { ...source, id: asElementId("second"), typeId: type.id };
+    return { first, second, type, level };
+  }
+
+  it("keeps the ROOF type GlobalId when a FLOOR of the same type sorts first", () => {
+    const { first, second, type, level } = twoSlabs();
+    const registry = withPackClasses(activeClassRegistry(), [
+      { id: "sample.floor", label: "Floor slab", discipline: "architecture", ifc: { entity: "IfcSlab", typeEntity: "IfcSlabType", predefinedType: "FLOOR" } },
+      { id: "sample.roof", label: "Roof slab", discipline: "architecture", ifc: { entity: "IfcSlab", typeEntity: "IfcSlabType", predefinedType: "ROOF" } },
+    ]);
+    const floor = { ...first, classId: "sample.floor" };
+    const roof = { ...second, classId: "sample.roof" };
+    const on: ModelState = { ...model, connections: [], elements: { [level.id]: level, shared: type, second: roof, first: floor } };
+    const options = { model: on, project, registry, timeStamp: TIME_STAMP };
+    const types = (text: string) => {
+      const file = readStep(text);
+      return rootedEntities(file).filter((e) => e.type === "IFCSLABTYPE").map((e) => ({
+        variant: file.entities.get(e.id)?.args[9], guid: e.globalId,
+      }));
+    };
+    const both = types(exportIfc(options).text);
+    expect(both.map((t) => t.variant)).toEqual([{ kind: "enum", value: "FLOOR" }, { kind: "enum", value: "ROOF" }]);
+    expect(both[0]?.guid).not.toEqual(both[1]?.guid);
+    expect(types(exportIfcSelection(options, [level, roof]).text)).toEqual([both[1]]);
+    expect(types(exportIfcSelection(options, [level, floor]).text)).toEqual([both[0]]);
+    // A damaged floor that the full writer drops cannot own the unqualified type key.
+    const skipped = { ...floor, outline: [{ x: Infinity, y: 0 }, ...floor.outline] };
+    const damaged = { ...options, model: { ...on, elements: { ...on.elements, first: skipped } } };
+    const afterSkip = exportIfc(damaged);
+    expect(afterSkip.report.globalIds.first).toBeUndefined();
+    expect(types(afterSkip.text)).toEqual([{ ...both[1], guid: both[0]?.guid }]);
+    expect(types(exportIfcSelection(damaged, [level, roof]).text)).toEqual(types(afterSkip.text));
+  });
+
+  it("keeps a later slab's replacement GlobalId when the first claimant is omitted", () => {
+    const { first, second, type, level } = twoSlabs();
+    const provenance = { ifcGlobalId: "0YvctVUKr0kugbFTf53O9L" };
+    const on: ModelState = { ...model, connections: [], elements: {
+      [level.id]: level, shared: type, second: { ...second, provenance }, first: { ...first, provenance },
+    } };
+    const ids = exportIfc({ model: on, project, timeStamp: TIME_STAMP }).report.globalIds;
+    expect(ids.first).toBe(provenance.ifcGlobalId);
+    expect(ids.second).toBeDefined();
+    expect(ids.second).not.toBe(ids.first);
+    const part = readStep(decode(chosen([second.id], on).bytes));
+    expect(rootedEntities(part).filter((e) => e.type === "IFCSLAB").map((e) => e.globalId)).toEqual([ids.second]);
+    expect(danglingReferences(part)).toEqual([]);
+  });
+
+  it("preserves a native product's generated ID when an imported slab claims it", () => {
+    const { first, second, level } = twoSlabs();
+    const base = { ...model, connections: [], elements: { [level.id]: level, first } };
+    const native = exportIfc({ model: base, project, timeStamp: TIME_STAMP }).report.globalIds.first;
+    if (!native) throw new Error("Missing first slab");
+    const on = { ...base, elements: { ...base.elements, second: { ...second, provenance: { ifcGlobalId: native } } } };
+    const ids = exportIfc({ model: on, project, timeStamp: TIME_STAMP }).report.globalIds;
+    expect(ids.first).toBe(native);
+    expect(ids.second).not.toBe(native);
+    const part = readStep(decode(chosen([second.id], on).bytes));
+    expect(rootedEntities(part).filter(e => e.type === "IFCSLAB").map(e => e.globalId)).toEqual([ids.second]);
+  });
+
+  it("releases an imported ID when the first claimant fails and is skipped", () => {
+    const { first, second, level } = twoSlabs();
+    const provenance = { ifcGlobalId: "0YvctVUKr0kugbFTf53O9L" };
+    const on: ModelState = { ...model, connections: [], elements: {
+      [level.id]: level, first: { ...first, provenance, outline: [{ x: Infinity, y: 0 }, ...first.outline] },
+      second: { ...second, provenance },
+    } };
+    const ids = exportIfc({ model: on, project, timeStamp: TIME_STAMP }).report.globalIds;
+    expect(ids.first).toBeUndefined();
+    expect(ids.second).toBe(provenance.ifcGlobalId);
+    const part = readStep(decode(chosen([second.id], on).bytes));
+    expect(rootedEntities(part).filter((e) => e.type === "IFCSLAB").map((e) => e.globalId)).toEqual([ids.second]);
+  });
+});
+
+it.each(["Level 2", "L2"])("places a legacy slab by its partition %s on the same storey as a full export", (name) => {
+  const base = { version: 1, authoredRev: {} };
+  const lower = { ...base, id: asElementId("L1"), kind: "level" as const, name: "Level 1", elevationMm: 0 };
+  const upper = { ...lower, id: asElementId("L2"), name: "Level 2", elevationMm: 4000 };
+  const slab = { ...base, id: asElementId("old"), kind: "slab" as const, thickness: 200,
+    partition: { level: name, zone: "", discipline: "architecture" },
+    outline: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3000 }, { x: 0, y: 3000 }] };
+  const higher = { ...upper, id: asElementId("other"), elevationMm: 8000 };
+  const on: ModelState = { ...model, connections: [], elements: { other: higher, L1: lower, L2: upper, old: slab } };
+  const whole = exportIfc({ model: on, project, timeStamp: TIME_STAMP });
+  const scope = { kind: "elements" as const, ids: [slab.id] };
+  IFC_EXPORT_TARGET.checkSelection?.({ model: on, scope });
+  const file = readIfcSource(decode(chosen([slab.id], on).bytes), { sourceId: "legacy", label: "Legacy", disciplines: ["architecture"] });
+  expect(file.storeys).toMatchObject([{ sourceId: whole.report.globalIds.L2, name: "Level 2", elevationMm: 4000 }]);
+  expect(file.products).toMatchObject([{
+    sourceId: whole.report.globalIds.old, storeyId: whole.report.globalIds.L2,
+    geometry: { bounds: { min: { z: 3800 }, max: { z: 4000 } } },
+  }]);
+
+  const direct = { ...slab, levelId: lower.id };
+  const onLower = { ...on, elements: { ...on.elements, old: direct } };
+  const moved = readIfcSource(decode(chosen([slab.id], onLower).bytes), { sourceId: "direct", label: "Direct", disciplines: ["architecture"] });
+  expect(moved.products).toMatchObject([{ storeyId: whole.report.globalIds.L1, geometry: { bounds: { max: { z: 0 } } } }]);
+
+  const placement = { kind: "area" as const, levelId: asElementId("gone"), vertical: "top" as const, offsetMm: 0, outline: slab.outline };
+  const stale: ModelState = { ...on, elements: { ...on.elements, old: { ...slab, placement } } };
+  expect(() => IFC_EXPORT_TARGET.checkSelection?.({ model: stale, scope })).toThrow(/no valid level/);
+  expect(() => chosen([slab.id], stale)).toThrow(/no valid level/);
+});
 
 describe("refuses in words and writes nothing", () => {
   const refused = (ids: readonly string[], on?: ModelState) => {
