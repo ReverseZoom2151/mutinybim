@@ -416,6 +416,8 @@ gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput): GasPressurePai
 
 Topics: gas pressure pair, gas sizing, allowable drop, absolute pressure, outlet pressure, inlet pressure, pressure drop, size_gas
 
+Search phrases: fuel gas sizing, inches of water, inches of water column
+
 <details><summary>Example script</summary>
 
 ```ts

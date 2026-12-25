@@ -5389,6 +5389,7 @@ export default defineScript({
     summary: "Check a gauge inlet and allowable pressure drop before running plumbing.size_gas. Each pressure has value and unit (psi or in_wc). Returns inlet and outlet in gauge psi, or names the invalid input when the absolute outlet is non-positive or the difference cannot be resolved. This checks only the pressure domain. Supply separate appliance criteria and have the sizing reviewed.",
     signature: "gasPressurePair(inlet: GasPressureInput, drop: GasPressureInput): GasPressurePair",
     example: kitExampleSource("gas-pressure-pair"),
+    searchPhrases: ["fuel gas sizing", "inches of water", "inches of water column"],
     topics: ["gas pressure pair", "gas sizing", "allowable drop", "absolute pressure", "outlet pressure", "inlet pressure", "pressure drop", "size_gas"],
   },
   {
