@@ -2078,7 +2078,8 @@ function buildShowcase(modelId: string): ModelState {
   const detailPoint = (x: number, y: number) => ({ x: x - 25000, y: y - 30000 });
   const vav = mustBuiltin("builtin:vav-8@2");
   m = runCmds(m, [
-    { type: "route_run", idPrefix: "detail-trunk", levelId: "L1", domain: "duct",
+    // Bare sheet metal throughout this clearance detail, independent of the building's supply-air liner.
+    { type: "route_run", idPrefix: "detail-trunk", levelId: "L1", domain: "duct", insulation: null,
       size: { shape: "round", diameter: 304.8 }, elevationMm: 3200,
       system: { id: VAV_DETAIL_SYSTEM, kind: "supply_air", name: "VAV detail supply" },
       points: [detailPoint(0, 0), detailPoint(6000, 0)] },

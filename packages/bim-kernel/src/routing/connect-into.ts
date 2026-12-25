@@ -66,7 +66,7 @@ export const connectIntoCommandSchemas = [
     points: z.array(z.object({
       x: z.number().finite(),
       y: z.number().finite(),
-      elevationMm: z.number().finite().optional(),
+      elevationMm: z.number().finite().min(-30_000).max(30_000).optional(),
     }).strict()).min(1).max(MAX_CONNECT_INTO_POINTS).optional(),
     /** New ids start with this (a retried request builds the same elements). */
     idPrefix: z.string().min(1).max(80),
@@ -295,12 +295,15 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
   };
 
   const off = (q: Vec2, at: Vec2) => Math.hypot(q.x - at.x, q.y - at.y);
+  const tol = model.settings.connectorToleranceMm;
+  // Vertical sources have no inherited route height. Their first specified height sets the initial turn.
+  const firstHeight = drawn?.find((p) => p.elevationMm !== undefined)?.elevationMm;
   // An upright run (a stack): the branch leaves it level, towards the end.
   if (L < 1) {
     const H = { x: r3(trunk.start.x), y: r3(trunk.start.y) };
-    const lastDrawn = drawn?.[drawn.length - 1];
-    if (drawn && lastDrawn) return [route(off(lastDrawn, H) < 1 ? drawn : [...drawn, H])];
-    if (drawn) return [];
+    const last = drawn?.at(-1);
+    const path = drawn && last ? (off(last, H) <= tol ? drawn : [...drawn, H]) : undefined;
+    if (path && (!upDown || firstHeight !== undefined)) return [route(path, upDown ? firstHeight : undefined)];
     if (upDown) {
       // Side-facing ends inherit their height through route_run. These offsets are
       // explicit, so measure the end from the riser's floor before adding them.
@@ -312,8 +315,8 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
       const out: Attempt[] = [];
       for (const k of [1, 1.5, 2, 3]) {
         const z = zOnTrunk + sign * k * FT;
-        out.push(route([H], z));
-        for (const c of bends) out.push(route([c, H], z));
+        out.push(route(path ?? [H], z));
+        if (!path) for (const c of bends) out.push(route([c, H], z));
       }
       return out;
     }
@@ -325,7 +328,9 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
   const u = { x: (trunk.end.x - trunk.start.x) / L, y: (trunk.end.y - trunk.start.y) / L };
   const margin = Math.min(L / 2, END_CLEAR_PIECES * minStraight);
   const onTrunk = (q: Vec2) => {
-    const t = Math.min(L - margin, Math.max(margin, (q.x - trunk.start.x) * u.x + (q.y - trunk.start.y) * u.y));
+    // Only automatic routing may move a takeoff along the host. The run checks the actual end clearance.
+    const station = (q.x - trunk.start.x) * u.x + (q.y - trunk.start.y) * u.y;
+    const t = drawn ? station : Math.min(L - margin, Math.max(margin, station));
     return { at: { x: r3(trunk.start.x + u.x * t), y: r3(trunk.start.y + u.y * t) }, z: trunk.start.z + ((trunk.end.z - trunk.start.z) * t) / L };
   };
   const clear = 2 * minStraight;
@@ -348,8 +353,9 @@ function attemptsFor(model: ModelState, end: SourceEnd, trunk: RunSegment, prefi
     const last = drawn[drawn.length - 1];
     if (!last) return [];
     const { at: H, z } = onTrunk(last);
-    const path = off(last, H) < 1 ? drawn : [...drawn, H];
-    if (drawn.some((p) => p.elevationMm !== undefined)) return [route(path)];
+    const path = off(last, H) <= tol ? drawn : [...drawn, H];
+    if (upDown) return [route(path, firstHeight ?? z)];
+    if (firstHeight !== undefined) return [route(path)];
     return levelWays(path, z, [...drawn].reverse());
   }
 
@@ -580,6 +586,7 @@ function drawnRefusal(request: ConnectInto): string | null {
   if (points.length === 0) return "A drawn path needs at least one point; leave points out to let the connection find its own way";
   if (points.length > MAX_CONNECT_INTO_POINTS) return `A drawn path takes at most ${MAX_CONNECT_INTO_POINTS} points`;
   if (points.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y) || (p.elevationMm !== undefined && !Number.isFinite(p.elevationMm)))) return "Every drawn point needs a finite x and y (and height, when given)";
+  if (points.some((p) => p.elevationMm !== undefined && Math.abs(p.elevationMm) > 30_000)) return "Drawn heights must be within 30 m of the host level";
   return null;
 }
 

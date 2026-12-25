@@ -40,7 +40,7 @@ const INLET = { x: 4000 - 450, y: VAV_Y };
 /** The drawn dog-leg: out of the inlet, a 45 degree jog towards the trunk, then square into it. */
 const DOG_LEG = [{ x: 2950, y: VAV_Y }, { x: 2550, y: VAV_Y - 400 }];
 
-function script(points?: readonly { x: number; y: number }[]) {
+function script(points?: readonly { x: number; y: number; height?: number }[]) {
   return defineScript({
     kind: "route",
     reads: { levels: true },
@@ -50,12 +50,12 @@ function script(points?: readonly { x: number; y: number }[]) {
       const trunk = routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(12)), system: { id: "sa-1", kind: "supply_air", name: "Supply Air" }, height: mm(3000), points: [{ x: mm(0), y: mm(0) }, { x: mm(6000), y: mm(0) }], id: "trunk" });
       const vav = equipment.place(ctx, { level: "L1", type: "builtin:vav-8@2", at: { x: mm(4000), y: mm(VAV_Y) }, height: mm(3000), mark: "VAV-1", id: "vav-1" });
       if (points?.length === 0) return;
-      routes.connectInto(ctx, { from: [{ elementId: vav.id, port: "inlet" }], into: trunk.segment(1), id: "dl", ...(points ? { points: points.map((p) => ({ x: mm(p.x), y: mm(p.y) })) } : {}) });
+      routes.connectInto(ctx, { from: [{ elementId: vav.id, port: "inlet" }], into: trunk.segment(1), id: "dl", ...(points ? { points: points.map((p) => ({ x: mm(p.x), y: mm(p.y), ...(p.height !== undefined ? { height: mm(p.height) } : {}) })) } : {}) });
     },
   });
 }
 
-async function built(points?: readonly { x: number; y: number }[]): Promise<{ model: ModelState; output: ScriptOutput }> {
+async function built(points?: readonly { x: number; y: number; height?: number }[]): Promise<{ model: ModelState; output: ScriptOutput }> {
   const empty: ModelState = { modelId: "drawn-path", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const def = script(points);
   const output = await withUpgradePolicy(() => true, () => runScript(def, { slice: sliceModel(empty, def.manifest.reads, [], FEATURES), values: {}, scriptHash: "sha256:drawn-path" }));
@@ -67,6 +67,22 @@ const branchSegs = (model: ModelState): Seg[] => Object.values(model.elements).f
 const plan = (p: { x: number; y: number; z: number }) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
 
 describe("routes.connectInto along drawn points", () => {
+  it("keeps the command and waypoint heights in the script batch for the model server", async () => {
+    const { output } = await built(DOG_LEG.map((p) => ({ ...p, height: 3000 })));
+    expect(output.kind === "edits" && output.batches.flatMap((batch) => batch.commands)).toContainEqual({
+      type: "connect_into", from: [{ elementId: "vav-1", port: "inlet" }], into: "trunk-s1", idPrefix: "dl",
+      points: DOG_LEG.map((p) => ({ ...p, elevationMm: 3000 })),
+    });
+  });
+
+  it("refuses a drawn script path when the server cannot preserve its heights", async () => {
+    const empty: ModelState = { modelId: "old-peer", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const def = script(DOG_LEG);
+    const features = FEATURES.filter((feature) => feature !== PROTOCOL_FEATURES.routingConnectIntoPoints);
+    const slice = sliceModel(empty, def.manifest.reads, [], features);
+    await expect(runScript(def, { slice, values: {}, scriptHash: "sha256:drawn-old-peer" })).rejects.toThrow(/update to follow drawn connection points/);
+  });
+
   it("keeps the path through command validation and refuses incompatible servers", async () => {
     const { model } = await built([]);
     const command = connectIntoCommandSchemas[0]!.parse({

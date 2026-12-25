@@ -301,6 +301,11 @@ describe("createShowcaseDemoModel", () => {
       { x: -22450, y: -29597.6, z: 3200 },
       { x: -22450, y: -29847.6, z: 3200 },
     ]);
+    for (const n of [1, 2, 3]) {
+      const fitting = model.elements[`detail-path-1-f${n}`];
+      expect(fitting?.kind).toBe("run_fitting");
+      expect(fitting).not.toHaveProperty("insulation");
+    }
     const tap = model.elements["detail-path-1-f3"];
     expect(tap?.kind === "run_fitting" && tap.host?.segmentId).toBe("detail-trunk-s1");
   });
