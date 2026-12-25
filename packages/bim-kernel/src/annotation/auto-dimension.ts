@@ -1,11 +1,10 @@
 import type { BatchCommand } from "../commands/batch";
-import type { ViewCommand } from "../commands/views";
+import { documentIndex, type ViewCommand } from "../commands/views";
 import { paperLengthText, unitSystemOf, type UnitSystem } from "../display-units";
 import { resolveViewElement } from "../documents";
 import { modelToPaper, turnedFrame, viewCropAndWindow, viewScale } from "../drawing/views";
 import { viewRotationDeg } from "../drawing/north";
 import { siteOf } from "../site";
-import { elementsOfKind } from "../store";
 import type { ModelState, Vec2, ViewElement } from "../types";
 import { DIMENSION_MAX_OFFSET_MM, anchorInView, dimensionChainLimitProblem, type AnchorRef, type DimSpec } from "./annotations";
 import { gridBubbleEndpoints } from "./callouts";
@@ -96,15 +95,15 @@ function dimensionKey(dim: DimSpec): string | null {
   return [dim.kind, direction, dim.chain ?? "", ...dim.refs.map(refKey).sort()].join("\u0001");
 }
 
-/** The live dimensions drawn in this view that follow their elements, keyed as `dimensionKey`. Overridden text is not equivalent geometry. */
-function dimensionKeysIn(model: Pick<ModelState, "elements">, viewId: string): Set<string> {
-  const keys = new Set<string>();
-  for (const e of elementsOfKind(model.elements, "drawing_item")) {
-    if (e.ownerId !== viewId || e.shape !== "dimension" || e.deleted || !e.dim || e.dim.textOverride !== undefined) continue;
+/** The live dimensions that follow every witness in this view. A free point changes the measured spans. */
+function dimensionsIn(model: ModelState, viewId: string): Map<string, DimSpec> {
+  const dims = new Map<string, DimSpec>();
+  for (const e of documentIndex(model).itemsByOwner.get(viewId) ?? []) {
+    if (e.shape !== "dimension" || !e.dim || e.dim.textOverride !== undefined || e.dim.refs?.length !== e.points.length) continue;
     const key = dimensionKey(e.dim);
-    if (key) keys.add(key);
+    if (key && !dims.has(key)) dims.set(key, e.dim);
   }
-  return keys;
+  return dims;
 }
 
 /**
@@ -116,14 +115,33 @@ export function autoDimensionPlan(model: ModelState, viewId: string, view: ViewE
   if (opts.skipExisting && new Set(elementIds).size !== elementIds.length) return "Select each element just once when checking existing dimensions.";
   const built = autoDimensionSteps(model, viewId, view, elementIds, opts);
   if (typeof built === "string") return built;
-  const existing = opts.skipExisting ? dimensionKeysIn(model, viewId) : new Set<string>();
+  const existing = opts.skipExisting ? dimensionsIn(model, viewId) : undefined;
   const steps: ViewCommand[] = [];
   const skipped: string[] = [];
+  let chainShift = 0;
   for (const { step, covers } of built) {
     const dim = step.type === "add_drawing_item" ? step.dim : undefined;
     const key = dim ? dimensionKey(dim) : null;
-    if (key !== null && existing.has(key)) skipped.push(...covers);
-    else steps.push(step);
+    const saved = key ? existing?.get(key) : undefined;
+    if (saved) {
+      skipped.push(...covers);
+      // Keep the spacing and side planned by chainSteps, but follow the actual bay string.
+      // A reversed selection can put a different grid first. Resolve its end at today's position.
+      if (opts.overall && saved.chain && step.type === "add_drawing_item" && dim) {
+        const first = saved.refs?.[0];
+        const anchor = first && anchorInView(model, view, first);
+        const planned = step.points[0];
+        if (anchor && planned) {
+          const paper = paperOf(model, view);
+          const n = normalOf(saved.direction ?? "horizontal");
+          chainShift = dot(n, paper(anchor)) + saved.offsetMm - dot(n, paper(planned)) - dim.offsetMm;
+        }
+      }
+    } else if (chainShift && step.type === "add_drawing_item" && dim && !dim.chain) {
+      const offsetMm = roundMm(dim.offsetMm + chainShift);
+      if (Math.abs(offsetMm) > DIMENSION_MAX_OFFSET_MM) return reachWords(offsetMm, unitSystemOf(model));
+      steps.push({ ...step, dim: { ...dim, offsetMm } });
+    } else steps.push(step);
   }
   const command = steps.length === 0 ? null : steps.length === 1 && steps[0] ? steps[0] : { type: "batch_documents" as const, label: `Dimension ${steps.length} element${steps.length === 1 ? "" : "s"}`, commands: steps };
   return { command, skipped };
