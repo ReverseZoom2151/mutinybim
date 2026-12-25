@@ -116,12 +116,13 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
         <Button size="sm" variant={tab === 'reference' ? 'default' : 'outline'} aria-pressed={tab === 'reference'} onClick={() => setTab('reference')}>PDF measurements</Button>
       </div>
       <div className="max-h-[65vh] space-y-3 overflow-y-auto p-1">
-        {tab === 'reference' ? selected ? <>
+        {tab === 'reference' && (selected ? <>
           <NativeSelect aria-label="Reference PDF page" value={selected.id} onChange={(e) => setUnderlayId(e.target.value)}>
             {underlays.map((u) => <option key={u.id} value={u.id}>{u.source.name} · page {u.source.page}</option>)}
           </NativeSelect>
           <ReferenceMeasurements key={selected.id} projectId={projectId} underlay={selected} submit={submit} editBlocked={editBlocked} />
-        </> : <p className="text-sm">No PDF underlays. Add a PDF page from the Spaces panel on a floor plan.</p> : <>
+        </> : <p className="text-sm">No PDF underlays. Add a PDF page from the Spaces panel on a floor plan.</p>)}
+        <div hidden={tab !== 'handoff'} className="space-y-3">
           <p className="text-sm">{report.modelQuantities.length} model quantity rows · revision {report.capture.revision} plus any working edits.</p>
           <div className="flex flex-wrap gap-1">
             {Object.entries(report.referenceCounts).map(([status, count]) => <Badge key={status} variant="secondary">{count} PDF {status}</Badge>)}
@@ -150,7 +151,7 @@ function QuantityHandoffDialog({ model, projectId, submit, editBlocked, onClose 
           </ul>
           {notice && <p role="status" className="text-sm">{notice}</p>}
           <Button size="sm" onClick={() => void download()} disabled={checking || downloading}>{checking || downloading ? 'Checking PDF sources…' : 'Download quantity snapshot (JSON)'}</Button>
-        </>}
+        </div>
       </div>
     </DialogContent>
   </Dialog>

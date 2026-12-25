@@ -19,7 +19,7 @@ import { building, cost, defineScript, units } from "@permitzip/bim-script";
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["wall", "opening", "element_type"] },
+  reads: { all: true },
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, { name: "Allowance example", elevation: units.mm(0) });

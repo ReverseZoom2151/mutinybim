@@ -51,7 +51,10 @@ export function handoffAreaBases(rows: readonly AreaRow[]): readonly HandoffArea
   for (const row of rows) {
     if (row.measure !== "qto.area_net" || row.kind !== "area" || row.unit !== "m2" || !Number.isFinite(row.value) || row.value <= 0) continue;
     const gross = grossByScope.get(areaIdentity(row));
-    if (!gross || gross.value < row.value || !row.contributors.length || gross.contributors.length !== row.contributors.length) continue;
+    if (!gross || !row.contributors.length || gross.contributors.length !== row.contributors.length) continue;
+    // Removing an opening can leave incremental net totals just above gross. Preserve both measured rows.
+    const deduction = gross.value - row.value;
+    if (deduction < -Math.max(gross.value, row.value) * 1e-12) continue;
     const grossContributors = new Map(gross.contributors.map((entry) => [entry.elementId, entry.value]));
     const netContributors = new Map(row.contributors.map((entry) => [entry.elementId, entry.value]));
     if (grossContributors.size !== gross.contributors.length || netContributors.size !== row.contributors.length) continue;
@@ -64,7 +67,7 @@ export function handoffAreaBases(rows: readonly AreaRow[]): readonly HandoffArea
     if (contributors.length !== netContributors.size) continue;
     contributors.sort((a, b) => a.elementId < b.elementId ? -1 : a.elementId > b.elementId ? 1 : 0);
     result.push({ modelKey: row.key, grossKey: gross.key, label: row.label, size: row.size, stageId: row.stageId, typeId: row.typeId,
-      gross: area(gross.value), net: area(row.value), openingsDeduction: area(gross.value - row.value), contributors });
+      gross: area(gross.value), net: area(row.value), openingsDeduction: area(Math.max(0, deduction)), contributors });
   }
   return result;
 }

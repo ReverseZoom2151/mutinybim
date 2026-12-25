@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { DEFAULT_SETTINGS, asRevision, type ModelState } from "@permitzip/bim-kernel";
 import { serverProtocol } from "@permitzip/bim-sync";
+import { levelRecord, modelOf, openingRecord, wallRecord } from "../../bim-kernel/__tests__/q7-fixtures";
 import { cost, defineScript, runScript, sliceModel, units } from "../src";
 import example from "../examples/quantity-allowance";
 
@@ -27,9 +28,29 @@ describe("cost.areaAllowance", () => {
     expect(report.orderM2).toBeCloseTo(14.4);
   });
 
+  it("refuses a partial read that omits a door instead of ordering an extra box", async () => {
+    const model = modelOf([
+      levelRecord(),
+      wallRecord("W", { x: 0, y: 0 }, { x: 5000, y: 0 }, { height: 3000 }),
+      openingRecord("D", "W", "door", 1000, 2000, 2500),
+    ]);
+    const check = async (all: boolean) => {
+      const script = defineScript({
+        kind: "layout", reads: all ? { all: true } : { levels: true, kinds: ["wall"] }, parameters: {},
+        run(ctx) {
+          const [row] = cost.areaAllowance(ctx, { waste: units.of("ratio", 10, "%"), packageArea: units.of("area", 2.88, "m2") });
+          ctx.report("Order", { net: row?.basis.net.value, boxes: row?.packaging?.packageCount });
+        },
+      });
+      return runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: `sha256:${"a".repeat(64)}` });
+    };
+    await expect(check(false)).rejects.toThrow("cost.areaAllowance needs a complete working model");
+    await expect(check(true)).resolves.toMatchObject({ report: [{ value: { net: 13, boxes: 5 } }] });
+  });
+
   it("refuses a waste that is not a ratio and a row key no pair has", async () => {
     const bad = (spec: Parameters<typeof cost.areaAllowance>[1]) => defineScript({
-      kind: "layout", reads: { levels: true, kinds: ["wall", "opening"] }, parameters: {},
+      kind: "layout", reads: { all: true }, parameters: {},
       run(ctx) { cost.areaAllowance(ctx, spec); },
     });
     await expect(run(bad({ waste: units.mm(10) }))).rejects.toThrow("waste as a ratio");

@@ -418,7 +418,7 @@ export default defineScript({
   },
   {
     name: "cost.areaAllowance",
-    summary: "Waste and full packages on native face areas. One row per gross/net pair from the same walls (or only the net-area keys in `rows`): the basis with each contributing element and the opening deduction, the waste area, the area required after waste, and with `packageArea` the full package count, the area in full packages and the rounding that adds. Waste is a ratio (0 to 1000 %). Never changes model quantities or writes money. The editor's quantity handoff has the same preview.",
+    summary: "Waste and full packages on native face areas. Needs reads: { all: true } so every opening is deducted. One row per gross/net pair from the same walls (or only the net-area keys in `rows`): the basis with each contributing element and the opening deduction, the waste area, the area required after waste, and with `packageArea` the full package count, the area in full packages and the rounding that adds. Waste is a ratio (0 to 1000 %). Never changes model quantities or writes money. The editor's quantity handoff has the same preview.",
     signature: "areaAllowance(ctx: ScriptContext, spec: { waste: Measure; packageArea?: Measure; rows?: readonly string[] }): readonly AreaAllowance[]",
     topics: ["waste", "waste factor", "allowance", "packages", "boxes", "order quantity", "wall area", "net area", "gross area", "openings deducted", "takeoff", "quantity handoff", "quantity-allowance"],
     example: kitExampleSource("quantity-allowance"),

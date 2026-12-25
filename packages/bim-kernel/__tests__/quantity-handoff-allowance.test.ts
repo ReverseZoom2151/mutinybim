@@ -1,6 +1,25 @@
 import { measure } from '@permitzip/bim-units';
-import { freezeQuantityHandoff, handoffAreaBases, quantityHandoff } from '../src';
-import { threeOffices } from './q7-fixtures';
+import { carryTakeoff, freezeQuantityHandoff, handoffAreaBases, quantityHandoff } from '../src';
+import { modelOf, openingRecord, threeOffices, wallRecord } from './q7-fixtures';
+
+it('keeps a round-off-sized net excess after removing a door but rejects a material excess', () => {
+  const walls = [
+    wallRecord('W1', { x: 0, y: 0 }, { x: 1123, y: 0 }, { height: 3000 }),
+    wallRecord('W2', { x: 0, y: 3000 }, { x: 1137, y: 3000 }, { height: 3000 }),
+  ];
+  const before = modelOf([...walls, openingRecord('D', 'W1', 'door', 900, 2100, 560)]);
+  const after = modelOf(walls);
+  expect(handoffAreaBases(quantityHandoff(before).modelQuantities)[0]?.openingsDeduction.value).toBeCloseTo(1.89);
+  carryTakeoff(before.elements, after.elements, ['D']);
+  const rows = quantityHandoff(after).modelQuantities;
+  const [basis] = handoffAreaBases(rows);
+  expect(basis?.gross.value).toBeCloseTo(6.78);
+  expect(basis?.net.value).toBeCloseTo(6.78);
+  expect(basis?.openingsDeduction.value).toBe(0);
+  const withNet = (value: number) => rows.map((r) => r.measure === 'qto.area_net' ? { ...r, value } : r);
+  expect(handoffAreaBases(withNet(6.780000000000001))[0]?.openingsDeduction.value).toBe(0);
+  expect(handoffAreaBases(withNet(6.781))).toEqual([]);
+});
 
 it('reconciles an exact native gross/net pair, waste and full packages without changing measured quantities', () => {
   const model = threeOffices();
