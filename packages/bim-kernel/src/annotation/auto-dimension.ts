@@ -49,7 +49,8 @@ export interface AutoDimensionOptions {
   readonly side?: AutoDimensionSide;
   /** Chain only: a point (view frame, model mm) the string passes through. */
   readonly at?: Vec2;
-  /** Chain only: also one overall dimension, first element to last, one string further out. */
+  /** Chain only: add a first-to-last string further out. If that crosses the grid bubbles
+   * on a rerun, place it the same distance inward and leave the saved bay string alone. */
   readonly overall?: boolean;
   /** Paper mm between the bay and overall strings (default 3/8"). */
   readonly overallSpacingMm?: number;
@@ -125,7 +126,7 @@ export function autoDimensionPlan(model: ModelState, viewId: string, view: ViewE
     const saved = key ? existing?.get(key) : undefined;
     if (saved) {
       skipped.push(...covers);
-      // Keep the spacing and side planned by chainSteps, but follow the actual bay string.
+      // Follow the saved bay string at the requested spacing.
       // A reversed selection can put a different grid first. Resolve its end at today's position.
       if (opts.overall && saved.chain && step.type === "add_drawing_item" && dim) {
         const first = saved.refs?.[0];
@@ -134,7 +135,18 @@ export function autoDimensionPlan(model: ModelState, viewId: string, view: ViewE
         if (anchor && planned) {
           const paper = paperOf(model, view);
           const n = normalOf(saved.direction ?? "horizontal");
-          chainShift = dot(n, paper(anchor)) + saved.offsetMm - dot(n, paper(planned)) - dim.offsetMm;
+          const retained = dot(n, paper(anchor)) + saved.offsetMm;
+          chainShift = retained - dot(n, paper(planned)) - dim.offsetMm;
+          // A bay string created without an overall may already be the outermost safe line.
+          // If the new line reaches or passes a bubble, put it inward at the same spacing.
+          if (!opts.at && isPlanView(view) && elementIds.every((id) => model.elements[id]?.kind === "grid")) {
+            const out = OUTWARD[opts.side ?? (saved.direction === "vertical" ? "left" : "top")];
+            const sigma = dot(n, out);
+            const edge = bubbleEdge(model, view, dim.refs?.filter((r): r is AnchorRef => r !== null) ?? [], out, paper, true);
+            const spacing = opts.overallSpacingMm ?? AUTO_DIMENSION_STRING_STEP_MM;
+            const bay = sigma * retained;
+            if (edge !== null && bay < edge && bay + spacing >= edge - 0.001) chainShift -= 2 * sigma * spacing;
+          }
         }
       }
     } else if (chainShift && step.type === "add_drawing_item" && dim && !dim.chain) {
@@ -324,7 +336,7 @@ function viewWindowCentre(model: ModelState, rawView: ViewElement): Vec2 {
  * How far out (along `out`, paper mm) the innermost grid bubble on that side
  * begins, the same bubbles the plan draws; null when no bubble shows.
  */
-function bubbleEdge(model: ModelState, rawView: ViewElement, refs: readonly AnchorRef[], out: Vec2, paper: (p: Vec2) => Vec2): number | null {
+function bubbleEdge(model: ModelState, rawView: ViewElement, refs: readonly AnchorRef[], out: Vec2, paper: (p: Vec2) => Vec2, visibleOnly = false): number | null {
   const view = resolveViewElement(model.elements, rawView);
   const { window } = viewCropAndWindow(model, view);
   const scale = viewScale(view);
@@ -332,10 +344,12 @@ function bubbleEdge(model: ModelState, rawView: ViewElement, refs: readonly Anch
   for (const ref of refs) {
     const el = model.elements[ref.elementId];
     if (el?.kind !== "grid" || ("deleted" in el && el.deleted)) continue;
-    const geo = gridBubbleEndpoints(el.start, el.end, scale, window.min, window.max, paper);
-    if (!geo) continue;
-    const inner = ref.anchor === "end" ? geo.pB : geo.pA;
-    const at = dot(inner, out);
+    const geo = gridBubbleEndpoints(el.start, el.end, scale, window.min, window.max, paper, view.props?.gridHeadOffsetsMm?.[el.id]);
+    const end = ref.anchor === "end";
+    if (!geo || (visibleOnly && end && !geo.hasBubbleB)) continue;
+    // Initial layout reserves the end of every grid. On a rerun check the actual circle,
+    // including its radius projected along the paper normal for a sloped grid.
+    const at = visibleOnly ? dot(end ? geo.bubbleB : geo.bubbleA, out) - geo.radius : dot(end ? geo.pB : geo.pA, out);
     edge = edge === null ? at : Math.min(edge, at);
   }
   return edge;
