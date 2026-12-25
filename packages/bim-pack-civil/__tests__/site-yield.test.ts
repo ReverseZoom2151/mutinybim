@@ -89,6 +89,30 @@ describe("site yield study", () => {
     expect(r.bindingMessage).toBe("FAR limits this site to 30,000 sf, below the 43,200 sf the height and setbacks allow.");
   });
 
+  it.each([
+    { coverage: 80, far: 2.16, area: 43_200, footprint: "setbacks", words: "height and setbacks" },
+    { coverage: 50, far: 1.5, area: 30_000, footprint: "coverage", words: "height and lot coverage" },
+  ])("reports both FAR and the envelope when they tie at $area sf", ({ coverage, far, area, footprint, words }) => {
+    const r = run(model, inputs({
+      controls: {
+        ...inputs().controls,
+        maxFar: { value: far, ...src("FAR") },
+        maxCoveragePct: { value: coverage, ...src("coverage") },
+      },
+    }));
+    expect(sf(r.envelopeGrossMm2)).toBe(area);
+    expect(sf(r.farCapMm2)).toBe(area);
+    expect(sf(r.grossAreaMm2)).toBe(area);
+    expect(r.binding).toEqual(["far", "height", footprint]);
+    expect(r.bindingMessage).toContain("FAR");
+    expect(r.bindingMessage).toContain(words);
+    expect(r.bindingMessage).not.toContain("below");
+    expect(r.steps.find((s) => s.label === "Gross floor area")).toMatchObject({
+      value: expect.stringContaining("FAR cap and envelope"),
+      source: "FAR cap equals the envelope",
+    });
+  });
+
   it("lets lot coverage limit each storey when it is smaller than the footprint", () => {
     const r = run(model, inputs({ controls: { ...inputs().controls, maxCoveragePct: { value: 50, ...src("coverage") } } }));
     expect(sf(r.footprintPerStoreyMm2)).toBe(10_000);

@@ -93,7 +93,7 @@ export interface SiteYieldResult {
   readonly units: number | null;
   /** Null when no parking ratio was supplied: stalls are not worked, not zero. */
   readonly stalls: number | null;
-  /** The controls that set the gross area: FAR alone, or the height with what limits the footprint. */
+  /** The controls that set the gross area, including both FAR and the envelope when they tie. */
   readonly binding: readonly SiteYieldControl[] | null;
   readonly bindingMessage: string | null;
   readonly controls: readonly SiteYieldControlRow[];
@@ -249,8 +249,9 @@ export function evaluateSiteYield(model: ModelState, input: SiteYieldInput, scop
   // 3. The envelope's gross area, then the FAR cap.
   const envelopeGrossMm2 = storeys * perStoreyMm2;
   const farCapMm2 = far === null ? null : far * parcelAreaMm2;
-  const farBinds = farCapMm2 !== null && farCapMm2 < envelopeGrossMm2 - EPS;
-  const grossAreaMm2 = farCapMm2 !== null && farBinds ? farCapMm2 : envelopeGrossMm2;
+  const farTies = farCapMm2 !== null && Math.abs(farCapMm2 - envelopeGrossMm2) <= EPS;
+  const farBinds = farCapMm2 !== null && !farTies && farCapMm2 < envelopeGrossMm2;
+  const grossAreaMm2 = farCapMm2 === null ? envelopeGrossMm2 : Math.min(farCapMm2, envelopeGrossMm2);
   // 4. Net area, units rounded down, stalls rounded up.
   const netAreaMm2 = grossAreaMm2 * request.efficiency;
   const units = Math.floor(netAreaMm2 / request.unitSizeMm2 + EPS);
@@ -258,12 +259,18 @@ export function evaluateSiteYield(model: ModelState, input: SiteYieldInput, scop
 
   const footprintControl: SiteYieldControl = coverageBinds ? "coverage" : "setbacks";
   const binding: SiteYieldControl[] = farBinds ? ["far"] : ["height", footprintControl];
+  if (farTies) binding.unshift("far");
   const envelopeWords = `height and ${coverageBinds ? "lot coverage" : "setbacks"}`;
-  const bindingMessage = farBinds
-    ? `FAR limits this site to ${fmt.area(grossAreaMm2)}, below the ${fmt.area(envelopeGrossMm2)} the ${envelopeWords} allow.`
-    : farCapMm2 === null
-      ? `The ${envelopeWords} limit this site to ${fmt.area(grossAreaMm2)}. No FAR control applies.`
-      : `The ${envelopeWords} limit this site to ${fmt.area(grossAreaMm2)}, below the ${fmt.area(farCapMm2)} FAR allows.`;
+  let bindingMessage: string;
+  if (farCapMm2 === null) {
+    bindingMessage = `The ${envelopeWords} limit this site to ${fmt.area(grossAreaMm2)}. No FAR control applies.`;
+  } else if (farTies) {
+    bindingMessage = `FAR and the envelope set by ${envelopeWords} both limit this site to ${fmt.area(grossAreaMm2)}.`;
+  } else if (farBinds) {
+    bindingMessage = `FAR limits this site to ${fmt.area(grossAreaMm2)}, below the ${fmt.area(envelopeGrossMm2)} the ${envelopeWords} allow.`;
+  } else {
+    bindingMessage = `The ${envelopeWords} limit this site to ${fmt.area(grossAreaMm2)}, below the ${fmt.area(farCapMm2)} FAR allows.`;
+  }
   const sourceOf = (control: SiteYieldControlRow["control"]) => controls.find((r) => r.control === control)?.source ?? "";
 
   const heightSrc = `Height cap: ${height.source}`;
@@ -289,7 +296,11 @@ export function evaluateSiteYield(model: ModelState, input: SiteYieldInput, scop
       value: far === null || farCapMm2 === null ? "none applies" : `${fmt.area(farCapMm2)} (${fmt.ratio(far)} × ${fmt.area(parcelAreaMm2)})`,
       source: sourceOf("far"),
     },
-    { label: "Gross floor area", value: `${fmt.area(grossAreaMm2)} (${farBinds ? "FAR cap" : "envelope"})`, source: farBinds ? "Smaller of envelope and FAR cap: FAR" : "Smaller of envelope and FAR cap: envelope" },
+    {
+      label: "Gross floor area",
+      value: `${fmt.area(grossAreaMm2)} (${farTies ? "FAR cap and envelope" : farBinds ? "FAR cap" : "envelope"})`,
+      source: farTies ? "FAR cap equals the envelope" : farBinds ? "Smaller of envelope and FAR cap: FAR" : "Smaller of envelope and FAR cap: envelope",
+    },
     { label: "Net area", value: `${fmt.area(netAreaMm2)} (${fmt.ratio(request.efficiency)} net-to-gross)`, source: `Efficiency: ${assumptionSource}` },
     { label: "Units", value: `${fmt.count(units)} (${fmt.area(netAreaMm2)} ÷ ${fmt.area(request.unitSizeMm2)}, rounded down)`, source: `Average unit size: ${assumptionSource}` },
     stalls === null || request.parkingPerUnit === undefined
