@@ -519,10 +519,17 @@ function readPlanCore(vectors: UnderlayVectorData, options: ReadPlanOptions, sou
   }
 
   // 3. Lines that may be walls: not a leaf, on a wall layer when the caller named some.
-  const notLeaf = straight.filter((l) => !leafUsed.has(l));
-  const candidates = wallLayers ? notLeaf.filter((l) => wallLayers.has(layerName(l.layer))) : notLeaf;
-  const otherLayers = notLeaf.length - candidates.length;
-  if (otherLayers) notes.push({ reason: `${otherLayers} lines on layers not named as wall layers were not read as walls.`, segmentIds: [] });
+  const candidates: Line[] = [];
+  const excludedIds: number[] = [];
+  for (const l of straight) {
+    if (leafUsed.has(l)) continue;
+    if (wallLayers && !wallLayers.has(layerName(l.layer))) excludedIds.push(...l.ids);
+    else candidates.push(l);
+  }
+  if (excludedIds.length) notes.push({
+    reason: `${excludedIds.length} lines on layers not named as wall layers were not read as walls.`,
+    segmentIds: sid(excludedIds),
+  });
 
   // 4. Hatching is set aside before pairing: its even lines would otherwise pair as thin walls.
   const hatches = findHatches(candidates, maxT, tol);

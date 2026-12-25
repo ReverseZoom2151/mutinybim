@@ -58,6 +58,28 @@ describe("registered CAD wall faces", () => {
     }]);
   });
 
+  it("accounts for lines on excluded layers by their original segment ids, even after cropping", () => {
+    const crop = { minX: 0, minY: 0, maxX: 5000, maxY: 1000 };
+    const vectors: UnderlayVectorData = {
+      cadUnit: "mm", bounds: crop, layers: [{ name: "A-WALL" }, { name: "DETAIL" }],
+      segments: [[0, 0, 5000, 0, 0], [0, 200, 5000, 200, 0], [0, 1000, 5000, 1000, 1]],
+    };
+    const layers = ["A-WALL"];
+    const wall = { start: { x: 0, y: 100 }, end: { x: 5000, y: 100 }, thicknessMm: 200, confidence: "paired" };
+    const read = readPlanFromVectors(vectors, { mmPerPoint: 1, layers });
+    expect(read.walls).toMatchObject([{ ...wall, segmentIds: ["s0", "s1"] }]);
+    expect(read.notes).toEqual([{ reason: expect.stringContaining("layers not named as wall layers"), segmentIds: ["s2"] }]);
+
+    const grid = (x: number, y: number) => ({ sheet: { x, y }, modelMm: { x, y } });
+    const cropped = readRegisteredPlan({
+      ...vectors, bounds: { ...crop, minY: -500 }, segments: [[0, -500, 5000, -500, 1], ...vectors.segments],
+    }, { crop, controls: [grid(0, 0), grid(5000, 0), grid(0, 1000)], toleranceMm: 1, layers });
+    expect(cropped.walls).toMatchObject([{ ...wall, segmentIds: ["s1", "s2"] }]);
+    expect(cropped.excludedSegments).toBe(1);
+    expect(cropped.notes.filter((n) => n.reason.includes("layers not named as wall layers")).map((n) => n.segmentIds)).toEqual([["s3"]]);
+    expect(cropped.notes).toContainEqual({ reason: expect.stringContaining("outside or crossing the window"), segmentIds: [] });
+  });
+
   it.each([1000, 250])("retains both ends of a longer pair around a %i mm claim", (length) => {
     const end = 2500 + length;
     const vectors: UnderlayVectorData = {
