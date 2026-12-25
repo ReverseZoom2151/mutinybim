@@ -113,6 +113,54 @@ describe("site yield study", () => {
     });
   });
 
+  it.each([
+    { far: 3, binding: ["height", "coverage", "setbacks"] },
+    { far: 2.16, binding: ["far", "height", "coverage", "setbacks"] },
+    { far: 1.5, binding: ["far"] },
+  ])("shows the footprint and coverage tie at 72% with FAR $far", ({ far, binding }) => {
+    const result = run(model, inputs({ controls: {
+      ...inputs().controls,
+      maxCoveragePct: { value: 72, ...src("coverage") },
+      maxFar: { value: far, ...src("FAR") },
+    } }));
+    expect(sf(result.footprintPerStoreyMm2)).toBe(14_400);
+    expect(result.steps.find((s) => s.label === "Gross area per storey")?.value).toContain("footprint equals the 72% coverage cap");
+    expect(result.binding).toEqual(binding);
+    expect(result.bindingMessage).toContain("height, lot coverage and setbacks");
+  });
+
+  it("uses the exact smaller area even when both limits print the same number", () => {
+    const check = (value: number) => run(model, inputs({ controls: { ...inputs().controls, maxCoveragePct: { value, ...src("coverage") } } }));
+    const below = check(71.9999999), above = check(72.0000001);
+    expect(below.binding).toEqual(["height", "coverage"]);
+    expect(below.footprintPerStoreyMm2).toBeLessThan(below.buildableFootprintMm2!);
+    expect(above.binding).toEqual(["height", "setbacks"]);
+    expect(above.footprintPerStoreyMm2).toBe(above.buildableFootprintMm2);
+  });
+
+  it("counts only storeys that fit under the stated height cap", () => {
+    const check = (value: number) => run(model, inputs({ controls: { ...inputs().controls, maxHeightMm: { value, ...src("height") } } }));
+    expect(check(12 * FT - 0.0000005).storeys).toBe(0);
+    expect(check(32 * FT - 0.001).storeys).toBe(2);
+    expect(check(32 * FT).storeys).toBe(3);
+  });
+
+  it("rounds 2.9999995 units down and retains a full third unit when it fits", () => {
+    // Each 54,864 × 24,384 mm storey holds exactly one unit at full efficiency.
+    const unitSizeMm2 = 54_864 * 24_384;
+    expect(run(model, inputs({ unitSizeMm2, efficiency: 2.9999995 / 3 })).units).toBe(2);
+    expect(run(model, inputs({ unitSizeMm2, efficiency: 1 })).units).toBe(3);
+  });
+
+  it("rounds 1.0000002 stalls up and leaves an exact decimal ratio alone", () => {
+    const spec = { unitSizeMm2: 54_864 * 24_384, efficiency: 1 };
+    const full = run(model, inputs({ ...spec, parkingPerUnit: 0.3333334 }));
+    expect(full).toMatchObject({ units: 3, stalls: 2 });
+    expect(full.steps.at(-1)?.value).toContain("0.3333334 per unit");
+    expect(run(model, inputs({ ...spec, parkingPerUnit: 0.3333333 }))).toMatchObject({ units: 3, stalls: 1 });
+    expect(run(model, inputs({ unitSizeMm2: 40_000_000, efficiency: 1, parkingPerUnit: 0.07 }))).toMatchObject({ units: 100, stalls: 7 });
+  });
+
   it("lets lot coverage limit each storey when it is smaller than the footprint", () => {
     const r = run(model, inputs({ controls: { ...inputs().controls, maxCoveragePct: { value: 50, ...src("coverage") } } }));
     expect(sf(r.footprintPerStoreyMm2)).toBe(10_000);

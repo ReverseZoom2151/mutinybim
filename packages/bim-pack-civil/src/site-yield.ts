@@ -21,7 +21,17 @@ export const SITE_YIELD_READ_ID = "civil.site_yield_study";
 const MM_PER_FT = 304.8;
 const MM2_PER_FT2 = MM_PER_FT * MM_PER_FT;
 const MM2_PER_M2 = 1e6;
-const EPS = 1e-6;
+
+/** Allow roundoff in the area labels only. The smaller cap always sets the area. */
+const equalArea = (a: number, b: number) => Math.abs(a - b) <= 4 * Number.EPSILON * Math.max(a, b);
+
+/** Round up if the whole stalls would fall short of the stated ratio.
+ * Comparing per unit also keeps 100 × 0.07 at seven despite floating-point multiplication. */
+function requiredStalls(units: number, perUnit: number): number {
+  if (units === 0) return 0;
+  const whole = Math.floor(units * perUnit);
+  return whole / units < perUnit ? whole + 1 : whole;
+}
 
 const id = z.string().trim().min(1).max(200);
 const source = z.string().trim().min(1).max(240);
@@ -240,27 +250,28 @@ export function evaluateSiteYield(model: ModelState, input: SiteYieldInput, scop
   }
 
   // 1. Storeys under the height cap: the ground storey, then typical storeys.
-  const storeys = groundMm > height.value + EPS ? 0 : 1 + Math.floor((height.value - groundMm) / typicalMm + EPS);
+  const storeys = groundMm > height.value ? 0 : 1 + Math.floor((height.value - groundMm) / typicalMm);
   const usedHeight = storeys === 0 ? 0 : groundMm + (storeys - 1) * typicalMm;
   // 2. Gross area per storey: the buildable footprint, or the coverage cap if smaller.
   const coverageCapMm2 = coveragePct === null ? null : (coveragePct / 100) * parcelAreaMm2;
-  const coverageBinds = coverageCapMm2 !== null && coverageCapMm2 < footprintMm2 - EPS;
-  const perStoreyMm2 = coverageCapMm2 !== null && coverageBinds ? coverageCapMm2 : footprintMm2;
+  const coverageTies = coverageCapMm2 !== null && equalArea(coverageCapMm2, footprintMm2);
+  const coverageBinds = coverageCapMm2 !== null && coverageCapMm2 < footprintMm2;
+  const perStoreyMm2 = coverageCapMm2 === null ? footprintMm2 : Math.min(coverageCapMm2, footprintMm2);
   // 3. The envelope's gross area, then the FAR cap.
   const envelopeGrossMm2 = storeys * perStoreyMm2;
   const farCapMm2 = far === null ? null : far * parcelAreaMm2;
-  const farTies = farCapMm2 !== null && Math.abs(farCapMm2 - envelopeGrossMm2) <= EPS;
+  const farTies = farCapMm2 !== null && equalArea(farCapMm2, envelopeGrossMm2);
   const farBinds = farCapMm2 !== null && !farTies && farCapMm2 < envelopeGrossMm2;
   const grossAreaMm2 = farCapMm2 === null ? envelopeGrossMm2 : Math.min(farCapMm2, envelopeGrossMm2);
   // 4. Net area, units rounded down, stalls rounded up.
   const netAreaMm2 = grossAreaMm2 * request.efficiency;
-  const units = Math.floor(netAreaMm2 / request.unitSizeMm2 + EPS);
-  const stalls = request.parkingPerUnit === undefined ? null : Math.ceil(units * request.parkingPerUnit - EPS);
+  const units = Math.floor(netAreaMm2 / request.unitSizeMm2);
+  const stalls = request.parkingPerUnit === undefined ? null : requiredStalls(units, request.parkingPerUnit);
 
-  const footprintControl: SiteYieldControl = coverageBinds ? "coverage" : "setbacks";
-  const binding: SiteYieldControl[] = farBinds ? ["far"] : ["height", footprintControl];
+  const footprintControls: SiteYieldControl[] = coverageTies ? ["coverage", "setbacks"] : [coverageBinds ? "coverage" : "setbacks"];
+  const binding: SiteYieldControl[] = farBinds ? ["far"] : ["height", ...footprintControls];
   if (farTies) binding.unshift("far");
-  const envelopeWords = `height and ${coverageBinds ? "lot coverage" : "setbacks"}`;
+  const envelopeWords = coverageTies ? "height, lot coverage and setbacks" : `height and ${coverageBinds ? "lot coverage" : "setbacks"}`;
   let bindingMessage: string;
   if (farCapMm2 === null) {
     bindingMessage = `The ${envelopeWords} limit this site to ${fmt.area(grossAreaMm2)}. No FAR control applies.`;
@@ -287,7 +298,9 @@ export function evaluateSiteYield(model: ModelState, input: SiteYieldInput, scop
       label: "Gross area per storey",
       value: coverageCapMm2 === null
         ? `${fmt.area(perStoreyMm2)} (buildable footprint; no coverage limit applies)`
-        : `${fmt.area(perStoreyMm2)} (smaller of the ${fmt.area(footprintMm2)} footprint and ${fmt.ratio(coveragePct ?? 0)}% coverage = ${fmt.area(coverageCapMm2)})`,
+        : coverageTies
+          ? `${fmt.area(perStoreyMm2)} (buildable footprint equals the ${fmt.ratio(coveragePct ?? 0)}% coverage cap)`
+          : `${fmt.area(perStoreyMm2)} (smaller of the ${fmt.area(footprintMm2)} footprint and ${fmt.ratio(coveragePct ?? 0)}% coverage = ${fmt.area(coverageCapMm2)})`,
       source: `Setback zone outline; coverage: ${sourceOf("coverage")}`,
     },
     { label: "Envelope gross area", value: `${fmt.area(envelopeGrossMm2)} (${storeys} × ${fmt.area(perStoreyMm2)})`, source: "Storeys × gross area per storey" },
@@ -302,10 +315,10 @@ export function evaluateSiteYield(model: ModelState, input: SiteYieldInput, scop
       source: farTies ? "FAR cap equals the envelope" : farBinds ? "Smaller of envelope and FAR cap: FAR" : "Smaller of envelope and FAR cap: envelope",
     },
     { label: "Net area", value: `${fmt.area(netAreaMm2)} (${fmt.ratio(request.efficiency)} net-to-gross)`, source: `Efficiency: ${assumptionSource}` },
-    { label: "Units", value: `${fmt.count(units)} (${fmt.area(netAreaMm2)} ÷ ${fmt.area(request.unitSizeMm2)}, rounded down)`, source: `Average unit size: ${assumptionSource}` },
+    { label: "Units", value: `${fmt.count(units)} (${fmt.area(netAreaMm2)} ÷ ${fmt.area(request.unitSizeMm2)}, rounded down using unrounded areas)`, source: `Average unit size: ${assumptionSource}` },
     stalls === null || request.parkingPerUnit === undefined
       ? { label: "Parking stalls", value: "not worked (no parking ratio supplied)", source: "No input" }
-      : { label: "Parking stalls", value: `${fmt.count(stalls)} (${fmt.count(units)} units × ${fmt.ratio(request.parkingPerUnit)} per unit, rounded up)`, source: `Parking ratio: ${assumptionSource}` },
+      : { label: "Parking stalls", value: `${fmt.count(stalls)} (${fmt.count(units)} units × ${request.parkingPerUnit} per unit, rounded up)`, source: `Parking ratio: ${assumptionSource}` },
   ];
 
   const state = unverified.length > 0 ? "not_checked" : "computed";
