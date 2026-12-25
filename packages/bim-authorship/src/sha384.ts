@@ -1,4 +1,5 @@
 import { toHex, type ContentDigest } from "./canonical";
+import { readUint } from "./read-uint";
 
 /**
  * SHA-384 (FIPS 180-4, the SHA-512 family cut to 384 bits) of bytes, synchronously, in every host. Web Crypto's
@@ -47,29 +48,29 @@ export function sha384(bytes: Uint8Array): Uint8Array {
     for (let i = 0; i < 32; i++) w[i] = view.getUint32(offset + i * 4);
     for (let i = 16; i < 80; i++) {
       // σ0(w[i-15]) = rotr1 ^ rotr8 ^ shr7
-      const xh = w[(i - 15) * 2]!, xl = w[(i - 15) * 2 + 1]!;
+      const xh = readUint(w, (i - 15) * 2), xl = readUint(w, (i - 15) * 2 + 1);
       const s0h = ((xh >>> 1) | (xl << 31)) ^ ((xh >>> 8) | (xl << 24)) ^ (xh >>> 7);
       const s0l = ((xl >>> 1) | (xh << 31)) ^ ((xl >>> 8) | (xh << 24)) ^ ((xl >>> 7) | (xh << 25));
       // σ1(w[i-2]) = rotr19 ^ rotr61 ^ shr6
-      const yh = w[(i - 2) * 2]!, yl = w[(i - 2) * 2 + 1]!;
+      const yh = readUint(w, (i - 2) * 2), yl = readUint(w, (i - 2) * 2 + 1);
       const s1h = ((yh >>> 19) | (yl << 13)) ^ ((yl >>> 29) | (yh << 3)) ^ (yh >>> 6);
       const s1l = ((yl >>> 19) | (yh << 13)) ^ ((yh >>> 29) | (yl << 3)) ^ ((yl >>> 6) | (yh << 26));
-      let lo = (s0l >>> 0) + (s1l >>> 0) + w[(i - 7) * 2 + 1]! + w[(i - 16) * 2 + 1]!;
-      const hi = s0h + s1h + w[(i - 7) * 2]! + w[(i - 16) * 2]! + Math.floor(lo / 2 ** 32);
+      let lo = (s0l >>> 0) + (s1l >>> 0) + readUint(w, (i - 7) * 2 + 1) + readUint(w, (i - 16) * 2 + 1);
+      const hi = s0h + s1h + readUint(w, (i - 7) * 2) + readUint(w, (i - 16) * 2) + Math.floor(lo / 2 ** 32);
       lo >>>= 0;
       w[i * 2] = hi >>> 0;
       w[i * 2 + 1] = lo;
     }
-    let ah = h[0]!, al = h[1]!, bh = h[2]!, bl = h[3]!, ch = h[4]!, cl = h[5]!, dh = h[6]!, dl = h[7]!;
-    let eh = h[8]!, el = h[9]!, fh = h[10]!, fl = h[11]!, gh = h[12]!, gl = h[13]!, hh = h[14]!, hl = h[15]!;
+    let ah = readUint(h, 0), al = readUint(h, 1), bh = readUint(h, 2), bl = readUint(h, 3), ch = readUint(h, 4), cl = readUint(h, 5), dh = readUint(h, 6), dl = readUint(h, 7);
+    let eh = readUint(h, 8), el = readUint(h, 9), fh = readUint(h, 10), fl = readUint(h, 11), gh = readUint(h, 12), gl = readUint(h, 13), hh = readUint(h, 14), hl = readUint(h, 15);
     for (let i = 0; i < 80; i++) {
       // Σ1(e) = rotr14 ^ rotr18 ^ rotr41
       const S1h = ((eh >>> 14) | (el << 18)) ^ ((eh >>> 18) | (el << 14)) ^ ((el >>> 9) | (eh << 23));
       const S1l = ((el >>> 14) | (eh << 18)) ^ ((el >>> 18) | (eh << 14)) ^ ((eh >>> 9) | (el << 23));
       const chh = (eh & fh) ^ (~eh & gh);
       const chl = (el & fl) ^ (~el & gl);
-      let t1l = hl + (S1l >>> 0) + (chl >>> 0) + K[i * 2 + 1]! + w[i * 2 + 1]!;
-      let t1h = hh + S1h + chh + K[i * 2]! + w[i * 2]! + Math.floor(t1l / 2 ** 32);
+      let t1l = hl + (S1l >>> 0) + (chl >>> 0) + readUint(K, i * 2 + 1) + readUint(w, i * 2 + 1);
+      let t1h = hh + S1h + chh + readUint(K, i * 2) + readUint(w, i * 2) + Math.floor(t1l / 2 ** 32);
       t1l >>>= 0;
       t1h >>>= 0;
       // Σ0(a) = rotr28 ^ rotr34 ^ rotr39
@@ -94,8 +95,8 @@ export function sha384(bytes: Uint8Array): Uint8Array {
       al = nl >>> 0;
     }
     const add = (j: number, xh: number, xl: number) => {
-      const lo = h[j + 1]! + xl;
-      h[j] = (h[j]! + xh + Math.floor(lo / 2 ** 32)) >>> 0;
+      const lo = readUint(h, j + 1) + xl;
+      h[j] = (readUint(h, j) + xh + Math.floor(lo / 2 ** 32)) >>> 0;
       h[j + 1] = lo >>> 0;
     };
     add(0, ah, al); add(2, bh, bl); add(4, ch, cl); add(6, dh, dl);
@@ -103,7 +104,7 @@ export function sha384(bytes: Uint8Array): Uint8Array {
   }
   const out = new Uint8Array(48);
   const outView = new DataView(out.buffer);
-  for (let i = 0; i < 12; i++) outView.setUint32(i * 4, h[i]!);
+  for (let i = 0; i < 12; i++) outView.setUint32(i * 4, readUint(h, i));
   return out;
 }
 
