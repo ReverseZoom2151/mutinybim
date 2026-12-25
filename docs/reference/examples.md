@@ -16607,6 +16607,56 @@ export default defineScript({
 });
 ```
 
+## Ceiling anchor drill points
+
+List where to drill for the run supports on Level 1: RS-1's two rods on E-104 projected up to the Level 2 slab underside, in model and site coordinates, with slab edge, beam and opening distances and flags. Changes nothing.
+
+Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/anchor-drill-points.ts`](../../packages/bim-script/examples/anchor-drill-points.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Where to drill the ceiling anchors for the run supports on Level 1: each
+ * support's rods projected up to the underside of the slab above, in model
+ * and site coordinates, with the distance to the slab edge, beams and
+ * openings. On the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs
+ * from two rods; E-105 tags the two holes on a reflected ceiling plan.
+ * Nothing in the model changes. Layout data, not anchor design.
+ *
+ * Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to
+ * an assistant connected to the MutinyBIM tool server ("run this script").
+ */
+import { defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    zoneIn: { type: "number", default: 6, min: 0, max: 48, label: "Flag holes closer than this to an edge, opening or beam, in." },
+  },
+  run(ctx, { zoneIn }) {
+    const zone = units.in(zoneIn);
+    const anchors = routes.anchorPoints(ctx, { levels: ["Level 1"], edgeZone: zone, beamZone: zone });
+    ctx.report("Anchor points", anchors.points.length ? anchors.points.map((p) => ({
+      point: p.id,
+      support: p.mark,
+      run: p.runId,
+      slab: p.hostSlabId,
+      beam: p.beamId,
+      drill: { x_mm: p.at.x, y_mm: p.at.y, elevation_mm: p.at.z },
+      site: { east_mm: p.site.eastWest, north_mm: p.site.northSouth, elevation_mm: p.site.elevation },
+      drop_mm: p.dropMm,
+      edge_mm: p.edgeDistanceMm,
+      beam_mm: p.beamDistanceMm,
+      opening_mm: p.openingDistanceMm,
+      flags: p.flags.length ? p.flags : ["clear"],
+    })) : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
+    ctx.report("No structure above", anchors.unhosted.length ? anchors.unhosted.map((u) => `${u.mark || u.supportId}: ${u.reason}`) : "none");
+    if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
+  },
+});
+```
+
 ## Service runs
 
 Read the HP-1 feeder's assigned conduit and the unassigned transformer feeder. Preview clearing or restoring the HP-1 coordination span without rewiring the panels.

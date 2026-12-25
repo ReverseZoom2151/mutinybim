@@ -247,6 +247,7 @@ import { showcaseLocalLinkedObjectsSheet } from "./showcase-local-linked-objects
 import { showcaseLinkedPropertiesAdviceSheet } from "./showcase-linked-properties-advice";
 import { showcaseIfcMeshParts, showcaseIfcMeshSheet } from "./showcase-ifc-mesh";
 import { showcasePathOfTravel } from "./showcase-path-of-travel";
+import { showcaseAnchorPointsSheet } from "./showcase-anchor-points";
 import { showcaseEnvelopeCodeSheet } from "./showcase-envelope-code";
 import { showcaseSheetImagesSheet } from "./showcase-sheet-images";
 import { showcasePresentationRenderSheet } from "./showcase-presentation-render";
@@ -8596,6 +8597,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseSheetImagesSheet());
   // G-032: charts as views: two follow the Room Schedule, one is typed and says so.
   m = runCmds(m, showcaseLiveCharts());
+  // E-105: where to drill RS-1's two ceiling anchors, its rods projected up to the Level 2 slab underside.
+  m = runCmds(m, showcaseAnchorPointsSheet(m));
   // E-106: a panel's tag kept off its working space's name, and the campus girders compared across mechanical and framing plans.
   m = runCmds(m, showcaseDisciplineLabelsRoom());
   m = runCmds(m, showcaseDisciplineLabelsSheet(m));

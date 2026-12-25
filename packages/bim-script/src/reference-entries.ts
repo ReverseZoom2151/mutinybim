@@ -994,6 +994,13 @@ export default defineScript({
     topics: ["supported run", "support host", "support contact", "hanger", "saddle"],
   },
   {
+    name: "routes.anchorPoints",
+    summary: "List where to drill for each hanger, trapeze or rack that carries a run. Each rod (a vertical cylinder up to 1-1/2 in. in the part type's geometry, else the insertion point) is projected up to the underside of the slab or deck above, or to the bottom of a beam in the way. Each point gives the support, its run, the host slab, the hole in model and shared site coordinates, the drop, and the distance to the slab edge, beams and openings. Flags: on_beam, near_beam, slab_edge, opening (default zone 6 in.). Points with nothing above go in unhosted, never in points. Layout data only: no anchor capacity, embedment or tendon check. Needs reads: { all: true }.",
+    signature: "anchorPoints(ctx: ScriptContext, options?: AnchorPointsOptions): AnchorPointSet",
+    example: kitExampleSource("anchor-drill-points"),
+    topics: ["anchor points", "drill points", "hanger anchors", "ceiling anchors", "drilling robot", "layout points", "trapeze rods", "hanger rods", "slab underside", "insert layout", "point file", "overhead drilling", "beam hit", "slab edge distance"],
+  },
+  {
     name: "routes.serviceRuns",
     summary: "Read the run segment IDs assigned to a service link, including edits in this script. An unassigned feeder returns []. Read the service_link first. A listed conduit can represent a partial route.",
     signature: "serviceRuns(ctx: ScriptContext, linkId: string): readonly string[]",

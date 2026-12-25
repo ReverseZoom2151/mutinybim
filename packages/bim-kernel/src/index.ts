@@ -242,6 +242,7 @@ export * from "./part-model/avatar";
 export * from "./part-model/avatar-gait";
 export * from "./spatial";
 export * from "./commands/spatial";
+export * from "./anchor-points";
 export * from "./annotation/callouts";
 export * from "./annotation/grid-heads";
 export * from "./drawing/polygon-clip";

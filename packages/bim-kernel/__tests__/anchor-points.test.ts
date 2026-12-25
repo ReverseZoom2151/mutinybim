@@ -1,0 +1,90 @@
+/** @jest-environment node */
+import { asElementId, DEFAULT_SETTINGS, partTypeDefinitionSchema, supportAnchorPoints, type BimElement, type ModelState } from "../src";
+
+const ver = { version: 1, authoredRev: {} };
+const part = (level: string) => ({ ...ver, partition: { level, zone: "Z1", discipline: "mechanical" as const } });
+
+/** A level at 0 and 3600, a 200 mm slab on the upper one 10 m square with a 1 m hole, a beam under it along y = 5000. */
+function frame(extra: BimElement[] = []): ModelState {
+  const els: BimElement[] = [
+    { ...ver, id: asElementId("L1"), kind: "level", name: "Level 1", elevationMm: 0 },
+    { ...ver, id: asElementId("L2"), kind: "level", name: "Level 2", elevationMm: 3600 },
+    {
+      ...part("Level 2"), id: asElementId("slab"), kind: "slab", thickness: 200,
+      outline: [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 10_000 }, { x: 0, y: 10_000 }],
+      placement: {
+        kind: "area", levelId: "L2", offsetMm: 0, vertical: "top",
+        outline: [{ x: 0, y: 0 }, { x: 10_000, y: 0 }, { x: 10_000, y: 10_000 }, { x: 0, y: 10_000 }],
+        holes: [[{ x: 7000, y: 7000 }, { x: 8000, y: 7000 }, { x: 8000, y: 8000 }, { x: 7000, y: 8000 }]],
+      },
+    } as unknown as BimElement,
+    {
+      ...part("Level 2"), id: asElementId("bm"), kind: "beam", sectionName: "W12x26", start: { x: 0, y: 5000 }, end: { x: 10_000, y: 5000 }, widthMm: 200, depthMm: 400,
+      placement: { kind: "line", levelId: "L2", start: { x: 0, y: 5000 }, end: { x: 10_000, y: 5000 }, startOffsetMm: 0, endOffsetMm: 0, lateral: "center", vertical: "top" },
+    } as unknown as BimElement,
+    ...extra,
+  ];
+  return { modelId: "anchors", revision: 0 as ModelState["revision"], elements: Object.fromEntries(els.map((e) => [e.id, e])), connections: [], settings: DEFAULT_SETTINGS };
+}
+
+const rod = (x: number) => ({ kind: "cylinder", axis: "z", center: [x, 0, 300], radius: 5, height: 600 });
+function type(id: string, geometry: unknown[]): BimElement {
+  const definition = partTypeDefinitionSchema.parse({
+    familyName: "Support", typeName: id, category: "generic", typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+    geometry, symbol: [{ kind: "rect", center: [0, 0], size: [100, 100] }], tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "test" },
+  });
+  return { ...ver, id: asElementId(id), kind: "part_type", definition } as BimElement;
+}
+function support(id: string, typeId: string, at: { x: number; y: number }, extra: Record<string, unknown> = {}): BimElement {
+  return {
+    ...part("Level 1"), id: asElementId(id), kind: "part", typeId: asElementId(typeId), levelId: asElementId("L1"), position: at,
+    offsetMm: 2800, rotationDeg: 0, mark: id.toUpperCase(), values: {}, supportedRunId: asElementId("run-s1"), ...extra,
+  } as BimElement;
+}
+
+const trapezeType = type("trapeze", [{ kind: "box", center: [0, 0, 0], size: [900, 41, 41] }, rod(-400), rod(400), rod(400)]);
+const hangerType = type("clevis", [{ kind: "box", center: [0, 0, 0], size: [80, 80, 40] }]);
+
+describe("support anchor points", () => {
+  it("projects each rod of a two-rod trapeze to the slab underside, turned with the part", () => {
+    const m = frame([trapezeType, support("t1", "trapeze", { x: 2000, y: 2000 }, { rotationDeg: 90 })]);
+    const set = supportAnchorPoints(m);
+    expect(set.unhosted).toEqual([]);
+    expect(set.points.map((p) => [p.id, p.at, p.hostSlabId, p.dropMm, p.source, p.runId])).toEqual([
+      ["t1#1", { x: 2000, y: 1600, z: 3400 }, "slab", 600, "rod", "run-s1"],
+      ["t1#2", { x: 2000, y: 2400, z: 3400 }, "slab", 600, "rod", "run-s1"],
+    ]);
+    expect(set.points[0]).toMatchObject({ code: "anchor", flags: [], edgeDistanceMm: 1600, beamDistanceMm: 3300, openingDistanceMm: 7359 });
+    expect(set.siteDefined).toBe(false);
+    expect(set.points[0]?.site).toEqual({ eastWest: 2000, northSouth: 1600, elevation: 3400 });
+  });
+
+  it("gives a hanger with no rods one point at its insertion, flagged near a slab edge", () => {
+    const set = supportAnchorPoints(frame([hangerType, support("h1", "clevis", { x: 100, y: 3000 })]));
+    expect(set.points).toMatchObject([{ id: "h1#1", source: "insertion", at: { x: 100, y: 3000, z: 3400 }, edgeDistanceMm: 100, flags: ["slab_edge"] }]);
+  });
+
+  it("reports a support with nothing above it and never exports its point", () => {
+    const set = supportAnchorPoints(frame([hangerType, support("out", "clevis", { x: 12_000, y: 3000 })]));
+    expect(set.points).toEqual([]);
+    expect(set.unhosted).toEqual([{ id: "out#1", supportId: "out", mark: "OUT", runId: "run-s1", at: { x: 12_000, y: 3000 }, reason: "No slab or deck above this point." }]);
+  });
+
+  it("drills a point under a beam into the beam's bottom, and flags one beside it", () => {
+    const m = frame([hangerType, support("on", "clevis", { x: 3000, y: 5050 }), support("by", "clevis", { x: 3000, y: 5200 })]);
+    const [by, on] = supportAnchorPoints(m).points;
+    expect(on).toMatchObject({ id: "on#1", beamId: "bm", at: { z: 3200 }, beamDistanceMm: 0, flags: ["on_beam"] });
+    expect(by).toMatchObject({ id: "by#1", beamId: null, at: { z: 3400 }, beamDistanceMm: 100, flags: ["near_beam"] });
+  });
+
+  it("flags a point in or near an opening, filters by level and names what it skips", () => {
+    const m = frame([hangerType, support("hole", "clevis", { x: 7500, y: 7500 }), support("nb", "clevis", { x: 6900, y: 7500 })]);
+    const all = supportAnchorPoints(m);
+    expect(all.points.map((p) => [p.id, p.openingDistanceMm, p.flags])).toEqual([["hole#1", 0, ["opening"]], ["nb#1", 100, ["opening"]]]);
+    expect(supportAnchorPoints(m, { levelIds: ["L2"] }).points).toEqual([]);
+    expect(supportAnchorPoints(m, { supportIds: ["nb", "slab", "gone"], levelIds: ["L1"] })).toMatchObject({
+      points: [{ id: "nb#1" }],
+      skipped: [{ supportId: "slab", reason: "slab is a slab, not a placed part." }, { supportId: "gone", reason: "gone is not in the model." }],
+    });
+  });
+});

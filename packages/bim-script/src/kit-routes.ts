@@ -1,5 +1,6 @@
 import { tracePath, type PathTrace } from "./kit-trace-path";
 export type { PathTrace, PathPiece } from "./kit-trace-path";
+export type { AnchorFlag, AnchorPoint, AnchorPointSet, UnhostedAnchor } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   asElementId,
@@ -16,11 +17,13 @@ import {
   linkDesign,
   planOrthogonalLRoute,
   sub3,
+  supportAnchorPoints,
   unitSystemOf,
   reviewRouteSelection,
   routeFittingSlotsFor,
   segmentWidthAxis,
   collectHeightChange,
+  type AnchorPointSet,
   type BranchCollection,
   type Command,
   type HeightChangeSet,
@@ -43,7 +46,7 @@ import { measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
-import { onWorking } from "./working";
+import { onCompleteWorking, onWorking } from "./working";
 import { partTypeRef } from "./part-type-ref";
 
 /**
@@ -351,6 +354,27 @@ export interface TrimExtendRunsOptions {
   readonly id?: string;
 }
 
+/** What `routes.anchorPoints` reads. */
+export interface AnchorPointsOptions {
+  /** Only supports placed on these levels (ids or names). Absent: every level. */
+  readonly levels?: readonly string[];
+  /** Only these parts (ids), whether or not they declare a run. Absent: every placed part that declares the run it carries. */
+  readonly supports?: readonly string[];
+  /** A hole closer than this to a slab edge or an opening is flagged. Default 6 in. (150 mm). */
+  readonly edgeZone?: Measure;
+  /** A hole closer than this to a beam face is flagged. Default 6 in. (150 mm). */
+  readonly beamZone?: Measure;
+}
+
+const ANCHOR_OPTIONS = knownOptionKeys<AnchorPointsOptions>({ levels: true, supports: true, edgeZone: true, beamZone: true });
+
+function zoneMm(m: Measure | undefined, name: string): number | undefined {
+  if (m === undefined) return undefined;
+  const v = measureIn(m, "mm");
+  if (!Number.isFinite(v) || v < 0) throw new ScriptRunError(`routes.anchorPoints ${name} is a length of zero or more, such as units.in(6).`);
+  return v;
+}
+
 const TRIM_EXTEND_OPTIONS = knownOptionKeys<TrimExtendRunsOptions>({
   mode: true, primaryId: true, targetIds: true, keepSide: true, end: true, toHeight: true, by: true, toFitting: true, closeWith: true, cap: true, id: true,
 });
@@ -514,6 +538,29 @@ export const routes = {
   /** Declare the segment a placed saddle, hanger or rack supports. Null clears it. */
   setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void {
     ctx.edit({ type: "set_run_support", partId, segmentId });
+  },
+  /**
+   * Where to drill for each hanger, trapeze or rack that carries a run: its
+   * rods (vertical cylinders up to 1-1/2 in. in its type's geometry, or its
+   * insertion when it has none) projected up to the underside of the slab or
+   * deck above, or to the bottom of a beam in the way. Each point gives the
+   * support, its run, the host slab, the hole in model and shared site
+   * coordinates, the distance to the slab edge, beams and openings, and flags
+   * (`on_beam`, `near_beam`, `slab_edge`, `opening`). Points with nothing above
+   * are in `unhosted`, never in `points`. Layout data, not anchor design. A
+   * whole-model read: needs `reads: { all: true }`.
+   */
+  anchorPoints(ctx: ScriptContext, options: AnchorPointsOptions = {}): AnchorPointSet {
+    assertKnownOptions(options, ANCHOR_OPTIONS, "routes.anchorPoints");
+    const levelIds = options.levels?.map((l) => levelOf(ctx, l));
+    const edgeZoneMm = zoneMm(options.edgeZone, "edgeZone");
+    const beamZoneMm = zoneMm(options.beamZone, "beamZone");
+    return onCompleteWorking(ctx, "routes.anchorPoints", (model) => supportAnchorPoints(model, {
+      ...(options.supports ? { supportIds: [...options.supports] } : {}),
+      ...(levelIds ? { levelIds } : {}),
+      ...(edgeZoneMm !== undefined ? { edgeZoneMm } : {}),
+      ...(beamZoneMm !== undefined ? { beamZoneMm } : {}),
+    }));
   },
   /** Read the declared run id, even when the target is outside this read. */
   supportedRun(ctx: ScriptContext, partId: string): string | null {
