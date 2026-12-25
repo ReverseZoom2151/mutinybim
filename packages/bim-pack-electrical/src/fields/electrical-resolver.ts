@@ -650,7 +650,8 @@ function loadField(elements: Elements, part: PartInstance, field: string): Field
         return load ? { text: loadClassLabel(load.loadClass) } : null;
       }
       const load = deviceLoad(elements, part, connector, link);
-      if (load === null) return null;
+      // A parameter default must not turn an unknown member load into zero.
+      if (load === null) return link ? EMPTY : null;
       const va = measureIn(load, "VA");
       return field === "load_kva" ? numbered(kva(va), measureIn(load, "kVA")) : numbered(n0(va), va);
     }

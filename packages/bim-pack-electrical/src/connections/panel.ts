@@ -105,10 +105,13 @@ export function connectorLoadVa(elements: Elements, part: PartInstance, connecto
 
 /** Use the circuit's member load once linked, otherwise the connector's declared VA. */
 export function deviceLoad(elements: Elements, part: PartInstance, connector: string, link: ServiceLink | null = linkServing(elements, part.id, connector)): Measure | null {
-  const va = link
-    ? electricalLoadOf(elements, link, { elementId: part.id, connector }, memberName(elements, part)).va
-    : connectorLoadVa(elements, part, connector);
-  return va !== null && va > 0 ? measure("power_apparent", va, "VA") : null;
+  if (link) {
+    const load = electricalLoadOf(elements, link, { elementId: part.id, connector }, memberName(elements, part));
+    // A recorded zero is a known load. Only an unresolved member has no value.
+    return load.from === "none" ? null : measure("power_apparent", load.va, "VA");
+  }
+  const va = connectorLoadVa(elements, part, connector);
+  return va === null ? null : measure("power_apparent", va, "VA");
 }
 
 /** How a device or piece of equipment is named in circuit lists: its mark, else its family. */

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DEMAND_FACT_NAME, DEMAND_PROFILE_LIMITS, DemandProfileError, NEC_EDITIONS, NEC_LIGHTING_OCCUPANCIES, PERMITZIP_DESIGN_CRITERIA, necCite, necDwellingOptionalProfile, necEdition, noTablesForCode, notTheRecordedCode, resolveNecEdition, type LightingOccupancy, type StoredDemandProfile, type NecEdition } from "@permitzip/bim-calc";
-import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, linkAdapterId, serviceLinkName, type ElementId, type ModelState } from "@permitzip/bim-kernel";
+import { CONDUIT_TYPES, QUANTITIES, QUANTITY_KEYS, bagSummary, connectionTypeSummary, connectionTypes, elementsOfKind, linkAdapterId, linkServing, serviceLinkName, type ElementId, type ModelState } from "@permitzip/bim-kernel";
 import type { PackReadScope } from "@permitzip/bim-kernel/packs";
 import { circuitTemplateOf, circuitTemplates } from "./catalog/circuit-templates";
 import { demandProfileEntries, demandProfileEntryOf, type DemandProfileEntry } from "./catalog/demand-profiles";
@@ -649,7 +649,13 @@ function deviceLoadRead(model: ModelState, input: unknown, scope?: PackReadScope
   }
   if (distributionOf(model.elements, part)) return null;
   const connector = electricalConnectorIds(model.elements, part)[0];
-  return connector ? deviceLoad(model.elements, part, connector) : null;
+  if (!connector) return null;
+  const link = linkServing(model.elements, part.id, connector);
+  // An ID-only device read can omit the supply that selects the operating voltage.
+  if (link && model.elements[link.source.elementId]?.kind !== "part") {
+    return { refused: 'Include the supplying panel in reads.ids or add "part" to reads.kinds to resolve the circuit voltage.' };
+  }
+  return deviceLoad(model.elements, part, connector, link);
 }
 
 export const ELECTRICAL_SCRIPT_READS: readonly ElectricalPackRead[] = [

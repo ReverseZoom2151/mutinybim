@@ -3619,10 +3619,10 @@ export default defineScript({
   },
   {
     name: "electrical.deviceLoadVa",
-    summary: "Read a device's effective circuit load as a power_apparent Measure, including its connection type. Convert with units.in_ to VA or kVA. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. Read part, part_type, service_link and service_catalog.",
+    summary: "Read a device's effective circuit load as a power_apparent Measure, including its connection type. Convert with units.in_ to VA or kVA. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. For motor table loads under a specific code edition, use the electrical.loads read. Read part, part_type, service_link and service_catalog.",
     signature: "deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null",
     example: kitExampleSource("effective-device-load"),
-    topics: ["device load", "circuit load", "effective load", "connection type", "receptacle", "VA", "Needs"],
+    topics: ["device load", "circuit load", "effective load", "power connector load", "connection type", "receptacle", "VA", "Needs"],
   },
   {
     name: "electrical.setLuminaireIes",
