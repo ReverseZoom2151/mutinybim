@@ -1,5 +1,6 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { InMemoryBranchHost } from "@permitzip/bim-sync";
+import { DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DevProposalQueue, seedShowcaseProposals } from "../src/showcase-proposals";
 
 describe("Showcase DevProposalQueue", () => {
@@ -140,6 +141,45 @@ describe("Showcase DevProposalQueue", () => {
     });
     expect(kept.proposal.feedback?.note).toContain("Phone room waits for the furniture plan.");
   }, 120_000);
+
+  test("plan and keep both refuse a wall move that would move a dropped door", async () => {
+    const modelId = "keep-wall-drop-door";
+    let model: ModelState = { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    const add = (command: Command) => {
+      const result = withUpgradePolicy(() => true, () => executeCommand(model, command));
+      if (!result.ok) throw new Error(result.error.message);
+      model = result.model;
+    };
+    add({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 } as Command);
+    add({
+      type: "create_element", elementId: "wall", kind: "wall", levelId: "L1",
+      size: { thicknessMm: 200, heightMm: 3000 },
+      placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 6000, y: 0 } },
+    } as Command);
+    add({
+      type: "create_hosted", elementId: "door", kind: "opening", openingType: "door", mark: "101",
+      hostId: "wall", s: 1500, side: 1, size: { widthMm: 900, heightMm: 2100 },
+    } as Command);
+    const host = await InMemoryBranchHost.start(model);
+    const queue = new DevProposalQueue(host);
+    const before = await host.main.sequencer.head();
+    const { id, reviewVersion } = await queue.enqueue({
+      modelId, title: "Move partition", summary: "Move the partition with its door", agent: "Fit-out",
+      commands: [{ type: "move_wall", wallId: "wall", delta: { x: 0, y: 1000 } } as Command],
+    });
+    const keep = ["wall"];
+    const planned = await queue.planKept(id, reviewVersion, keep);
+    expect(planned).toMatchObject({ ok: true, plan: { ok: false, dropped: ["door"], problem: expect.stringContaining("door") } });
+    const decision = await queue.decide(id, reviewVersion, { action: "keep", actor: "Avery", keep });
+    expect(decision).toMatchObject({ ok: false, message: expect.stringContaining("door") });
+    const after = await host.main.sequencer.head();
+    expect(after.revision).toBe(before.revision);
+    expect(after.elements["door"]).toEqual(before.elements["door"]);
+    const pending = await queue.describeById(id);
+    expect(pending).toMatchObject({ status: "pending", reviewVersion });
+    expect(pending?.droppedIds).toBeUndefined();
+    expect(pending?.feedback).toBeUndefined();
+  });
 
   test("concurrent partial approvals by one reviewer cannot overwrite a newer window record", async () => {
     const modelId = "showcase-concurrent-keep";

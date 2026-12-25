@@ -67,6 +67,32 @@ describe("partialApplyPlan (#2267)", () => {
     expect(both.result?.elements["d-north"]).toBeDefined();
   });
 
+  it("refuses a kept wall move that would also move a dropped door", () => {
+    const before = apply(start, proposal.slice(0, 2));
+    const moved = apply(before, [
+      { type: "move_wall", wallId: "w-north", delta: { x: 0, y: 1000 } },
+      wall("w-south", 5000),
+    ]);
+    expect(before.elements["d-north"]).toMatchObject({ position: { y: 0 } });
+    expect(moved.elements["d-north"]).toMatchObject({ position: { y: 1000 } });
+
+    const plan = partialApplyPlan({ before, after: moved, keep: ["w-north"] });
+    expect(plan.ok).toBe(false);
+    expect(plan.dropped).toContain("d-north");
+    expect(plan.problem).toContain("d-north");
+    expect(plan.landing).toBeUndefined();
+    expect(plan.result).toBeUndefined();
+
+    const both = partialApplyPlan({ before, after: moved, keep: ["w-north", "d-north"] });
+    expect(both.ok).toBe(true);
+    expect(both.result?.elements["d-north"]).toMatchObject({ position: { y: 1000 } });
+    expect(both.result?.elements["w-south"]).toBeUndefined();
+
+    const independent = partialApplyPlan({ before, after: moved, keep: ["w-south"] });
+    expect(independent.ok).toBe(true);
+    expect(independent.result?.elements["d-north"]).toEqual(before.elements["d-north"]);
+  });
+
   it("keeping every change is the same as approving the whole proposal", () => {
     const plan = partialApplyPlan({ before: start, after, keep: ["w-north", "d-north", "w-south", "w-east"] });
     expect(plan.ok).toBe(true);

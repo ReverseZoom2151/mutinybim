@@ -14,7 +14,7 @@
  * dependencies are the merge's own (`mergeDependencies`): hosts, types,
  * levels, systems, anchors, the drawing a paper record sits on, and joints.
  */
-import { compareModels } from "../graph/model-diff";
+import { compareModels, compareModelSnapshots } from "../graph/model-diff";
 import { isLiveElement } from "../store";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState } from "../types";
 import { landMergePart } from "./merge";
@@ -76,7 +76,8 @@ function refuse(base: Omit<PartialApplyPlan, "ok" | "problem">, problem: string)
  * when nothing is kept, an id is not one of the proposal's changes, a kept
  * change needs a dropped one, the proposal also changes the model's settings
  * or a connection between unchanged elements (neither can be split per
- * element), or the kernel refuses the reduced change.
+ * element), the kernel refuses the reduced change, or a dropped element
+ * would still change after derivation.
  */
 export function partialApplyPlan(input: PartialApplyInput): PartialApplyPlan {
   const { before, after } = input;
@@ -140,5 +141,15 @@ export function partialApplyPlan(input: PartialApplyInput): PartialApplyPlan {
   };
   const landed = landMergePart(before, landing.writes, { add: landing.add, remove: landing.remove }, same ? after.settings : undefined);
   if (!landed.ok) return refuse(base, `The kept changes can't be applied on their own: ${landed.error.message}`);
+  // A kept host can move an existing opening during derivation even though
+  // the landing never wrote the opening. Check only the rows marked dropped.
+  if (dropped.length) {
+    const changedDrops = compareModelSnapshots(before.elements, landed.model.elements, { ids: dropped, maxFieldsPerElement: 1 }).changedIds;
+    const [affected] = changedDrops;
+    if (affected !== undefined) {
+      const more = changedDrops.length > 1 ? ` and ${changedDrops.length - 1} more` : "";
+      return refuse(base, `The kept changes would still change dropped element "${affected}"${more}. Keep the affected changes together or drop them together.`);
+    }
+  }
   return { ...base, ok: true, landing, result: landed.model };
 }
