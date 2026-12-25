@@ -46,13 +46,16 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
   const [index, setIndex] = useState(0)
   const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set())
   const [checking, setChecking] = useState(false)
-  const [answer, setAnswer] = useState<KeepPlanAnswer | null>(null)
+  const [checked, setChecked] = useState<{ key: string; answer: KeepPlanAnswer } | null>(null)
   const [note, setNote] = useState('')
 
   const current = rows[Math.min(index, rows.length - 1)]
   if (!current) return null
   const keep = rows.filter((r) => !dropped.has(r.id)).map((r) => r.id)
   const keptCount = keep.length
+  // A reviewer can change the selection or receive a new head while the check is in flight.
+  const checkKey = JSON.stringify([proposal.modelId, proposal.id, proposal.reviewVersion, proposal.currentRevision, keep])
+  const answer = checked?.key === checkKey ? checked.answer : null
 
   const step = (next: number) => {
     const at = Math.max(0, Math.min(rows.length - 1, next))
@@ -61,7 +64,7 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
     if (row) onFocusChange(row)
   }
   const setKept = (id: string, kept: boolean) => {
-    setAnswer(null)
+    setChecked(null)
     setDropped((old) => {
       const next = new Set(old)
       if (kept) next.delete(id)
@@ -72,7 +75,7 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
   const check = async () => {
     setChecking(true)
     try {
-      setAnswer(await onCheck(keep))
+      setChecked({ key: checkKey, answer: await onCheck(keep) })
     } finally {
       setChecking(false)
     }
@@ -217,7 +220,7 @@ export function ProposalChangeReview({ proposal, busy, onFocusChange, onCheck, o
                 {busy ? <Spinner /> : <Check aria-hidden />}
                 {plan.same ? 'Approve & apply all' : `Apply ${plan.kept.length} kept`}
               </Button>
-              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setAnswer(null)}>Cancel</Button>
+              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setChecked(null)}>Cancel</Button>
             </>
           ) : (
             <Button type="button" size="sm" variant="outline" disabled={busy || checking || keptCount === 0} onClick={() => void check()} data-testid="proposal-keep-apply">

@@ -85,6 +85,25 @@ describe('stepping through an assistant proposal (#2267)', () => {
     expect(screen.getByTestId('proposal-change-position')).toHaveTextContent('Change 1 of 4')
   })
 
+  it('ignores a delayed check when the reviewer drops a change before the reply', async () => {
+    let finish: (response: Response) => void = () => { throw new Error('No check in progress') }
+    const response = new Promise<Response>(resolve => { finish = resolve })
+    globalThis.fetch = jest.fn(() => response)
+    render(<AgentProposalQueueDrawer queue={queueOf([proposal])} model={model} viewer={null} selectedIds={[]} open onOpenChange={jest.fn()} onShowInModel={jest.fn()} />)
+
+    fireEvent.click(screen.getByTestId('proposal-keep-apply'))
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('proposal-change-d-104'))
+    fireEvent.click(screen.getByTestId('proposal-change-drop'))
+    expect(screen.getByTestId('proposal-kept-count')).toHaveTextContent('3 of 4 kept')
+    await act(async () => {
+      finish(reply({ ok: true, plan: { ok: true, same: true, kept: proposal.diff.changedIds, dropped: [], unknown: [], missingDependencies: [] } }))
+      await response
+    })
+    expect(screen.queryByTestId('proposal-keep-confirm')).not.toBeInTheDocument()
+    expect(screen.getByTestId('proposal-keep-apply')).toBeEnabled()
+  })
+
   it('shows which kept change needs a dropped one and refuses, then checks and applies only the kept changes', async () => {
     const calls: { url: string; body: Record<string, unknown> }[] = []
     let planAnswer: unknown = {

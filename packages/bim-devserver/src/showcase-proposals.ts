@@ -320,7 +320,7 @@ export class DevProposalQueue {
       idempotencyKey: `dev-proposal-${rec.reviewVersion}-${head.revision}`,
       baseRevision: asRevision(Number(head.revision)),
       actor: { id: `reviewer:${actorName}`, name: actorName, kind: "human" },
-      clientSessionId: "dev-proposal-queue",
+      clientSessionId: `dev-proposal-${randomUUID()}`,
       command,
     }));
     if (outcome.status !== "committed") {
@@ -389,7 +389,7 @@ export class DevProposalQueue {
         idempotencyKey: `dev-proposal-kept-${rec.reviewVersion}-${head.revision}`,
         baseRevision: asRevision(Number(head.revision)),
         actor: { id: `reviewer:${actorName}`, name: actorName, kind: "human" },
-        clientSessionId: "dev-proposal-queue",
+        clientSessionId: `dev-proposal-${randomUUID()}`,
         command: {
           type: "merge_branch_part",
           branchModelId: rec.modelId,

@@ -141,6 +141,38 @@ describe("Showcase DevProposalQueue", () => {
     expect(kept.proposal.feedback?.note).toContain("Phone room waits for the furniture plan.");
   }, 120_000);
 
+  test("concurrent partial approvals by one reviewer cannot overwrite a newer window record", async () => {
+    const modelId = "showcase-concurrent-keep";
+    const host = await InMemoryBranchHost.start(createShowcaseDemoModel(modelId));
+    const queue = new DevProposalQueue(host);
+    const before = await host.main.sequencer.head();
+    const propose = (title: string, values: Record<string, number>) => queue.enqueue({
+      modelId, title, summary: title, agent: "Glazing",
+      commands: [
+        { type: "set_element_values", elementIds: ["win-101"], values },
+        { type: "set_element_values", elementIds: ["win-102"], values: { "architecture.shgc": 0.28 } },
+      ],
+    });
+    const solar = await propose("Solar gain", { "architecture.shgc": 0.28 });
+    const thermal = await propose("Heat loss", { "architecture.thermal_transmittance": 1.6 });
+    const submit = jest.spyOn(host.main.sequencer, "submit");
+    const decision = { action: "keep", actor: "Reviewer", keep: ["win-101"] } as const;
+    const [first, second] = await Promise.all([
+      queue.decide(solar.id, solar.reviewVersion, decision),
+      queue.decide(thermal.id, thermal.reviewVersion, decision),
+    ]);
+    expect(submit.mock.calls.map(([request]) => request.baseRevision)).toEqual([before.revision, before.revision]);
+    expect([first, second].filter(result => result.ok)).toHaveLength(1);
+    expect(first.ok ? second : first).toMatchObject({ ok: false, message: expect.stringContaining("changed win-101") });
+    const after = await host.main.sequencer.head();
+    expect(Number(after.revision)).toBe(Number(before.revision) + 1);
+    expect(after.elements["win-101"]).toMatchObject({ values: {
+      "architecture.shgc": first.ok ? 0.28 : 0.34,
+      "architecture.thermal_transmittance": first.ok ? 1.98 : 1.6,
+    } });
+    expect(after.elements["win-102"]).toEqual(before.elements["win-102"]);
+  }, 120_000);
+
   test("keeping every change approves the whole proposal (#2267)", async () => {
     const modelId = "showcase-keep-all-test";
     const host = await InMemoryBranchHost.start(createShowcaseDemoModel(modelId));
