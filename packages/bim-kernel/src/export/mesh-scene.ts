@@ -1,28 +1,48 @@
-import { asCeiling, ceilingReference, ceilingSlope } from "../ceilings/read";
+import { asCeiling } from "../ceilings/read";
+import { rectangularBeamPrism, rolledBeamMesh } from "../elements/beam-prism";
+import { beamSectionMesh, columnSectionHolePlan, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
+import { BUILDING_ROLE } from "../drawing/solids";
+import { componentBaseMm, storedComponentHeightMm } from "../elements/component-box";
 import { perp, sub, tiltedZ, unit, type Tilt } from "../geometry";
 import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
 import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
-import { materialOf, parseHexColor, resolveElementMaterial } from "../materials/registry";
-import { partGeometryReady, partMesh } from "../part-model/engine";
+import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
+import type { MaterialDef } from "../materials/contract";
+import { partOwnMaterial } from "../materials/part-materials";
+import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
+import type { PhaseStanding } from "../organization/standing";
+import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
+import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
+import { lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } from "../parts";
+import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
+import { organizationStanding } from "../drawing/view-visibility";
+import { visibleViewLevelElements } from "../drawing/views";
+import { elementFloorMm } from "../view3d";
+import { ceilingBody, slabBody, slabEdgeBodies, type EdgeThickeningBody } from "../drawing/layer-bodies";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
 import type { KindSolidShape } from "../registry/kind-row-faces";
+import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { flexRings } from "../routing/flex";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { sizeHeight } from "../routing/rules";
+import { isFaceConnection } from "../routing/topology";
 import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
+import { levelOf } from "../fields/providers/level-room";
+import { wholePlates, type UprightBlock } from "../placement/join-pieces";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
+import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
 import type { ExportScope } from "./target-point";
 
@@ -62,6 +82,26 @@ export interface ExportMaterial {
   readonly roughnessFactor: number;
   readonly doubleSided: boolean;
   readonly alphaMode: "OPAQUE" | "BLEND";
+  /**
+   * Linear RGB self-illumination per glTF 2.0 `emissiveFactor`, each in [0, 1],
+   * from the material's `emissive` hex. An `emissiveIntensity` below 1 is folded
+   * in here. Absent for a material that gives off no light.
+   */
+  readonly emissiveFactor?: readonly [number, number, number];
+  /**
+   * The material's `emissiveIntensity` when it is above 1: the multiplier on
+   * `emissiveFactor` that glTF's `KHR_materials_emissive_strength` carries.
+   * Absent at 1 or below.
+   */
+  readonly emissiveStrength?: number;
+}
+
+export interface ExportMaterialGroup {
+  readonly materialIndex: number;
+  readonly vertexStart: number;
+  readonly vertexCount: number;
+  readonly indexStart: number;
+  readonly indexCount: number;
 }
 
 export interface ExportMeshNode {
@@ -69,8 +109,10 @@ export interface ExportMeshNode {
   readonly name: string;
   readonly kind: string;
   readonly materialIndex: number;
+  /** Contiguous, disjoint ranges when surfaces of one element have different finishes. */
+  readonly materialGroups?: readonly ExportMaterialGroup[];
   /** Vertex positions in millimetres (Z-up, right-handed), length = vertexCount * 3. */
-  readonly positions: Float32Array;
+  readonly positions: Float32Array | Float64Array;
   /** Unit vertex normals matching `positions`, length = vertexCount * 3. */
   readonly normals: Float32Array;
   /** Triangle vertex indices (counter-clockwise outward winding), length = triangleCount * 3. */
@@ -104,7 +146,6 @@ export interface CollectedExportMeshScene extends ExportMeshScene {
 }
 
 const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
-const CEILING_THICKNESS_MM = 20;
 const RADIAL_SEGMENTS: Readonly<Record<ExportDetail, number>> = { fine: 32, medium: 20, coarse: 12 };
 
 const cross3 = (a: RunPoint, b: RunPoint): RunPoint => p3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
@@ -132,20 +173,30 @@ function clamp01(value: number, fallback: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+type ExportEmission = Pick<ExportMaterial, "emissiveFactor" | "emissiveStrength">;
+
+/**
+ * A material's light as glTF carries it, matching the 3D viewer
+ * (`emissive` colour times `emissiveIntensity`, default 1): the colour in
+ * linear RGB as `emissiveFactor`, an intensity below 1 folded into that
+ * factor, and one above 1 kept as `emissiveStrength`. Nothing when the
+ * material has no valid `emissive`, or no light (black, or intensity 0).
+ */
+function emissionOf(mat: Pick<MaterialDef, "emissive" | "emissiveIntensity">): ExportEmission {
+  if (mat.emissive === undefined || parseHexColor(mat.emissive) === null) return {};
+  const raw = mat.emissiveIntensity ?? 1;
+  const intensity = Number.isFinite(raw) && raw > 0 ? raw : 0;
+  const scale = Math.min(intensity, 1);
+  const [r, g, b] = hexToLinearRgb(mat.emissive);
+  const factor: [number, number, number] = [r * scale, g * scale, b * scale];
+  if (Math.max(...factor) <= 0) return {};
+  return { emissiveFactor: factor, ...(intensity > 1 ? { emissiveStrength: intensity } : {}) };
+}
+
 function levelElevation(model: ModelState, levelId: string | undefined): number {
   if (!levelId) return 0;
   const level = model.elements[levelId];
   return level?.kind === "level" ? level.elevationMm : 0;
-}
-
-function elementLevelId(model: ModelState, el: BimElement): string | null {
-  if ("levelId" in el && typeof el.levelId === "string") return el.levelId;
-  const levelName = el.partition?.level;
-  if (!levelName) return null;
-  for (const cand of elementValues(model.elements)) {
-    if (cand.kind === "level" && cand.name === levelName) return cand.id;
-  }
-  return null;
 }
 
 function elementDisplayName(model: ModelState, el: BimElement): string {
@@ -165,11 +216,32 @@ function elementDisplayName(model: ModelState, el: BimElement): string {
   return `${el.kind}_${el.id}`;
 }
 
+// Grouped and ungrouped positions must retain world precision until the
+// scene origin is known. The target decides whether to narrow them.
+type WorldMeshNode = Omit<ExportMeshNode, "positions"> & { readonly positions: number[] | Float64Array };
+
 /** Mutable triangle soup accumulator in millimetres (Z-up) with explicit per-vertex normals. */
 class MeshBuilder {
   readonly pos: number[] = [];
   readonly nrm: number[] = [];
   readonly idx: number[] = [];
+
+  /** Keep triangles together by finish, even for non-adjacent features. */
+  private readonly surfaces?: Map<string, MeshBuilder>;
+
+  constructor(readonly splitMaterials = false) {
+    if (splitMaterials) this.surfaces = new Map();
+  }
+
+  surface(material?: string): MeshBuilder {
+    if (!material || !this.surfaces) return this;
+    let surface = this.surfaces.get(material);
+    if (!surface) {
+      surface = new MeshBuilder();
+      this.surfaces.set(material, surface);
+    }
+    return surface;
+  }
 
   addVertex(x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
     const i = this.pos.length / 3;
@@ -182,25 +254,18 @@ class MeshBuilder {
     this.idx.push(a, b, c);
   }
 
-  addFlatTriangle(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number): void {
-    const ux = bx - ax;
-    const uy = by - ay;
-    const uz = bz - az;
-    const vx = cx - ax;
-    const vy = cy - ay;
-    const vz = cz - az;
-    let nx = uy * vz - uz * vy;
-    let ny = uz * vx - ux * vz;
-    let nz = ux * vy - uy * vx;
-    const len = Math.hypot(nx, ny, nz);
-    if (len < 1e-9) return;
-    nx /= len;
-    ny /= len;
-    nz /= len;
-    const i0 = this.addVertex(ax, ay, az, nx, ny, nz);
-    const i1 = this.addVertex(bx, by, bz, nx, ny, nz);
-    const i2 = this.addVertex(cx, cy, cz, nx, ny, nz);
-    this.idx.push(i0, i1, i2);
+  /** Index each planar cap separately. Duplicated bridge points share
+   * vertices, while side faces keep their own normals at the crease. */
+  capVertex(normal: RunPoint): (p: RunPoint) => number {
+    const vertices = new Map<string, number>();
+    return (p) => {
+      const key = [p.x, p.y, p.z].join(",");
+      const known = vertices.get(key);
+      if (known !== undefined) return known;
+      const i = this.addVertex(p.x, p.y, p.z, normal.x, normal.y, normal.z);
+      vertices.set(key, i);
+      return i;
+    };
   }
 
   addFlatQuad(a: RunPoint, b: RunPoint, c: RunPoint, d: RunPoint): void {
@@ -237,166 +302,48 @@ class MeshBuilder {
     this.idx.push(i0, i1, i2, i0, i2, i3);
   }
 
-  build(): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } | null {
-    if (this.idx.length < 3 || this.pos.length < 9) return null;
-    return {
-      positions: Float32Array.from(this.pos),
-      normals: Float32Array.from(this.nrm),
-      indices: Uint32Array.from(this.idx),
-    };
-  }
-}
-
-function signedArea2(points: readonly Vec2[]): number {
-  let s = 0;
-  for (let i = 0; i < points.length; i++) {
-    const a = points[i] as Vec2;
-    const b = points[(i + 1) % points.length] as Vec2;
-    s += a.x * b.y - b.x * a.y;
-  }
-  return s / 2;
-}
-
-const cross2 = (o: Vec2, a: Vec2, b: Vec2): number => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-
-function cleanRing2(points: readonly Vec2[]): Vec2[] {
-  const out: Vec2[] = [];
-  for (const p of points) {
-    const last = out[out.length - 1];
-    if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 1e-6) out.push(p);
-  }
-  const first = out[0];
-  const last = out[out.length - 1];
-  if (out.length > 1 && first && last && Math.hypot(first.x - last.x, first.y - last.y) <= 1e-6) out.pop();
-  return out;
-}
-
-function inTriangle2(p: Vec2, a: Vec2, b: Vec2, c: Vec2): boolean {
-  return cross2(a, b, p) >= -1e-9 && cross2(b, c, p) >= -1e-9 && cross2(c, a, p) >= -1e-9;
-}
-
-/** Merge interior holes into an outer CCW ring via visible bridge edges (Eberly method). */
-function mergeHolesIntoRing(outerRaw: readonly Vec2[], holesRaw: readonly (readonly Vec2[])[]): Vec2[] {
-  let outer = cleanRing2(outerRaw);
-  if (outer.length < 3) return [];
-  if (signedArea2(outer) < 0) outer = [...outer].reverse();
-
-  const holes: Vec2[][] = [];
-  for (const raw of holesRaw) {
-    let h = cleanRing2(raw);
-    if (h.length < 3) continue;
-    if (signedArea2(h) > 0) h = [...h].reverse(); // CW hole
-    holes.push(h);
-  }
-  if (holes.length === 0) return outer;
-
-  // Sort holes by rightmost X descending so each bridge only crosses previously unprocessed holes' exteriors.
-  const ranked = holes
-    .map((h) => {
-      let maxIdx = 0;
-      for (let i = 1; i < h.length; i++) {
-        if ((h[i] as Vec2).x > (h[maxIdx] as Vec2).x) maxIdx = i;
-      }
-      return { h, maxIdx, maxX: (h[maxIdx] as Vec2).x };
-    })
-    .sort((a, b) => b.maxX - a.maxX);
-
-  for (const { h, maxIdx } of ranked) {
-    const m = h[maxIdx] as Vec2;
-    // Shoot ray +X from m to find closest intersection with outer ring edges.
-    let bestT = Infinity;
-    let bestEdge = -1;
-    let bestPt: Vec2 | null = null;
-    for (let i = 0; i < outer.length; i++) {
-      const a = outer[i] as Vec2;
-      const b = outer[(i + 1) % outer.length] as Vec2;
-      if ((a.y <= m.y && b.y > m.y) || (b.y <= m.y && a.y > m.y)) {
-        const t = (m.y - a.y) / (b.y - a.y);
-        const ix = a.x + t * (b.x - a.x);
-        if (ix >= m.x - 1e-9 && ix - m.x < bestT) {
-          bestT = ix - m.x;
-          bestEdge = i;
-          bestPt = { x: ix, y: m.y };
-        }
-      }
+  build(material: (ref?: string) => number): Omit<WorldMeshNode, "id" | "name" | "kind"> | null {
+    if (!this.surfaces?.size) {
+      if (this.idx.length < 3 || this.pos.length < 9) return null;
+      return {
+        materialIndex: material(),
+        positions: this.pos,
+        normals: Float32Array.from(this.nrm),
+        indices: Uint32Array.from(this.idx),
+      };
     }
-    if (bestEdge < 0 || !bestPt) continue;
-    const e0 = outer[bestEdge] as Vec2;
-    const e1 = outer[(bestEdge + 1) % outer.length] as Vec2;
-    let bridgeIdx = e0.x >= e1.x ? bestEdge : (bestEdge + 1) % outer.length;
-    const p = outer[bridgeIdx] as Vec2;
-    // Check if any reflex vertex lies inside triangle (m, bestPt, p); if so pick the one minimizing angle to +X.
-    let bestAngle = Infinity;
-    let bestDist = Infinity;
-    for (let i = 0; i < outer.length; i++) {
-      if (i === bridgeIdx) continue;
-      const q = outer[i] as Vec2;
-      if (q.x < m.x - 1e-9) continue;
-      const inside = inTriangle2(q, m, bestPt, p) || inTriangle2(q, m, p, bestPt);
-      if (!inside) continue;
-      const dx = q.x - m.x;
-      const dy = q.y - m.y;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 1e-9) continue;
-      const ang = Math.abs(Math.atan2(dy, dx));
-      if (ang < bestAngle - 1e-9 || (Math.abs(ang - bestAngle) <= 1e-9 && dist < bestDist)) {
-        bestAngle = ang;
-        bestDist = dist;
-        bridgeIdx = i;
-      }
+    // Surfaces that resolve to one material (a lens naming its housing's own finish,
+    // or a material that doesn't resolve) share one group: one primitive per material.
+    const byMaterial = new Map<number, MeshBuilder[]>();
+    let positionCount = 0, totalIndices = 0;
+    for (const [ref, part] of [[undefined, this] as const, ...this.surfaces]) {
+      if (!part.idx.length) continue;
+      const key = material(ref);
+      const group = byMaterial.get(key);
+      if (group) group.push(part);
+      else byMaterial.set(key, [part]);
+      positionCount += part.pos.length;
+      totalIndices += part.idx.length;
     }
-    // Splice hole loop at bridgeIdx: outer[0..bridgeIdx], h[maxIdx..], h[..maxIdx], outer[bridgeIdx..]
-    const rotatedHole: Vec2[] = [];
-    for (let k = 0; k < h.length; k++) rotatedHole.push(h[(maxIdx + k) % h.length] as Vec2);
-    rotatedHole.push(h[maxIdx] as Vec2);
-    outer = [
-      ...outer.slice(0, bridgeIdx + 1),
-      ...rotatedHole,
-      outer[bridgeIdx] as Vec2,
-      ...outer.slice(bridgeIdx + 1),
-    ];
-  }
-  return outer;
-}
-
-function triangulatePolygon2(points: readonly Vec2[]): number[] {
-  const n = points.length;
-  if (n < 3) return [];
-  const ccw = signedArea2(points) >= 0;
-  const ring = Array.from({ length: n }, (_, i) => (ccw ? i : n - 1 - i));
-  const at = (i: number) => points[ring[i] as number] as Vec2;
-  const out: number[] = [];
-  let guard = n * n;
-  while (ring.length > 3 && guard-- > 0) {
-    let clipped = false;
-    for (let i = 0; i < ring.length; i++) {
-      const ia = (i + ring.length - 1) % ring.length;
-      const ic = (i + 1) % ring.length;
-      const a = at(ia);
-      const b = at(i);
-      const c = at(ic);
-      if (cross2(a, b, c) <= 1e-9) continue;
-      let blocked = false;
-      for (let j = 0; j < ring.length && !blocked; j++) {
-        if (j === ia || j === i || j === ic) continue;
-        const q = at(j);
-        if ((Math.abs(q.x - a.x) < 1e-9 && Math.abs(q.y - a.y) < 1e-9) || (Math.abs(q.x - b.x) < 1e-9 && Math.abs(q.y - b.y) < 1e-9) || (Math.abs(q.x - c.x) < 1e-9 && Math.abs(q.y - c.y) < 1e-9)) continue;
-        blocked = inTriangle2(q, a, b, c);
+    if (!byMaterial.size) return null;
+    const positions = new Float64Array(positionCount);
+    const normals = new Float32Array(positionCount);
+    const indices = new Uint32Array(totalIndices);
+    let vertex = 0, index = 0;
+    const materialGroups: ExportMaterialGroup[] = [];
+    for (const [materialIndex, parts] of byMaterial) {
+      const vertexStart = vertex, indexStart = index;
+      for (const part of parts) {
+        positions.set(part.pos, vertex * 3);
+        normals.set(part.nrm, vertex * 3);
+        for (const i of part.idx) indices[index++] = vertex + i;
+        vertex += part.pos.length / 3;
       }
-      if (blocked) continue;
-      out.push(ring[ia] as number, ring[i] as number, ring[ic] as number);
-      ring.splice(i, 1);
-      clipped = true;
-      break;
+      materialGroups.push({ materialIndex, vertexStart, vertexCount: vertex - vertexStart, indexStart, indexCount: index - indexStart });
     }
-    if (!clipped) break;
+    return { positions, normals, indices, materialIndex: materialGroups[0]!.materialIndex,
+      ...(materialGroups.length > 1 ? { materialGroups } : {}) };
   }
-  if (ring.length === 3) {
-    out.push(ring[0] as number, ring[1] as number, ring[2] as number);
-    return out;
-  }
-  for (let i = 1; i + 1 < ring.length; i++) out.push(ring[0] as number, ring[i] as number, ring[i + 1] as number);
-  return out;
 }
 
 function appendPrism(builder: MeshBuilder, rawOutline: readonly Vec2[], rawHoles: readonly (readonly Vec2[])[], z0: number, z1: number, tilt0?: Tilt, tilt1?: Tilt): void {
@@ -411,23 +358,16 @@ function appendPrism(builder: MeshBuilder, rawOutline: readonly Vec2[], rawHoles
   const tris = triangulatePolygon2(merged);
   if (tris.length === 0) return;
 
-  // Top & bottom caps
+  // The plane gradient fixes one normal for every triangle on this cap.
+  const top = builder.capVertex(unit3(p3(-(tilt1?.rise.x ?? 0), -(tilt1?.rise.y ?? 0), 1)));
+  const bottom = builder.capVertex(unit3(p3(tilt0?.rise.x ?? 0, tilt0?.rise.y ?? 0, -1)));
+  const hi = (p: Vec2) => top(p3(p.x, p.y, tiltedZ(z1, tilt1, p)));
+  const lo = (p: Vec2) => bottom(p3(p.x, p.y, tiltedZ(z0, tilt0, p)));
   for (let i = 0; i < tris.length; i += 3) {
-    const a = merged[tris[i] as number] as Vec2;
-    const b = merged[tris[i + 1] as number] as Vec2;
-    const c = merged[tris[i + 2] as number] as Vec2;
-    // Top cap (CCW looking down from +Z)
-    builder.addFlatTriangle(
-      a.x, a.y, tiltedZ(z1, tilt1, a),
-      b.x, b.y, tiltedZ(z1, tilt1, b),
-      c.x, c.y, tiltedZ(z1, tilt1, c),
-    );
-    // Bottom cap (CW looking down = outward -Z)
-    builder.addFlatTriangle(
-      a.x, a.y, tiltedZ(z0, tilt0, a),
-      c.x, c.y, tiltedZ(z0, tilt0, c),
-      b.x, b.y, tiltedZ(z0, tilt0, b),
-    );
+    const a = merged[tris[i]!]!, b = merged[tris[i + 1]!]!, c = merged[tris[i + 2]!]!;
+    if (Math.abs((b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x)) < 1e-9) continue;
+    builder.addTriangle(hi(a), hi(b), hi(c));
+    builder.addTriangle(lo(a), lo(c), lo(b));
   }
 
   // Outer walls (outer is CCW, so going a -> b puts outward normal to the right)
@@ -445,6 +385,21 @@ function appendPrism(builder: MeshBuilder, rawOutline: readonly Vec2[], rawHoles
   addWallLoop(outer);
   // Holes are CW, so a -> b naturally puts outward normal pointing into the hole cavity!
   for (const h of holes) addWallLoop(h);
+}
+
+/** A turned-down edge: per slab edge, the band's two sides, ends and bottom (the top face is the slab's underside, already there). */
+function appendEdgeThickening(builder: MeshBuilder, edge: EdgeThickeningBody): void {
+  const at = (q: Vec2, z: number): RunPoint => p3(q.x, q.y, tiltedZ(z, edge.tilt, q));
+  for (const seg of edge.segments) {
+    const top = [seg.outerA, seg.outerB, seg.innerTopB, seg.innerTopA].map((q) => at(q, edge.underZ));
+    const bot = [seg.outerA, seg.outerB, seg.innerBotB, seg.innerBotA].map((q) => at(q, edge.bottomZ));
+    // The ring runs counter-clockwise with the slab on its left, so each side a -> b has its outward normal to the right.
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      builder.addFlatQuad(bot[i] as RunPoint, bot[j] as RunPoint, top[j] as RunPoint, top[i] as RunPoint);
+    }
+    builder.addFlatQuad(bot[0] as RunPoint, bot[3] as RunPoint, bot[2] as RunPoint, bot[1] as RunPoint);
+  }
 }
 
 function ringOutline(r: Ring, radialSegments: number): RunPoint[] {
@@ -497,8 +452,9 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
       const b0 = idx0[next] as number;
       const b1 = idx1[next] as number;
       const a1 = idx1[i] as number;
-      builder.addTriangle(a0, b0, b1);
-      builder.addTriangle(a0, b1, a1);
+      // At the crown a saddle can share a vertex with its tangent rim.
+      if (!r0.saddle || len3(sub3(ring0[next]!, ring1[next]!)) > 1e-7) builder.addTriangle(a0, b0, b1);
+      if (!r0.saddle || len3(sub3(ring0[i]!, ring1[i]!)) > 1e-7) builder.addTriangle(a0, b1, a1);
     }
   } else {
     for (let i = 0; i < n; i++) {
@@ -507,24 +463,25 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
     }
   }
 
-  if (cap0) {
-    // End 0 faces -axis (reverse winding of ring0)
-    const c = r0.center;
-    for (let i = 0; i < n; i++) {
-      const a = ring0[(i + 1) % n] as RunPoint;
-      const b = ring0[i] as RunPoint;
-      builder.addFlatTriangle(c.x, c.y, c.z, a.x, a.y, a.z, b.x, b.y, b.z);
+  const cap = ({ center, shape }: Ring, rim: readonly RunPoint[], reverse: boolean) => {
+    const a = sub3(rim[0]!, center), b = sub3(rim[1]!, center);
+    const normal = reverse ? cross3(b, a) : cross3(a, b);
+    if (Math.hypot(normal.x, normal.y, normal.z) < 1e-9) return;
+    const vertex = builder.capVertex(unit3(normal));
+    const ids = rim.map(vertex);
+    if (reverse) ids.reverse();
+    // Flat ovals can have several collinear rim samples. A fan from one
+    // of those points would produce zero-area triangles on the same edge.
+    if (shape === "oval") {
+      const middle = vertex(center);
+      for (let i = 0; i < n; i++) builder.addTriangle(middle, ids[i]!, ids[(i + 1) % n]!);
+      return;
     }
-  }
-  if (cap1) {
-    // End 1 faces +axis
-    const c = r1.center;
-    for (let i = 0; i < n; i++) {
-      const a = ring1[i] as RunPoint;
-      const b = ring1[(i + 1) % n] as RunPoint;
-      builder.addFlatTriangle(c.x, c.y, c.z, a.x, a.y, a.z, b.x, b.y, b.z);
-    }
-  }
+    // Round and rectangular caps need only n - 2 triangles.
+    for (let i = 1; i + 1 < n; i++) builder.addTriangle(ids[0]!, ids[i]!, ids[i + 1]!);
+  };
+  if (cap0) cap(r0, ring0, true);
+  if (cap1) cap(r1, ring1, false);
 }
 
 /**
@@ -624,12 +581,13 @@ function appendTriMeshWithCreaseNormals(
 }
 
 function appendResolvedPrimitives(
-  builder: MeshBuilder,
+  target: MeshBuilder,
   prims: readonly ResolvedPrimitive[],
   radialSegments: number,
   toWorld: (lx: number, ly: number, lz: number) => RunPoint,
 ): void {
   for (const prim of prims) {
+    const builder = target.surface(prim.material);
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
       const [sx, sy, sz] = prim.size;
@@ -677,6 +635,18 @@ function appendResolvedPrimitives(
       });
       const zBase = toWorld(0, 0, prim.z).z;
       appendPrism(builder, worldOutline, [], zBase, zBase + prim.height);
+    } else if (prim.kind === "lying_extrusion") {
+      // Stood on its side: its cross-section pushed along x (its box if that can't be meshed), each face flat.
+      const shape = lyingMesh(prim);
+      const at = (i: number) => toWorld(shape.positions[i * 3]!, shape.positions[i * 3 + 1]!, shape.positions[i * 3 + 2]!);
+      for (let t = 0; t + 2 < shape.indices.length; t += 3) {
+        const [a, b, c] = [at(shape.indices[t]!), at(shape.indices[t + 1]!), at(shape.indices[t + 2]!)];
+        const n = cross3(sub3(b, a), sub3(c, a));
+        const len = len3(n);
+        if (len < 1e-12) continue;
+        const [nx, ny, nz] = [n.x / len, n.y / len, n.z / len];
+        builder.addTriangle(builder.addVertex(a.x, a.y, a.z, nx, ny, nz), builder.addVertex(b.x, b.y, b.z, nx, ny, nz), builder.addVertex(c.x, c.y, c.z, nx, ny, nz));
+      }
     }
   }
 }
@@ -687,8 +657,10 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
     return;
   }
   if (shape.form === "prisms") {
-    for (const block of shape.blocks) {
-      appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
+    // A body divided round its openings (a roof) exports as its whole plates, with no walls inside it.
+    const plates: readonly (UprightBlock & { readonly holes?: readonly (readonly Vec2[])[] })[] = shape.divided ? wholePlates(shape.blocks) : shape.blocks;
+    for (const block of plates) {
+      appendPrism(builder, block.outline, block.holes ?? [], block.z0, block.z1, block.tilt0, block.tilt1);
     }
     return;
   }
@@ -705,7 +677,8 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
 
 function appendClassSolidParts(builder: MeshBuilder, parts: readonly ClassSolidPart[], radialSegments: number, creaseAngleDeg: number): void {
   for (const part of parts) {
-    appendKindSolidShape(builder, part.shape, radialSegments, creaseAngleDeg);
+    const surface = part.materialId ?? (part.look === "glazing" ? GLAZING_SURFACE : undefined);
+    appendKindSolidShape(builder.surface(surface), part.shape, radialSegments, creaseAngleDeg);
   }
 }
 
@@ -741,23 +714,32 @@ function appendPartInstance(
     appendPrism(builder, outline, [], z + b.min[2] - el.curbMm, z + b.min[2]);
   }
 
+  // A part shaped by a mesh file this host hasn't loaded is left out, never written as a box in its place.
+  if (meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) {
+    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+    return;
+  }
   const hasModeled = type.definition.model !== undefined;
-  if (hasModeled && partGeometryReady()) {
-    const local = partMesh(type.definition, el.values, detail);
-    const mounted = mountedPositions(local.positions, el.mount);
-    const worldPos = new Float64Array(mounted.length);
-    for (let i = 0; i < mounted.length; i += 3) {
-      const w = partToWorld(el, { x: mounted[i] ?? 0, y: mounted[i + 1] ?? 0 });
-      worldPos[i] = w.x;
-      worldPos[i + 1] = w.y;
-      worldPos[i + 2] = z + (mounted[i + 2] ?? 0);
+  if (hasModeled && partModelReady(type.definition)) {
+    const pieces = builder.splitMaterials
+      ? partMaterialMeshes(type.definition, el.values, detail)
+      : [{ mesh: partMesh(type.definition, el.values, detail), material: undefined }];
+    for (const { mesh: local, material } of pieces) {
+      const mounted = mountedPositions(local.positions, el.mount);
+      const worldPos = new Float64Array(mounted.length);
+      for (let i = 0; i < mounted.length; i += 3) {
+        const w = partToWorld(el, { x: mounted[i] ?? 0, y: mounted[i + 1] ?? 0 });
+        worldPos[i] = w.x;
+        worldPos[i + 1] = w.y;
+        worldPos[i + 2] = z + (mounted[i + 2] ?? 0);
+      }
+      appendTriMeshWithCreaseNormals(builder.surface(material), worldPos, local.indices, creaseAngleDeg);
     }
-    appendTriMeshWithCreaseNormals(builder, worldPos, local.indices, creaseAngleDeg);
     appendResolvedPrimitives(builder, placedIntakePrimitives(type, el), radialSegments, toWorld);
     return;
   }
 
-  if (hasModeled && !partGeometryReady()) {
+  if (hasModeled && !partModelReady(type.definition)) {
     warn(`${el.id}: the solid geometry engine is not loaded, so "${type.definition.typeName}" was exported from its simplified bounding geometry.`);
   }
   appendResolvedPrimitives(builder, placedGeometry(type, el), radialSegments, toWorld);
@@ -772,12 +754,20 @@ function appendPartTypeDefinition(
   warn: (msg: string) => void,
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
-  if (el.definition.model !== undefined && partGeometryReady()) {
-    const local = partMesh(el.definition, el.definition.typeValues, detail);
-    appendTriMeshWithCreaseNormals(builder, local.positions, local.indices, creaseAngleDeg);
+  if (meshFileBodyOf(el.definition) && !meshFileLoaded(el.definition)) {
+    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
     return;
   }
-  if (el.definition.model !== undefined && !partGeometryReady()) {
+  if (el.definition.model !== undefined && partModelReady(el.definition)) {
+    const pieces = builder.splitMaterials
+      ? partMaterialMeshes(el.definition, el.definition.typeValues, detail)
+      : [{ mesh: partMesh(el.definition, el.definition.typeValues, detail), material: undefined }];
+    for (const { mesh, material } of pieces) {
+      appendTriMeshWithCreaseNormals(builder.surface(material), mesh.positions, mesh.indices, creaseAngleDeg);
+    }
+    return;
+  }
+  if (el.definition.model !== undefined && !partModelReady(el.definition)) {
     warn(`${el.id}: the solid geometry engine is not loaded, so "${el.definition.typeName}" was exported from its simplified bounding geometry.`);
   }
   appendResolvedPrimitives(builder, resolveGeometry(el.definition, el.definition.typeValues), radialSegments, toLocal);
@@ -817,72 +807,40 @@ function defaultMaterialHexForElement(model: ModelState, el: BimElement): { hex:
   }
 }
 
-function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<ExportMaterial, "id"> & { key: string } {
-  const mat = resolveElementMaterial(model, el);
-  if (mat) {
-    const alpha = clamp01(mat.opacity ?? 1, 1);
-    const [r, g, b] = hexToLinearRgb(mat.color);
-    return {
-      key: `mat:${mat.id}`,
-      name: mat.name,
-      hexColor: mat.color,
-      baseColorFactor: [r, g, b, alpha],
-      metallicFactor: clamp01(mat.metalness ?? 0, 0),
-      roughnessFactor: clamp01(mat.roughness ?? 0.8, 0.8),
-      doubleSided: false,
-      alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-    };
-  }
+/** A material the element's part type brings with it (`part.<word>`). */
+function partBodyMaterial(model: ModelState, el: BimElement, ref: string): MaterialDef | null {
+  const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
+  return type?.kind === "part_type" ? partOwnMaterial(type.definition, ref) : null;
+}
 
-  // Check part_type feature material fallback when typeValues has no explicit material_id.
-  const partType = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
-  if (partType?.kind === "part_type") {
-    const typeMatId = partType.definition.typeValues["material_id"];
-    if (typeof typeMatId === "string") {
-      const resolved = materialOf(typeMatId);
-      if (resolved) {
-        const alpha = clamp01(resolved.opacity ?? 1, 1);
-        const [r, g, b] = hexToLinearRgb(resolved.color);
-        return {
-          key: `mat:${resolved.id}`,
-          name: resolved.name,
-          hexColor: resolved.color,
-          baseColorFactor: [r, g, b, alpha],
-          metallicFactor: clamp01(resolved.metalness ?? 0, 0),
-          roughnessFactor: clamp01(resolved.roughness ?? 0.8, 0.8),
-          doubleSided: false,
-          alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-        };
-      }
-    }
-    const defModel = partType.definition.model;
-    if (defModel && "features" in defModel && Array.isArray(defModel.features)) {
-      for (const f of defModel.features) {
-        if (f && typeof f === "object" && "material" in f && typeof f.material === "string") {
-          const resolved = materialOf(f.material);
-          if (resolved) {
-            const alpha = clamp01(resolved.opacity ?? 1, 1);
-            const [r, g, b] = hexToLinearRgb(resolved.color);
-            return {
-              key: `mat:${resolved.id}`,
-              name: resolved.name,
-              hexColor: resolved.color,
-              baseColorFactor: [r, g, b, alpha],
-              metallicFactor: clamp01(resolved.metalness ?? 0, 0),
-              roughnessFactor: clamp01(resolved.roughness ?? 0.8, 0.8),
-              doubleSided: false,
-              alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-            };
-          }
-        }
-      }
-    }
-  }
+function partTypeMaterial(model: ModelState, el: BimElement): MaterialDef | null {
+  const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
+  if (type?.kind !== "part_type") return null;
+  const values = type.definition.typeValues;
+  const ref = values["material.id"] ?? values.material_id;
+  return typeof ref === "string" ? materialIn(model.elements, ref) : null;
+}
 
+/** The surface of see-through class parts that name no material. */
+const GLAZING_SURFACE = "look:glazing";
+
+/** Glass for a pane whose own record isn't see-through (a window's in its painted frame). */
+const GLAZING_MATERIAL: ExportMaterial = {
+  id: GLAZING_SURFACE,
+  name: "Glass",
+  hexColor: "#7ba9c4",
+  baseColorFactor: [...hexToLinearRgb("#7ba9c4"), 0.36],
+  metallicFactor: 0,
+  roughnessFactor: 0.06,
+  doubleSided: false,
+  alphaMode: "BLEND",
+};
+
+function fallbackMaterial(model: ModelState, el: BimElement): ExportMaterial {
   const fallback = defaultMaterialHexForElement(model, el);
   const [r, g, b] = hexToLinearRgb(fallback.hex);
   return {
-    key: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}`,
+    id: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}`,
     name: fallback.name,
     hexColor: fallback.hex,
     baseColorFactor: [r, g, b, 1],
@@ -919,6 +877,7 @@ const NON_GEOMETRIC_KERNEL_KINDS: ReadonlySet<string> = new Set([
   "rule",
   "requirement_state",
   "observation",
+  "issued_artifact",
   "construction_stage",
   "riser_segment",
 ]);
@@ -933,12 +892,11 @@ function appendElementGeometry(
   radialSegments: number,
   creaseAngleDeg: number,
   warn: (msg: string) => void,
+  standing?: PhaseStanding,
 ): AppendOutcome {
-  const recordLevelId = "levelId" in el && typeof el.levelId === "string" ? el.levelId : undefined;
-  // Authored walls and beams carry their floor on the line placement, not a
-  // flat levelId. Their body profiles and beam end offsets are floor-relative.
-  const lineLevelId = (el.kind === "wall" || el.kind === "beam") && el.placement?.kind === "line" ? el.placement.levelId : undefined;
-  const floorMm = levelElevation(model, recordLevelId ?? lineLevelId);
+  // Scope selection and geometry use the same placement, including the wall
+  // of a hosted door or window. Cached partition labels can be stale.
+  const floorMm = levelOf(model.elements, el)?.elevationMm ?? 0;
 
   if (el.kind === "part_type") {
     appendPartTypeDefinition(builder, el, detail, radialSegments, creaseAngleDeg, warn);
@@ -950,9 +908,9 @@ function appendElementGeometry(
   }
 
   if (hasClassSolids()) {
-    const byClass = classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry());
-    if (byClass && byClass.length > 0) {
-      appendClassSolidParts(builder, byClass, radialSegments, creaseAngleDeg);
+    const byClass = classSolidsOf(el, { elements: model.elements, floorMm, ...(standing ? { standing } : {}) }, activeClassRegistry(), "check");
+    if (byClass) {
+      if (byClass.length > 0) appendClassSolidParts(builder, byClass, radialSegments, creaseAngleDeg);
       return "handled";
     }
   }
@@ -976,7 +934,7 @@ function appendElementGeometry(
       const half = el.thickness / 2;
       const height = el.height > 0 ? el.height : DEFAULT_WALL_HEIGHT_MM;
       const profile = wallBodyProfile(el);
-      const blocks = hostSolidBlocks(model.elements, el, height, profile);
+      const blocks = hostSolidBlocks(model.elements, el, height, profile, standing);
       if (blocks && blocks.length > 0) {
         for (const block of blocks) {
           appendPrism(builder, block.outline, [], floorMm + block.z0, floorMm + block.z1, block.tilt0, block.tilt1);
@@ -993,33 +951,31 @@ function appendElementGeometry(
       return "handled";
     }
     case "slab": {
-      if (el.outline.length < 3 || !(el.thickness > 0)) return "handled";
-      const holes = el.placement?.kind === "area" && el.placement.holes ? el.placement.holes : [];
-      appendPrism(builder, el.outline, holes, floorMm - el.thickness, floorMm);
+      // The same body printed 3D views draw (`layer-bodies.ts`).
+      const body = slabBody(el, elementFloorMm(model, el));
+      if (body) appendPrism(builder, body.outline, body.holes, body.z0, body.z1, body.tilt, body.tilt);
+      // Its turned-down edges hang below the underside, so they share no volume with the body above.
+      for (const edge of slabEdgeBodies(el, elementFloorMm(model, el))) appendEdgeThickening(builder, edge);
       return "handled";
     }
     case "ceiling": {
       const c = asCeiling(el);
-      if (!c || c.outline.length < 3) return "handled";
-      const zBase = levelElevation(model, c.levelId) + c.heightMm;
-      const slope = ceilingSlope(c);
-      const tilt: Tilt | undefined = slope
-        ? {
-            at: ceilingReference(c),
-            rise: {
-              x: Math.cos((slope.directionDeg * Math.PI) / 180) * slope.pitch,
-              y: Math.sin((slope.directionDeg * Math.PI) / 180) * slope.pitch,
-            },
-          }
-        : undefined;
-      appendPrism(builder, c.outline, c.holes ?? [], zBase, zBase + CEILING_THICKNESS_MM, tilt, tilt);
+      const body = c ? ceilingBody(c, levelElevation(model, c.levelId)) : null;
+      if (body) appendPrism(builder, body.outline, body.holes, body.z0, body.z1, body.tilt, body.tilt);
       return "handled";
     }
     case "column": {
+      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
+      // A column with its own section is that outline, upright over its span.
+      const plan = columnSectionPlan(el);
+      const own = plan ? uprightSectionMesh(plan, span.baseZMm, span.topZMm, columnSectionHolePlan(el)) : null;
+      if (own) {
+        appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
+        return "handled";
+      }
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const c = el.position;
-      const span = columnVerticalSpan(model.elements, el, floorMm, DEFAULT_WALL_HEIGHT_MM);
       const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
@@ -1028,28 +984,14 @@ function appendElementGeometry(
       return "handled";
     }
     case "beam": {
-      const d = sub(el.end, el.start);
-      const len = Math.hypot(d.x, d.y);
-      if (len < 1e-6) return "handled";
-      const u = { x: d.x / len, y: d.y / len };
-      const n = perp(u);
-      const halfW = 100;
-      const depth = 400;
-      const p = el.placement?.kind === "line" ? el.placement : null;
-      const startOff = p?.startOffsetMm ?? 0;
-      const endOff = p?.endOffsetMm ?? 0;
-      const vAlign = p?.vertical ?? "top";
-      const zShift = vAlign === "bottom" ? depth : vAlign === "center" ? depth / 2 : 0;
-      const zTopStart = floorMm + startOff + zShift;
-      const dz = endOff - startOff;
-      const tilt: Tilt | undefined = Math.abs(dz) > 1e-6 ? { at: el.start, rise: { x: (dz / len) * u.x, y: (dz / len) * u.y } } : undefined;
-      const outline = [
-        { x: el.start.x + n.x * halfW, y: el.start.y + n.y * halfW },
-        { x: el.end.x + n.x * halfW, y: el.end.y + n.y * halfW },
-        { x: el.end.x - n.x * halfW, y: el.end.y - n.y * halfW },
-        { x: el.start.x - n.x * halfW, y: el.start.y - n.y * halfW },
-      ];
-      appendPrism(builder, outline, [], zTopStart - depth, zTopStart, tilt, tilt);
+      // A beam with its own section is that outline swept along its line.
+      const own = beamSectionMesh(el, floorMm) ?? rolledBeamMesh(el, { elements: model.elements, floorMm });
+      if (own) {
+        appendKindSolidShape(builder, { form: "mesh", ...own, category: "structure", role: BUILDING_ROLE }, radialSegments, creaseAngleDeg);
+        return "handled";
+      }
+      const block = rectangularBeamPrism(el, { elements: model.elements, floorMm });
+      if (block) appendPrism(builder, block.outline, [], block.z0, block.z1, block.tilt0, block.tilt1);
       return "handled";
     }
     case "run_segment": {
@@ -1063,6 +1005,11 @@ function appendElementGeometry(
         }
         return "handled";
       }
+      const cut = el.branches.length && faceOpeningMesh(model.elements, el, { radialSegments, floorMm: z });
+      if (cut) {
+        appendTriMeshWithCreaseNormals(builder, Float64Array.from(cut.positions), cut.indices, creaseAngleDeg);
+        return "handled";
+      }
       const a = lift(el.start, z);
       const b = lift(el.end, z);
       const along = sub3(b, a);
@@ -1071,8 +1018,7 @@ function appendElementGeometry(
         const f = l ? model.elements[l.elementId] : undefined;
         return f?.kind === "run_fitting" && f.family !== undefined;
       });
-      const isHollowShape = el.size.shape === "rect" || el.size.shape === "oval" || el.size.shape === "round" || el.size.shape === "pipe";
-      const piece = isHollowShape && fromLibrary ? straightPiece(model.elements, el) : null;
+      const piece = fromLibrary ? straightPiece(model.elements, el) : null;
       if (piece && piece.lengthMm <= 0) return "handled";
       const s = piece ? lift(piece.start, z) : a;
       const e = piece ? lift(piece.end, z) : b;
@@ -1083,13 +1029,20 @@ function appendElementGeometry(
       return "handled";
     }
     case "run_fitting": {
+      // The part supplies the body at the skin. Its link to the run axis has no physical length.
+      if (isFaceConnection(model.elements, el)) return "non_geometric";
       const z = levelElevation(model, el.levelId);
       const center = lift(el.position, z);
       let wrote = false;
       if (el.family !== undefined) {
         const body = fittingBody(model.elements, el);
         for (const tube of body.tubes) {
-          const rings = tube.rings.map((r) => ({ ...r, center: lift(r.center, z) }));
+          // Keep the sampled edge and the cylinder it meets in the same world frame.
+          const rings = tube.rings.map((r) => ({
+            ...r,
+            center: lift(r.center, z),
+            ...(r.saddle && { saddle: { ...r.saddle, origin: lift(r.saddle.origin, z) } }),
+          }));
           for (let i = 0; i + 1 < rings.length; i++) {
             const r0 = rings[i];
             const r1 = rings[i + 1];
@@ -1123,14 +1076,16 @@ function appendElementGeometry(
       return "handled";
     }
     case "component": {
-      const height = 900;
+      // A furniture or casework height of its own, from its base; else 900 from the floor, as always.
+      const height = storedComponentHeightMm(el) ?? 900;
+      const baseMm = floorMm + componentBaseMm(el);
       const hx = el.size.x / 2;
       const hy = el.size.y / 2;
       const rad = (el.rotationDeg * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
       const rot = (dx: number, dy: number): Vec2 => ({ x: el.position.x + dx * cos - dy * sin, y: el.position.y + dx * sin + dy * cos });
-      appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], floorMm, floorMm + height);
+      appendPrism(builder, [rot(-hx, -hy), rot(hx, -hy), rot(hx, hy), rot(-hx, hy)], [], baseMm, baseMm + height);
       return "handled";
     }
     case "opening": {
@@ -1147,6 +1102,18 @@ function appendElementGeometry(
 }
 
 function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (msg: string) => void, missing: (id: ElementId) => void): BimElement[] {
+  if (scope.kind === "view") {
+    const view = model.elements[scope.viewId];
+    if (!view || view.kind !== "view" || view.deleted) {
+      warn(`View "${scope.viewId}" was not found in the model.`);
+      return [];
+    }
+    // Match the drawing's template, phase, category and individual visibility.
+    // A hidden part type is never a stand-alone body in a placed view.
+    return visibleViewLevelElements(model, view)
+      .filter((el) => el.kind !== "part_type")
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }
   if (scope.kind === "elements") {
     const seen = new Set<ElementId>();
     const out: BimElement[] = [];
@@ -1170,7 +1137,7 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
       return [];
     }
     return elementValues(model.elements)
-      .filter((el) => !("deleted" in el && el.deleted) && el.kind !== "part_type" && elementLevelId(model, el) === scope.levelId)
+      .filter((el) => !("deleted" in el && el.deleted) && el.kind !== "part_type" && levelOf(model.elements, el)?.id === scope.levelId)
       .sort((a, b) => a.id.localeCompare(b.id));
   }
   return elementValues(model.elements)
@@ -1178,11 +1145,22 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+interface SceneOptions extends ExportMeshOptions {
+  readonly separatePartMaterials?: boolean;
+  readonly doublePrecision?: boolean;
+  /** Unit of the serialized positions when the writer performs a second float32 conversion. */
+  readonly float32Unit?: ExportUnit;
+}
+
 /**
  * Extract a deterministic, high-detail 3D mesh scene for `scope` in `model`.
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
-export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions = {}): CollectedExportMeshScene {
+export function extractExportScene(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
+  return withModelPacks(model.modelId, () => extractExportSceneInScope(model, scope, options));
+}
+
+function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;
@@ -1205,26 +1183,34 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
   const materialMap = new Map<string, number>();
   const materials: ExportMaterial[] = [];
 
-  const getMaterialIndex = (el: BimElement): number => {
-    const mat = resolveMaterialForExport(model, el);
-    const existing = materialMap.get(mat.key);
+  const getMaterialIndex = (el: BimElement, ref?: string): number => {
+    const own = (ref ? (partBodyMaterial(model, el, ref) ?? materialIn(model.elements, ref)) : null) ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
+    const pane = ref === GLAZING_SURFACE && clamp01(own?.opacity ?? 1, 1) >= 0.99;
+    const mat = pane ? null : own;
+    const fallback = mat ? undefined : pane ? GLAZING_MATERIAL : fallbackMaterial(model, el);
+    const id = mat ? `mat:${mat.id}` : fallback!.id;
+    const existing = materialMap.get(id);
     if (existing !== undefined) return existing;
     const idx = materials.length;
-    materialMap.set(mat.key, idx);
-    materials.push({
-      id: mat.key,
-      name: mat.name,
-      baseColorFactor: mat.baseColorFactor,
-      hexColor: mat.hexColor,
-      metallicFactor: mat.metallicFactor,
-      roughnessFactor: mat.roughnessFactor,
-      doubleSided: mat.doubleSided,
-      alphaMode: mat.alphaMode,
-    });
+    materialMap.set(id, idx);
+    if (mat) {
+      const alpha = clamp01(mat.opacity ?? 1, 1);
+      materials.push({
+        id, name: mat.name, hexColor: mat.color,
+        baseColorFactor: [...hexToLinearRgb(mat.color), alpha],
+        metallicFactor: clamp01(mat.metalness ?? 0, 0),
+        roughnessFactor: clamp01(mat.roughness ?? 0.8, 0.8),
+        doubleSided: false,
+        alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
+        ...emissionOf(mat),
+      });
+    } else {
+      materials.push(fallback!);
+    }
     return idx;
   };
 
-  const nodes: ExportMeshNode[] = [];
+  const nodes: WorldMeshNode[] = [];
   const included = meshIdSample();
   let typeDefinitions = 0;
   let skippedPlanned = 0;
@@ -1238,10 +1224,14 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
   let maxY = -Infinity;
   let maxZ = -Infinity;
 
+  const view = scope.kind === "view" ? model.elements[scope.viewId] : undefined;
+  const standing = view?.kind === "view" ? organizationStanding(model, view) : undefined;
   for (const el of selected) {
-    const builder = new MeshBuilder();
-    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
-    const built = builder.build();
+    const oneFinish = (el.kind === "part" || el.kind === "part_type") && instanceMaterial(model, el) !== null;
+    const split = options.separatePartMaterials === true && !oneFinish;
+    const builder = new MeshBuilder(split);
+    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, standing);
+    const built = builder.build(ref => getMaterialIndex(el, ref));
     if (!built) {
       if (outcome === "planned") {
         skippedPlanned += 1;
@@ -1262,7 +1252,6 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
     }
     included.add(el.id);
     if (el.kind === "part_type") typeDefinitions += 1;
-    const materialIndex = getMaterialIndex(el);
     for (let i = 0; i < built.positions.length; i += 3) {
       const x = built.positions[i] ?? 0;
       const y = built.positions[i + 1] ?? 0;
@@ -1278,10 +1267,7 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
       id: el.id,
       name: elementDisplayName(model, el),
       kind: el.kind,
-      materialIndex,
-      positions: built.positions,
-      normals: built.normals,
-      indices: built.indices,
+      ...built,
     });
   }
 
@@ -1305,7 +1291,6 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
       ? options.centerAtOrigin
       : scope.kind === "elements" && (nodes.length === 1 || hasPartType);
 
-  let finalNodes = nodes;
   let boundsMm: ExportMeshScene["boundsMm"] =
     nodes.length > 0 && Number.isFinite(minX)
       ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
@@ -1317,20 +1302,32 @@ export function extractExportScene(model: ModelState, scope: ExportScope, option
     const cy = (boundsMm.min[1] + boundsMm.max[1]) / 2;
     const cz = boundsMm.min[2];
     originMm = [cx, cy, cz];
-    finalNodes = nodes.map((node) => {
-      const shifted = new Float32Array(node.positions.length);
-      for (let i = 0; i < node.positions.length; i += 3) {
-        shifted[i] = (node.positions[i] ?? 0) - cx;
-        shifted[i + 1] = (node.positions[i + 1] ?? 0) - cy;
-        shifted[i + 2] = (node.positions[i + 2] ?? 0) - cz;
-      }
-      return { ...node, positions: shifted };
-    });
     boundsMm = {
       min: [boundsMm.min[0] - cx, boundsMm.min[1] - cy, 0],
       max: [boundsMm.max[0] - cx, boundsMm.max[1] - cy, boundsMm.max[2] - cz],
     };
   }
+
+  // Float32 has 23 fraction bits. The first spacing greater than a millimetre
+  // occurs at 2^24 mm in the scene, but already at 2^14 m in a GLB.
+  const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];
+  const limitMm = Math.min(2 ** 24, 2 ** (24 + Math.floor(Math.log2(scale))) / scale);
+  if (!options.doublePrecision && boundsMm && [...boundsMm.min, ...boundsMm.max].some(n => Math.abs(n) >= limitMm)) {
+    warn("Large coordinates can lose millimetre detail in single-precision geometry. Set centerAtOrigin and retain the mesh origin for placement.");
+  }
+  const [ox, oy, oz] = originMm ?? [0, 0, 0];
+  const Positions = options.doublePrecision ? Float64Array : Float32Array;
+  const finalNodes: ExportMeshNode[] = nodes.map(node => {
+    const src = node.positions;
+    if (!shouldCenter) return { ...node, positions: new Positions(src) };
+    const positions = new Positions(src.length);
+    for (let i = 0; i < src.length; i += 3) {
+      positions[i] = src[i]! - ox;
+      positions[i + 1] = src[i + 1]! - oy;
+      positions[i + 2] = src[i + 2]! - oz;
+    }
+    return { ...node, positions };
+  });
 
   let triangleCount = 0;
   let vertexCount = 0;

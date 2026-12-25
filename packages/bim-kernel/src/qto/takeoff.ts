@@ -6,28 +6,34 @@ import { elementValues } from "../store";
 import type { BimElement } from "../types";
 import { constructionStageIdOf, qtoGroupOf, type QtoGroup } from "./group";
 import { hostIdOf } from "./hosted";
-import { measureElement } from "./measure";
+import { measureClassOf, measureElement } from "./measure";
 import type { MeasureDef } from "./types";
 
 /**
  * The model's takeoff: every measured quantity totalled by classification
- * code (or type, or class), size, construction stage and type. Built once per
- * element record and code system, then carried to the next revision by
+ * code (or type, or class), size, construction stage, type and system. Built
+ * once per element record and code system, then carried to the next revision by
  * re-measuring only the changed elements, the hosts they name and, when a
- * type changed, its instances; totals move by the difference. This is what a
- * takeoff schedule summarises and what a price source multiplies (in the
+ * type or system changed, its instances; totals move by the difference. This is
+ * what a takeoff schedule summarises and what a price source multiplies (in the
  * reader's process only, `cost/price.ts`).
  */
 
 type Elements = Readonly<Record<string, BimElement>>;
 
 export interface TakeoffTotal {
-  /** Stable key of the line: group, size, stage, type and measure. */
+  /** Stable key of the line: group, size, stage, type, measure, optional system and (when requested) class. */
   readonly key: string;
   readonly group: QtoGroup;
+  /** Element class id resolved for this line, or null when unclassed. */
+  readonly classId: string | null;
   readonly sizeGroup: string | null;
   readonly stageId: string | null;
   readonly typeId: string | null;
+  /** System record id when the measured elements belong to a system, else null. */
+  readonly systemId: string | null;
+  /** System kind read from the referenced system record, else null. */
+  readonly systemKind: string | null;
   readonly measure: MeasureDef;
   /** SI, in `measure.unit`. */
   readonly value: number;
@@ -76,21 +82,45 @@ function typeIdOf(el: BimElement): string | null {
   return typeof t === "string" && t !== "" ? t : null;
 }
 
+function systemIdOf(el: BimElement): string | null {
+  if (!("systemId" in el)) return null;
+  const s: unknown = el.systemId;
+  return typeof s === "string" && s !== "" ? s : null;
+}
+
+function systemKindOf(elements: Elements, systemId: string | null): string | null {
+  if (systemId === null) return null;
+  const sys = elements[systemId];
+  if (!sys || !("systemKind" in sys)) return null;
+  const k: unknown = sys.systemKind;
+  return typeof k === "string" && k !== "" ? k : null;
+}
+
+function hasSystemKind(el: BimElement | undefined): boolean {
+  return el !== undefined && "systemKind" in el;
+}
+
 function contribute(elements: Elements, el: BimElement, set: PackSet, system: string | undefined): Contribution | null {
   const m = measureElement(elements, el, set);
   if (!m) return null;
   const group = qtoGroupOf(elements, el, system);
+  const classId = measureClassOf(elements, el);
   const stageId = constructionStageIdOf(el);
   const typeId = typeIdOf(el);
+  const systemId = systemIdOf(el);
+  const systemKind = systemKindOf(elements, systemId);
   const lineKeys: string[] = [];
   const lines: Omit<TakeoffTotal, "elementCount">[] = [];
   for (const ruleDef of m.rule.measures) {
     const value = m.values[ruleDef.key];
     if (value === undefined) continue;
     const measure = ruleDef;
-    const key = [group.key, m.sizeGroup ?? "", stageId ?? "", typeId ?? "", ruleDef.key].join("\u0000");
+    const key =
+      systemId !== null
+        ? [group.key, m.sizeGroup ?? "", stageId ?? "", typeId ?? "", ruleDef.key, systemId].join("\u0000")
+        : [group.key, m.sizeGroup ?? "", stageId ?? "", typeId ?? "", ruleDef.key].join("\u0000");
     lineKeys.push(key);
-    lines.push({ key, group, sizeGroup: m.sizeGroup, stageId, typeId, measure, value });
+    lines.push({ key, group, classId, sizeGroup: m.sizeGroup, stageId, typeId, systemId, systemKind, measure, value });
   }
   return lines.length === 0 ? null : { lineKeys, lines };
 }
@@ -102,7 +132,17 @@ function apply(totals: Map<string, TakeoffTotal>, c: Contribution | null, sign: 
     const value = (prior?.value ?? 0) + sign * line.value;
     const elementCount = (prior?.elementCount ?? 0) + sign;
     if (elementCount <= 0) totals.delete(line.key);
-    else totals.set(line.key, { ...(prior ?? line), group: sign > 0 ? line.group : (prior?.group ?? line.group), measure: line.measure, value, elementCount });
+    else {
+      totals.set(line.key, {
+        ...(prior ?? line),
+        group: sign > 0 ? line.group : (prior?.group ?? line.group),
+        classId: sign > 0 ? line.classId : (prior?.classId ?? line.classId),
+        systemKind: sign > 0 ? line.systemKind : (prior?.systemKind ?? line.systemKind),
+        measure: line.measure,
+        value,
+        elementCount,
+      });
+    }
   }
 }
 
@@ -131,6 +171,11 @@ function dirtyIds(from: Elements, to: Elements, changedIds: readonly string[]): 
       for (const inst of instancesOfType(to, id)) dirty.add(inst.id);
       for (const inst of instancesOfType(from, id)) dirty.add(inst.id);
     }
+    if (hasSystemKind(from[id]) || hasSystemKind(to[id])) {
+      // A system record edit reaches every element assigned to that system.
+      for (const el of elementValues(to)) if (systemIdOf(el) === id) dirty.add(el.id);
+      for (const el of elementValues(from)) if (systemIdOf(el) === id) dirty.add(el.id);
+    }
   }
   return dirty;
 }
@@ -155,9 +200,37 @@ function systemKey(system: string | undefined): string {
   return system ?? "";
 }
 
+interface TakeoffOptions {
+  readonly system?: string;
+  /** Keep contributors of different classes separate for these codes in the selected system. */
+  readonly splitByClass?: ReadonlySet<string>;
+}
+
+function splitContribution(c: Contribution | null, codes: ReadonlySet<string> | undefined): Contribution | null {
+  const code = c?.lines[0]?.group.classification?.code;
+  if (!c || code === undefined || !codes?.has(code)) return c;
+  const lines = c.lines.map((l) => ({ ...l, key: `${l.key}\u0000class\u0000${l.classId ?? ""}` }));
+  return { lines, lineKeys: lines.map((l) => l.key) };
+}
+
 /** The takeoff totals of a model record in the set in force. `system`: group codes from this classification system; absent, each element's first code. */
-export function takeoffTotals(elements: Elements, options: { readonly system?: string } = {}): readonly TakeoffTotal[] {
-  return [...indexFor(elements, options.system).totals.values()];
+export function takeoffTotals(elements: Elements, options: TakeoffOptions = {}): readonly TakeoffTotal[] {
+  const index = indexFor(elements, options.system);
+  const codes = options.splitByClass;
+  if (!codes?.size) return [...index.totals.values()];
+  // Reuse the measured contributions. A class filter in one book must not change the shared totals.
+  const totals = new Map(index.totals);
+  for (const [key, line] of totals) {
+    const c = line.group.classification;
+    if (c && codes.has(c.code)) totals.delete(key);
+  }
+  if (totals.size === index.totals.size) return [...totals.values()];
+  const contributions = index.lines.parent ? fold(index.lines).own : index.lines.own;
+  for (const c of contributions.values()) {
+    const split = splitContribution(c, codes);
+    if (split !== c) apply(totals, split, 1);
+  }
+  return [...totals.values()];
 }
 
 function indexFor(elements: Elements, system?: string): TakeoffIndex {
@@ -174,6 +247,17 @@ function indexFor(elements: Elements, system?: string): TakeoffIndex {
     bySystem.set(k, index);
   }
   return index;
+}
+
+/** What one element adds to each takeoff line, in the same grouping as `takeoffTotals`. Empty when it isn't measured. */
+export function takeoffElementLines(elements: Elements, elementId: string, options: TakeoffOptions = {}): readonly Omit<TakeoffTotal, "elementCount">[] {
+  return splitContribution(contributionOf(indexFor(elements, options.system).lines, elementId), options.splitByClass)?.lines ?? [];
+}
+
+/** Look up one measured line for a named contributor without materializing
+ * the reverse list for every takeoff line in the model. */
+export function takeoffContribution(elements: Elements, elementId: string, key: string, options: TakeoffOptions = {}) {
+  return takeoffElementLines(elements, elementId, options).find((line) => line.key === key);
 }
 
 /** Requested evidence only: materialize the contributors without adding work to ordinary schedule reads. */

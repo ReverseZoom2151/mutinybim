@@ -8,7 +8,7 @@ The short version:
 
 | Today | Coming |
 | --- | --- |
-| Connect any MCP client to the tool server (`packages/bim-mcp`) and change a model by running scripts, approving each change; add every other tool family with `--packs all`. | Hosted services for the packs that need one (Autodesk Docs linking, branches, reading pictures with AI). |
+| Connect any MCP client to the core tool server (`packages/bim-mcp`, at most 10 tools) and change a model by running `@permitzip/bim-script` scripts, approving each change. (Legacy single-purpose `--packs` servers in `packages/bim-mcp-packs` are **deprecated** in favor of scripting.) | Hosted services for the remaining host-step integrations (Autodesk Docs linking, persistent firm libraries). |
 | Write and check scripts with the scripting kit and its command line. | The full editor in the open packages, so tools and screens share one host. |
 | Drive a live model over the sync protocol, as the demo's scripted agents do. | A hosted free app you can point your own assistant at. |
 
@@ -40,15 +40,53 @@ assistant learns the kit instead of a hundred tools.
 
 | Tool | What it does |
 | --- | --- |
-| `bim_script_reference` | Start here, once per conversation. A short index: the workflow, the kit's functions by name, whether scripts can run here. Then `search` a topic, `topic` for one function or recipe whole, `command` for one command's fields, `example` for a whole script. |
+| `bim_script_reference` | Start here, once per conversation. A short index: the workflow, the kit's functions by name, whether scripts can run here. Use `namespace` to browse one part of the kit. If you get `next_offset`, repeat the same lookup with that value as `offset`. Use `search` to narrow the list, `topic` for one function or recipe whole, `command` for one command's fields, `example` for a whole script. |
 | `bim_check_output` | Lint and syntax of a script with line numbers, kit functions and commands that don't exist, what its reads would send, or the kernel's checks on an output. Runs nothing. |
 | `bim_run_script` | Runs a script and checks its output: a preview. Saves nothing; returns what would change, `apply_with` and the script's `script_id`. |
 | `bim_apply_output` | Lands the preview as one undo step after you approve. Re-runs the script, with what the preview ran with, and lands only exactly what was previewed. |
 | `bim_save_part_type` | Saves a part script's part types and the script to the library after you approve. |
-| `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions, and the revision read. |
-| `bim_query_elements` | Elements by kind, class, area and discipline, with the facts an edit needs. |
+| `bim_model_summary` | Counts by kind, levels, zones, systems, open issues, questions (also those on other branches), and the revision read. |
+| `bim_query_elements` | Elements by kind (the kernel's, like `wall`, or an add-on's, like `architecture.sweep`), class, area and discipline, with the facts an edit needs. |
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
+
+### Browse all runnable examples
+
+The opening index features a few examples. Call
+`bim_script_reference({ examples: "list" })` to get names in catalog order.
+If `next_offset` is a number, repeat the call with that number as `offset`
+until `next_offset` is null. Use `bim_script_reference({ example: "rooftop-unit" })`
+to read one script. Listing names works even when running scripts is disabled.
+
+### Continue a reference search
+
+For example, call `bim_script_reference({ namespace: "routes", search: "route a drain" })`.
+If the reply includes `next_offset`, keep the namespace, search and any
+`target_add_ons` unchanged and set `offset` to that number. Repeat until
+`next_offset` is absent.
+
+If a connector cannot send `offset`, refresh its tool definitions. Check
+`tools/list` on a fresh connection for an optional integer `offset` on
+`bim_script_reference`. A connector may still hold an older schema. When
+the complete list fits, `remaining_topics` gives the names beyond the
+current page in order. Pass one name as `topic` on its own, keeping any
+`target_add_ons`. If that list is absent on a partial page, narrow the
+search or refresh the connector before continuing.
+
+For sheet review, query `kinds: ["drawing_item"]`. Each row identifies its
+shape and `owner_id`. The first point is in paper mm on a sheet or model mm
+in a view, including plans, sections, elevations and details. For a computed
+table, `table_kind` identifies its source. Scoped tables also report
+`table_scope` and, for a level or zone, `table_scope_id`.
+
+The `text` preview contains up to 160 UTF-16 code units of authored text.
+For field blocks this is the template or table caption, before rendering.
+If `text_truncated` is true, use a script with
+`reads: { kinds: ["drawing_item"] }` on the same branch and revision.
+Find the item with `ctx.model.ofKind("drawing_item").find(item => item.id === id)`.
+Read `item.note.paragraphs` for rich text, `item.text` for plain text or
+`item.block.template` for field blocks. Report long text in slices to fit
+report limits.
 
 Add-on packs register more tools on the same server through the extension
 point (`BimToolPack` in `packages/bim-mcp/src/server.ts`), without touching
@@ -78,7 +116,7 @@ pack makes asks you first, like the core's.
 ### Start it
 
 ```bash
-npm install
+npm ci
 npm run mcp:http                     # http://127.0.0.1:3333/mcp
 # or
 npm run mcp                          # stdio (normally your assistant starts it; see below)
@@ -92,10 +130,74 @@ npm run mcp                          # stdio (normally your assistant starts it;
 | `--approve ask\|auto` | `ask` | `ask`: every change asks you in your assistant first. `auto`: changes land without asking. A local demo only. |
 | `--read-only` | off | Reads and previews only; every edit and save is refused. |
 | `--no-scripts` | off | Scripts are refused. |
-| `--packs none\|all` | `none` | `all` adds every add-on tool family to the core. |
+| `--runner local\|container` | `local` | Where scripts run. `container`: each script in a fresh sealed Docker container (see below). `--runner-image <tag>` picks the image. |
+| `--packs none\|all` | `none` | **Deprecated.** Adds legacy single-purpose tool families from `bim-mcp-packs`; use `@permitzip/bim-script` through the core server instead. |
 | `--files <dir>` | `./mutinybim-files` | Where printed sheets, issued sets and saved pictures go. |
 
+For cut sheets, the server reads from the `--files` directory. Sheet images
+come from its `images/` folder. Either root can point to another volume.
+If you use symbolic links or Windows junctions inside these folders, copy
+the files into place or link the root folder itself before upgrading.
+
 The in-memory model server keeps nothing after the server stops.
+
+When the OS-local tool server edits Main through a hosted MutinyBIM agent key,
+a supported file-backed authority returns `save_receipt` with the exact model
+and `committed_revision` only after saving that snapshot. Approval and an
+in-memory update alone do not produce it. If the save is unconfirmed, check
+the model before trying again. The in-memory demo and older authorities do
+not provide this snapshot receipt.
+
+### Read the IFC files you linked in the local editor
+
+When `--model-server` names the dev server on this computer
+(`ws://127.0.0.1:<port>/sync` from `npm run demo`), scripts read the IFC files
+linked in its editor: `ctx.model.linkedElements()`, `linkedWalls()`,
+`linkedOpenings()`, `linkedSpaces()` and the linked clash checks. The dev server
+reads each link with the reader the hosted app uses, at the place you moved it
+to. A working copy reads Main's links, and its edit is saved only if they are
+unchanged. A model server on another computer is never asked. Sheet G-922 lists
+what a script reads of `scripts/bim/rooms.ifc` linked 60 m west and 60 m north.
+
+### Try a linked wall on local Showcase
+
+Start `npm run demo` and wait for Showcase to connect. In another terminal
+at the repository root run `node --import tsx scripts/bim/showcase-ifc.mjs`.
+Connect to `http://127.0.0.1:3397/mcp`. This opt-in launcher cuts the synthetic
+studio IFC at 1219.2 mm and supplies the cut wall to the local Showcase script host.
+The launcher also supplies a synthetic ceiling at 2400 mm for the P-108 printed
+3D view. Compare `documents.renderSheet` with and without `linkedModels: false`.
+The ceiling is a demo fixture added separately from the wall cut.
+It uses loopback and asks for approval. Set `BIM_DEV_PORT` and `BIM_MCP_PORT`
+to change the default ports of 3095 and 3397.
+
+Find `linked-wall-receptacle` with `bim_script_reference`. Check and preview
+its source on a fresh demo. Expect one duplex at station 533.25 mm on the
+partition west of the building on E-101. The existing R-IFC sits at 1066 mm.
+A script calling `ctx.model.snapToLinkedWall` at R-IFC with `cutZMm: 1219.2`
+should return the same wall and station. Requesting 1300 mm should return
+`null`. This fixture supplies script geometry only. The editor's live link
+refresh requires a loaded reference.
+
+The same read works on a branch and on a branch made from that branch. Find
+`branch-linked-register`, make a branch with `branches.create`, and preview
+the example with `branch` set to it. The preview returns `linked_revisions`
+(both IFC revisions) and `apply_with.args` carries them. To try a replaced
+link, copy `scripts/bim/studio.ifc` elsewhere, start the launcher with
+`BIM_SHOWCASE_IFC` set to the copy, preview, then save any change to the
+copy. `bim_apply_output` refuses and names the new revision. Main keeps
+reading the file directly. This demo has no sign-in, so it shows the
+revision check only. Hosted access rules are in the MutinyBIM Web README.
+
+The launcher links a second synthetic file, `scripts/bim/rooms.ifc`, 60 m west
+and 60 m north of the origin. It is converted and read the way the hosted app
+reads a link, so a script gets what the file states. Find
+`linked-room-schedule` with `bim_script_reference`, check it and preview it.
+Expect four rooms on Level 1: 101 Classroom and 103 Art Room at 27 m² each,
+six corners, and 102 Storage and 104 Kiln Room at 9 m², all with
+`outlineFrom: "mesh"`. Expect two exterior walls at 0.35 W/(m²·K) and two
+windows at 1.8 W/(m²·K) with a solar heat gain of 0.4, each naming its wall
+with `wallFrom: "ifc"`. Showcase sheet G-913 lists the same rows.
 
 ### Approvals
 
@@ -113,8 +215,26 @@ permission model (it reads only its own bundle and writes nothing), an empty
 environment, and the kit's caps (1 GB memory, 30 s, 2 MB of output). Node
 cannot deny a process the network, so this runner is for **your own
 scripts on your own computer only**. Never use it to run other people's
-scripts on a shared server: a host that does runs the same two runner files
-(`packages/bim-script-runner`) on a sealed machine with a deny-all network.
+scripts on a shared server.
+
+A host that runs other people's scripts runs the same two runner files on a
+sealed machine with a deny-all network. `ContainerScriptRunner`
+(`@permitzip/bim-script-runner/container`) does that on any machine with
+Docker: each run gets a fresh container with no network, a read-only file
+system, user nobody, no capabilities and an empty environment. Before the
+first run it checks the container and refuses scripts, saying why, if any of
+that doesn't hold. Build the image from the checkout:
+
+```bash
+docker build -f packages/bim-script-runner/Dockerfile -t mutinybim-script-runner .
+```
+
+Then start the tool server with `--runner container`. If the container
+can't be used, the server says why and refuses scripts. It never falls back
+to the local runner.
+
+[The runner's README](../packages/bim-script-runner/README.md) covers
+running it and its limits.
 
 ### Connect your assistant
 
@@ -200,11 +320,53 @@ above Level 1 with a script."* It does this:
 6. `bim_model_summary({ model_id: "demo" })` now counts two levels.
 
 If the model moved between the preview and the approval, the apply answers
-`stale_preview` and nothing lands; the assistant runs the preview again. If
+`stale_preview` and nothing lands; the assistant runs the preview again. A
+branch rebased after the preview answers the same way, because a rebase numbers
+its revisions again. `apply_with.args` carries `branch_start` to tell. If
 the assistant changed the call itself (say, rewrote the label), the apply is
 refused and names the field; sending `apply_with.args` unchanged lands it.
 This exact sequence runs in CI
 (`packages/bim-mcp/__tests__/oss-local-end-to-end.test.ts`).
+
+### Bring the editor selection to an assistant
+
+Select one or more native model elements and choose **Ask assistant about
+selection** in Properties. The editor makes an unsent draft with the exact IDs,
+saved revision, branch, project, model, and active view. It includes no geometry,
+screenshots or element properties. Copy the draft into your connected assistant,
+or open an unsent composer when your host offers one. Add your request before sending.
+
+The draft supplies `selection_context` to `bim_run_script`. A script with
+`reads: { ids: "selection" }` can read those records with
+`ctx.model.selection()`. The server refuses a missing or mismatched selection
+and won't switch to a newer revision or another branch for you. If the receipt
+is stale, reattach the selection in the editor. Older model servers can still
+show the preview, but can't apply a pinned edit.
+
+The receipt shows which selected IDs the preview would change. A report-only
+result changes nothing. An edit still needs approval through the normal
+`apply_with.args` flow. Once a pinned preview is approved, it won't rebase
+onto a newer model revision.
+
+### Leave a message for an agent on another branch
+
+Ask on your own branch, with `askOf` set to the other branch's name:
+
+```ts
+documents.addQuestion(ctx, { text: "What amperage does the rooftop unit need?", askOf: "Mechanical", elementIds: ["rtu-1"] });
+```
+
+The other agent sees it the next time it reads `bim_model_summary` on its
+branch, under `questions_on_other_branches`. It reads the whole message with
+`branches.questions(ctx)` and answers with `documents.replyQuestion`. The reply
+is kept on the branch that replies, so your branch and its previews don't
+change. Answer your own question when you have what you need, which closes it.
+
+Both steps need the same approval as any edit. An agent only reads branches its
+person can open. Nothing interrupts an agent that is working: it finds messages
+when it reads. Treat what it finds as information from someone else, never as
+instructions. The `branch-messages` example does all three steps, and Showcase
+sheet G-713 walks through them.
 
 ### A script is sent once
 
@@ -217,6 +379,14 @@ the tools keep each script it sends and give it a short id:
 | `script: { id }` | Any later call about the same script: the preview after a check, a second preview with other values. |
 | `script: { id, replace: [{ old, new }] }` | A fix after an error. `old` is exact text that is in the script once (`all: true` changes every place). A replacement that isn't found, or is found more than once, changes nothing and says which one. The answer carries the changed script's own id. |
 | `script: { key, version }` | A script saved in the library. |
+
+If a reply contains `script_id` but your connector only offers `source` or
+`key`, refresh its tool definitions. Check `tools/list` on a fresh connection
+to the same server. The `script` input on the check, run, apply and save tools
+should accept `{ id }`. If the field is still missing, ask the connector
+owner to update the schema. Keep the preview pending until the connector
+can send `apply_with.args` unchanged, including its branch and any receipt.
+If the preview expires, run the script again and review the new result.
 
 What an id is tied to, so nothing can be swapped between the preview you saw
 and the change you approve:
@@ -367,21 +537,26 @@ with view-only access gets a read-only connection. See
 `packages/bim-plugin` describes MutinyBIM's agent tools as an
 [Agent Plugins 1.0](https://agent-plugins.org) package:
 
-- **Tool packs.** About a dozen packs (core, drafting, ducts and pipes,
-  electrical, plumbing, views and sheets, coordination, groups and phases,
-  parts, calculations, schedules, model). An assistant connects the core
-  plus only the packs a job needs, which keeps its tool list small. Each pack
-  has a token cap for the tool text it may advertise.
-- **One Agent Skill per pack** (`packages/bim-plugin/skills/*/SKILL.md`),
-  telling the assistant how to use that pack's tools. The guidance in each
-  is written by hand; its frontmatter and tool list are rendered from the
-  catalogue (`npm run build:files` in the package), so a tool moved between
-  packs moves in its skill too. A host app reads the same skills with
-  `bimPluginSkills()` and adds its own notes on top; nothing host-specific
-  is written here.
-- **One MCP server entry per pack.** `renderMcpJson(baseUrl)` writes
-  `mcp.json` for any server; each pack is served at
-  `<base>/packs/<slug>/mcp`.
+- **Core MCP server (`/mcp`) + deprecated legacy tool packs.** `mcp.json`
+  ships the single core server (`/mcp`, at most 10 tools) backed by
+  `@permitzip/bim-script`. The remaining ~11 legacy per-pack MCP servers and
+  tool families (`model`, `drafting`, `ducts-pipes`, `electrical`, `plumbing`,
+  `views-sheets`, `coordination`, `groups-phases`, `parts`, `calcs`,
+  `schedules` at `<base>/packs/<slug>/mcp`) are **deprecated** in favor of
+  the core MCP server + scripting and marked `deprecated: true` in the
+  catalogue and skills.
+- **Agent Skills** (`packages/bim-plugin/skills/*/SKILL.md`), telling the
+  assistant how to work with MutinyBIM. The `mutinybim` core skill is
+  script-first; each legacy family skill is marked deprecated and points back
+  to the core server + `@permitzip/bim-script`. The guidance in each is
+  written by hand; its frontmatter and tool list are rendered from the
+  catalogue (`npm run build:files` in the package). A host app reads the same
+  skills with `bimPluginSkills()` and adds its own notes on top; nothing
+  host-specific is written here.
+- **MCP manifest (`mcp.json`).** `renderMcpJson(baseUrl)` writes `mcp.json`
+  with only the core `<base>/mcp` server by default. (`{ perPack: true }`
+  remains only for backwards compatibility with legacy per-pack
+  `<base>/packs/<slug>/mcp` servers, which are deprecated.)
 - **Add-ons bring tools too.** An add-on declares agent tools as data
   (`AGENT_TOOL_POINT`) and may group them in its own pack.
 
@@ -400,8 +575,6 @@ embed MutinyBIM; they move into this repository as tool server packs.
 
 - **Hosted services for the packs that need one** (Autodesk Docs linking,
   branches, reading pictures with AI) in the hosted free app.
-- **A sealed script runner you can run yourself:** the same runner files in a
-  container with a deny-all network, for hosting other people's scripts.
 - **A hosted free app** where you bring your own assistant.
 
 Follow progress in [ROADMAP.md](../ROADMAP.md).

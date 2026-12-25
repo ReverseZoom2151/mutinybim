@@ -12,16 +12,40 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.pipe`](#routespipe): A pipe size: nominal diameter and material.
 - [`routes.atConnector`](#routesatconnector): A route end at a placed part's connector (equipment, a fixture, a device).
 - [`routes.atRunEnd`](#routesatrunend): A route end at an open end of a run (continue a duct or pipe).
-- [`routes.along`](#routesalong): A duct or pipe run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap).
-- [`routes.branch`](#routesbranch): A branch off a trunk: the kernel places the tap, tee or wye where it leaves.
+- [`routes.openRect`](#routesopenrect): An open rectangular section with explicit wall thickness.
+- [`routes.assignServiceRuns`](#routesassignserviceruns): Assign or replace the physical run segments of a service link, such as a feeder's conduit.
+- [`routes.catalogKey`](#routescatalogkey): Compare service catalog names and marks the way the model does.
+- [`routes.serviceDesign`](#routesservicedesign): Read a service link's current design for its active adapter.
+- [`routes.tracePath`](#routestracepath): Trace a physical conductor path through 1–128 ordered rigid segments and smooth bends on one level and system.
+- [`routes.setSupport`](#routessetsupport): Attach a support declaration to one straight run on the same level.
+- [`routes.supportedRun`](#routessupportedrun): Read the declared segment id on a support part, or null.
+- [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
+- [`routes.reviewSelection`](#routesreviewselection): Review native route connections.
+- [`routes.along`](#routesalong): A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it.
+- [`routes.conduit`](#routesconduit): A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`).
+- [`routes.ductBank`](#routesductbank): A duct bank: `rows` x `columns` conduits of one size at `spacing` centre to centre, routed side by side along a level centreline at `height` (negative: below grade).
+- [`routes.branch`](#routesbranch): A perpendicular drag_run with reroute leaves straight duct between a fixed tap and the new elbow.
+- [`routes.hostedOn`](#routeshostedon): Which fittings are on a pipe or duct: the fittings hosted on a straight piece of a run (branch tees and wyes, valves, cleanouts), in order from its start: id, family, label, `stationMm` along the piece, and each opening (`port`) with what it is joined to.
+- [`routes.section`](#routessection): Which way a duct's cross-section lies: a straight piece's `size`, whether it is `plumb` (a riser or a drop), and the unit directions of its width (`widthAxis`) and height (`heightAxis`) on the model's axes, as 3D, plan, sections, clash checks and exports all draw it.
+- [`routes.resize`](#routesresize): Give straight pieces of a duct or pipe run a new size in one edit (`resize_stretch`): elbows between them follow and a transition goes where a neighbour keeps its size.
+- [`routes.trimExtend`](#routestrimextend): Trim or extend pipe, duct, or conduit runs cleanly. `mode: "corner"` joins two co-planar runs at their exact 2D centerline intersection with a single elbow (or a branch takeoff when one aims into the interior of the other); `mode: "single" | "multiple"` trims or extends target open ends to meet `primaryId` (a run segment, wall, grid line, or reference plane). `mode: "axis"` trims or extends `primaryId` along its own axis, the trim a vertical run (riser, stack, VTR) takes: give `toHeight` (height above its level), `by` (positive extends, negative trims) or `toFitting` (a takeoff hosted on it), and `end` (`top` / `bottom`, `start` / `end`; absent: the capped end, else the open one).
+- [`routes.capEnd`](#routescapend): Cap an open end of a straight duct, pipe or conduit piece already in the model, where it is: a riser's foot left open after its branch was rerouted, say.
+- [`routes.slope`](#routesslope): Grade level pipe already drawn, in place (`set_slope`, one per piece): a vent header drawn level, which has to drain back to the drainage pipe by gravity (IPC 905.2), or a drain re-sloped.
+- [`routes.align`](#routesalign): Align parallel run segments, parts, or walls to a reference element's centerline (`axis: "center"`, default), X/Y coordinate (`"x" | "y"`), or elevation (`"elevation"`).
+- [`routes.continueToSide`](#routescontinuetoside): Continues an existing open end toward the side of another run with a takeoff.
+- [`routes.riser`](#routesriser): Collects everything that belongs to a riser from any one piece of it: the plumb pieces on every level, fittings in line between them, the takeoffs hosted on them and the open stubs that hang on it alone.
+- [`routes.moveRiser`](#routesmoveriser): Moves a whole riser in plan (`to` a point or `by` a distance) with one `move_elements`: its plumb pieces on every level, takeoffs and open stubs go together.
+- [`routes.changeHeight`](#routeschangeheight): Raises or lowers a connected duct or pipe network together with its fittings, taps and terminal parts in one undo step (#1377): a supply tree dropped under a bulkhead.
 - [`routes.removeBranch`](#routesremovebranch): Cleanly removes a routed branch — its segments, elbows/transitions/caps, and its hosted trunk takeoff (`tap`, `tee`, or `wye`) — while leaving the trunk intact and freeing connected part connectors.
-- [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.
+- [`routes.deleteRun`](#routesdeleterun): Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings. `prefix` is a run's id, the part before -s1 and -f1: for cd-1a-dis-s1 and cd-1a-dis-f1 pass `{ prefix: "cd-1a-dis" }` (a trailing hyphen is fine); when nothing matches, the refusal names the runs whose pieces start that way.
 - [`routes.drop`](#routesdrop): The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.
-- [`routes.connectInto`](#routesconnectinto): Connects open ends (fixture connectors, run ends) into a run or the nearest one, with the system's fittings and slope.
+- [`routes.connectInto`](#routesconnectinto): Connects open ends (fixture connectors, pump discharges, run ends) into a run with the system's fittings and slope.
 - [`routes.legalAngles`](#routeslegalangles): Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
 - [`routes.planLRoute`](#routesplanlroute): Computes a clean in-plane orthogonal route (1 straight leg, 2-leg L-bend, or 3-leg Z-jog) between two plan points, optionally honoring connector exit/entry directions.
 - [`routes.setSystemGraphics`](#routessetsystemgraphics): Overrides a system's colour, line pattern, line weight, or repeating inline service code ("CW", "SAN", "G"; "" hides the code, null resets to default).
+- [`routes.reachableFrom`](#routesreachablefrom): Every part, segment and fitting reachable from `seeds`, and the segments and fittings (of `system`, when given) none of them reaches.
 - [`routes.fittingTypes`](#routesfittingtypes): The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints.
+- [`routes.fittingSlots`](#routesfittingslots): The `fittings` slots a route of `domain` on a system of `systemKind` fills, so `routes.along`, `routes.branch` and `routes.drop` name one the kernel will use.
 
 ## routes.rect
 
@@ -36,7 +60,7 @@ Topics: duct, rectangular, size
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -62,7 +86,7 @@ Topics: duct, round, size
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -88,7 +112,7 @@ Topics: duct, oval, size
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -109,12 +133,12 @@ A pipe size: nominal diameter and material.
 pipe(nominal: Measure, material: PipeMaterial): RunSize
 ```
 
-Topics: pipe, piping, size, water
+Topics: pipe size, pipe, piping, size, water
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -140,7 +164,7 @@ Topics: connect, equipment, connector, from
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -155,24 +179,471 @@ export default defineScript({
 
 ## routes.atRunEnd
 
-A route end at an open end of a run (continue a duct or pipe).
+A route end at an open end of a run (continue a duct or pipe). From a straight piece's open end the first leg has to leave straight out, or the kernel refuses the route; `turnAtStart: true` on the route lets that first leg turn with its elbow right on the end (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port).
 
 ```ts
 atRunEnd(elementId: string, port: "start" | "end" | string): RouteEnd
 ```
 
-Topics: continue, extend, run end
+Topics: continue, extend, run end, turn at start, elbow at the end, turnAtStart
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, from: routes.atRunEnd("run-1-s1", "end"), points: [{ x: units.ft(30), y: units.ft(0) }] });
+    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(10), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(20), y: units.ft(0) }] });
+    routes.along(ctx, { level: "L1", domain: "duct", size: routes.round(units.in(10)), system: { id: "sa-1", kind: "supply_air" }, from: routes.atRunEnd(main.segment(1), "end"), turnAtStart: true, points: [{ x: units.ft(20), y: units.ft(15) }] });
+  },
+});
+```
+
+</details>
+
+## routes.openRect
+
+An open rectangular section with explicit wall thickness. Use it with a registered open profile service, such as a data cable tray. It is not a duct size.
+
+```ts
+openRect(width: Measure, height: Measure, wall: Measure): RunSize
+```
+
+Topics: routing, cable tray, open section, dimensions
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+/** Synthetic cooling, cable tray and busway coordination paths with declared open ends. */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review independent data hall cooling and electrical paths");
+    ctx.note({ publicNote: "Synthetic routes demonstrate continuity only. There are no equipment, capacity or fabrication assumptions." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const runs = [
+      { kind: "chilled_water_supply", name: "Cooling supply", y: 8, prefix: "hall-supply", domain: "pipe", size: routes.pipe(units.in(2), "steel") },
+      { kind: "chilled_water_return", name: "Cooling return", y: 24, prefix: "hall-return", domain: "pipe", size: routes.pipe(units.in(2), "steel") },
+      { kind: "electrical.data_tray", name: "Data cable tray", y: 40, prefix: "hall-tray", domain: "profile", size: routes.openRect(units.in(18), units.in(4), units.mm(2)) },
+      { kind: "electrical.busway_path", name: "Busway coordination envelope", y: 56, prefix: "hall-busway", domain: "profile", size: routes.rect(units.in(8), units.in(5)) },
+    ] as const;
+    for (const spec of runs) {
+      const system = `${spec.prefix}-system`;
+      const route = routes.along(ctx, { id: spec.prefix, level, domain: spec.domain, size: spec.size,
+        system: { id: system, kind: spec.kind, name: spec.name }, height: units.ft(11),
+        points: [{ x: units.ft(60), y: units.ft(spec.y) }, { x: units.ft(80), y: units.ft(spec.y) }, { x: units.ft(80), y: units.ft(spec.y + 12) }],
+      });
+      const review = routes.reviewSelection(ctx, { system, members: [route.segment(1), `${route.prefix}-f1`, route.segment(2)],
+        expectedOpen: [{ elementId: route.segment(1), port: "start" }, { elementId: route.segment(2), port: "end" }] });
+      ctx.report(`${spec.name} · ${review.system.reviewDiscipline}`, review);
+    }
+    const sheet = documents.sheet(ctx, { number: "M-151", name: "DATA HALL ROUTING — SYNTHETIC", discipline: "mechanical" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("route-proof"), ownerId: sheet, at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC DATA HALL ROUTING", bold: true }] },
+        { runs: [{ text: "Four distinct native paths: supply, return, open data tray and enclosed busway envelope." }] },
+        { runs: [{ text: "Two open ends per route are intentional review boundaries." }] },
+        { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
+      ],
+    });
+  },
+});
+```
+
+</details>
+
+## routes.assignServiceRuns
+
+Assign or replace the physical run segments of a service link, such as a feeder's conduit. Read the link, its endpoint parts and the run segments. Pass distinct run_segment IDs or [] to clear before deleting a segment. Services can share a segment. This does not connect ports or check continuity, capacity or fill.
+
+```ts
+assignServiceRuns(ctx: ScriptContext, linkId: string, segmentIds: readonly string[]): void
+```
+
+Topics: service link, feeder, circuit, conduit, raceway, assign, replace, clear, realizedBy
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Run npm run example -- service-runs --showcase on a disposable Showcase.
+ * Inspect first, then preview clearing or restoring the overhead EMT span.
+ * No drops, complete route, fill or code compliance are inferred.
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: {
+      type: "choice", label: "Feeder assignment", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Inspect assigned segments" },
+        { value: "clear", label: "Clear the HP-1 assignment" },
+        { value: "restore", label: "Assign the HP-1 span" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    const feeder = "fdr-hp1";
+    const segment = "hp1-raceway-s1";
+    if (!ctx.model.find(feeder) || !ctx.model.find(segment) || !ctx.model.find("fdr-t1")) {
+      if (step !== "inspect") throw new Error("Use a disposable Showcase with the HP-1 span.");
+      ctx.report("Service runs", "Open Showcase to inspect HP-1 and T-1.");
+      return;
+    }
+    if (step === "clear" || step === "restore") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the HP-1 span assignment for coordination review. Keep the physical raceway."
+        : "Restore the HP-1 overhead span assignment for coordination. Drops remain unmodeled." });
+      routes.assignServiceRuns(ctx, feeder, step === "clear" ? [] : [segment]);
+    }
+    ctx.report("Assigned spans only", {
+      hp1: routes.serviceRuns(ctx, feeder),
+      transformer: routes.serviceRuns(ctx, "fdr-t1"),
+    });
+  },
+});
+```
+
+</details>
+
+## routes.catalogKey
+
+Compare service catalog names and marks the way the model does. The key ignores letter case, surrounding spaces and repeated spaces. Keep the original mark for display.
+
+```ts
+catalogKey(name: string): string
+```
+
+Topics: service catalog, mark, name, match, feeder
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Edit the shared F225 type on Showcase E-101. The feeder count comes from
+ * the links. An explicit set of conductors on an individual link stays put.
+ * Run with: npm run example -- feeder-schedule --showcase
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["service_catalog", "service_link"] },
+  parameters: {},
+  run(ctx) {
+    const mark = "F225";
+    const matches = (value: unknown) => typeof value === "string" && routes.catalogKey(value) === mark;
+    const entry = ctx.model.ofKind("service_catalog").map((record) => record.entry).find((value) =>
+      value && typeof value === "object" && "type" in value && value.type === "feeder_type" && "mark" in value && matches(value.mark)
+    );
+    const feeders = ctx.model.ofKind("service_link").filter((link) => {
+      if (link.role !== "feeder") return false;
+      const data = routes.serviceDesign(ctx, link.id, "electrical");
+      return data && typeof data === "object" && "feederType" in data && matches(data.feederType);
+    });
+    ctx.report("Feeders using " + mark, feeders.map((link) => link.id));
+    if (!entry || typeof entry !== "object" || !feeders.some((link) => link.id === "fdr-hp1") || !feeders.some((link) => link.id === "fdr-lp1")) {
+      ctx.report("No edits", "Open Showcase to edit F225 on the HP-1 and LP-1 feeders.");
+      return;
+    }
+    // Change only the description. Keep both raceways and the sizing basis.
+    ctx.note({ publicNote: "Update the remarks on the shared Showcase feeder type." });
+    ctx.edit({ type: "save_catalog_entry", entry: { ...entry, type: "feeder_type", description: "Panel feeders to HP-1 and LP-1" } });
+  },
+});
+```
+
+</details>
+
+## routes.serviceDesign
+
+Read a service link's current design for its active adapter. A different adapter or absent design returns undefined. A replacement, even an empty one, wins over legacy electrical fields. Read the service_link first and check the returned fields before use.
+
+```ts
+serviceDesign(ctx: ScriptContext, linkId: string, adapter: string): unknown
+```
+
+Topics: service link, active design, adapter, feeder type, service design
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Edit the shared F225 type on Showcase E-101. The feeder count comes from
+ * the links. An explicit set of conductors on an individual link stays put.
+ * Run with: npm run example -- feeder-schedule --showcase
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["service_catalog", "service_link"] },
+  parameters: {},
+  run(ctx) {
+    const mark = "F225";
+    const matches = (value: unknown) => typeof value === "string" && routes.catalogKey(value) === mark;
+    const entry = ctx.model.ofKind("service_catalog").map((record) => record.entry).find((value) =>
+      value && typeof value === "object" && "type" in value && value.type === "feeder_type" && "mark" in value && matches(value.mark)
+    );
+    const feeders = ctx.model.ofKind("service_link").filter((link) => {
+      if (link.role !== "feeder") return false;
+      const data = routes.serviceDesign(ctx, link.id, "electrical");
+      return data && typeof data === "object" && "feederType" in data && matches(data.feederType);
+    });
+    ctx.report("Feeders using " + mark, feeders.map((link) => link.id));
+    if (!entry || typeof entry !== "object" || !feeders.some((link) => link.id === "fdr-hp1") || !feeders.some((link) => link.id === "fdr-lp1")) {
+      ctx.report("No edits", "Open Showcase to edit F225 on the HP-1 and LP-1 feeders.");
+      return;
+    }
+    // Change only the description. Keep both raceways and the sizing basis.
+    ctx.note({ publicNote: "Update the remarks on the shared Showcase feeder type." });
+    ctx.edit({ type: "save_catalog_entry", entry: { ...entry, type: "feeder_type", description: "Panel feeders to HP-1 and LP-1" } });
+  },
+});
+```
+
+</details>
+
+## routes.tracePath
+
+Trace a physical conductor path through 1–128 ordered rigid segments and smooth bends on one level and system. Read run_segment, run_fitting, part and mep_system. Returns trimmed straights, 3D bend samples in mm and true centerline length including arcs. Open ends retain length. Missing joints, branches, caps and unsupported paths return broken with null length. Linked means both ends reach part ports. Verify the intended terminals and add tails separately. Does not place wires or change plan graphics.
+
+```ts
+tracePath(ctx: ScriptContext, segmentIds: readonly string[]): PathTrace
+```
+
+Topics: physical wire path, routed wire length, conduit centerline, conductor path, raceway length, bend allowance, developed run length, trace conduit, cable route, wire takeoff, wire pull, conduit bend, smooth elbow
+
+<details><summary>Example script</summary>
+
+```ts
+/** On Showcase E-104, measure one duct bank way and check its ends. */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route", reads: { kinds: ["run_segment", "run_fitting", "part", "mep_system"] }, parameters: {},
+  run(ctx) {
+    const trace = routes.tracePath(ctx, ["db-1-r1c1-s1", "db-1-r1c1-s2"]);
+    ctx.report("Way 1 centerline, excluding conductor tails", {
+      status: trace.status, issues: trace.issues, lengthMm: trace.lengthMm, levelId: trace.levelId,
+      bends: trace.pieces.filter(piece => piece.radiusMm !== undefined),
+    });
+  },
+});
+```
+
+</details>
+
+## routes.setSupport
+
+Attach a support declaration to one straight run on the same level. Use a placed part with no service connectors. The clash check recognizes contact within 1 mm on this pair only. Hard clashes, unknown product diameters, other runs and working clearances still count. This does not move the hardware, connect flow or verify anchorage. Pass null to detach. Read part, part_type and run_segment.
+
+```ts
+setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void
+```
+
+Topics: run support, set_run_support, support contact, hanger, conduit support, pipe hanger, duct trapeze, saddle, raceway clamp, strut rack, clash-soft, clear support
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** On a disposable Showcase, inspect E-104 or preview removing and restoring one saddle assignment. */
+import { checks, defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: { type: "choice", label: "Saddle assignment", default: "inspect", choices: [
+      { value: "inspect", label: "Inspect" }, { value: "clear", label: "Detach" }, { value: "restore", label: "Restore" },
+    ] },
+  },
+  run(ctx, { step }) {
+    const support = "hp1-saddle";
+    if (!ctx.model.find(support)) {
+      if (step !== "inspect") throw new Error("Open a disposable Showcase to edit the saddle.");
+      ctx.report("Support", "Open E-104 in Showcase.");
+      return;
+    }
+    if (step !== "inspect") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the feeder saddle assignment to check the unassigned proximity warning."
+        : "Assign the feeder saddle to its span to identify the intentional bearing contact." });
+      routes.setSupport(ctx, support, step === "clear" ? null : "hp1-raceway-s1");
+    }
+    ctx.report("Saddle", { segment: routes.supportedRun(ctx, support),
+      findings: checks.clashes(ctx, { ids: [support], involving: true }).map(f => [f.rule, f.elementIds]) });
+  },
+});
+```
+
+</details>
+
+## routes.supportedRun
+
+Read the declared segment id on a support part, or null. Read the referenced segment separately to verify that it still exists.
+
+```ts
+supportedRun(ctx: ScriptContext, partId: string): string | null
+```
+
+Topics: supported run, support host, support contact, hanger, saddle
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** On a disposable Showcase, inspect E-104 or preview removing and restoring one saddle assignment. */
+import { checks, defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: { type: "choice", label: "Saddle assignment", default: "inspect", choices: [
+      { value: "inspect", label: "Inspect" }, { value: "clear", label: "Detach" }, { value: "restore", label: "Restore" },
+    ] },
+  },
+  run(ctx, { step }) {
+    const support = "hp1-saddle";
+    if (!ctx.model.find(support)) {
+      if (step !== "inspect") throw new Error("Open a disposable Showcase to edit the saddle.");
+      ctx.report("Support", "Open E-104 in Showcase.");
+      return;
+    }
+    if (step !== "inspect") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the feeder saddle assignment to check the unassigned proximity warning."
+        : "Assign the feeder saddle to its span to identify the intentional bearing contact." });
+      routes.setSupport(ctx, support, step === "clear" ? null : "hp1-raceway-s1");
+    }
+    ctx.report("Saddle", { segment: routes.supportedRun(ctx, support),
+      findings: checks.clashes(ctx, { ids: [support], involving: true }).map(f => [f.rule, f.elementIds]) });
+  },
+});
+```
+
+</details>
+
+## routes.serviceRuns
+
+Read the run segment IDs assigned to a service link, including edits in this script. An unassigned feeder returns []. Read the service_link first. A listed conduit can represent a partial route.
+
+```ts
+serviceRuns(ctx: ScriptContext, linkId: string): readonly string[]
+```
+
+Topics: service link, feeder, circuit, conduit, raceway, read, assigned, realizedBy
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Run npm run example -- service-runs --showcase on a disposable Showcase.
+ * Inspect first, then preview clearing or restoring the overhead EMT span.
+ * No drops, complete route, fill or code compliance are inferred.
+ */
+import { defineScript, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    step: {
+      type: "choice", label: "Feeder assignment", default: "inspect",
+      choices: [
+        { value: "inspect", label: "Inspect assigned segments" },
+        { value: "clear", label: "Clear the HP-1 assignment" },
+        { value: "restore", label: "Assign the HP-1 span" },
+      ],
+    },
+  },
+  run(ctx, { step }) {
+    const feeder = "fdr-hp1";
+    const segment = "hp1-raceway-s1";
+    if (!ctx.model.find(feeder) || !ctx.model.find(segment) || !ctx.model.find("fdr-t1")) {
+      if (step !== "inspect") throw new Error("Use a disposable Showcase with the HP-1 span.");
+      ctx.report("Service runs", "Open Showcase to inspect HP-1 and T-1.");
+      return;
+    }
+    if (step === "clear" || step === "restore") {
+      ctx.note({ publicNote: step === "clear"
+        ? "Remove the HP-1 span assignment for coordination review. Keep the physical raceway."
+        : "Restore the HP-1 overhead span assignment for coordination. Drops remain unmodeled." });
+      routes.assignServiceRuns(ctx, feeder, step === "clear" ? [] : [segment]);
+    }
+    ctx.report("Assigned spans only", {
+      hp1: routes.serviceRuns(ctx, feeder),
+      transformer: routes.serviceRuns(ctx, "fdr-t1"),
+    });
+  },
+});
+```
+
+</details>
+
+## routes.reviewSelection
+
+Review native route connections. The system reports its drawing discipline (discipline) and review trade (reviewDiscipline). Each member keeps its stored trade, which can differ on older models. Report sizes, fitting families, disjoint components, intentionally open ports and missing inputs. Each segment’s axisLength follows its 3D centreline in metres, including the stored curve of a flex duct. This does not claim clearance, ratings, fabrication or valid export.
+
+```ts
+reviewSelection(ctx: ScriptContext, input: { system: string; members: readonly string[]; expectedOpen?: readonly { elementId: string; port: string }[] }): RouteSelectionReview
+```
+
+Topics: routing, route review, continuity, system, fittings, data hall, flex duct length, axis length, curved duct, system discipline, route discipline, review discipline, system reviewer
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+/** Synthetic cooling, cable tray and busway coordination paths with declared open ends. */
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review independent data hall cooling and electrical paths");
+    ctx.note({ publicNote: "Synthetic routes demonstrate continuity only. There are no equipment, capacity or fabrication assumptions." });
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const runs = [
+      { kind: "chilled_water_supply", name: "Cooling supply", y: 8, prefix: "hall-supply", domain: "pipe", size: routes.pipe(units.in(2), "steel") },
+      { kind: "chilled_water_return", name: "Cooling return", y: 24, prefix: "hall-return", domain: "pipe", size: routes.pipe(units.in(2), "steel") },
+      { kind: "electrical.data_tray", name: "Data cable tray", y: 40, prefix: "hall-tray", domain: "profile", size: routes.openRect(units.in(18), units.in(4), units.mm(2)) },
+      { kind: "electrical.busway_path", name: "Busway coordination envelope", y: 56, prefix: "hall-busway", domain: "profile", size: routes.rect(units.in(8), units.in(5)) },
+    ] as const;
+    for (const spec of runs) {
+      const system = `${spec.prefix}-system`;
+      const route = routes.along(ctx, { id: spec.prefix, level, domain: spec.domain, size: spec.size,
+        system: { id: system, kind: spec.kind, name: spec.name }, height: units.ft(11),
+        points: [{ x: units.ft(60), y: units.ft(spec.y) }, { x: units.ft(80), y: units.ft(spec.y) }, { x: units.ft(80), y: units.ft(spec.y + 12) }],
+      });
+      const review = routes.reviewSelection(ctx, { system, members: [route.segment(1), `${route.prefix}-f1`, route.segment(2)],
+        expectedOpen: [{ elementId: route.segment(1), port: "start" }, { elementId: route.segment(2), port: "end" }] });
+      ctx.report(`${spec.name} · ${review.system.reviewDiscipline}`, review);
+    }
+    const sheet = documents.sheet(ctx, { number: "M-151", name: "DATA HALL ROUTING — SYNTHETIC", discipline: "mechanical" });
+    ctx.edit({ type: "create_text_note", itemId: ctx.id("route-proof"), ownerId: sheet, at: { x: 41, y: 58 }, width: 650,
+      paragraphs: [
+        { runs: [{ text: "SYNTHETIC DATA HALL ROUTING", bold: true }] },
+        { runs: [{ text: "Four distinct native paths: supply, return, open data tray and enclosed busway envelope." }] },
+        { runs: [{ text: "Two open ends per route are intentional review boundaries." }] },
+        { runs: [{ text: "Continuity does not establish clearance, performance, manufacturability, or readback." }] },
+      ],
+    });
   },
 });
 ```
@@ -181,18 +652,18 @@ export default defineScript({
 
 ## routes.along
 
-A duct or pipe run through the points in order; the kernel places elbows, and `slope` makes a drain fall along it. `capEnd: true` closes the run's free end with a cap (an end cap). Conduit isn't routed yet: the kernel refuses a conduit run. A height change between two points rises straight up (`riseStyle: "vertical"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: "60" | "45" | "22.5"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words).
+A duct, pipe or conduit run through the points in order; the kernel places elbows (conduit: bends at the trade size's minimum radius), and `slope` makes a drain fall along it. Conduit bodies use the product outside diameter where known. IMC uses an upper bound. Where no diameter is listed, the body shows the trade size only. Check actual clearances separately. Pass `pumped: true` for pressurized or lifted discharge on gravity systems (sets `flow.pumped: true` and skips gravity slope pitching and slope checks; auto-detected when starting from a pump discharge connector or continuing a pumped run). Inline accessories (`duct_accessory`, `pipe_accessory`, or connectors with explicit `role: "passthrough"`) pass downstream flow upstream automatically, and saving a `part_type` refreshes serving run flows in the same commit. Every leg is at least the shortest straight piece: the model's setting (150 mm by default) for duct and conduit, and for pipe one outside diameter when that is less (a close nipple, as in the 90 mm stub of 1-1/2" PVC in dwv-fitting-rules), as long as the fittings at its ends fit; the refusal gives the leg and the length it needs, and names the gentlest elbow that leaves room with its slot and parameters (round duct: a smooth elbow at r/D 1.5, then 1 and 0.75, or gored; rectangular: the radius elbow at r/W 1, then 0.75, then turning vanes; example `short-leg-elbows`). Every duct elbow's radius parameter is `r_over_w`, on round duct the centreline radius over the diameter (r/D): `fittings: { elbow_round: { family: "duct.elbow.round_smooth", params: { r_over_w: 1 } } }`. A parameter the family doesn't have (such as `r_over_d`) or a value outside its limits is refused in words, with the parameters the family takes (`routes.fittingTypes` lists them). These suggestions check the listed sizes for space only. Verify pressure loss for the actual turn. An unvaned mitred elbow is a last resort after the listed choices, and a route or `swap_fitting` that makes one adds a "Warning: step N … made a last-resort fitting" report to the preview. `capEnd: true` closes the run's free end with a cap (an end cap). From one vertical end to another directly above or below it that faces back at it (a riser's open top, a part connector such as an air admittance valve's `vent_in`, or a top/bottom takeoff), pass `points: []` and no `height`: the run goes straight between them, with a reducer where the sizes differ (example `aav-trap-arm`, valve AAV-2). Starting on a straight piece's open end (`from: routes.atRunEnd(…)`), the first leg has to leave it straight out, or the kernel refuses the route; `turnAtStart: true` lets that first leg turn with its elbow right on the end instead (the kernel refuses a turn it can't make there and says why, for example a piece too short for the elbow, a size change, or a rectangular duct turning up or down; it has no effect on any other start, such as a fitting's open port). To turn horizontally at the open end of a vertical pipe or round duct, use `turnAtStart: true` and omit `height` or match the end height. The elbow goes on the riser itself. See `dwv-fitting-rules`. A height change between two points rises straight up (`riseStyle: "vertical"`, the default) or on a slope of 60°, 45° or 22½° (`riseStyle: "60" | "45" | "22.5"`) where the run's fittings make that bend (PVC and cast iron drains have 1/6 and 1/16 bends; the kernel refuses an angle the fittings don't make, in words). When `from` or `to` is a side `run_branch` on a level trunk, the point at that end must be on the trunk in plan (see routes.branch). `fittings` names a family per slot over the system's defaults, and only slots the run fills (`routes.fittingSlots`): duct and conduit turns fill `elbow_rect` / `elbow_round` / `elbow_oval`; pressure pipe `pipe_elbow_90` / `pipe_elbow_45`; a gravity drain picks each turn by how the flow changes direction (`drain_turn_vh` is a vertical drop turning level, the turn under a water closet; `drain_turn_hv`, `drain_turn_hh`, `drain_turn_45`). A slot the run doesn't fill (`elbow_round` on pipe) is refused with the slots it takes, and an unknown key (`elbow_pipe`) is refused with every key `fittings` takes. On a drain, `pipe_elbow_90` and `pipe_elbow_45` name one family for each turn it is made for (a closet bend fills the drops, and the level turns keep the system's sweep). A leg too short for its fittings is refused with the family whose take-out it used and, when one fits, the shorter family and its slot: `fittings: { drain_turn_vh: { family: "dwv.closet_bend" } }` routes a water closet's 16 in. leg that two long sweeps can't (example `wc-closet-bend`). A choice is `{ family, params? }`; a family's id alone is shorthand for `{ family }` at its default parameters (`fittings: { elbow_round: "duct.elbow.round_smooth" }`), and the refusal writes its suggestion in the object form a route takes. A duct that continues from a run end at a new size gets the system's transition there; `fittings: { transition: { family: "duct.transition.eccentric", params: { flat: "top" } } }` asks for an eccentric reducer that keeps one side flat (`top` | `bottom` | `left` | `right`, read looking from the duct already there into the new one; on a riser, the sides of its own section). The new run goes on the reducer's shifted centreline, so 30x16 to 24x14 flat on top lands 1 in. higher with the top of duct unchanged, and the preview says how far it moved; points already drawn on that centreline are kept. A run that can't move (its far end on a fixed part) refuses and names the part (example `flat-top-reducers`). Use `insulation: null` to model a bare run.
 
 ```ts
 along(ctx: ScriptContext, spec: RouteSpec): RouteHandle
 ```
 
-Topics: route, duct, pipe, run, slope, drain, sanitary, gravity, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end
+Topics: vertical run end, riser elbow, turn at bottom of drop, turn from vertical pipe, draw a pipe, route, duct, pipe, run, slope, drain, sanitary, gravity, pumped, force main, sump pump, lifted discharge, passthrough, conduit, rise, 60 degree, 22.5 degree, offset, cap, end cap, close the end, shortest straight piece, minimum straight length, short stub, trap arm, close nipple, riser top, vertical connector, run height, straight up into connector, air admittance valve, fittings, fittings slot, closet bend, take-out, takeout, shorter fitting, short leg, smooth elbow, r/D, r_over_w, r_over_d, turning vanes, mitred elbow, last resort, fitting family, family shorthand, fittings string, eccentric reducer, flat top, flat on top, flat side, top of duct
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -205,27 +676,1136 @@ export default defineScript({
 
 </details>
 
-## routes.branch
+## routes.conduit
 
-A branch off a trunk: the kernel places the tap, tee or wye where it leaves. With `face: "top" | "bottom"` and `to`, `points` may be omitted for a straight vertical drop or rise directly off the trunk centreline.
+A conduit size: trade size and type (`"emt" | "rmc" | "imc" | "pvc" | "fmc"`). Route it with `routes.along({ domain: "conduit", system: { kind: "power" } })` (also lighting, data, fire alarm, and site electric `civil.electric_site` / telecom `civil.telecom`). The Electrical add-on refuses a trade size the type isn't listed in (EMT and IMC 1/2" to 4", RMC and PVC to 6", FMC 1/2" to 4"), bends any angle up to 90° at the NEC Chapter 9 Table 2 radius for the size (`fittings: { elbow_round: { family: "conduit.bend", params: { method: "one_shot" } } }` for one-shot and full shoe benders; `"other"`, the larger radius, by default), and refuses branches. The 360° limit follows connected segments and fittings through continuations and straight joins. The check stops at equipment ports. Verify pull points separately. `ctx.read("electrical.conduit_products", { type })` lists sizes, OD sources, bend radii and full internal areas in square inches. PVC shows both Schedule 40 and Schedule 80. Select the matching area explicitly. Built-in values need checking for permit work.
 
 ```ts
-branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points"> & { trunk: string; face?: "top" | "bottom"; points?: RouteSpec["points"] }): RouteHandle
+conduit(tradeSize: Measure, type: ConduitType): RunSize
 ```
 
-Topics: branch, tee, tap, wye, takeoff, vertical drop, top face, bottom face
+Topics: conduit, raceway, internal area, outside diameter, Schedule 40, Schedule 80, emt, rmc, imc, pvc, fmc, trade size, bend, bend radius, one shot, pull point, 360 degrees, site electric, telecom, stub-up
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Site conduit and a buried duct bank (synthetic "Sample Warehouse" site).
+ *
+ * The script reads the Electrical add-on's conduit table (trade sizes, outside
+ * diameters, full internal areas and NEC Chapter 9 Table 2 bend radii), then routes:
+ * - a 2 x 3 duct bank of 4" PVC, 3 ft below grade, from a pad-mounted
+ *   transformer location to the building, turning 60° and 30° on the way;
+ *   every way bends at its own minimum radius;
+ * - one way's 90° stub-up into the building's electrical room;
+ * - a 3/4" EMT branch circuit run overhead inside, bent with a one-shot
+ *   bender, with a 30° kick around a column.
+ * It puts a site power plan of the routes on sheet E-105.
+ *
+ * Built-in values (trade sizes, bend radii, 360° between pull points) need
+ * checking for permit work. Run it: `npm run example -- duct-bank`.
+ */
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // The route stores generic PVC. Compare both internal areas before specifying a schedule.
+    const table = ctx.read<{ products: readonly {
+      outsideDiameterSource: string | null; internalAreaSource: string | null;
+      sizes: readonly { trade: string; outsideDiameterMm: number | null; internalAreas: readonly { type: string; totalIn2: number }[] }[];
+    }[] }>("electrical.conduit_products", { type: "pvc" });
+    const pvc = table.products[0];
+    const pvc4 = pvc?.sizes.find((s) => s.trade === '4"');
+    ctx.report("4 in. PVC", { size: pvc4, outsideDiameterSource: pvc?.outsideDiameterSource, internalAreaSource: pvc?.internalAreaSource });
+
+    // The duct bank: 2 rows x 3 columns of 4" PVC at 7.5 in. centres, its centre 3 ft below grade.
+    const service = { id: "site-power", kind: "power", name: "Site power" } as const;
+    const bank = routes.ductBank(ctx, {
+      id: "db-2", level, size: routes.conduit(units.in(4), "pvc"), system: service,
+      rows: 2, columns: 3, spacing: units.in(7.5), height: ft(-3),
+      points: [at(-60, -40), at(-60, -10), at(-30, 7.32), at(-10, 7.32)],
+    });
+    ctx.report("Duct bank DB-2", { ways: bank.ways.length, width: bank.width, depth: bank.depth });
+
+    // Way r1c2 rises into the electrical room: a 90° bend up to 1 ft above the floor.
+    const riser = bank.ways.find((w) => w.row === 1 && w.column === 2);
+    if (riser) {
+      routes.along(ctx, { id: "db-2-stub", level, domain: "conduit", size: routes.conduit(units.in(4), "pvc"), system: service,
+        from: routes.atRunEnd(riser.segment(3), "end"), points: [at(-4, 7.32), { ...at(-4, 7.32), height: ft(1) }] });
+    }
+
+    // Inside: a 3/4" EMT run at 10 ft, one-shot bends, with a 30° kick around a column.
+    routes.along(ctx, {
+      id: "emt-1", level, domain: "conduit", size: routes.conduit(units.in(0.75), "emt"),
+      system: { id: "lp-1-ckt-3", kind: "power", name: "LP-1 circuit 3" }, height: ft(10),
+      fittings: { elbow_round: { family: "conduit.bend", params: { method: "one_shot" } } },
+      points: [at(2, 10), at(14, 10), at(20, 10 + 6 * Math.tan(Math.PI / 6)), at(32, 10 + 6 * Math.tan(Math.PI / 6)), at(32, 24)],
+    });
+
+    const plan = documents.planView(ctx, { level, name: "Site power plan", scale: 96, discipline: "electrical" });
+    const sheet = documents.sheet(ctx, { number: "E-105", name: "Site power and duct bank" });
+    documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(280) });
+    ctx.note({ publicNote: "Compare Schedule 40 and 80 internal areas and demonstrate 4-inch PVC spacing in the sample warehouse duct bank." });
+    ctx.label(`Duct bank DB-2 (${bank.ways.length} ways of 4" PVC), a stub-up and a 3/4" EMT run`);
+  },
+});
+```
+
+</details>
+
+## routes.ductBank
+
+A duct bank: `rows` x `columns` conduits of one size at `spacing` centre to centre, routed side by side along a level centreline at `height` (negative: below grade). Each way is its own conduit run `<id>-r<row>c<col>` (row 1 on top, column 1 on the left looking along the route), bent at each turn at its own radius. Refuses ways that would touch (spacing under the outside diameter) and flexible types. Returns each way's handle (`row`, `column`, `segment(n)`) and the bank's `width` and `depth`; route stub-ups from a way's end with `routes.atRunEnd`. `capEnds: true` caps every far end (spares).
+
+```ts
+ductBank(ctx: ScriptContext, spec: { level: string; size: RunSize; system: RouteSpec["system"]; rows: number; columns: number; spacing: Measure; height: Measure; points: { x: Measure; y: Measure }[]; capEnds?: boolean; zone?: string; fittings?: RouteSpec["fittings"]; id?: string }): { prefix: string; ways: (RouteHandle & { row: number; column: number })[]; width: Measure; depth: Measure }
+```
+
+Topics: duct bank, ductbank, underground, below grade, buried, encased, conduit, site electric, telecom, spacing, ways
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Site conduit and a buried duct bank (synthetic "Sample Warehouse" site).
+ *
+ * The script reads the Electrical add-on's conduit table (trade sizes, outside
+ * diameters, full internal areas and NEC Chapter 9 Table 2 bend radii), then routes:
+ * - a 2 x 3 duct bank of 4" PVC, 3 ft below grade, from a pad-mounted
+ *   transformer location to the building, turning 60° and 30° on the way;
+ *   every way bends at its own minimum radius;
+ * - one way's 90° stub-up into the building's electrical room;
+ * - a 3/4" EMT branch circuit run overhead inside, bent with a one-shot
+ *   bender, with a 30° kick around a column.
+ * It puts a site power plan of the routes on sheet E-105.
+ *
+ * Built-in values (trade sizes, bend radii, 360° between pull points) need
+ * checking for permit work. Run it: `npm run example -- duct-bank`.
+ */
+import { building, defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // The route stores generic PVC. Compare both internal areas before specifying a schedule.
+    const table = ctx.read<{ products: readonly {
+      outsideDiameterSource: string | null; internalAreaSource: string | null;
+      sizes: readonly { trade: string; outsideDiameterMm: number | null; internalAreas: readonly { type: string; totalIn2: number }[] }[];
+    }[] }>("electrical.conduit_products", { type: "pvc" });
+    const pvc = table.products[0];
+    const pvc4 = pvc?.sizes.find((s) => s.trade === '4"');
+    ctx.report("4 in. PVC", { size: pvc4, outsideDiameterSource: pvc?.outsideDiameterSource, internalAreaSource: pvc?.internalAreaSource });
+
+    // The duct bank: 2 rows x 3 columns of 4" PVC at 7.5 in. centres, its centre 3 ft below grade.
+    const service = { id: "site-power", kind: "power", name: "Site power" } as const;
+    const bank = routes.ductBank(ctx, {
+      id: "db-2", level, size: routes.conduit(units.in(4), "pvc"), system: service,
+      rows: 2, columns: 3, spacing: units.in(7.5), height: ft(-3),
+      points: [at(-60, -40), at(-60, -10), at(-30, 7.32), at(-10, 7.32)],
+    });
+    ctx.report("Duct bank DB-2", { ways: bank.ways.length, width: bank.width, depth: bank.depth });
+
+    // Way r1c2 rises into the electrical room: a 90° bend up to 1 ft above the floor.
+    const riser = bank.ways.find((w) => w.row === 1 && w.column === 2);
+    if (riser) {
+      routes.along(ctx, { id: "db-2-stub", level, domain: "conduit", size: routes.conduit(units.in(4), "pvc"), system: service,
+        from: routes.atRunEnd(riser.segment(3), "end"), points: [at(-4, 7.32), { ...at(-4, 7.32), height: ft(1) }] });
+    }
+
+    // Inside: a 3/4" EMT run at 10 ft, one-shot bends, with a 30° kick around a column.
+    routes.along(ctx, {
+      id: "emt-1", level, domain: "conduit", size: routes.conduit(units.in(0.75), "emt"),
+      system: { id: "lp-1-ckt-3", kind: "power", name: "LP-1 circuit 3" }, height: ft(10),
+      fittings: { elbow_round: { family: "conduit.bend", params: { method: "one_shot" } } },
+      points: [at(2, 10), at(14, 10), at(20, 10 + 6 * Math.tan(Math.PI / 6)), at(32, 10 + 6 * Math.tan(Math.PI / 6)), at(32, 24)],
+    });
+
+    const plan = documents.planView(ctx, { level, name: "Site power plan", scale: 96, discipline: "electrical" });
+    const sheet = documents.sheet(ctx, { number: "E-105", name: "Site power and duct bank" });
+    documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(280) });
+    ctx.note({ publicNote: "Compare Schedule 40 and 80 internal areas and demonstrate 4-inch PVC spacing in the sample warehouse duct bank." });
+    ctx.label(`Duct bank DB-2 (${bank.ways.length} ways of 4" PVC), a stub-up and a 3/4" EMT run`);
+  },
+});
+```
+
+</details>
+
+## routes.branch
+
+A perpendicular drag_run with reroute leaves straight duct between a fixed tap and the new elbow. In 3D, round straight and conical taps with fitting rims follow the cylinder when perpendicular (see `round-duct-saddle`). The main stays continuous. For an expanding round bellmouth use `fittings: { branch_round: { family: "duct.tap.bellmouth" } }` (see `duct-riser-opposed-branches`). Branches use a tap, tee or wye on a level run, sloped drain or round/rectangular riser. Start a side branch within the level trunk’s plan width, on centre for single-line pipe. Omit `height` to inherit the trunk elevation. On a vertical riser, start on centre and set `height` or inherit it from the `to` connector or open end. A sloped drain falls to a lower tee (see `riser-trap-arm`). A mismatched side connector reports its height and suggests omitting `height` only if that works. With `face: "top" | "bottom"`, pass `height` below/above the face plus horizontal waypoints to drop/rise straight out of the trunk face and turn horizontally with a 90° elbow (or omit `points` when connecting directly to a vertically aligned `to` connector); pass `offset` to shift across the face from centreline. For a pipe side branch, use `angleDeg: 45` for a lateral wye or `angleDeg: 90` for a square takeoff. Back-to-back fixtures: a pipe branch leaving the opposite side of the trunk at the same point as an existing single tee or wye merges into it, and the one fitting becomes its double (sanitary tee → double sanitary tee, wye → double wye, combination wye → double combination wye, water tee → cross), or the double named in `fittings` (`{ drain_branch_hv: { family: "dwv.double_fixture_fitting" } }`, the long-turn pattern); two water closets back to back get the double fixture fitting by default (IPC 706.3 keeps them off a short-pattern double sanitary tee); its openings are `branch` and `branch_2` (`routes.hostedOn`). A second branch on the same side, a third, or one a little along the trunk is still refused as an overlap, and the refusal says how far apart the two are; taking one branch off leaves the single fitting the other needs. A 45° wye enters the trunk pointing downstream, so draw its first leg heading back upstream at 45° to the trunk (a leg drawn that way is taken as a wye without `angleDeg`); a leg aimed any other way is refused with the point to aim at. Tee `domestic_hot_water_return` off `domestic_hot_water` for separate sizing. Supply ends cannot become returns. See `domestic-water-recirc-pressure-loss`. A branch is on its trunk's system, except where the branch's service names the trunk's: a `vent` run may leave (or end on) a sanitary, grease waste or indirect waste pipe, which is how an air admittance valve (AAV) joins the trap arm it vents: `routes.branch({ trunk: <trap arm>, face: "top", system: { id, kind: "vent" }, to: routes.atConnector(<valve>, "vent_in"), … })`, as the `aav-trap-arm` example does. On a vertical riser, `face: "top"` with `to` (no points) goes on up out of its top straight into the connector directly above: an open top rises straight up; a top that is a two-way elbow (the riser turning into its trap arm) first becomes the system's tee (`elbow_to_tee` with `runOn: "shortest"`, the riser running on 100 mm past the branch or farther to clear a larger tee), then the vent rises through a reducer where the sizes differ (valve AAV-3 in `aav-trap-arm`; the script reads `run_segment` and `run_fitting`). A top joined to anything else is refused in words. The same allowance lets a vent run continue from the open top of a drainage stack (the stack vent): `routes.along({ system: { id, kind: "vent" }, from: routes.atRunEnd(<stack segment>, "end"), … })`, through a reducer when the vent is smaller. `routes.connectInto` joins a vent run's open end to a drain when the drain is named (`into: <segment id>`); `into: "nearest"` keeps to the end's own system. Take a dry vent off the top of a horizontal drain. A side or bottom takeoff is flagged under IPC 905.3 and cannot protect the trap. The `air-admittance-valve-check` rule checks the valve’s branch, floor, height, vent length and access to open air through the drainage system (IPC 918.3.1, 918.4, 918.7). Verify listing, access, ventilation and location separately (IPC 918.1, 918.5, 918.8). The `aav-trap-arm` example demonstrates the valve connection only. A sanitary run onto the valve's vent connector stays refused. Afterwards `checks.openEnds` lists no open vent inlet, `plumbing.sizeSystem` on the vent system reads the fixture units vented, and the vent riser starts at the valve instead of printing NO SOURCE CONNECTED. Pick SMACNA duct tee families via `fittings: { branch_rect: { family: "duct.tee.rect_vanes" | "duct.tee.bullhead" | "duct.wye.pants" | "duct.tee.rect" } }`. Duct takeoff spacing (Model settings min tap spacing, 1'-11 5/8" by default) applies between takeoffs on the same face of a trunk: branches leaving opposite faces of a riser (or a main) may share a height or station, and branches on neighbouring faces may too where their bodies clear the corner; same-face takeoffs closer than the spacing, and neighbouring-face takeoffs that meet at the corner, are refused (`tap_spacing`). Opposed side takeoffs on a level duct main are accepted with the Mechanical `duct-opposed-takeoffs` warning, as the `duct-riser-opposed-branches` example shows. Pass `pumped: true` for pressurized/lifted discharge on gravity systems.
+
+```ts
+branch(ctx: ScriptContext, spec: Omit<RouteSpec, "points" | "turnAtStart"> & { trunk: string; face?: "top" | "bottom"; offset?: Measure; angleDeg?: 45 | 90; points?: RouteSpec["points"] }): RouteHandle
+```
+
+Topics: branch, tee, tap, hot water return, hot water recirculation, return tee, DHWR, HWR, tap elbow clearance, duct jog, drag_run, bellmouth, duct.tap.bellmouth, wye, combo wye, 45 degree, angleDeg, takeoff, double sanitary tee, double fixture fitting, double wye, cross, back to back, back-to-back fixtures, opposite branch, vertical drop, top face, bottom face, bottom tap, top tap, face tap, rooftop duct, SMACNA, turning vanes, bullhead tee, pants wye, twin-elbow, rectangular riser, pumped, force main, vent off sanitary, vent off sanitary pipe, vent takeoff, air admittance valve, AAV, trap arm, island sink vent, riser top elbow, elbow to tee, sanitary tee on riser, vent up out of riser, branch it on that system, continue it on that system, stack vent, vent_in, NO SOURCE CONNECTED, tap spacing, tap_spacing, takeoff spacing, opposed takeoff, opposite faces, same height, shaft riser, duct-opposed-takeoffs
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(16), units.in(10)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });
-    routes.branch(ctx, { trunk: main.segment(1), level: "L1", domain: "duct", size: routes.round(units.in(8)), system: { id: "sa-1", kind: "supply_air" }, points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(10) }] });
+    const main = routes.along(ctx, { level: "L1", domain: "duct", size: routes.rect(units.in(24), units.in(12)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(12), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });
+    routes.branch(ctx, { trunk: main.segment(1), face: "bottom", level: "L1", domain: "duct", size: routes.rect(units.in(12), units.in(8)), system: { id: "sa-1", kind: "supply_air" }, height: units.ft(9), fittings: { branch_rect: { family: "duct.tee.rect_vanes", params: { vanes: "double" } } }, points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(10) }] });
+  },
+});
+```
+
+</details>
+
+## routes.hostedOn
+
+Which fittings are on a pipe or duct: the fittings hosted on a straight piece of a run (branch tees and wyes, valves, cleanouts), in order from its start: id, family, label, `stationMm` along the piece, and each opening (`port`) with what it is joined to. A double fitting (`double: true`: double sanitary tee, double fixture fitting, double wye, double combination wye, cross) has two openings, `branch` and `branch_2`, on opposite sides at one station; `routes.branch` makes one when a second branch arrives opposite the first at the same point. Reads `run_segment` and `run_fitting`, and sees the script's own edits.
+
+```ts
+hostedOn(ctx: ScriptContext, segmentId: string): readonly HostedFittingInfo[]
+```
+
+Topics: hosted fittings, which fittings are on a pipe, fittings on a pipe, list fittings on a run, what is on this pipe, branches on a trunk, double sanitary tee, double fixture fitting, double wye, cross, back to back, back-to-back fixtures, openings, branch_2, station, riser, stack
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Sanitary details that need real fitting rules: a 45° wye branch, a short
+// stub, a trunk resized while its branch fitting slides clear of the elbow,
+// and back-to-back lavatories sharing one riser through a double sanitary tee.
+import { building, checks, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point", "service_catalog"] },
+  parameters: {
+    slide_hosted: { type: "boolean", label: "Slide the branch fitting when the trunk is resized", default: true },
+    long_turn: { type: "boolean", label: "Back-to-back lavatories share a long-turn double fixture fitting (else a double sanitary tee)", default: false },
+  },
+  run(ctx, { slide_hosted, long_turn }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // Outside the building in the Showcase demo, on a separate synthetic system.
+    const X = 210_000;
+    const Y = 210_000;
+    const pt = (x: number, y: number) => ({ x: units.mm(X + x), y: units.mm(Y + y) });
+    const pvc = (inches: number) => routes.pipe(units.in(inches), "pvc");
+    const system = { id: ctx.id("dwv-rules-sanitary"), kind: "sanitary" as const, name: "Fitting rules exercise" };
+    const base = { level, domain: "pipe" as const, system };
+
+    // A 3" drain falling east at 1/4" per ft, turning north at an elbow.
+    const trunk = routes.along(ctx, { ...base, id: "demo-dwv-trunk", size: pvc(3), height: units.mm(1000), slope: { rise: units.in(0.25), per: units.ft(1) },
+      points: [pt(0, 0), pt(3000, 0), pt(3000, 3000)] });
+
+    // 1. A 45° wye: the branch pipe heads back upstream at 45°, so the wye enters the trunk pointing downstream.
+    routes.branch(ctx, { ...base, id: "demo-dwv-wye", trunk: trunk.segment(1), angleDeg: 45, size: pvc(2), points: [pt(1200, 0), pt(200, -1000)] });
+
+    // 2. A short stub that turns down 3 1/2" from its start: 1-1/2" pipe may be
+    //    shorter than the model's shortest straight piece, down to what its elbow leaves.
+    const stub = routes.along(ctx, { ...base, id: "demo-dwv-short-stub", size: pvc(1.5), height: units.mm(600),
+      points: [pt(0, -2500), pt(90, -2500), { ...pt(90, -2500), height: units.mm(100) }] });
+
+    // Turn directly at the bottom of the drop. The 960 mm outlet starts at 100 mm and falls 20 mm.
+    routes.along(ctx, { ...base, id: "demo-dwv-foot", size: pvc(1.5), from: routes.atRunEnd(stub.segment(2), "end"),
+      turnAtStart: true, slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points", points: [pt(1050, -2500)] });
+
+    // 3. A square branch 450 mm short of the trunk's elbow. At 6" the elbow and the branch fitting are both
+    //    longer and would overlap: slideHosted moves the fitting the least it needs, and its branch follows.
+    //    Without it the edit is refused, naming the fitting, the direction and the distance.
+    routes.branch(ctx, { ...base, id: "demo-dwv-branch", trunk: trunk.segment(1), size: pvc(2), points: [pt(2550, 0), pt(2550, 1500), pt(1000, 1500)] });
+    routes.resize(ctx, { id: "demo-dwv-resize", segments: [trunk.segment(1), trunk.segment(2)], size: pvc(6), slideHosted: slide_hosted });
+
+    // 4. Back-to-back lavatories (#1176). Their drains reach a 2" riser in the wall from opposite sides at the
+    //    same height: the first routes.branch places a sanitary tee, and the second, opposite it at the same
+    //    point, makes that tee one double sanitary tee (or the double named in `fittings`: long_turn asks for the double fixture fitting). A branch on the
+    //    same side, or a little higher, is still refused as an overlap, saying how far apart the two are.
+    //    Two laterals from opposite sides at one point of a level drain make a double wye the same way.
+    const R = { x: 6000, y: -1500 };
+    const vent = { id: ctx.id("dwv-rules-vent"), kind: "vent" as const, name: "Fitting rules vent" };
+    const riser = routes.along(ctx, { ...base, id: "demo-dwv-riser", size: pvc(2), height: units.ft(-4), points: [{ ...pt(R.x, R.y), height: units.ft(-4) }, { ...pt(R.x, R.y), height: units.ft(3) }] });
+    // Continue the vent from the actual open end so both systems share a joint.
+    routes.along(ctx, { level, domain: "pipe", system: vent, id: "demo-dwv-vtr", size: pvc(2), height: units.ft(12),
+      from: routes.atRunEnd(riser.segment(1), "end"), points: [{ ...pt(R.x, R.y), height: units.ft(12) }] });
+    // The starter lavatory's waste is 20 mm behind its centre: each is set 20 mm off the line to put both wastes on it.
+    const lav = (id: string, dx: number, behind: number, rotationDeg: number, mark: string) =>
+      equipment.place(ctx, { id, level, type: "builtin:plumbing-lavatory@1", at: pt(R.x + dx, R.y + behind), rotationDeg, mark });
+    const east = lav("demo-dwv-lav-e", 610, -20, 0, "DR-L1");
+    const west = lav("demo-dwv-lav-w", -610, 20, 180, "DR-L2");
+    const arm = { ...base, size: pvc(1.25), height: units.ft(-1), trunk: riser.segment(1), points: [pt(R.x, R.y)] };
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-e", to: routes.atConnector(east.id, "w") });
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-w", to: routes.atConnector(west.id, "w"), fittings: { drain_branch_hv: { family: long_turn ? "dwv.double_fixture_fitting" : "dwv.double_sanitary_tee" } } });
+    // One fitting on the riser, with an opening (branch, branch_2) on each side; the venting rules see both lavatories on it.
+    const double = routes.hostedOn(ctx, riser.segment(1)).find((f) => f.double) ?? null;
+    const venting = checks.clashReport(ctx, { onlyRules: ["trap-arm-length", "common-vent"], scope: "touched", detail: "compact", maxFindings: 20 });
+    ctx.report("Back-to-back lavatories", { fitting: double, venting_findings: venting.total, messages: (venting.findings ?? []).map((f) => f.message) });
+
+    ctx.note({ publicNote: "Demonstrate a 45 degree wye, a short pipe stub, a trunk resize that slides its branch fitting, and back-to-back lavatories on a double sanitary tee, on a synthetic sanitary system." });
+    ctx.label("Sanitary fitting rules: wye, short stub, resize with slide, double sanitary tee");
+  },
+});
+```
+
+</details>
+
+## routes.section
+
+Which way a duct's cross-section lies: a straight piece's `size`, whether it is `plumb` (a riser or a drop), and the unit directions of its width (`widthAxis`) and height (`heightAxis`) on the model's axes, as 3D, plan, sections, clash checks and exports all draw it. A level or sloped piece carries its width level and square to travel. A plumb piece takes its width from the run it continues or the elbow that turns into it; where neither decides, from the rectangular opening of the part it reaches, straight on it or through a transition (compare `parts.connectorAt(...).widthAxis`), so a rectangular drop routed straight from a unit's bottom opening into the opening of the piece below (`from` and `to` on connectors, `points: []`) covers both openings instead of sitting a quarter turn off them; a drop sized the other way round (its width is the opening's height) lies a quarter turn from the opening's width so the section still covers it. With nothing to go by the width lies north-south. Where the two openings disagree, the one the drop starts from decides. Reads `run_segment`, `run_fitting`, `part` and `part_type`, and sees the script's own edits (example `unit-drop-to-fitting`).
+
+```ts
+section(ctx: ScriptContext, segmentId: string): RunSectionRead
+```
+
+Topics: duct orientation, section orientation, riser orientation, width axis, which way is the duct turned, duct rotated 90 degrees, riser turned, rectangular riser, vertical duct, plumb duct, drop, rooftop unit drop, unit to fitting, connector to connector, opening width, cross-section, widthAxis, quarter turn, routes.section
+
+Search phrases: which way does a riser's width lie, duct section turned against the connector, vertical duct rotated 90 degrees, drop straight from a unit into a fitting
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Drop a rectangular duct straight out of a rooftop unit into the box below it.
+ *
+ * Each synthetic unit has a 24" x 12" supply opening on its underside, 24"
+ * along the unit's length. A plenum box stands right under it with the same
+ * opening on top. routes.along joins the two connectors with `points: []`:
+ * one plumb piece, no elbow to say which way its width lies. The drop takes
+ * its width from the openings it joins, so its section covers both, on a
+ * unit square to the building and on one turned off its axes.
+ *
+ * routes.section reads which way the piece lies as every view draws it, and
+ * parts.connectorAt reads the opening's width direction as the unit is
+ * placed. The script compares the two and stops if they differ.
+ *
+ * Run it: `npm run example -- unit-drop-to-fitting`.
+ */
+import { building, defineScript, equipment, parts, routes, units } from "@permitzip/bim-script";
+
+const OPENING = { shape: "rect", width: units.in(24), height: units.in(12) } as const;
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting"] },
+  parameters: {
+    turn_deg: { type: "number", label: "Second unit turned by, degrees counter-clockwise", default: 30 },
+  },
+  run(ctx, { turn_deg }) {
+    const unitType = "example.unit-drop.rooftop-unit";
+    const boxType = "example.unit-drop.plenum-box";
+    if (ctx.model.find(unitType) || ctx.model.find(boxType)) throw new Error("Choose fresh type IDs before running this example again.");
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+
+    // The unit: its supply opening on the underside, 24" along the unit's length (its own +X).
+    const rtu = parts.part("Rooftop unit", { category: "mechanical_equipment", type: "Synthetic, bottom supply" });
+    rtu.box({ length: units.in(72), width: units.in(48), height: units.in(40) });
+    rtu.connector("bottom", { id: "supply", label: "Supply air", domain: "duct", systemKind: "supply_air", ...OPENING, widthAxis: [1, 0, 0], flowDirection: "out", role: "source" });
+
+    // The box below: the same opening on top, the same way round.
+    const box = parts.part("Supply plenum box", { category: "mechanical_equipment", type: "Synthetic, top feed" });
+    box.box({ length: units.in(36), width: units.in(24), height: units.in(18) });
+    box.connector("top", { id: "feed", label: "Feed", domain: "duct", systemKind: "supply_air", ...OPENING, widthAxis: [1, 0, 0], flowDirection: "in", role: "load" });
+
+    ctx.note({ publicNote: "Two synthetic rooftop units, each dropped straight into the plenum box below it; the second pair is turned off the model's axes." });
+    ctx.edit({ type: "save_part_types", label: "Synthetic rooftop unit and plenum box", types: [{ typeId: unitType, definition: rtu.build() }, { typeId: boxType, definition: box.build() }] });
+
+    const drops = [
+      { n: 1, x: 10, turn: 0 },
+      { n: 2, x: 30, turn: turn_deg },
+    ].map(({ n, x, turn }) => {
+      const at = { x: units.ft(x), y: units.ft(10) };
+      const unit = equipment.place(ctx, { level, type: unitType, mark: `RTU-${n}`, at, height: units.ft(14), rotationDeg: turn });
+      const below = equipment.place(ctx, { level, type: boxType, mark: `PB-${n}`, at, height: units.ft(9), rotationDeg: turn });
+
+      // Connector to connector, no points and no height: one plumb piece between the two openings.
+      const drop = routes.along(ctx, {
+        id: `sa-drop-${n}`, level, domain: "duct", size: routes.rect(OPENING.width, OPENING.height),
+        system: { id: "sa-unit-drop", kind: "supply_air", name: "Supply air (example)" },
+        from: unit.connector("supply"), to: below.connector("feed"), points: [],
+      });
+
+      // The piece as drawn, against the opening as placed.
+      const section = routes.section(ctx, drop.segment(1));
+      const opening = parts.connectorAt(ctx, unit.id, "supply");
+      if (!opening.widthAxis) throw new Error(`RTU-${n}'s supply opening declares no width direction.`);
+      const along = Math.abs(section.widthAxis.x * opening.widthAxis.x + section.widthAxis.y * opening.widthAxis.y + section.widthAxis.z * opening.widthAxis.z);
+      if (!section.plumb || along < 0.999) {
+        throw new Error(`The drop out of RTU-${n} is turned against its opening: the duct's width lies along ${JSON.stringify(section.widthAxis)}, the opening's along ${JSON.stringify(opening.widthAxis)}.`);
+      }
+      return { unit: `RTU-${n}`, segment: section.segmentId, turnedDeg: turn, ductWidthAxis: section.widthAxis, openingWidthAxis: opening.widthAxis, matches: true };
+    });
+
+    ctx.report("Drop sections against the unit openings", drops);
+  },
+});
+```
+
+</details>
+
+## routes.resize
+
+Give straight pieces of a duct or pipe run a new size in one edit (`resize_stretch`): elbows between them follow and a transition goes where a neighbour keeps its size. If a hosted pipe fitting (a branch tee or wye, a valve, a cleanout) would end up too close to the fitting beside it, the edit is refused and names the fitting id, which way to slide it and how far; `slideHosted: true` slides it that least distance with its branch following, and refuses when the branch runs straight to a fixture or the pipe is too short. `from` / `to` resize only a stretch of one segment: a tap or wye on it stays where it is, on the piece that holds it. An end that lands on a tap (within its end clearance) moves just clear of it so the tap stays on the larger main, past the tap when the new size is smaller and over it when larger, the way a main reduces just past a takeoff; the preview reports "stretch end moved off a tap" with where it went. `retypeEnd: { part, type }` swaps the part at the end of the resized run (a grille, register or diffuser) for a type whose neck takes the new size, in the same edit and undo step: the part keeps its place, mark and connection and no transition is placed. Refused when the part isn't joined to a resized piece, or the new type's neck still doesn't fit the new size (example `swap-terminal-neck-size`). `transition: { family: "duct.transition.eccentric", params: { flat: "top" } }` places eccentric reducers where a neighbour keeps its size (absent: the system's default): `flat` is `top` | `bottom` | `left` | `right`, read looking from the piece that keeps its size into the resized one. The resized pieces move onto the reducer's shifted centreline, so flat on top keeps the top of duct level, and taps, branches and fittings on them follow; a branch that ends on a fixed part refuses and names it. A stretch in the middle gets a reducer at each end, each read from its own neighbour, so `left` at both steps the far neighbour over twice: swap one to `right` to keep one side straight. A reducer left with the same size on both sides is taken out and the run comes back in line (example `flat-top-reducers`). A pipe changes material only through a transition fitting named for that pair of materials, at one nominal size: `transition: { family: "dwv.transition_coupling" }` joins cast iron to PVC or ABS (1 1/2 to 4 in.). The router never picks one, so a material is never changed by default; without it the edit is refused and says what to name. See `dwv-material-transition`.
+
+```ts
+resize(ctx: ScriptContext, opts: ResizeRunsOptions): void
+```
+
+Topics: change material, pipe material, cast iron to PVC, transition coupling, no-hub coupling, dwv.transition_coupling, resize, resize run, resize trunk, change pipe size, upsize, resize_stretch, slideHosted, slide hosted fittings, slide branch, branch too close, runs into the fitting, outside_host, transition, reducer, pipe, duct, sanitary, drain, resize at a tap, resize past a tap, resize from the tap, reduce after a takeoff, split at a tap, resize part of a segment, retypeEnd, retype end, swap grille, neck size, change terminal type with run, profile_incompatible, eccentric reducer, flat top, flat on top, flat bottom, flat side, top of duct
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Sanitary details that need real fitting rules: a 45° wye branch, a short
+// stub, a trunk resized while its branch fitting slides clear of the elbow,
+// and back-to-back lavatories sharing one riser through a double sanitary tee.
+import { building, checks, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point", "service_catalog"] },
+  parameters: {
+    slide_hosted: { type: "boolean", label: "Slide the branch fitting when the trunk is resized", default: true },
+    long_turn: { type: "boolean", label: "Back-to-back lavatories share a long-turn double fixture fitting (else a double sanitary tee)", default: false },
+  },
+  run(ctx, { slide_hosted, long_turn }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // Outside the building in the Showcase demo, on a separate synthetic system.
+    const X = 210_000;
+    const Y = 210_000;
+    const pt = (x: number, y: number) => ({ x: units.mm(X + x), y: units.mm(Y + y) });
+    const pvc = (inches: number) => routes.pipe(units.in(inches), "pvc");
+    const system = { id: ctx.id("dwv-rules-sanitary"), kind: "sanitary" as const, name: "Fitting rules exercise" };
+    const base = { level, domain: "pipe" as const, system };
+
+    // A 3" drain falling east at 1/4" per ft, turning north at an elbow.
+    const trunk = routes.along(ctx, { ...base, id: "demo-dwv-trunk", size: pvc(3), height: units.mm(1000), slope: { rise: units.in(0.25), per: units.ft(1) },
+      points: [pt(0, 0), pt(3000, 0), pt(3000, 3000)] });
+
+    // 1. A 45° wye: the branch pipe heads back upstream at 45°, so the wye enters the trunk pointing downstream.
+    routes.branch(ctx, { ...base, id: "demo-dwv-wye", trunk: trunk.segment(1), angleDeg: 45, size: pvc(2), points: [pt(1200, 0), pt(200, -1000)] });
+
+    // 2. A short stub that turns down 3 1/2" from its start: 1-1/2" pipe may be
+    //    shorter than the model's shortest straight piece, down to what its elbow leaves.
+    const stub = routes.along(ctx, { ...base, id: "demo-dwv-short-stub", size: pvc(1.5), height: units.mm(600),
+      points: [pt(0, -2500), pt(90, -2500), { ...pt(90, -2500), height: units.mm(100) }] });
+
+    // Turn directly at the bottom of the drop. The 960 mm outlet starts at 100 mm and falls 20 mm.
+    routes.along(ctx, { ...base, id: "demo-dwv-foot", size: pvc(1.5), from: routes.atRunEnd(stub.segment(2), "end"),
+      turnAtStart: true, slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points", points: [pt(1050, -2500)] });
+
+    // 3. A square branch 450 mm short of the trunk's elbow. At 6" the elbow and the branch fitting are both
+    //    longer and would overlap: slideHosted moves the fitting the least it needs, and its branch follows.
+    //    Without it the edit is refused, naming the fitting, the direction and the distance.
+    routes.branch(ctx, { ...base, id: "demo-dwv-branch", trunk: trunk.segment(1), size: pvc(2), points: [pt(2550, 0), pt(2550, 1500), pt(1000, 1500)] });
+    routes.resize(ctx, { id: "demo-dwv-resize", segments: [trunk.segment(1), trunk.segment(2)], size: pvc(6), slideHosted: slide_hosted });
+
+    // 4. Back-to-back lavatories (#1176). Their drains reach a 2" riser in the wall from opposite sides at the
+    //    same height: the first routes.branch places a sanitary tee, and the second, opposite it at the same
+    //    point, makes that tee one double sanitary tee (or the double named in `fittings`: long_turn asks for the double fixture fitting). A branch on the
+    //    same side, or a little higher, is still refused as an overlap, saying how far apart the two are.
+    //    Two laterals from opposite sides at one point of a level drain make a double wye the same way.
+    const R = { x: 6000, y: -1500 };
+    const vent = { id: ctx.id("dwv-rules-vent"), kind: "vent" as const, name: "Fitting rules vent" };
+    const riser = routes.along(ctx, { ...base, id: "demo-dwv-riser", size: pvc(2), height: units.ft(-4), points: [{ ...pt(R.x, R.y), height: units.ft(-4) }, { ...pt(R.x, R.y), height: units.ft(3) }] });
+    // Continue the vent from the actual open end so both systems share a joint.
+    routes.along(ctx, { level, domain: "pipe", system: vent, id: "demo-dwv-vtr", size: pvc(2), height: units.ft(12),
+      from: routes.atRunEnd(riser.segment(1), "end"), points: [{ ...pt(R.x, R.y), height: units.ft(12) }] });
+    // The starter lavatory's waste is 20 mm behind its centre: each is set 20 mm off the line to put both wastes on it.
+    const lav = (id: string, dx: number, behind: number, rotationDeg: number, mark: string) =>
+      equipment.place(ctx, { id, level, type: "builtin:plumbing-lavatory@1", at: pt(R.x + dx, R.y + behind), rotationDeg, mark });
+    const east = lav("demo-dwv-lav-e", 610, -20, 0, "DR-L1");
+    const west = lav("demo-dwv-lav-w", -610, 20, 180, "DR-L2");
+    const arm = { ...base, size: pvc(1.25), height: units.ft(-1), trunk: riser.segment(1), points: [pt(R.x, R.y)] };
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-e", to: routes.atConnector(east.id, "w") });
+    routes.branch(ctx, { ...arm, id: "demo-dwv-arm-w", to: routes.atConnector(west.id, "w"), fittings: { drain_branch_hv: { family: long_turn ? "dwv.double_fixture_fitting" : "dwv.double_sanitary_tee" } } });
+    // One fitting on the riser, with an opening (branch, branch_2) on each side; the venting rules see both lavatories on it.
+    const double = routes.hostedOn(ctx, riser.segment(1)).find((f) => f.double) ?? null;
+    const venting = checks.clashReport(ctx, { onlyRules: ["trap-arm-length", "common-vent"], scope: "touched", detail: "compact", maxFindings: 20 });
+    ctx.report("Back-to-back lavatories", { fitting: double, venting_findings: venting.total, messages: (venting.findings ?? []).map((f) => f.message) });
+
+    ctx.note({ publicNote: "Demonstrate a 45 degree wye, a short pipe stub, a trunk resize that slides its branch fitting, and back-to-back lavatories on a double sanitary tee, on a synthetic sanitary system." });
+    ctx.label("Sanitary fitting rules: wye, short stub, resize with slide, double sanitary tee");
+  },
+});
+```
+
+</details>
+
+## routes.trimExtend
+
+Trim or extend pipe, duct, or conduit runs cleanly. `mode: "corner"` joins two co-planar runs at their exact 2D centerline intersection with a single elbow (or a branch takeoff when one aims into the interior of the other); `mode: "single" | "multiple"` trims or extends target open ends to meet `primaryId` (a run segment, wall, grid line, or reference plane). `mode: "axis"` trims or extends `primaryId` along its own axis, the trim a vertical run (riser, stack, VTR) takes: give `toHeight` (height above its level), `by` (positive extends, negative trims) or `toFitting` (a takeoff hosted on it), and `end` (`top` / `bottom`, `start` / `end`; absent: the capped end, else the open one). The moved end must be open or capped; a cap moves with it. `toFitting` trims a dead leg back to its tee: the leg and its cap go and the tee becomes an elbow. A branch smaller than the run (a 2 in. header on a 3 in. riser, a reducing tee) gets an elbow at the run's size with a reducer on the branch just past it, or one reducing elbow where the system's fitting library has one, in the same edit and undo step: `closeWith: "elbow"` always does this, and `auto` does it on drainage and vent systems (a capped leg there can't drain back, IPC 905.2) and elsewhere keeps the tee and caps the run just past it. `closeWith: "cap"` always keeps the tee and caps the run past it. An elbow that can't be made (a turn the system's elbows don't make, a branch larger than the run or off the run's centreline) refuses with the reason under `closeWith: "elbow"` and caps under `auto`. A refusal for want of room says how much straight pipe is needed and how much there is. A trim that would cut through another takeoff, pass the other end or leave less than the shortest straight piece is refused and says which. On duct and conduit the cap past a takeoff goes at the takeoff's end clearance (`tapEndClearanceMm`, 300 mm by default) or just past its body, whichever is further, never inside it. `cap: true` with `toHeight` or `by` caps the moved end when it is open: shorten an open dead leg and close it in one step (`by: 0` caps it where it is; `routes.capEnd` says that directly).
+
+```ts
+trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void
+```
+
+Topics: trim, extend, corner, elbow, join, tr, boundary, pipe, duct, routing, axis, vertical run, trim riser, extend riser, trim vertical run, Cannot trim or extend vertical run, dead leg, capped dead leg, trim back to tee, tee to elbow, VTR, vent through roof, vent terminal, IPC 905.2, plug tee, cap, closeWith, toFitting, toHeight, cap: true, cap dead leg, end clearance, tapEndClearanceMm, stack, reducing tee, reducer, reducing elbow, smaller branch, vent drain back
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Trim a capped dead leg below a vent's header tee, and raise the vent
+ * through the roof, along the riser's own axis.
+ *
+ * A 3 in. PVC vent-through-roof (VTR) riser has a header tee partway up it.
+ * Below the tee the riser runs on as a capped dead leg with no drain stack
+ * beneath it. A vent has to drain back by gravity (IPC 905.2), so the leg
+ * comes out: `routes.trimExtend` with `mode: "axis"` and `toFitting` trims
+ * the riser back to the tee, removes the leg's cap, and turns the tee into
+ * the elbow the header and the riser now need, in one undo step. Then the
+ * same call with `toHeight` extends the top so the terminal stands 12 in.
+ * above the roof.
+ *
+ * A second riser's header is a size smaller (2 in. on the 3 in. riser, a
+ * reducing tee). The same call turns that tee into a 3 in. elbow and puts a
+ * 3x2 reducer on the header just past it, still one undo step, so no capped
+ * pocket is left under the header (a vent or drain system does this by
+ * default; elsewhere ask for it with `closeWith: "elbow"`). Where the
+ * system's library has a reducing elbow, that one fitting is used instead.
+ * `closeWith: "cap"` keeps the tee and caps the riser just below it; an
+ * elbow that can't be made (a turn no elbow makes, a branch larger than the
+ * run) refuses with the reason.
+ *
+ * The script draws its own synthetic riser first (outside the building in
+ * the Showcase demo), so it runs on any model. To trim a riser already in
+ * your model, keep only the `routes.trimExtend` calls and give `primaryId`
+ * the riser piece's id and `toFitting` the tee's.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- vent-dead-leg-trim`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {
+    terminal: { type: "quantity", kind: "length", unit: "ft", label: "VTR terminal height above the demo base (12 in. over a 16 ft reference roof)", default: units.ft(17) },
+  },
+  run(ctx, v) {
+    // Use the highest datum as the base of this standalone exercise. An
+    // intervening floor would split the run above or below the header tee.
+    const highest = ctx.model.levels().at(-1);
+    const level = highest?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // Outside the building in the Showcase demo, on its own synthetic system.
+    const at = (x: number, y: number) => ({ x: units.mm(240000 + x * 304.8), y: units.mm(200000 + y * 304.8) });
+    const vent = { id: ctx.id("vtr-vent"), kind: "vent" as const, name: "VTR dead leg exercise" };
+    const base = { level, domain: "pipe" as const, system: vent, size: routes.pipe(units.in(3), "pvc") };
+
+    // The riser as found: from 16 ft down to a capped foot at 6 ft, with the header tee at 10 ft.
+    const riser = routes.along(ctx, { ...base, id: "demo-vtr-riser", height: units.ft(16), points: [{ ...at(0, 0), height: units.ft(16) }, { ...at(0, 0), height: units.ft(6) }], capEnd: true });
+    routes.branch(ctx, { ...base, id: "demo-vtr-header", trunk: riser.segment(1), height: units.ft(10), points: [at(0, 0), at(12, 0)] });
+    const piece = riser.segment(1);
+    const tee = (Reflect.get(ctx.model.get(piece), "branches") as readonly string[])[0];
+    if (!tee) throw new Error("The header tee is missing.");
+
+    // Trim the dead leg back to the tee: the leg and its cap go, the tee becomes an elbow.
+    routes.trimExtend(ctx, { mode: "axis", primaryId: piece, toFitting: tee, id: "demo-vtr-trim" });
+    // Raise the terminal to 12 in. above the 16 ft reference roof (the top is the riser's open end).
+    routes.trimExtend(ctx, { mode: "axis", primaryId: piece, end: "top", toHeight: v.terminal, id: "demo-vtr-raise" });
+
+    // A second riser 20 ft east whose header is 2 in.: the same trim gives a 3 in. elbow and a 3x2 reducer on the header.
+    const riser2 = routes.along(ctx, { ...base, id: "demo-vtr2-riser", height: units.ft(16), points: [{ ...at(20, 0), height: units.ft(16) }, { ...at(20, 0), height: units.ft(6) }], capEnd: true });
+    routes.branch(ctx, { ...base, id: "demo-vtr2-header", size: routes.pipe(units.in(2), "pvc"), trunk: riser2.segment(1), height: units.ft(10), points: [at(20, 0), at(32, 0)] });
+    const piece2 = riser2.segment(1);
+    const tee2 = (Reflect.get(ctx.model.get(piece2), "branches") as readonly string[])[0];
+    if (!tee2) throw new Error("The second header tee is missing.");
+    routes.trimExtend(ctx, { mode: "axis", primaryId: piece2, toFitting: tee2, id: "demo-vtr2-trim" });
+
+    ctx.note({ publicNote: "Trim capped vent dead legs back to their header tees (a reducer goes on a smaller header) and raise the VTR above the roof." });
+    ctx.label("Trim the VTRs' dead legs back to their header tees (now elbows; a 3x2 reducer on the 2 in. header) and raise the terminal 12 in. above the roof");
+  },
+});
+```
+
+</details>
+
+## routes.capEnd
+
+Cap an open end of a straight duct, pipe or conduit piece already in the model, where it is: a riser's foot left open after its branch was rerouted, say. The piece keeps its length and its takeoffs, and the system's cap fitting (duct: duct.cap.flat) closes the end, so `checks.openEnds` stops listing it. One edit, one undo step (`trim_extend_runs` mode `axis` with `byMm: 0, cap: true`). `at` is `routes.atRunEnd(pieceId, "start" | "end" | "top" | "bottom")`. An end that is already capped is left as it is; an end joined to a fitting or a part refuses (it isn't open). To shorten the dead leg too, use `routes.trimExtend({ mode: "axis", …, toHeight, cap: true })`; to trim back to the takeoff and cap at its end clearance, `closeWith: "cap"`.
+
+```ts
+capEnd(ctx: ScriptContext, opts: CapEndOptions): void
+```
+
+Topics: cap, caps, cap end, cap open end, capEnd, open end, close open end, close end, blank off, plug, end cap, cap riser, cap duct riser, cap in place, open riser, dead leg, open dead leg, duct.cap.flat, place cap, openEnds, open-run-end
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Cap a duct riser's open end in place, and cap a dead leg at its tap's
+ * end clearance (#1345).
+ *
+ * Three 8"x8" outside air risers each feed a side branch through a straight
+ * 8"x3" tap 3 ft up. Each riser's foot was left open below the tap when its
+ * branches were rerouted, so `checks.openEnds` lists it.
+ *
+ * - Riser A: `routes.capEnd` caps the open foot where it is. Nothing moves:
+ *   the riser keeps its length and its tap. The system's cap fitting
+ *   (duct.cap.flat) closes the end.
+ * - Riser B: `routes.trimExtend` with `mode: "axis"`, `toFitting` (the tap)
+ *   and `closeWith: "cap"` shortens the dead leg as far as the tap allows.
+ *   That is the tap's end clearance (Model settings › tap end clearance,
+ *   0'-11 13/16" by default) or just past the tap's body, whichever is
+ *   further. The cap goes there.
+ * - Riser C: `routes.trimExtend` with `toHeight` and `cap: true` shortens the
+ *   leg to a height you choose and caps it in the same step. A height inside
+ *   the tap's clearance is refused, and the refusal says how far to stop.
+ *
+ * After the edits `checks.openEnds` lists none of the three feet. Each edit
+ * is one undo step.
+ *
+ * The script draws its own synthetic risers first, outside the building in
+ * the Showcase demo, so it runs on any model. To cap a riser already in
+ * your model, keep only the `routes.capEnd` / `routes.trimExtend` calls. Give
+ * them the riser piece's id, and the tap's id for `toFitting`.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- cap-open-duct-riser`.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    footC: { type: "quantity", kind: "length", unit: "ft", label: "Riser C: height to trim its foot to (at least 0'-11 13/16\" below the 3 ft tap)", default: ft(2) },
+  },
+  run(ctx, v) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // Outside the building in the Showcase demo, on its own synthetic system.
+    const at = (x: number, y: number) => ({ x: units.mm(400000 + x * 304.8), y: units.mm(250000 + y * 304.8) });
+    const oa = { id: ctx.id("oa-riser-demo"), kind: "outside_air" as const, name: "Outside air (riser cap demo)" };
+    const base = { level, domain: "duct" as const, system: oa };
+
+    /** An 8"x8" riser drawn top-down from 11 ft to an open foot at 1 ft, with an 8"x3" tap 3 ft up feeding a branch east. */
+    const riser = (name: string, x: number) => {
+      const r = routes.along(ctx, { ...base, id: `demo-oa-${name}`, size: routes.rect(inch(8), inch(8)), height: ft(11), points: [{ ...at(x, 0), height: ft(11) }, { ...at(x, 0), height: ft(1) }] });
+      routes.branch(ctx, { ...base, id: `demo-oa-${name}-tap`, trunk: r.segment(1), size: routes.rect(inch(8), inch(3)), height: ft(3), points: [at(x, 0), at(x + 6, 0)], capEnd: true });
+      const piece = r.segment(1);
+      const tap = (Reflect.get(ctx.model.get(piece), "branches") as readonly string[])[0];
+      if (!tap) throw new Error(`Riser ${name} has no tap.`);
+      return { piece, tap };
+    };
+    const a = riser("a", 0);
+    const b = riser("b", 10);
+    const c = riser("c", 20);
+    const pieces = [a.piece, b.piece, c.piece];
+    const openFeet = () => checks.openEnds(ctx, { ids: pieces }).runEnds.filter((e) => Reflect.get(ctx.model.get(e.elementId), "kind") === "run_segment" && footPort(e.elementId) === e.port).length;
+    const footPort = (id: string) => {
+      const seg = ctx.model.get(id) as unknown as { start: { z: number }; end: { z: number } };
+      return seg.start.z < seg.end.z ? "start" : "end";
+    };
+    const before = openFeet();
+
+    // A: cap the open foot where it is.
+    routes.capEnd(ctx, { at: routes.atRunEnd(a.piece, "bottom"), id: "demo-oa-a-cap" });
+    // B: trim the dead leg back to the tap's end clearance and cap it there.
+    routes.trimExtend(ctx, { mode: "axis", primaryId: b.piece, end: "bottom", toFitting: b.tap, closeWith: "cap", id: "demo-oa-b-trim" });
+    // C: trim the dead leg to a chosen height and cap it in the same step.
+    routes.trimExtend(ctx, { mode: "axis", primaryId: c.piece, end: "bottom", toHeight: v.footC, cap: true, id: "demo-oa-c-trim" });
+
+    const after = openFeet();
+    const footOf = (piece: string) => Math.round((Reflect.get(ctx.model.get(piece), footPort(piece)) as { z: number }).z);
+    ctx.report("capped", { openFeetBefore: before, openFeetAfter: after, footMm: { a: footOf(a.piece), b: footOf(b.piece), c: footOf(c.piece) } });
+    ctx.note({ publicNote: "Cap three open duct riser feet: one in place, one at its tap's end clearance, one at a chosen height." });
+    ctx.label(`Capped ${before - after} open riser feet: A in place, B at its tap's end clearance, C at the height given`);
+  },
+});
+```
+
+</details>
+
+## routes.slope
+
+Grade level pipe already drawn, in place (`set_slope`, one per piece): a vent header drawn level, which has to drain back to the drainage pipe by gravity (IPC 905.2), or a drain re-sloped. List the run's straight pieces in drain order (the first meets the stack, drain or trunk); plumb pieces between them are passed over and stretch. `slope` is `{ rise, per }` (1/8 in per ft, or 1% as `{ rise: units.mm(1), per: units.mm(100) }`). `keep: "downstream"` (default) holds the drainage end and raises the far end; `"upstream"` holds the far end and drops the drainage end. `toward` names the first piece's low end when the kernel can't tell (absent: the way it slopes, else the end at a trunk or fixture). What is joined beyond a moving end follows: level runs move, plumb runs stretch, a fixed part refuses with the reason. A tee, wye or double vent tee hosted partway along a piece keeps its station on the graded centreline, and the branch runs it carries (both sides of a double fitting) follow it the same way. A piece already at the slope is left alone. Returns the ids graded. Not `drag_run` with `grip`: that moves one end together with everything joined there (a taller rise), so a header held at both ends refuses it. A vent route drawn new takes `slope` on `routes.along` / `routes.branch` instead.
+
+```ts
+slope(ctx: ScriptContext, opts: SlopeRunOptions): readonly string[]
+```
+
+Topics: slope, regrade, re-grade, grade, pitch, set_slope, set slope, slope existing pipe, vent slope, vent grade, vent header, dry vent, horizontal vent, drain back, IPC 905.2, 905.2, vent pipe grade, level vent, drag_run, grip, re-slope, fall, 1/8 in per ft, percent slope, drain, branch vent, double vent tee, hosted tee, header with branches
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Grade horizontal dry vents back to their stack.
+ *
+ * A vent has to be "graded and connected so as to drain back to the drainage
+ * pipe by gravity" (IPC 2021 905.2), so a horizontal vent header falls toward
+ * the stack it joins. Two ways to get there:
+ *
+ * 1. A new header: `routes.branch` (or `routes.along`) on the vent system
+ *    with `slope`. A branch falls into the stack it leaves; a run on its own
+ *    falls the way `flow` says. With no slope a vent stays level.
+ * 2. A header already drawn level: `routes.slope` grades it in place. List
+ *    its straight pieces in drain order (the one at the stack first). The
+ *    stack end holds, the far end rises, and the vent riser hanging off the
+ *    far end stretches. `keep: "upstream"` drops the stack end instead.
+ *    Moving a tee preserves its arms' pitch. Grade each arm back to the tee
+ *    separately using the same example fall.
+ *
+ * Not `drag_run` with `grip`: that moves one end of a piece together with
+ * everything joined at that end (how a rise is made taller), so a header
+ * held at both ends refuses it.
+ *
+ * The script draws its own synthetic stack and headers first (outside the
+ * building in the Showcase demo), so it runs on any model. To grade a header
+ * already in your model, keep only the `routes.slope` call and list its
+ * pieces' ids.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- vent-header-slope`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {
+    fall: { type: "quantity", kind: "length", unit: "in", label: "Fall per foot of header (1/8 in. per ft)", default: units.in(0.125) },
+  },
+  run(ctx, v) {
+    // Use the highest datum as the base of this standalone exercise. An
+    // intervening floor would split the stack and move the header tees.
+    const highest = ctx.model.levels().at(-1);
+    const level = highest?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // Outside the building in the Showcase demo, on its own synthetic vent system.
+    const at = (x: number, y: number) => ({ x: units.mm(260000 + x * 304.8), y: units.mm(200000 + y * 304.8) });
+    const vent = { id: ctx.id("graded-vent"), kind: "vent" as const, name: "Graded vent header exercise" };
+    const base = { level, domain: "pipe" as const, system: vent, size: routes.pipe(units.in(2), "pvc") };
+    const slope = { rise: v.fall, per: units.ft(1) };
+
+    // A 3 in. vent stack from 2 ft to 14 ft.
+    const stack = routes.along(ctx, { ...base, id: "demo-graded-stack", size: routes.pipe(units.in(3), "pvc"), height: units.ft(2), points: [at(0, 0), { ...at(0, 0), height: units.ft(14) }] });
+
+    // 1. A new header routed graded: it leaves the stack at 10 ft and rises 1/8 in. per ft away from it.
+    routes.branch(ctx, { ...base, id: "demo-graded-new", trunk: stack.segment(1), height: units.ft(10), slope, points: [at(0, 0), at(14, 0)] });
+
+    // 2. A header drawn level at 11 ft (as found), turning once, then down to a lavatory's vent riser at 5 ft.
+    const level11 = routes.branch(ctx, {
+      ...base,
+      id: "demo-graded-old",
+      trunk: stack.segment(1),
+      height: units.ft(11),
+      points: [at(0, 0), at(0, -10), at(8, -10), { ...at(8, -10), height: units.ft(5) }],
+    });
+    // Two 1 1/2 in. branch vents leave the header's second piece from opposite sides at one point
+    // (the kernel makes that one double vent tee), each running level 3 ft, then down to its fixture at 5 ft.
+    const branchSize = routes.pipe(units.in(1.5), "pvc");
+    const branches = [3, -3].map((dy, i) =>
+      routes.branch(ctx, { ...base, id: `demo-graded-branch-${i + 1}`, size: branchSize, trunk: level11.segment(2), height: units.ft(11), points: [at(4, -10), at(4, -10 + dy), { ...at(4, -10 + dy), height: units.ft(5) }] }),
+    );
+    // Grade it in place, in drain order: the piece at the stack first. The riser (piece 3) stretches;
+    // the double vent tee rides up the graded piece, its branch vents rise with it and their drops stretch.
+    routes.slope(ctx, { segments: [level11.segment(1), level11.segment(2)], slope });
+    for (const branch of branches) routes.slope(ctx, { segments: [branch.segment(1)], toward: "start", slope });
+    ctx.report("vent-header-slope", { regraded: [level11.segment(1), level11.segment(2)], branchVents: branches.map((b) => b.segment(1)) });
+
+    ctx.note({ publicNote: "Grade horizontal vent headers to drain back to the stack (IPC 905.2): one routed with a slope, one re-graded in place with its double vent tee and branch vents." });
+    ctx.label("Grade two vent headers back to their stack and both branches back to the double tee");
+  },
+});
+```
+
+</details>
+
+## routes.align
+
+Align parallel run segments, parts, or walls to a reference element's centerline (`axis: "center"`, default), X/Y coordinate (`"x" | "y"`), or elevation (`"elevation"`). Runs move via `drag_run` so connected fittings follow cleanly.
+
+```ts
+align(ctx: ScriptContext, opts: AlignElementsOptions): void
+```
+
+Topics: align, al, centerline, elevation, line up, parallel, pipe, duct, part, wall
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const ref = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(10), y: units.ft(0) }] });
+    const target = routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "copper"), system: { id: "dcw-1", kind: "domestic_cold_water" }, height: units.ft(9), points: [{ x: units.ft(14), y: units.ft(2) }, { x: units.ft(24), y: units.ft(2) }] });
+    routes.align(ctx, { referenceId: ref.segment(1), elementIds: [target.segment(1)], axis: "center" });
+  },
+});
+```
+
+</details>
+
+## routes.continueToSide
+
+Continues an existing open end toward the side of another run with a takeoff. For a short level gap, the kernel can shorten the existing straight piece and add a full-length connecting piece in the same edit. It does not silently snap a skewed pipe.
+
+```ts
+continueToSide(ctx: ScriptContext, spec: { segment: string; end: "start" | "end"; trunk: string; id?: string }): void
+```
+
+Topics: continue, existing open end, short gap, tap, takeoff, connect to side
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Continue a branch that ends 30 mm short of its main without adding a short stub.
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const pt = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+    const system = { id: ctx.id("short-takeoff-water"), kind: "domestic_cold_water" as const, name: "Short takeoff exercise" };
+    const base = { level, domain: "pipe" as const, height: units.mm(2700), system };
+    // Outside the building in the Showcase demo, on a separate synthetic system.
+    const main = routes.along(ctx, { ...base, id: "demo-short-takeoff-main", size: routes.pipe(units.in(2), "copper"), points: [pt(200000, 201000), pt(203000, 201000)] });
+    const branch = routes.along(ctx, { ...base, id: "demo-short-takeoff-branch", size: routes.pipe(units.in(1), "copper"), points: [pt(201500, 200000), pt(201500, 200970)] });
+    routes.continueToSide(ctx, { segment: branch.segment(1), end: "end", trunk: main.segment(1), id: "demo-short-takeoff-join" });
+    ctx.note({ publicNote: "Demonstrate the short straight branch connection on a synthetic piping system." });
+    ctx.label("Continue the short branch into its main");
+  },
+});
+```
+
+</details>
+
+## routes.riser
+
+Collects everything that belongs to a riser from any one piece of it: the plumb pieces on every level, fittings in line between them, the takeoffs hosted on them and the open stubs that hang on it alone. A read. Takeoffs whose branch goes on to a fixture or another trunk are listed in `connectedTakeoffIds`.
+
+```ts
+riser(ctx: ScriptContext, riser: string | RouteHandle): RiserCollection
+```
+
+Topics: riser, stack, collect stack, whole stack, vertical pipe, stub, takeoff, plumb, select riser
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Move a sanitary stack sideways without a delete and re-lay.
+ *
+ * A reviewer marks a stack to move 1 ft, in line with the water closet it
+ * serves. The stack stands on a lateral that joins a sloped building drain
+ * through a combination wye. `plumbing.moveStack` takes the stack by any one
+ * of its pieces, collects the vertical pipe on every level, the vent above,
+ * each takeoff and each open stub, and moves them in one undo step. The
+ * kernel re-fits the foot: the wye slides along the drain and follows its
+ * fall, the lateral keeps its 1/4 in. per foot, and the vertical piece at the
+ * foot takes up the change in height.
+ *
+ * The script draws its own synthetic stack first (outside the building in the
+ * Showcase demo), so it runs on any model. To move a stack that is already in
+ * your model, keep only the `plumbing.moveStack` call and give `stack` one of
+ * its pipes' ids, or a named stack's number ("S-1").
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- move-stack`.
+ */
+import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-script";
+
+const SLOPE = { rise: units.in(0.25), per: units.ft(1) };
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "mep_system", "vertical_run"] },
+  parameters: {
+    along_drain: { type: "quantity", kind: "length", unit: "ft", label: "Move along the building drain", default: units.ft(1) },
+    across_drain: { type: "quantity", kind: "length", unit: "ft", label: "Move away from the building drain", default: units.ft(0) },
+  },
+  run(ctx, v) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // Outside the building in the Showcase demo, on its own synthetic system.
+    const at = (x: number, y: number) => ({ x: units.mm(220000 + x * 304.8), y: units.mm(200000 + y * 304.8) });
+    const system = { id: ctx.id("move-stack-sanitary"), kind: "sanitary" as const, name: "Move stack exercise" };
+    const pipe = (inches: number) => routes.pipe(units.in(inches), "pvc");
+    const base = { level, domain: "pipe" as const, system };
+    const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
+    // The kernel cuts a vertical run at every building story it passes (never at a datum) and numbers the pieces from its start.
+    const pieces = (route: { segment(n: number): string }) => {
+      const ids: string[] = [];
+      for (let n = 1; ctx.model.find(route.segment(n)); n++) ids.push(route.segment(n));
+      return ids;
+    };
+    /** The piece of a vertical run that passes a height above the level. */
+    const pieceAt = (route: { segment(n: number): string }, height: number) => {
+      const mm = height * 304.8;
+      return pieces(route).find((id) => heightOf(id, "start") < mm && heightOf(id, "end") > mm) ?? route.segment(1);
+    };
+
+    // The building drain runs along x, 3 ft under the floor, falling 1/4 in. per foot to the east.
+    const drain = routes.along(ctx, { ...base, id: "demo-move-stack-drain", size: pipe(4), height: units.ft(-3), slope: SLOPE, flow: "with_points", points: [at(0, 0), at(40, 0)] });
+    // The stack, 6 ft off the drain: from 2 ft under the floor up 18 ft through the floors above, then the vent on top of it.
+    const stack = routes.along(ctx, { ...base, id: "demo-move-stack-riser", size: pipe(3), height: units.ft(-2), points: [at(10, 6), { ...at(10, 6), height: units.ft(18) }] });
+    routes.along(ctx, { ...base, id: "demo-move-stack-vent", size: pipe(3), height: units.ft(21), from: routes.atRunEnd(pieces(stack).at(-1) ?? stack.segment(1), "end"), points: [{ ...at(10, 6), height: units.ft(21) }] });
+    // A one-foot stub for each floor's fixture branch, left open: one at 1 ft 6 in., one at 15 ft.
+    routes.branch(ctx, { ...base, id: "demo-move-stack-stub1", trunk: pieceAt(stack, 1.5), size: pipe(3), height: units.ft(1.5), points: [at(10, 6), at(11, 6)] });
+    routes.branch(ctx, { ...base, id: "demo-move-stack-stub2", trunk: pieceAt(stack, 15), size: pipe(3), height: units.ft(15), points: [at(10, 6), at(11, 6)] });
+    // The lateral: from a combination wye on the drain to the foot of the stack, rising 1/4 in. per foot.
+    const lateral = routes.branch(ctx, { ...base, id: "demo-move-stack-lateral", trunk: drain.segment(1), size: pipe(3), slope: SLOPE, points: [at(10, 0), at(10, 6)], to: routes.atRunEnd(stack.segment(1), "start") });
+
+    const before = heightOf(lateral.segment(1), "start");
+
+    // The redline: any one piece names the stack. Here, the upper stub.
+    const moved = plumbing.moveStack(ctx, { stack: "demo-move-stack-stub2-s1", by: { x: v.along_drain, y: v.across_drain } });
+
+    const after = heightOf(lateral.segment(1), "start");
+    ctx.report("Stack moved", {
+      verticalPieces: moved.segmentIds.length,
+      takeoffs: moved.takeoffIds.length,
+      stubs: moved.stubIds.length,
+      movedMm: moved.delta,
+      // Positive: the wye went upstream and rose with the drain. Negative: downstream, and it dropped.
+      wyeHeightChangeMm: Math.round((after - before) * 1000) / 1000,
+    });
+    ctx.note({ publicNote: "Move a synthetic sanitary stack and let its lateral follow the sloped building drain." });
+    ctx.label("Move the stack and re-fit its lateral on the sloped drain");
+  },
+});
+```
+
+</details>
+
+## routes.moveRiser
+
+Moves a whole riser in plan (`to` a point or `by` a distance) with one `move_elements`: its plumb pieces on every level, takeoffs and open stubs go together. A branch from its foot to a sloped trunk keeps its slope: the takeoff slides along the trunk and follows its fall, and the plumb piece at the foot takes up the change in height. The kernel refuses with the reason when a connected branch cannot follow.
+
+```ts
+moveRiser(ctx: ScriptContext, spec: MoveRiserSpec): MovedRiser
+```
+
+Topics: move riser, move stack, relocate riser, shift riser, slide along sloped trunk, move vertical pipe, move duct riser, re-fit lateral, follow slope
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Move a sanitary stack sideways without a delete and re-lay.
+ *
+ * A reviewer marks a stack to move 1 ft, in line with the water closet it
+ * serves. The stack stands on a lateral that joins a sloped building drain
+ * through a combination wye. `plumbing.moveStack` takes the stack by any one
+ * of its pieces, collects the vertical pipe on every level, the vent above,
+ * each takeoff and each open stub, and moves them in one undo step. The
+ * kernel re-fits the foot: the wye slides along the drain and follows its
+ * fall, the lateral keeps its 1/4 in. per foot, and the vertical piece at the
+ * foot takes up the change in height.
+ *
+ * The script draws its own synthetic stack first (outside the building in the
+ * Showcase demo), so it runs on any model. To move a stack that is already in
+ * your model, keep only the `plumbing.moveStack` call and give `stack` one of
+ * its pipes' ids, or a named stack's number ("S-1").
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- move-stack`.
+ */
+import { building, defineScript, plumbing, routes, units } from "@permitzip/bim-script";
+
+const SLOPE = { rise: units.in(0.25), per: units.ft(1) };
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "mep_system", "vertical_run"] },
+  parameters: {
+    along_drain: { type: "quantity", kind: "length", unit: "ft", label: "Move along the building drain", default: units.ft(1) },
+    across_drain: { type: "quantity", kind: "length", unit: "ft", label: "Move away from the building drain", default: units.ft(0) },
+  },
+  run(ctx, v) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // Outside the building in the Showcase demo, on its own synthetic system.
+    const at = (x: number, y: number) => ({ x: units.mm(220000 + x * 304.8), y: units.mm(200000 + y * 304.8) });
+    const system = { id: ctx.id("move-stack-sanitary"), kind: "sanitary" as const, name: "Move stack exercise" };
+    const pipe = (inches: number) => routes.pipe(units.in(inches), "pvc");
+    const base = { level, domain: "pipe" as const, system };
+    const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
+    // The kernel cuts a vertical run at every building story it passes (never at a datum) and numbers the pieces from its start.
+    const pieces = (route: { segment(n: number): string }) => {
+      const ids: string[] = [];
+      for (let n = 1; ctx.model.find(route.segment(n)); n++) ids.push(route.segment(n));
+      return ids;
+    };
+    /** The piece of a vertical run that passes a height above the level. */
+    const pieceAt = (route: { segment(n: number): string }, height: number) => {
+      const mm = height * 304.8;
+      return pieces(route).find((id) => heightOf(id, "start") < mm && heightOf(id, "end") > mm) ?? route.segment(1);
+    };
+
+    // The building drain runs along x, 3 ft under the floor, falling 1/4 in. per foot to the east.
+    const drain = routes.along(ctx, { ...base, id: "demo-move-stack-drain", size: pipe(4), height: units.ft(-3), slope: SLOPE, flow: "with_points", points: [at(0, 0), at(40, 0)] });
+    // The stack, 6 ft off the drain: from 2 ft under the floor up 18 ft through the floors above, then the vent on top of it.
+    const stack = routes.along(ctx, { ...base, id: "demo-move-stack-riser", size: pipe(3), height: units.ft(-2), points: [at(10, 6), { ...at(10, 6), height: units.ft(18) }] });
+    routes.along(ctx, { ...base, id: "demo-move-stack-vent", size: pipe(3), height: units.ft(21), from: routes.atRunEnd(pieces(stack).at(-1) ?? stack.segment(1), "end"), points: [{ ...at(10, 6), height: units.ft(21) }] });
+    // A one-foot stub for each floor's fixture branch, left open: one at 1 ft 6 in., one at 15 ft.
+    routes.branch(ctx, { ...base, id: "demo-move-stack-stub1", trunk: pieceAt(stack, 1.5), size: pipe(3), height: units.ft(1.5), points: [at(10, 6), at(11, 6)] });
+    routes.branch(ctx, { ...base, id: "demo-move-stack-stub2", trunk: pieceAt(stack, 15), size: pipe(3), height: units.ft(15), points: [at(10, 6), at(11, 6)] });
+    // The lateral: from a combination wye on the drain to the foot of the stack, rising 1/4 in. per foot.
+    const lateral = routes.branch(ctx, { ...base, id: "demo-move-stack-lateral", trunk: drain.segment(1), size: pipe(3), slope: SLOPE, points: [at(10, 0), at(10, 6)], to: routes.atRunEnd(stack.segment(1), "start") });
+
+    const before = heightOf(lateral.segment(1), "start");
+
+    // The redline: any one piece names the stack. Here, the upper stub.
+    const moved = plumbing.moveStack(ctx, { stack: "demo-move-stack-stub2-s1", by: { x: v.along_drain, y: v.across_drain } });
+
+    const after = heightOf(lateral.segment(1), "start");
+    ctx.report("Stack moved", {
+      verticalPieces: moved.segmentIds.length,
+      takeoffs: moved.takeoffIds.length,
+      stubs: moved.stubIds.length,
+      movedMm: moved.delta,
+      // Positive: the wye went upstream and rose with the drain. Negative: downstream, and it dropped.
+      wyeHeightChangeMm: Math.round((after - before) * 1000) / 1000,
+    });
+    ctx.note({ publicNote: "Move a synthetic sanitary stack and let its lateral follow the sloped building drain." });
+    ctx.label("Move the stack and re-fit its lateral on the sloped drain");
+  },
+});
+```
+
+</details>
+
+## routes.changeHeight
+
+Raises or lowers a connected duct or pipe network together with its fittings, taps and terminal parts in one undo step (#1377): a supply tree dropped under a bulkhead. Name the runs by `ids` or id `prefixes`; the fittings in line at their ends, the taps hosted on them and every part whose connectors all join something that moves (registers, a bullhead tee part) go too. A named plumb piece joined to something that stays (a riser down to an air handler) stays and stretches, as does any plumb piece the set meets; level runs it meets move with it. Refused, naming the piece, when a plumb piece would shrink below its shortest straight piece; refused when it would pull a fixed part or a tap on a level trunk outside the set. One `move_elements` with `dzMm` (the editor's Move with a height). Returns the moved, added and stretched ids.
+
+```ts
+changeHeight(ctx: ScriptContext, spec: ChangeHeightSpec): ChangedHeight
+```
+
+Topics: change height, raise, lower, drop, lower duct, raise duct, lower pipe, move up, move down, height, elevation, offset, dzMm, bulkhead, network, riser stretches, plumb stretches, terminals, registers, taps, move_elements
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Lower a connected supply tree under a bulkhead, riser and all (#1377).
+ *
+ * Unit 1C's supply leaves the top of its air handler, rises to 10'-0", turns
+ * east into a bullhead tee (a part with three duct connectors) and splits
+ * north and south. Each trunk has a side tap to a sidewall register and ends
+ * in one. The tree has to sit 250 mm lower to pass under another duct.
+ *
+ * Demonstrates:
+ * - `routes.changeHeight` lowering the trunks, their elbows and taps, the
+ *   bullhead tee part and the four registers (joined only to the tree) by
+ *   250 mm in one undo step, while the riser, joined to the air handler that
+ *   stays, shrinks by 250 mm at its top;
+ * - `building.copyToLevels` with a per-target `dzMm`: the same unit copied to
+ *   Level 2 as unit 2C, rejoined to 2C's own air handler with `linkTo`, and
+ *   set 70 mm lower than the source on that floor; its riser stretches.
+ *
+ * Moving runs up or down and across in one move is still refused, as is a
+ * drop that would shrink the riser below its shortest straight piece (that
+ * refusal names the riser).
+ *
+ * Run it: `npm run example -- change-height`.
+ */
+import { building, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const IN = 25.4;
+// An isolated demonstration area, away from the building and other Showcase demos.
+const at = (x: number, y: number) => ({ x: ft(1400 + x), y: ft(1400 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type"] },
+  parameters: {},
+  notes: { publicNote: "Lower unit 1C's supply tree by 250 mm with its riser stretching; copy it to Level 2 set 70 mm lower." },
+  run(ctx) {
+    const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // The model's own Level 2 when it has one (Showcase's is 12 ft up), else one 12 ft up.
+    const l2 = ctx.model.levels().find((l) => l.name === "Level 2")?.id ?? building.level(ctx, { name: "Level 2", elevation: ft(12) });
+    const sa = { id: "sa-unit-c", kind: "supply_air", name: "Unit Supply" } as const;
+    const trunkSize = routes.rect(inch(10), inch(8));
+    const tapSize = routes.rect(inch(6), inch(6));
+
+    // 1. Part types: an air handler with its supply out of the top, a bullhead tee, and a sidewall register (neck to the west).
+    const box = (size: [number, number, number], z = 0) => ({ geometry: [{ kind: "box", center: [0, 0, z], size }], symbol: [{ kind: "rect", center: [0, 0], size: [size[0], size[1]] }] });
+    const duct = (id: string, label: string, position: [number, number, number], direction: [number, number, number], w: number, h: number) =>
+      ({ id, label, domain: "duct", systemKind: "supply_air", position, direction, shape: "rect", width: w * IN, height: h * IN });
+    const type = (familyName: string, typeName: string, category: string, connectors: unknown[], size: [number, number, number], z = 0) =>
+      ({ familyName, typeName, category, typeParams: [], typeValues: {}, instanceParams: [], connectors, ...box(size, z), tagFields: ["mark"], source: { kind: "builtin", libraryVersion: "example" } });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Unit C supply parts",
+      types: [
+        { typeId: "example.unit-c.air-handler", definition: type("Air handler", "Vertical, 600 cfm", "mechanical_equipment", [duct("supply", "Supply", [0, 0, 508], [0, 0, 1], 10, 8)], [610, 508, 508], 254) },
+        { typeId: "example.unit-c.bullhead-tee", definition: type("Bullhead tee", "10\"x8\"", "duct_accessory", [duct("in", "In", [-203, 0, 0], [-1, 0, 0], 10, 8), duct("north", "North", [0, 203, 0], [0, 1, 0], 10, 8), duct("south", "South", [0, -203, 0], [0, -1, 0], 10, 8)], [406, 406, 254]) },
+        { typeId: "example.unit-c.sidewall-register", definition: type("Sidewall register", "6\"x6\"", "air_terminal", [duct("neck", "Neck", [-38, 0, 0], [-1, 0, 0], 6, 6)], [76, 305, 203]) },
+      ],
+    } as never);
+
+    // 2. The air handler on the floor (its supply is on top, 20" up), and Level 2's own at the same spot.
+    const ah1 = equipment.place(ctx, { id: "ah-1c", type: "example.unit-c.air-handler", level: l1, at: at(0, 0), mark: "1C-AH" });
+    const ah2 = equipment.place(ctx, { id: "ah-2c", type: "example.unit-c.air-handler", level: l2, at: at(0, 0), mark: "2C-AH" });
+
+    // 3. The bullhead tee at 10'-0", and the riser from the air handler up and east into it.
+    const tee = equipment.place(ctx, { id: "bt-1c", type: "example.unit-c.bullhead-tee", level: l1, at: at(12, 0), height: ft(10), mark: "1C-BT" });
+    routes.along(ctx, { id: "sa-1c-riser", level: l1, domain: "duct", size: trunkSize, system: sa, height: ft(10), from: ah1.connector("supply"), to: tee.connector("in"), points: [] });
+
+    // 4. North and south trunks out of the tee, each ending in a sidewall register; a side tap off each to another register.
+    const register = (id: string, x: number, y: number, rotation: number) =>
+      equipment.place(ctx, { id, type: "example.unit-c.sidewall-register", level: l1, at: at(x, y), height: ft(10), rotationDeg: rotation, mark: id.replace(/^sr-/, "").toUpperCase() });
+    const north = register("sr-1c-n", 12, 16, 90);
+    const south = register("sr-1c-s", 12, -16, -90);
+    const trunkN = routes.along(ctx, { id: "sa-1c-north", level: l1, domain: "duct", size: trunkSize, system: sa, from: tee.connector("north"), to: north.connector("neck"), points: [] });
+    const trunkS = routes.along(ctx, { id: "sa-1c-south", level: l1, domain: "duct", size: trunkSize, system: sa, from: tee.connector("south"), to: south.connector("neck"), points: [] });
+    const tapN = register("sr-1c-ne", 18, 8, 0);
+    const tapS = register("sr-1c-se", 18, -8, 0);
+    routes.branch(ctx, { id: "sa-1c-north-tap", trunk: trunkN.segment(1), level: l1, domain: "duct", size: tapSize, system: sa, height: ft(10), points: [at(12, 8), at(17, 8)], to: tapN.connector("neck") });
+    routes.branch(ctx, { id: "sa-1c-south-tap", trunk: trunkS.segment(1), level: l1, domain: "duct", size: tapSize, system: sa, height: ft(10), points: [at(12, -8), at(17, -8)], to: tapS.connector("neck") });
+
+    // 5. Copy unit 1C to Level 2 as 2C, joined to 2C-AH, and set 70 mm lower there: its riser stretches.
+    const copy = building.copyToLevels(ctx, {
+      prefixes: ["sa-1c-", "bt-1c", "sr-1c-"],
+      levels: [{ level: l2, token: "2c", linkTo: { [ah1.id]: ah2 }, dzMm: units.mm(-70) }],
+      fromToken: "1c",
+      marks: "renumber",
+    });
+
+    // 6. Lower unit 1C's tree by 250 mm under the bulkhead: name its runs; the tee and the registers, joined only to them,
+    //    go along. The riser, joined to 1C-AH (which stays), shrinks at its top.
+    const lowered = routes.changeHeight(ctx, { prefixes: ["sa-1c-"], by: units.mm(-250) });
+
+    ctx.report("lowered", { by: lowered.by, moved: lowered.elementIds.length, parts: lowered.partIds, stretched: lowered.stretchIds });
+    ctx.report("copied", { to: copy.copies.map((c) => c.levelName), dzMm: copy.copies.map((c) => c.dzMm), stretched: copy.copies.map((c) => c.stretched), openEnds: copy.openEnds });
+    ctx.label(`Lowered unit 1C ${-lowered.by} mm (${lowered.elementIds.length} pieces, ${lowered.partIds.length} of them parts; ${lowered.stretchIds.join(", ")} stretched) and copied it to Level 2 ${-(copy.copies[0]?.dzMm ?? 0)} mm lower (${copy.copies[0]?.stretched.join(", ")} stretched)`);
   },
 });
 ```
@@ -245,7 +1825,7 @@ Topics: remove branch, delete branch, teardown, reroute, orphan fitting, clean d
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true, kinds: ["run_segment", "run_fitting"] },
@@ -262,18 +1842,18 @@ export default defineScript({
 
 ## routes.deleteRun
 
-Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.
+Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings. `prefix` is a run's id, the part before -s1 and -f1: for cd-1a-dis-s1 and cd-1a-dis-f1 pass `{ prefix: "cd-1a-dis" }` (a trailing hyphen is fine); when nothing matches, the refusal names the runs whose pieces start that way. With `ids` (some pieces of a run), a fitting the delete leaves with one side or none joined (the elbow between a deleted piece and a kept stack piece) goes too, and the kept piece's end is open, so `routes.along({ from: routes.atRunEnd(<kept piece>, …) })` can route to it again. The apply summary's "N run ends are left open" counts ends the way `checks.openEnds` does, after the script's last step: an end a later step routes to again isn't counted.
 
 ```ts
 deleteRun(ctx: ScriptContext, spec: { prefix?: string; handle?: RouteHandle; segment?: string; ids?: readonly string[]; includeSubBranches?: boolean; policy?: "disconnect" | "cascade" }): { removedIds: readonly string[]; segmentIds: readonly string[]; fittingIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }
 ```
 
-Topics: delete run, remove run, teardown, reroute, orphan fitting, clean delete, prefix
+Topics: delete run, remove run, teardown, reroute, orphan fitting, one-sided fitting, elbow left behind, already connected, open end, left open, clean delete, prefix, run id, delete segments
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true, kinds: ["run_segment", "run_fitting"] },
@@ -289,18 +1869,18 @@ export default defineScript({
 
 ## routes.drop
 
-The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor.
+The route, then straight down (or up) at its last point to a height above another level; the kernel cuts the riser at each floor. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).
 
 ```ts
 drop(ctx: ScriptContext, spec: RouteSpec & { toLevel: string; heightAbove: Measure }): RouteHandle
 ```
 
-Topics: riser, drop, vertical, stack
+Topics: riser, drop, vertical, stack, pumped, force main
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -315,18 +1895,18 @@ export default defineScript({
 
 ## routes.connectInto
 
-Connects open ends (fixture connectors, run ends) into a run or the nearest one, with the system's fittings and slope.
+Connects open ends (fixture connectors, pump discharges, run ends) into a run with the system's fittings and slope. Name a vertical riser segment in `into` to join it from another level where the takeoff fits (example `riser-datum-taps`). `into: "nearest"` searches only the source level. For non-gravity runs (ducts and pressure pipes) positioned below or above a level trunk, automatically taps the trunk's bottom or top face instead of jogging out to the side. Pass `pumped: true` for pressurized/lifted discharge on gravity systems (`flow.pumped: true`, skips gravity slope pitching/checks; auto-detected when starting from a pump discharge connector or continuing a pumped run).
 
 ```ts
-connectInto(ctx: ScriptContext, spec: { from: { elementId: string; port: string }[]; into: string; id?: string }): string
+connectInto(ctx: ScriptContext, spec: { from: readonly { elementId: string; port: string }[]; into: string; id?: string; pumped?: boolean }): string
 ```
 
-Topics: connect fixtures, drain, into, auto connect, many fixtures
+Topics: connect fixtures, connect to riser, vertical riser, another level, level to level, open end, drain, into, auto connect, many fixtures, bottom tap, top tap, rooftop duct, pumped, force main, sump pump, lifted discharge
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -341,7 +1921,7 @@ export default defineScript({
 
 ## routes.legalAngles
 
-Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run.
+Returns the legal plan headings and discrete elbow turn angles (`allowsAnyAngle`, `turnAnglesDeg`, `planStepsDeg`, `headingsDeg`, `maxTurnDeg`) for any pipe, duct, or conduit run. A level pipe leg drawn off those headings can get a suggested plan offset, with an available elbow and approximate segment lengths. Check the revised whole route before applying.
 
 ```ts
 legalAngles(spec: RunAngleConstraintsInput): LegalRunAngles
@@ -352,7 +1932,7 @@ Topics: route angles, elbow angles, snap, legal angles, piping, duct, conduit
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -379,7 +1959,7 @@ Topics: orthogonal route, L-route, elbow, connector, routing
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -406,7 +1986,7 @@ Topics: system graphics, line pattern, line weight, line code, schematic, colour
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
   reads: { levels: true },
@@ -420,28 +2000,148 @@ export default defineScript({
 
 </details>
 
+## routes.reachableFrom
+
+Every part, segment and fitting reachable from `seeds`, and the segments and fittings (of `system`, when given) none of them reaches. Walks part.links, run_fitting.ports[].link, run_fitting.host and run_segment.links/branches both ways, so equipment joined through a fitting port counts as connected. Reads part, run_segment, run_fitting (and mep_system to name a system).
+
+```ts
+reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability
+```
+
+Topics: reachability, connectivity, orphan, disconnected, fitting port, run graph, routes
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, routes } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const seeds = ctx.model.ofKind("part").map((p) => p.id);
+    const r = routes.reachableFrom(ctx, { seeds });
+    ctx.report("Reachability", { reached: r.reachable.length, unreachable: r.unreachable });
+  },
+});
+```
+
+</details>
+
 ## routes.fittingTypes
 
-The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints. Use an id with swap_fitting or a system's design. A cap (duct.cap.flat) isn't placed on its own: `capEnd: true` on routes.along, routes.branch or routes.drop closes the route's last point with one.
+The fitting library routing places (the model's add-ons' families included): id, what it fits, shapes, parameters, and for pipe its services and joints. Includes SMACNA duct tees (`duct.tee.rect`, `duct.tee.rect_vanes`, `duct.tee.bullhead`), curved-throat pants wye (`duct.wye.pants`), taps, elbows, transitions, and offsets. For `duct.elbow.mitred_vanes` and `duct.tee.rect_vanes`, `params: { vanes: "double" }` adds a schematic straight back to each arc in fine plans and 3D. Single vanes stay open. See `duct-top-bottom-taps-and-tees`. Use an id with `swap_fitting`, `routes.branch({ fittings })`, or a system's design. `ctx.edit({ type: "swap_fitting", fittingId, family: "duct.transition.eccentric", params: { flat: "top" } })` makes a reducer flat on one side (`top` | `bottom` | `left` | `right`, read looking from its `a` end, the duct that stays, to the duct that moves; on a riser, the sides of its own section). The duct beyond its small end moves onto the shifted centreline with its taps, branches and fittings; level runs move, plumb ones stretch, and a run that ends on a fixed part refuses and names it. Swapping to concentric, or changing `flat`, moves it back the same way, and swapping to the same type again re-seats a run found off its reducer (example `flat-top-reducers`). A cap (`duct.cap.flat`) isn't placed on its own: `capEnd: true` on `routes.along`, `routes.branch` or `routes.drop` closes the route's last point with one.
 
 ```ts
 fittingTypes(ctx: ScriptContext, filter?: { domain?: "duct" | "pipe"; service?: "water" | "drainage" | "vent" | "gas" }): readonly FittingFamily[]
 ```
 
-Topics: fitting types, fitting library, elbows, takeoffs, pipe fittings, catalogue
+Topics: fitting types, fitting library, elbows, takeoffs, pipe fittings, catalogue, SMACNA, rectangular tee, turning vanes, double wall vanes, duct fittings, mitred elbow, bullhead tee, pants wye, twin-elbow, swap_fitting, swap fitting, change fitting type, eccentric reducer, eccentric transition, flat top, flat on top, flat bottom, flat side, top of duct, concentric, reducer off the duct, reducer misaligned, reducer off centre, re-seat reducer
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-    const elbows = routes.fittingTypes(ctx, { domain: "duct" }).filter((f) => f.fittingTypes.includes("elbow"));
-    ctx.label(`Duct elbows: ${elbows.map((f) => f.name).join(", ")}`);
+    const tees = routes.fittingTypes(ctx, { domain: "duct" }).filter((f) => f.fittingTypes.includes("tee") || f.fittingTypes.includes("tap"));
+    ctx.label(`Duct takeoffs: ${tees.map((f) => f.name).join(", ")}`);
     ctx.edit({ type: "create_level", levelId: ctx.id("level"), name: "Roof", elevationMm: 9000 });
+  },
+});
+```
+
+</details>
+
+## routes.fittingSlots
+
+The `fittings` slots a route of `domain` on a system of `systemKind` fills, so `routes.along`, `routes.branch` and `routes.drop` name one the kernel will use. Duct and conduit: `elbow_rect`, `elbow_round`, `elbow_oval`, transitions, branches, `cap`, `offset`. Pressure pipe (water, gas, vent): `pipe_elbow_90`, `pipe_elbow_45`, `pipe_tee`, `pipe_reducer`, `pipe_cap`. A gravity drain picks each turn by how the flow changes direction: `drain_turn_vh` (a vertical drop turning level, the closet bend under a water closet), `drain_turn_hv`, `drain_turn_hh`, `drain_turn_45`, then `drain_branch_hv`, `drain_branch_hh`, `pipe_reducer`, `pipe_cap`. The drain refuses `pipe_tee`. Omit the branch pick for automatic matching by angle and flow. A square branch into a stack can name `drain_branch_hv`, a level branch `drain_branch_hh`. On a drain `pipe_elbow_90` / `pipe_elbow_45` still name one family for every turn it is made for.
+
+```ts
+fittingSlots(ctx: ScriptContext, spec: { domain: "duct" | "pipe" | "conduit" | "profile"; systemKind: string }): readonly string[]
+```
+
+Topics: fittings, fittings slot, slot, elbow slot, pipe_tee, drain_branch_hv, drain_branch_hh, drain branch, sloped drain, sanitary, drain_turn_vh, drain_turn_hh, pipe_elbow_90, elbow_round, elbow_pipe, closet bend, water closet, take-out, which key
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A water closet's 3 in. waste on a closet bend (#1253).
+ *
+ * A floor-mounted water closet drains straight down. Its 3 in. PVC waste
+ * drops to 2 ft below the floor, turns level, runs 16 in., and turns again.
+ * The system's default for a vertical drop turning level is a long sweep.
+ * Two long sweeps need 1'-8 13/16" of that 16 in. leg, so the kernel refuses
+ * the route, names the family whose take-out it used, and names a shorter
+ * family that fits in the words a route takes (`fittings: { drain_turn_vh:
+ * { family: "dwv.quarter_bend_short_sweep" } }`).
+ *
+ * A closet bend under the outlet takes far less. `fittings: { drain_turn_vh:
+ * { family: "dwv.closet_bend" } }` names it for the drop-to-level turn only.
+ * The level-to-level turn keeps the long sweep, because a 3 in. short sweep
+ * or 1/4 bend is not made for that turn. `pipe_elbow_90` would do the same:
+ * on a drain it names one family for every 90° turn the family is made for.
+ * A family's id alone is shorthand for `{ family }` at its default
+ * parameters, as this script writes it.
+ *
+ * `routes.fittingSlots` lists the slots a run fills. A slot it doesn't fill
+ * (`elbow_round` is a duct and conduit slot) is refused by name rather than
+ * ignored.
+ *
+ * Set `closet_bend` off to read the refusal. Run it: `npm run example --
+ * wc-closet-bend`, or paste it to an assistant connected to the MutinyBIM
+ * tool server.
+ */
+import { building, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Clear of the building in the Showcase demo, beside the P-107 sheet's own copy.
+const X = 330_000;
+const Y = 250_000;
+const at = (dx: number, dy: number) => ({ x: units.mm(X + dx), y: units.mm(Y + dy) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type", "mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    closet_bend: { type: "boolean", label: "Use a closet bend under the outlet (off: the default long sweep, refused)", default: true },
+  },
+  run(ctx, { closet_bend }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const sanitary = { id: ctx.id("wc-closet-bend-san"), kind: "sanitary", name: "Sanitary (closet bend example)" } as const;
+
+    // The slots a 3" sanitary run fills: drain_turn_vh is a vertical drop turning level.
+    ctx.report("Slots a sanitary pipe run fills", routes.fittingSlots(ctx, { domain: "pipe", systemKind: "sanitary" }));
+    const bends = routes.fittingTypes(ctx, { domain: "pipe", service: "drainage" }).filter((f) => f.fittingTypes.includes("elbow"));
+    ctx.report("Drainage bends", bends.map((f) => ({ id: f.id, name: f.name })));
+
+    const wc = equipment.place(ctx, { id: "wc-1a", level, type: "builtin:water-closet-floor@1", at: at(0, 0), mark: "WC-1A" });
+    // The waste connector is 150 mm behind the closet's centre: the leg starts straight below it.
+    const legStart = at(-150, -Math.round(16 * 25.4));
+    const run = routes.along(ctx, {
+      id: "wc-1a-waste",
+      level,
+      domain: "pipe",
+      size: routes.pipe(inch(3), "pvc"),
+      system: sanitary,
+      height: ft(-2),
+      from: routes.atConnector(wc.id, "waste"),
+      points: [legStart, at(-150 + Math.round(5 * 304.8), -Math.round(16 * 25.4))],
+      capEnd: true,
+      // Shorthand for { drain_turn_vh: { family: "dwv.closet_bend" } }.
+      ...(closet_bend ? { fittings: { drain_turn_vh: "dwv.closet_bend" } } : {}),
+    });
+
+    const placed = ctx.model.ofKind("run_fitting").filter((f) => f.id.startsWith(run.prefix) && f.fittingType === "elbow").map((f) => ({ id: f.id, family: f.family, label: f.label }));
+    ctx.report("Elbows placed", placed);
+    ctx.note({ publicNote: "Route a water closet's 3 in. waste on a closet bend where a long sweep doesn't fit." });
+    ctx.label(closet_bend ? "WC-1A waste: closet bend under the outlet, long sweep at the level turn" : "WC-1A waste on the default long sweeps");
   },
 });
 ```

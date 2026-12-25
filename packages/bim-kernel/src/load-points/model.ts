@@ -1,4 +1,4 @@
-import { catalogKey, connectionTypeOf } from "../catalog/model";
+import { catalogKey, connectionTypeOf, loadTemplateOf } from "../catalog/model";
 import type { ConnectionTypeEntry } from "../catalog/types";
 import type { SystemKind } from "../parts";
 import { mergeBags, totalsOf, type QuantityBag, type QuantityKey, type QuantityTotals } from "../quantities";
@@ -7,6 +7,7 @@ import { devicePartOf, legacyLoadId, runEndOf, type LoadRecord } from "../requir
 import { loadIndexOf } from "../requirements/load-index";
 import { elementValues } from "../store";
 import type { BimElement, ElementId } from "../types";
+import { templateBagFor } from "./template";
 import type { LoadPointElement } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -56,13 +57,18 @@ export function connectionTypeOfLoadPoint(elements: Elements, lp: Pick<LoadRecor
   return lp.connectionType ? connectionTypeOf(elements, lp.connectionType) : null;
 }
 
-/** What the point carries: its connection type's quantities, with its own values on top. */
-export function loadPointQuantities(elements: Elements, lp: Pick<LoadRecord, "connectionType" | "values">): QuantityBag {
+export type LoadPointQuantityInput = Pick<LoadRecord, "connectionType" | "values"> &
+  Partial<Pick<LoadRecord, "templateKey" | "service" | "host" | "anchor" | "joinedTo">>;
+
+/** What the point carries: its template's live quantities (projected to its service/host when set), then its connection type's, with its own values on top. */
+export function loadPointQuantities(elements: Elements, lp: LoadPointQuantityInput): QuantityBag {
+  const service = lp.service ?? (lp.templateKey ? loadPointSystemKind(elements, lp as LoadRecord) : null);
+  const tplBag = templateBagFor(elements, lp.templateKey, service);
   const ct = connectionTypeOfLoadPoint(elements, lp);
-  return mergeBags(ct?.quantities, lp.values);
+  return mergeBags(mergeBags(tplBag, ct?.quantities), lp.values);
 }
 
-export function loadPointTotals(elements: Elements, lp: Pick<LoadRecord, "connectionType" | "values">): QuantityTotals {
+export function loadPointTotals(elements: Elements, lp: LoadPointQuantityInput): QuantityTotals {
   return totalsOf(loadPointQuantities(elements, lp));
 }
 
@@ -172,10 +178,15 @@ export function primaryQuantity(kind: SystemKind | null): QuantityKey | null {
   }
 }
 
+/** Distinguish an explicitly zero service quantity from a missing demand. */
+export function declaredLoadPointDemand(elements: Elements, lp: LoadRecord): number | null {
+  const q = primaryQuantity(loadPointSystemKind(elements, lp));
+  return q ? loadPointQuantities(elements, lp)[q] ?? null : null;
+}
+
 /** What this point adds to the run it sits on (0 when lost). */
 export function loadPointLoad(elements: Elements, lp: LoadRecord): number {
-  const q = primaryQuantity(loadPointSystemKind(elements, lp));
-  return q ? loadPointTotals(elements, lp)[q] : 0;
+  return declaredLoadPointDemand(elements, lp) ?? 0;
 }
 
 /** Which fixture a point belongs to, for pairing its cold and hot sides: the attached part, else its mark. */
@@ -200,10 +211,12 @@ export function loadPointsOfPart(elements: Elements, partId: string): readonly L
 }
 
 /** "Load point P01 (Water closet) at the end of the 4" sanitary pipe". */
-export function loadPointLabel(elements: Elements, lp: Pick<LoadRecord, "connectionType" | "mark">): string {
+export function loadPointLabel(elements: Elements, lp: Pick<LoadRecord, "connectionType" | "mark"> & Partial<Pick<LoadRecord, "templateKey">>): string {
   const ct = connectionTypeOfLoadPoint(elements, lp);
-  const name = lp.mark || lp.connectionType || "with its own load";
-  return `Load point ${name}${ct?.description ? ` (${ct.description})` : ""}`;
+  const tpl = lp.templateKey ? loadTemplateOf(elements, lp.templateKey) : null;
+  const name = lp.mark || lp.templateKey || lp.connectionType || "with its own load";
+  const detail = ct?.description || tpl?.name;
+  return `Load point ${name}${detail && detail !== name ? ` (${detail})` : ""}`;
 }
 
 /** Load points naming a connection type (catalog renames and edits). Scans: catalog edits only. */

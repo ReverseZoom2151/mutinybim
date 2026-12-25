@@ -12,7 +12,7 @@ import {
   buildViewScene,
   builtinPartType,
   drawPartSymbol,
-  evaluateDiagram,
+  elementsOfKind, evaluateDiagram,
   evaluateFormSchedule,
   executeCommand,
   isPartModel2,
@@ -79,6 +79,51 @@ function runCmds(m: ModelState, cmds: readonly Command[]): ModelState {
 }
 
 describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolScale, and built-in symbol refresh", () => {
+
+  it.each(["native", "linked"] as const)("keeps a %s wall symbol visible below a double-line overhead run", (hostKind) => {
+    const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+    const m = runCmds(emptyModel(), [
+      { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 },
+      {
+        type: "add_architecture", levelId: "L1",
+        walls: [{ wallId: "w", start: { x: 0, y: 2000 }, end: { x: 6000, y: 2000 }, thicknessMm: 200, heightMm: 3000 }],
+        openings: [], casework: [], rooms: [],
+      },
+      {
+        type: "place_part", partId: "r", typeId: duplex.id, partType: duplex.definition,
+        levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 420, mark: "R",
+        host: hostKind === "native"
+          ? { kind: "wall_face", elementId: "w", stationMm: 3000, side: 1 }
+          : { kind: "linked_wall_face", linkedModelId: "ref", globalId: "wall", stationMm: 3000,
+              start: { x: 0, y: 2100 }, end: { x: 6000, y: 2100 }, side: 1 },
+      },
+      {
+        type: "create_view", viewId: "v", name: "Plan", viewType: "floor_plan",
+        crop: { min: { x: 0, y: 0 }, max: { x: 6000, y: 6000 } },
+        props: { level: "Level 1", scale: 48, visualStyle: "hidden_line" },
+      },
+    ]);
+    const before = buildViewScene(m, "v")!.scene.primitives.filter(p => p.kind === "circle");
+    expect(before).toHaveLength(1);
+    const overhead = runCmds(m, [{
+      type: "route_run", idPrefix: "over", levelId: "L1", domain: "duct",
+      size: { shape: "rect", width: 500, height: 254 }, elevationMm: 3150,
+      system: { id: "sys", kind: "supply_air", name: "Supply Air" },
+      points: [{ x: 1000, y: 2250 }, { x: 5000, y: 2250 }],
+    }]);
+    const after = buildViewScene(overhead, "v")!.scene.primitives;
+    expect(after.filter(p => p.kind === "circle")).toEqual(before);
+    const lastMask = after.findLastIndex(p => p.kind === "fill");
+    expect(lastMask).toBeGreaterThanOrEqual(0);
+    expect(after.findIndex(p => p.kind === "circle")).toBeGreaterThan(lastMask);
+    // A model-size symbol on the very same host stays behind the duct.
+    const body = runCmds(overhead, [{
+      type: "save_part_types",
+      types: [{ typeId: duplex.id, definition: { ...duplex.definition,
+        symbol: [{ kind: "circle", center: [0, 100], radius: 50, pen: "medium" }] } }],
+    }]);
+    expect(buildViewScene(body, "v").scene.primitives.some(p => p.kind === "circle")).toBe(false);
+  });
   it("refuses wall_face hosts and view symbolScale when older peers do not advertise their protocol features", () => {
     const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
     const base = runCmds(emptyModel(), [
@@ -221,6 +266,14 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
       const graphics = deriveCircuitGraphics(m, v1, shown, 96, "medium");
       const ckt = graphics.find((g) => g.linkId === "ckt-1");
       expect(ckt).toBeDefined();
+      const linked = runCmds(m, ["r-n1", "r-n2"].map((id, i) => ({
+        type: "set_part_host", ids: [id],
+        host: { kind: "linked_wall_face", linkedModelId: "arch", globalId: "north", side: -1,
+          start: { x: 0, y: 3900 }, end: { x: 6000, y: 3900 }, stationMm: 1500 + 3000 * i },
+      })));
+      const linkedShown = new Map(shown);
+      for (const id of ["r-n1", "r-n2"]) linkedShown.set(id, linked.elements[id] as PartInstance);
+      expect(deriveCircuitGraphics(linked, v1, linkedShown, 96, "medium").find(g => g.linkId === "ckt-1")?.paths).toEqual(ckt!.paths);
       for (const path of ckt!.paths) {
         for (const pt of path) expect(pt.y).toBeLessThan(3900 - 10);
       }
@@ -288,10 +341,18 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     expect(buildViewScene(m, "v-big").scene.primitives.length).toBeGreaterThan(0);
   });
 
+  it.each(["duplex-receptacle", "gfci-receptacle", "countertop-receptacle", "quad-receptacle",
+    "equipment-connection-1p", "equipment-connection-2p", "equipment-connection-3p",
+    "switch-single-pole", "switch-three-way", "switch-four-way", "switch-dimmer"])("declares %s wall hosting", slug => {
+    expect(builtinPartType(`builtin:${slug}@1`)?.definition.hosting).toBe("wall_face");
+  });
+
   it("refreshBuiltinPartTypes upgrades stale baked built-in symbols without touching custom types or placed instances", () => {
     const duplex = builtinPartType("builtin:duplex-receptacle@1")!;
+    const { hosting, ...legacy } = duplex.definition;
+    expect(hosting).toBe("wall_face");
     const legacyDuplex = {
-      ...duplex.definition,
+      ...legacy,
       symbol: [{ kind: "circle" as const, center: [0, 0] as [number, number], radius: 40 }],
     };
     const m = runCmds(emptyModel(), [
@@ -307,6 +368,8 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     expect(refreshed.command).not.toBeNull();
 
     const upgraded = runCmds(m, [refreshed.command!]);
+    expect(upgraded.elements[duplex.id]).toMatchObject({ definition: { hosting: "wall_face" } });
+    expect(upgraded.elements["r1"]).toEqual(m.elements["r1"]);
     const upgradedCircle = partPlanOutline(upgraded, upgraded.elements["r1"] as PartInstance, { scale: 96 }).outline.find((o) => o.kind === "circle");
     expect(upgradedCircle?.kind === "circle" && upgradedCircle.r / 96).toBeCloseTo(1.5, 2);
     expect((upgraded.elements["r1"] as PartInstance).mark).toBe("R-OLD");
@@ -458,7 +521,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
     const swD = builtinPartType("builtin:switch-dimmer@1")!;
     const ctrlRec = builtinPartType("builtin:controlled-receptacle@1")!;
     const troffer = builtinPartType("builtin:troffer-2x4-led@1")!;
-    const panel = builtinPartType("builtin:panelboard-225-mcb@1")!;
+    const panel = builtinPartType("builtin:panelboard-225-mcb@3")!;
 
     m = runCmds(m, [
       {
@@ -852,7 +915,7 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
         const forms = documents.formKinds(ctx).map((f) => f.kind);
         if (!forms.includes("lighting_controls")) throw new Error(`Missing lighting_controls in ${forms.join(", ")}`);
 
-        const pnl = equipment.place(ctx, { level: "Level 1", type: "builtin:panelboard-225-480@1", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
+        const pnl = equipment.place(ctx, { level: "Level 1", type: "builtin:panelboard-225-480@3", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
         const f1 = equipment.place(ctx, { level: "Level 1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(10), y: units.ft(8) }, mark: "F2-1" });
         ctx.edit({
           type: "create_service_link",
@@ -883,9 +946,13 @@ describe("Revit-style wall-face hosting, hybrid minPaperMm symbols, view symbolS
 
     const diagView = after.elements["v-ctrl-diag"] as ViewElement;
     expect(diagView.props?.diagram?.kind).toBe("controls_diagram");
-    const diagEval = evaluateDiagram(after.elements, diagView);
+    const diagEval = evaluateDiagram(after.elements, diagView, "imperial");
     expect(diagEval?.items.length).toBeGreaterThan(10);
     expect(diagEval?.boxes.length).toBeGreaterThanOrEqual(2);
+    // Devices and loads named in excludeEquipmentIds stay off the diagram, and so do the zone and panel only they need.
+    const zoneIds = elementsOfKind(after.elements, "part").filter((p) => p.id === "sw-free" || p.mark === "F2-1").map((p) => p.id);
+    const without = runCmds(after, [{ type: "set_view_properties", viewId: "v-ctrl-diag", props: { diagram: { kind: "controls_diagram", hints: { excludeEquipmentIds: zoneIds } } } }]);
+    expect(evaluateDiagram(without.elements, without.elements["v-ctrl-diag"] as ViewElement, "imperial")?.boxes ?? []).toEqual([]);
     expect(buildViewScene(after, "v-ctrl-diag").scene.primitives.length).toBeGreaterThan(0);
     expect(buildViewScene(after, "v-ctrl-sch").scene.primitives.length).toBeGreaterThan(0);
   });

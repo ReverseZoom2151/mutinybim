@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
-import { InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type AgentSocketFactory, type HubConnection } from "@permitzip/bim-sync";
+import { DEFAULT_SETTINGS, parseBranchModelId, type ModelState } from "@permitzip/bim-kernel";
+import { InMemoryBranchHost, InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type AgentSocketFactory, type HubConnection, type HubOptions, type MergeApprovalSource } from "@permitzip/bim-sync";
 
 /**
  * Where the local tool server finds models: an in-memory model server in this
@@ -11,7 +11,10 @@ import { InMemoryCommitStore, Sequencer, SyncHub, builtinWebSocketFactory, type 
 export interface LocalModelServer {
   /** The sync address sessions connect to. */
   readonly url: string;
+  /** Single-file hosts reopen the persisted representation for post-apply checks. */
+  readonly readSavedFile?: () => Promise<ModelState>;
   readonly socketFactory: AgentSocketFactory;
+  readonly token?: string;
   /** Model ids this server is known to hold (in memory: the ones created so far). */
   models(): readonly string[];
   /** Refuses a model outside a server limited to the ones it has seeded. */
@@ -20,6 +23,8 @@ export interface LocalModelServer {
   seed(model: ModelState): Promise<void>;
   /** The committed head (in memory only): what a test asserts against. */
   head(modelId: string): Promise<ModelState | null>;
+  /** Optional hook run when the server closes, used by hosts to release owned runners. */
+  onClose?(listener: () => void): () => void;
   close(): Promise<void>;
 }
 
@@ -28,35 +33,61 @@ const IN_MEMORY_URL = "memory://mutinybim/sync";
 interface Hosted {
   readonly sequencer: Sequencer;
   readonly hub: SyncHub;
+  readonly branchHost?: InMemoryBranchHost;
 }
 
 function emptyModel(modelId: string): ModelState {
   return { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 }
 
-export interface InMemoryModelServerOptions {
+export interface InMemoryModelServerOptions extends Pick<HubOptions, "protocol"> {
   /** Only sessions on seeded models can open. File-backed servers use this to hold one model. */
   readonly seededModelsOnly?: boolean;
+  /** Enable hosted branches (`branch_list`, `branch_create`, `branch_close`, branch sessions) via `InMemoryBranchHost`. */
+  readonly branches?: boolean;
+  /**
+   * With `branches`: who reviews merges into each branch's parent, so the server previews and lands them
+   * (`branches:merge`). Absent: merges aren't reviewed here, and a merge proposal is refused.
+   */
+  readonly merges?: MergeApprovalSource;
+  readonly readSavedFile?: () => Promise<ModelState>;
   /** Saves a decided head before the model or the committed answer becomes visible. */
   readonly onCommit?: (model: ModelState) => void | Promise<void>;
 }
 
 export function startInMemoryModelServer(options: InMemoryModelServerOptions = {}): LocalModelServer {
   const hosted = new Map<string, Promise<Hosted>>();
+  const closeListeners = new Set<() => void>();
   function assertModel(modelId: string): void {
-    if (!options.seededModelsOnly || hosted.has(modelId)) return;
+    const baseId = parseBranchModelId(modelId)?.baseModelId ?? modelId;
+    if (!options.seededModelsOnly || hosted.has(baseId)) return;
     throw new Error(`There is no model "${modelId}" on this server. Use ${[...hosted.keys()].map((id) => JSON.stringify(id)).join(" or ") || "a model seeded on this server"}.`);
   }
   const host = (model: ModelState): Promise<Hosted> => {
-    const started = (async () => {
+    const started = (async (): Promise<Hosted> => {
+      if (options.branches) {
+        const { merges, ...hubOptions } = options;
+        const branchHost = await InMemoryBranchHost.start(model, hubOptions, merges ?? null);
+        return { sequencer: branchHost.main.sequencer, hub: branchHost.main.hub, branchHost };
+      }
+      const { branches: _branches, merges: _merges, ...hubOptions } = options;
       const store = new InMemoryCommitStore(model, [], options.onCommit);
       const sequencer = await Sequencer.start(store);
-      return { sequencer, hub: new SyncHub(sequencer) };
+      return { sequencer, hub: new SyncHub(sequencer, hubOptions) };
     })();
     hosted.set(model.modelId, started);
     return started;
   };
-  const of = (modelId: string): Promise<Hosted> => hosted.get(modelId) ?? host(emptyModel(modelId));
+  const of = async (modelId: string): Promise<Hosted> => {
+    const parsed = parseBranchModelId(modelId);
+    const baseId = parsed?.baseModelId ?? modelId;
+    const base = await (hosted.get(baseId) ?? host(emptyModel(baseId)));
+    if (!parsed) return base;
+    if (!base.branchHost) throw new Error(`Branches are not enabled on this in-memory server; cannot open "${modelId}".`);
+    const branch = await base.branchHost.open(modelId);
+    if (!branch) throw new Error(`No hosted branch "${parsed.branchId}" exists on model "${baseId}".`);
+    return { sequencer: branch.sequencer, hub: branch.hub, branchHost: base.branchHost };
+  };
   const socketFactory: AgentSocketFactory = (url, handlers) => {
     const modelId = new URL(url).searchParams.get("model");
     let joined: { hub: SyncHub; conn: HubConnection } | null = null;
@@ -88,6 +119,7 @@ export function startInMemoryModelServer(options: InMemoryModelServerOptions = {
   };
   return {
     url: IN_MEMORY_URL,
+    ...(options.readSavedFile ? { readSavedFile: options.readSavedFile } : {}),
     socketFactory,
     models: () => [...hosted.keys()],
     ...(options.seededModelsOnly ? { assertModel } : {}),
@@ -96,11 +128,26 @@ export function startInMemoryModelServer(options: InMemoryModelServerOptions = {
       await host(model);
     },
     async head(modelId) {
-      const found = hosted.get(modelId);
+      const parsed = parseBranchModelId(modelId);
+      const baseId = parsed?.baseModelId ?? modelId;
+      const found = hosted.get(baseId);
       if (!found) return null;
-      return (await found).sequencer.head();
+      const base = await found;
+      if (!parsed) return base.sequencer.head();
+      if (!base.branchHost) return null;
+      const branch = await base.branchHost.open(modelId);
+      return branch ? branch.sequencer.head() : null;
+    },
+    onClose(listener) {
+      closeListeners.add(listener);
+      return () => {
+        closeListeners.delete(listener);
+      };
     },
     async close() {
+      const listeners = [...closeListeners];
+      closeListeners.clear();
+      for (const listener of listeners) listener();
       hosted.clear();
     },
   };

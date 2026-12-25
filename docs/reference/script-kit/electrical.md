@@ -6,20 +6,165 @@ IES LM-63 photometrics, normal illuminance, NFPA 101 / IBC emergency egress chec
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
-- [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.
+- [`electrical.comparePowerVariants`](#electricalcomparepowervariants): Compare two declared port graphs on one saved revision.
+- [`electrical.powerScenario`](#electricalpowerscenario): Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins.
+- [`electrical.schoolLightingMinimum2020`](#electricalschoollightingminimum2020): Check the NEC 2020 Table 220.12 general lighting minimum for a school or university.
+- [`electrical.luminaireSourceEvidence`](#electricalluminairesourceevidence): Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
+- [`electrical.setLuminaireIes`](#electricalsetluminaireies): Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata and the emergency role (emergencyRole: "luminaire", "emergency_heads" or "exit_sign", which wins over a guess from the fixture's name), to one or more placed luminaires or all instances of a luminaire part type.
+- [`electrical.saveDemandProfile`](#electricalsavedemandprofile): Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id.
+- [`electrical.applyLibraryDemandProfile`](#electricalapplylibrarydemandprofile): Saves a copy of a firm library's demand profile item (type demand_profile) in this project, recording the library item id and revision it came from.
+- [`electrical.setStandbyRole`](#electricalsetstandbyrole): Declare one placed electrical unit as a standby inverter or UPS.
+- [`electrical.setDemandProfile`](#electricalsetdemandprofile): Makes a panel, switchboard or transformer name its own demand profile (a rules id or a saved name), with the required reason and optionally the facts the profile reads; profile: null clears it.
 - [`electrical.runPhotometrics`](#electricalrunphotometrics): Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model.
 - [`electrical.runDaylightAnalysis`](#electricalrundaylightanalysis): Runs a CIE Sky Dome + direct solar beam daylighting and Daylight Factor (DF%) study across active spaces/rooms with 4-bounce diffuse patch radiosity, glazing visible transmittance (T_vis), and 3D wall/ceiling/roof/furniture occlusion (skyModel: "cie_overcast" | "cie_clear" | "cie_intermediate").
 - [`electrical.exportRadiance`](#electricalexportradiance): Exports the live working model into standard LBNL Radiance scene text files (`materialsRad`, `geometryRad`, `luminairesRad`, `skyRad`, `sensorGridPts`, `iesFiles`, and `oconv`/`rtrace`/`rpict`/`evalglare` commands) using exact kernel.material LRV/T_vis and luminaire IES webs — zero runtime Radiance dependency.
-- [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Runs NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress lighting compliance (initial ≥1.0 avg / ≥0.1 min fc and 90-minute ≥0.6 avg / ≥0.06 min fc, max:min ≤40:1) using strictly emergency-backed fixtures along corridors, 3D multi-flight stair treads/landings, exit discharge pads, or explicit egress paths (supports calculationMode: "simplified" | "detailed").
-- [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).
+- [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
+- [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
-- [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
-- [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
+- [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch.
+- [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes a dedicated inline disconnect and restores the equipment connector to the existing panel circuit.
 - [`electrical.setDisconnectRequirement`](#electricalsetdisconnectrequirement): Marks whether a piece of equipment requires a local disconnect switch (set required: false for integral factory disconnects or lockable breakers per NEC 430.102(B) Exception to silence equipment-missing-disconnect warnings).
+
+## electrical.comparePowerVariants
+
+Compare two declared port graphs on one saved revision. Identify a named load's permitted, prohibited or unresolved source path, using only connections in that variant's mode and explicitly declared evidence-pinned internal transfers. The intent report is not an operating, sizing or electrical safety check.
+
+```ts
+comparePowerVariants(ctx: ScriptContext, input: PowerVariantComparisonSpec): PowerVariantComparison
+```
+
+Topics: power variants, island, grid, source path, declared transfers, saved evidence
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+import { defineScript, electrical, type PowerVariantComparisonSpec } from "@permitzip/bim-script";
+
+const source = { underlayId: "power-scenario-sheet", digest: "sha256:" + "1".repeat(64), locator: "Synthetic operating-mode table" };
+const grid = { device: "grid", port: "out" };
+const backup = { device: "backup", port: "out" };
+const load = { device: "load", port: "power" };
+const input = { device: "transfer", port: "in" };
+const output = { device: "transfer", port: "out" };
+
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["rtu-1", "power-scenario-sheet"] },
+  parameters: {},
+  run(ctx) {
+    const spec: PowerVariantComparisonSpec = {
+      devices: [
+        { id: "grid", role: "grid", source, ports: [{ id: "out", direction: "output", side: "ac" }] },
+        { id: "backup", role: "generator", source, ports: [{ id: "out", direction: "output", side: "ac" }] },
+        { id: "transfer", role: "transfer", source, ports: [{ id: "in", direction: "input", side: "ac" }, { id: "out", direction: "output", side: "ac" }] },
+        { id: "load", role: "load", source, partId: "rtu-1", ports: [{ id: "power", direction: "input", side: "ac", nativeConnector: "power" }] },
+      ],
+      sources: [{ id: "grid-source", at: grid }, { id: "backup-source", at: backup }],
+      loads: [{ id: "selected-load", at: load }],
+      variants: [
+        { id: "grid-basis", mode: "normal", loads: [{ loadId: "selected-load", permittedSourceIds: ["grid-source"] }],
+          connections: [{ id: "grid-feed", from: grid, to: input, activeIn: ["normal"], source },
+            { id: "load-feed", from: output, to: load, activeIn: ["normal"], source }],
+          transfers: [{ id: "documented-transfer", device: "transfer", inputPort: "in", outputPort: "out", source }] },
+        { id: "island-alternative", mode: "island", loads: [{ loadId: "selected-load", permittedSourceIds: ["backup-source"] }],
+          connections: [{ id: "backup-feed", from: backup, to: input, activeIn: ["island"], source },
+            { id: "retained-grid-feed", from: grid, to: input, activeIn: ["island"], source },
+            { id: "load-feed", from: output, to: load, activeIn: ["island"], source }],
+          transfers: [{ id: "documented-transfer", device: "transfer", inputPort: "in", outputPort: "out", source }] },
+      ],
+    };
+    ctx.report("Declared source paths to saved load", electrical.comparePowerVariants(ctx, spec));
+  },
+});
+```
+
+</details>
+
+## electrical.powerScenario
+
+Review declared PV, inverter, storage, generator, transfer, grid and load interfaces with saved source pins. Keep AC/DC and declared operating modes explicit. A named monthly energy series contains supplied scenario assumptions, not predictions.
+
+```ts
+powerScenario(ctx: ScriptContext, input: PowerScenarioSpec): PowerScenarioReport
+```
+
+Topics: PV, battery, generator, inverter, DC, backup, energy, scenario
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["scenario-page"] },
+  parameters: {},
+  run(ctx) {
+    const source = { underlayId: "scenario-page", digest: "sha256:" + "1".repeat(64), locator: "Draft single line" };
+    const report = electrical.powerScenario(ctx, { devices: [{ id: "PV", role: "pv_string", ports: [{ id: "dc", side: "dc", direction: "output" }], source }], connections: [] });
+    ctx.report("On-site power assumptions", report);
+  },
+});
+```
+
+</details>
+
+## electrical.schoolLightingMinimum2020
+
+Check the NEC 2020 Table 220.12 general lighting minimum for a school or university. Give positive area served by the supply under this row. Uses the US customary rate of 3 VA/ft² including continuous loading, converting the input to ft². Verify the adopted table before permit use. Compare against lighting used for sizing without summing the two or adding 25% again. Leaves panel schedules, demand and connected loads unchanged.
+
+```ts
+schoolLightingMinimum2020(area: Measure): SchoolLightingMinimum
+```
+
+Topics: school lighting, university lighting, school load, minimum lighting, general lighting, NEC 220.12, Table 220.12, VA/ft2, classroom lighting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.report("School lighting", electrical.schoolLightingMinimum2020(units.of("area", 1000, "ft2")));
+  },
+});
+```
+
+</details>
+
+## electrical.luminaireSourceEvidence
+
+Review saved native fixture IDs, effective LM-63 distribution hashes, representative fallback, ratings, and aiming without emitting IES text.
+
+```ts
+luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { refused: string }
+```
+
+Topics: lighting, IES, LM-63, fixture, source, aiming, evidence
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { ids: ["placed-fixture-id"], kinds: ["part_type", "service_catalog"] },
+  parameters: {},
+  run(ctx) {
+    const evidence = electrical.luminaireSourceEvidence(ctx, { fixtureIds: ["placed-fixture-id"] });
+    ctx.report("Luminaire evidence", evidence);
+  },
+});
+```
+
+</details>
 
 ## electrical.setLuminaireIes
 
-Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata, to one or more placed luminaires or all instances of a luminaire part type.
+Attaches a built-in IES profile id (troffer_2x4_led, downlight_6_led, linear_pendant_led, exit_combo_wall_pack, exterior_wall_pack_led) or custom IES LM-63 text (optionally saved once in the photometric_profile catalog), plus emergency driver/battery and LLF metadata and the emergency role (emergencyRole: "luminaire", "emergency_heads" or "exit_sign", which wins over a guess from the fixture's name), to one or more placed luminaires or all instances of a luminaire part type. For a checked result, supply emergencyMode, emergencyLumens or emergencyBallastFactor, emergencyRuntimeMin at connected load and emergencyEndFactor (minimum fraction maintained). Inferred sources and typical output are previews only.
 
 ```ts
 setLuminaireIes(ctx: ScriptContext, target: string | PlacedPart | readonly (string | PlacedPart)[], spec: LuminaireIesSpec): void
@@ -30,14 +175,127 @@ Topics: ies, photometrics, luminaire, emergency battery, egress lighting, llf, c
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
     const lt = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led@1", at: { x: units.ft(8), y: units.ft(8) }, height: units.ft(9), mark: "F1" });
-    electrical.setLuminaireIes(ctx, lt, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true, lld: 0.9, ldd: 0.92 });
+    electrical.setLuminaireIes(ctx, lt, { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, emergencyRuntimeMin: 90, emergencyEndFactor: 0.6, egressFixture: true, emergencyRole: "luminaire", lld: 0.9, ldd: 0.92 });
+  },
+});
+```
+
+</details>
+
+## electrical.saveDemandProfile
+
+Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id. Set `inventoryOnly: true` inside a whole or derived profile to keep subtotals and citations without sizing equipment. Derived profiles inherit the hold. Assigning one to a panel also withholds sizing across its common supply path, including sibling panels. Explicit what-if methods keep that hold. `electrical.loads` returns `demand.sizingHold` with code `inventory_only`, null sizingVa, sizingA and minimumDeviceA, and no spare capacity. Feeder proposals are refused. A profile is derived from a registered one (`{ id, label, version, base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "why", by: "who" }] }`; every override needs a reason, printed as that line's citation) or whole (schema 2: `loadUnit: { kind: "power_apparent", unit: "VA" }`, `lines` of pooled load classes, each with a `rule` and a `cite`, and `unlisted`). Rules: `full`, `factor`, `stepped`, `by_count`, `value_by_count`, `ranked`, `curve`, `larger_of`, `smaller_of`, and `formula` (`{ kind: "formula", expression: "{total} * 0.5 + {fact.floor_area} * 10 VA/m2" }`, unit-checked before it runs). `facts` saved with it give the values it declares, each in its declared unit; a negative one is refused. A whole profile is checked when saved, a derived one against its base when used. A schedule stores the id as its rules (`documents.formSchedule(ctx, { kind: "panel", element, rules: id })`), `ctx.read("electrical.loads", { profile: id })` reads under it (with no `nec_edition` and no recorded code, under its saved edition), the editor's Demand figures menu lists it, and `ctx.read("electrical.catalog", { kind: "demand_profiles" })` lists the saved ones. A registered rule set keeps its id: a record named like one, in any spelling, is refused. A saved profile that can no longer be evaluated prints why on the schedule and shows connected loads only. Load classes are open: Electrical registers the eight the NEC standard method has a row for (`lighting`, `receptacle`, `kitchen`, `motor`, `hvac`, `heating`, `cooling`, `other`), another add-on can register more (a range, a dryer, EV charging), and `ctx.read("electrical.catalog", { kind: "load_classes" })` lists them as `load_classes: [{ id, label }]`. A connection type's `loadClass`, a connector's and a part's `load_class` take any of them, and a profile line names them in `classes`. The registered NEC methods count a class they have no rule for at 100% on the line `unlisted` and a note names it; a reduced factor for it is a firm's or project's decision, a line in a derived or whole profile. A profile that can't be evaluated, or has no rule for a class on the panel, is refused in words.
+
+```ts
+saveDemandProfile(ctx: ScriptContext, spec: DemandProfileSaveSpec): string
+```
+
+Topics: inventory only, inventory-only profile, allowance review, without sizing, suppress device sizing, withhold feeder sizing, demand profile, demand factor, load calculation, nec 220, project profile, save profile, diversity, formula rule, load class, load classes, load_classes, unlisted, EV charging
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const id = electrical.saveDemandProfile(ctx, { edition: "2023", description: "Example figure, a firm decision", profile: { id: "project.benches", label: "Project profile: bench receptacles at 100%", version: "1", base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "Bench circuits run together (example)" }] } });
+    ctx.label("Saved demand profile " + id);
+  },
+});
+```
+
+</details>
+
+## electrical.applyLibraryDemandProfile
+
+Saves a copy of a firm library's demand profile item (type demand_profile) in this project, recording the library item id and revision it came from. The model keeps its copy when the library changes; apply the newer item to take the change. Returns the profile id.
+
+```ts
+applyLibraryDemandProfile(ctx: ScriptContext, item: DemandProfileItem, spec?: { edition?: string; description?: string }): string
+```
+
+Topics: demand profile, firm library, library item, reuse, firm standard, load calculation
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const item = { id: "firm:demand:benches", revision: 1, key: "firm.benches", name: "Firm bench receptacles", trade: "electrical", edition: "2023", profile: { id: "firm.benches", label: "Project profile: bench receptacles at 100%", version: "1", base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "Bench circuits run together (example)" }] } };
+    const id = electrical.applyLibraryDemandProfile(ctx, item);
+    ctx.label("Applied firm demand profile " + id);
+  },
+});
+```
+
+</details>
+
+## electrical.setStandbyRole
+
+Declare one placed electrical unit as a standby inverter or UPS. Use none to exclude it or auto to restore type recognition. Read part and part_type. Check electrical.standby for the modeled connections. This does not set fixture emergency mode or establish output, runtime or capacity.
+
+```ts
+setStandbyRole(ctx: ScriptContext, equipment: string | PlacedPart, role: "auto" | "none" | "ups" | "inverter"): void
+```
+
+Topics: standby source, backup inverter, UPS, electrical.standby, electrical.standby_role, emergency lighting
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["level", "part", "part_type", "service_link", "room", "space"] },
+  parameters: {},
+  run(ctx) {
+    const unit = parts.part("Inverter", { type: "Example", category: "electrical_equipment" });
+    unit.box({ length: units.in(24), width: units.in(12), height: units.in(36) });
+    ctx.edit({ type: "save_part_types", types: [{ typeId: "example.inverter", definition: unit.build() }] });
+    const source = equipment.place(ctx, { type: "example.inverter", level: "L1", at: { x: units.ft(4), y: units.ft(4) }, mark: "INV-1" });
+    electrical.setStandbyRole(ctx, source, "inverter");
+    ctx.report("Source", ctx.read("electrical.standby", { source: source.id }));
+  },
+});
+```
+
+</details>
+
+## electrical.setDemandProfile
+
+Makes a panel, switchboard or transformer name its own demand profile (a rules id or a saved name), with the required reason and optionally the facts the profile reads; profile: null clears it. It sets `electrical.demand_profile`, `electrical.demand_profile_reason` and `electrical.demand_facts` (text, each fact in the profile's unit: `"floor_area=120; small_appliance_circuits=2; laundry_circuits=1"`). Its schedule, tags and the electrical reads that ask for no occupancy, method or profile then work that node under it and print `Set on <mark>: <reason>`; the answer carries `override: { profile, reason, used }`. A missing reason or unknown profile leaves the default rules in effect and the schedule says why. If the profile exists but its base or facts fail, the schedule keeps connected loads and shows the refusal, and the load and feeder reads refuse the calculation. Each board upstream uses its own rules for spare capacity, and `electrical.check` with no occupancy, method or profile checks each node under its own. Facts: nearest wins, the read's `facts`, then the node's, then those saved with the profile; the notes say which were set on the node and which it could not read. For 220.82 give a positive area in m² for one dwelling: a manual `electrical.demand_floor_area_m2` (e.g. 120) or a zone id in `electrical.demand_area_zone` (`ctx.edit({ type: "create_zone", zoneId: "unit-a", name: "Unit A", purpose: "electrical_load_region", spaceIds: [kitchenId, livingId] })`). A zone takes priority over a manual value and a broken link refuses the calculation. A single-panel read's `facts.floor_area` is a what-if for that read alone and leaves the schedule unchanged; `electrical.check` takes each served area from its node. A library default cannot establish area. Review `demand.areaBasis` (source, selected spaces, use categories) and check gross versus net area and exclusions before issue.
+
+```ts
+setDemandProfile(ctx: ScriptContext, node: string | PlacedPart, spec: NodeDemandProfileSpec): void
+```
+
+Topics: demand profile, panel override, node override, override demand, demand facts, floor area, reason, load calculation, electrical.demand_profile, demand_profile_reason, electrical.demand_facts, electrical.demand_area_zone, electrical.demand_floor_area_m2
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const lp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@3", at: { x: units.ft(2), y: units.ft(2) }, mark: "LP-1" });
+    electrical.setDemandProfile(ctx, lp, { profile: "nec-2023-hospital", reason: "Patient-care wing (example)", facts: { floor_area: 120 } });
   },
 });
 ```
@@ -46,7 +304,7 @@ export default defineScript({
 
 ## electrical.runPhotometrics
 
-Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model. Supports calculationMode: "simplified" (empty shell plane + cavity bounce), "detailed" (default — Materials Library LRV/T_vis, 4-bounce patch radiosity, glazing transmittance, furniture & stair occlusion), and "surfaces" (also evaluates actual kitchen countertops, islands, worktables, vanities & rising 3D stair treads).
+Runs point-by-point IES LM-63 normal illuminance, 4-bounce spatially-resolved diffuse patch radiosity, optional CIE daylighting, and ASHRAE 90.1 LPD across active spaces/rooms on the script's live working model. Supports calculationMode: "simplified" (empty shell plane + cavity bounce), "detailed" (default — Materials Library LRV/T_vis, 4-bounce patch radiosity, glazing transmittance, furniture & stair occlusion), and "surfaces" (also evaluates actual kitchen countertops, islands, worktables, vanities & rising 3D stair treads). Inferred fixture distributions leave room status NOT CHECKED. Inspect detail.spaces[].inferredFixtureIds and inferredWattFixtureIds. Grid values remain previews. Aggregate watts and LPD are null when inferred from an automatic profile. Confirm the distribution and power with electrical.luminaireSourceEvidence.
 
 ```ts
 runPhotometrics<T = unknown>(ctx: ScriptContext, spec?: PhotometricsRunSpec): T
@@ -57,7 +315,7 @@ Topics: photometrics, footcandles, illuminance, lpd, ashrae 90.1, lighting calcu
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, calc: ["electrical.photometrics_normal"] },
@@ -88,7 +346,7 @@ Topics: daylight, daylight factor, cie sky, solar, glazing, photometrics, leed, 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, calc: ["electrical.photometrics_normal"] },
@@ -117,7 +375,7 @@ Topics: radiance, rad export, ies2rad, rtrace, evalglare, glare, daylight, bsdf,
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -135,18 +393,18 @@ export default defineScript({
 
 ## electrical.runEgressLightingCheck
 
-Runs NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency egress lighting compliance (initial ≥1.0 avg / ≥0.1 min fc and 90-minute ≥0.6 avg / ≥0.06 min fc, max:min ≤40:1) using strictly emergency-backed fixtures along corridors, 3D multi-flight stair treads/landings, exit discharge pads, or explicit egress paths (supports calculationMode: "simplified" | "detailed").
+Check modeled egress routes against the configured lighting limits at the start and after 90 minutes. For exit discharge, pass door IDs in exitDoors or use "designated" with opening reads to select doors marked Yes. An empty selection leaves the aggregate unchecked. Omit exitDoors for standard exterior ground-floor doors. For a projecting exit missed by both 600 mm probes, designate it and mark the door and wall external. A room must back it at 900 and 1200 mm on one side with the opposite pad clear of rooms and slabs. At a designated external door and wall, a slab wholly below the underside of the level floor backing the room does not block the pad. This check does not certify compliance.
 
 ```ts
 runEgressLightingCheck<T = unknown>(ctx: ScriptContext, spec?: EgressLightingCheckSpec): T
 ```
 
-Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs
+Topics: egress lighting, emergency lighting, nfpa 101, ibc 1008, 90-minute, life safety, exit discharge, stairs, designated exit, projecting exit, buried slab, exit over footing, door setback, exit_door_not_exterior
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, calc: ["electrical.photometrics_egress"] },
@@ -156,7 +414,7 @@ export default defineScript({
     building.room(ctx, { level: "L1", number: "100", name: "Main Corridor", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(8) }, { x: units.ft(0), y: units.ft(8) }] });
     const em1 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(8), y: units.ft(4) }, height: units.ft(9), mark: "EM1" });
     const em2 = equipment.place(ctx, { level: "L1", type: "builtin:troffer-2x4-led-em@1", at: { x: units.ft(22), y: units.ft(4) }, height: units.ft(9), mark: "EM2" });
-    electrical.setLuminaireIes(ctx, [em1, em2], { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, egressFixture: true });
+    electrical.setLuminaireIes(ctx, [em1, em2], { profile: "troffer_2x4_led", emergencyMode: "battery_pack", emergencyLumens: 1400, emergencyRuntimeMin: 90, emergencyEndFactor: 0.6, egressFixture: true });
     const res = electrical.runEgressLightingCheck(ctx, { gridSpacing: units.ft(2) });
     ctx.report("Egress lighting", res);
   },
@@ -167,18 +425,18 @@ export default defineScript({
 
 ## electrical.runExteriorPhotometrics
 
-Exterior site lighting footcandle grid, property-line trespass, BUG rating & luminaire schedule (`electrical.photometrics_site`).
+Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`). PASS needs a sampled property line and at least one zone with samples in every zone. See site-photometrics for NOT CHECKED results.
 
 ```ts
-runExteriorPhotometrics(ctx: ScriptContext, spec?: ExteriorPhotometricsSpec): unknown
+runExteriorPhotometrics(ctx: ScriptContext, spec?: ExteriorPhotometricsSpec): RunResult
 ```
 
-Topics: exterior lighting, site photometrics, pole light, bug rating, dark sky, light trespass, parking lighting
+Topics: exterior lighting, site photometrics, pole light, bug rating, dark sky, light trespass, parking lighting, property line spill, exterior photometrics, site lighting
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["part", "zone", "slab", "civil.grading_surface"], calc: ["electrical.photometrics_site"] },
@@ -205,7 +463,7 @@ Topics: photometric overlay, iso-contours, footcandle grid, egress plan, life sa
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -222,25 +480,25 @@ export default defineScript({
 
 ## electrical.insertDisconnect
 
-Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and re-routes its circuit inline (panel -> disconnect -> equipment) while preserving upstream breaker positions and One-Line topology.
+Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch. The default matches a 120/208 V or 277/480 V three-phase source and covers both the requested rating and any retained breaker. A dedicated feed keeps its design, panel positions and conduit assignments. Supply typeId for other systems. Check visibility, enclosure, route and ratings. Without a source, the equipment connector must match exactly one supported system. Otherwise specify a supply or a compatible type.
 
 ```ts
 insertDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string, spec?: InsertDisconnectSpec): InsertDisconnectResult
 ```
 
-Topics: disconnect, safety switch, nec 440.14, nec 430.102, equipment connection, one-line, inline disconnect, starter
+Topics: disconnect, 208 V disconnect, insert-disconnect, safety switch, nec 440.14, nec 430.102, equipment connection, one-line, inline disconnect, starter
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
-    const hp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@1", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
+    const hp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@3", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
     const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });
     ctx.edit({ type: "create_service_link", linkId: "ckt-rtu", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 40 } });
     electrical.insertDisconnect(ctx, rtu, { ratingA: 60 });
@@ -252,7 +510,7 @@ export default defineScript({
 
 ## electrical.removeDisconnect
 
-Removes an inline local disconnect switch feeding a piece of equipment and restores direct feed from its upstream panel circuit (preserving breaker positions and ratings).
+Removes a dedicated inline disconnect and restores the equipment connector to the existing panel circuit. Keeps its design, breaker positions and assigned conduit segments. Check the resulting route.
 
 ```ts
 removeDisconnect(ctx: ScriptContext, equipmentRef: PlacedPart | string): { removedDisconnectId: string; restoredLinkId: string | null }
@@ -263,14 +521,14 @@ Topics: disconnect, remove disconnect, direct feed, equipment connection, bypass
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
-    const hp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@1", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
+    const hp = equipment.place(ctx, { level: "L1", type: "builtin:panelboard-225-480@3", at: { x: units.ft(2), y: units.ft(2) }, mark: "HP-1" });
     const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(20), y: units.ft(10) }, mark: "RTU-1" });
     ctx.edit({ type: "create_service_link", linkId: "ckt-rtu", sourceId: hp.id, positions: [1, 3, 5], members: [{ elementId: rtu.id }], electrical: { ratingA: 40 } });
     electrical.insertDisconnect(ctx, rtu, { ratingA: 60 });
@@ -294,7 +552,7 @@ Topics: disconnect, disconnect not required, exempt, integral disconnect, lockab
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil } from "@permitzip/bim-script";
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },

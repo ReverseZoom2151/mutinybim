@@ -85,10 +85,10 @@ export interface QuestionAnchor {
   /**
    * Requirements it is about: requirement keys or `requirement_state` ids of
    * the requirements graph. Reserved (contract 1.5.0): readers keep them; no
-   * command of this release writes them.
+   * command writes them yet (drawing references are written by `anchor.documentRefs`).
    */
   readonly requirementRefs?: readonly string[];
-  /** Sheets, views and details it is about. Reserved like `requirementRefs`. */
+  /** Sheets, views and details it is about ("see detail 4 on S-501"). Written by `add_question` and `edit_question`'s `anchor.documentRefs` (each checked to exist as a sheet or view); never a pin. */
   readonly documentRefs?: readonly QuestionDocumentRef[];
 }
 
@@ -164,4 +164,9 @@ export interface Question {
   readonly closeBy?: string;
   readonly answeredBy?: QuestionAnsweredBy;
   readonly externalRefs?: readonly QuestionExternalRef[];
+  /** Unified Record Bedrock fields: public rationale, party-scoped private QA notes, cross-record links, and pinned document evidence. */
+  readonly publicNote?: string;
+  readonly privateNotes?: readonly import("../graph/record-bedrock").PartyPrivateNote[];
+  readonly links?: readonly import("../graph/record-bedrock").RecordLink[];
+  readonly evidence?: readonly import("../graph/document-evidence").DocumentEvidenceAnchor[];
 }

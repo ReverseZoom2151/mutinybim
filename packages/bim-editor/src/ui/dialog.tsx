@@ -2,14 +2,14 @@
 
 import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
-import { X } from "lucide-react"
+import X from "lucide-react/icons/x"
 
 import { cn } from "./cn"
 import { usePortalContainer } from "./overlay-boundary"
 
-/** Portaled popovers/comboboxes opened from inside a Dialog must not dismiss it. */
+/** Portaled popovers/comboboxes and stacked confirmation AlertDialogs opened from inside a Dialog must not dismiss it. */
 const DIALOG_FLOATING_SURFACE_SELECTOR =
-  "[data-softphone-surface],[data-radix-popper-content-wrapper],[data-slot=select-content],[data-sheet-floating-surface],.pac-container"
+  "[data-softphone-surface],[data-radix-popper-content-wrapper],[data-slot=select-content],[data-slot=alert-dialog-content],[data-slot=alert-dialog-overlay],[data-sheet-floating-surface],.pac-container"
 
 function isDialogFloatingSurfaceTarget(target: Element | null): boolean {
   return !!target?.closest(DIALOG_FLOATING_SURFACE_SELECTOR)

@@ -11,6 +11,7 @@ export const priceBookSummarySchema = z.object({
   id: z.string(),
   name: z.string(),
   basis: z.enum(PRICE_BOOK_BASES),
+  basisLevel: z.string().max(60).optional(),
   currency: z.string(),
   effectiveDate: z.string(),
   notes: z.string().nullable(),
@@ -20,14 +21,27 @@ export const priceBookSummarySchema = z.object({
   updatedAt: z.string(),
 })
 
+export const priceBookRateBreakdownSchema = z.object({
+  materialMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  laborHoursPerUnit: z.number().min(0).max(1_000_000).optional(),
+  laborRateMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  crew: z.string().max(80).optional(),
+  equipmentMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  subcontractMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  indirectPct: z.number().min(0).max(100).optional(),
+  markupPct: z.number().min(0).max(100).optional(),
+})
+
 export const priceBookRateSchema = z.object({
   system: z.string().trim().min(1).max(80),
   code: z.string().trim().min(1).max(80),
   stageId: z.string().trim().min(1).max(120).nullable(),
   typeKey: z.string().trim().min(1).max(200).nullable(),
+  classId: z.string().trim().min(1).max(200).optional(),
   measure: z.string().regex(/^qto\.[a-z][a-z0-9_]{0,40}$/),
   unit: z.string().trim().min(1).max(20),
   unitRateMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  breakdown: priceBookRateBreakdownSchema.optional(),
   description: z.string().max(300).nullable(),
 })
 

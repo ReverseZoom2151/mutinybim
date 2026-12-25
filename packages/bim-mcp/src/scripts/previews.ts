@@ -1,5 +1,6 @@
+import { KEPT_SCRIPT_HOURS } from "@permitzip/bim-script";
 import { createHash } from "node:crypto";
-import { canonicalJson } from "@permitzip/bim-kernel";
+import { assistantSelectionContextSchema, canonicalJson, isReadonlyArray, type AssistantSelectionContext } from "@permitzip/bim-kernel";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
 
 /**
@@ -30,7 +31,7 @@ import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
  */
 
 /** How long a kept script (and its previews) can be used: longer than a day, so an approval that waited overnight still lands. */
-export const KEPT_SCRIPT_KEEP_MS = 36 * 60 * 60_000;
+export const KEPT_SCRIPT_KEEP_MS = KEPT_SCRIPT_HOURS * 60 * 60_000;
 /** Previews remembered per script (the newest win). */
 export const KEPT_PREVIEWS_MAX = 8;
 export const KEPT_SCRIPT_ID = /^scr_[a-f0-9]{32}$/;
@@ -42,11 +43,19 @@ export type KeptValues = Readonly<Record<string, string | number | boolean>>;
 export interface KeptPreview {
   readonly projectId: string;
   readonly modelId: string | null;
+  readonly branch?: string | null;
+  /**
+   * The line the preview actually ran on: the base model id for Main, `<base>~<branchId>` for a branch.
+   * An apply of this output lands only on this line (absent on records kept before it was noted).
+   */
+  readonly line?: string;
   readonly level: string | null;
   readonly zone: string | null;
   readonly values: KeptValues;
   readonly selection: readonly string[] | null;
+  readonly selectionContext?: AssistantSelectionContext;
   readonly outputHash: string;
+  readonly actionReceipt?: string;
   /** Milliseconds since 1970. */
   readonly at: number;
 }
@@ -88,11 +97,18 @@ function isValues(value: unknown): value is KeptValues {
 
 function parsePreview(value: unknown): KeptPreview | null {
   if (!isRecord(value)) return null;
-  const { projectId, modelId, level, zone, values, selection, outputHash, at } = value;
+  const { projectId, modelId, branch, line, level, zone, values, selection, selectionContext, outputHash, actionReceipt, at } = value;
   if (typeof projectId !== "string" || typeof outputHash !== "string" || typeof at !== "number" || !isValues(values)) return null;
   const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
   const ids = Array.isArray(selection) ? selection.filter((s): s is string => typeof s === "string") : null;
-  return { projectId, modelId: text(modelId), level: text(level), zone: text(zone), values, selection: ids, outputHash, at };
+  const pinned = selectionContext === undefined ? undefined : assistantSelectionContextSchema.safeParse(selectionContext);
+  if (pinned && !pinned.success) return null;
+  return {
+    projectId, modelId: text(modelId), ...(branch !== undefined ? { branch: text(branch) } : {}), ...(typeof line === "string" ? { line } : {}), level: text(level), zone: text(zone), values, selection: ids,
+    ...(pinned?.success ? { selectionContext: pinned.data } : {}),
+    outputHash, at,
+    ...(typeof actionReceipt === "string" && /^sha256:[a-f0-9]{64}$/.test(actionReceipt) ? { actionReceipt } : {}),
+  };
 }
 
 /** A record read back from a durable store (JSON), or null when it isn't one. */
@@ -111,7 +127,7 @@ export function parseKeptScript(value: unknown): KeptScript | null {
  * One answer for all four, so an id tells a stranger nothing.
  */
 export async function readKeptScript(store: ScriptPreviewStore, ownerId: string, id: string, now: number): Promise<KeptScript | null> {
-  if (!KEPT_SCRIPT_ID.test(id)) return null;
+  if (typeof id !== "string" || !KEPT_SCRIPT_ID.test(id)) return null;
   const found = parseKeptScript(await store.get(id));
   if (!found || found.id !== id || found.ownerId !== ownerId || found.expiresAt <= now) return null;
   if (keptScriptId(found.ownerId, found.source, found.reads) !== id) {
@@ -121,26 +137,60 @@ export async function readKeptScript(store: ScriptPreviewStore, ownerId: string,
   return found;
 }
 
+// Hosted calls can have separate store wrappers over one account database.
+// Serialize only this process's read/modify/write for a person-bound script id,
+// never the script run, an approval, or work on another script.
+const pendingWrites = new Map<string, Promise<void>>();
+
+async function updateScript(store: ScriptPreviewStore, ownerId: string, id: string, now: number, update: (current: KeptScript | null) => KeptScript): Promise<KeptScript> {
+  const previous = pendingWrites.get(id);
+  const { promise: pending, resolve: done } = Promise.withResolvers<void>();
+  pendingWrites.set(id, pending);
+  try {
+    await previous;
+    const record = update(await readKeptScript(store, ownerId, id, now));
+    await store.put(record);
+    return record;
+  } finally {
+    if (pendingWrites.get(id) === pending) pendingWrites.delete(id);
+    done();
+  }
+}
+
 /** Keeps a script (again: its time starts over and its previews stay) and returns the record. */
 export async function keepScript(store: ScriptPreviewStore, ownerId: string, source: string, reads: ScriptReads, now: number): Promise<KeptScript> {
   const id = keptScriptId(ownerId, source, reads);
-  const before = await readKeptScript(store, ownerId, id, now);
-  const record: KeptScript = { id, ownerId, source, reads, createdAt: before?.createdAt ?? now, expiresAt: now + KEPT_SCRIPT_KEEP_MS, previews: before?.previews ?? [] };
-  await store.put(record);
-  return record;
+  return updateScript(store, ownerId, id, now, before => ({
+    id, ownerId, source, reads, createdAt: before?.createdAt ?? now,
+    expiresAt: Math.max(before?.expiresAt ?? 0, now + KEPT_SCRIPT_KEEP_MS), previews: before?.previews ?? [],
+  }));
 }
 
-const sameRun = (a: KeptPreview, b: Pick<KeptPreview, "projectId" | "modelId" | "outputHash">) => a.projectId === b.projectId && a.modelId === b.modelId && a.outputHash === b.outputHash;
+const sameRun = (a: KeptPreview, b: Pick<KeptPreview, "projectId" | "modelId" | "outputHash" | "actionReceipt">) =>
+  a.projectId === b.projectId && a.modelId === b.modelId && a.outputHash === b.outputHash && a.actionReceipt === b.actionReceipt;
+
+/**
+ * The lines (`KeptPreview.line`) this script made this output on in this project, or null when no preview
+ * noted its line (an older record, or none at all): then the caller has nothing to compare with.
+ */
+export function previewLinesOf(script: KeptScript, projectId: string, outputHash: string): readonly string[] | null {
+  const lines = script.previews.filter((p) => p.projectId === projectId && p.outputHash === outputHash && p.line !== undefined).map((p) => p.line!);
+  return lines.length > 0 ? [...new Set(lines)] : null;
+}
 
 /** Notes a successful preview on its script (the newest first, the same run once). */
 export async function notePreview(store: ScriptPreviewStore, script: KeptScript, preview: KeptPreview): Promise<KeptScript> {
-  const record: KeptScript = { ...script, expiresAt: preview.at + KEPT_SCRIPT_KEEP_MS, previews: [preview, ...script.previews.filter((p) => !sameRun(p, preview))].slice(0, KEPT_PREVIEWS_MAX) };
-  await store.put(record);
-  return record;
+  return updateScript(store, script.ownerId, script.id, preview.at, current => {
+    // Another run can finish after this one started. Never write back the
+    // starting snapshot or revive a preview evicted during the run.
+    if (!current) throw new Error(SCRIPT_EXPIRED_WORDS);
+    const previews = [preview, ...current.previews.filter(p => !sameRun(p, preview))].slice(0, KEPT_PREVIEWS_MAX);
+    return { ...current, expiresAt: Math.max(current.expiresAt, preview.at + KEPT_SCRIPT_KEEP_MS), previews };
+  });
 }
 
 /** The preview of this script on this project and model that made this output, or null. */
-export function previewOf(script: KeptScript, run: Pick<KeptPreview, "projectId" | "modelId" | "outputHash">): KeptPreview | null {
+export function previewOf(script: KeptScript, run: Pick<KeptPreview, "projectId" | "modelId" | "outputHash" | "actionReceipt">): KeptPreview | null {
   return script.previews.find((p) => sameRun(p, run)) ?? null;
 }
 
@@ -152,8 +202,15 @@ export interface ScriptReplacement {
   readonly all?: boolean | undefined;
 }
 
-function shown(text: string): string {
-  const one = text.replace(/\s+/g, " ").trim();
+function describeType(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  return typeof value;
+}
+
+function shown(text: unknown): string {
+  const raw = typeof text === "string" ? text : String(text ?? "");
+  const one = raw.replace(/\s+/g, " ").trim();
   return one.length > 60 ? `${one.slice(0, 60)}…` : one;
 }
 
@@ -167,22 +224,70 @@ function linesOf(source: string, needle: string, max: number): number[] {
   return out;
 }
 
+/** Result of applying exact replacements to a kept script's source. */
+export type ReplacementResult =
+  | { readonly ok: true; readonly source: string }
+  | {
+      readonly ok: false;
+      readonly message: string;
+      readonly failedOld?: string;
+      readonly matchedLines?: readonly number[];
+      readonly sourceAfterPrior?: string;
+    };
+
 /**
  * A script's text with exact replacements made in order. Refused, naming the
- * replacement and what to do, when an `old` text isn't in the script or is
- * there more than once (without `all`); nothing is changed then.
+ * replacement and what to do, when an `old` text isn't in the script, is
+ * there more than once (without `all`), or any input field is not a string;
+ * nothing is changed then.
  */
-export function applyReplacements(source: string, replace: readonly ScriptReplacement[]): { readonly ok: true; readonly source: string } | { readonly ok: false; readonly message: string } {
+export function applyReplacements(source: string, replace: readonly ScriptReplacement[]): ReplacementResult {
+  if (typeof source !== "string") {
+    return { ok: false, message: `script.source must be a string (got ${describeType(source)}). Nothing was changed.` };
+  }
+  if (!isReadonlyArray(replace) || replace.length === 0) {
+    return { ok: false, message: `script.replace must be a non-empty array of { old, new } string replacements (got ${describeType(replace)}). Nothing was changed.` };
+  }
+  for (let index = 0; index < replace.length; index++) {
+    const entry: unknown = replace[index];
+    if (!isRecord(entry)) {
+      return { ok: false, message: `script.replace[${index}] must be an object with string "old" and "new" fields (got ${describeType(entry)}). Nothing was changed.` };
+    }
+    if (typeof entry.old !== "string") {
+      return { ok: false, message: `script.replace[${index}].old must be a non-empty string (got ${describeType(entry.old)}). Nothing was changed.` };
+    }
+    if (entry.old.length === 0) {
+      return { ok: false, message: `script.replace[${index}].old must be a non-empty string. Nothing was changed.` };
+    }
+    if (typeof entry.new !== "string") {
+      return { ok: false, message: `script.replace[${index}].new must be a string (got ${describeType(entry.new)}). Nothing was changed.` };
+    }
+    if (entry.all !== undefined && typeof entry.all !== "boolean") {
+      return { ok: false, message: `script.replace[${index}].all must be a boolean when provided (got ${describeType(entry.all)}). Nothing was changed.` };
+    }
+  }
   let text = source;
   for (const [index, r] of replace.entries()) {
     const which = `Replacement ${index + 1} ("${shown(r.old)}")`;
-    if (r.old === r.new) return { ok: false, message: `${which} changes nothing: old and new are the same text.` };
+    if (r.old === r.new) return { ok: false, message: `${which} changes nothing: old and new are the same text.`, failedOld: r.old, sourceAfterPrior: text };
     const count = text.split(r.old).length - 1;
     if (count === 0) {
-      return { ok: false, message: `${which} wasn't made: that text isn't in the script${index > 0 ? " after the replacements before it" : ""}. old must match the script exactly, spaces and line breaks included; copy it from the script you sent. Nothing was changed.` };
+      return {
+        ok: false,
+        message: `${which} wasn't made: that text isn't in the script${index > 0 ? " after the replacements before it" : ""}. old must match the script exactly, spaces and line breaks included; copy it from the script you sent. Nothing was changed.`,
+        failedOld: r.old,
+        sourceAfterPrior: text,
+      };
     }
     if (count > 1 && !r.all) {
-      return { ok: false, message: `${which} wasn't made: that text is in the script ${count} times (lines ${linesOf(text, r.old, 6).join(", ")}). Give more of the text around the one place you mean, or add all: true to change every one. Nothing was changed.` };
+      const matched = linesOf(text, r.old, 6);
+      return {
+        ok: false,
+        message: `${which} wasn't made: that text is in the script ${count} times (lines ${matched.join(", ")}). Give more of the text around the one place you mean, or add all: true to change every one. Nothing was changed.`,
+        failedOld: r.old,
+        matchedLines: matched,
+        sourceAfterPrior: text,
+      };
     }
     text = text.split(r.old).join(r.new);
   }

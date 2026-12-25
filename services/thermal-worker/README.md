@@ -35,6 +35,8 @@ Accepts the JSON payload produced by `HttpThermalSolver` (up to 10 MB):
 }
 ```
 
+Set `options.designDayOnly` to `true` for sizing, even when supplying an EPW file. Set it to `false` for a weather-file run and supply both a nonempty `epw` and an epJSON run period. Omitting the flag retains the default behavior of sizing without an EPW and running with weather when one is supplied. The response reports the selected mode in `runMode` (`design_day` or `weather_file`). The HTTP solver requires the worker to confirm that mode whenever weather is involved.
+
 Returns JSON directly consumable by `HttpThermalSolver` and `parseEnergyPlusSummaryOutput`:
 
 ```json
@@ -45,6 +47,7 @@ Returns JSON directly consumable by `HttpThermalSolver` and `parseEnergyPlusSumm
   "engineVersion": "26.1.0",
   "summaryJson": { "HVACSizingSummary": { "...": "..." } },
   "tabularCsv": "...",
+  "variablesEso": "...",
   "errText": "...",
   "durationMs": 420,
   "warnings": [],
@@ -52,14 +55,27 @@ Returns JSON directly consumable by `HttpThermalSolver` and `parseEnergyPlusSumm
 }
 ```
 
+`variablesEso` is the text of `eplusout.eso`. It is returned only when the document asks for report variables (`Output:Variable`), as a design-day ideal-loads document from `@permitzip/bim-pack-thermal` does. The caller reads each zone's coil loads and outdoor air from it: sensible, latent and the outdoor-air flow at the cooling peak. Without it the caller has the sizing tables only, which hold the room's sensible load, so it reports the latent load as unknown and does not write the result back.
+
+The file is left out, with a warning, when it is larger than `THERMAL_WORKER_MAX_ESO_BYTES` (default 4 MiB, about 90 zones on three design days). Raise the limit for larger models where the host's response size allows it (an AWS Lambda response is limited to 6 MB).
+
 | Status | Meaning |
 | --- | --- |
 | `200` | Simulation completed and produced `eplustbl.json` and/or `eplustbl.csv`. |
-| `400` | Invalid JSON body or missing `epJson` object. |
-| `401` | Missing or invalid Bearer token (when `THERMAL_WORKER_API_KEY` is configured). |
+| `400` | Invalid JSON body, missing `epJson` object or weather-file run without EPW data. |
+| `401` | Missing or invalid Bearer token (when `THERMAL_WORKER_API_KEY` or `THERMAL_WORKER_REQUIRE_AUTH=true` is configured). |
 | `413` | Request body exceeded the 10 MB limit. |
 | `500` | Simulation exited non-zero, timed out, or failed to emit tabular output. |
-| `503` | Native `energyplus` binary is not available on this host. |
+| `503` | Native `energyplus` binary is unavailable or the dynamic authentication key provider failed under `THERMAL_WORKER_REQUIRE_AUTH=true`. |
+
+### Authentication & Rotation (CNSA 2.0)
+
+`POST /v1/run` verifies Bearer tokens in constant time using **SHA-512** digests (`crypto.timingSafeEqual`, aligned with `docs/CRYPTOGRAPHY.md` / CNSA 2.0) across all active key slots without short-circuiting:
+
+- `THERMAL_WORKER_API_KEY`: primary active Bearer token (recommended: ≥256-bit CSPRNG secret).
+- `THERMAL_WORKER_API_KEY_PREVIOUS`: optional outgoing Bearer token accepted concurrently during zero-downtime key rotation.
+- `THERMAL_WORKER_REQUIRE_AUTH=true`: fail closed with `401 Unauthorized` if no active keys are configured (recommended for all hosted deployments).
+- Programmatic hosts can pass `resolveApiKeys: () => Promise<readonly string[]>` to `createThermalWorkerServer` / `createLambdaHandler` to load `{ current, previous }` dynamically from a KMS/AES-256 secret manager with short TTL caching. Outbound HTTPS clients should require TLS 1.3 (`minVersion: "TLSv1.3"`).
 
 ## Local Docker Quickstart
 
@@ -86,7 +102,7 @@ Point `bim-devserver` at a running worker container:
 THERMAL_WORKER_URL=http://127.0.0.1:8090 npm run demo
 ```
 
-When `THERMAL_WORKER_URL` is unset, hosts can also use `detectEnergyPlusBinary()` from `@permitzip/thermal-worker` to check for a locally installed `energyplus` binary (`engine: "energyplus_native"`) and fall back gracefully to `AnalyticalDesignDaySolver` (`engine: "ashrae_design_day_reference"`).
+When `THERMAL_WORKER_URL` is unset, hosts can also use `detectEnergyPlusBinary()` from `@permitzip/thermal-worker` to check for a locally installed `energyplus` binary (`engine: "energyplus_native"`) and fall back to the built-in quick estimate, which is not a heat balance, `AnalyticalDesignDaySolver` (`engine: "ashrae_design_day_reference"`).
 
 ## Cloud Deployment
 

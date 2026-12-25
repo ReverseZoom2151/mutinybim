@@ -1,12 +1,16 @@
-import { canonicalJson } from "../canonical";
+import { instancesOfChangedPartTypes } from "../elements/types";
+import { jurisdictionWords, parseJurisdiction } from "../jurisdiction";
+import { currentStageIdOf } from "../lifecycle/current";
 import { withModelStatePacks } from "../packs/scope";
-import type { ScenarioOverlay } from "../requirements/scenario";
+import { applyScenarioOverlayToElements, type ScenarioOverlay } from "../requirements/scenario";
 import { spaceOf, spacesOfZone } from "../spaces/space-index";
 import { draftElements, elementsOfKind } from "../store";
 import type { BimElement, ElementId, ModelState } from "../types";
 import { quantityDeltasBetween } from "../qto/delta";
 import { isLocatedKind } from "./auxiliary";
 import { ruleKeyOf } from "./compile";
+import { localRules } from "./sources/local";
+import { documentEvidenceOf, type DocumentEvidenceAnchor } from "./document-evidence";
 import { allAnchors, graphStateIn, parseRequirementId, previewStateIn, requirementById, type GraphState } from "./engine";
 import { anchorKeyOf, determinationWords, type AnchorRef } from "./inputs";
 import { boundedAreaWords, groupedMakeupWords, makeupRole, spacesTouchedBy } from "./makeup";
@@ -26,6 +30,7 @@ import {
   type RankedAnswer,
   type RankedItem,
   type Requirement,
+  type RuleCitation,
 } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -144,6 +149,20 @@ function asRuleNode(state: GraphState, elements: Elements, node: NodeRef): NodeR
 
 // ── why ────────────────────────────────────────────────────────────────────
 
+/** Keep the local adoption and amendment with the citation. A shared section
+ * number alone cannot distinguish two versions of the same provision. */
+function manualCitationLabel(citation: RuleCitation): string {
+  const { instrument, edition, section, adoptedAs, amendment } = citation;
+  const place = parseJurisdiction(citation.jurisdictionId);
+  const details = [
+    place ? jurisdictionWords(place) : citation.jurisdiction,
+    adoptedAs,
+    amendment && `amendment ${amendment.id} version ${amendment.version}`,
+  ].filter(Boolean).join(", ");
+  const provision = [instrument, edition, section].filter(Boolean).join(" ");
+  return details ? `${provision} (${details})` : provision;
+}
+
 /** Why a node is in the model: the requirements it fulfils, the rules that produced them, the determinations and inputs they were decided from. */
 export function why(model: ModelState, asked: NodeRef, options: GraphQueryOptions = {}): RankedAnswer {
   const limit = options.limit ?? GRAPH_ANSWER_LIMIT;
@@ -227,6 +246,24 @@ export function why(model: ModelState, asked: NodeRef, options: GraphQueryOption
       default: {
         const el = elements[node.id];
         if (!el) break;
+        // documents.addCodeReference anchors a manual citation without producing
+        // a requirement. Keep it distinct from a fulfilled or verified obligation.
+        for (const rule of localRules(elements)) {
+          if (!rule.manual || rule.produces.length || rule.verification.status === "invalidated") continue;
+          if (!rule.appliesAt?.anchors?.some((a) => a.id === el.id && (a.kind === "element" || a.kind === el.kind))) continue;
+          const stages = rule.appliesAt.stages;
+          if (stages?.length) {
+            const stage = currentStageIdOf(elements);
+            if (stage === null || !stages.includes(stage)) continue;
+          }
+          put(`rule:${rule.provider}:${rule.ruleId}`, {
+            node: { kind: "rule", id: rule.ruleId, provider: rule.provider },
+            label: `${manualCitationLabel(rule.citation)}: ${rule.title}`,
+            cause: `The project record marks this manual reference ${rule.verification.status}. This query does not verify the edition or assess compliance.`,
+            // A citation moves no requirements. Keep their actionable ids ahead of it.
+            weight: 0,
+          });
+        }
         if (el.kind === "space" || el.kind === "zone") {
           for (const r of state.requirementsAt({ kind: el.kind, id: el.id })) explain(r, null);
           break;
@@ -374,19 +411,11 @@ function analyse(model: ModelState, state: GraphState, ids: readonly string[], a
 }
 
 function overlayAfter(elements: Elements, overlay: ScenarioOverlay): { readonly after: Elements; readonly ids: string[] } {
-  const draft = draftElements(elements);
-  const ids: string[] = [];
-  for (const o of overlay.overrides ?? []) {
-    const el = draft[o.elementId];
-    if (!el) {
-      console.error(`[bim-kernel/graph] scenario ${overlay.scenario.id} overrides ${o.elementId}, which isn't in the model; that override is skipped`);
-      continue;
-    }
-    const prior = "values" in el && typeof el.values === "object" && el.values !== null ? (el.values as Readonly<Record<string, number | string | boolean>>) : {};
-    draft[o.elementId] = Object.assign({}, el, { values: { ...prior, ...o.values } });
-    ids.push(o.elementId);
+  const { afterElements, changedIds, skippedIds } = applyScenarioOverlayToElements(elements, overlay);
+  for (const id of skippedIds) {
+    console.error(`[bim-kernel/graph] scenario ${overlay.scenario.id} overrides ${id}, which isn't in the model; that override is skipped`);
   }
-  return { after: draft, ids };
+  return { after: afterElements, ids: [...changedIds] };
 }
 
 /** What re-opens if the target changes, ranked, with each cause named, plus the quantity deltas of a proposed edit. */
@@ -431,23 +460,12 @@ export function dependsOn(model: ModelState, target: DependsOnTarget, options: G
  * the type edit too (#275). Re-saving a type unchanged reaches none.
  */
 export function partsOfChangedTypes(before: ModelState, after: ModelState, ids: readonly string[]): string[] {
-  const changed = new Set<string>();
-  for (const id of ids) {
-    const was = before.elements[id];
-    if (was?.kind !== "part_type") continue;
-    const now = after.elements[id];
-    if (now?.kind === "part_type" && canonicalJson(now.definition) === canonicalJson(was.definition)) continue;
-    changed.add(id);
-  }
-  if (changed.size === 0) return [];
-  return elementsOfKind(before.elements, "part")
-    .filter((p) => changed.has(p.typeId))
-    .map((p) => p.id);
+  return instancesOfChangedPartTypes(before.elements, after.elements, ids).map((part) => part.id);
 }
 
 // ── decisionImpactsFor ─────────────────────────────────────────────────────
 
-const DEFAULT_DECISION_IMPACT_LIMIT = 50;
+export const DEFAULT_DECISION_IMPACT_LIMIT = 50;
 
 const IMPACT_KIND_ORDER: Readonly<Record<DecisionImpactKind, number>> = {
   determination: 0,
@@ -530,7 +548,7 @@ export function decisionImpactsFor(model: ModelState, elementIds: readonly strin
 
   for (const d of allDets) {
     const body = d.determination;
-    if (body.status === "superseded" || supersededIds.has(d.id)) continue;
+    if (body.status === "superseded" || supersededIds.has(d.id) || pendingDocumentEvidence(body)) continue;
     const subjectId = body.subject.kind === "model" || !body.subject.id ? "model" : body.subject.id;
     const directSubject = subjectId !== "model" && directIds.has(subjectId);
     const directInput = body.inputs.some((inp) => inp.elementId !== undefined && directIds.has(inp.elementId));
@@ -542,6 +560,9 @@ export function decisionImpactsFor(model: ModelState, elementIds: readonly strin
       kind: "determination",
       subjectId,
       key: body.key,
+      value: body.value,
+      ...(body.unit ? { unit: body.unit } : {}),
+      ...(body.edition ? { edition: body.edition } : {}),
       title: shortTitle(body.title?.trim() || determinationWords(elements, d)),
       status: body.status,
       ...(body.publicNote ? { publicNote: body.publicNote } : {}),
@@ -632,6 +653,10 @@ export const STORYBOOK_CHANGE_NOTE_KEY = "script.change_note";
 /** Hard ceiling for progressive Storybook pagination so responses remain token-bounded. */
 export const MAX_STORYBOOK_LIMIT = 25;
 
+function pendingDocumentEvidence(body: { readonly status: string; readonly inputs?: readonly { readonly evidence?: unknown }[] }): boolean {
+  return body.status === "draft" && Boolean(body.inputs?.some((input) => documentEvidenceOf(input.evidence)?.reading === "ocr_pending"));
+}
+
 /** Storybook chapter entry. Omits `privateNote` by default (fail-closed) unless `includePrivateNotes: true` is passed. */
 export interface StorybookEntry {
   readonly id: string;
@@ -647,6 +672,8 @@ export interface StorybookEntry {
   readonly privateNote?: string;
   readonly supersedes?: string;
   readonly supersededBy?: string;
+  readonly evidence?: readonly { readonly inputKey: string; readonly value?: string; readonly anchor: DocumentEvidenceAnchor }[];
+  readonly evidenceCount?: number;
 }
 
 export interface StorybookIndexOptions {
@@ -662,6 +689,10 @@ export interface StorybookIndexOptions {
   readonly includePublicNotes?: boolean;
   /** Host-controlled opt-in to include clipped org/team-scoped `privateNote` text on each entry (default `false`, fail-closed). */
   readonly includePrivateNotes?: boolean;
+  /** Show up to four exact project-visible locators on each chapter. */
+  readonly includeEvidence?: boolean;
+  /** Unresolved OCR claims only, as an explicit review queue. */
+  readonly pendingEvidenceOnly?: boolean;
   /** Max entries to return (default `8`, hard ceiling `25`). */
   readonly limit?: number;
 }
@@ -700,7 +731,7 @@ export function storybookIndex(model: ModelState, options: StorybookIndexOptions
   for (const d of allDets) {
     const isSup = d.determination.status === "superseded" || supersededByMap.has(d.id);
     if (isSup) supersededCount += 1;
-    else activeCount += 1;
+    else if (!pendingDocumentEvidence(d.determination)) activeCount += 1;
   }
 
   // Optional elementIds expansion via `decisionImpactsFor` (matches direct + system/space/zone anchors).
@@ -727,6 +758,13 @@ export function storybookIndex(model: ModelState, options: StorybookIndexOptions
     if (matchedByElements !== null && !matchedByElements.has(d.id) && !options.elementIds?.includes(subjectId)) continue;
     if (options.key !== undefined && body.key !== options.key && !body.key.startsWith(options.key)) continue;
 
+    const evidence = options.includeEvidence || options.pendingEvidenceOnly ? (body.inputs ?? []).flatMap((input) => {
+      const anchor = documentEvidenceOf(input.evidence);
+      return anchor && (!options.pendingEvidenceOnly || anchor.reading === "ocr_pending")
+        ? [{ inputKey: input.key, anchor, ...(input.value !== undefined ? { value: clipText(valueWords(input.value, input.unit), 96) } : {}) }] : [];
+    }) : [];
+    if (options.pendingEvidenceOnly && (isSup || !pendingDocumentEvidence(body))) continue;
+
     const cleanNote = body.publicNote?.trim();
     const cleanPrivateNote = body.privateNote?.trim();
     filtered.push({
@@ -743,6 +781,7 @@ export function storybookIndex(model: ModelState, options: StorybookIndexOptions
       ...(includePrivateNotes && cleanPrivateNote ? { privateNote: clipText(cleanPrivateNote, 200) } : {}),
       ...(body.supersedes ? { supersedes: body.supersedes } : {}),
       ...(supBy ? { supersededBy: supBy } : {}),
+      ...(evidence.length ? { evidence: evidence.slice(0, 4), evidenceCount: evidence.length } : {}),
     });
   }
 

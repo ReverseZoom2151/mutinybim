@@ -1,86 +1,71 @@
 'use client'
 
+import { DrawingScaleSelect } from './DrawingScaleSelect'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeftRight, Eye, Scan, Undo2 } from 'lucide-react'
+import { ArrowLeftRight, Box, ChevronsDownUp, ChevronsUpDown, Eye, FileText, Pencil, Scan, Undo2 } from 'lucide-react'
 import {
-  DEFAULT_CUT_HEIGHT_MM,
-  STANDARD_SCALES,
+  isReadonlyArray,
+  elementsOfKind,
+  DEFAULT_PLAN_SCALE,
+  DEFAULT_UNIT_SYSTEM,
+  type UnitSystem,
   firstPartyServiceRegistry,
-  VISUAL_STYLES,
   VIEW_PROJECTIONS,
-  isBuildingStoryLevel,
-  isRoofDatumLevel,
   type BimElement,
   type Command,
-  type CutPattern,
-  type DetailLevel,
   type Level,
   type ModelState,
   type Rect,
   type ViewElement,
+  type ViewProps,
   type ViewPropsPatch,
-  type ViewTemplateElement,
   type ViewTemplateLockKey,
   resolveViewProps,
-  DRAFTING_CATEGORIES,
-  type DraftingCategory,
-  type VisualStyle,
   referenceSurfaceOf,
   withReferenceDisplay,
   type LinkedModelDiscipline,
-  disciplineLabel,
-  listDisciplines,
 } from '@permitzip/bim-kernel'
 import { Button } from '../../ui/button'
 import { Checkbox } from '../../ui/checkbox'
 import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '../../ui/field'
-import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Separator } from '../../ui/separator'
 import { Spinner } from '../../ui/spinner'
 import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 import { ToggleGroup, ToggleGroupItem } from '../../ui/toggle-group'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
-import { VIEW_TYPE_LABEL, type SubmitCommand } from './types'
+import { Tooltip, TooltipContent, TooltipHint, TooltipTrigger } from '../../ui/tooltip'
+import { ChartViewFacts } from './ChartViewFacts'
+import { VIEW_TYPE_LABEL, isDrawingOnlyView, type SubmitCommand } from './types'
 import type { BackgroundNote, BackgroundState } from './view-backgrounds'
 import { Crop3dFields, type Crop3dControls } from './Crop3dFields'
 import { CircuitGraphicsFields } from './CircuitGraphicsFields'
+import { ComponentFootprintFields } from './ComponentFootprintFields'
+import { StructuralAnnotationFields } from './StructuralAnnotationFields'
 import { SheetTableGraphicsSection } from './SheetTableGraphicsSection'
 import { PhotometricsFields } from './PhotometricsFields'
+import {
+  AnnotationsFields,
+  DraftingCategoriesFields,
+  FT,
+  HeightRangeFields,
+  LinesFields,
+  NumberField,
+  viewDisciplineChoices,
+  type QuickProps,
+} from './ViewPropertyFields'
+import { TemplateLockNotice, ViewTemplateSection, type ManageTemplateRequest } from './ViewTemplateSection'
 import { LinkedModelDisplayFields } from '../linked-display/LinkedModelDisplayControls'
 import { makeLinkedDisplay } from '../linked-display/use-linked-display'
 import { CategoryGraphicsTable } from '../graphics/CategoryGraphicsTable'
 import { LayoutSection } from '../layout/LayoutSection'
+import { useLayoutPrefs } from '../layout/LayoutPrefsProvider'
 import { PROPERTIES_SURFACE } from '../layout/ResizableSideRail'
 import { DetailLinkedElements } from '../LinkedDetailsSection'
 
-const FT = 304.8
+export type { QuickProps }
 
-/**
- * Disciplines a view can be drawn for, from the registry (the model's add-ons and firm rows included); documentation and general draw nothing of their own.
- * A discipline the view already carries that this registry doesn't know (an add-on turned off since) stays listed, in its own words, so the field never reads blank.
- */
-function viewDisciplineChoices(current?: string | null): ReadonlyArray<{ readonly value: string; readonly label: string }> {
-  const rows = [{ value: 'all', label: 'All in ink' }, ...listDisciplines().filter((d) => d.id !== 'documentation' && d.id !== 'general').map((d) => ({ value: d.id, label: d.parent ? `${disciplineLabel(d.parent)} › ${d.label}` : d.label }))]
-  return current && !rows.some((r) => r.value === current) ? [...rows, { value: current, label: `${disciplineLabel(current)} (not in this model's add-ons)` }] : rows
-}
-
-const DETAIL_LEVELS: readonly DetailLevel[] = ['coarse', 'medium', 'fine']
-
-const VISUAL_STYLE_LABEL: Record<VisualStyle, { label: string; hint: string }> = {
-  wireframe: { label: 'Wireframe', hint: 'Every edge, nothing hides anything.' },
-  hidden_line: { label: 'Hidden line', hint: 'Edges behind nearer elements are hidden.' },
-  shaded: { label: 'Shaded', hint: 'Surfaces filled grey, no edges.' },
-  shaded_edges: { label: 'Shaded with edges', hint: 'Surfaces filled grey with their edges.' },
-}
-
-const DETAIL_HINT: Record<DetailLevel, string> = {
-  coarse: 'All runs single-line with schematic fitting, rise/drop symbols and inline service codes.',
-  medium: 'Duct double-line with fittings; pipe and raceway runs single-line schematic with fitting & rise/drop symbols.',
-  fine: 'All runs double-line with fitting bodies and turning vanes.',
-}
-
-const CUT_PATTERN_LABEL: Record<CutPattern, string> = { cross: 'Cross', solid: 'Solid', hatch: 'Hatch' }
+const DISPLAY_OPTION = 'h-7 gap-1 rounded-sm px-1 text-xs text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm [&_svg]:size-3.5'
+const PROPERTY_ROW = 'gap-1.5 @[240px]/properties:grid @[240px]/properties:grid-cols-[5.25rem_minmax(0,1fr)] @[240px]/properties:items-center'
 
 /** Size below which linked objects can be left out of drawings, inches across in plan. */
 const SMALL_OBJECT_CHOICES_IN = [0, 3, 6, 12, 18] as const
@@ -88,6 +73,7 @@ const SMALL_OBJECT_CHOICES_IN = [0, 3, 6, 12, 18] as const
 export type ViewDisplay = 'model' | 'drawing'
 
 interface Props {
+  readonly units?: UnitSystem
   readonly view: ViewElement
   readonly canEdit: boolean
   readonly blockedReason: string
@@ -118,16 +104,11 @@ interface Props {
   readonly onSelectElement?: (elementId: string) => void
 }
 
-/** The open view's own properties. Each change saves on its own and can be undone. */
-const DRAFTING_LABEL: Record<DraftingCategory, string> = { detail_lines: 'Detail lines', hatching: 'Hatching and fills', masking: 'Masking regions', components: 'Detail components', insulation: 'Insulation', text: 'Text and notes', dimensions: 'Dimensions', tags: 'Tags', callouts: 'Callouts', clouds: 'Revision clouds' }
-
-/** The on/off settings that tick at once: they show the new value before the view redraws. */
-export type QuickProps = Partial<Pick<ViewPropsPatch, 'hiddenCategories' | 'hiddenElementIds' | 'showClearanceLabels' | 'hideDeviceMarks' | 'hiddenDraftingCategories' | 'showHiddenLines' | 'hiddenLineCategories' | 'linkedHiddenLines' | 'showLineCodes' | 'cropView' | 'showCropBox' | 'annotationCrop'>>
 type QuickKey = keyof QuickProps
 type QuickSet = (patch: QuickProps, send: () => string | null) => void
 
 function sameValue(a: unknown, b: unknown): boolean {
-  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && [...a].map(String).sort().join('\u0000') === [...b].map(String).sort().join('\u0000')
+  if (isReadonlyArray(a) && isReadonlyArray(b)) return a.length === b.length && [...a].map(String).sort().join('\u0000') === [...b].map(String).sort().join('\u0000')
   return (a ?? null) === (b ?? null)
 }
 
@@ -180,6 +161,17 @@ export function useQuickViewProps(view: ViewElement, onRefused: (message: string
   return { view: shown, updating: Object.keys(pending).length > 0, setQuick }
 }
 
+/** The linked elements a view hides one by one, per linked model (its label when it is loaded, else its id). */
+export function hiddenLinkedElementsOf(
+  stored: ViewProps['references'],
+  references: ReadonlyArray<{ readonly id: string; readonly label: string }>,
+): { readonly id: string; readonly label: string; readonly globalIds: readonly string[] }[] {
+  return Object.entries(stored ?? {})
+    .filter(([, d]) => (d?.hiddenElements?.length ?? 0) > 0)
+    .map(([id, d]) => ({ id, label: references.find((r) => r.id === id)?.label ?? id, globalIds: [...(d.hiddenElements ?? [])].sort() }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+}
+
 function hiddenElementLabel(elements: ModelState['elements'] | undefined, id: string): string {
   const el: BimElement | undefined = elements?.[id]
   if (!el) return id
@@ -191,18 +183,9 @@ function hiddenElementLabel(elements: ModelState['elements'] | undefined, id: st
   return id
 }
 
-const TEMPLATE_LOCK_LABELS: Readonly<Record<ViewTemplateLockKey, string>> = {
-  view_range: 'View range',
-  category_overrides: 'Visibility / Graphics',
-  detail_level: 'Detail & scale',
-  visual_style: 'Visual style',
-  discipline: 'Discipline',
-  annotations: 'Annotations',
-  pack_props: 'Trade graphics',
-}
-
-export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, onSelectElement }: Props) {
+export function ViewPropertiesPanel({ view: saved, units = DEFAULT_UNIT_SYSTEM, canEdit, blockedReason, submit, references, display, onDisplay, onRename, background, hostLevelId = null, levelName = null, phaseFields, crop3d, schedule, diagram, onOpenTextStyles, elements, onSelectElement }: Props) {
   const [error, setError] = useState<string | null>(null)
+  const [manageTemplateReq, setManageTemplateReq] = useState<ManageTemplateRequest | null>(null)
   const quick = useQuickViewProps(saved, setError)
   const rawView = quick.view
   const resolvedTemplate = useMemo(
@@ -216,21 +199,20 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
   const props = resolvedTemplate.props
   const boundTemplate = resolvedTemplate.template
   const locked = resolvedTemplate.lockedGroups
-  const compatibleTemplates = useMemo<readonly ViewTemplateElement[]>(() => {
-    if (!elements) return []
-    return Object.values(elements)
-      .filter(
-        (el): el is ViewTemplateElement =>
-          el.kind === 'view_template' &&
-          !el.deleted &&
-          (!el.viewTypes || el.viewTypes.length === 0 || el.viewTypes.includes(view.viewType)),
-      )
-      .sort((a, b) => a.name.localeCompare(b.name))
-  }, [elements, view.viewType])
+  const disabledHint = canEdit ? undefined : blockedReason
   const lockHint = (group: ViewTemplateLockKey) =>
-    locked.has(group) && boundTemplate ? `Controlled by view template "${boundTemplate.name}". Detach template to edit here.` : disabledHint
-  const send = (patch: ViewPropsPatch, label: string): string | null => submit({ type: 'set_view_properties', viewId: view.id, props: patch }, label)
+    locked.has(group) && boundTemplate ? `Controlled by view template "${boundTemplate.name}". Edit template or detach to change here.` : disabledHint
+  const send = (patch: ViewPropsPatch, label: string): string | null =>
+    submit({ type: 'set_view_properties', viewId: view.id, props: patch, ...(view.viewType === 'schedule' ? { keepViewportCenter: true } : {}) }, label)
   const set = (patch: ViewPropsPatch, label: string) => setError(send(patch, label))
+  const applyTemplate = (templateId: string | null) =>
+    set({ viewTemplateId: templateId }, templateId === null ? 'detach view template' : 'apply view template')
+  const openManageTemplate = (focusGroup?: ViewTemplateLockKey) =>
+    setManageTemplateReq((prev) => ({
+      templateId: boundTemplate?.id ?? null,
+      ...(focusGroup ? { focusGroup } : {}),
+      nonce: (prev?.nonce ?? 0) + 1,
+    }))
   const disciplineChoices = useMemo(() => viewDisciplineChoices(props.discipline), [props.discipline])
   const setQuick = (patch: QuickProps, label: string) => {
     setError(null)
@@ -245,36 +227,106 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
   }
   /** The linked-model simplification before the last change here, for Undo when it left nothing. */
   const [simplifyBefore, setSimplifyBefore] = useState<{ readonly linkedMinObjectMm: number } | null>(null)
-  const hiddenDrafting = new Set<DraftingCategory>(props.hiddenDraftingCategories ?? [])
   const isPlan = view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan'
   const levels = useMemo<readonly Level[]>(
-    () => (elements ? Object.values(elements).filter((el): el is Level => el.kind === 'level') : []),
-    [elements],
+    () => (isPlan && elements ? elementsOfKind(elements, 'level') : []),
+    [isPlan, elements],
   )
-  const disabledHint = canEdit ? undefined : blockedReason
 
-  const showWiringSection = !props.discipline || props.discipline.toLowerCase().startsWith('elec')
+  const showWiringSection = Boolean(props.discipline?.toLowerCase().startsWith('elec'))
+  const showPhases = Boolean(phaseFields) && view.viewType !== 'detail'
+  const showStructuralSection = Boolean(props.discipline?.toLowerCase().startsWith('struct') || (props as Record<string, unknown>).structuralAnnotation)
   const showPhotometricsSection = Boolean(props.photometrics?.photometricsMode && props.photometrics.photometricsMode !== 'off')
+  const layoutPrefs = useLayoutPrefs()
+  const hiddenElementCount = props.hiddenElementIds?.length ?? 0
+  const hiddenLinked = hiddenLinkedElementsOf(props.references, references)
+  const hiddenLinkedCount = hiddenLinked.reduce((n, l) => n + l.globalIds.length, 0)
+  const linkedDisplay = makeLinkedDisplay({
+    targetLabel: view.props?.workingFor ? 'your 3D view' : 'this view',
+    surface: referenceSurfaceOf(view),
+    stored: (id) => props.references?.[id],
+    discipline: (id) => references.find((r) => r.id === id)?.discipline ?? 'architecture',
+    save: (id, next, label) => set({ references: withReferenceDisplay(props.references, id, next) }, label),
+  })
+  const visibleSections = useMemo<readonly { readonly id: string; readonly defaultCollapsed: boolean }[]>(() => {
+    if (view.viewType === 'schedule' || view.viewType === 'chart') return []
+    const sections: { readonly id: string; readonly defaultCollapsed: boolean }[] = [
+      { id: 'vp-general', defaultCollapsed: false },
+    ]
+    if (showPhases) sections.push({ id: 'vp-phases', defaultCollapsed: true })
+    if (isPlan) {
+      sections.push(
+        { id: 'vp-view-range', defaultCollapsed: false },
+        { id: 'vp-annotations', defaultCollapsed: true },
+        { id: 'vp-wiring', defaultCollapsed: !showWiringSection },
+        { id: 'vp-photometrics', defaultCollapsed: !showPhotometricsSection },
+        { id: 'vp-structural', defaultCollapsed: !showStructuralSection },
+      )
+    }
+    if (view.viewType !== 'detail') {
+      sections.push(
+        { id: 'vp-lines', defaultCollapsed: false },
+        { id: 'vp-visibility-graphics', defaultCollapsed: true },
+      )
+    }
+    if (view.viewType !== 'three_d') {
+      sections.push({ id: 'vp-drafting', defaultCollapsed: true })
+    }
+    if (view.viewType !== 'detail' && references.length > 0) {
+      sections.push({ id: 'vp-linked-models', defaultCollapsed: false })
+    }
+    if (view.viewType !== 'detail' && hiddenElementCount > 0) {
+      sections.push({ id: 'vp-hidden-elements', defaultCollapsed: false })
+    }
+    if (view.viewType !== 'detail' && hiddenLinkedCount > 0) {
+      sections.push({ id: 'vp-hidden-linked-elements', defaultCollapsed: false })
+    }
+    sections.push({ id: 'vp-crop', defaultCollapsed: false })
+    return sections
+  }, [view.viewType, isPlan, showPhases, showWiringSection, showPhotometricsSection, showStructuralSection, references.length, hiddenElementCount, hiddenLinkedCount])
+  const allCollapsed =
+    visibleSections.length > 0 &&
+    visibleSections.every((s) => layoutPrefs.isCollapsed(PROPERTIES_SURFACE, s.id, s.defaultCollapsed))
+  const SectionsIcon = allCollapsed ? ChevronsUpDown : ChevronsDownUp
+  const sectionsAction = allCollapsed ? 'Expand all' : 'Collapse all'
   return (
-    <div className="flex flex-col gap-2" data-testid="view-properties">
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-col">
-          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{view.viewType === 'profile' ? 'Profile' : VIEW_TYPE_LABEL[view.viewType]}</span>
-          <span className="truncate text-sm font-medium">{view.name}</span>
-          {props.level && view.viewType !== 'detail' && <span className="text-xs text-muted-foreground" data-testid="view-properties-level">Level {levelName ?? props.level}</span>}
-        </div>
-        <Button variant="ghost" size="sm" onClick={onRename} disabled={!canEdit}>
-          Rename
-        </Button>
+    <div className="@container/properties flex min-w-0 flex-col gap-1.5" data-testid="view-properties">
+      <div className="flex flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+        <span className="mr-auto min-w-0 break-words whitespace-normal font-medium">
+          {VIEW_TYPE_LABEL[view.viewType]}
+          {props.level && view.viewType !== 'detail' && <span data-testid="view-properties-level"> · {levelName ?? props.level}</span>}
+        </span>
+        <TooltipHint text={disabledHint ?? 'Rename view'}>
+          <span className="inline-flex">
+            <Button variant="ghost" size="icon-sm" onClick={onRename} disabled={!canEdit} aria-label="Rename">
+              <Pencil className="size-3.5" aria-hidden />
+            </Button>
+          </span>
+        </TooltipHint>
+        {visibleSections.length > 0 && (
+          <TooltipHint text={sectionsAction}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              data-testid="vp-toggle-all-sections"
+              onClick={() => layoutPrefs.setManyCollapsed(PROPERTIES_SURFACE, visibleSections.map((s) => s.id), !allCollapsed)}
+            >
+              <SectionsIcon aria-hidden />
+              <span className="sr-only">{sectionsAction}</span>
+            </Button>
+          </TooltipHint>
+        )}
       </div>
+      <h3 className="min-w-0 break-words whitespace-normal text-[15px] leading-snug font-semibold">{view.name}</h3>
       {quick.updating && (
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status" aria-live="polite" data-testid="view-updating">
-          <Spinner className="size-3" />
-          Updating the view…
+        <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground" role="status" aria-live="polite" data-testid="view-updating">
+          <Spinner className="size-3 shrink-0" />
+          <span className="min-w-0 break-words whitespace-normal">Updating the view…</span>
         </p>
       )}
       {error && (
-        <p className="text-xs text-danger-600" role="alert" data-testid="view-properties-error">
+        <p className="min-w-0 break-words whitespace-normal text-xs text-danger-600" role="alert" data-testid="view-properties-error">
           {error}
         </p>
       )}
@@ -284,20 +336,30 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
       {view.viewType === 'detail' && !diagram && elements && (
         <DetailLinkedElements model={{ elements }} viewId={view.id} onSelectElement={onSelectElement} />
       )}
-      {view.viewType === 'section' && <p className="text-xs text-muted-foreground">A section opens as its drawing: the cut at the line, what is beyond it, and its levels. Show the live model to edit in it.</p>}
-      {view.viewType !== 'detail' && (
-        <Field>
-          <FieldLabel>Show</FieldLabel>
-          <ToggleGroup type="single" size="sm" variant="outline" value={display} onValueChange={(v) => (v === 'model' || v === 'drawing') && onDisplay(v)} aria-label="Show the live model or the printed drawing" data-testid="view-display">
-            <ToggleGroupItem value="model">{view.viewType === 'schedule' ? 'Spreadsheet' : 'Live model'}</ToggleGroupItem>
-            <ToggleGroupItem value="drawing">Printed drawing</ToggleGroupItem>
-          </ToggleGroup>
-          <FieldDescription className="text-xs">This view opens this way for you next time, on any computer.</FieldDescription>
-        </Field>
+      {view.viewType === 'section' && <p className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">A section opens as its drawing: the cut at the line, what is beyond it, and its levels. Show the live model to edit in it.</p>}
+      {!isDrawingOnlyView(view) && (
+        <ToggleGroup
+          type="single"
+          size="sm"
+          className="my-1 grid grid-cols-1 gap-0.5 rounded-md bg-muted p-0.5 @[240px]/properties:grid-cols-2"
+          value={display}
+          onValueChange={(v) => (v === 'model' || v === 'drawing') && onDisplay(v)}
+          aria-label="Show the live model or the printed drawing"
+          data-testid="view-display"
+        >
+          <ToggleGroupItem value="model" className={DISPLAY_OPTION}>
+            <Box aria-hidden />{view.viewType === 'schedule' ? 'Spreadsheet' : 'Live model'}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="drawing" className={DISPLAY_OPTION}>
+            <FileText aria-hidden />Printed drawing
+          </ToggleGroupItem>
+        </ToggleGroup>
       )}
 
       {/* A schedule is a table: it has no scale, crop, discipline, linked models or lines to set. */}
-      {view.viewType === 'schedule' ? (
+      {view.viewType === 'chart' ? (
+        props.chart && <ChartViewFacts chart={props.chart} elements={elements} units={units} />
+      ) : view.viewType === 'schedule' ? (
         <>
           {!props.formSchedule && props.scheduleV2 && (
             <SheetTableGraphicsSection
@@ -352,83 +414,43 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
       <>
       <Separator />
       <LayoutSection surface={PROPERTIES_SURFACE} id="vp-general" title="General & scale">
-        {(compatibleTemplates.length > 0 || boundTemplate) && !props.diagram && (
-          <Field>
-            <FieldLabel htmlFor="vp-view-template">View template</FieldLabel>
-            <Select
-              value={boundTemplate?.id ?? '__none__'}
-              onValueChange={(v) =>
-                set(
-                  { viewTemplateId: v === '__none__' ? null : v },
-                  v === '__none__' ? 'detach view template' : 'apply view template',
-                )
-              }
-              disabled={!canEdit}
-            >
-              <SelectTrigger id="vp-view-template" size="sm" data-testid="vp-view-template">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  <SelectItem value="__none__">None (custom)</SelectItem>
-                  {compatibleTemplates.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>
-                      {t.name}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            {boundTemplate ? (
-              <FieldDescription className="text-xs">
-                Locks: {boundTemplate.locks.map((k) => TEMPLATE_LOCK_LABELS[k]).join(', ') || 'none'}.{' '}
-                {canEdit && (
-                  <Button
-                    type="button"
-                    variant="link"
-                    size="xs"
-                    className="h-auto p-0 align-baseline text-xs"
-                    onClick={() => set({ viewTemplateId: null }, 'detach view template')}
-                  >
-                    Detach
-                  </Button>
-                )}
-              </FieldDescription>
-            ) : (
-              <FieldDescription className="text-xs">Bind a reusable template to standardize view range, overrides, and trade graphics across views.</FieldDescription>
-            )}
-          </Field>
+        {!props.diagram && (
+          <ViewTemplateSection
+            units={units}
+            view={view}
+            resolvedProps={props}
+            boundTemplate={boundTemplate}
+            elements={elements}
+            canEdit={canEdit}
+            disabledHint={disabledHint}
+            submit={submit}
+            onApplyTemplate={applyTemplate}
+            manageRequest={manageTemplateReq}
+          />
         )}
         {props.diagram && <p className="text-xs text-muted-foreground">Scale: none. A live diagram prints at its own size on any sheet, like a schedule.</p>}
         {view.viewType !== 'three_d' && !props.diagram && (
-          <Field>
-            <FieldLabel htmlFor="vp-view-scale">Scale</FieldLabel>
-            <Select value={String(props.scale ?? 48)} onValueChange={(v) => set({ scale: Number(v) }, 'change the scale')} disabled={!canEdit || locked.has('detail_level')}>
-              <SelectTrigger id="vp-view-scale" size="sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {STANDARD_SCALES.map((s) => (
-                    <SelectItem key={s.scale} value={String(s.scale)}>
-                      {s.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
-            <FieldDescription>{lockHint('detail_level') ?? 'Used when this view is placed on a sheet.'}</FieldDescription>
+          <Field className={PROPERTY_ROW}>
+            <FieldLabel className="text-xs" htmlFor="vp-view-scale">Scale</FieldLabel>
+            <DrawingScaleSelect
+              id="vp-view-scale"
+              units={units}
+              value={props.scale ?? DEFAULT_PLAN_SCALE}
+              onChange={(scale) => set({ scale }, 'change the scale')}
+              disabled={!canEdit || locked.has('detail_level')}
+            />
+            {lockHint('detail_level') && <FieldDescription className="col-span-full text-xs">{lockHint('detail_level')}</FieldDescription>}
           </Field>
         )}
 
         {view.viewType !== 'detail' && (
-          <Field>
-            <FieldLabel htmlFor="vp-disc">Discipline</FieldLabel>
+          <Field className={PROPERTY_ROW}>
+            <FieldLabel className="text-xs" htmlFor="vp-disc">Discipline</FieldLabel>
             <Select value={props.discipline ?? 'all'} onValueChange={(v) => {
                 const picked = disciplineChoices.find((d) => d.value === v)
                 if (picked) set({ discipline: picked.value === 'all' ? null : picked.value }, 'change the discipline')
-              }} disabled={!canEdit}>
-              <SelectTrigger id="vp-disc" size="sm">
+              }} disabled={!canEdit || locked.has('discipline')}>
+              <SelectTrigger id="vp-disc" size="sm" data-testid="vp-disc">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -441,11 +463,11 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <FieldDescription>{props.discipline ? "Other disciplines print in halftone; plans leave out their runs." : 'Every discipline prints in ink.'}</FieldDescription>
+            {(lockHint('discipline') || props.discipline) && (
+              <FieldDescription className="col-span-full text-xs">{lockHint('discipline') ?? 'Other disciplines print in halftone. Plans omit their runs, and beams, columns and trusses above the cut.'}</FieldDescription>
+            )}
           </Field>
         )}
-
-        {phaseFields && view.viewType !== 'detail' && phaseFields}
 
         {view.viewType === 'three_d' && (
           <Field>
@@ -469,9 +491,31 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
             <FieldDescription className="text-xs">
               {disabledHint ??
                 ((props.projection ?? 'perspective') === 'orthographic'
-                  ? 'Parallel lines stay parallel: cube faces give true elevations and corners true isometrics. Prints the same way.'
-                  : 'Farther things look smaller, like a photo. On a sheet a 3D view still prints orthographic (isometric).')}
+                  ? 'Parallel lines stay parallel on screen and on paper.'
+                  : 'Sheets always use orthographic projection.')}
             </FieldDescription>
+          </Field>
+        )}
+
+        {view.viewType === 'three_d' && props.camera3d && (
+          <Field orientation="horizontal">
+            <Checkbox
+              id="vp-view-locked"
+              data-testid="view-locked"
+              checked={props.locked === true}
+              disabled={!canEdit}
+              onCheckedChange={(v) => set({ locked: v === true }, v === true ? 'lock the view' : 'unlock the view')}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor="vp-view-locked" className="font-normal">
+                Lock for annotation
+              </FieldLabel>
+              <FieldDescription className="text-xs">
+                {props.locked === true
+                  ? 'Camera, projection and crop box are frozen. Its notes, tags and dimensions print with it on any sheet. Unlock to turn the camera.'
+                  : 'Freezes the camera, projection and crop box, so the view can take notes, tags and dimensions that print with it.'}
+              </FieldDescription>
+            </FieldContent>
           </Field>
         )}
 
@@ -507,11 +551,11 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
         )}
       </LayoutSection>
 
-      {isPlan && (
+      {showPhases && (
         <>
           <Separator />
-          <LayoutSection surface={PROPERTIES_SURFACE} id="vp-view-range" title="View range" meta={locked.has('view_range') ? 'Template' : undefined}>
-            <HeightRangeFields view={view} levels={levels} canEdit={canEdit && !locked.has('view_range')} set={set} />
+          <LayoutSection surface={PROPERTIES_SURFACE} id="vp-phases" title="Phase & filter" defaultCollapsed>
+            {phaseFields}
           </LayoutSection>
         </>
       )}
@@ -519,39 +563,24 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
       {isPlan && (
         <>
           <Separator />
-          <LayoutSection surface={PROPERTIES_SURFACE} id="vp-annotations" title="Annotations & clearances" meta={locked.has('annotations') ? 'Template' : undefined}>
-            <FieldGroup className="gap-1.5">
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="vp-clearance-labels"
-                  checked={props.showClearanceLabels !== false}
-                  disabled={!canEdit || locked.has('annotations')}
-                  data-testid="vp-clearance-labels"
-                  onCheckedChange={(v) => setQuick({ showClearanceLabels: v === true }, v === true ? 'show clearance labels' : 'hide clearance labels')}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor="vp-clearance-labels" className="font-normal">
-                    Show clearance labels
-                  </FieldLabel>
-                  <FieldDescription className="text-xs">Applies to all trades (working clearances, service access zones, etc.). Uncheck to keep dashed outlines without text.</FieldDescription>
-                </FieldContent>
-              </Field>
-              <Field orientation="horizontal">
-                <Checkbox
-                  id="vp-hide-device-marks"
-                  checked={props.hideDeviceMarks === true}
-                  disabled={!canEdit || locked.has('annotations')}
-                  data-testid="vp-hide-device-marks"
-                  onCheckedChange={(v) => setQuick({ hideDeviceMarks: v === true }, v === true ? 'hide repetitive device marks' : 'show device marks')}
-                />
-                <FieldContent>
-                  <FieldLabel htmlFor="vp-hide-device-marks" className="font-normal">
-                    Hide repetitive device marks
-                  </FieldLabel>
-                  <FieldDescription className="text-xs">Suppresses auto marks on repetitive wall/ceiling devices while keeping major equipment tags.</FieldDescription>
-                </FieldContent>
-              </Field>
-            </FieldGroup>
+          <LayoutSection surface={PROPERTIES_SURFACE} id="vp-view-range" title="View range" meta={locked.has('view_range') ? 'Template' : undefined}>
+            {locked.has('view_range') && boundTemplate && (
+              <TemplateLockNotice template={boundTemplate} group="view_range" canEdit={canEdit} onEditLocks={() => openManageTemplate('view_range')} onDetach={() => applyTemplate(null)} />
+            )}
+            <HeightRangeFields view={view} levels={levels} canEdit={canEdit && !locked.has('view_range')} set={set} />
+            {view.viewType === 'floor_plan' && <ComponentFootprintFields view={view} canEdit={canEdit && !locked.has('pack_props')} disabledHint={lockHint('pack_props')} set={set} />}
+          </LayoutSection>
+        </>
+      )}
+
+      {isPlan && (
+        <>
+          <Separator />
+          <LayoutSection surface={PROPERTIES_SURFACE} id="vp-annotations" defaultCollapsed title="Annotations & clearances" meta={locked.has('annotations') ? 'Template' : undefined}>
+            {locked.has('annotations') && boundTemplate && (
+              <TemplateLockNotice template={boundTemplate} group="annotations" canEdit={canEdit} onEditLocks={() => openManageTemplate('annotations')} onDetach={() => applyTemplate(null)} />
+            )}
+            <AnnotationsFields props={props} canEdit={canEdit && !locked.has('annotations')} setQuick={setQuick} />
           </LayoutSection>
         </>
       )}
@@ -560,12 +589,26 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
         <>
           <Separator />
           <LayoutSection surface={PROPERTIES_SURFACE} id="vp-wiring" title="Wiring graphics" meta={locked.has('pack_props') ? 'Template' : undefined} defaultCollapsed={!showWiringSection}>
+            {locked.has('pack_props') && boundTemplate && (
+              <TemplateLockNotice template={boundTemplate} group="pack_props" canEdit={canEdit} onEditLocks={() => openManageTemplate('pack_props')} onDetach={() => applyTemplate(null)} />
+            )}
             <CircuitGraphicsFields view={view} canEdit={canEdit && !locked.has('pack_props')} disabledHint={lockHint('pack_props')} set={set} />
           </LayoutSection>
           <Separator />
           <LayoutSection surface={PROPERTIES_SURFACE} id="vp-photometrics" title="Photometrics" meta={locked.has('pack_props') ? 'Template' : undefined} defaultCollapsed={!showPhotometricsSection}>
+            {locked.has('pack_props') && boundTemplate && (
+              <TemplateLockNotice template={boundTemplate} group="pack_props" testIdSuffix="photometrics" canEdit={canEdit} onEditLocks={() => openManageTemplate('pack_props')} onDetach={() => applyTemplate(null)} />
+            )}
             <PhotometricsFields view={view} canEdit={canEdit && !locked.has('pack_props')} disabledHint={lockHint('pack_props')} set={set} />
           </LayoutSection>
+          {elements && (
+            <>
+              <Separator />
+              <LayoutSection surface={PROPERTIES_SURFACE} id="vp-structural" title="Structural annotation" meta={locked.has('pack_props') ? 'Template' : undefined} defaultCollapsed={!showStructuralSection}>
+                <StructuralAnnotationFields view={view} elements={elements} units={units} hostLevelId={hostLevelId} canEdit={canEdit && !locked.has('pack_props')} disabledHint={lockHint('pack_props')} set={set} />
+              </LayoutSection>
+            </>
+          )}
         </>
       )}
 
@@ -573,11 +616,27 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
         <>
           <Separator />
           <LayoutSection surface={PROPERTIES_SURFACE} id="vp-lines" title="Lines & appearance" meta={locked.has('detail_level') || locked.has('visual_style') ? 'Template' : undefined}>
-            <LinesFields view={view} canEdit={canEdit && !locked.has('detail_level') && !locked.has('visual_style')} set={set} setQuick={setQuick} onOpenTextStyles={onOpenTextStyles} />
+            {boundTemplate && locked.has('visual_style') && (
+              <TemplateLockNotice template={boundTemplate} group="visual_style" canEdit={canEdit} onEditLocks={() => openManageTemplate('visual_style')} onDetach={() => applyTemplate(null)} />
+            )}
+            {boundTemplate && locked.has('detail_level') && (
+              <TemplateLockNotice template={boundTemplate} group="detail_level" canEdit={canEdit} onEditLocks={() => openManageTemplate('detail_level')} onDetach={() => applyTemplate(null)} />
+            )}
+            <LinesFields
+              view={view}
+              canEditDetail={canEdit && !locked.has('detail_level')}
+              canEditVisual={canEdit && !locked.has('visual_style')}
+              set={set}
+              setQuick={setQuick}
+              onOpenTextStyles={onOpenTextStyles}
+            />
           </LayoutSection>
 
           <Separator />
           <LayoutSection surface={PROPERTIES_SURFACE} id="vp-visibility-graphics" title="Visibility / Graphics" meta={locked.has('category_overrides') ? 'Template' : undefined} defaultCollapsed>
+            {locked.has('category_overrides') && boundTemplate && (
+              <TemplateLockNotice template={boundTemplate} group="category_overrides" canEdit={canEdit} onEditLocks={() => openManageTemplate('category_overrides')} onDetach={() => applyTemplate(null)} />
+            )}
             <CategoryGraphicsTable
               view={view}
               services={firstPartyServiceRegistry().rows}
@@ -609,29 +668,11 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
       {view.viewType !== 'three_d' && (
         <>
           <Separator />
-          <LayoutSection surface={PROPERTIES_SURFACE} id="vp-drafting" title="Drafting categories">
-            <FieldGroup className="gap-1.5">
-              {DRAFTING_CATEGORIES.map((c) => (
-                <Field key={c} orientation="horizontal">
-                  <Checkbox
-                    id={`vp-draft-${c}`}
-                    checked={!hiddenDrafting.has(c)}
-                    disabled={!canEdit}
-                    data-testid={`vp-draft-${c}`}
-                    onCheckedChange={(v) => {
-                      const next = new Set(hiddenDrafting)
-                      if (v === true) next.delete(c)
-                      else next.add(c)
-                      setQuick({ hiddenDraftingCategories: [...next] }, `${v === true ? 'show' : 'hide'} ${DRAFTING_LABEL[c].toLowerCase()}`)
-                    }}
-                  />
-                  <FieldLabel htmlFor={`vp-draft-${c}`} className="font-normal">
-                    {DRAFTING_LABEL[c]}
-                  </FieldLabel>
-                </Field>
-              ))}
-            </FieldGroup>
-            <FieldDescription>Hidden drafting stays in the view; it just doesn&apos;t show or print here. Tags are equipment and run labels, including automatic marks. Enlarged-plan callouts stay visible until Callouts is hidden.</FieldDescription>
+          <LayoutSection surface={PROPERTIES_SURFACE} id="vp-drafting" defaultCollapsed title="Drafting categories" meta={locked.has('category_overrides') ? 'Template' : undefined}>
+            {locked.has('category_overrides') && boundTemplate && (
+              <TemplateLockNotice template={boundTemplate} group="category_overrides" testIdSuffix="drafting" canEdit={canEdit} onEditLocks={() => openManageTemplate('category_overrides')} onDetach={() => applyTemplate(null)} />
+            )}
+            <DraftingCategoriesFields props={props} canEdit={canEdit && !locked.has('category_overrides')} setQuick={setQuick} />
           </LayoutSection>
         </>
       )}
@@ -640,7 +681,7 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
         <>
           <Separator />
           <LayoutSection surface={PROPERTIES_SURFACE} id="vp-linked-models" title="Linked models" meta={references.length}>
-            <FieldSet data-testid="view-linked-models">
+            <FieldSet id="view-linked-models" data-testid="view-linked-models">
               <BackgroundStatus
                 background={background}
                 choice={{ canEdit, blockedReason, hostLevelId, submit }}
@@ -655,13 +696,7 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
               />
               {view.viewType !== 'three_d' && <LinkedSimplifyFields view={view} canEdit={canEdit} set={set} setQuick={setQuick} onChangeSmall={(previousMm) => setSimplifyBefore({ linkedMinObjectMm: previousMm })} />}
               <LinkedModelDisplayFields
-                display={makeLinkedDisplay({
-                  targetLabel: view.props?.workingFor ? 'your 3D view' : 'this view',
-                  surface: referenceSurfaceOf(view),
-                  stored: (id) => props.references?.[id],
-                  discipline: (id) => references.find((r) => r.id === id)?.discipline ?? 'architecture',
-                  save: (id, next, label) => set({ references: withReferenceDisplay(props.references, id, next) }, label),
-                })}
+                display={linkedDisplay}
                 references={references}
                 canEdit={canEdit}
                 disabledHint={disabledHint ?? null}
@@ -719,6 +754,54 @@ export function ViewPropertiesPanel({ view: saved, canEdit, blockedReason, submi
                   </div>
                 )
               })}
+            </div>
+          </LayoutSection>
+        </>
+      )}
+
+      {view.viewType !== 'detail' && hiddenLinkedCount > 0 && (
+        <>
+          <Separator />
+          <LayoutSection
+            surface={PROPERTIES_SURFACE}
+            id="vp-hidden-linked-elements"
+            title="Hidden linked elements"
+            meta={hiddenLinkedCount}
+            testId="view-hidden-linked-elements"
+          >
+            <FieldDescription className="text-xs">Linked elements hidden one by one in this view (right-click › Hide in this view). The rest of their category still draws.</FieldDescription>
+            <div className="flex max-h-36 flex-col gap-1 overflow-y-auto pt-1">
+              {hiddenLinked.map((link) => (
+                <div key={link.id} className="flex flex-col gap-1" data-testid="view-hidden-linked-model">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-muted-foreground" title={link.id}>{link.label}</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 px-1.5 text-xs"
+                      disabled={!canEdit}
+                      onClick={() => linkedDisplay.setElementsHidden(link.id, link.label, 'all', false)}
+                    >
+                      <Eye data-icon="inline-start" className="size-3" />
+                      Show all
+                    </Button>
+                  </div>
+                  {link.globalIds.map((globalId) => (
+                    <div key={globalId} className="flex items-center justify-between gap-2 rounded border px-2 py-1 text-xs">
+                      <span className="truncate font-mono" title={`IFC GlobalId ${globalId}`}>{globalId}</span>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-5 px-1.5 text-xs"
+                        disabled={!canEdit}
+                        onClick={() => linkedDisplay.setElementsHidden(link.id, link.label, [globalId], false)}
+                      >
+                        Show
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           </LayoutSection>
         </>
@@ -826,7 +909,7 @@ function BackgroundStatus({ background, onUndo, choice }: { background: Backgrou
   if (background.state === 'error') {
     return (
       <FieldDescription className="text-xs text-danger-600" data-testid="view-background-status" role="alert">
-        The linked models couldn&apos;t be cut for this drawing ({background.message}). It prints without them; reopen the view to try again.
+        The linked models couldn&apos;t be cut for this drawing ({background.message}). Reopen this view to retry. Print PDF also retries before creating the file.
       </FieldDescription>
     )
   }
@@ -843,299 +926,6 @@ function BackgroundStatus({ background, onUndo, choice }: { background: Backgrou
         ),
       )}
     </div>
-  )
-}
-
-/**
- * Lines and colours: how the view draws (visual style, detail, hidden lines,
- * cut fill), the pen for each category where it is cut and where it is seen
- * beyond, and the linked models' look. Always open: it is where a person
- * looks for line weights.
- */
-function LinesFields({ view, canEdit, set, setQuick, onOpenTextStyles, children }: { view: ViewElement; canEdit: boolean; set: (patch: ViewPropsPatch, label: string) => void; setQuick: (patch: QuickProps, label: string) => void; onOpenTextStyles?: () => void; children?: ReactNode }) {
-  const props = view.props ?? {}
-  const style = props.visualStyle ?? 'hidden_line'
-  const detail = props.detailLevel ?? 'medium'
-  const hiddenLinesUnavailable = !canEdit || style === 'wireframe' || style === 'shaded'
-  const globalHidden = props.showHiddenLines === true
-  const hiddenOverrideCount = (props.hiddenLineCategories ?? []).length
-  const openVisibilityGraphics = () => {
-    const section = document.querySelector('[data-testid="panel-section-vp-visibility-graphics"]')
-    if (section?.getAttribute('data-collapsed') === 'true') {
-      const toggle = section.querySelector<HTMLButtonElement>('[data-testid="panel-section-toggle-vp-visibility-graphics"]')
-      toggle?.click()
-    }
-    const target = document.getElementById('view-visibility-graphics')
-    target?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-  }
-  return (
-    <FieldSet id="view-lines" data-testid="view-graphics" className="scroll-mt-4">
-      <FieldGroup className="gap-3">
-        <Field>
-          <FieldLabel htmlFor="vp-style">Visual style</FieldLabel>
-          <Select value={style} onValueChange={(v) => {
-              const picked = VISUAL_STYLES.find((s) => s === v)
-              if (picked) set({ visualStyle: picked }, 'change the visual style')
-            }} disabled={!canEdit}>
-            <SelectTrigger id="vp-style" size="sm" data-testid="view-visual-style">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                {VISUAL_STYLES.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {VISUAL_STYLE_LABEL[s].label}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-          <FieldDescription className="text-xs">{VISUAL_STYLE_LABEL[style].hint} Applies to the drawing, the print and the 3D view.</FieldDescription>
-        </Field>
-        <Field>
-          <FieldLabel>Detail level</FieldLabel>
-          <ToggleGroup type="single" size="sm" variant="outline" value={detail} disabled={!canEdit} aria-label="Detail level" data-testid="view-detail-level" onValueChange={(v) => {
-              const level = DETAIL_LEVELS.find((d) => d === v)
-              if (level) set({ detailLevel: level }, 'change the detail level')
-            }}>
-            <ToggleGroupItem value="coarse">Coarse</ToggleGroupItem>
-            <ToggleGroupItem value="medium">Medium</ToggleGroupItem>
-            <ToggleGroupItem value="fine">Fine</ToggleGroupItem>
-          </ToggleGroup>
-          <FieldDescription className="text-xs">{DETAIL_HINT[detail]}</FieldDescription>
-        </Field>
-        {(view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan') && (
-          <>
-            <Field>
-              <FieldLabel htmlFor="vp-symbol-scale">Symbol size</FieldLabel>
-              <Select
-                value={String(props.symbolScale ?? 1)}
-                disabled={!canEdit}
-                onValueChange={(v) => {
-                  const n = Number(v)
-                  if (Number.isFinite(n) && n >= 0.5 && n <= 3) set({ symbolScale: n }, 'change the symbol size')
-                }}
-              >
-                <SelectTrigger id="vp-symbol-scale" data-testid="view-symbol-scale" className="h-8 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem value="0.75">75% (compact)</SelectItem>
-                    <SelectItem value="1">100% (standard)</SelectItem>
-                    <SelectItem value="1.25">125% (large)</SelectItem>
-                    <SelectItem value="1.5">150% (extra large)</SelectItem>
-                    <SelectItem value="2">200% (presentation)</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <FieldDescription className="text-xs">Scales annotative symbols and minimum paper floors on this plan without moving elements.</FieldDescription>
-            </Field>
-            {onOpenTextStyles && (
-              <Field>
-                <FieldLabel>Text types</FieldLabel>
-                <Button variant="outline" size="sm" className="w-full" onClick={onOpenTextStyles} data-testid="view-open-text-styles">
-                  Edit text types &amp; opaque masks…
-                </Button>
-                <FieldDescription className="text-xs">Unified fonts, paper sizes and white backgrounds for device marks, circuit labels and tags.</FieldDescription>
-              </Field>
-            )}
-            <Field orientation="horizontal">
-              <Checkbox id="vp-line-codes" checked={props.showLineCodes !== false} disabled={!canEdit} onCheckedChange={(v) => setQuick({ showLineCodes: v === true }, v === true ? 'show inline service codes' : 'hide inline service codes')} />
-              <FieldContent>
-                <FieldLabel htmlFor="vp-line-codes" className="font-normal">
-                  Inline service codes
-                </FieldLabel>
-                <FieldDescription className="text-xs">Print repeating system codes (CW, SAN, G…) along single-line schematic runs.</FieldDescription>
-              </FieldContent>
-            </Field>
-          </>
-        )}
-        <Field orientation="horizontal">
-          <Checkbox id="vp-hidden-lines" checked={globalHidden} disabled={hiddenLinesUnavailable} onCheckedChange={(v) => setQuick({ showHiddenLines: v === true }, v === true ? 'show hidden lines' : 'remove hidden lines')} />
-          <FieldContent>
-            <FieldLabel htmlFor="vp-hidden-lines" className="font-normal">
-              Show hidden lines (all categories)
-            </FieldLabel>
-            <FieldDescription className="text-xs">
-              {style === 'wireframe'
-                ? 'Wireframe already draws every edge.'
-                : style === 'shaded'
-                  ? 'Shaded draws no edges; pick Shaded with edges or Hidden line.'
-                  : 'Edges behind other elements draw dashed instead of disappearing. For per-category hidden-line overrides, use the Hidden column in '}
-              {style !== 'wireframe' && style !== 'shaded' && (
-                <Button
-                  type="button"
-                  variant="link"
-                  size="xs"
-                  className="h-auto p-0 align-baseline text-xs"
-                  data-testid="vp-open-visibility-graphics"
-                  onClick={openVisibilityGraphics}
-                >
-                  Visibility / Graphics (Categories){hiddenOverrideCount > 0 ? ` (${hiddenOverrideCount} active)` : ''}
-                </Button>
-              )}
-              {style !== 'wireframe' && style !== 'shaded' && '.'}
-            </FieldDescription>
-          </FieldContent>
-        </Field>
-        {view.viewType === 'section' && (
-          <Field>
-            <FieldLabel>Cut duct and pipe</FieldLabel>
-            <ToggleGroup type="single" size="sm" variant="outline" value={props.cutPattern ?? 'cross'} disabled={!canEdit} aria-label="How cut duct and pipe are filled" onValueChange={(v) => {
-                const picked = (['cross', 'solid', 'hatch'] as const).find((c) => c === v)
-                if (picked) set({ cutPattern: picked }, 'change the cut fill')
-              }}>
-              {(['cross', 'solid', 'hatch'] as const).map((c) => (
-                <ToggleGroupItem key={c} value={c}>
-                  {CUT_PATTERN_LABEL[c]}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </Field>
-        )}
-        {children}
-      </FieldGroup>
-    </FieldSet>
-  )
-}
-
-/**
- * What a plan shows, top to bottom: the top of the view, where walls are cut,
- * the bottom, and how far below the bottom it still sees. Applies to our model
- * and to the linked models alike. Top and bottom are blank until set (no limit).
- */
-function autoTopHint(view: ViewElement, levels: readonly Level[]): { readonly short: string; readonly full: string } {
-  const levelName = view.props?.level
-  if (!levelName) return { short: 'Auto', full: 'Auto' }
-  const own = levels.find((l) => l.name === levelName)
-  const floorMm = own?.elevationMm ?? view.props?.levelElevationMm ?? 0
-  let nextStory: Level | null = null
-  let highestRoof: Level | null = null
-  for (const l of levels) {
-    if (l.elevationMm <= floorMm + 1) continue
-    if (isBuildingStoryLevel(l)) {
-      if (!nextStory || l.elevationMm < nextStory.elevationMm) nextStory = l
-    } else if (isRoofDatumLevel(l)) {
-      if (!highestRoof || l.elevationMm > highestRoof.elevationMm) highestRoof = l
-    }
-  }
-  const target = nextStory ?? highestRoof
-  if (!target) return { short: 'Auto', full: 'Auto (story reach)' }
-  const ft = Math.round(((target.elevationMm - floorMm) / FT) * 10) / 10
-  return { short: `Auto (${ft} ft)`, full: `Auto to ${target.name} (${ft} ft)` }
-}
-
-function HeightRangeFields({ view, levels, canEdit, set }: { view: ViewElement; levels: readonly Level[]; canEdit: boolean; set: (patch: ViewPropsPatch, label: string) => void }) {
-  const props = view.props ?? {}
-  const isRcp = view.viewType === 'ceiling_plan'
-  const cut = props.cutHeightMm ?? DEFAULT_CUT_HEIGHT_MM
-  const autoTop = autoTopHint(view, levels)
-  const topMode: 'auto' | 'level_above' | 'associated_level' | 'unlimited' =
-    props.viewTopRef === 'unlimited'
-      ? 'unlimited'
-      : props.viewTopRef === 'level_above'
-        ? 'level_above'
-        : props.viewTopRef === 'associated_level' || props.viewTopMm !== undefined
-          ? 'associated_level'
-          : 'auto'
-  return (
-    <FieldSet id="view-range" data-testid="view-range" className="scroll-mt-4">
-      <FieldLegend variant="label">{isRcp ? 'Reflected ceiling view range' : 'What this view shows'}</FieldLegend>
-      <FieldDescription className="text-xs">
-        {isRcp
-          ? 'Looks up from the cut plane toward the ceiling and plenum above. Our model and linked models both follow it.'
-          : 'Heights relative to this level or the level above (Revit standard). Our model and linked models both follow them.'}
-      </FieldDescription>
-      <Field>
-        <FieldLabel htmlFor="vp-top-ref">Top plane</FieldLabel>
-        <Select
-          value={topMode}
-          disabled={!canEdit}
-          onValueChange={(v) => {
-            if (v === 'auto') set({ viewTopRef: null, viewTopMm: null }, 'reset view top to automatic (level above)')
-            else if (v === 'level_above') set({ viewTopRef: 'level_above', viewTopMm: 0 }, 'set view top to level above')
-            else if (v === 'associated_level') set({ viewTopRef: 'associated_level', viewTopMm: Math.max(cut, Math.round(12 * FT)) }, 'set view top relative to associated level')
-            else if (v === 'unlimited') set({ viewTopRef: 'unlimited', viewTopMm: null }, 'set view top to unlimited')
-          }}
-        >
-          <SelectTrigger id="vp-top-ref" size="sm" data-testid="vp-top-ref">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              <SelectItem value="auto">Auto ({autoTop.short})</SelectItem>
-              <SelectItem value="level_above">Level above + offset</SelectItem>
-              <SelectItem value="associated_level">Associated level + offset</SelectItem>
-              <SelectItem value="unlimited">Unlimited (no upper clip)</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </Field>
-      <div className="grid grid-cols-2 gap-2">
-        {topMode === 'level_above' ? (
-          <NumberField
-            key={`vp-top-above:${props.viewTopMm ?? 0}`}
-            id="vp-top"
-            label="Offset from level above (ft)"
-            value={(props.viewTopMm ?? 0) / FT}
-            disabled={!canEdit}
-            allowNegative
-            description="0 = flush with next level; negative dips below slab."
-            onCommit={(ft) => set({ viewTopRef: 'level_above', viewTopMm: ft * FT }, 'change top offset from level above')}
-          />
-        ) : topMode === 'unlimited' ? (
-          <Field>
-            <FieldLabel>Top (ft)</FieldLabel>
-            <FieldDescription className="text-xs pt-1">Unlimited — overhead ductwork, piping, and roof gear always show.</FieldDescription>
-          </Field>
-        ) : (
-          <NumberField
-            key={`vp-top:${props.viewTopMm ?? 'none'}`}
-            id="vp-top"
-            label="Top (ft)"
-            value={props.viewTopMm === undefined ? null : props.viewTopMm / FT}
-            disabled={!canEdit}
-            optional
-            placeholder={autoTop.short}
-            description={props.viewTopMm === undefined ? `${autoTop.full}.` : 'Above this, nothing shows.'}
-            onCommit={(ft) => set({ viewTopRef: 'associated_level', viewTopMm: ft * FT }, 'change the top of the view')}
-            onClear={() => set({ viewTopRef: null, viewTopMm: null }, 'reset top of the view to automatic')}
-          />
-        )}
-        <NumberField
-          key={`vp-cut:${cut}`}
-          id="vp-cut"
-          label="Cut height (ft)"
-          value={cut / FT}
-          disabled={!canEdit}
-          description={isRcp ? 'RCP looks upward from here.' : 'Walls are cut here.'}
-          onCommit={(ft) => set({ cutHeightMm: ft * FT }, 'change the cut height')}
-        />
-        <NumberField
-          key={`vp-bottom:${props.viewBottomMm ?? 'none'}`}
-          id="vp-bottom"
-          label="Bottom (ft)"
-          value={props.viewBottomMm === undefined ? null : props.viewBottomMm / FT}
-          disabled={!canEdit}
-          optional
-          allowNegative
-          placeholder="No limit"
-          description="Below this, only what the depth reaches."
-          onCommit={(ft) => set({ viewBottomMm: ft * FT }, 'change the bottom of the view')}
-          onClear={() => set({ viewBottomMm: null }, 'show everything below the cut')}
-        />
-        <NumberField
-          key={`vp-depth:${props.viewDepthMm ?? 0}`}
-          id="vp-view-depth"
-          label="Depth below bottom (ft)"
-          value={(props.viewDepthMm ?? 0) / FT}
-          disabled={!canEdit}
-          description={props.viewBottomMm === undefined ? 'Sets the bottom at the level too.' : 'Seen past the bottom.'}
-          onCommit={(ft) => set({ viewDepthMm: ft * FT, ...(props.viewBottomMm === undefined ? { viewBottomMm: 0 } : {}) }, 'change how far below the bottom the view sees')}
-        />
-      </div>
-    </FieldSet>
   )
 }
 
@@ -1292,70 +1082,5 @@ function CropFields({
         </Tooltip>
       </FieldGroup>
     </FieldSet>
-  )
-}
-
-function NumberField({
-  id,
-  label,
-  value,
-  disabled,
-  description,
-  allowNegative = false,
-  optional = false,
-  placeholder,
-  onCommit,
-  onClear,
-}: {
-  id: string
-  label: string
-  /** Null shows the field blank (optional fields: no value set). */
-  value: number | null
-  disabled: boolean
-  description: string
-  allowNegative?: boolean
-  /** Blank is allowed and means "no value": `onClear` runs. */
-  optional?: boolean
-  placeholder?: string
-  onCommit: (value: number) => void
-  onClear?: () => void
-}) {
-  const [text, setText] = useState(value === null ? '' : value.toFixed(2).replace(/\.?0+$/, ''))
-  const [error, setError] = useState<string | null>(null)
-  const commit = () => {
-    if (text.trim() === '' && optional) {
-      setError(null)
-      if (value !== null) onClear?.()
-      return
-    }
-    const n = Number(text)
-    if (text.trim() === '' || !Number.isFinite(n) || (!allowNegative && n < 0)) {
-      setError(optional ? 'Enter a number of feet, like 4 or 4.5, or leave it blank for no limit.' : 'Enter a number of feet, like 4 or 4.5.')
-      return
-    }
-    setError(null)
-    if (value === null || Math.abs(n - value) > 1e-6) onCommit(n)
-  }
-  return (
-    <Field>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input
-        id={id}
-        inputMode="decimal"
-        value={text}
-        placeholder={placeholder}
-        disabled={disabled}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            commit()
-          }
-        }}
-        className="h-8"
-      />
-      {(error || description) && <FieldDescription className={error ? 'text-danger-600' : undefined}>{error ?? description}</FieldDescription>}
-    </Field>
   )
 }

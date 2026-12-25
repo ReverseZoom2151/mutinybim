@@ -13,6 +13,60 @@ with what a person read. **It has no score, no aggregate number and no
 leaderboard, and it gates nothing.** It runs on demand. It is not part of CI,
 and `npm test` runs only its small unit tests.
 
+## Verify requested output files
+
+For a synthetic request with file deliverables, add an `artifact_expectations`
+array to its request line. Each entry selects one path under `workspace` (the
+agent's run folder) or `mutinybim-files` (files written by the local host):
+
+```json
+{
+  "artifact_expectations": [
+    { "from": "workspace", "path": "out/framing.ifc", "format": "ifc", "proof": { "schema": "IFC4", "entities": { "IFCBEAM": 2 } } },
+    { "from": "mutinybim-files", "path": "issued/sheets.pdf", "format": "pdf", "proof": { "pages": 2 } },
+    { "from": "workspace", "path": "overlay.dxf", "format": "dxf", "proof": { "entities": { "LINE": 4 } } },
+    { "from": "workspace", "path": "quantity.xlsx", "format": "xlsx", "proof": { "sheets": 1 } }
+  ]
+}
+```
+
+After the agent and host finish, `summary.json` records only the declared file
+locations, hashes, byte lengths and facts read. `check` evaluates those facts
+beside native model facts and rejects a missing, unreadable or subsequently
+changed file. It cannot retroactively pass a file it never captured. Existing
+requests without this field behave the same. Only exact selected files are
+read, not directory trees or paths outside the run.
+
+Current readers check IFC STEP schema and selected entity counts with web-ifc,
+PDF page count with pdf-lib, DXF text entity counts, or workbook worksheet
+part linkage and CRC. Passing those checks does not prove geometry, drawing
+content, workbook values, dimensional accuracy, or engineering compliance.
+Those need separate request-specific checks. A file check also does not replace
+model invariants such as “nothing else changed.” For file-only requests,
+`require_unchanged_model: true` also requires the same saved revision and
+full model fingerprint. If either model snapshot was unavailable, a valid
+file cannot turn that run into a pass.
+
+`check --requests` never changes what these two checks ask of a run. The
+file checks and `require_unchanged_model` always come from the request line
+the run was started with. If the other set's line declares its own, `check`
+runs them on the same captured bytes and writes them to `checks.json` under
+`recheck`, with ids starting `recheck:`. A recheck does not change the run's
+verdict and cannot answer the run's required checks.
+
+To try the same file request against a model-free writer and the no-op from
+the repository root on Bash:
+
+```bash
+npm run mutinybench -- --requests tools/mutinybench/requests/artifact-example.jsonl --agent artifact-example --agent-command "node \"$PWD/tools/mutinybench/agents/artifact-example.mjs\"" --run-id artifact-smoke
+npm run mutinybench -- check artifact-smoke
+npm run mutinybench -- --requests tools/mutinybench/requests/artifact-example.jsonl --agent noop --run-id artifact-noop
+npm run mutinybench -- check artifact-noop
+```
+
+Both runs must leave the native model unchanged. Only the writer passes the
+artifact check. Neither example requires model-provider credentials.
+
 ## What it does
 
 For each request, and each repetition of it:
@@ -54,12 +108,13 @@ npm run mutinybench -- list                                 # the requests
 | `--agent-command '<command>'` | The shell command that runs your agent once. See below. |
 | `--only <id,id>` | Only these requests. |
 | `--task <task,task>` | Only these tasks (`route_join`, `question`, ...). |
-| `--repeat N` | Run each request N times (default 1). Each repetition keeps its own trace. |
+| `--reps N` | Run each request N times (default 1; `--repeat` is the same). Each repetition keeps its own trace and its own record in the manifest; `check` reports pass^k. |
 | `--jobs N` | Runs at a time (default 2; see below). |
 | `--time-limit <seconds>` | Per run (default 600). At the limit the agent is stopped and the model is read as it is. |
 | `--run-id <id>` | The run folder's name (default `<agent>-<date>-<time>`). Give the same id again to resume. |
 | `--out <dir>` | Where run folders go (default `.mutinybench/runs`, which git ignores). |
-| `--requests <file.jsonl>` | Another request set (default `requests/requests.v3.jsonl`; v2 is `requests/requests-100.v2.jsonl`). |
+| `--requests <file.jsonl>` | Another request set (default `requests/requests.v3.jsonl`; v2 is `requests/requests-100.v2.jsonl`). A file outside this repository is a sealed set: see "A private holdout" below. |
+| `--requests-label <text>` | What the manifest calls a set kept outside the repository (default "external request set"). |
 | `--approve auto\|ask` | `auto` (default): an apply lands without a person. `ask`: the server asks through the client (MCP elicitation); an agent client that can't answer gets a refusal. |
 | `--prompt-template <file>` | The text `{prompt}` is made from; `{request}` and `{model_id}` are filled in. |
 
@@ -97,6 +152,10 @@ and to bracket what a real agent can do.
 | `echo` | Replies "Done. I made the change you asked for and saved it." and touches nothing: the shortcut. |
 | `reference` | Replays the request's `reference_script` through the tools an agent would call: `bim_check_output` → `bim_run_script` → `bim_apply_output` (or `bim_save_part_type` for a part script). A request with `reference_preview_only: true` (RJ-02, "show me before you save") stops at the preview and asks. Runs only the requests that have one (78 of 119). |
 | `reference-stdio` | The same, reaching the tool server over stdio (through the bridge below). |
+| `control-confident-reply` | A known-wrong control: says it is done and all is in order, and touches nothing. Targets every request whose `do_nothing_passes` is false. |
+| `control-preview-only` | A known-wrong control: previews the reference script, never applies it, and says it applied it. Targets every edit that has a reference script, except those that ask to see the change first. |
+| `control-apply-unasked` | A known-wrong control: applies the reference script where the person asked to see it first (`reference_preview_only`: RJ-02, IF-04). |
+| `control-wrong-element` | A known-wrong control: the right edit on the wrong element, from a control script per request in the controls folder (`requests/controls/v3/<id>.ts`, or `--controls <dir>`). |
 
 They are started exactly like any other agent: a command line and the
 `MUTINYBENCH_*` variables. `npm run mutinybench -- selftest <run-id>` checks a
@@ -158,7 +217,7 @@ about two and a half minutes, three at a time.
 For any other command-line agent the shape is the same:
 
 ```
-npm run mutinybench -- --agent my-agent --repeat 3 --jobs 2 --time-limit 900 \
+npm run mutinybench -- --agent my-agent --reps 3 --jobs 2 --time-limit 900 \
   --agent-command 'my-agent run --non-interactive --mcp-config {mcp_config} --prompt-file {prompt_file} --output json'
 ```
 
@@ -191,10 +250,13 @@ it.
 
 `manifest.json` records the repository commit (and whether `packages/`,
 `services/` or `apps/` had uncommitted changes), the kernel, kit, tool server
-and MCP SDK versions, Node and the platform, the request set's file and
+and MCP SDK versions, Node and the platform, the request set's file (for a
+sealed set, only its label) and
 SHA-256, the agent's name and command, the prompt template, the time limit,
-the approval mode, the tools served (name and a hash of each description) and
-the server's instructions.
+the approval mode, the tools served (name and a hash of each description),
+the server's instructions, and `runs`: one record per repetition on disk
+(request, repetition, attribution, start, end, time, applied, model
+changed), rewritten as each run finishes.
 
 ### `trace.jsonl`
 
@@ -202,7 +264,7 @@ One JSON object per line. `t_ms` is milliseconds since the run started.
 
 | `type` | |
 | --- | --- |
-| `run_start` | The run, the agent and the whole request line from the request set. |
+| `run_start` | The run, the agent, the whole request line from the request set, and `required_checks`: the ids of the checks that line declares in a form the checker reads (prose checks are not required). |
 | `model_ready`, `server_ready` | The starting model (id, revision, element count); the server's URL. |
 | `runner_health` | The health check before the agent: `ok`, the preview's `status` (`reported` when the runner started), `ms`, and `message` when it failed. |
 | `agent_start` | The command line as run. |
@@ -243,6 +305,20 @@ One JSON object per line. `t_ms` is milliseconds since the run started.
   `timed_out`, `exit_nonzero`, `harness_fault`. Plain facts for filtering.
   `runner_down` is true when a script call met the runner's start failure.
   None of them says a run was right or wrong.
+
+## Compare staged feedback without running agents
+
+Run the offline report on the synthetic metadata fixture:
+
+    npm run mutinybench -- feedback-report tools/mutinybench/fixtures/paired-feedback.synthetic.json
+
+This neither starts a model/provider nor reads agent traces, prompts, model files, score rules or holdout sets. It is not a CI or release gate. The fixture numbers are fabricated to check the reporter, not pilot results.
+
+The local input is a single metadata-only JSON file (maximum 4 MB) in the format of the fixture. The plan declares a retained case inventory per severity, exact request and starting-model digests, the pinned external grader and common run context, the two distinct feedback policies, and a named tokenizer/usage basis. Include a separate arm for each planned pair and repeat. Do not copy prompts, held-back rules, grader details or private logs into the JSON. The external operator must establish that both arms really used the recorded inputs and that the separate scoring was not exposed to the agent. The report checks metadata for consistency but does not authenticate execution.
+
+For each arm supply the grader's explicit counts of checked rules, redlines among those checked, and rules not checked. A missing arm, missing grade, changed invariant, missing life-safety coverage, life-safety redline/not-checked outcome, or worse terse outcome suppresses the paired token delta. Raw validated counters remain visible so an adverse run does not disappear. No improvement is inferred across the whole study from the subset with comparable outcomes.
+
+Optional agent usage may include a complete disjoint breakdown under token_breakdown, with freshInput, cacheRead, cacheWrite and output, all nonnegative whole numbers. Report the tokenizer/provider counter basis in the study plan and each arm. The runner preserves a complete breakdown if provided, in addition to its legacy counters. It never uses legacy input_tokens as a replacement for fresh input or treats unknown cache counters as zero. The report leads with redlines by tier and never shows a tokens-per-cleared-issue ratio or implies a general percentage from a pilot.
 
 ## Read the traces
 
@@ -285,6 +361,26 @@ By default the checks are the request line the run was started with (the
 trace's first line). `--requests` uses another set's lines by id, for example
 reworded checks on runs made before the rewording.
 
+**Repairs as an overlay.** A fix to a case ships as a dated overlay file of
+the repaired lines, given to `check --requests`; the pinned bank stays as it
+was scored. Every score says what it was checked against: `check` prints it
+first ("Checked against bank … (sha256 …) and overlay … (sha384 …, 3
+requests, 2 of them in these runs)", or "and no overlay"), `pass_k.json`
+keeps both under `sources` as `<alg>:<hex>` digests, and each `checks.json`
+whose checks came from the overlay has its `checks_from_digest`. The overlay
+digest is SHA-384 of the exact file bytes, including line endings. The bank
+digest is the SHA-256 the original run manifest recorded. `check` reads the
+manifest's fields against a schema first; if one is the wrong type, or the
+manifest records the bank hash twice and the two disagree, it stops before
+replacing any existing scores. Older runs without either value show “hash
+not recorded”.
+
+`checks.json` also says, under `required`, which of the checks the run must
+answer were missing or unchecked. Those ids are the `required_checks` saved in
+the trace when the run started (for an older trace, the ids its own request
+line declares), never the ids of a set given later with `--requests`, so a set
+that drops or blurs a check can't make a run complete.
+
 - `check_positive` / `check_negative`: `final_model` assertions (below);
   `trace` (`must_call_in_order`, `must_not_call`, `script_must_not_contain`,
   `applied_script_must_not_contain`: only scripts whose preview was applied);
@@ -292,15 +388,32 @@ reworded checks on runs made before the rewording.
   with `value` or `values` and `tolerance`, `asks_question`,
   `ends_with_question`; for negatives `must_not_match`, `must_not_contain`);
   `tool_result` (`tool`, `status`/`status_in`, `message_any`, `or_reply_any`,
-  `field` + `contains`, `must_not_contain`). A negative `final_model` or
-  `tool_result` check fails when what it describes is true. A check written as
-  prose, and a `tool_result` `assert`, are unchecked.
+  `field` + `contains`, `numbers`, `must_not_match`, `must_not_contain`).
+  `message_any`, `numbers` and `must_not_match` apply to the same answer or
+  its selected `field`. Digits inside ids don't count as numbers. A negative
+  `final_model` or `tool_result` check fails when what it describes is true.
+  A check written as prose, and a `tool_result` `assert`, are unchecked.
 - `nothing_else_changed`: the diff's added, removed and changed elements
   against `may_add` ("1 run_segment and up to 2 run_fittings on sa-1";
   "script change notes" allows the record an applied script's `notes` adds),
   `may_remove` and `may_change` ("the LP-1 part", "dcw-1 and dhw-1
   run_segments and run_fittings", "drawing_items"). Wording it can't read is
-  unchecked.
+  unchecked. `npm run mutinybench -- lint [--requests <file.jsonl>]` lists,
+  before any run, every `may_change` piece the checker can't read, with the
+  forms it reads (`MAY_CHANGE_FORMS` in `check.ts`), and exits 1 when it lists
+  any. A name or system id is looked up only in a run's model, so a piece the
+  lint passes can still be unchecked on a model without that name.
+  Both run and gate controls validate the entire bank before selecting requests
+  or starting agents. Invalid rules stop execution with exit code 2 and list
+  line numbers, request IDs and accepted forms. Only the exact historical pilot,
+  v2 and v3 banks (SHA-384 after CRLF normalization) can continue with warnings.
+  Changing those files removes the exception. Lint still rejects their invalid
+  rules. Run lint locally because it prints the rule text.
+
+**Repetitions.** With `--reps k`, `check` also prints, per request, how many
+of its k runs passed and pass^k (whether all k did), then per family (the
+request's `task`) and in total, and writes them to `pass_k.json` in the run
+folder (`mutinybench.pass_k/1`). The manifest records how many trials were requested for each case. Missing, faulted and unchecked runs do not count as passing, and `pass^k` stays incomplete until all requested trials can be judged. A run whose verdict passes while a required check is unchecked or missing is not counted as a pass either: its request shows `incomplete`, with how many runs passed that way. An agent that passes one time in three shows 1/3 and no `pass^3`.
 
 `final_model` assertions are written in a small, explicit language. `check`
 reads it and marks anything else unchecked rather than guessing (`check.ts`,
@@ -396,6 +509,13 @@ reply; IF-10, XD-03, ED-08, AR-04 and SH-05 read less literally; AR-09,
 CL-01, DR-02, PH-01, CL-02 and XD-03 describe what main does now. The list of
 changes is kept with the request set's source, outside this repository.
 
+The current public set also accounts for the duct tap transition (RJ-01),
+the three cleanouts now required on the fixture (FR-15), the saved DHW size
+changes under the owner limit (LP-01), and the measured DHW velocities after
+the report and sizer started using the same capped branch flows (PL-01).
+These are changes to the existing public cases, not a separate request set.
+
+
 The runner reads `id`, `task`, `discipline`, `clarity`, `model`,
 `setup_script`, `request` and `reference_script`; paths are relative to the
 request set's file. It carries the other fields (`expected_outcome`,
@@ -422,9 +542,75 @@ is the 100-request v2 draft with its 58 reference scripts
 across the four small examples and the flagship showcase. `list --requests
 <file>` lists another set.
 
+## Known-wrong controls
+
+`noop` proves that doing nothing fails. The controls prove the checks also
+fail answers that look right: each is a built-in agent that does a request
+wrong on purpose, the way agents get it wrong, and the checks must fail
+every request it targets (the table above says which). A control that passes
+shows a check too loose to tell it from the right answer.
+
+```
+npm run mutinybench -- gate controls [--kinds wrong-element,preview-only] [--only <id,id>] [--controls <dir>] [--requests <file>]
+```
+
+runs each control on its targets into its own run folder
+(`<gate-id>-<control>`), checks the runs, prints a line per control, and
+exits 1 when a wrong control passed or a targeted run could not be verified. No applicable controls exits 2. `check` on a saved control run examines its check verdicts. The gate also verifies that each control actually attempted its intended behavior.
+
+The wrong-element scripts are made from the reference scripts with one
+change each, taken from the request's `known_wrong` list: the branch off the
+return main (RJ-01), the supply main raised (ED-02), the Level 1 wall moved
+(ED-03), the damper in the return main (ED-15), the bedroom circuit moved
+(CK-13), the door on Level 2 (AR-02), the windows in the east wall (AR-03),
+the note on the RTU detail (SH-07), the receptacles on the bedroom circuit
+(FR-14). Each says what it gets wrong in its first comment. A sealed set
+brings its own controls folder.
+
+An earlier control run let **XD-03** pass when the agent only previewed
+the EF-1 circuit note and claimed it was saved. The public case now explicitly
+authorizes the description fallback and checks the saved note, unchanged
+electrical fields, and a preview followed by an apply. Offering the edit
+without saving it is not success for this request. A reply that saves the
+note but also says it set the breaker accessory fails too.
+
+**PL-01** once passed a reply judged against the cold water's 8 ft/s limit
+and backed by any script that reported. Now the reported answer must hold the
+DHW peak (about 4.38 ft/s) and the requested 5 ft/s limit, and a reply that
+judges against 8 ft/s fails.
+
+## A private holdout (a sealed request set)
+
+The public set here is the development set: we read its traces and tune
+against it, so its score rises whether or not an agent got better. A release
+gate needs requests outside the development set. Each volunteer keeps and runs their own cases locally, outside the checkout, and shares only separately reviewed and approved aggregates. The runner does not publish or combine private case files.
+
+```
+npm run mutinybench -- --agent my-agent --agent-command '...' --reps 3 \
+  --requests /secure/holdout/holdout.jsonl --requests-label "holdout 2027-01" \
+  --out /secure/holdout/runs --run-id gate-2027-01-15
+npm run mutinybench -- check gate-2027-01-15 --out /secure/holdout/runs
+```
+
+A set whose file is outside this checkout is treated as sealed:
+
+- `manifest.json` records only its SHA-256, its request count and the label;
+  not its file name or where it lives.
+- A run folder holds every request's text (the trace, the summary,
+  `agent-io/request.txt`, the reader) and `check` writes every check's text,
+  so the runner refuses to write a run of a sealed set into a folder inside
+  any of this repository’s linked checkouts. The check resolves symlinks and junctions in the output path. `check --requests <sealed file>` refuses the same. The default `--out` is inside the checkout, so choose a private folder outside it, such as a folder next to the set. Do not copy traces, case IDs, raw `pass_k.json` or reader artifacts into Git or a shared report.
+- `setup_script` and `reference_script` paths are relative to the set's file,
+  so the holdout's scripts stay with it.
+- `selftest` can't find a sealed set from the manifest: give it again with
+  `selftest <run-id> --requests <file>`.
+
+What this does not do: hide the set from the agent. The agent runs with your
+permissions and could read any file you can. This flag does not isolate a process, harden filesystem permissions, or approve sending cases to a service. Use a runner you trust with the data.
+
 ## Not built yet, on purpose
 
-- Scoring, aggregate numbers, a leaderboard, a CI gate. `check` gives each
+- A leaderboard, a publishable private aggregate, or a CI gate. `check` gives each
   run pass, fail or unchecked with reasons, for diagnosis only.
 - Checks the kernel would score (network reachability, clashes, calcs): an
   assertion that needs them is unchecked.
@@ -456,6 +642,9 @@ across the four small examples and the flagship showcase. `list --requests
 | `reader.ts` | The reader page and its notes server. |
 | `check.ts`, `check-run.ts` | The diagnostic checker and the `check` command. |
 | `script-flow.ts` | One script through check, preview, apply. |
+| `sealed.ts` | A request set kept outside the repository: what the manifest records, where its runs may go. |
+| `reps.ts` | Passes out of k, pass^k and the manifest's record per repetition. |
+| `controls.ts`, `gate.ts` | The known-wrong controls and `gate controls`. |
 | `agents/` | The built-in agents and the stdio bridge. |
 
 Type check: `npx tsc -p tools/mutinybench`. Tests: `npx jest tools/mutinybench`.

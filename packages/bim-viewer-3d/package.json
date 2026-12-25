@@ -15,15 +15,23 @@
   "exports": {
     ".": "./src/index.ts",
     "./ifc-import": "./src/ifc-import.ts",
+    "./native-geometry": "./src/native-geometry.ts",
     "./light": "./src/light.ts",
+    "./startup": "./src/startup.ts",
     "./pan-buttons": "./src/pan-buttons.ts",
-    "./wheel-zoom": "./src/wheel-zoom.ts"
+    "./walk-keys": "./src/walk-keys.ts",
+    "./wheel-zoom": "./src/wheel-zoom.ts",
+    "./realistic-pipeline": "./src/realistic-pipeline.ts",
+    "./visual-assets": "./src/visual-assets.ts",
+    "./game-runtime": "./src/game-runtime.ts",
+    "./render-style-point": "./src/render-style-point.ts",
+    "./walk-mover-point": "./src/walk-mover-point.ts"
   },
   "scripts": {
     "type-check": "tsc -p ../tsconfig.bim.json"
   },
   "dependencies": {
-    "@thatopen/fragments": "^3.6.1",
+    "@thatopen/fragments": "^3.6.2",
     "camera-controls": "^3.1.2",
     "three": "^0.187.0",
     "web-ifc": ">=0.0.78 <0.1.0"
@@ -33,6 +41,7 @@
   },
   "peerDependencies": {
     "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-library": "*",
     "@permitzip/bim-sync": "*"
   }
 }

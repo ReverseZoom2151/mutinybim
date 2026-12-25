@@ -20,6 +20,8 @@ import {
   SYMBOL_POINT,
   SURFACE_ROLE_POINT,
   ZONE_PURPOSE_POINT,
+  EXISTING_CONDITIONS_POINT,
+  existingConditionsRowProblems,
   builtinRegistry,
   derivedZoneRuleOwner,
   fieldProviderRegistry,
@@ -32,11 +34,11 @@ import {
   withPackServices,
   withSymbolRows,
 } from "@permitzip/bim-kernel";
-import { CONNECTION_QUANTITY_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT } from "@permitzip/bim-kernel";
+import { CONNECTION_QUANTITY_CHECK_POINT, LOAD_SAVE_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POINT, SERVICE_BRANCH_POINT, SERVICE_OPEN_END_POINT, SERVICE_LINE_CODE_POINT, STARTER_CONNECTION_TYPE_POINT, SYSTEM_LABEL_POINT } from "@permitzip/bim-kernel";
 import { CLASSIFICATION_POINT, COST_SOURCE_POINT, MEASURE_RULE_POINT, KNOWN_COST_PARTIES } from "@permitzip/bim-kernel";
 import { REQUIREMENTS_SOURCE_CONTRACT, REQUIREMENTS_SOURCE_POINT, PROPOSER_POINT, DISCIPLINE_POINT, disciplineAncestors, disciplineDef } from "@permitzip/bim-kernel";
 import { z } from "zod";
-import { BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, BLOCK_TABLE_POINT, CHART_KIND_POINT, FIELD_RESOLVER_POINT, POSITION_POLICY_POINT, TAG_FIELD_ALIAS_POINT, TAG_STYLE_PRESET_POINT, tagStylePresets, COMMAND_POINT, DIAGRAM_GRAPH_POINT, FIELD_PROVIDER_POINT, FORM_SCHEDULE_POINT, OUTDOOR_AIR_READER_POINT, PRESSURE_TARGET_POINT, DRAWN_SOURCE_POINT, NETWORK_COUPLING_POINT } from "@permitzip/bim-kernel";
+import { BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, BLOCK_TABLE_POINT, CHART_KIND_POINT, CHART_SOURCE_POINT, CHART_SPACE_POINT, FIELD_RESOLVER_POINT, POSITION_POLICY_POINT, SCHEMATIC_ROLE_GLYPH_POINT, TAG_FIELD_ALIAS_POINT, TAG_STYLE_PRESET_POINT, tagStylePresets, COMMAND_POINT, DIAGRAM_GRAPH_POINT, FIELD_PROVIDER_POINT, FORM_SCHEDULE_POINT, OCCUPANT_DENSITY_SOURCE_POINT, OUTDOOR_AIR_READER_POINT, PRESSURE_TARGET_POINT, DRAWN_SOURCE_POINT, NETWORK_COUPLING_POINT } from "@permitzip/bim-kernel";
 import { PART_TYPE_POINT } from "@permitzip/bim-kernel";
 import { ELEMENT_KIND_POINT, KERNEL_ELEMENT_KINDS, elementKindRowProblems } from "@permitzip/bim-kernel";
 import { CONNECTOR_END_TYPE_POINT, connectorEndTypeRowProblems } from "@permitzip/bim-kernel";
@@ -55,13 +57,14 @@ import { LOAD_SECTION_POINT, loadSectionRowProblems } from "@permitzip/bim-kerne
 import { CATALOG_ENTRY_POINT, DIAGRAM_LAYOUT_POINT, FITTING_FAMILY_POINT, VIEW_GRAPHICS_POINT, catalogEntryRowProblems, diagramLayoutRowProblems, fittingFamilyRowProblems, viewGraphicsRowProblems } from "@permitzip/bim-kernel";
 import { RATING_KIND_POINT, ROUTE_CONSTRAINT_POINT, ratingKindRowProblems, routeConstraintRowProblems } from "@permitzip/bim-kernel/rated-routes";
 import { CALC_SHEET_POINT, calcSheetRowProblems } from "@permitzip/bim-kernel/calc-sheets";
-import { CLASS_PLAN_GRAPHICS_POINT, classPlanGraphicsRowProblems } from "@permitzip/bim-kernel";
+import { CLASS_PLAN_GRAPHICS_POINT, PART_BEHAVIOR_POINT, classPlanGraphicsRowProblems, partBehaviorRowProblems } from "@permitzip/bim-kernel";
+import { SECTION_PARAMETER_POINT, sectionParameterRowProblems } from "@permitzip/bim-kernel";
 import { LIBRARY_ROWS_POINT, libraryRowProblems } from "@permitzip/bim-kernel";
 import { CLASS_SOLIDS_POINT, classSolidsRowProblems } from "@permitzip/bim-kernel";
 import { STARTER_ELEMENT_TYPE_POINT, starterElementTypeRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_PLAN_DISPLAY_POINT, linkedPlanDisplayRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_REFERENCE_POINT, linkedReferenceRowProblems } from "@permitzip/bim-kernel";
-import { SURFACE_FACE_POINT, surfaceFaceRowProblems, MATERIAL_POINT, materialRowProblems } from "@permitzip/bim-kernel";
+import { SURFACE_FACE_POINT, surfaceFaceRowProblems, MATERIAL_POINT, materialRowProblems, MATERIAL_LAYER_SET_POINT, materialLayerSetRowProblems, VISUAL_ASSET_POINT, visualAssetRowProblems, DETAIL_ASSEMBLY_POINT, COMPONENT_FORM_POINT, componentFormRowProblems, WALK_WORD_POINT, walkWordRowProblems, USABLE_SOURCE_POINT, usableSourceRowProblems, PLAY_VALUES_POINT, playValuesRowProblems, EFFECT_SOURCE_POINT, effectSourceRowProblems } from "@permitzip/bim-kernel";
 import { BOUNDING_ELEMENT_POINT, CONNECTION_FIELD_POINT, CONNECTOR_FACE_POINT, DATUM_POINT, GRAVITY_OUTFALL_POINT, HOST_VOID_POINT, IFC_RELATION_POINT, LINE_JOIN_POINT, boundingElementRowProblems, connectionFieldRowProblems, connectorFaceRowProblems, datumRowProblems, gravityOutfallRowProblems, hostVoidRowProblems, ifcRelationRowProblems, lineJoinRowProblems } from "@permitzip/bim-kernel";
 import { DESIGN_LIMIT_DEFAULT_POINT, DESIGN_LIMIT_MEASURE_POINT, designLimitMeasureProblems, designLimitProblems } from "@permitzip/bim-kernel/policy";
 import { INTAKE_COLUMN_POINT, intakeColumnRowProblems } from "@permitzip/bim-kernel/intake";
@@ -78,7 +81,7 @@ import {
   reservedToolInputProblem,
   withPackSet,
 } from "@permitzip/bim-kernel/packs";
-import { CALC_POINT, CODE_EDITION_POINT, PREVIEW_CALC_POINT, SOURCE_SUPPLY_POINT, calcOwner, codeFamilyOwner } from "@permitzip/bim-calc";
+import { CALC_POINT, CODE_EDITION_POINT, PREVIEW_CALC_POINT, PROVISION_SET_POINT, SOURCE_SUPPLY_POINT, calcOwner, codeFamilyOwner, provisionSetRowProblems } from "@permitzip/bim-calc";
 import { SPACE_USE_POINT, SPACE_USE_RATE_POINT, SPACE_USE_RATE_VALUE_POINT, spaceUseRateTarget, spaceUseRowSchema } from "@permitzip/bim-library";
 import { isCurrencyCode, unitAllowed, unitCandidates } from "@permitzip/bim-units";
 import { isKnownRulePack, LINT_RULE_POINT } from "@permitzip/bim-lint";
@@ -134,6 +137,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
     PARAMETER_SET_POINT,
     (items, set, packId) => [
       ...items.flatMap((s) => s.parameters.flatMap((p) => (p.key.startsWith(`${packId}.`) ? [] : [`parameter ${p.key} (in ${s.id}) must start with "${packId}."`]))),
+      ...items.flatMap((s) => s.parameters.flatMap((p) => (p.yieldsTo === undefined || (p.yieldsTo !== p.key && items.some((o) => o.parameters.some((q) => q.key === p.yieldsTo))) ? [] : [`parameter ${p.key} (in ${s.id}) yields to "${p.yieldsTo}", which isn't another parameter of this add-on`]))),
       ...caught("Parameter sets", () => withPackParameters(fieldProviderRegistry(), set)),
     ],
     null,
@@ -151,6 +155,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
     (rule) => derivedZoneRuleOwner(rule),
   ),
   known(ZONE_PURPOSE_POINT, (items) => items.flatMap((p) => (p.label.trim() ? [] : [`zone purpose ${p.id} has no label`])), null),
+  known(EXISTING_CONDITIONS_POINT, (items) => items.flatMap(existingConditionsRowProblems), null),
   known(PROPOSER_POINT, (items) => items.flatMap((p) => [...(p.label.trim() ? [] : [`proposer ${p.id} has no label`]), ...(p.hosts.trim() ? [] : [`proposer ${p.id}: say what it hosts on (hosts)`]), ...(isFunction(p.propose) ? [] : [`proposer ${p.id} has no propose`])]), null),
   known(SURFACE_ROLE_POINT, (items) => items.flatMap((r) => [...(r.label.trim() ? [] : [`surface role ${r.id} has no label`]), ...(typeof r.hostsDevices === "boolean" ? [] : [`surface role ${r.id}: say whether devices may be hosted on it (hostsDevices)`])]), null),
   known(
@@ -241,9 +246,11 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   ),
   known(PACK_READ_POINT, (items) => items.flatMap((r) => (isFunction(r.run) ? [] : [`pack read ${r.id} has no run`])), null),
   known(OUTDOOR_AIR_READER_POINT, (items) => items.flatMap((r) => (isFunction(r.space) && isFunction(r.zone) ? [] : [`outdoor-air reader ${r.id} needs space and zone`])), null),
+  known(OCCUPANT_DENSITY_SOURCE_POINT, (items) => items.flatMap((r) => (isFunction(r.row) && r.libraryId !== "" && r.minimum && r.exception ? [] : [`occupant densities ${r.id} need a libraryId, a row reader and the minimum and exception clauses`])), null),
   known(PRESSURE_TARGET_POINT, (items) => items.flatMap((r) => (isFunction(r.target) ? [] : [`pressure targets ${r.id} has no target`])), null),
   known(DRAWN_SOURCE_POINT, (items) => items.flatMap((r) => (isFunction(r.check) ? [] : [`drawn-source check ${r.id} has no check`])), null),
   known(NETWORK_COUPLING_POINT, (items) => items.flatMap((r) => (isFunction(r.couples) && isFunction(r.isOutlet) && (r.carry === undefined || isFunction(r.carry)) ? [] : [`network coupling ${r.id} needs couples and isOutlet`])), null),
+  known(SCHEMATIC_ROLE_GLYPH_POINT, (items) => items.flatMap((g) => (g.role.trim() && isFunction(g.render) ? [] : [`schematic role glyph ${g.role} needs role and render`])), null),
   known(FIELD_PROVIDER_POINT, (_items, set) => caught("Field providers", () => withPackSet(set, () => fieldProviderRegistry())), null),
   known(DIAGRAM_GRAPH_POINT, (items) => items.flatMap((d) => (isFunction(d.build) ? [] : [`diagram graph ${d.kind} has no build`])), null),
   known(BLOCK_HOP_POINT, (items) => items.flatMap((h) => (isFunction(h.target) ? [] : [`block hop ${h.id} has no target`])), null),
@@ -254,12 +261,20 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(POSITION_POLICY_POINT, (items) => items.flatMap((p) => (isFunction(p.groups) ? [] : [`position policy ${p.id} has no groups`])), null),
   known(BLOCK_TABLE_POINT, (items) => items.flatMap((t) => (isFunction(t.render) && t.title.trim() ? [] : [`block table ${t.kind} needs a title and render`])), null),
   known(CHART_KIND_POINT, (items) => items.flatMap((c) => (isFunction(c.evaluate) && c.label.trim() ? [] : [`chart kind ${c.id} needs a label and evaluate`])), null),
+  known(CHART_SOURCE_POINT, (items) => items.flatMap((c) => (isFunction(c.read) && isFunction(c.choices) && c.label.trim() ? [] : [`chart source ${c.id} needs a label, choices and read (use defineChartSource)`])), null),
+  known(CHART_SPACE_POINT, (items) => items.flatMap((c) => (isFunction(c.frame) && c.label.trim() && c.positions.length > 0 && c.positions.every((p) => p.length > 0) ? [] : [`chart space ${c.id} needs a label, frame and at least one way to give a position (use defineChartSpace)`])), null),
   known(FORM_SCHEDULE_POINT, (items) => items.flatMap((f) => (isFunction(f.evaluate) ? [] : [`form schedule ${f.kind} has no evaluate`])), null),
   known(SYSTEM_LABEL_POINT, (items) => items.flatMap((r) => (isFunction(r.label) ? [] : [`system words ${r.id} has no label`])), null),
   known(SERVICE_LINE_CODE_POINT, (items) => items.flatMap((r) => (r.serviceId.trim() && r.lineCode.trim() ? [] : [`service line code ${r.id} needs serviceId and lineCode`])), null),
+  known(SERVICE_OPEN_END_POINT, (items) => items.flatMap((r) => r.serviceId.trim() ? [] : [`open end ${r.id} needs serviceId`]), null),
+  known(SERVICE_BRANCH_POINT, (items) => items.flatMap((r) => [
+    ...(r.serviceId.trim() && r.branchesFrom.length > 0 && r.branchesFrom.every((id) => id.trim() && id !== r.serviceId) ? [] : [`service branch ${r.id} needs serviceId and at least one other service in branchesFrom`]),
+    ...(r.continuesFrom === undefined || r.continuesFrom === "takeoff_only" || r.continuesFrom === "upright_top" || r.continuesFrom === "any_open_end" ? [] : [`service branch ${r.id} continuesFrom must be "takeoff_only", "upright_top" or "any_open_end"`]),
+  ]), null),
   known(PIPE_RUN_CHECK_POINT, (items) => items.flatMap((c) => (isFunction(c.segment) || isFunction(c.fitting) ? [] : [`pipe run check ${c.id} needs segment or fitting`])), null),
   known(SERVES_RULE_POINT, (items) => items.flatMap((r) => (isFunction(r.served) && Number.isFinite(r.rank) ? [] : [`serves rule ${r.id} needs served and rank`])), null),
   known(CONNECTION_QUANTITY_CHECK_POINT, (items) => items.flatMap((c) => (isFunction(c.warning) && c.systemKinds.length > 0 ? [] : [`connection quantity check ${c.id} needs warning and systemKinds`])), null),
+  known(LOAD_SAVE_CHECK_POINT, (items) => items.flatMap((c) => (isFunction(c.refusal) ? [] : [`load save check ${c.id} has no refusal`])), null),
   known(STARTER_CONNECTION_TYPE_POINT, (items) => items.flatMap((e) => (e.type === "connection_type" && e.designator.trim() ? [] : [`starter connection type ${e.designator} isn't a connection type`])), null),
   known(
     LINT_RULE_POINT,
@@ -290,6 +305,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
     (items) => items.flatMap((calc) => (isFunction(calc.execute) && typeof calc.info?.version === "string" ? [] : [`preview calc ${calc.info?.id ?? "(no id)"} needs info and execute (build it with defineCalc)`])),
     null,
   ),
+  known(PROVISION_SET_POINT, (items, set) => provisionSetRowProblems(items, set.items(PROVISION_SET_POINT)), null),
   known(SOURCE_SUPPLY_POINT, (items) => items.flatMap((r) => (isFunction(r.read) ? [] : [`source supply ${r.id} has no read`])), null),
   known(
     PART_TYPE_POINT,
@@ -395,6 +411,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(VIEW_GRAPHICS_POINT, (items) => viewGraphicsRowProblems(items), null),
   known(RATING_KIND_POINT, (items) => ratingKindRowProblems(items), null),
   known(ROUTE_CONSTRAINT_POINT, (items) => routeConstraintRowProblems(items), null),
+  known(PART_BEHAVIOR_POINT, (items) => partBehaviorRowProblems(items), null),
   known(FITTING_FAMILY_POINT, (items) => fittingFamilyRowProblems(items), null),
   known(CALC_SHEET_POINT, (items) => calcSheetRowProblems(items), null),
   known(DESIGN_LIMIT_DEFAULT_POINT, (items) => designLimitProblems(items), null),
@@ -412,6 +429,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(CONNECTION_FIELD_POINT, (items) => connectionFieldRowProblems(items), null),
   known(GRAVITY_OUTFALL_POINT, (items) => gravityOutfallRowProblems(items), null),
   known(CLASS_PLAN_GRAPHICS_POINT, (items) => classPlanGraphicsRowProblems(items), null),
+  known(SECTION_PARAMETER_POINT, (items) => sectionParameterRowProblems(items), null),
   // Contract 1.12.0 (round 14 wave 0): add-on library rows.
   known(LIBRARY_ROWS_POINT, (items) => libraryRowProblems(items), null),
   // Contract 1.13.0 (round 15): bodies by class.
@@ -426,6 +444,22 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(SURFACE_FACE_POINT, (items) => surfaceFaceRowProblems(items), null),
   // Shared materials (`kernel.material` v1): 2D cut/surface poché and 3D appearance.
   known(MATERIAL_POINT, (items) => materialRowProblems(items), null),
+  // Shared multi-layer assemblies (`kernel.material_layer_set` v1): 3D per-face finishes, thermal R/U-value, 2D cuts, takeoff.
+  known(MATERIAL_LAYER_SET_POINT, (items) => materialLayerSetRowProblems(items), null),
+  // Shared curated visual assets (`kernel.visual_asset` v1): glTF/GLB display geometry catalogs across trades & hosted libraries.
+  known(VISUAL_ASSET_POINT, (items) => visualAssetRowProblems(items), null),
+  // Trade-neutral reusable drafting detail assemblies (`kernel.detail_assembly` v1).
+  known(DETAIL_ASSEMBLY_POINT, () => [], null),
+  // Parametric detail components (`kernel.component_form` v1): a symbol's options and how it draws for them.
+  known(COMPONENT_FORM_POINT, (items) => componentFormRowProblems(items), null),
+  // Contract 1.26.0: things people use while walking through a model.
+  known(USABLE_SOURCE_POINT, (items) => usableSourceRowProblems(items), null),
+  // Contract 1.29.0: an add-on's own words for the rules of a walk game (`kernel.walk_word` v1).
+  known(WALK_WORD_POINT, (items) => walkWordRowProblems(items), null),
+  // Contract 1.33.0: what a guest's walk reads (`kernel.play_values` v1).
+  known(PLAY_VALUES_POINT, (items) => playValuesRowProblems(items), null),
+  // Contract 1.31.0: what is on and off in a model, and what follows it.
+  known(EFFECT_SOURCE_POINT, (items) => effectSourceRowProblems(items), null),
 ];
 
 export function knownPoint(id: string, declared: readonly KnownPoint[] = []): KnownPoint | null {

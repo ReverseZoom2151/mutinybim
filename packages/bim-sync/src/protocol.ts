@@ -1,17 +1,113 @@
 import { z } from "zod";
-import { actorSchema, commandRequestSchema, interestSchema, type BimElement, type Connection, type Interest } from "@permitzip/bim-kernel";
+import { actorSchema, commandRequestSchema, driveControlValuesSchema, driveFloorSchema, drivePoseSchema, interestSchema, WALK_USE_MAX_CHARS, type BimElement, type Connection, type Interest } from "@permitzip/bim-kernel";
 import { protocolSchema, type Protocol } from "./protocol-version";
 import { scheduleClientMessageSchemas, type ScheduleServerMessage } from "./schedules/protocol";
 import { branchClientMessageSchemas, type BranchServerMessage } from "./branches/protocol";
 import { mergeClientMessageSchemas, type MergeServerMessage } from "./merge/messages";
 import { quantityDeltaRequestSchema, type QuantityDeltaServerMessage } from "./delta/messages";
 import { lineageClientMessageSchemas, type LineageServerMessage } from "./lineages/protocol";
+import { meetingClientMessageSchema, type MeetingServerMessage } from "./meetings/protocol";
+
+/** The names a walk action had before anything could be used by any add-on. A new reader still takes them, with the limits they had. */
+const OLD_WALK_KINDS = ["door", "thermostat", "part"] as const;
+
+const walkUse = { id: z.string().trim().min(1).max(200), use: z.string().min(1).max(WALK_USE_MAX_CHARS), value: z.number().finite() };
+
+/**
+ * Where one thing stands: everything used so far, for someone who joins a walk
+ * later, and what a person drives, with each pose they send.
+ */
+const walkStateSchema = z.object({
+  ...walkUse,
+  /**
+   * A part to drive: where it is, measured from where the model has it, the
+   * floor its driver has under it there, and its controls. Its `value` is 1 while the sender is at the wheel, else 0.
+   * The hub lets one walker at a time be there (walk-leases.ts).
+   */
+  drive: z.object({ pose: drivePoseSchema, floor: driveFloorSchema, controls: driveControlValuesSchema.optional() }).optional(),
+});
+export type WalkState = z.infer<typeof walkStateSchema>;
+export const MAX_WALK_STATES = 256;
+
+/**
+ * One use of something in a shared walk, never a command to a building
+ * system: the element, which of its uses by id, and the state or level it is
+ * now in. Whoever reads it knows that use's own limits and keeps to them.
+ *
+ * `kind` is how versions before this one named it. `walkUseMessage` writes
+ * it wherever they could have, so people on both versions see each other.
+ */
+const walkInteractionSchema = z.object({
+  id: walkUse.id,
+  kind: z.enum(OLD_WALK_KINDS).optional(),
+  use: walkUse.use.optional(),
+  value: walkUse.value,
+  seq: z.number().int().nonnegative(),
+  /** Where its signal left everything it reaches, so hearing of it twice moves nothing twice. Absent: it reaches nothing, or the sender didn't say. */
+  reached: z.array(z.object(walkUse)).max(MAX_WALK_STATES).optional(),
+}).refine(a => a.kind === undefined ? a.use !== undefined : saidBefore(a.kind, a.use, a.value));
+export type WalkInteraction = z.infer<typeof walkInteractionSchema>;
+
+/** Whether the older form has room for this. */
+function saidBefore(kind: (typeof OLD_WALK_KINDS)[number], use: string | undefined, value: number): boolean {
+  if (kind === "part") return use !== undefined && use.length <= 64 && Number.isInteger(value) && value >= 0 && value < 128;
+  return kind === "door" ? value === 0 || value === 1 : value >= 32 && value <= 120;
+}
+
+/** A use as it goes to other walkers. `ofPart`: the part's own type says what it does, and wasn't given its use by an add-on. `reached`: where its signal left things; more than a message holds isn't said. */
+export function walkUseMessage(use: { readonly id: string; readonly use: string; readonly value: number; readonly seq: number }, ofPart: boolean, reached: readonly WalkState[] = []): WalkInteraction {
+  const kind = ofPart ? "part" : OLD_WALK_KINDS.find(k => k !== "part" && k === use.use);
+  const told = reached.length > 0 && reached.length <= MAX_WALK_STATES ? { reached: [...reached] } : {};
+  return kind !== undefined && saidBefore(kind, use.use, use.value) ? { kind, ...use, ...told } : { ...use, ...told };
+}
+
+/** The spot a walking person points at, scene metres. `seq` only grows, so hearing of one twice shows it once. */
+const walkPointSchema = z.object({
+  x: z.number().min(-1e8).max(1e8), y: z.number().min(-1e8).max(1e8), z: z.number().min(-1e8).max(1e8),
+  seq: z.number().int().nonnegative(),
+});
+export type WalkPoint = z.infer<typeof walkPointSchema>;
+
+/** The most one update of a round may take, and the most someone who doesn't run it may say about it. */
+export const MAX_WALK_ROUND_CHARS = 32 * 1024;
+export const MAX_WALK_ROUND_ASK_CHARS = 2 * 1024;
+/**
+ * A round that everyone in the walk is in: a saved game being played. The
+ * server hands out who runs it, one person at a time (walk-leases.ts), and
+ * passes on what only they say as `runs`. What is `said` is between the pages:
+ * the server never reads it.
+ */
+const walkRoundSchema = z.object({
+  /** What is being played: the saved view's id. */
+  id: z.string().min(1).max(200),
+  /** The sender runs it, or asks to. Without it, the one who had it lets go. */
+  runs: z.literal(true).optional(),
+  said: z.string().max(MAX_WALK_ROUND_CHARS),
+}).refine((r) => r.runs || r.said.length <= MAX_WALK_ROUND_ASK_CHARS);
+export type WalkRoundMessage = z.infer<typeof walkRoundSchema>;
 
 /** Ephemeral activity: never persisted, never a model edit. */
 export const presenceSchema = z.object({
   actor: actorSchema,
   activity: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("idle") }),
+    // Older hubs strip this optional field and still understand ordinary idle presence.
+    z.object({ kind: z.literal("idle"), walk: z.object({
+      // Scene metres (east, up, south) at the feet, angles in radians.
+      x: z.number().min(-1e8).max(1e8), y: z.number().min(-1e8).max(1e8), z: z.number().min(-1e8).max(1e8),
+      yaw: z.number().min(-Math.PI).max(Math.PI), pitch: z.number().min(-Math.PI / 2).max(Math.PI / 2),
+      eyeHeight: z.number().min(0.1).max(4),
+      // Dressing. One this peer can't read costs the dressing, never the position.
+      stance: z.enum(["crouch", "air"]).optional().catch(undefined),
+      /** The part type this person wears, by id: never its shape. A reader whose model has no such type draws its own default. */
+      avatar: z.string().min(1).max(200).optional().catch(undefined),
+      action: walkInteractionSchema.optional(),
+      /** "Look at this", sent once. An older server or page drops it and shows nothing. */
+      point: walkPointSchema.optional().catch(undefined),
+      /** One that is too long or can't be read costs the round's update, never the position. */
+      round: walkRoundSchema.optional().catch(undefined),
+      /** Where everything used so far stands, sent when someone joins. A driver sends the one thing they drive each time. */
+      states: z.array(walkStateSchema).max(MAX_WALK_STATES).optional(),
+    }).optional() }),
     z.object({
       kind: z.literal("dragging_tap"),
       tapId: z.string(),
@@ -42,7 +138,7 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   /** Change the loaded areas; the server sends only partitions not already covered. */
   z.object({ type: z.literal("interest"), interest: interestSchema }),
   z.object({ type: z.literal("command"), request: commandRequestSchema }),
-  z.object({ type: z.literal("read_save_receipt"), idempotencyKey: z.string().min(8).max(128), commandDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
+  z.object({ type: z.literal("read_save_receipt"), idempotencyKey: commandRequestSchema.shape.idempotencyKey, commandDigest: z.string().regex(/^[0-9a-f]{16}$/) }),
   z.object({
     type: z.literal("heartbeat"),
     lastRevision: z.number().int().min(0),
@@ -51,6 +147,8 @@ export const clientMessageSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("sync"), fromRevision: z.number().int().min(0) }),
   z.object({ type: z.literal("presence"), presence: presenceSchema }),
+  /** The meeting on this model (meetings/protocol.ts): never persisted, never a model edit. */
+  meetingClientMessageSchema,
   /** What this session measured (regional sessions); the server logs it and shows totals on /metrics. */
   z.object({ type: z.literal("report"), report: z.lazy(() => sessionReportSchema) }),
   /** Schedule subscriptions and cell holds (schedules/protocol.ts). */
@@ -109,6 +207,8 @@ export type SessionReport = z.infer<typeof sessionReportSchema>;
  * rather than validated; clients still check revision continuity.
  */
 export type ServerMessage =
+  /** One piece of a large welcome, in order and with nothing between them: `text` of all `count` joined is the welcome message itself. */
+  | { readonly type: "welcome_part"; readonly index: number; readonly count: number; readonly text: string }
   /** The model sliced to the connection's interest (whole model when it has none). */
   /**
    * `durableRevision`: everything up to it is in the database. With group
@@ -117,11 +217,12 @@ export type ServerMessage =
    */
   /** `protocol`: what this server stores and forwards (absent from servers before round 5: version 1, no features). */
   /** `branch`: present when this session is on a branch (servers advertising `branches:sessions`). */
-  | { readonly type: "welcome"; readonly model: import("@permitzip/bim-kernel").ModelState; readonly interest?: Interest; readonly durableRevision?: number; readonly protocol?: Protocol; readonly branch?: import("@permitzip/bim-kernel").BranchRef; readonly canWrite?: boolean }
-  | { readonly type: "model_access"; readonly canWrite: boolean }
+  /** `actor`: when the server canonicalized the connection's actor (e.g. an agent key), clients adopt it for edits and undo. */
+  | { readonly type: "welcome"; readonly model: import("@permitzip/bim-kernel").ModelState; readonly interest?: Interest; readonly durableRevision?: number; readonly protocol?: Protocol; readonly branch?: import("@permitzip/bim-kernel").BranchRef; readonly canWrite?: boolean; readonly canManage?: boolean; readonly actor?: import("@permitzip/bim-kernel").Actor }
+  | { readonly type: "model_access"; readonly canWrite: boolean; readonly canManage?: boolean }
   /** `durable`: the server's durable revision when this was sent (may be below this changeset's). */
   | { readonly type: "changeset"; readonly changeset: import("@permitzip/bim-kernel").Changeset; readonly durable?: number }
-  | { readonly type: "outcome"; readonly idempotencyKey: string; readonly outcome: import("./store").CommitOutcome }
+  | { readonly type: "outcome"; readonly idempotencyKey: string; readonly outcome: import("./store").CommitOutcome; readonly savedSnapshot?: true }
   | { readonly type: "save_receipt"; readonly idempotencyKey: string; readonly outcome: import("./store").CommitOutcome | null }
   /** `serverTime` (epoch ms) and the echoed `sentAt` let the client estimate its clock offset. */
   | { readonly type: "head"; readonly revision: number; readonly serverTime?: number; readonly sentAt?: number; readonly durable?: number }
@@ -138,7 +239,8 @@ export type ServerMessage =
       readonly elements: readonly BimElement[];
       readonly connections: readonly Connection[];
     }
-  | { readonly type: "presence"; readonly presence: Presence; readonly connectionId: string }
+  /** `guest`: let in by a link, under a name nobody checked. */
+  | { readonly type: "presence"; readonly presence: Presence; readonly connectionId: string; readonly guest?: true }
   | { readonly type: "left"; readonly connectionId: string }
   | { readonly type: "denied"; readonly reason: string }
   /**
@@ -162,7 +264,9 @@ export type ServerMessage =
   | MergeServerMessage
   | QuantityDeltaServerMessage
   /** Round 11 W11: answers to the lineage messages. */
-  | LineageServerMessage;
+  | LineageServerMessage
+  /** The meeting on this model (servers advertising `presence:meetings`, to people whose page reads it). */
+  | MeetingServerMessage;
 
 export type UnsavedReason = "storage_unavailable" | "not_owner";
 
@@ -172,7 +276,8 @@ export type ClientMessageRead =
   | { readonly ok: true; readonly message: ClientMessage }
   | { readonly ok: false; readonly code: MessageErrorCode; readonly messageType: string | null };
 
-const KNOWN_CLIENT_TYPES: ReadonlySet<string> = new Set(
+/** Every message type this server knows. */
+export const KNOWN_CLIENT_TYPES: ReadonlySet<string> = new Set(
   clientMessageSchema.options.map((option) => option.shape.type.value),
 );
 

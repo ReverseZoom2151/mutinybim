@@ -16,8 +16,8 @@ import {
 } from "../drawing/table-graphics";
 import { isRelationshipField } from "../fields/resolver";
 import type { ScheduleCategory, ScheduleColumn, ScheduleDefinition } from "../documents";
-import { SCHEDULE_CATEGORY_LABELS } from "./definition";
-import { BASE_FIELDS, DUCT_FIELDS, elementRecord, isDeleted, lastRevision, PANEL_FIELDS, PIPE_FIELDS, POWERED_FIELDS, SHEET_FIELDS, withRelationshipFields, type Record_ } from "./records";
+import { SCHEDULE_CATEGORY_LABELS, type StaticScheduleAlign } from "./definition";
+import { BASE_FIELDS, DUCT_FIELDS, elementRecord, isDeleted, lastRevision, PANEL_FIELDS, PIPE_FIELDS, POWERED_FIELDS, SHEET_FIELDS, withRelationshipFields, type RecordModel, type Record_ } from "./records";
 import { formatScheduleCell, isCutSheetColumn, parseScheduleCellLink, type DocumentUrlResolver, type ScheduleCellLinkOptions } from "./cell-links";
 
 export {
@@ -69,6 +69,8 @@ export interface EvaluatedSchedule {
   readonly rowStyles?: readonly ScheduleRowStyle[];
   /** Field path or column key per printed column (used to recognize explicit cut-sheet / document link columns). */
   readonly columnKeys?: readonly (string | null)[];
+  /** Body cell alignment in printed column order. Defaults to centered. */
+  readonly columnAlignments?: readonly StaticScheduleAlign[];
 }
 
 /** What every schedule of an element record reads, each category listed from the kind index on first read. */
@@ -118,7 +120,7 @@ function scheduleIndex(model: Pick<ModelState, "elements">): ScheduleIndex {
     category: (c) => {
       const table = elementKindTable();
       let lists = listsByTable.get(table);
-      if (!lists) listsByTable.set(table, (lists = new Map()));
+      if (!lists) listsByTable.set(table, (lists = new Map<ScheduleCategory, readonly BimElement[]>()));
       const known = lists.get(c);
       if (known) return known;
       const out = categoryKinds(elements, c, table);
@@ -134,7 +136,7 @@ function scheduleIndex(model: Pick<ModelState, "elements">): ScheduleIndex {
   return built;
 }
 
-function records(model: Pick<ModelState, "elements">, def: ScheduleDefinition): Record_[] {
+function records(model: RecordModel, def: ScheduleDefinition): Record_[] {
   const index = scheduleIndex(model);
   const candidates = index.category(def.category);
   const out: Record_[] = [];
@@ -219,7 +221,7 @@ function headingFor(col: ScheduleColumn, fields: ReadonlyMap<string, string>): s
 }
 
 /** The schedule's rows as they print, at this model state. */
-export function evaluateSchedule(model: Pick<ModelState, "elements">, def: ScheduleDefinition): EvaluatedSchedule {
+export function evaluateSchedule(model: RecordModel, def: ScheduleDefinition): EvaluatedSchedule {
   const fields = new Map(scheduleFields(model, def.category).map((f) => [f.key, f.label]));
   let recs = records(model, def).filter((r) => (def.filters ?? []).every((f) => passes(r, f)));
   const sort = def.sort && def.sort.length > 0 ? def.sort : [{ field: def.category === "sheet_list" ? "number" : "mark" }];
@@ -288,6 +290,10 @@ export interface ScheduleTable {
   readonly textSize: number;
   /** Optional shared sheet table graphics overrides. */
   readonly graphics?: SheetTableGraphics;
+  /** Pre-wrapped footer note lines rendered below the table / grand totals. */
+  readonly footerNoteLines?: readonly (readonly string[])[];
+  /** Total height occupied by the footer notes block (paper mm). */
+  readonly footerNotesHeight?: number;
   /** Paper mm. */
   readonly size: Vec2;
 }
@@ -328,7 +334,7 @@ function wrapHeading(heading: string, width: number, size: number, padMm = PAD_M
 }
 
 /** Headings that still don't fit their column after wrapping, in plain words (empty: every heading fits). */
-export function scheduleHeadingsCut(model: Pick<ModelState, "elements">, def: ScheduleDefinition): string[] {
+export function scheduleHeadingsCut(model: RecordModel, def: ScheduleDefinition): string[] {
   const table = scheduleTable(model, def);
   const padMm = table.graphics?.cellPaddingMm ?? PAD_MM;
   const out: string[] = [];
@@ -341,7 +347,7 @@ export function scheduleHeadingsCut(model: Pick<ModelState, "elements">, def: Sc
 }
 
 /** Column widths and the table's paper size (the smallest a viewport frame may be is 1 in a side). */
-export function scheduleTable(model: Pick<ModelState, "elements">, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl">): ScheduleTable {
+export function scheduleTable(model: RecordModel, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl">): ScheduleTable {
   return layoutScheduleTable(evaluateSchedule(model, def), {
     textSizeMm: def.textSizeMm,
     emptyText: def.emptyText,
@@ -362,6 +368,8 @@ export interface ScheduleTableOptions {
   readonly resolveDocumentUrl?: DocumentUrlResolver;
   /** Optional shared sheet table graphics overrides. */
   readonly graphics?: SheetTableGraphics;
+  /** Optional general notes rendered below the table / grand totals. */
+  readonly footerNotes?: readonly string[];
 }
 
 /** Lay out evaluated rows as a printed table (v1 and v2 schedules share it). */
@@ -381,7 +389,7 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
   }));
   // Format each body cell once so column measurement, line wrapping, and link href emission stay in lockstep.
   // Fast-path ordinary non-link cells without allocating per-cell options or wrapper objects.
-  const formattedRows: (readonly string[])[] = new Array(evaluated.rows.length);
+  const formattedRows = new Array<readonly string[]>(evaluated.rows.length);
   let sparseHrefs: ((string | undefined)[] | undefined)[] | null = null;
   for (let r = 0; r < evaluated.rows.length; r++) {
     const cells = evaluated.rows[r]!;
@@ -444,11 +452,11 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
   const lineCount = Math.max(1, ...headingLines.map((l) => l.length));
   const headingHeight = rowHeight + (lineCount - 1) * textSize * 1.4;
   const lead = textSize * 1.38;
-  const cellLines: string[][][] = new Array(formattedRows.length);
+  const cellLines = new Array<string[][]>(formattedRows.length);
   const cellHrefs: (string | undefined)[][] = sparseHrefs
     ? formattedRows.map((_, r) => sparseHrefs![r] ?? [])
     : [];
-  const rowHeights: number[] = new Array(formattedRows.length);
+  const rowHeights = new Array<number>(formattedRows.length);
   for (let r = 0; r < formattedRows.length; r++) {
     const formatted = formattedRows[r]!;
     const style = evaluated.rowStyles?.[r];
@@ -459,7 +467,7 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
       continue;
     }
     const bold = style === "footer" || style === "total";
-    const rowWrapped: string[][] = new Array(formatted.length);
+    const rowWrapped = new Array<string[]>(formatted.length);
     let maxL = 1;
     for (let j = 0; j < formatted.length; j++) {
       const lines = wrapCellText(formatted[j]!, widths[j] ?? MIN_COL_MM, textSize, bold, MAX_CELL_LINES, padMm);
@@ -470,7 +478,14 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
     rowHeights[r] = rowHeight + (maxL - 1) * lead;
   }
   const bodyH = rowHeights.length > 0 ? rowHeights.reduce((a, b) => a + b, 0) : placeholder ? rowHeight : 0;
-  const height = Math.max(25.4, titleHeight + headingHeight + bodyH);
+  const rawFooterNotes = (opts.footerNotes ?? []).map((n) => n.trim()).filter((n) => n.length > 0);
+  const noteSize = Math.max(1.8, textSize * 0.9);
+  const noteLead = noteSize * 1.45;
+  const footerNoteLines = rawFooterNotes.length > 0 ? rawFooterNotes.map((note) => wrapCellText(note, width, noteSize, false, 12, padMm)) : undefined;
+  const footerNotesHeight = footerNoteLines
+    ? padMm + footerNoteLines.reduce((acc, lines) => acc + lines.length * noteLead, 0) + Math.max(0, footerNoteLines.length - 1) * (noteSize * 0.4) + padMm
+    : 0;
+  const height = Math.max(25.4, titleHeight + headingHeight + bodyH + footerNotesHeight);
   return {
     evaluated,
     placeholder,
@@ -484,6 +499,7 @@ export function layoutScheduleTable(evaluated: EvaluatedSchedule, opts: Schedule
     cellHrefs,
     textSize,
     ...(g ? { graphics: g } : {}),
+    ...(footerNoteLines ? { footerNoteLines, footerNotesHeight } : {}),
     size: { x: Math.round(width * 100) / 100, y: Math.round(height * 100) / 100 },
   };
 }
@@ -527,7 +543,6 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
   const titleAnchor = titleAlign === "left" ? "start" : "middle";
   const titleX = titleAlign === "left" ? x0 + padMm : x0 + width / 2;
   prims.push({ kind: "text", at: { x: titleX, y: y0 + titleHeight * 0.68 }, text: evaluated.title, size: textSize * 1.2, anchor: titleAnchor, bold: true });
-  pushTableOuterBorder(prims, x0, y0, width, bottom - y0, border, { pen: "wide", headerBottomY: bodyTop });
   if (border !== "none" || rowDivider !== "none") {
     prims.push({ kind: "line", a: { x: x0, y: gridTop }, b: { x: x0 + width, y: gridTop }, pen: "medium" });
   }
@@ -575,6 +590,9 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
     let x = x0;
     cells.forEach((cell, j) => {
       const w = columnWidths[j] ?? MIN_COL_MM;
+      const align = evaluated.columnAlignments?.[j];
+      const anchor = align === "left" ? "start" : align === "right" ? "end" : "middle";
+      const textX = align === "left" ? x + padMm : align === "right" ? x + w - padMm : x + w / 2;
       const href = cellHrefs ? cellHrefs[r]?.[j] : parseScheduleCellLink(cell, { columnKey: evaluated.columnKeys?.[j], heading: evaluated.headings[j] })?.href;
       const lines = cellLines[r]?.[j] ?? [formatScheduleCell(cell, { columnKey: evaluated.columnKeys?.[j], heading: evaluated.headings[j] }).text];
       const first = y + rh / 2 + textSize / 2 - ((lines.length - 1) * lead) / 2;
@@ -582,10 +600,10 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
         if (!line) return;
         prims.push({
           kind: "text",
-          at: { x: x + w / 2, y: first + k * lead },
+          at: { x: textX, y: first + k * lead },
           text: fit(line, w, textSize, bold, padMm),
           size: textSize,
-          anchor: "middle",
+          anchor,
           bold,
           ...(href ? { href } : {}),
         });
@@ -619,5 +637,35 @@ export function drawScheduleTable(prims: Primitive[], table: ScheduleTable, topL
       x += w;
       for (const [a, b] of spans) prims.push({ kind: "line", a: { x, y: a }, b: { x, y: b }, pen: colPen });
     }
+  }
+  // The frame straddles the edge. Paint it after row fills so they cannot cover its inner half.
+  pushTableOuterBorder(prims, x0, y0, width, bottom - y0, border, { pen: "wide", headerBottomY: bodyTop });
+  const footerLines = table.footerNoteLines;
+  const footerH = table.footerNotesHeight ?? 0;
+  if (footerLines && footerLines.length > 0 && footerH > 0) {
+    if (border === "box") {
+      prims.push({ kind: "line", a: { x: x0, y: bottom }, b: { x: x0, y: bottom + footerH }, pen: "wide" });
+      prims.push({ kind: "line", a: { x: x0 + width, y: bottom }, b: { x: x0 + width, y: bottom + footerH }, pen: "wide" });
+      prims.push({ kind: "line", a: { x: x0, y: bottom + footerH }, b: { x: x0 + width, y: bottom + footerH }, pen: "wide" });
+    }
+    const noteSize = Math.max(1.8, textSize * 0.9);
+    const noteLead = noteSize * 1.45;
+    let ny = bottom + padMm + noteSize;
+    footerLines.forEach((lines, idx) => {
+      for (const line of lines) {
+        if (line) {
+          prims.push({
+            kind: "text",
+            at: { x: x0 + padMm, y: ny },
+            text: fit(line, width, noteSize, false, padMm),
+            size: noteSize,
+            anchor: "start",
+            bold: false,
+          });
+        }
+        ny += noteLead;
+      }
+      if (idx < footerLines.length - 1) ny += noteSize * 0.4;
+    });
   }
 }

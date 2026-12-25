@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { ensureBimChartKinds } from "@permitzip/bim-editor/contracts/bim/chart-kinds";
 import { agentSheetTitle } from "./sheet-title";
-import type { FirmClassesSource, ViewToolsHost } from "./capabilities";
+import { sessionImages, type FirmClassesSource, type ViewToolsHost } from "./capabilities";
+import { validateScheduleDefinition } from "@permitzip/bim-kernel/schedules";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
@@ -12,12 +12,13 @@ import {
   VIEW_CATEGORIES,
   NOTE_LIMITS,
   STANDARD_SCALES,
-  buildSheetSceneFor,
+  TITLE_BLOCK_TYPES,
   canonicalJson,
   parseBranchModelId,
   commandIssueMessage,
   commandSchema,
   documentIndex,
+  sheetReferenceMatches,
   executeCommand,
   isBatchCommand,
   isViewCommand,
@@ -26,6 +27,7 @@ import {
   paragraphsForCommand,
   resolveNote,
   scaleLabel,
+  unitSystemOf,
   type BatchCommand,
   type CategoryLineWeights,
   type Command,
@@ -53,7 +55,6 @@ import {
   builtinCategoryRegistry,
   overridesOutsideRegistry,
   sheetViewports,
-  withCategoryRegistry,
   SYSTEM_LINE_PATTERNS,
   type CategoryOverride,
   type CategoryOverrides,
@@ -65,7 +66,8 @@ import {
 } from "@permitzip/bim-pack-plumbing";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { NOTE_FONTS_DIR as PACKAGE_NOTE_FONTS_DIR, nodeNoteFonts, renderSheetPdf, sheetPrintNotes } from "@permitzip/bim-sheets";
+import { RenderJobError, savedDrawingsHere, SHEET_PRINT_STOPPED } from "@permitzip/bim-mcp";
+import { NOTE_FONTS_DIR as PACKAGE_NOTE_FONTS_DIR } from "@permitzip/bim-sheets";
 import type { LinkedModelIndex } from "@permitzip/bim-lint";
 import { isPlanView, planFitCrop } from "../support/linked-fit-crop";
 import { noteContentInput, noteParagraphs } from "../support/note-input";
@@ -82,8 +84,6 @@ import { linkedModelsInput, linkedModelsPatch, linkedModelsSummary } from "../su
  * the person's own agent identity. Edits pause for approval in Cmd+J; a
  * preview tool runs any of them against the latest revision without saving.
  */
-
-ensureBimChartKinds();
 
 const MM_PER_FT = 304.8;
 /** The note fonts: prefer a host-bundled copy under cwd, otherwise resolve directly from `@permitzip/bim-sheets`. */
@@ -136,9 +136,8 @@ export function stableId(prefix: string, extra: Extra, args: unknown): string {
 }
 
 export function findSheet(model: ModelState, sheet: string): string | null {
-  const index = documentIndex(model);
-  const key = sheet.trim().toLowerCase();
-  return index.sheets.find((s) => s.id === sheet || s.number.trim().toLowerCase() === key)?.id ?? null;
+  const matches = sheetReferenceMatches(model, sheet);
+  return matches.length === 1 ? matches[0]?.id ?? null : null;
 }
 
 export function findView(model: ModelState, view: string): string | null {
@@ -196,7 +195,18 @@ export function parseDocumentCommand(input: unknown): DocumentCommand | string {
   const converted = documentCommandFromAgent(blockDefaults(input));
   if (!converted.ok) return notSent(converted.message);
   const parsed = commandSchema.safeParse(converted.command);
-  if (!parsed.success) return notSent(commandIssueMessage(parsed.error, converted.command));
+  if (!parsed.success) {
+    const baseMsg = commandIssueMessage(parsed.error, converted.command);
+    const rawCmd = converted.command as Record<string, unknown> | undefined;
+    const hasScheduleV2 =
+      rawCmd && typeof rawCmd === "object" &&
+      ((rawCmd.props && typeof rawCmd.props === "object" && "scheduleV2" in (rawCmd.props as Record<string, unknown>)) ||
+        (Array.isArray(rawCmd.commands) && rawCmd.commands.some((c) => c && typeof c === "object" && "props" in c && (c as { props?: Record<string, unknown> }).props && "scheduleV2" in ((c as { props?: Record<string, unknown> }).props ?? {}))));
+    const scriptHint = hasScheduleV2
+      ? " Prefer bim_run_script with documents.schedule(ctx, { name, classes: [...], columns: [...], filters: [...], groups: [...], itemize: false }) — it validates and normalizes schedule definitions automatically."
+      : "";
+    return notSent(`${baseMsg}${scriptHint}`);
+  }
   const command = parsed.data;
   if (isBatchCommand(command) || isViewCommand(command) || isBlockCommand(command) || isSpaceDesignCommand(command) || isLoadLifecycleCommand(command) || isQuestionCommand(command) || isVerticalRunCommand(command)) return command;
   return `${command.type} isn't a views or sheets command (nor a live block, space, load or question one); use the model edit tools for it.`;
@@ -233,9 +243,32 @@ export const PREVIEWED_ON_MAIN = "Not saved: this change was previewed on Main, 
 const PREVIEW_CHANGE_LIMIT = 200;
 
 /** What a views/sheets change would do at the model's current revision, without saving it. `decide`: how the host decides it (a question command: the session's features and the agent's identity). */
+function scheduleV2ViewsInCommand(command: DocumentCommand): ReadonlyArray<{ readonly viewId: string; readonly scheduleV2: NonNullable<ViewProps["scheduleV2"]> }> {
+  const items: DocumentCommand[] = isBatchCommand(command) ? [...command.commands] : [command];
+  const out: Array<{ readonly viewId: string; readonly scheduleV2: NonNullable<ViewProps["scheduleV2"]> }> = [];
+  for (const item of items) {
+    if ((item.type === "create_view" || item.type === "set_view_properties") && item.props?.scheduleV2 && item.props.scheduleV2.presentation.kind !== "form") {
+      out.push({ viewId: item.viewId, scheduleV2: item.props.scheduleV2 });
+    }
+  }
+  return out;
+}
+
 export function previewDocumentEdit(model: ModelState, modelId: string, command: DocumentCommand, decide: (model: ModelState, command: DocumentCommand) => ReturnType<typeof executeCommand> = executeCommand) {
   const result = decide(model, command);
   if (!result.ok) return { status: "would_be_refused" as const, code: result.error.code, message: result.error.message, element_ids: result.error.elementIds, revision: model.revision };
+  for (const entry of scheduleV2ViewsInCommand(command)) {
+    const problems = validateScheduleDefinition(result.model, entry.scheduleV2, { viewId: entry.viewId, revision: result.model.revision });
+    if (problems.length > 0) {
+      return {
+        status: "would_be_refused" as const,
+        code: "invalid_schedule" as const,
+        message: `Schedule "${entry.scheduleV2.name}" cannot be opened: ${problems.map((p) => p.message).join(" ")} Use bim_run_script with documents.schedule(ctx, { name, classes, columns, filters, groups, itemize }) to author and validate schedules.`,
+        element_ids: [entry.viewId],
+        revision: model.revision,
+      };
+    }
+  }
   const changes = result.changedIds.map((elementId) => {
     const after = result.model.elements[elementId];
     return { element_id: elementId, kind: after?.kind ?? null, created: !model.elements[elementId], removed: Boolean(after && "deleted" in after && after.deleted) };
@@ -289,7 +322,7 @@ export function lineWeightsPatch(current: ViewProps["lineWeights"], input: LineW
 
 /** A live diagram view: its kind and hints, what it draws now and any warnings (it is never stored line work). */
 function liveDiagramSummary(model: ModelState, v: ViewElement) {
-  const ev = evaluateDiagram(model.elements, v);
+  const ev = evaluateDiagram(model.elements, v, unitSystemOf(model));
   return {
     kind: v.props?.diagram?.kind ?? "one_line",
     hints: v.props?.diagram?.hints ?? {},
@@ -300,6 +333,7 @@ function liveDiagramSummary(model: ModelState, v: ViewElement) {
 
 /** Views and sheets as an agent reads them: names, types, scales and where each view is placed. */
 export function listViewsAndSheets(model: ModelState) {
+  const units = unitSystemOf(model);
   const index = documentIndex(model);
   const sheetNumber = new Map<string, string>(index.sheets.map((s) => [s.id, s.number]));
   return {
@@ -309,7 +343,7 @@ export function listViewsAndSheets(model: ModelState) {
       name: v.name,
       type: v.viewType,
       level: v.props?.level ?? null,
-      scale: v.props?.scale ? scaleLabel(v.props.scale) : null,
+      scale: v.props?.scale ? scaleLabel(v.props.scale, units) : null,
       on_sheet: sheetNumber.get(index.viewportByView.get(v.id)?.sheetId ?? "") ?? null,
       ...(v.viewType === "detail" ? { notes: (index.itemsByOwner.get(v.id) ?? []).filter((i) => i.shape === "text").map(noteSummary), drawing: drawingSummary(index.itemsByOwner.get(v.id) ?? []) } : {}),
       ...(v.viewType === "schedule" && v.props?.schedule ? { schedule: v.props.schedule } : {}),
@@ -329,7 +363,7 @@ export function listViewsAndSheets(model: ModelState) {
       title_block: s.props?.titleBlock ?? "arch_d_mutinybim",
       fields: s.props?.fields ?? {},
       revisions: s.props?.revisions ?? [],
-      viewports: (index.viewportsBySheet.get(s.id) ?? []).map((vp) => ({ id: vp.id, view_id: vp.viewId, scale: scaleLabel(vp.scale), center_mm: vp.center, size_mm: vp.size, title: vp.title ?? "with_line" })),
+      viewports: (index.viewportsBySheet.get(s.id) ?? []).map((vp) => ({ id: vp.id, view_id: vp.viewId, scale: scaleLabel(vp.scale, units), center_mm: vp.center, size_mm: vp.size, title: vp.title ?? "with_line" })),
       notes: (index.itemsByOwner.get(s.id) ?? []).filter((i) => i.shape === "text").map(noteSummary),
       drawing: drawingSummary(index.itemsByOwner.get(s.id) ?? []),
       blocks: blockSummary(model, index.itemsByOwner.get(s.id) ?? []),
@@ -453,7 +487,7 @@ export async function drawingCategoriesFor(extra: Extra, views: readonly Pick<Vi
 }
 
 export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller, host: ViewToolsHost) {
-  const { storeSheetPdf, sheetTitle, firmClasses, sheetImages, linkedModels } = host;
+  const { storeSheetPdf, sheetTitle, firmClasses, sheetImages, linkedModels, drawings = savedDrawingsHere } = host;
   server.registerTool(
     "bim_list_views_and_sheets",
     {
@@ -681,13 +715,13 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
     "bim_create_sheet",
     {
       title: "Create a sheet",
-      description: "Create a sheet with a number, name, title block (ARCH D 36x24 by default, or ANSI B 17x11) and title block fields (client, address, drawn_by, checked_by, date, status). Refused if the number is taken.",
+      description: "Create a sheet with a number, name, title block (ARCH D by default, ANSI B, or ISO A0 through A4 in landscape) and title block fields (client, address, drawn_by, checked_by, date, status). Refused if the number is taken.",
       inputSchema: {
         ...target,
         ...baseRevision,
         number: z.string().trim().min(1).max(40),
         name: z.string().trim().min(1).max(200),
-        title_block: z.enum(["arch_d_mutinybim", "ansi_b_mutinybim"]).optional(),
+        title_block: z.enum(TITLE_BLOCK_TYPES).optional(),
         fields: z.record(z.string().min(1).max(40), z.string().max(200)).optional(),
       },
     },
@@ -784,7 +818,7 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
         ...target,
         ...baseRevision,
         note: z.string().min(1).max(200).describe("The note's id, from bim_list_views_and_sheets."),
-        expected_content: z.string().min(1).max(64).describe("The note's expected_content from bim_list_views_and_sheets."),
+        expected_content: z.string().min(1).max(64, "expected_content is the note's content fingerprint (16 hex digits), not its text. Send the expected_content bim_list_views_and_sheets lists for the note.").describe("The note's expected_content from bim_list_views_and_sheets."),
         ...noteContentInput,
       },
     },
@@ -817,12 +851,19 @@ export function registerBimViewTools(server: McpServer, caller: ResolveBimCaller
           const sheet = model.elements[sheetId];
           const number = sheet?.kind === "sheet" ? sheet.number : args.sheet;
           const graphics = await drawingCategoriesFor(extra, sheet?.kind === "sheet" ? sheetViewports(model, sheet).map((v) => v.view) : [], firmClasses);
-          const scene = withCategoryRegistry(graphics.categories, () => buildSheetSceneFor(model, sheetId, { projectName: titleBlock.projectName, projectNumber: titleBlock.projectNumber, firmName: titleBlock.firmName }));
+          if (extra.signal.aborted) throw new RenderJobError(SHEET_PRINT_STOPPED);
+          s.requireOpen();
           const snapshotSha256 = createHash("sha256").update(canonicalJson({ modelId: model.modelId, revision: model.revision, sheetId })).digest("hex");
-          const pdf = await renderSheetPdf(scene, { title: `${number}`, modelRevision: model.revision, snapshotSha256, renderer: "mutinybim-mcp" }, nodeNoteFonts(NOTE_FONTS_DIR), sheetImages(extra, args.project_id));
-          return { number, revision: model.revision, bytes: pdf.bytes, notes: sheetPrintNotes(model, sheetId, number, pdf), graphicsNote: graphics.note };
+          const pdf = await drawings.sheetPdf(model, {
+            sheetId, title: number, snapshotSha256, renderer: "mutinybim-mcp", fontDir: NOTE_FONTS_DIR,
+            sheet: { projectName: titleBlock.projectName, projectNumber: titleBlock.projectNumber, firmName: titleBlock.firmName },
+          }, { categories: graphics.categories, images: sessionImages(sheetImages(extra, args.project_id), s, extra.signal), signal: extra.signal });
+          s.requireOpen();
+          return { number, revision: model.revision, bytes: pdf.bytes, notes: pdf.notes, graphicsNote: graphics.note };
         });
         if (!printed) return failure(`No sheet "${args.sheet}". List views and sheets first.`);
+        // Cancelled as the drawing finished.
+        if (extra.signal.aborted) return failure(SHEET_PRINT_STOPPED);
         const sha256 = createHash("sha256").update(printed.bytes).digest("hex");
         const safe = printed.number.replace(/[^\w.-]/g, "_");
         const path = `projects/${args.project_id}/building-model/sheets/${safe}-rev${printed.revision}-${sha256.slice(0, 12)}.pdf`;

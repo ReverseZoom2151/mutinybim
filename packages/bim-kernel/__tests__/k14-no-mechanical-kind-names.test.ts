@@ -1,5 +1,6 @@
 /**
  * @jest-environment node
+ * @mutinybim-bare-kernel
  *
  * Round 14 guard (K14 step 5): the kernel's sources name no Mechanical
  * element kind. The unit, duct, tap, elbow and air terminal records are read
@@ -10,7 +11,7 @@
  *
  * The same five words are still kernel vocabulary in other senses, listed
  * below with the reason. Each entry is the number of occurrences of the
- * literal in that file; a count may only fall (lower it here when it does),
+ * literal in that file; a count may only fall (the test fails until you lower it here),
  * a file not listed may not gain one, and no line may use one of the words
  * as an element kind (`.kind === "…"`, `elementsOfKind(…, "…")`,
  * `requireKind(…, "…")`, `Extract<BimElement, { kind: "…" }>`).
@@ -29,7 +30,7 @@ type Vocabulary = Readonly<Record<string, Partial<Record<Word, number>>>>;
 /** Run fitting types (`FITTING_TYPES`): a fitting's shape on any run, every trade's (an elbow on a pipe, a tap on a duct). */
 const FITTING_TYPES: Vocabulary = {
   "drawing/runs.ts": { elbow: 1, tap: 1 },
-  "routing/commands.ts": { elbow: 13, tap: 1 },
+  "routing/commands.ts": { elbow: 10, tap: 1 },
   "routing/connect-commands.ts": { elbow: 1 },
   "routing/fitting-commands.ts": { elbow: 11, tap: 3 },
   "routing/fittings/geometry.ts": { elbow: 2, tap: 1 },
@@ -38,7 +39,7 @@ const FITTING_TYPES: Vocabulary = {
   "routing/pipe/families.ts": { elbow: 1, tap: 1 },
   "routing/pipe/geometry.ts": { elbow: 1 },
   "routing/rules.ts": { elbow: 1, tap: 2 },
-  "routing/stretch-commands.ts": { elbow: 3, tap: 1 },
+  "routing/stretch-commands.ts": { elbow: 1, tap: 1 },
   "routing/types.ts": { elbow: 1, tap: 1 },
   "routing/validate.ts": { elbow: 1, tap: 1 },
   "selection-scopes.ts": { elbow: 1, tap: 1 },
@@ -49,12 +50,12 @@ const FITTING_TYPES: Vocabulary = {
 const CATEGORY_WORDS: Vocabulary = {
   "annotation/annotations.ts": { equipment: 5 },
   "annotation/auto-tag.ts": { equipment: 3 },
-  "categories/registry.ts": { equipment: 4 },
+  "categories/registry.ts": { equipment: 3 },
   "diagrams/definition.ts": { equipment: 1 },
   "diagrams/evaluate.ts": { equipment: 2 },
   "diagrams/riser-layout.ts": { equipment: 1 },
   "documents.ts": { equipment: 1 },
-  "drawing/solids.ts": { equipment: 4 },
+  "drawing/solids.ts": { equipment: 1 },
   "layout/one-line.ts": { equipment: 1 },
   "organization/model.ts": { equipment: 1 },
   "part-model/preview.ts": { equipment: 2 },
@@ -128,13 +129,11 @@ describe("the kernel names no Mechanical element kind", () => {
       }
     }
     for (const [file, words] of Object.entries(ALLOWED)) {
-      for (const word of WORDS) {
-        const allowed = words[word] ?? 0;
-        if (allowed > 0 && (found[file]?.[word] ?? 0) === 0) lower.push(`${file}: "${word}" ${allowed} → 0`);
-      }
+      if (file in found) continue;
+      for (const word of WORDS) if (words[word]) lower.push(`${file}: "${word}" ${words[word]} → 0`);
     }
-    if (lower.length > 0) console.log(`[k14-no-mechanical-kind-names] fell; lower the allow-list:\n${lower.join("\n")}`);
     expect(over).toEqual([]);
+    if (lower.length > 0) throw new Error(`These counts went down, but the lists in this file still have the old ones, so new uses could slip in unnoticed. Change these numbers in packages/bim-kernel/__tests__/k14-no-mechanical-kind-names.test.ts, and delete any that reach 0:\n${lower.map((l) => `  ${l}`).join("\n")}`);
   });
 
   it("never uses one of them as an element kind", () => {

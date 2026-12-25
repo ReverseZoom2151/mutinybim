@@ -1,25 +1,50 @@
 'use client'
 
+import { ProjectBar, ToolDock, ToolTray } from './ribbon/Studio'
+import { WorkspaceBand, WorkspaceProvider } from './layout/Workspace'
+import { confirmedExportSource } from './export-3d/saved-export-source'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactElement } from 'react'
 import { clientOnly as dynamic } from '@permitzip/bim-editor/client-only'
 import { useEditorNavigation } from '@permitzip/bim-editor/host'
 import { toast } from 'sonner'
-import { Check, ChevronDown, Compass, RefreshCw, TableProperties, Wind, X, ArrowLeft } from 'lucide-react'
-import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, portInfo, runLabel, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, displayContextOf, documentIndex, viewCamera3d, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import type { SampledCameraPose } from '@permitzip/bim-kernel'
+import Check from 'lucide-react/icons/check'
+import ChevronDown from 'lucide-react/icons/chevron-down'
+import Compass from 'lucide-react/icons/compass'
+import Focus from 'lucide-react/icons/focus'
+import RefreshCw from 'lucide-react/icons/refresh-cw'
+import Sparkles from 'lucide-react/icons/sparkles'
+import TableProperties from 'lucide-react/icons/table-properties'
+import Wind from 'lucide-react/icons/wind'
+import X from 'lucide-react/icons/x'
+import ArrowLeft from 'lucide-react/icons/arrow-left'
+import { AUTO_TAG_CATEGORIES, ORGANIZATION_ZONE, VIEW_CATEGORY_LABELS, activeCategoryRegistry, elementCategoryChain, elementViewCategory, elementsOfKind, planAutoTags, planReferenceViews, portInfo, resolveViewProps, runLabel, siteOf, siteOriginFromElement, type CategoryId, type RunFitting, type RunSegment, SYSTEM_KINDS, disciplineLabel, displayContextOf, documentIndex, type Aabb3, normalizeLevelName, organizationOf, sheetDependsOn, sheetViewports, type Actor, type DisplayContext, type GroupVisibility, type ModelState, type PartInstance, type PartTypeDefinition, type SectionCut, type Sheet, type Vec2, type ViewCategory, type ViewElement, type ViewPropsPatch, originPointPosition, viewFloorMm, viewModelLevel, canonicalViewLevel, modelLevels, viewRotationDeg, type OriginPoint, diagramKindLabel, type StoredDiagramKind, type ScheduleCategory, type ElementId, type WorkFrame, asElementId, type AuthorRef, type BranchRef, parseBranchModelId, type SubmittalCommand, matchingPlanCrop, projectParametersOf } from '@permitzip/bim-kernel'
+import { siteContextImportCommand } from './lighting/site-context-import-command'
+import { useViewLight } from './lighting/use-view-light'
+import { viewAtmosphereFromControls } from './lighting/view-atmosphere-adapter'
+import { useRenderExportController } from './lighting/useRenderExportController'
 import type { ConnectionStatus, Presence, SaveState } from '@permitzip/bim-sync'
 import { AWAITING_WRITE_ACCESS, type ConnectionProblem } from './operator-messages'
 import { SHEET_FIRM_NAME, type SheetTitle } from '../contracts/building-model/sheet-title'
 import { BUTTONS_RIGHT, panButtonOf } from '@permitzip/bim-viewer-3d/pan-buttons'
-import type { LoadedReference, ModelViewer3D, Pick as ViewerPick, SceneLightingPreset } from '@permitzip/bim-viewer-3d'
-import { elevationCut, kernelToScene, livePlanCutMm, liveView, type Projection } from '@permitzip/bim-viewer-3d/light'
+import type { LoadedReference, ModelViewer3D, Pick as ViewerPick } from '@permitzip/bim-viewer-3d'
+import { currentHeapUtilization, elevationCut, GAME_WALK_HELP, getDeviceBudgets, kernelToScene, type Projection } from '@permitzip/bim-viewer-3d/startup'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
 import { Avatar, AvatarFallback } from '../ui/avatar'
+import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
+import { Spinner } from '../ui/spinner'
+import GitCompare from 'lucide-react/icons/git-compare'
+import Inbox from 'lucide-react/icons/inbox'
+import ShieldCheck from 'lucide-react/icons/shield-check'
+import { useAgentProposalQueue } from './proposals/use-agent-proposal-queue'
+import { usePendingMergeApprovals } from './checklist/usePendingMergeApprovals'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { undrawnLoadHint } from './schedules/loads-list'
 import { BUILTIN_LIST_DESCRIPTIONS, BUILTIN_LIST_LABELS, LOAD_SCHEDULE_IDS, builtinListBlocked, builtinListCommand, findBuiltinListView, type BuiltinListId } from './schedules/builtin-lists'
 import type { EquipmentListDialog as EquipmentListDialogComponent, EquipmentListTrade } from './equipment-list/EquipmentListDialog'
+import type { FormScheduleEditors } from './schedules/FormScheduleViewer'
 import type { NewScheduleFormSlot } from './schedules/new-schedule-plan'
 import { useEquipmentLibraryFrom } from '@permitzip/bim-editor/editor/equipment-list/library-fields'
 import { disciplinesForTab } from './planned/place-surface'
@@ -30,24 +55,27 @@ import { useSpacesTool } from './spaces/use-spaces-tool'
 import { useRoomChords } from './spaces/use-room-chords'
 import { useCeilingTool } from './ceilings/use-ceiling-tool'
 import { LoadsLayer } from './electrical/allocated-actual-engine'
-import { ShowInScheduleButton } from './schedules/ShowInScheduleButton'
 import { loadsBreakdown } from './loads/loads-breakdown'
 import { announceModelSchedules } from './schedules/use-model-schedule-tree'
 import { ModelSession, isNudgeKey, type CatalogEntry, type PlusHandle, type ProposalGhost, type DeletePlan, type ReferenceInfo, type RouteCheck, type Selection, type SlideDrag, type UndoState, type UnplacedState } from './model-session'
+import { confirmedProposalObject, type ProposalObjectFocus } from './ifc-import/proposal-object-focus'
 import { LayoutPrefsProviderFrom } from '@permitzip/bim-editor/editor/layout/LayoutPrefsProvider'
 import { SurfaceRail, RAIL_DEFAULT_WIDTH_PX, type SurfaceRailProps } from './SurfaceRail'
 import { SIDE_RAIL_STRIP_PX } from './layout/ResizableSideRail'
-import { ModelStore, selectElement, shallowArrayEqual, type ModelSelector } from './model-store'
+import { revealControl } from './layout/reveal-control'
+import { ModelStore, selectElement, selectUnitSystem, shallowArrayEqual, type ModelSelector } from './model-store'
 import { RunEndMeasurement, type RunEndPins } from './RunEndMeasurement'
 import { createModelForIdsSelector, createSurfaceChromeSelector } from './surface-selectors-chrome'
 import { createCatalogSelector, createSystemsSelector, sameCounts, selectAddons, selectModelLevelNames, selectPlannedCounts, selectSite } from './state/surface-selectors'
 import { useModelSelector } from './use-model-selector'
 import { ModelFromStore } from './state/model-from-store'
+import { reloadPage, STALE_CHUNK_RELOAD_ACTION } from './contributions/chunk-error'
 import { useDocumentIndex, useDocumentsModel } from './state/use-canvas-model'
 import { useStableHandlers } from './stable-props'
 import type { QuestionCommand } from '../contracts/bim/questions/kernel'
 import { selectionLabel as questionSelectionLabel } from './questions/question-rows'
-import { ask as askBranch, type BranchChannel } from './branches/useBranches'
+import { ask as askBranch, branchParent, type BranchChannel } from './branches/useBranches'
+import { placementHint, catalogTarget, isCatalogPlan } from './parts-list/placement-target'
 import { useFirmPartLibrary } from './part-editor/use-firm-part-library'
 import { BranchHeader, CANT_START_BRANCHES } from './branches/BranchHeader'
 import { useFollowThreadBranchFrom } from '@permitzip/bim-editor/editor/branches/useFollowThreadBranch'
@@ -56,16 +84,27 @@ import { branchIdFromHref, withBranch } from '../contracts/building-model/branch
 import type { MergeApplyResult } from './merge/ProposeMergeDialog'
 import type { LineageRequest, MergePreview } from '@permitzip/bim-sync'
 
+const EditCatalogPart = dynamic(() => import('./parts-list/EditCatalogPart').then(m => m.EditCatalogPart), { ssr: false })
+const PartLibrary = dynamic(() => import('./parts-list/PartLibrary'), { ssr: false })
 const PartEditorWindow = dynamic(() => import('./part-editor/PartEditorWindow'), { ssr: false })
 const ModelSchedulePane = dynamic(() => import('./schedules/ModelSchedulePane').then((m) => m.ModelSchedulePane), { ssr: false })
 const ChecklistPane = dynamic(() => import('./checklist/ChecklistPane').then((m) => m.ChecklistPane), { ssr: false })
 const DivergenceBadge = dynamic(() => import('./submittals/DivergenceBadge').then((m) => m.DivergenceBadge), { ssr: false })
 // Sheets and detail views only: the model view never needs the drawing canvas on first load.
 const DrawingCanvas = dynamic(() => import('./views-sheets/DrawingCanvas').then((m) => m.DrawingCanvas), { ssr: false })
+const PublishedModelReviewPanel = dynamic(() => import('./proposals/PublishedModelReview').then((m) => m.PublishedModelReviewPanel), { ssr: false })
+const RedlineReview3D = dynamic(() => import('./views-sheets/RedlineReview3D').then((m) => m.RedlineReview3D), { ssr: false })
+import type { PinnedBranchComparison } from './branches/VisualBranchDiff'
+import { mergeResultWords } from '../contracts/bim/merge/model'
+import { recordLandedFrom } from '../contracts/bim/responsibilities/client'
+const VisualBranchDiff = dynamic(() => import('./branches/VisualBranchDiff').then((m) => m.VisualBranchDiff), { ssr: false })
+const AgentProposalQueueDrawer = dynamic(() => import('./proposals/AgentProposalQueue').then((m) => m.AgentProposalQueueDrawer), { ssr: false })
+const ProjectHubSurface = dynamic(() => import('./hub/ProjectHubSurface').then((m) => m.ProjectHubSurface), { ssr: false })
 const ResponsibilitiesDialog = dynamic(() => import('./responsibilities/ResponsibilitiesDialog').then((m) => m.ResponsibilitiesDialog), { ssr: false })
 const ChangeOrdersDialog = dynamic(() => import('./change-orders/ChangeOrdersDialog').then((m) => m.ChangeOrdersDialog), { ssr: false })
 const ProposeMergeDialog = dynamic(() => import('./merge/ProposeMergeDialog').then((m) => m.ProposeMergeDialog), { ssr: false })
 const CopiesDialog = dynamic(() => import('./copies/CopiesDialog').then((m) => m.CopiesDialog), { ssr: false })
+import { ConstructionPlaybackBar, firstPlannedDate } from './construction/ConstructionPlaybackBar'
 const ConstructionStagesDialog = dynamic(() => import('./construction/ConstructionStagesDialog').then((m) => m.ConstructionStagesDialog), { ssr: false })
 // Round 10 S10 (`ui.first_chunk.kb`): opened on demand, so off the page's first download.
 const EquipmentListDialog = dynamic(() => import('./equipment-list/EquipmentListDialog').then((m) => m.EquipmentListDialog), { ssr: false })
@@ -76,7 +115,11 @@ const TextStylesDialog = dynamic(() => import('./organization/TextStylesDialog')
 const ManageGroupsDialog = dynamic(() => import('./organization/ManageGroupsDialog').then((m) => m.ManageGroupsDialog), { ssr: false })
 const ManageMembersDialog = dynamic(() => import('./membership/ManageMembersDialog').then((m) => m.ManageMembersDialog), { ssr: false })
 const NewListScheduleDialog = dynamic(() => import('./schedules/NewListScheduleDialog').then((m) => m.NewScheduleWindow), { ssr: false })
+const SheetPdfDialog = dynamic(() => import('./views-sheets/SheetPdf').then(m => m.SheetPdfDialog), { ssr: false })
 const SheetFigureDialog = dynamic(() => import('./views-sheets/SheetFigureDialog').then((m) => m.SheetFigureDialog), { ssr: false })
+const DetailRevisionDialog = dynamic(() => import('./views-sheets/DetailRevisionDialog').then((m) => m.DetailRevisionDialog), { ssr: false })
+const SaveDetailDialog = dynamic(() => import('./views-sheets/SaveDetailDialog').then((m) => m.SaveDetailDialog), { ssr: false })
+const SheetContentLibraryDialog = dynamic(() => import('./views-sheets/SheetContentLibraryDialog').then((m) => m.SheetContentLibraryDialog), { ssr: false })
 const InsertCalculationDialog = dynamic(() => import('./calc-sheets/InsertCalculationDialog').then((m) => m.InsertCalculationDialog), { ssr: false })
 // The one-time trackpad tip reads the person's saved preferences (the database client): on demand, never on the first download.
 const TrackpadHint = dynamic(() => import('./input/TrackpadHint').then((m) => m.TrackpadHint), { ssr: false })
@@ -94,11 +137,13 @@ const CodesOfRecordDialog = dynamic(() => import('./code-change/CodesOfRecordDia
 const MessageUnitsDialog = dynamic(() => import('./organization/MessageUnitsDialog').then((m) => m.MessageUnitsDialog), { ssr: false })
 const SheetCodeChangeBanner = dynamic(() => import('./code-change/SheetCodeChangeBanner').then((m) => m.SheetCodeChangeBanner), { ssr: false })
 const ConnectAgentDialog = dynamic(() => import('./connect-agent/ConnectAgentDialog').then((m) => m.ConnectAgentDialog), { ssr: false })
+const AssistantSelectionDialog = dynamic(() => import('./connect-agent/AssistantSelectionDialog').then((m) => m.AssistantSelectionDialog), { ssr: false })
 const ViewProperties = dynamic(() => import('./views-sheets/ViewPropertiesPanel').then((m) => m.ViewPropertiesPanel), { ssr: false, loading: () => <LoadingLine label="Loading view properties…" /> })
 // Round 11 R11-pre: the diagram properties panel loads when a diagram is first open (`ui.first_chunk.kb`).
 const DiagramProperties = dynamic(() => import('./diagrams/DiagramProperties').then((m) => m.DiagramProperties), { ssr: false, loading: () => <LoadingLine label="Loading diagram properties…" /> })
 const SelectionPanel = dynamic(() => import('./SelectionPanel').then((m) => m.SelectionPanel), { ssr: false, loading: () => <LoadingLine label="Loading properties…" /> })
 const GroupProperties = dynamic(() => import('./GroupProperties').then((m) => m.GroupProperties), { ssr: false, loading: () => <LoadingLine label="Loading selection properties…" /> })
+const StructuralMemberDesignSettings = dynamic(() => import('./structural/StructuralMemberDesignSettings').then((m) => m.StructuralMemberDesignSettings), { ssr: false, loading: () => <LoadingLine label="Loading structural settings…" /> })
 const ElementOrganizationFields = dynamic(() => import('./organization/ElementOrganizationFields').then((m) => m.ElementOrganizationFields), { ssr: false, loading: () => <LoadingLine label="Loading groups and phases…" /> })
 const LoadsBreakdownPopover = dynamic(() => import('./loads/LoadsBreakdownPopover').then((m) => m.LoadsBreakdownPopover), { ssr: false, loading: () => <LoadingLine label="Loading loads…" /> })
 const OriginOverlay = dynamic(() => import('./orientation/OriginOverlay').then((m) => m.OriginOverlay), {
@@ -117,7 +162,19 @@ const DeleteConfirmDialog = dynamic(() => import('./DeleteConfirmDialog').then((
 const CodeStudyModelLinkHost = dynamic(() => import('./code-study/CodeStudyModelLinkHost').then((m) => m.CodeStudyModelLinkHost), { ssr: false })
 const SectionCutOverlay = dynamic(() => import('./views-sheets/SectionCutOverlay').then((m) => m.SectionCutOverlay), { ssr: false })
 const SheetBlockFreshnessChip = dynamic(() => import('./blocks/SheetBlockFreshnessChip').then((m) => m.SheetBlockFreshnessChip), { ssr: false, loading: () => <LoadingLine label="Checking the sheet's blocks…" /> })
+// The schedule evaluator imports the sync client. Load it only for an authored selection.
+const ShowInScheduleButton = dynamic(
+  () => import('./schedules/ShowInScheduleButton').then((m) => m.ShowInScheduleButton).catch(() => ScheduleActionUnavailable),
+  { ssr: false },
+)
+const SheetLinkedRecords = dynamic(() => import('./views-sheets/SheetLinkedRecords').then((m) => m.SheetLinkedRecords), { ssr: false })
 const VersionsDialog = dynamic(() => import('./versions/VersionsDialog').then((m) => m.VersionsDialog), { ssr: false })
+const AtmosphereControlsPopover = dynamic(() => import('./lighting/AtmosphereControlsPopover').then((m) => m.AtmosphereControlsPopover), { ssr: false })
+const RenderExportDialog = dynamic(() => import('./lighting/RenderExportDialog').then((m) => m.RenderExportDialog), { ssr: false })
+const SiteContextImportDialog = dynamic(() => import('./lighting/SiteContextImportDialog').then((m) => m.SiteContextImportDialog), { ssr: false })
+const DecalPlacementDialog = dynamic(() => import('./lighting/DecalPlacementDialog').then((m) => m.DecalPlacementDialog), { ssr: false })
+type LibrarySection = 'parts' | import('./architecture/AssetLibraryPanel').AssetLibraryTab
+const AssetLibraryPanel = dynamic(() => import('./architecture/AssetLibraryPanel').then((m) => m.AssetLibraryPanel), { ssr: false })
 const CropBox3dOverlay = dynamic(() => import('./views-sheets/CropBox3dOverlay').then((m) => m.CropBox3dOverlay), {
   ssr: false,
   loading: () => (
@@ -130,6 +187,7 @@ import type { SaveLabel } from './PartProperties'
 import { LoadingLine } from './LoadingLine'
 import { DEFAULT_ROUTE, routeFittings, routeSize, systemKindsFor, type ExistingSystem, type RouteChoices } from './route-config'
 import { choicesWithDefaults } from './route-defaults'
+import { useRoofOff } from './use-roof-off'
 import { useRouteDefaultsFrom } from './use-route-defaults'
 import { routeInsulationChoice } from './route-design'
 import { axisLockHint, type AxisLock } from './route-axis'
@@ -140,53 +198,65 @@ import { isElementPinnedInModel, resolve3dPinCommands } from './views-sheets/pin
 import { ANGLE_SNAP_OPTIONS, angleSnapLabel, setAngleSnap, setSnapGridMm, useAngleSnap, useSnapGridMm } from './snap-grid'
 import { getSelectionLocks, setSelectionLocks } from './selection-locks'
 import { readLastOpenItem, readOpenTabs, writeLastOpenItem, writeOpenTabs } from './views-sheets/last-open-view'
+import type { PublishedModelReview } from './proposals/published-comparison'
+import type { RedlineReviewRequest } from './views-sheets/redline-review'
 import { routeSlope, slopeChoiceOf } from './route-slope'
 import type { ClickHandler, InheritPick } from './model-session'
 import type { DrawingTool } from './views-sheets/DrawingCanvas'
+import type { PartPositionPreview } from './inspector/PartPositionControls'
+import { privatePartPositionPreviewFor, type PrivatePartPositionPreview } from './views-sheets/private-part-position-preview'
 import { useDraftController } from './views-sheets/draft/useDraftController'
 import { printSheetPdf } from './views-sheets/print-sheet'
-import { useViewBackgroundsFrom, useWarmViewBackgroundsFrom } from './views-sheets/view-backgrounds'
+import { pruneViewBackgroundCache, sheetBackgroundNotice, sheetPrintBackgrounds, useViewBackgroundsFrom, useWarmViewBackgroundsFrom } from './views-sheets/view-backgrounds'
 import { ConnectionStatusChip } from './connection-status/ConnectionStatusChip'
 import { ViewerStatsFeed, ViewerStatsReadout } from './ViewerStatsReadout'
 import { CropBoxOverlay } from './views-sheets/CropBoxOverlay'
+import { placeStandardNoteSet } from './views-sheets/notes/place-standard-notes'
 import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
+import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
 import { useLinkedDisplay } from './linked-display/use-linked-display'
+import { clearLinkedReference, setLinkedReferenceError, setLinkedReferenceLoading } from './linked-reference/linked-reference-store'
+import { linkedPickVisibility } from './linked-display/linked-pick-visibility'
+import { contextMenuSurface } from './views-sheets/context-menu-surface'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
 import { isDetailShape, type DetailShape } from './ribbon/annotate-tab'
 import type { PrintChoice } from './views-sheets/ViewsSheetsDialogs'
 import { DrawingSetRequests } from './views-sheets/DrawingSetRequests'
+import { captureAssistantSelection, sameAssistantTarget } from './connect-agent/selection-context'
+import { ASSISTANT_SELECTION_MAX, applyLibraryMaterialCommand, checkAssistantSelection, type AssistantSelectionContext } from '@permitzip/bim-kernel'
 import type { PanelRequest } from './views-sheets/ViewsSheetsPanel'
 import { sheetCategoryCommandFields } from './views-sheets/sheet-category'
 import { besidePropertiesRight, propertiesSurfaceClass } from './layout/properties-cover'
 import type { ViewDisplay } from './views-sheets/ViewPropertiesPanel'
 import { newViewDisplay, useViewDisplayPrefsFrom } from './views-sheets/use-view-display-prefs'
 import { useViewCameraMemoryFrom } from './views-sheets/use-view-camera-memory'
-import { CameraPlacement, cameraMemoryKey, framingSignature } from './views-sheets/view-camera-memory'
+import { CameraPlacement, cameraMemoryKey, framingSignature, startsGameWalk } from './views-sheets/view-camera-memory'
 import { FREE_3D_KEY } from '../contracts/building-model/view-camera-prefs'
-import { VIEW_TYPE_LABEL, newId, sameOpen, type CreatableViewType, type OpenItem, type SubmitCommand } from './views-sheets/types'
+import { VIEW_TYPE_LABEL, isDrawingOnlyView, newId, sameOpen, type CreatableViewType, type OpenItem, type ProjectHubSection, type SubmitCommand } from './views-sheets/types'
 import { DocumentTabBar } from './views-sheets/DocumentTabBar'
-import { closeOpenTab, documentTabText, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
+import { closeOpenTab, documentTabText, openItemKey, restoredTabSession, retainOpenTabs, sameTabList, tabStillThere, withOpenedTab } from './views-sheets/document-tabs'
 import { useSheetImagesFrom } from '@permitzip/bim-editor/editor/views-sheets/use-sheet-images'
 import { addOns, loadAddOns } from '../contracts/building-model/add-ons'
 
 import { MemoRibbon, useStableCommands, useStableRibbonTabs } from './ribbon/stable-ribbon'
 import { useModelPacks } from './state/use-model-packs'
-import { getStandardNoteSet, standardNoteParagraphs } from '@permitzip/bim-library'
 import { buildingModelQuickCommands, buildingModelRibbon, PROJECTION_SHORTCUT, type BoxCategory, type BuildingModelTool, type RibbonSelection } from './building-model-ribbon'
-import { OrientationControls } from './orientation/OrientationControls'
+const OrientationControls = dynamic(() => import('./orientation/OrientationControls').then((m) => m.OrientationControls), { ssr: false })
 import { OrbitPointMarker } from './orientation/OrbitPointMarker'
 import { OrbitPointClicks } from './orbit-point'
 import { walkKeyAction, WALKING_HINT } from './walk-keys'
 import { PlusHandles, plusHandlesViewFor, type FaceHandle } from './PlusHandles'
 import { useCopyChord } from './copy-chord'
+import { useTrimAlignChords } from './trim-align-chord'
 import { PROPERTIES_DEFAULT_WIDTH_PX, PROPERTIES_SURFACE, ResizableSideRail } from './layout/ResizableSideRail'
 import { isPlaneLockKey, isTurnKey } from './placement-keys'
 import { LivePlanConnectGrip } from './connect-grip/LivePlanConnectGrip'
 import { LivePlanRouteTicks, type LivePlanRouteTicksProps } from './LivePlanRouteTicks'
 import { RunGrabHandle } from './RunGrabHandle'
 import type { ModelEditBridge } from './view-input/bridge'
+import { useHintRef } from './view-input/use-deduped-hint'
 import { planPointsOffOnSheet, type PlanPointer } from './view-input/plan-pointer'
 import { inPlaceWords, modelInPlaceCommand, type InPlaceSpot } from './part-editor/model-in-place'
 import { emptyDragFor, GestureArbiter } from './input/gesture-arbiter'
@@ -203,7 +273,13 @@ import type { ProvenanceBlockedEdit } from './checklist/ProvenanceOverrideDialog
 import { proposedSystemName } from './system-name'
 import { runCreateSimilar, useCreateSimilar } from './create-similar'
 import { ToolReadinessNotice } from './ToolReadinessNotice'
-import { ZoomThroughNotice } from './ZoomThroughNotice'
+import { typingInField } from './input/typing-in-field'
+import { MeetButton } from './meet/MeetButton'
+import { useGuestLink } from './meet/use-guest-link'
+import { useWalk, useWalking } from './walk/use-walk'
+import { WalkShell } from './walk/WalkShell'
+import { place3dView } from './walk/show-view-3d'
+import { NewVersionNotice, reloadWaitReason } from './page-build/NewVersionNotice'
 import { toolBlocker } from './tool-readiness'
 import { escapeLeavesField, leftFieldHint } from './escape-step'
 import { drawingToolStopsModelTool, stoppedByModelTool } from './tool-switch'
@@ -221,8 +297,11 @@ import { ViewPhaseFields } from './organization/ViewPhaseFields'
 import { Portal } from 'radix-ui'
 import type { EditorFileChrome } from '@permitzip/bim-editor-host'
 import { useEditorHost } from '@permitzip/bim-editor/host'
-import { MutinyMark, MutinySplash, WindowControls, useFullscreen, useMutinyPortalContainer, useMutinyPresentation, useMutinyTheme } from '@permitzip/bim-ui'
+import { readProjectPicture } from '@permitzip/bim-editor/host/project-picture'
+import { ScrollStrip, useStudioAppearance, MutinyMark, MutinySplash, WindowControls, useFullscreen, useMutinyPortalContainer, useMutinyPresentation, useMutinyTheme } from '@permitzip/bim-ui'
 import { SessionChromeStore, useSessionChrome } from './state/session-chrome-store'
+import { partTypeEditBlockedReason } from './parts-list/part-edit'
+import { catalogSketchCopy, type CatalogSketchAction } from './parts-list/catalog-sketch'
 
 /** The session's sync channel (branch, version and merge requests). */
 type SurfaceSyncChannel = NonNullable<ReturnType<ModelSession['syncChannel']>>
@@ -237,11 +316,6 @@ export type BuildingModelView = '3d' | 'plan' | 'sheet'
 
 export type { BuildingModelTool } from './building-model-ribbon'
 
-/** Keys typed into a field are the field's, not the view's. */
-function typingInField(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-}
-
 interface Props {
   projectId: string
   projectName: string
@@ -250,12 +324,28 @@ interface Props {
   userName: string
   userId: string
   initialView: BuildingModelView
+  /** An explicit sheet link takes priority over the last open document. */
+  initialSheetNumber?: string
+  initialHubSection?: ProjectHubSection
+  /** Navigation and actions supplied by a standalone web host. */
+  workspaceActions?: ReactElement
   /** The standalone native host can end the current tab's session. */
   onSignOut?: () => void
   /** Open this view (a schedule from the project tree) as soon as the model shows it; a new id opens that one. */
   openViewId?: string
   /** Optional single-key shortcuts for collapsing the left/right sidebars (defaults: `[` and `]`, avoiding host Cmd+B / Cmd+Shift+K / Cmd+J). Pass `null` to disable either side. */
   sidebarShortcuts?: { readonly left?: string | null; readonly right?: string | null }
+  /** Called after "Open in new window" launches standalone MutinyBIM so an embedded host can suspend its inline copy. */
+  onOpenedNewWindow?: () => void
+  /** Host-owned watched publication; cleared immediately on access/context loss. */
+  publishedReview?: PublishedModelReview | null
+  onClosePublishedReview?: () => void
+  onPublishedReviewDetails?: () => void
+  publishedReviewDetailsLabel?: string
+  /** Compare the merge preview against the parent through authorized history reads. */
+  compareMergeItems?: boolean
+  /** Display the connected branch in host controls. Clear it on disconnect or navigation. */
+  onBranchChange?: (branch: Pick<BranchRef, 'branchId' | 'name'> | null) => void
 }
 
 interface SurfaceConfig {
@@ -283,14 +373,10 @@ function initials(name: string): string {
 type ListProps = ComponentProps<typeof EquipmentListDialogComponent>
 
 /** Bring a section of the open view's properties into sight and put the keyboard on its first control. */
-function focusViewSection(id: string): void {
-  const section = document.getElementById(id) ?? document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
-  if (!section) {
+function focusViewSection(root: HTMLElement | null, id: string): void {
+  if (!revealControl(root, `#${id}`, { block: 'start' })) {
     toast.info('Open the view’s properties on the right to see this.')
-    return
   }
-  section.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  section.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled]), [role="combobox"]:not([disabled])')?.focus({ preventScroll: true })
 }
 
 /** No host header around the editor: its title and status sit in its own ribbon. */
@@ -315,21 +401,32 @@ function RibbonTrailing({ targetId, children }: { targetId: string; children: Re
 /** The project's black-only printing choice (Sheets › Black only), re-read only when the model changes. */
 const printBlackOnlySelector: ModelSelector<boolean> = (snapshot) => (snapshot.model ? organizationOf(snapshot.model).printBlackOnly : false)
 
-export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, openViewId, sidebarShortcuts, onSignOut }: Props) {
+export function BuildingModelSurface({ projectId, projectName, projectNumber, userName, userId, initialView, initialSheetNumber, initialHubSection, workspaceActions, openViewId, sidebarShortcuts, onSignOut, onOpenedNewWindow, onBranchChange, compareMergeItems, publishedReview, onClosePublishedReview, onPublishedReviewDetails, publishedReviewDetailsLabel }: Props) {
   const host = useEditorHost()
   const { openConfig: openModelConfig, getAccessToken } = host.session
   const referencesPort = host.data.references
+  const picturesPort = host.data.sheetImages
   const hostCapabilities = host.capabilities
+  const { dracoDecoderPath, ktx2TranscoderPath } = host.shell.visualAssetDecoderConfig ?? {}
   const linkedModelsPort = host.data.linkedModels
   const linkSources = useMemo(() => linkSourcesOf(linkedModelsPort), [linkedModelsPort])
   const firmLibraryPort = host.data.firmLibrary
+  const detailLibrary = useMemo(() => ({ port: firmLibraryPort, projectId }), [firmLibraryPort, projectId])
+  const [saveDetailView, setSaveDetailView] = useState<ViewElement | null>(null)
+  const [revisionView, setRevisionView] = useState<ViewElement | null>(null)
   const [membersOpen, setMembersOpen] = useState(false)
-  const membersModelId = parseBranchModelId(projectId)?.baseModelId ?? projectId
+  const mainModelId = (rawModelId: string): string => parseBranchModelId(rawModelId)?.baseModelId ?? rawModelId
+  const membersModelId = mainModelId(projectId)
   const sheetTitle = useMemo<SheetTitle>(() => ({ projectName, projectNumber: projectNumber ?? '', firmName: SHEET_FIRM_NAME }), [projectName, projectNumber])
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const sessionRef = useRef<ModelSession | null>(null)
   const autoSize = useAutoSize(projectId, (command, label) => (sessionRef.current ? sessionRef.current.submitCommand(command, label) : "Live editing isn't connected, so changes can't be saved."))
   const dragRef = useRef<{ drag: SlideDrag; s: number | null } | null>(null)
+  const initialOpenRef = useRef({ initialView, openViewId })
+  /** What the person has open now, so a session reopened by a branch switch can skip 3D links while on a sheet or 2D view. */
+  const currentOpenRef = useRef<OpenItem | null>(null)
+  const openViewTypeRef = useRef<ViewElement['viewType'] | null>(null)
+  const visibleReferenceIdsRef = useRef<ReadonlySet<string> | null>(null)
   const startingOpen: OpenItem = { kind: 'model', mode: initialView === 'plan' ? 'plan' : '3d' }
   const [requested, setOpen] = useState<OpenItem>(startingOpen)
   const [tabs, setTabs] = useState<readonly OpenItem[]>([startingOpen])
@@ -348,11 +445,41 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** Print dialog: the saved revision and how many of your unsaved edits touch the sheet, taken when it opened. */
   const [printing, setPrinting] = useState<{ savedRevision: number; pendingOnSheet: number } | null>(null)
   const [viewer, setViewer] = useState<ModelViewer3D | null>(null)
-  const [lightingPreset, setLightingPresetState] = useState<SceneLightingPreset>('noon')
-  const applyLightingPreset = useCallback((next: SceneLightingPreset) => {
-    setLightingPresetState(next)
-    viewer?.setLightingPreset(next)
+  const [renderQuality, setRenderQualityState] = useState<'draft' | 'standard' | 'high'>('standard')
+  const [exportingGlb, setExportingGlb] = useState(false)
+  const [librarySection, setLibrarySection] = useState<LibrarySection>('parts')
+  const [renderExportOpen, setRenderExportOpen] = useState(false)
+  const [siteContextOpen, setSiteContextOpen] = useState(false)
+  const [decalPlacementOpen, setDecalPlacementOpen] = useState(false)
+  useEffect(() => {
+    const q = viewer?.getRenderQuality?.()
+    if (q) setRenderQualityState(q)
   }, [viewer])
+  const handleRenderQualityChange = useCallback((next: 'draft' | 'standard' | 'high') => {
+    setRenderQualityState(next)
+    viewer?.setRenderQuality?.(next)
+  }, [viewer])
+  const handleExportGlb = useCallback(() => {
+    if (!viewer?.exportGlb || exportingGlb) return
+    setExportingGlb(true)
+    void viewer
+      .exportGlb()
+      .then((bytes) => {
+        const buf = new ArrayBuffer(bytes.byteLength)
+        new Uint8Array(buf).set(bytes)
+        const blob = new Blob([buf], { type: 'model/gltf-binary' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = 'mutinybim-scene.glb'
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+      })
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : 'GLB export failed.')
+      })
+      .finally(() => setExportingGlb(false))
+  }, [viewer, exportingGlb])
   const [activeScalarHeatmap, setActiveScalarHeatmap] = useState<Parameters<ModelViewer3D['setScalarHeatmap']>[0]>(null)
   const setViewerScalarHeatmap = useCallback(
     (overlay: Parameters<ModelViewer3D['setScalarHeatmap']>[0]) => {
@@ -371,6 +498,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const mutinyTheme = useMutinyTheme()
   const presentation = useMutinyPresentation()
   const bimRoot = useMutinyPortalContainer()
+  const surfaceRef = useRef<HTMLDivElement>(null)
   const { active: fullscreen } = useFullscreen(bimRoot)
   const viewerColorsRef = useRef(mutinyTheme.viewer)
   const [levelElevations, setLevelElevations] = useState<Record<string, number>>({})
@@ -396,8 +524,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     }
   }, [addOnsReady])
   const [references, setReferences] = useState<(LoadedReference & { bytes: number })[]>([])
-  /** The free 3D model's phase, filter and group visibility (this tab only; saved views keep their own). */
-  const [freeDisplay, setFreeDisplay] = useState<DisplayContext>({})
+  const [loadingReferenceIds, setLoadingReferenceIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [loadingReferenceLabel, setLoadingReferenceLabel] = useState<string | null>(null)
+  const [restoredOpenScope, setRestoredOpenScope] = useState<string | null>(null)
+  const [openedFromTreeDone, setOpenedFromTreeDone] = useState<string | null>(null)
+  /** The free 3D model's phase, filter and group visibility (this tab only; saved views keep their own). Defaults to Show complete so multi-phase models open solid rather than halftoned. */
+  const [freeDisplay, setFreeDisplay] = useState<DisplayContext>({ phaseFilterId: 'pf-complete' })
+  /** 4D playback: the planned day the live model shows (Manage, then Play 4D schedule); null when playback is closed. */
+  const [playback, setPlayback] = useState<{ scope: string; date: string; followPhase: boolean } | null>(null)
+  // Start with the same visible geometry the first view will show, even on reconnect.
+  const freeDisplayRef = useRef(freeDisplay)
+  freeDisplayRef.current = freeDisplay
   const [organizationDialog, setOrganizationDialog] = useState<'groups' | 'phases' | 'filters' | 'stages' | 'addons' | 'codes' | 'message-units' | null>(null)
   const [coordinationOpen, setCoordinationOpen] = useState(false)
   /** Tag styles open: on which style, previewed on which element. */
@@ -409,6 +546,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [save, setSave] = useState<SaveState>({ pending: 0, retrying: 0, message: null })
   const [people, setPeople] = useState<ReadonlyMap<string, Presence>>(new Map())
   const [selection, setSelection] = useState<Selection | null>(null)
+  const [privatePartPositionPreview, setPrivatePartPositionPreview] = useState<PrivatePartPositionPreview | null>(null)
   /** The open model as the session last showed it (drag preview included), for every panel through selectors. */
   const [modelStore] = useState(() => new ModelStore())
   /** The session's committed view (no drag preview): the part and run properties in the Inspector read it. */
@@ -429,6 +567,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [chromeSelector] = useState(createSurfaceChromeSelector)
   const model = useModelSelector(modelStore, chromeSelector)
   const printBlackOnly = useModelSelector(modelStore, printBlackOnlySelector)
+  const unitSystem = useModelSelector(modelStore, selectUnitSystem)
   /** The newest model, for handlers and effects; reading it never re-renders the surface. */
   const currentModel = useCallback((): ModelState | null => modelStore.getSnapshot().model, [modelStore])
   const selectedIds = useMemo<readonly string[]>(() => (selection?.kind === 'authored' ? [selection.element.id] : selection?.kind === 'group' ? selection.ids : []), [selection])
@@ -456,6 +595,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setQuestionFocus({ questionId })
     setCoordinationOpen(true)
   }, [])
+  const closeCoordination = useCallback(() => {
+    setCoordinationOpen(false)
+    setQuestionFocus(null)
+  }, [])
   /** One loads engine per open model, advanced from each edit (k2-loads). */
   const [loadsLayer] = useState(() => new LoadsLayer())
   const [sectionOn, setSectionOn] = useState(false)
@@ -466,8 +609,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [statsFeed] = useState(() => new ViewerStatsFeed())
   const [dragHint, setDragHint] = useState<string | null>(null)
   const [referenceList, setReferenceList] = useState<ReferenceInfo[] | null>(null)
+  const currentReferences = useMemo(() => referenceList ?? config?.references ?? [], [referenceList, config?.references])
+  const projectReferenceIds = useMemo(() => currentReferences.map((r) => r.id), [currentReferences])
   const [linkOpen, setLinkOpen] = useState(false)
   const [connectAgentOpen, setConnectAgentOpen] = useState(false)
+  const [assistantSelection, setAssistantSelection] = useState<AssistantSelectionContext | null>(null)
   const [canLink, setCanLink] = useState(false)
   const [unplaced, setUnplaced] = useState<ReadonlyMap<string, UnplacedState>>(new Map())
   const [tool, setTool] = useState<BuildingModelTool>('select')
@@ -475,6 +621,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [placeLevel, setPlaceLevel] = useState<string | null>(null)
   /** The sheet a view was opened from by double-clicking it there (the way back). */
   const [returnSheet, setReturnSheet] = useState<string | null>(null)
+  const [redlineReview, setRedlineReview] = useState<RedlineReviewRequest | null>(null)
+  /** Active 3D Focus / X-Ray isolation state (dimming non-focused model geometry while framing target elements). */
+  const [focusIsolation, setFocusIsolation] = useState<{
+    readonly ids: readonly string[]
+    readonly label: string
+    readonly returnTo?: { readonly kind: 'hub'; readonly section: ProjectHubSection; readonly recordId?: string } | { readonly kind: 'sheet'; readonly sheetId: string }
+  } | null>(null)
+  /** Highlighted record id inside Project Hub when navigated from a drawing sheet's coordination strip. */
+  const [hubFocusRecordId, setHubFocusRecordId] = useState<string | null>(null)
   /** The plan or section opened for editing in place on the open sheet (double-click), null when none. */
   const [sheetModelView, setSheetModelView] = useState<string | null>(null)
   /** That view's screen ↔ plan points through the sheet's paper, when it is a floor or ceiling plan (plan tools draw in it). */
@@ -494,11 +649,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [newSystemId, setNewSystemId] = useState(() => newElementId('sys'))
   const [routePoints, setRoutePoints] = useState(0)
   const [toolHint, setToolHint] = useState<string | null>(null)
+  const hintRef = useHintRef(toolHint)
   /** The last refusal, so the hint line shows it in the warning tone while it is still the hint. */
   const [refusal, setRefusal] = useState<string | null>(null)
   const [provenanceBlocked, setProvenanceBlocked] = useState<ProvenanceBlockedEdit | null>(null)
   /** The origin marker (Show origin & axes), which point it sits on, and Move origin. */
-  const [showOrigin, setShowOrigin] = useState(true)
+  const [showOrigin, setShowOrigin] = useState(false)
   const [originPoint, setOriginPoint] = useState<OriginPoint>('project_base_point')
   const [movingOrigin, setMovingOrigin] = useState(false)
   /** How the last origin move applied (this session); the next move offers it first. */
@@ -518,14 +674,27 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const [routeChecks, setRouteChecks] = useState<readonly RouteCheck[]>([])
   const [routeTickMarks, setRouteTickMarks] = useState<Pick<LivePlanRouteTicksProps, 'ticks' | 'pieces'> | null>(null)
   const [planeDialogOpen, setPlaneDialogOpen] = useState(false)
-  const [showLevels, setShowLevels] = useState(true)
+  const [showLevels, setShowLevels] = useState(false)
   /** Bumped by the ribbon's Edit type, so the part's properties open the type editor. */
   const [editTypeRequest, setEditTypeRequest] = useState(0)
   /** The part editor; `spot`: Model in place, whose first save also places the part there. */
-  const [partEditor, setPartEditor] = useState<{ definition: PartTypeDefinition | null; projectDefinition?: PartTypeDefinition; spot?: InPlaceSpot | null } | null>(null)
-  const editProjectPart = (definition: PartTypeDefinition) => setPartEditor({
-    definition, projectDefinition: sessionRef.current?.partFamilyForEditing(definition) ?? definition,
-  })
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [partEditor, setPartEditor] = useState<{ definition: PartTypeDefinition | null; projectDefinition?: PartTypeDefinition; freshCopy?: boolean; sketchAction?: CatalogSketchAction; spot?: InPlaceSpot | null } | null>(null)
+  const [shapeEditor,setShapeEditor] = useState<{ entry: CatalogEntry; partId?: string } | null>(null)
+  const partPage = libraryOpen || partEditor !== null || shapeEditor !== null
+  function browseLibrary(section: LibrarySection) {
+    setLibrarySection(section)
+    setLibraryOpen(true)
+  }
+  const editProjectPart = (definition: PartTypeDefinition) => {
+    if (!definition.model && selection?.kind === 'authored' && selection.element.kind === 'part') {
+      const part = selection.element
+      const entry = sessionRef.current?.partCatalog().find(t => t.typeId === part.typeId)
+      if (entry && canEdit) setShapeEditor({ entry, partId: part.id })
+      return
+    }
+    setPartEditor({ definition, projectDefinition: sessionRef.current?.partFamilyForEditing(definition) ?? definition })
+  }
   /** Model in place is waiting for the click that says where the part goes. */
   const [inPlacePick, setInPlacePick] = useState(false)
   const movingRef = useRef(false)
@@ -653,12 +822,32 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         setRouteTickMarks(checks.length > 0 ? { ticks: session.routeTicks(), pieces: session.routeTickPieces() } : null)
       },
       onViewerError: setViewerError,
-    }, getAccessToken, referencesPort, hostCapabilities)
+      onReferenceLoading: (ids, label) => {
+        setLoadingReferenceIds(ids)
+        setLoadingReferenceLabel(label)
+      },
+    }, getAccessToken, referencesPort, hostCapabilities, { dracoDecoderPath, ktx2TranscoderPath }, (fileId, signal) => readProjectPicture(picturesPort, projectId, fileId, signal))
     session.setViewerColors(viewerColorsRef.current)
+    session.setDisplayContext(freeDisplayRef.current)
     sessionRef.current = session
     sessionChromeStore.setSource(session)
+    const { initialView: startView, openViewId: startOpenViewId } = initialOpenRef.current
+    // A branch switch reopens the session while the person stays on whatever they had open; reuse that.
+    const current = currentOpenRef.current
+    const savedInitial = current ?? (startOpenViewId
+      ? null
+      : readLastOpenItem({ projectId, modelId: openConfig.authority?.modelId ?? null, userId }))
+    const deferReferences = current
+      ? current.kind === 'sheet' || current.kind === 'hub' || (current.kind === 'view' && openViewTypeRef.current !== 'three_d')
+      : startView === 'sheet' ||
+        Boolean(startOpenViewId) ||
+        (startView !== 'plan' && (savedInitial?.kind === 'sheet' || savedInitial?.kind === 'hub' || savedInitial?.kind === 'view'))
     session
-      .open(openConfig)
+      .open({
+        ...openConfig,
+        ...(deferReferences ? { deferReferences: true } : {}),
+        ...(visibleReferenceIdsRef.current !== null ? { visibleReferenceIds: visibleReferenceIdsRef.current } : {}),
+      })
       .then(() => setViewer(session.viewer))
       .catch((err: unknown) => {
         console.error('[BuildingModelSurface] model open failed', err)
@@ -670,9 +859,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       sessionRef.current = null
       sessionChromeStore.setSource(null)
       setViewer(null)
+      setLoadingReferenceIds(new Set())
+      setLoadingReferenceLabel(null)
       measureStore.publish(null, null)
     }
-  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, hostCapabilities])
+  }, [openConfig, addOnsReady, actor, statsFeed, autoSize, loadsLayer, modelStore, viewStore, measureStore, sessionChromeStore, getAccessToken, referencesPort, picturesPort, hostCapabilities, dracoDecoderPath, ktx2TranscoderPath, projectId, userId])
 
   // Route checks read the firm's and the project's design limits (clearances); until they load, the add-ons' defaults.
   useEffect(() => {
@@ -693,18 +884,30 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [live, projectId, firmLibraryPort])
 
   /** A linked model became ready, switched version, moved or was unlinked: update the 3D view in place. */
+  const refreshRequest = useRef(0)
+  const [referenceGeneration, setReferenceGeneration] = useState(0)
   const refreshReferences = useCallback(() => {
+    // Withdraw old evidence before awaiting config. Same-URL replacements and
+    // placement changes still require a new coordination read.
+    const request = ++refreshRequest.current
+    setLinkedReferenceLoading()
     openModelConfig(projectId, { fresh: true })
       .then(async (body: unknown) => {
         if (!isSurfaceConfig(body)) throw new Error('The model service sent an unexpected answer.')
+        if (request !== refreshRequest.current) return
+        if (!body.references.length) clearLinkedReference()
+        setReferenceGeneration(request)
         setReferenceList(body.references)
         await sessionRef.current?.syncReferences(body.references)
       })
       .catch((err: unknown) => {
+        if (request !== refreshRequest.current) return
+        setLinkedReferenceError('The linked model changed. Reload to check its geometry.')
         console.error('[BuildingModelSurface] reference refresh failed', err)
         toast.error("The linked models changed, but the 3D view couldn't update. Reload the page to see them.")
       })
   }, [projectId, openModelConfig])
+  useEffect(() => () => { refreshRequest.current++ }, [projectId])
 
   /** Views, sheets and what is placed on them: unchanged (same object) while an edit touches no document. */
   const documentsModel = useDocumentsModel(modelStore)
@@ -715,24 +918,94 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** The open view or sheet was removed (by someone else, or deleted here): show the 3D model; undo brings it back open. */
   const vanished = index !== null && ((requested.kind === 'view' && !requestedView) || (requested.kind === 'sheet' && !requestedSheet))
   const open: OpenItem = useMemo(() => (vanished ? { kind: 'model', mode: '3d' } : requested), [vanished, requested])
+  useEffect(() => {
+    currentOpenRef.current = open
+  }, [open])
   /** The drawing a click just asked for. Effects read this, because `open` is still the previous one until the next render. */
   const shownRef = useRef(open)
   shownRef.current = open
   const openView = vanished ? null : requestedView
+  openViewTypeRef.current = openView?.viewType ?? null
+  const renderExport = useRenderExportController(viewer, model, openView?.name, pageBranch ? undefined : host.data.saveRender)
   const openSheet = vanished ? null : requestedSheet
-  const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel)
-  const [figureDialog, setFigureDialog] = useState<'chart' | 'picture' | null>(null)
+  const openViewAtmosphere = useMemo(() => {
+    if (!model || !openView || openView.viewType !== 'three_d') return undefined
+    return resolveViewProps(model.elements, openView).props.atmosphere
+  }, [model, openView])
+  const viewLight = useViewLight(viewer, openView?.id, openViewAtmosphere)
+  const sheetImages = useSheetImagesFrom(host.data.sheetImages, projectId, documentsModel, host.data.drawingFiles)
+  const [figureDialog, setFigureDialog] = useState<'chart' | 'picture' | 'pdf' | null>(null)
+  const [contentLibraryDialog, setContentLibraryDialog] = useState(false)
   const [calcDialog, setCalcDialog] = useState(false)
   const [placedFigure, setPlacedFigure] = useState<{ readonly id: string } | null>(null)
   // Detail views are only a drawing; ALL schedule views (scheduleV2, legacy list schedules, and form schedules such as panel / gas / lighting controls) open directly in the unified interactive schedule viewer unless the user switches to Print Preview (`viewDisplay === 'drawing'`).
-  const showDrawing = open.kind === 'sheet' || (openView !== null && (openView.viewType === 'detail' || viewDisplay === 'drawing'))
+  const showDrawing = open.kind === 'sheet' || (openView !== null && (isDrawingOnlyView(openView) || viewDisplay === 'drawing'))
   /** A schedule view on its live side opens as the editable grid. */
   const scheduleGridOpen = openView !== null && openView.viewType === 'schedule' && !showDrawing
+  const savedInitialItem = useMemo(
+    () =>
+      !openViewId && initialView !== 'plan'
+        ? readLastOpenItem({ projectId, modelId: config?.authority?.modelId ?? null, userId })
+        : null,
+    [openViewId, initialView, projectId, config?.authority?.modelId, userId],
+  )
+  const openScopeKey = `${projectId}:${config?.authority?.modelId ?? 'default'}`
+  const awaitingSavedRestore =
+    !openViewId &&
+    initialView !== 'plan' &&
+    (initialView === 'sheet' ||
+      savedInitialItem?.kind === 'sheet' ||
+      savedInitialItem?.kind === 'hub' ||
+      savedInitialItem?.kind === 'view') &&
+    (index === null || restoredOpenScope !== openScopeKey)
+  const awaitingTreeViewOpen =
+    Boolean(openViewId) &&
+    openedFromTreeDone !== openViewId &&
+    (index === null || index.views.some((v) => v.id === openViewId))
+  const awaitingInitialViewRestore = awaitingSavedRestore || awaitingTreeViewOpen
   useEffect(() => {
-    viewer?.setPaused(showDrawing || scheduleGridOpen)
-  }, [viewer, showDrawing, scheduleGridOpen])
+    // The hub and part workspace also cover the project renderer completely.
+    const is2d = showDrawing || scheduleGridOpen || open.kind === 'hub'
+    const session = sessionRef.current
+    if (!session) return
+    session.setCanvasCovered(is2d || partPage)
+    session.set2dDrawingActive(is2d)
+    if (!is2d) {
+      if (awaitingInitialViewRestore) return
+      void session.resume3dReferences().catch((err: unknown) => {
+        console.error('[BuildingModelSurface] resuming linked 3D models failed', err)
+      })
+      return
+    }
+    session.abortInFlightReferences()
+    // Park linked 3D Fragments models after the tier's idle window on pure 2D sheet/schedule views (15 s constrained / 60 s standard / 180 s workstation).
+    const suspendDelayMs = getDeviceBudgets().idle3dSuspendMs
+    const timer = setTimeout(() => {
+      void session.suspend3dReferences().catch((err: unknown) => {
+        console.error('[BuildingModelSurface] suspending linked 3D models failed', err)
+      })
+    }, suspendDelayMs)
+    return () => clearTimeout(timer)
+  }, [viewer, showDrawing, scheduleGridOpen, open.kind, awaitingInitialViewRestore, partPage])
+
+  // Live heap-pressure watchdog: on Chromium browsers exposing performance.memory, proactively prune
+  // cached 2D backgrounds and suspend idle 3D references before the renderer hits Chrome's OOM ceiling.
+  useEffect(() => {
+    const check = () => {
+      const heap = currentHeapUtilization()
+      if (!heap) return
+      const budgets = getDeviceBudgets()
+      if (heap.ratio < budgets.heapPressureThreshold) return
+      pruneViewBackgroundCache()
+      if (showDrawing || scheduleGridOpen) {
+        void sessionRef.current?.suspend3dReferences().catch(() => {})
+      }
+    }
+    const timer = setInterval(check, 10_000)
+    return () => clearInterval(timer)
+  }, [showDrawing, scheduleGridOpen])
   /** A saved view with a live model is showing its drawing: the model tools switch it to the live model. */
-  const liveViewOnDrawing = openView !== null && openView.viewType !== 'detail' && showDrawing
+  const liveViewOnDrawing = openView !== null && !isDrawingOnlyView(openView) && showDrawing
   const planOpen = openView !== null && (openView.viewType === 'floor_plan' || openView.viewType === 'ceiling_plan') && viewDisplay === 'model'
   /** Views drawn on screen as they print: every view on the open sheet, or the open view's drawing. */
   const drawingViews = useMemo(() => {
@@ -742,18 +1015,69 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [documentsModel, openSheet, openView, showDrawing])
   /** The model's levels: a plan's linked background follows the linked level a person chose for its level. */
   const backgroundLevels = useMemo(() => (documentsModel ? modelLevels(documentsModel) : []), [documentsModel])
-  const { backgrounds, states: backgroundStates } = useViewBackgroundsFrom(host.data.viewBackgrounds, projectId, drawingViews, backgroundLevels)
+  const backgroundCutContext = useMemo(
+    () => ({
+      elements: documentsModel?.elements, projectReferenceIds,
+      referenceRevision: JSON.stringify(currentReferences.map(r => [r.id, r.url, r.ifcPlacement, r.discipline])),
+    }),
+    [documentsModel?.elements, projectReferenceIds, currentReferences],
+  )
+  const { backgrounds, states: backgroundStates } = useViewBackgroundsFrom(
+    host.data.viewBackgrounds,
+    projectId,
+    drawingViews,
+    backgroundLevels,
+    backgroundCutContext,
+  )
+  /** Active sheet/view cuts always take priority over idle background warming so multi-viewport sheets never starve. */
+  const activeBackgroundsLoading = Object.values(backgroundStates).some((s) => s.state === 'loading' || s.state === 'updating')
   /** Every plan and section, so opening a sheet draws the architect's background from this tab. */
   const warmViews = useMemo(() => (documentsModel ? elementsOfKind(documentsModel.elements, 'view') : []), [documentsModel])
-  useWarmViewBackgroundsFrom(host.data.viewBackgrounds, projectId, warmViews, (referenceList ?? config?.references ?? []).length > 0, backgroundLevels)
+  useWarmViewBackgroundsFrom(
+    host.data.viewBackgrounds,
+    projectId,
+    warmViews,
+    currentReferences.length > 0 && !activeBackgroundsLoading,
+    backgroundLevels,
+    backgroundCutContext,
+  )
   const drawingSection = verticalViewTool !== null && planOpen
   /** A 3D camera (the free model, a 3D view or a section's live model) fills the canvas. */
-  const live3dOpen = !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
+  const live3dOpen = open.kind !== 'hub' && !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
+  const authorityModelId = config?.authority?.modelId ?? null
+  const [reviewDrawer, setReviewDrawer] = useState<'none' | 'branch_diff' | 'proposals'>('none')
+  const [reviewRailExpandNonce, setReviewRailExpandNonce] = useState(0)
+  const [sheetDiffHost, setSheetDiffHost] = useState<HTMLDivElement | null>(null)
+  const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
+  const [pinnedComparison, setPinnedComparison] = useState<PinnedBranchComparison | null>(null)
+  const [compareBranchSeed, setCompareBranchSeed] = useState<string | null>(null)
+  const assistantScope = JSON.stringify([projectId, hostCapabilities.agentProjectId, authorityModelId, pageBranch, userId])
+  const proposalQueue = useAgentProposalQueue(authorityModelId, Boolean(host.capabilities.devProposalQueue), assistantScope)
+  useLayoutEffect(() => {
+    setAssistantSelection(null)
+    setSelection(null)
+  }, [assistantScope])
+  const pendingMergeApprovals = usePendingMergeApprovals(projectId, Boolean(authorityModelId))
+  const lastAnnouncedApprovalCountRef = useRef(0)
+  useEffect(() => {
+    if (pendingMergeApprovals.count > lastAnnouncedApprovalCountRef.current) {
+      const n = pendingMergeApprovals.count
+      toast.info(`${n} merge approval${n === 1 ? '' : 's'} waiting for you`, {
+        action: {
+          label: 'Open approvals',
+          onClick: () => setCoordinationOpen(true),
+        },
+      })
+    }
+    lastAnnouncedApprovalCountRef.current = pendingMergeApprovals.count
+  }, [pendingMergeApprovals.count])
+  const reviewRailActive = !!publishedReview || !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
-  const propertiesOpen = selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
+  const gameWalking = useWalking(viewer)
+  const propertiesOpen = !gameWalking && (reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null))
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
   // A saved 3D view keeps its projection; the free model and sections use this tab's choice.
-  const viewItemKey = open.kind === 'model' ? null : `${open.kind}:${open.id}`
+  const viewItemKey = open.kind === 'model' || open.kind === 'hub' ? null : `${open.kind}:${open.id}`
   const savedProjection: Projection | null = openView?.viewType === 'three_d' ? (openView.props?.projection ?? 'perspective') : null
   const projection: Projection = (projectionLook && projectionLook.key === viewItemKey ? projectionLook.value : null) ?? savedProjection ?? freeProjection
 
@@ -799,9 +1123,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   useEffect(() => {
     latest.current = { openView, level, elevationOf, cameraFor: cameraMemory.cameraFor }
   })
-  const openKey = open.kind === 'model' ? `model:${open.mode}` : `${open.kind}:${open.id}:${openView?.version ?? 0}`
+  const openKey = open.kind === 'model' ? `model:${open.mode}` : open.kind === 'hub' ? `hub:${open.section}` : `${open.kind}:${open.id}:${openView?.version ?? 0}`
+  const travelViewOpen = livePlanOpen || (live3dOpen && !scheduleGridOpen)
+  const privatePositionTargetKey = `${openKey}:${viewDisplay}:${sheetModelView ?? ''}`
+  const previewPositionForDrawing = useCallback((partId: string, preview: PartPositionPreview | null) => {
+    setPrivatePartPositionPreview((current) => preview
+      ? { partId, preview, targetKey: privatePositionTargetKey }
+      : current?.partId === partId && current.targetKey === privatePositionTargetKey ? null : current)
+  }, [privatePositionTargetKey])
+  const drawingPositionPreview = privatePartPositionPreviewFor(privatePartPositionPreview, privatePositionTargetKey)
   // Switching projection keeps the picture, so saving it on the view must not re-frame the camera to the crop box.
-  const cameraKey = open.kind === 'model' || !openView ? openKey : `${open.kind}:${open.id}:${framingSignature(openView)}`
+  const cameraKey = open.kind === 'model' || open.kind === 'hub' || !openView ? openKey : `${open.kind}:${open.id}:${framingSignature(openView)}`
 
   // Before the camera effect, so a saved orthographic view opens orthographic.
   useEffect(() => {
@@ -814,78 +1146,110 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const topDownPlan = useRef(new TopDownPlanMemory())
   // A settle while a placement is still running says where the camera was, not where this person is.
   const cameraPlacing = useRef(new CameraPlacement())
+  const [witness, setWitness] = useState<string | null>(null)
+  useEffect(() => {
+    if (!viewer || !live3dOpen || !witness) return
+    viewer.setXrayOverlay(witness)
+    return () => viewer.setXrayOverlay(null)
+  }, [viewer, live3dOpen, witness])
+  const pendingInspection = useRef<SampledCameraPose | null>(null)
+  const publicationPreview = publishedReview?.publicationPreview ? publishedReview : null
+  const [previewCanvas, setPreviewCanvas] = useState<{ review: PublishedModelReview; viewer: ModelViewer3D } | null>(null)
   // Read before the canvas resizes under the drawing and the viewer re-fits the plan beneath it.
   useLayoutEffect(() => {
     if (viewer && showDrawing && shownCamera.current?.viewer === viewer) topDownPlan.current.coveredByDrawing(viewer, shownCamera.current.key)
   }, [viewer, showDrawing])
   // The camera follows what is open; drawings are drawn by the sheet engine instead.
   useEffect(() => {
+    setPreviewCanvas(null)
+    if (cameraKey !== 'model:3d' || showDrawing) pendingInspection.current = null
     if (!viewer || showDrawing) return
-    const returning = shownCamera.current?.viewer === viewer && shownCamera.current.key === cameraKey
+    const previousKey = shownCamera.current?.viewer === viewer ? shownCamera.current.key : null
+    const returning = previousKey === cameraKey
     if (shownCamera.current?.viewer === viewer) topDownPlan.current.switching(viewer, shownCamera.current.key, cameraKey)
     shownCamera.current = { viewer, key: cameraKey }
-    let cancelled = false
     const { openView: view, level: levelFilter, elevationOf: elevation, cameraFor } = latest.current
     const current = currentModel()
+    const placement = cameraPlacing.current.startView()
     const run = async () => {
       if (cameraKey.startsWith('model:')) {
         const planCamera = topDownPlan.current.cameraFor(viewer, cameraKey)
+        placement.beginMove()
         await openWholeModel(viewer, cameraKey === 'model:plan' ? 'plan' : '3d', levelFilter, { frame: !returning, planCamera })
         // The model's own 3D reopens where this person left it.
-        const left = cameraKey === 'model:3d' ? cameraFor(FREE_3D_KEY) : undefined
-        if (left && !cancelled) await viewer.setCamera3d(left)
+        if (cameraKey !== 'model:3d' || placement.cancelled) return
+        // Let the publication overlay frame its own bounds after the mode switch.
+        // Restoring a saved camera or fitting the site can hide a proposed addition.
+        if (publicationPreview) {
+          setPreviewCanvas({ review: publicationPreview, viewer })
+          return
+        }
+        // A check opened from plan owns the first shot after the mode switch.
+        // Restoring the previous camera or fitting the site would erase it.
+        if (pendingInspection.current) {
+          const pose = pendingInspection.current
+          pendingInspection.current = null
+          await viewer.previewCameraPose(pose)
+          if (!placement.cancelled) cameraPlacing.current.didFitFree3d(viewer)
+          return
+        }
+        const left = cameraFor(FREE_3D_KEY)
+        const fit = cameraPlacing.current.openFree3d(viewer, previousKey, Boolean(left))
+        if (left) await viewer.setCamera3d(left)
+        else if (fit) {
+          const session = sessionRef.current
+          if (session?.viewer !== viewer) return
+          const applied = await session.frameWork(() => !placement.cancelled && sessionRef.current === session && shownRef.current.kind === 'model' && shownRef.current.mode === '3d')
+          if (applied) cameraPlacing.current.didFitFree3d(viewer)
+        }
         return
       }
       if (!view || !current) return
+      // Saved plans need native solids to set their cut. Keep that geometry
+      // out of the editor shell and ignore a late import after a tab change.
+      const { livePlanCutMm, liveView } = await import('@permitzip/bim-viewer-3d/light')
+      if (placement.cancelled) return
       const props = view.props ?? {}
       // The same levels and floor the view's drawing uses, so what prints is what you edit.
       const shown = liveView(current, view)
       const floor = shown.floorMm ?? (await elevation(props.level))
-      if (cancelled) return
+      if (placement.cancelled) return
+      placement.beginMove()
       viewer.setAuthoredLevels(shown.levels)
       if (view.viewType === 'floor_plan' || view.viewType === 'ceiling_plan') {
         await viewer.setVerticalSection(null)
-        if (cancelled) return
+        if (placement.cancelled) return
         await viewer.isolateLevel(props.level ?? null)
-        if (cancelled) return
+        if (placement.cancelled) return
         const cut = livePlanCutMm(current, view, floor)
         viewer.setMode('plan', cut)
         viewer.setPlanCut(cut)
         await viewer.framePlanRect(view.cropMin, view.cropMax, { animate: false })
         // Crop view on: the live model is cut at the crop box too, as it prints.
-        if (!cancelled) viewer.setPlanCrop(props.cropView === false ? null : { min: view.cropMin, max: view.cropMax })
+        if (!placement.cancelled) viewer.setPlanCrop(props.cropView === false ? null : { min: view.cropMin, max: view.cropMax })
       } else if ((view.viewType === 'section' || view.viewType === 'elevation') && props.section) {
         await viewer.isolateLevel(null)
-        if (cancelled) return
+        if (placement.cancelled) return
         await viewer.setVerticalSection({ ...props.section, eyeElevationMm: floor + 1600 })
       } else if (view.viewType === 'three_d') {
-        await viewer.setVerticalSection(null)
-        if (cancelled) return
-        viewer.setMode('3d')
-        viewer.setPlanCrop(null)
-        await viewer.isolateLevel(props.level ?? null)
-        if (cancelled) return
         // The 3D crop box itself is applied by useCrop3d.
         // Where this person left this view last, else the view's own camera (what prints).
-        const camera = cameraFor(view.id) ?? viewCamera3d(current, view)
-        if (camera) await viewer.setCamera3d(camera)
-        else await viewer.framePlanRect(view.cropMin, view.cropMax)
+        await place3dView(viewer, current, view, { levels: shown.levels, camera: cameraFor(view.id), cancelled: () => placement.cancelled })
+        if (!placement.cancelled && startsGameWalk(view)) {
+          viewer.setGameWalk?.(true)
+        }
       }
     }
-    const placementToken = cameraPlacing.current.start()
     void run().catch((err: unknown) => {
+      if (placement.cancelled) return
       console.error('[BuildingModelSurface] opening the view in the canvas failed', { cameraKey, err })
       toast.error("The view couldn't be shown in the canvas. Its printed drawing is still available.")
-    }).finally(() => {
-      cameraPlacing.current.finish(placementToken)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [cameraKey, showDrawing, viewer, currentModel, cameraMemory.loaded])
+    }).finally(placement.finish)
+    return placement.cancel
+  }, [cameraKey, showDrawing, viewer, currentModel, cameraMemory.loaded, publicationPreview])
 
   // Remember where this person is in a 3D view each time the camera rests (saved per person, per view, in the database).
-  const cameraRememberKey = cameraMemoryKey(open, openView, showDrawing)
+  const cameraRememberKey = redlineReview || publicationPreview ? null : cameraMemoryKey(open, openView, showDrawing)
   const rememberCamera = cameraMemory.remember
   useEffect(() => {
     if (!viewer || !cameraRememberKey || !cameraMemory.loaded) return
@@ -903,17 +1267,55 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // A walk shows its keys while it holds, however it started (the toolbar's Walk button or W); they leave with it.
   useEffect(() => {
     if (!viewer) return
-    return viewer.onWalkChange((walking) => setToolHint((hint) => (walking ? WALKING_HINT : hint === WALKING_HINT ? null : hint)))
+    const GAME_WALK_HINT = `Game Walk — ${GAME_WALK_HELP.move} move · Click viewport for mouse look · ${GAME_WALK_HELP.sprint} sprint · ${GAME_WALK_HELP.crouch} crouch · Esc exit`
+    const offWalk = viewer.onWalkChange((walking) => setToolHint((hint) => (walking ? WALKING_HINT : hint === WALKING_HINT ? null : hint)))
+    const offGameWalk = viewer.onGameWalkChange((active) => setToolHint((hint) => (active ? GAME_WALK_HINT : hint === GAME_WALK_HINT ? null : hint)))
+    return () => {
+      offWalk()
+      offGameWalk()
+    }
   }, [viewer])
 
-  // An open plan or 3D view shows the live model in the visual style it sets; otherwise shaded with edges, as before.
-  const liveStyle = openView && !showDrawing ? openView.props?.visualStyle ?? 'shaded_edges' : 'shaded_edges'
+  // Live 3D visual style: open view's style (if any), or the user's quick-toggle on the free 3D model tab.
+  const [freeVisualStyle, setFreeVisualStyle] = useState<'shaded_edges' | 'realistic'>('shaded_edges')
+  const liveStyle = openView && !showDrawing ? openView.props?.visualStyle ?? 'shaded_edges' : freeVisualStyle
   useEffect(() => {
     viewer?.setVisualStyle(liveStyle)
   }, [viewer, liveStyle])
 
+  // Nothing the editor had half done stays over a walk.
+  useEffect(() => {
+    if (!gameWalking) return
+    sessionRef.current?.clearHover()
+    setToolHint(null)
+  }, [gameWalking])
+
+  const saved3dViews = useMemo(() => {
+    if (!model) return []
+    const views = documentIndex(model).views
+      .filter((v) => v.viewType === 'three_d')
+      .map((v) => ({ id: v.id, name: v.name, realistic: v.props?.visualStyle === 'realistic' }))
+    // Walkthroughs & realistic views first so they are one click away in the 3D orientation menu.
+    return views.sort((a, b) => {
+      const aWalk = a.name.toLowerCase().includes('walkthrough') ? 0 : a.realistic ? 1 : 2
+      const bWalk = b.name.toLowerCase().includes('walkthrough') ? 0 : b.realistic ? 1 : 2
+      return aWalk - bWalk || a.name.localeCompare(b.name)
+    })
+  }, [model])
+
   // The live model draws by the open view's phase, phase filter and groups (or the free model's own choices).
-  const displayContext = useMemo<DisplayContext>(() => (openView ? displayContextOf(openView) : freeDisplay), [openView, freeDisplay])
+  // 4D playback narrows the live model only, on top of the view's own choices; drawings never read it.
+  const playbackScope = (key: string) => JSON.stringify([projectId, pageBranch, key])
+  // A saved view's version changes when its visibility or projection changes.
+  const scope = playbackScope(showDrawing ? 'drawing' : openItemKey(open))
+  const frame = playback?.scope === scope ? playback : null
+  useEffect(() => {
+    if (playback && !frame) setPlayback(null)
+  }, [playback, frame])
+  const displayContext = useMemo<DisplayContext>(() => {
+    const base = openView ? displayContextOf(openView) : freeDisplay
+    return frame ? { ...base, plannedDate: frame.date, followPlannedPhase: frame.followPhase } : base
+  }, [openView, freeDisplay, frame])
   useEffect(() => {
     sessionRef.current?.setDisplayContext(displayContext)
   }, [viewer, displayContext])
@@ -928,22 +1330,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (modelOpen) void sessionRef.current?.viewer?.isolateLevel(level === 'all' ? null : level)
   }, [level, modelOpen])
 
-  useEffect(() => {
-    const viewer = sessionRef.current?.viewer
-    if (!viewer) return
-    if (!sectionOn) {
-      viewer.setSectionBox(null)
-      return
-    }
-    // Lift the roof off: cut just above the new ductwork (or one storey up) around the work area.
-    void viewer.workBox().then((box) => {
-      const work = viewer.authoredBox()
-      const cut = box.clone()
-      cut.max.y = work.isEmpty() ? box.min.y + 3.6 : work.max.y + 0.9
-      viewer.setSectionBox(cut)
-      void viewer.frame(cut)
-    })
-  }, [sectionOn])
+  useRoofOff(sessionRef, sectionOn, setSectionOn)
 
   const referenceLevels = useMemo(() => {
     const names = new Set<string>()
@@ -981,32 +1368,90 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   // Branches, versions, responsibilities, merges and change orders (round 8b) ride the same model socket.
   const syncChannel = sessionChrome.channel
   const socketLive = connection === 'live' || connection === 'degraded'
-  const authorityModelId = config?.authority?.modelId ?? null
   const readConfirmedHead = useCallback((channel: BranchChannel) => {
     const session = sessionRef.current
     return session?.syncChannel() === channel ? session.confirmedModel() : null
   }, [])
+  const assistantProjectId = hostCapabilities.agentProjectId ?? projectId
+  const activeDraft = assistantSelection && sameAssistantTarget(assistantSelection, assistantProjectId, authorityModelId, open, selectedIds)
+  useLayoutEffect(() => {
+    if (assistantSelection && !activeDraft) setAssistantSelection(null)
+  }, [assistantSelection, activeDraft])
+  const assistantViewBlocked = !socketLive || !authorityModelId ? 'Wait for the model to connect before attaching a selection.' : save.pending > 0 ? 'Wait for your edits to finish saving before attaching a selection.' : null
+  const assistantSelectionBlocked = selectedIds.length > ASSISTANT_SELECTION_MAX
+    ? `Select at most ${ASSISTANT_SELECTION_MAX} model elements to attach.`
+    : assistantViewBlocked
+  const openAssistantSelection = () => {
+    const session = sessionRef.current
+    const shown = session?.confirmedModel()
+    if (!shown || !authorityModelId || assistantSelectionBlocked || (session?.syncChannel()?.pendingCount() ?? 0) > 0) {
+      toast.error(assistantSelectionBlocked ?? 'Wait for the model and your edits to finish saving, then attach the selection.')
+      return
+    }
+    const got = captureAssistantSelection({
+      model: shown, projectId: assistantProjectId, modelId: authorityModelId,
+      branchId: pageBranch ?? parseBranchModelId(projectId)?.branchId ?? null, open, ids: selectedIds,
+    })
+    if ('error' in got) toast.error(got.error)
+    else setAssistantSelection(got.context)
+  }
+  const assistantReceiptBlocked = (receipt: AssistantSelectionContext): string | null => {
+    const session = sessionRef.current
+    const shown = session?.confirmedModel()
+    if (!shown || !authorityModelId || assistantViewBlocked || (session?.syncChannel()?.pendingCount() ?? 0) > 0)
+      return assistantViewBlocked ?? 'Wait for the model and your edits to finish saving, then attach the selection again.'
+    if (authorityModelId !== receipt.model_id || (pageBranch ?? parseBranchModelId(projectId)?.branchId ?? null) !== receipt.branch_id)
+      return 'The open model or branch changed. Close this draft and attach the selection again.'
+    return checkAssistantSelection(receipt, assistantProjectId, shown)?.message ?? null
+  }
   const versions = useVersions({ channel: syncChannel, connected: socketLive, projectId, modelId: authorityModelId })
   const versionEntries = versions.state.status === 'ready' ? versions.state.entries : null
   const [historyDialog, setHistoryDialog] = useState<'versions' | 'responsibilities' | 'change_orders' | 'propose_merge' | 'copies' | null>(null)
+  // Bumped when the Propose merge dialog closes, so the branch list reads its "awaiting approval" badges again.
+  const [proposalsRefreshKey, setProposalsRefreshKey] = useState(0)
   const [startFrom, setStartFrom] = useState<{ readonly key: string; readonly nonce: number } | null>(null)
+  const [proposalFocus, setProposalFocus] = useState<{ readonly projectId: string; readonly startingBranch: string | null; readonly request: ProposalObjectFocus } | null>(null)
   const openBranch = useCallback((branchId: string | null) => router.replace(withBranch(`${pathname}?${searchParams.toString()}`, branchId)), [pathname, router, searchParams])
+  const inspectProposalObject = useCallback((request: ProposalObjectFocus) => {
+    const base = authorityModelId ? parseBranchModelId(authorityModelId)?.baseModelId ?? authorityModelId : null
+    if (!base || parseBranchModelId(request.modelId)?.baseModelId !== base) {
+      toast('This imported object is not from this model.')
+      return
+    }
+    setProposalFocus({ projectId, startingBranch: pageBranch, request })
+    if (pageBranch !== request.branchId) openBranch(request.branchId)
+  }, [authorityModelId, openBranch, pageBranch, projectId])
   // A branch switch on the same model server keeps the session; edits still saving make it wait, and the address goes back.
   const switchAuthorityUrl = config?.authority?.url ?? null
   const switchModelId = config?.authority?.modelId ?? null
+  const readSavedExportModel = useCallback((shownModelId: string | null) =>
+    confirmedExportSource(sessionRef.current?.syncChannel(), switchModelId, shownModelId), [switchModelId])
   useEffect(() => {
     const session = sessionRef.current
     if (!session || switchAuthorityUrl === null || switchModelId === null) return
     const stayingOn = session.liveModelId()
     const why = session.reconnect({ url: switchAuthorityUrl, modelId: switchModelId })
     if (!why) return
+    setProposalFocus(null)
     toast(why)
     openBranch(stayingOn ? (parseBranchModelId(stayingOn)?.branchId ?? null) : null)
   }, [switchAuthorityUrl, switchModelId, openBranch])
   const { personChose } = useFollowThreadBranchFrom({ agent: host.agent, threadBranch: host.data.threadBranch }, { projectId, pageBranch, navigate: openBranch })
   const onBranch = sessionChrome.branch
+  const mergeTarget = branchParent(onBranch, knownBranches)
+  const connectedBranch = socketLive && onBranch?.branchId === pageBranch && !loadError && !problem ? onBranch : null
+  const connectedId = connectedBranch?.branchId
+  const connectedName = connectedBranch?.name
+  useLayoutEffect(() => {
+    if (!onBranchChange || !connectedId || !connectedName) return
+    onBranchChange({ branchId: connectedId, name: connectedName })
+    return () => onBranchChange(null)
+  }, [connectedId, connectedName, onBranchChange])
   const showBranches = syncChannel !== null && (onBranch !== null || (socketLive && sessionChrome.branchesAvailable))
-  const mergeBlocked = !canEdit ? blockedReason : syncChannel && !sessionChrome.mergeAvailable ? "This model server doesn't merge branches yet." : null
+  const mergeBlocked = !canEdit ? blockedReason
+    : !connectedBranch ? 'Wait for the branch to finish connecting.'
+      : !sessionChrome.mergeAvailable ? 'Merge reviews are unavailable. Ask the model server administrator to connect an approval provider.'
+        : save.pending > 0 ? 'Wait for your edits to finish saving before reviewing the merge.' : null
   /** Manage › Copies: one copy question to the model server. */
   const askCopies = useCallback((msg: LineageRequest) => (syncChannel ? syncChannel.lineageRequest(msg) : Promise.reject(new Error('Not connected to the model server yet. Try again in a moment.'))), [syncChannel])
   const requestMergePreview = useCallback(async (): Promise<MergePreview> => {
@@ -1038,12 +1483,19 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [])
 
   const openItem = useCallback(
-    (item: OpenItem, display?: ViewDisplay) => {
+    (item: OpenItem, display?: ViewDisplay, remember = true) => {
+      setLibraryOpen(false)
       const from = requested.kind === 'view' ? index?.views.find((v) => v.id === requested.id) : undefined
+      if (item.kind === 'hub' && item.section === 'pull-requests') {
+        setReviewDrawer('none')
+        setPinnedComparison(null)
+        setCompareBranchSeed(null)
+      }
       shownRef.current = item
       setOpen(item)
+      setRedlineReview(null)
       const scope = { projectId, modelId: authorityModelId, userId }
-      writeLastOpenItem(scope, item)
+      if (remember) writeLastOpenItem(scope, item)
       const nextTabs = withOpenedTab(tabsRef.current, item)
       if (!sameTabList(nextTabs, tabsRef.current)) {
         tabsRef.current = nextTabs
@@ -1052,15 +1504,94 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       }
       const view = item.kind === 'view' ? index?.views.find((v) => v.id === item.id) : undefined
       displayChosenRef.current = display !== undefined
-      setViewDisplay(display ?? (view ? viewDisplayPrefs.displayFor(view) : 'model'))
+      const nextDisplay = display ?? (view ? viewDisplayPrefs.displayFor(view) : 'model')
+      setViewDisplay(nextDisplay)
       setVerticalViewTool(null)
       // Equipment picked on a live diagram stays picked in the plan or 3D (and the other way): the diagram is the model.
-      if (!view?.props?.diagram && !from?.props?.diagram) setSelection(null)
+      // Keep the selected part and its travel overlay when switching between live model cameras.
+      const travelView = item.kind === 'model' || (nextDisplay === 'model' && (view?.viewType === 'floor_plan' || view?.viewType === 'ceiling_plan' || view?.viewType === 'three_d'))
+      const keepTravel = travelView && sessionRef.current?.viewer?.hasTravelGhost()
+      if (!keepTravel && !view?.props?.diagram && !from?.props?.diagram) setSelection(null)
       setPlaceLevel(null)
       setReturnSheet(null)
     },
     [index, viewDisplayPrefs, requested, projectId, authorityModelId, userId],
   )
+
+  const joinOnOpen = searchParams.get('meet') === '1'
+  const walk = useWalk({
+    viewer,
+    me: actor,
+    view: live3dOpen && openView?.viewType === 'three_d' ? openView : null,
+    ready: live3dOpen && model !== null,
+    showModel: useCallback(() => openItem({ kind: 'model', mode: '3d' }), [openItem]),
+    session: live?.walks ?? null,
+    branch: pageBranch,
+    online: socketLive && (onBranch?.branchId ?? null) === pageBranch && !problem,
+    denied: connection === 'denied',
+    ...(host.data.meetingRelay ? { relay: host.data.meetingRelay } : {}),
+    ...(host.data.meetingVoiceWorker ? { voiceWorker: host.data.meetingVoiceWorker } : {}),
+    joinOnOpen,
+    // Used once: a reload after leaving must not walk back in.
+    onJoined: useCallback(() => {
+      const rest = new URLSearchParams(searchParams.toString())
+      rest.delete('meet')
+      router.replace(`${pathname}${rest.size > 0 ? `?${rest.toString()}` : ''}`)
+    }, [router, pathname, searchParams]),
+  })
+  const invite = useGuestLink(host.data.guestLink, pageBranch, openView?.viewType === 'three_d' ? openView.id : null)
+  const meetLink = () => {
+    const query = new URLSearchParams(pageBranch ? { branch: pageBranch, meet: '1' } : { meet: '1' })
+    return new URL(`${pathname}?${query.toString()}`, window.location.href).href
+  }
+
+  // The desk has its own Back and list navigation. Re-selecting a badge is
+  // a new navigation even when the requested discussion id hasn't changed.
+  const [pullNavigation, setPullNavigation] = useState(0)
+  const openPullRequest = (id: string) => {
+    setHubFocusRecordId(id)
+    setPullNavigation(n => n + 1)
+    openItem({ kind: 'hub', section: 'pull-requests' })
+  }
+  const openMergeReview = () => {
+    if (!host.data.pullRequests || !connectedBranch) {
+      setHistoryDialog('propose_merge')
+      return
+    }
+    openPullRequest('branch:' + connectedBranch.branchId)
+  }
+
+  const prevInitialViewRef = useRef(initialView)
+  useEffect(() => {
+    if (prevInitialViewRef.current === initialView) return
+    prevInitialViewRef.current = initialView
+    openItem({ kind: 'model', mode: initialView === 'plan' ? 'plan' : '3d' })
+  }, [initialView, openItem])
+
+  useEffect(() => {
+    if (!proposalFocus) return
+    const { request, startingBranch } = proposalFocus
+    if (proposalFocus.projectId !== projectId || pageBranch !== startingBranch && pageBranch !== request.branchId) {
+      setProposalFocus(null)
+      return
+    }
+    if (pageBranch !== request.branchId) return
+    if (connection === 'denied' || loadError) { setProposalFocus(null); return }
+    if (connection !== 'live' || !live || !viewer) return
+    if (authorityModelId !== request.modelId) return
+    const confirmed = live.confirmedModel()
+    if (confirmed?.modelId !== authorityModelId || model?.modelId !== authorityModelId) return
+    setProposalFocus(null)
+    if (!confirmedProposalObject(confirmed, authorityModelId, request)) {
+      toast('The exact import revision or object is no longer open. No object was selected.')
+      return
+    }
+    openItem({ kind: 'model', mode: '3d' })
+    void live.selectProposalObject(request, authorityModelId).then((outcome) => {
+      if (outcome === 'locked') toast('Selection filters exclude this object. Update the selection filters and try again.')
+      if (outcome === 'unavailable') toast('This imported object is no longer available in the proposal.')
+    }).catch((error: unknown) => console.error('[BuildingModelSurface] selecting the imported object failed', error))
+  }, [authorityModelId, connection, live, loadError, model?.modelId, openItem, pageBranch, projectId, proposalFocus, viewer])
 
   // Restore open tabs once the document index arrives. A link to one view skips this. A plan opening stays on the plan and brings a saved strip back around it.
   const restoredOpenScopeRef = useRef<string | null>(null)
@@ -1069,8 +1600,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     const scopeKey = `${projectId}:${authorityModelId ?? 'default'}`
     if (restoredOpenScopeRef.current === scopeKey) return
     restoredOpenScopeRef.current = scopeKey
+    setRestoredOpenScope(scopeKey)
     const scope = { projectId, modelId: authorityModelId, userId }
     const savedTabs = (readOpenTabs(scope) ?? []).filter((item) => tabStillThere(item, index))
+    const requested = initialView === 'sheet' && initialSheetNumber ? index.sheets.find(sheet => sheet.number === initialSheetNumber) : null
+    const item: OpenItem | null = requested ? { kind: 'sheet', id: requested.id } : initialHubSection ? { kind: 'hub', section: initialHubSection } : null
+    if (item) {
+      const next = withOpenedTab(savedTabs, item)
+      tabsRef.current = next
+      setTabs(next)
+      openItem(item)
+      return
+    }
     const saved = readLastOpenItem(scope)
     const session = restoredTabSession(savedTabs, saved !== null && tabStillThere(saved, index) ? saved : null, initialView === 'plan')
     if (!session) return
@@ -1078,7 +1619,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setTabs(session.tabs)
     writeOpenTabs(scope, session.tabs)
     openItem(session.active)
-  }, [index, openViewId, initialView, projectId, authorityModelId, userId, openItem])
+  }, [index, openViewId, initialView, initialSheetNumber, initialHubSection, projectId, authorityModelId, userId, openItem])
 
   const closeTab = useCallback(
     (item: OpenItem) => {
@@ -1134,6 +1675,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   useEffect(() => {
     if (!openViewId || openedFromTree.current === openViewId || !index?.views.some((v) => v.id === openViewId)) return
     openedFromTree.current = openViewId
+    setOpenedFromTreeDone(openViewId)
     openItem({ kind: 'view', id: openViewId })
   }, [openViewId, index, openItem])
 
@@ -1165,6 +1707,50 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     [submit, undo],
   )
 
+  // Sync 3D Focus / X-Ray isolation to ModelViewer3D and allow Escape to exit focus cleanly.
+  useEffect(() => {
+    const v = viewer ?? sessionRef.current?.viewer ?? null
+    if (!v) return
+    if (!focusIsolation || !live3dOpen) {
+      v.setFocusIsolation(null)
+      return
+    }
+    const idSet = new Set(focusIsolation.ids)
+    v.setFocusIsolation(idSet)
+    const timer = window.setTimeout(() => {
+      v.setFocusIsolation(idSet)
+      void v.frameElements(focusIsolation.ids, true).catch(() => {})
+    }, 60)
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) setFocusIsolation(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('keydown', onKeyDown)
+      v.setFocusIsolation(null)
+    }
+  }, [focusIsolation, live3dOpen, viewer])
+
+  const focusElementsIn3d = useCallback(
+    (
+      ids: readonly string[],
+      label?: string,
+      returnTo?: { readonly kind: 'hub'; readonly section: ProjectHubSection; readonly recordId?: string } | { readonly kind: 'sheet'; readonly sheetId: string },
+    ) => {
+      const session = sessionRef.current
+      const first = ids[0]
+      if (!first) return
+      openItem({ kind: 'model', mode: '3d' })
+      setFocusIsolation({ ids: [...ids], label: label ?? `${ids.length} element${ids.length === 1 ? '' : 's'}`, returnTo })
+      if (!session) return
+      void (ids.length === 1 ? session.selectElement(first) : session.selectGroup('box', ids, null)).catch((err: unknown) =>
+        console.error('[BuildingModelSurface] focusing elements in 3D failed', { ids, err }),
+      )
+    },
+    [openItem],
+  )
+
   const crop3d = useCrop3d({
     viewer,
     model,
@@ -1180,19 +1766,30 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     onOpenView: (id) => openItem({ kind: 'view', id }),
     notify: (message, kind = 'info') => (kind === 'error' ? toast.error(message) : toast(message)),
   })
+  /** What the crop box's faces snap to: everything loaded, linked models included. */
+  const [sceneExtent, setSceneExtent] = useState<Aabb3 | null>(null)
+  const handleReferenceVisibilityChange = useCallback((visibleIds: ReadonlySet<string>) => {
+    visibleReferenceIdsRef.current = visibleIds
+    sessionRef.current?.setVisibleReferences(visibleIds)
+  }, [])
   const linkedDisplay = useLinkedDisplay({
+    scopeKey: openScopeKey,
     viewer,
-    references,
+    references: currentReferences,
     openView: openView ?? null,
     views: index?.views ?? [],
+    elements: model?.elements,
     userId,
     userName,
     canEdit,
     blockedReason,
     submit: submitWithUndo,
     notify: (message, kind = 'info') => (kind === 'error' ? toast.error(message) : toast(message)),
-    extent: async () => (await viewer?.sceneExtentMm()) ?? undefined,
+    cachedExtent: () => sceneExtent ?? undefined,
+    onVisibilityChange: handleReferenceVisibilityChange,
   })
+  /** What a right-click on the canvas opens: the 3D menu, the plan's (no crop), or nothing. */
+  const menuSurface = contextMenuSurface({ crop3dActive: crop3d.active, planViewOpen: planOpen, tool })
   const crop3dRef = useRef(crop3d)
   useEffect(() => {
     crop3dRef.current = crop3d
@@ -1214,8 +1811,6 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       return submitWithUndo({ type: 'set_3d_view_camera', viewId: openView.id, camera, projection }, `save the camera of ${openView.name}`)
     },
   }
-  /** What the crop box's faces snap to: everything loaded, linked models included. */
-  const [sceneExtent, setSceneExtent] = useState<Aabb3 | null>(null)
   useEffect(() => {
     if (!viewer || !crop3d.shown) return
     let cancelled = false
@@ -1228,8 +1823,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     }
   }, [viewer, crop3d.shown, references])
   /** Right-click on the canvas without dragging: the selection's menu. */
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null)
-  const rightDownAt = useRef<{ x: number; y: number } | null>(null)
+  // A delayed pick from another view must never offer actions against this one.
+  const menuScope = useMemo(() => ({ openScopeKey, viewId: openView?.id, menuSurface }), [openScopeKey, openView?.id, menuSurface])
+  type MenuPoint = { x: number; y: number; scope: typeof menuScope }
+  const [contextMenu, setContextMenu] = useState<MenuPoint | null>(null)
+  const rightDownAt = useRef<MenuPoint | null>(null)
   /** This press became a left + right chord pan: its release opens no menu. */
   const chordPressRef = useRef(false)
 
@@ -1342,7 +1940,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         const refusal = submitWithUndo({ type: 'duplicate_view', viewId: r.view.id, newViewId: id }, `duplicate ${r.view.name}`)
         if (refusal) toast.error(refusal)
         else openItem({ kind: 'view', id })
-      } else if (r.kind === 'set_sheet_discipline') {
+      } else if (r.kind === 'save_detail') setSaveDetailView(r.view)
+      else if (r.kind === 'detail_revision') setRevisionView(r.view)
+      else if (r.kind === 'set_sheet_discipline') {
         const refusal = submitWithUndo({ type: 'set_sheet_properties', sheetId: r.sheet.id, discipline: r.discipline }, r.discipline ? `categorize sheet ${r.sheet.number}` : `clear sheet ${r.sheet.number} category`)
         if (refusal) toast.error(refusal)
       } else setRequest(r)
@@ -1396,8 +1996,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [arbiter, viewer])
   const [orbitClicks] = useState(() => new OrbitPointClicks())
 
-  const orbitPointClicked = useCallback((hit: ViewerPick | null) => {
-    orbitClicks.clicked(sessionRef.current?.viewer, hit, { tool, planOpen })
+  const orbitPointClicked = useCallback((hit: ViewerPick | null | undefined) => {
+    orbitClicks.clicked(sessionRef.current?.viewer, hit ?? null, { tool, planOpen })
   }, [orbitClicks, tool, planOpen])
 
   // Off the canvas, the hover hint no longer describes anything (it named the duct last hovered while the pointer sat on Properties).
@@ -1425,10 +2025,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     lastPointer.current = { x: e.clientX, y: e.clientY, shift: e.shiftKey, alt: e.altKey }
+    const session = sessionRef.current
+    if (!session || movingOriginRef.current || session.viewer?.gameWalking?.()) return
     const wasDrag = arbiter.active()?.moved === true
     arbiter.move(e.pointerId, e.clientX, e.clientY)
-    const session = sessionRef.current
-    if (!session || movingOriginRef.current) return
     if (boxRef.current) {
       // Select's box keeps the hover (and its Tab pre-highlight) until the press turns into a drag.
       if (!wasDrag && arbiter.active()?.moved) session.clearHover()
@@ -1589,6 +2189,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     if (tool === 'route' && offsetArmed) {
       setOffsetArmed(false)
       void session.offsetAround(e.clientX, e.clientY).then((hint) => {
+        if (toolRef.current !== 'route') return
         setToolHint(hint)
         setRoutePoints(session.routePointCount())
       })
@@ -1686,7 +2287,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const session = sessionRef.current
-    if (!session || e.button !== 0 || movingOriginRef.current) return
+    if (!session || e.button !== 0 || movingOriginRef.current || session.viewer?.gameWalking?.()) return
     routeResult.release()
     arbiter.attach(session.viewer ?? null)
     // One owner per press, decided here: tool > grab > click > camera (input/gesture-arbiter.ts).
@@ -1746,6 +2347,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [arbiter, finishDrag, tool, offsetArmed, inheritArmed, orbitClicks, routeResult])
 
   const chooseTool = useCallback((next: BuildingModelTool) => {
+    setLibraryOpen(false)
     const session = sessionRef.current
     arbiter.cancel()
     if (plannedPlacingRef.current) {
@@ -1787,13 +2389,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [arbiter])
 
   const levels = useMemo(() => (live && model ? live.levels() : []), [live, model])
-  const firmLibrary = useFirmPartLibrary(tool === 'place' || partEditor !== null)
+  const firmLibrary = useFirmPartLibrary(libraryOpen || tool === 'place' || partEditor !== null)
   const catalog = useMemo(() => {
-    if (!live || !model || tool !== 'place') return []
+    if (!live || !model || (!libraryOpen && tool !== 'place')) return []
     const own = live.partCatalog()
     const seen = new Set(own.map((e) => e.typeId))
     return [...own, ...firmLibrary.entries.filter((e) => !seen.has(e.typeId))]
-  }, [live, model, tool, firmLibrary.entries])
+  }, [live, model, tool, libraryOpen, firmLibrary.entries])
   const [systemsSelector] = useState(createSystemsSelector)
   const systemRecords = useModelSelector(modelStore, systemsSelector, shallowArrayEqual)
   const [catalogSelector] = useState(createCatalogSelector)
@@ -1879,7 +2481,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const placeSurface = useMemo(
     () =>
       placeSurfaceNow({
-        openKind,
+        openKind: openKind === 'hub' ? 'model' : openKind,
         modelMode: openModelMode,
         view: openView ? { name: openView.name, viewType: openView.viewType } : null,
         showDrawing,
@@ -1932,7 +2534,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const spacesLevelEl = viewLevelId && model ? model.elements[viewLevelId] : undefined
   const spacesLevelName = spacesLevelEl?.kind === 'level' ? spacesLevelEl.name : null
   const spacesLevelId = spacesLevelEl?.kind === 'level' ? spacesLevelEl.id : null
-  const spacesTool = useSpacesTool({ projectId, model, levelId: spacesLevelId, levelName: spacesLevelName, submit: submitWithUndo, planCentre: { x: 0, y: 0 }, currentModel })
+  const spacesTool = useSpacesTool({ projectId, model, viewId: levelView?.id, levelId: spacesLevelId, levelName: spacesLevelName, submit: submitWithUndo, planCentre: { x: 0, y: 0 }, currentModel })
   const spaceLoads = useCallback(
     (spaceId: ElementId) => {
       const now = currentModel()
@@ -2056,7 +2658,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       size: routeSizeOrReason,
       system: existing ? { id: existing.id, kind } : { id: newSystemId, kind, name: routeChoices.systemName.trim() || proposedSystemName(kind, systems) },
       riseStyle: routeChoices.riseStyle,
-      fittings: routeFittings(routeChoices, pipeTypes),
+      fittings: routeFittings(routeChoices, pipeTypes, kind),
+      ...(routeChoices.tapFace && routeChoices.tapFace !== 'side' ? { tapFace: routeChoices.tapFace } : {}),
       ...(insulation !== undefined ? { insulation } : {}),
       ...routeSlope(routeChoices, kind),
       ...(routeChoices.lastStretchFlex ? { lastStretchFlex: true } : {}),
@@ -2271,6 +2874,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       if (showDrawing || scheduleGridOpen) return
       // Walking the 3D view with W A S D, E and Q (`walk-keys.ts`): the camera has those keys, and Esc leaves the walk before anything else.
       const walker = session?.viewer
+      if (walker?.gameWalking?.()) return
       if (walker) {
         const walk = walkKeyAction(e, walker.walking())
         if (walk === 'start') {
@@ -2307,7 +2911,10 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       }
       if (e.key === 'Tab' && tool === 'select' && session?.hovering()) {
         e.preventDefault()
-        setToolHint(session.tabCycle(e.shiftKey ? -1 : 1))
+        const hint = session.tabCycle(e.shiftKey ? -1 : 1)
+        hoverHintRef.current = hint
+        setToolHint(hint)
+        setGrabHandle(session.grabHandle())
         return
       }
       // Holding Alt (Option) temporarily overrides snap increment to Free (1 mm) while dragging, placing, moving, or routing.
@@ -2395,7 +3002,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         return
       }
       // Sheets and detail drawings handle their own Escape; the section tool cancels itself.
-      if (e.key !== 'Escape' || showDrawing || drawingSection) return
+      // Ignore Escape already consumed by an open menu, popover, or dialog (e.g. Radix DismissableLayer)
+      // so closing a ribbon menu does not also clear selection or reset the active ribbon tab.
+      if (e.key !== 'Escape' || e.defaultPrevented || showDrawing || drawingSection) return
       arbiter.cancel()
       if (plannedPlacingRef.current) {
         stopPlannedPlacing(`Stopped placing ${plannedPlacingRef.current.label}; nothing changed.`)
@@ -2498,6 +3107,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             ...(input.level ? { level: input.level } : {}),
             ...(levelElevationMm !== undefined ? { levelElevationMm } : {}),
             ...(input.discipline ? { discipline: input.discipline } : {}),
+            // A new structural floor plan starts on the compact beam and column key; the view's properties turn it off.
+            ...(input.discipline === 'structure' && viewType === 'floor_plan' ? { structuralAnnotation: { notation: 'compact' as const, references: [] } } : {}),
           },
         },
         `create ${input.name}`,
@@ -2584,6 +3195,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setPrinting({ savedRevision: session.confirmedModel()?.revision ?? 0, pendingOnSheet: session.pendingChanges().filter((c) => depends(c.id, c.element)).length })
   }, [openSheet, currentModel])
 
+  const printBackgrounds = useCallback(
+    (snapshot: ModelState, sheet: Sheet) => sheetPrintBackgrounds(host.data.viewBackgrounds, projectId, snapshot, sheet, backgroundCutContext),
+    [host.data.viewBackgrounds, projectId, backgroundCutContext],
+  )
+
   const print = useCallback(
     async (choice: PrintChoice): Promise<string | null> => {
       const session = sessionRef.current
@@ -2595,7 +3211,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       if (!saved) return "The model isn't loaded yet. Try again in a moment."
       if (saved.elements[openSheet.id]?.kind !== 'sheet') return "This sheet isn't saved yet. Wait for it to save, then print."
       try {
-        const printed = await printSheetPdf(saved, openSheet.id, sheetTitle, backgrounds, sheetImages.source)
+        const printed = await printSheetPdf(saved, openSheet.id, sheetTitle, printBackgrounds, sheetImages.source)
         toast.success(`Printed ${openSheet.number} from Rev ${printed.revision} (${printed.fileName})`)
         return null
       } catch (err) {
@@ -2603,13 +3219,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         return err instanceof Error ? `The PDF couldn't be drawn: ${err.message}` : "The PDF couldn't be drawn. Try again."
       }
     },
-    [openSheet, sheetTitle, backgrounds, sheetImages.source],
+    [openSheet, sheetTitle, printBackgrounds, sheetImages.source],
   )
 
   const others = [...people.entries()].filter(([, p]) => p.actor.id !== userId)
-  const currentReferences = referenceList ?? config?.references ?? []
   // The linked models as reference geometry: Wall, Draw space, Route, Place and Dimension snap to their walls; Find rooms uses them.
-  useLinkedReferenceLoader({ port: host.data.coordination, projectId, modelId: authorityModelId ?? model?.modelId ?? null, model, linkedKey: currentReferences.map((r) => `${r.id}:${r.url}`).join('|') })
+  useLinkedReferenceLoader({ port: host.data.coordination, projectId, modelId: authorityModelId ?? model?.modelId ?? null, model, linkedKey: currentReferences.length ? JSON.stringify([referenceGeneration, currentReferences.map(r => [r.id, r.url, r.ifcPlacement])]) : '' })
   const fixtureReferences = currentReferences.filter((r) => r.source === 'fixture')
   const editBlocked = canEdit ? null : blockedReason
   useEffect(() => {
@@ -2627,17 +3242,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     setMovingOrigin(true)
   }
   const saveLabel: SaveLabel = save.retrying > 0 || save.message ? 'not_saved' : save.pending > 0 ? 'saving' : 'saved'
-  const sectionsOnPlan = useMemo(
-    () =>
-      planOpen && openView
-        ? (index?.views ?? []).filter(
-            (v) =>
-              (v.viewType === 'section' || v.viewType === 'elevation') &&
-              (!v.props?.level || !openView.props?.level || v.props.level === openView.props.level),
-          )
-        : [],
-    [planOpen, openView, index],
-  )
+  /** The section and elevation marks the live plan shows: the ones the printed plan does. */
+  const sectionsOnPlan = useMemo(() => (planOpen && openView && documentsModel ? planReferenceViews(documentsModel, openView) : []), [planOpen, openView, documentsModel])
   const backSheet = returnSheet && open.kind === 'view' ? (index?.sheets.find((s) => s.id === returnSheet) ?? null) : null
   const openTitle =
     open.kind === 'model'
@@ -2647,7 +3253,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       : openSheet
         ? `${openSheet.number} · ${openSheet.title}`
         : openView
-          ? `${openView.name} · ${openView.viewType === 'profile' ? 'Profile' : VIEW_TYPE_LABEL[openView.viewType]}`
+          ? `${openView.name} · ${VIEW_TYPE_LABEL[openView.viewType]}`
           : ''
 
   useEffect(() => {
@@ -2709,6 +3315,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               begin: (id, at) => sessionRef.current?.beginRunDragOn(id, at) ?? null,
               preview: (delta, strict) => (sessionRef.current ? sessionRef.current.previewRunDragBy(delta, strict) : "Live editing isn't connected, so the duct can't be changed."),
               previewModel: () => sessionRef.current?.runDragPreview() ?? null,
+              previewChangedIds: () => sessionRef.current?.getPreviewChangedIds() ?? null,
               end: (commit) => sessionRef.current?.endRunDrag(commit) ?? null,
               toLength: (mm) => sessionRef.current?.runDragToLength(mm) ?? null,
             },
@@ -2733,15 +3340,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               },
               routeLastPoint: () => sessionRef.current?.routeLastPoint() ?? null,
               routePreviewModel: () => sessionRef.current?.routePreviewModel() ?? null,
+              routePreviewChangedIds: () => sessionRef.current?.getPreviewChangedIds() ?? null,
               routeTicks: () => sessionRef.current?.routeTicks() ?? [],
             },
             hint: setToolHint,
+            hintRef,
             stopTool: () => chooseTool('select'),
             plus: pickPlus,
             serverFeatures: sessionRef.current?.serverFeatures() ?? [],
           }
         : null,
-    [live, canEdit, blockedReason, tool, selectedIds, boxFilter, submitWithUndo, chooseTool, pickPlus],
+    [live, canEdit, blockedReason, tool, selectedIds, boxFilter, submitWithUndo, chooseTool, pickPlus, hintRef],
   )
 
   const groupSelection = selection?.kind === 'group' ? selection : null
@@ -2751,7 +3360,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       const word = groupSelection.scope === 'box' ? 'Box selection' : groupSelection.scope === 'run' ? 'Run' : groupSelection.scope === 'branch' ? 'Branch' : 'System'
       const movable = groupSelection.ids.filter((id) => {
         const k = selectionModel?.elements[id]?.kind
-        return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component'
+        return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'component' || k === 'column' || k === 'beam'
       }).length
       return { kind: 'group', label: `${word} (${groupSelection.ids.length})`, count: groupSelection.ids.length, runs: groupTotals?.summary.segments ?? 0, movable }
     }
@@ -2839,7 +3448,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       placeHeightTyped.current = next.typed
       setPlaceHeightFt(next.heightFt)
       chooseTool('place')
-      setToolHint(`Click in the view to place ${entry.definition.familyName.toLowerCase()}. R rotates, Esc stops.`)
+      setToolHint(placementHint(entry.definition))
       return null
     },
     activeTab: ribbonMemory.picked ?? '',
@@ -2856,10 +3465,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     choosePlace: () => chooseTool('place'),
     routeAs,
     previewParts: previewProposal,
+    ...(live3dOpen && viewer && !scheduleGridOpen ? { view3d: viewer } : {}),
     setScalarHeatmap: setViewerScalarHeatmap,
     setLightEmitters: setViewerLightEmitters,
-    setLightingPreset: applyLightingPreset,
-    lightingPreset,
+    setLightingPreset: viewLight.setPreset,
+    lightingPreset: viewLight.value.preset,
     subscribeHover: (listener) => sessionRef.current?.onHoverChange(listener) ?? (() => undefined),
     setClickHandler: (claimer) => {
       clickClaimerRef.current = claimer
@@ -2970,7 +3580,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const autoTab = autoRibbonTab({ routing: tool === 'route', drawingOpen, drawingTool, drawnSelected, modelSelected: ribbonSelection !== null, selectionTab: workflows.autoTab ?? null, scheduleOpen: openView?.viewType === 'schedule' })
 
-  /** The selected placed part's type, when it was drawn in the part editor (catalog parts have no shape to edit). */
+  /** Resolve the selected part to its project type for either editor. */
   const selectedPartType = (() => {
     if (selection?.kind !== 'authored' || selection.element.kind !== 'part' || !live) return null
     const type = live.element(selection.element.typeId)
@@ -2980,9 +3590,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     ? blockedReason
     : selection?.kind !== 'authored' || selection.element.kind !== 'part'
       ? 'Select a placed part to edit its type, or open Place part and press the pencil beside one.'
-      : !selectedPartType?.model
-        ? 'This part comes from the starter catalog and has no drawn shape to edit. Use New part to draw one.'
-        : null
+        : partTypeEditBlockedReason(selectedPartType)
   const editSelectedPart = () => {
     if (editPartBlocked === null && selectedPartType) editProjectPart(selectedPartType)
   }
@@ -3015,25 +3623,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   const placeStandardNotes = standardNotesOwnerId
     ? {
         disabledReason: editBlocked,
-        run: (setId: string) => {
-          const set = getStandardNoteSet(setId)
-          if (!set) return
-          const isSheet = drawingOpen === 'sheet'
-          const at = isSheet ? { x: 45, y: 55 } : { x: 0, y: 0 }
-          const refusal = submitWithUndo(
-            {
-              type: 'create_text_note',
-              itemId: newId('note'),
-              ownerId: standardNotesOwnerId,
-              at,
-              width: isSheet ? 170 : 120,
-              paragraphs: standardNoteParagraphs(setId),
-            },
-            `place ${set.title.toLowerCase()}`,
-          )
-          if (refusal) toast.error(refusal)
-          else toast(`Placed ${set.title} (${set.notes.length} notes) — drag it into position.`)
-        },
+        run: (setId: string) => void placeStandardNoteSet(setId, { id: standardNotesOwnerId, isSheet: drawingOpen === 'sheet' }, submitWithUndo),
       }
     : null
 
@@ -3096,6 +3686,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }, [editBlocked, activeLevel, model, submitWithUndo])
   // C then C copies too (Revit's CC), in every view and drawing.
   useCopyChord({ active: selectedIds.length > 0, onCopy: copyParts })
+  // TR toggles Trim/Extend to corner; AL toggles Align (Issue #1056).
+  useTrimAlignChords({
+    active: canEdit && (!showDrawing || Boolean(liveViewOnDrawing)),
+    onTrimExtend: () => chooseTool(tool === 'trim_extend_corner' ? 'select' : 'trim_extend_corner'),
+    onAlign: () => chooseTool(tool === 'align' ? 'select' : 'align'),
+  })
   // Drawings answer Ctrl+C / Ctrl+V themselves (where the pointer is on the paper); this is the 3D and live plan view.
   useEffect(() => {
     if (showDrawing) return
@@ -3154,13 +3750,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         setViewDisplay('model')
       },
       openLibrary: () => {
-        // A new tab keeps the model open here; say so, and offer this tab if the browser blocked it.
+        // Pass `noopener,noreferrer` so Settings opens in its own Chromium renderer process and V8 heap.
         const url = '/settings/mutinybim-library'
-        // `noopener` would make window.open return null even when the tab opened; drop the opener by hand instead.
-        const tab = window.open(url, '_blank')
-        if (tab) tab.opener = null
-        if (tab) toast.success('Opened Settings › MutinyBIM library in a new tab.')
-        else toast.info('Your browser blocked the new tab.', { action: { label: 'Open here', onClick: () => router.push(url) } })
+        try {
+          window.open(url, '_blank', 'noopener,noreferrer')
+          toast.success('Opened Settings › MutinyBIM library in a new tab.')
+        } catch {
+          toast.info('Your browser blocked the new tab.', { action: { label: 'Open here', onClick: () => router.push(url) } })
+        }
       },
       editBlocked: canEdit ? null : blockedReason,
       loadSchedules: {
@@ -3216,7 +3813,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     crop:
       (() => {
         const targetView = resolveActiveInspectedView(openView, openSheet, sheetModelView, index?.views ?? [], model?.elements)
-        return targetView && targetView.viewType !== 'detail'
+        return targetView && targetView.viewType !== 'detail' && targetView.viewType !== 'chart'
           ? {
               on: targetView.props?.cropView !== false,
               shown: targetView.props?.showCropBox !== false,
@@ -3251,7 +3848,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           arrange: () => setRequest({ kind: 'arrange_sheet', sheet: openSheet }),
           revisions: () => setRequest({ kind: 'sheet_revisions', sheet: openSheet }),
           chart: () => setFigureDialog('chart'),
+          pdf: () => setFigureDialog('pdf'),
           picture: () => setFigureDialog('picture'),
+          contentLibrary: () => setContentLibraryDialog(true),
           calculation: () => setCalcDialog(true),
           loadSummary: () => {
             const placed = placeLoadSummary(openSheet, submitWithUndo)
@@ -3275,6 +3874,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     openLink: () => setLinkOpen(true),
     linkDescription: linkDescription(linkSources),
     linkUnavailableReason: linkUnavailableReason(linkSources, hostCapabilities.hostName),
+    ifcExportUnavailableReason: ifcExportUnavailableReason(host.data, hostCapabilities),
+    drawingSetsUnavailableReason: drawingSetsUnavailableReason(host.data, hostCapabilities),
     openConnectAgent: () => setConnectAgentOpen(true),
     addLevel: () => setLevelRequest('add'),
     addMountingPlane: () => setPlaneDialogOpen(true),
@@ -3315,71 +3916,64 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         : undefined,
     snapGrid: { mm: snapGridMm, set: (mm) => setSnapGridMm(mm, userId) },
     angleSnap: { mode: angleSnap, set: (mode) => setAngleSnap(mode, userId) },
-    resizeSelected: () => document.getElementById(ribbonSelection?.kind === 'group' ? 'bm-group-size' : ribbonSelection?.kind === 'run' ? 'bm-run-a' : 'bm-w')?.focus(),
+    resizeSelected: () => revealControl(surfaceRef.current, ribbonSelection?.kind === 'group' ? '#bm-group-size' : ribbonSelection?.kind === 'run' ? '#bm-run-a' : '#bm-w'),
     chooseFittingType: () => {
-      const picker = document.getElementById('bm-fitting-type')
-      if (picker) {
-        picker.scrollIntoView({ block: 'nearest' })
-        picker.focus()
-        return
-      }
-      toast.info(document.querySelector('[data-testid="run-pressure-unavailable"]')?.textContent || "This fitting's type can't be chosen until it is on a duct system with a fan.")
+      if (revealControl(surfaceRef.current, '#bm-fitting-type')) return
+      toast.info(surfaceRef.current?.querySelector('[data-testid="run-pressure-unavailable"]')?.textContent || "This fitting's type can't be chosen until it is on a duct system with a fan.")
     },
     reducerShape: () => {
-      const transition = document.getElementById('bm-group-transition')
-      if (transition) {
-        transition.scrollIntoView({ block: 'nearest' })
-        transition.focus()
-      } else if (ribbonSelection?.kind === 'run' && ribbonSelection.fitting) {
-        document.getElementById('bm-fitting-type')?.focus()
-      } else {
-        setToolHint('Press Tab until the whole run is selected, then pick a reducer shape under "Transitions where it meets another size".')
-      }
+      if (revealControl(surfaceRef.current, '#bm-group-transition')) return
+      if (ribbonSelection?.kind === 'run' && ribbonSelection.fitting && revealControl(surfaceRef.current, '#bm-fitting-type')) return
+      setToolHint('Press Tab until the whole run is selected, then pick a reducer shape under "Transitions where it meets another size".')
     },
     focusRunInsulation: () => {
-      const insulation = document.getElementById('bm-run-insulation')
-      if (!insulation) {
+      if (!revealControl(surfaceRef.current, '#bm-run-insulation')) {
         toast.info('Insulation is set on routed duct. Select a duct piece to set its wrap or liner.')
-        return
       }
-      insulation.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-      insulation.querySelector<HTMLElement>('button')?.focus()
     },
     viewGraphics: (() => {
       const targetView = resolveActiveInspectedView(openView, openSheet, sheetModelView, index?.views ?? [], model?.elements)
       return targetView
         ? {
-            lines: () => focusViewSection('view-lines'),
-            range: targetView.viewType === 'floor_plan' || targetView.viewType === 'ceiling_plan' ? () => focusViewSection('view-range') : null,
-            linked: references.length > 0 && targetView.viewType !== 'detail' ? () => focusViewSection('view-linked-models') : null,
+            lines: () => focusViewSection(surfaceRef.current, 'view-lines'),
+            range: targetView.viewType === 'floor_plan' || targetView.viewType === 'ceiling_plan' ? () => focusViewSection(surfaceRef.current, 'view-range') : null,
+            linked: currentReferences.length > 0 && !isDrawingOnlyView(targetView) ? () => focusViewSection(surfaceRef.current, 'view-linked-models') : null,
           }
         : null
     })(),
     showPressure: () => {
-      const section = document.querySelector('[data-testid="run-pressure"], [data-testid="run-pressure-unavailable"]')
-      if (section) section.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-      else toast.info("No pressure to show: this piece isn't on a duct system with a fan yet.")
+      if (!revealControl(surfaceRef.current, '[data-testid="run-pressure"], [data-testid="run-pressure-unavailable"]', { focus: false })) {
+        toast.info("No pressure to show: this piece isn't on a duct system with a fan yet.")
+      }
     },
     deleteSelected: () => (groupSelection ? requestGroupDelete(groupSelection.ids) : selectedId && requestDelete(selectedId)),
     clearSelection: () => void sessionRef.current?.clearSelection(),
     splitSelected: () => chooseTool(tool === 'split' ? 'select' : 'split'),
-    moveSelected: () => document.getElementById('bm-group-dx')?.focus(),
+    moveSelected: () => revealControl(surfaceRef.current, '#bm-group-dx'),
     boxFilter,
     toggleBoxFilter: (c) => setBoxFilter((prev) => ({ ...prev, [c]: !prev[c] })),
-    coordination: { open: () => setCoordinationOpen(true) },
+    coordination: { open: () => openItem({ kind: 'hub', section: 'coordination' }) },
     history: {
-      openVersions: () => setHistoryDialog('versions'),
-      openResponsibilities: () => setHistoryDialog('responsibilities'),
+      openVersions: () => openItem({ kind: 'hub', section: 'versions' }),
+      openResponsibilities: () => openItem({ kind: 'hub', section: 'governance' }),
       ...(syncChannel ? { openCopies: () => setHistoryDialog('copies') } : {}),
-      openChangeOrders: () => setHistoryDialog('change_orders'),
+      openChangeOrders: () => openItem({ kind: 'hub', section: 'change-orders' }),
     },
     organization: {
-      openGroups: () => setOrganizationDialog('groups'),
-      openPhases: () => setOrganizationDialog('phases'),
+      openGroups: () => openItem({ kind: 'hub', section: 'versions' }),
+      openPhases: () => openItem({ kind: 'hub', section: 'schedule' }),
       openFilters: () => setOrganizationDialog('filters'),
-      openConstructionStages: () => setOrganizationDialog('stages'),
+      openConstructionStages: () => openItem({ kind: 'hub', section: 'schedule' }),
+      openConstructionPlayback: () => {
+        const model = currentModel()
+        const live3d = !showDrawing && ((open.kind === 'model' && open.mode === '3d') || openView?.viewType === 'three_d')
+        if (!live3d) openItem({ kind: 'model', mode: '3d' })
+        const date = (model ? firstPlannedDate(model) : null) ?? new Date().toISOString().slice(0, 10)
+        setPlayback(frame ?? { scope: live3d ? scope : playbackScope('model:3d'), date, followPhase: false })
+      },
+      openPricing: () => openItem({ kind: 'hub', section: 'pricing' }),
       openAddons: () => setOrganizationDialog('addons'),
-      openCodes: () => setOrganizationDialog('codes'),
+      openCodes: () => openItem({ kind: 'hub', section: 'governance' }),
       openMessageUnits: () => setOrganizationDialog('message-units'),
       openTagStyles: () => setTagStylesOpen({ styleId: null, sampleElementId: null }),
     },
@@ -3400,8 +3994,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               setAxisLockState(session.axisLockState())
               setToolHint(axisLockHint(session.axisLockState()))
             },
-            chooseElbow: () => document.getElementById('bm-route-elbow')?.focus(),
-            chooseTakeoff: () => document.getElementById('bm-route-takeoff')?.focus(),
+            chooseElbow: () => revealControl(surfaceRef.current, '#bm-route-elbow'),
+            chooseTakeoff: () => revealControl(surfaceRef.current, '#bm-route-takeoff'),
             offsetArmed,
             armOffset: () => {
               setOffsetArmed((on) => !on)
@@ -3461,6 +4055,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   }
   const ribbonTabs = useStableRibbonTabs(buildingModelRibbon(ribbonInput))
   const ribbonQuick = useStableCommands(buildingModelQuickCommands({ undoLabel: undoState.undo, redoLabel: undoState.redo, undo, redo: () => runUndo('redo'), editBlocked }))
+  const studio = useStudioAppearance()
   const ribbonTrailingId = useId()
   const onRibbonTab = ribbonMemory.pick
   const ribbonTab = ribbonMemory.picked !== null && ribbonTabs.some((t) => t.id === ribbonMemory.picked) ? ribbonMemory.picked : autoTab
@@ -3477,8 +4072,17 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       toast.error(`Couldn't select ${label}. It may have nothing drawn yet; find it in the Loads list.`)
     })
   }
+  /** Asked when the person presses Reload on the new version notice: the newest state, not the last render's. */
+  const reloadWait = () => reloadWaitReason({
+    status,
+    save: sessionRef.current?.syncChannel()?.saveState() ?? save,
+    midTool: tool !== 'select' || drawingTool !== 'select' || inPlacePick || clickClaimerRef.current !== null,
+  })
   const headerStatus = (
-    <div className="flex items-center gap-2">
+    <div className="flex shrink-0 items-center gap-2">
+      <MeetButton meet={walk.meet} panelOpen={walk.panelOpen} onTogglePanel={() => walk.setPanelOpen(!walk.panelOpen)} />
+      {/* Guests keep walking when a meeting ends, so the way to close their link stays in sight. */}
+      {invite?.link && !walk.meet.room && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs text-destructive" disabled={invite.busy} title="Guests can still walk in this building. This puts them out." onClick={invite.end}>End guest link</Button>}
       {others.length > 0 && (
         <div className="flex -space-x-2" aria-label={`${others.length} other ${others.length === 1 ? 'person' : 'people'} here`}>
           {others.slice(0, 5).map(([id, p]) => (
@@ -3495,7 +4099,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       )}
       {open.kind === 'sheet' && openSheet ? (
         <ModelFromStore store={modelStore}>
-          {(shown) => (shown ? <SheetFreshness projectId={projectId} modelId={config?.authority?.modelId ?? shown.modelId} sheetNumber={openSheet.number} revision={shown.revision} /> : null)}
+          {(shown) => (shown ? <SheetFreshness projectId={projectId} modelId={mainModelId(config?.authority?.modelId ?? shown.modelId)} sheetNumber={openSheet.number} revision={shown.revision} /> : null)}
         </ModelFromStore>
       ) : null}
       <ModelFromStore store={modelStore}>
@@ -3519,15 +4123,56 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         newWindowHref={presentation === 'embedded' ? standaloneHref : undefined}
         newWindowName={`mutinybim-${projectId}`}
         onProblem={(message) => toast.error(message)}
+        onOpenedNewWindow={onOpenedNewWindow}
       />
     </div>
   )
 
   const selectSpace = (id: ElementId) => void live?.selectElement(id).catch((err: unknown) => console.error('[BuildingModelSurface] selecting the space failed', err))
+  // Remember the last actual visits independently of the order of the tabs.
+  const recentPlans = useRef<{ scope: string; ids: string[] }>({ scope: openScopeKey, ids: [] })
+  useEffect(() => {
+    const previous = recentPlans.current
+    const ids = previous.scope === openScopeKey ? previous.ids : []
+    const kept = new Set(tabs.flatMap(tab => tab.kind === 'view' ? [tab.id] : []))
+    const visited = ids.filter(id => kept.has(id) && id !== openView?.id)
+    if (openView && isCatalogPlan(openView)) visited.unshift(openView.id)
+    recentPlans.current = { scope: openScopeKey, ids: visited }
+  }, [openView, tabs, openScopeKey])
+  const placementTarget = libraryOpen ? catalogTarget({
+    open, active: placeSurface, tabs,
+    drawingOnly: !!viewerError && placeSurface.on !== 'drawing',
+    recentPlanIds: recentPlans.current.scope === openScopeKey ? recentPlans.current.ids : [],
+    views: index?.views ?? [],
+    frames: openSheet ? index?.viewportsBySheet.get(openSheet.id) ?? [] : [],
+  }) : null
+  const placementInPlan = !!placementTarget?.item
+  const placementLabel = placementTarget?.label ?? placeSurface.label
+  const openPlacementTarget = () => {
+    if (!placementTarget?.item) return
+    // Stay on paper when placing from a sheet. The drawing canvas accepts
+    // placement itself, even on machines that cannot start the WebGL viewer.
+    const onPaper = placementTarget.item.kind === 'view' && (openSheet || viewerError)
+    openItem(placementTarget.item, onPaper ? 'drawing' : undefined)
+    if (openSheet && placementTarget.item.kind === 'view') setReturnSheet(openSheet.id)
+  }
+  const pickPart = (entry: CatalogEntry) => {
+    setPlaceType(entry)
+    setToolHint(placementHint(entry.definition))
+    const next = heightAfterChoosingPart(placeHeightFt, placeHeightTyped.current, entry.definition.category)
+    placeHeightTyped.current = next.typed
+    setPlaceHeightFt(next.heightFt)
+  }
+  const editCatalogPart = (entry: CatalogEntry) => {
+    if (!entry.definition.model) setShapeEditor({ entry })
+    else if (entry.inModel) editProjectPart(entry.definition)
+    else setPartEditor({ definition: entry.definition })
+  }
   const rail = useStableHandlers<SurfaceRailProps>({
     store: modelStore,
     onOpenChecklist: () => setCoordinationOpen(true),
     projectId,
+    onInspectProposalObject: inspectProposalObject,
     userId,
     loadError,
     canEdit,
@@ -3562,11 +4207,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           props: {
             levelId: spacesLevelId,
             levelName: spacesLevelName,
+            selectedIds,
             onSelectSpace: selectSpace,
             onOpenSpaces: () => setSpacesOpen(true),
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
             onClose: () => setOpenRail(null),
             projectId,
+            canEdit,
+            blockedReason: editBlocked,
+            onCommand: submitWithUndo,
           },
         }
       : null,
@@ -3592,13 +4241,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             catalog,
             levels,
             selectedTypeId: placeType?.typeId ?? null,
-            onSelectType: (entry) => {
-              setPlaceType(entry)
-              setToolHint(`Click in the view to place ${entry.definition.typeName}. R rotates, Esc stops.`)
-              const next = heightAfterChoosingPart(placeHeightFt, placeHeightTyped.current, entry.definition.category)
-              placeHeightTyped.current = next.typed
-              setPlaceHeightFt(next.heightFt)
-            },
+            selectedPart: placeType,
+            onSelectType: pickPart,
+            onBrowse: () => browseLibrary('parts'),
             levelId: activeLevel,
             onLevel: setPlaceLevel,
             heightFt: placeHeightFt,
@@ -3611,7 +4256,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             firmLibrary: { status: firmLibrary.status, retry: () => void firmLibrary.retry() },
             onNewPart: canEdit ? () => setPartEditor({ definition: null }) : undefined,
             onUseArchitectLevels: canEdit ? () => setLevelRequest('architect') : undefined,
-            onEditPart: canEdit ? (entry) => entry.inModel ? editProjectPart(entry.definition) : setPartEditor({ definition: entry.definition }) : undefined,
+            onEditPart: canEdit ? editCatalogPart : undefined,
           }
         : null,
     route:
@@ -3649,7 +4294,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     freeDisplay,
     onFreeDisplay: (change) => setFreeDisplay((prev) => ({ ...prev, ...change })),
     onEditFilters: () => setOrganizationDialog('filters'),
-    references,
+    references: currentReferences,
+    loadingReferenceIds,
     linkedDisplay,
     unplaced,
     linkOpen,
@@ -3663,77 +4309,315 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
 
   const documentTabs = <DocumentTabBar tabs={tabs.map((item) => ({ item, ...documentTabText(item, index) }))} active={open} onActivate={openItem} onClose={closeTab} />
 
-  return (
-    <LayoutPrefsProviderFrom port={host.data.layoutPrefs}>
-    <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
-      data-testid="building-model-root"
-      data-phase={loadError ? 'error' : phase ? 'loading' : 'ready'}
-      data-open={open.kind === 'model' ? open.mode : `${open.kind}:${open.id}`}
-    >
-      {hosted && HostHeaderTrailing ? <HostHeaderTrailing>{headerStatus}</HostHeaderTrailing> : null}
-      <MemoRibbon tabs={ribbonTabs} quick={ribbonQuick} value={ribbonTab} onValueChange={onRibbonTab} trailingSlotId={hosted ? undefined : ribbonTrailingId} />
-      {hosted ? null : (
-        <RibbonTrailing targetId={ribbonTrailingId}>
-          <div className="flex items-center gap-2">
-            <span className="truncate text-sm" data-testid="open-title">
-              {openTitle}
-            </span>
-            {headerStatus}
-          </div>
-        </RibbonTrailing>
-      )}
-      <CodeStudyModelLinkHost projectId={projectId} modelId={model?.modelId ?? null} session={live} />
-      <StaleAnswerNoticesHost store={modelStore} me={questionMe} projectId={projectId} modelId={authorityModelId} />
-      {showBranches ? (
+  const documents = showBranches ? (
         <ModelFromStore store={modelStore}>
-          {(shown) => (
-            <BranchHeader
+          {(shown) => {
+            const main = sessionChrome.canSetBranchApprovals && !pageBranch && !problem && !loadError && syncChannel ? readConfirmedHead(syncChannel) : null
+            return <BranchHeader
               channel={syncChannel}
               connected={socketLive}
               canEdit={canEdit}
               revision={shown?.revision ?? null}
+              {...(live && main && main.modelId === authorityModelId && shown?.modelId === main.modelId ? {
+                approvals: { main, pending: save.pending > 0, submit: rule => live.setBranchApprovals(main, rule) },
+              } : {})}
               versions={versionEntries}
+              versionError={versions.state.status === 'error' ? versions.state.message : undefined}
+              retryVersions={versions.reload}
               startFrom={startFrom}
               onPersonChose={personChose}
-              railWidth={railWidth <= SIDE_RAIL_STRIP_PX ? undefined : railWidth}
+              onBranchesLoaded={setKnownBranches}
+              projectName={projectName}
+              projectId={projectId}
+              proposalsRefreshKey={open.kind === 'hub' && open.section === 'pull-requests' ? -1 : proposalsRefreshKey}
+              onReviewProposal={(_branch, proposal) => {
+                if (host.data.pullRequests && proposal.pullNumber !== undefined) {
+                  openPullRequest(proposal.id)
+                } else setCoordinationOpen(true)
+              }}
+              mergeBlocked={mergeBlocked}
+              onProposeMerge={openMergeReview}
+              railWidth={studio ? 264 : railWidth <= SIDE_RAIL_STRIP_PX ? undefined : railWidth}
+              actions={
+                <>
+                  <Button
+                    size="sm"
+                    variant={reviewDrawer === 'branch_diff' ? 'secondary' : 'ghost'}
+                    onClick={() => {
+                      setPinnedComparison(null)
+                      setReviewDrawer((cur) => {
+                        const next = cur === 'branch_diff' ? 'none' : 'branch_diff'
+                        if (next !== 'none') setReviewRailExpandNonce((n) => n + 1)
+                        return next
+                      })
+                    }}
+                    aria-label="Compare" title="Compare" className="gap-1.5 px-1.5 text-xs"
+                    data-testid="visual-branch-diff-toggle"
+                  >
+                    <GitCompare className="size-4" aria-hidden />
+                    <span className="hidden 2xl:inline">Compare</span>
+                  </Button>
+                  {pendingMergeApprovals.count > 0 ? (
+                    <Button
+                      size="sm"
+                      variant={coordinationOpen ? 'secondary' : 'ghost'}
+                      onClick={() => setCoordinationOpen(true)}
+                      aria-label="Approvals" title="Approvals" className="gap-1.5 px-1.5 text-xs"
+                      data-testid="merge-approvals-badge"
+                    >
+                      <ShieldCheck className="size-4" aria-hidden />
+                      <span className="hidden 2xl:inline">Approvals</span>
+                      <Badge className="ml-1.5 px-1.5 py-0 text-[10px]" variant="default">
+                        {pendingMergeApprovals.count}
+                      </Badge>
+                    </Button>
+                  ) : null}
+                  {proposalQueue.available ? (
+                    <Button
+                      size="sm"
+                      variant={reviewDrawer === 'proposals' ? 'secondary' : 'ghost'}
+                      onClick={() => {
+                        setReviewDrawer((cur) => {
+                          const next = cur === 'proposals' ? 'none' : 'proposals'
+                          if (next !== 'none') setReviewRailExpandNonce((n) => n + 1)
+                          return next
+                        })
+                      }}
+                      aria-label={proposalQueue.pendingCount > 0 ? `Review queue ${proposalQueue.pendingCount} waiting` : 'Review queue'} title="Review queue" className="gap-1.5 px-1.5 text-xs"
+                      data-testid="agent-proposal-queue-toggle"
+                    >
+                      <Inbox className="size-4" aria-hidden />
+                      <span className="hidden 2xl:inline">Review queue</span>
+                      {proposalQueue.pendingCount > 0 ? (
+                        <Badge className="ml-1.5 px-1.5 py-0 text-[10px]" variant="default">
+                          {proposalQueue.pendingCount}
+                        </Badge>
+                      ) : null}
+                    </Button>
+                  ) : null}
+                </>
+              }
               trailing={
                 mergeBlocked ? (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span tabIndex={0}>
                         <Button size="sm" variant="outline" disabled data-testid="propose-merge-open">
-                          Propose merge to Main
+                          Propose merge to {mergeTarget.name}
                         </Button>
                       </span>
                     </TooltipTrigger>
                     <TooltipContent>{mergeBlocked}</TooltipContent>
                   </Tooltip>
                 ) : (
-                  <Button size="sm" variant="outline" onClick={() => setHistoryDialog('propose_merge')} data-testid="propose-merge-open">
-                    Propose merge to Main
+                  <Button size="sm" variant="outline" onClick={openMergeReview} data-testid="propose-merge-open">
+                    Propose merge to {mergeTarget.name}
                   </Button>
                 )
               }
             >
               {documentTabs}
             </BranchHeader>
-          )}
+          }}
         </ModelFromStore>
       ) : (
-        <div className="flex min-w-0 items-end border-b border-border">
-          <div className="shrink-0 border-r border-border" style={{ width: railWidth }} />
+        <div className={studio ? "flex h-12 min-w-0 items-center" : "flex min-w-0 items-center border-b border-border bg-(--mutiny-panel)"}>
+          <div className="max-w-[35%] shrink-0 truncate border-r border-border px-3 text-[13px] font-semibold" style={{ width: studio ? 176 : railWidth }}>{(studio || railWidth > SIDE_RAIL_STRIP_PX) && projectName}</div>
           {documentTabs}
         </div>
-      )}
+      )
 
-      <div className="flex min-h-0 flex-1">
+  // A host page has its own main region, and each hub page has its own heading.
+  const Workspace = hosted ? 'div' : 'main'
+  const OpenTitle = open.kind === 'hub' ? 'span' : 'h1'
+
+  return (
+    <WorkspaceProvider enabled={!!studio}>
+    <LayoutPrefsProviderFrom port={host.data.layoutPrefs}>
+    <div
+      ref={surfaceRef}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+      data-rail-container=""
+      data-testid="building-model-root"
+      data-phase={loadError ? 'error' : phase ? 'loading' : 'ready'}
+      data-open={open.kind === 'model' ? open.mode : open.kind === 'hub' ? `hub:${open.section}` : `${open.kind}:${open.id}`}
+    >
+      <div className={partEditor || shapeEditor ? 'hidden' : 'contents'} inert={!!partEditor || !!shapeEditor}>
+      {hosted && HostHeaderTrailing ? <HostHeaderTrailing>{headerStatus}</HostHeaderTrailing> : null}
+      {!studio && <MemoRibbon showBrand={presentation === 'standalone'} tabs={ribbonTabs} quick={ribbonQuick} value={ribbonTab} onValueChange={onRibbonTab} trailingSlotId={hosted ? undefined : ribbonTrailingId} />}
+      {hosted || studio ? null : (
+        <RibbonTrailing targetId={ribbonTrailingId}>
+          <div className="flex min-w-0 items-center">
+            <OpenTitle className="sr-only" data-testid="open-title">
+              {openTitle}
+            </OpenTitle>
+            {headerStatus}
+          </div>
+        </RibbonTrailing>
+      )}
+      <CodeStudyModelLinkHost projectId={projectId} modelId={model?.modelId ?? null} session={live} />
+      <StaleAnswerNoticesHost store={modelStore} me={questionMe} projectId={projectId} modelId={authorityModelId} />
+      <WorkspaceBand>
+        {studio ? (
+          <ProjectBar status={hosted ? null : <><OpenTitle className="sr-only" data-testid="open-title">{openTitle}</OpenTitle>{headerStatus}</>} actions={workspaceActions}>
+            {documents}
+          </ProjectBar>
+        ) : documents}
+      </WorkspaceBand>
+
+      <Workspace className="relative flex min-h-0 flex-1">
+        <NewVersionNotice port={host.data.pageBuild} connected={socketLive || status === 'read_only'} sendPaused={() => sessionRef.current?.flushNudge()} waitReason={reloadWait} />
+        {studio && <ToolDock libraryOpen={libraryOpen} openLibrary={() => libraryOpen ? setLibraryOpen(false) : browseLibrary('parts')} tabs={ribbonTabs} value={ribbonTab} onValueChange={id => { setLibraryOpen(false); onRibbonTab(id) }} quick={ribbonQuick} />}
+        {libraryOpen && (
+          <PartLibrary
+            section={librarySection}
+            onSectionChange={setLibrarySection}
+            placementLabel={placementLabel}
+            onSaveCopy={entry => {
+              const err = submitWithUndo({
+                type: 'save_part_types',
+                label: 'Save library copy',
+                types: [{ typeId: entry.typeId, definition: entry.definition }],
+              }, 'Save library copy')
+              if (!err) toast.success('Saved to project parts')
+              return err
+            }}
+            entries={catalog}
+            selectedId={placeType?.typeId ?? null}
+            title={openTitle}
+            canEdit={canEdit}
+            usePlan={placementInPlan}
+            firm={firmLibrary.status}
+            retry={() => void firmLibrary.retry()}
+            onClose={() => setLibraryOpen(false)}
+            onNew={() => setPartEditor({ definition: null })}
+            onOpenSketch={(definition, sketchAction) => setPartEditor({ definition, freshCopy: true, sketchAction })}
+            onEdit={editCatalogPart}
+            onPlace={entry => {
+              if (viewerError && placementTarget?.item?.kind === 'model') {
+                toast.error('Create a floor plan or retry the 3D view before placing a part.')
+                return
+              }
+              openPlacementTarget()
+              chooseTool('place')
+              pickPart(entry)
+              setLibraryOpen(false)
+            }}
+          >
+            {librarySection !== 'parts' && model && (() => {
+              const selectedSingle = selection?.kind === 'authored' ? selection.element : null
+              const selectedPart = selectedSingle?.kind === 'part' ? selectedSingle : null
+              const selectedPartTypeEl = selectedPart ? model.elements[selectedPart.typeId] : null
+              const selectedPartType = selectedPartTypeEl?.kind === 'part_type' ? selectedPartTypeEl : null
+              const layerHostKinds = new Set(['wall', 'slab', 'ceiling', 'roof', 'floor'])
+              const hasLayerHost = selectedIds.some((id) => {
+                const el = model.elements[id]
+                return el !== undefined && layerHostKinds.has(el.kind)
+              })
+              return (
+                <AssetLibraryPanel
+                  activeTab={librarySection}
+                  onTabChange={setLibrarySection}
+                  integrated
+                  className="p-3"
+                  hasSelectedPart={selectedPartType !== null}
+                  selectedPartLabel={selectedPartType ? selectedPartType.definition.typeName : null}
+                  hasSelectedElement={selectedIds.length > 0}
+                  selectedElementLabel={selectedSingle ? `${selectedSingle.kind} ${selectedSingle.id}` : selectedIds.length > 0 ? `${selectedIds.length} elements` : null}
+                  hasSelectedLayerHost={hasLayerHost}
+                  disabledReason={!canEdit ? (blockedReason ?? 'Read-only view') : null}
+                  onApplyMaterial={(material) => {
+                    if (!canEdit || selectedIds.length === 0 || !model) return
+                    const label = `Apply material ${material.name}`
+                    // A library material is copied into the model first (a project material naming the library item),
+                    // so every client, the renderer and the energy model read the same definition.
+                    const plan = applyLibraryMaterialCommand(model.elements, material, selectedIds, { label })
+                    if (!plan) {
+                      toast.error(`${material.name} can't be used: it has no name or colour.`)
+                      return
+                    }
+                    const err = submitWithUndo(plan.command, label)
+                    if (err) toast.error(err)
+                    else toast.success(plan.copied ? `Applied ${material.name} (saved in this model as ${plan.materialId}).` : `Applied ${material.name}.`)
+                  }}
+                  onApplyLayerSet={(layerSet) => {
+                    if (!canEdit || selectedIds.length === 0) return
+                    const label = `Apply assembly ${layerSet.name}`
+                    const err = submitWithUndo({ type: 'set_element_values', elementIds: [...selectedIds], values: { 'material.layer_set': layerSet.id } }, label)
+                    if (err) toast.error(err)
+                    else toast.success(`Applied ${layerSet.name}.`)
+                  }}
+                  onAttachVisualAsset={(asset) => {
+                    if (!canEdit || !selectedPartType) return
+                    const label = `Attach visual asset ${asset.name} to ${selectedPartType.definition.typeName}`
+                    const err = submitWithUndo(
+                      {
+                        type: 'save_part_types',
+                        label,
+                        types: [
+                          {
+                            typeId: selectedPartType.id,
+                            definition: {
+                              ...selectedPartType.definition,
+                              visualAsset: { format: asset.format ?? 'glb', uri: asset.uri },
+                            },
+                          },
+                        ],
+                      },
+                      label,
+                    )
+                    if (err) toast.error(err)
+                    else toast.success(`Attached ${asset.name} to ${selectedPartType.definition.typeName}.`)
+                  }}
+                  onScatterAsset={(asset) => {
+                    if (!canEdit) return
+                    const currentSite = site
+                    const prevCtx = currentSite.visualContext ?? {}
+                    const existingGroups = prevCtx.scatterGroups ?? []
+                    const groupId = `scatter-${asset.id.replace(/[^a-zA-Z0-9_-]+/g, '-')}`
+                    const ringRadiusMm = 18000
+                    const count = 8
+                    const instances = Array.from({ length: count }, (_, idx) => {
+                      const angle = (idx / count) * Math.PI * 2 + 0.35
+                      return {
+                        x: Math.round(Math.cos(angle) * ringRadiusMm),
+                        y: Math.round(Math.sin(angle) * ringRadiusMm),
+                        rotationDeg: Math.round((idx * 47) % 360),
+                        scale: Number((0.9 + (idx % 3) * 0.12).toFixed(2)),
+                      }
+                    })
+                    const nextGroups = [
+                      ...existingGroups.filter((g) => g.id !== groupId),
+                      { id: groupId, assetId: asset.id, label: asset.name, instances },
+                    ]
+                    const err = submitWithUndo(
+                      {
+                        type: 'set_site_visual_context',
+                        scatterGroups: nextGroups.map((g) => ({
+                          ...g,
+                          instances: [...g.instances],
+                        })),
+                      },
+                      `Scatter ${asset.name} on site`,
+                    )
+                    if (err) toast.error(err)
+                    else toast.success(`Scattered ${count} instances of ${asset.name} on site.`)
+                  }}
+                />
+              )
+            })()}
+          </PartLibrary>
+        )}
+        <div className={libraryOpen ? 'hidden' : 'contents'} inert={libraryOpen}>
         <SurfaceRail {...rail} />
 
+        <div className="flex min-w-0 flex-1 flex-col">
         <div className="relative min-w-0 flex-1 bg-muted/40">
           <div
             ref={canvasRef}
             data-testid="building-model-canvas"
+            style={pinnedComparison && reviewDrawer === 'branch_diff' && live3dOpen
+              ? { right: besidePropertiesRight(propertiesOpen, propertiesWidth) } : undefined}
             data-camera={cameraStill ? 'still' : 'moving'}
             className={showDrawing ? 'hidden' : 'absolute inset-0 touch-none'}
             onPointerDown={onPointerDown}
@@ -3749,7 +4633,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             }}
             onPointerDownCapture={(e) => {
               if (panButtonOf(e.nativeEvent) === null) chordPressRef.current = false
-              if (e.button === 2) rightDownAt.current = { x: e.clientX, y: e.clientY }
+              if (e.button === 2) rightDownAt.current = { x: e.clientX, y: e.clientY, scope: menuScope }
             }}
             onPointerMoveCapture={(e) => {
               // Left + right held together pans (the camera does it); whatever the left press started gives way, nothing is selected or moved.
@@ -3763,11 +4647,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const from = rightDownAt.current
               rightDownAt.current = null
               // A right-drag or a chord pans; only a right-click opens the menu.
-              if (chordPressRef.current || !from || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 4 || !crop3d.active || tool !== 'select') return
+              if (chordPressRef.current || from?.scope !== menuScope || Math.hypot(e.clientX - from.x, e.clientY - from.y) >= 4 || !menuSurface) return
               const rect = e.currentTarget.getBoundingClientRect()
-              const at = { x: e.clientX - rect.left, y: e.clientY - rect.top }
+              const at = { x: e.clientX - rect.left, y: e.clientY - rect.top, scope: menuScope }
               if (selection) setContextMenu(at)
-              else void sessionRef.current?.selectAt(e.clientX, e.clientY).then(() => setContextMenu(at))
+              else void sessionRef.current?.selectAt(e.clientX, e.clientY).then((hit) => {
+                if (hit !== undefined) setContextMenu(at)
+              })
             }}
             onWheelCapture={(e) => {
               // Right-button + scroll adjusts walk speed while walking: release must not open the right-click menu.
@@ -3794,7 +4680,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               submit={submitWithUndo}
             />
           )}
-          {viewer && model && crop3d.active && crop3d.box && crop3d.shown && !showDrawing && (
+          {viewer && model && crop3d.active && crop3d.box && crop3d.shown && !showDrawing && !gameWalking && (
             <CropBox3dOverlay
               viewer={viewer}
               model={model}
@@ -3807,13 +4693,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           <SelectionContextMenu
-            at={contextMenu}
+            at={contextMenu?.scope === menuScope ? contextMenu : null}
             onClose={() => setContextMenu(null)}
             selectionLabel={selection?.kind === 'authored' && selectionModel ? describeElement(selectionModel, selection.element) : selection?.kind === 'group' ? `${selection.ids.length} selected` : selection?.kind === 'reference' ? selection.referenceLabel : null}
             blocked={crop3d.selectionBlocked ?? (canEdit ? null : blockedReason)}
-            onCrop={() => void crop3d.toSelection()}
-            onNewView={() => void crop3d.newViewOfSelection()}
+            onCrop={menuSurface === '3d' ? () => void crop3d.toSelection() : undefined}
+            onNewView={menuSurface === '3d' ? () => void crop3d.newViewOfSelection() : undefined}
             visibility={(() => {
+              if (selection?.kind === 'reference') return linkedPickVisibility(selection, linkedDisplay, () => void sessionRef.current?.clearSelection(), (message) => toast.info(message))
               const authoredIds =
                 selection?.kind === 'authored'
                   ? [selection.element.id]
@@ -3955,6 +4842,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               }
             </ModelFromStore>
           )}
+          {frame && !showDrawing && (
+            <ModelFromStore store={modelStore}>
+              {(shown) => shown && <ConstructionPlaybackBar model={shown} date={frame.date} followPhase={frame.followPhase} rightInset={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                onDate={(date) => setPlayback({ ...frame, date })} onFollowPhase={(followPhase) => setPlayback({ ...frame, followPhase })} onClose={() => setPlayback(null)} />}
+            </ModelFromStore>
+          )}
           {pickingNorth && !showDrawing && (
             <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-md border bg-background/95 p-1.5 shadow-sm" data-testid="true-north-bar">
               <span className="px-1 text-xs text-muted-foreground">Set true north: click a point, then a second point toward true north.</span>
@@ -3988,7 +4881,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               }}
             />
           )}
-          {viewer && !showDrawing && !scheduleGridOpen && !planOpen && !(open.kind === 'model' && open.mode === 'plan') && !loadError && (
+          {viewer && !showDrawing && !scheduleGridOpen && !planOpen && open.kind !== 'hub' && !(open.kind === 'model' && open.mode === 'plan') && !loadError && (
             <OrientationControls
               trueNorthDeg={site.trueNorthDeg}
               viewer={viewer}
@@ -3999,20 +4892,93 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onCreateElevation={(side) => void createElevation(side)}
               projection={projection}
               onProjectionChange={changeProjection}
+              saved3dViews={saved3dViews}
+              onOpen3dView={(id) => openItem({ kind: 'view', id })}
+              onWalkToggle={walk.toggle}
+              walkSession={walk.together}
             />
+          )}
+          {redlineReview && live3dOpen && (
+            <ModelFromStore store={modelStore}>
+              {(shown) => (
+                <RedlineReview3D
+                  model={shown === sessionRef.current?.confirmedModel() ? shown : null}
+                  request={redlineReview}
+                  viewer={viewer}
+                  channel={syncChannel}
+                  onBack={() => openItem({ kind: 'sheet', id: redlineReview.sheetId }, 'drawing', false)}
+                />
+              )}
+            </ModelFromStore>
+          )}
+          {focusIsolation && live3dOpen && (
+            <div
+              className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-center"
+              data-testid="focus-isolation-hud"
+            >
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-full border bg-background/95 px-3 py-1.5 text-xs shadow-md backdrop-blur">
+                <Focus className="size-3.5 text-primary" aria-hidden />
+                <span className="font-medium">
+                  X-Ray Focus: {focusIsolation.ids.length} element{focusIsolation.ids.length === 1 ? '' : 's'}
+                </span>
+                <span className="max-w-xs truncate text-muted-foreground">({focusIsolation.label})</span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-xs"
+                  onClick={() => {
+                    const v = viewer ?? sessionRef.current?.viewer
+                    if (v) void v.frameElements(focusIsolation.ids, true)
+                  }}
+                >
+                  Reframe
+                </Button>
+                {focusIsolation.returnTo && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => {
+                      const back = focusIsolation.returnTo!
+                      setFocusIsolation(null)
+                      if (back.kind === 'hub') {
+                        setHubFocusRecordId(back.recordId ?? null)
+                        openItem({ kind: 'hub', section: back.section })
+                      } else {
+                        openItem({ kind: 'sheet', id: back.sheetId }, 'drawing')
+                      }
+                    }}
+                  >
+                    <ArrowLeft className="size-3" data-icon="inline-start" />
+                    {focusIsolation.returnTo.kind !== 'hub' ? 'Back to Sheet'
+                      : focusIsolation.returnTo.section === 'pull-requests' ? 'Back to pull request' : 'Back to Hub'}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 px-2 text-xs"
+                  onClick={() => setFocusIsolation(null)}
+                  data-testid="exit-focus-isolation"
+                >
+                  <X className="size-3" data-icon="inline-start" />
+                  Exit focus
+                </Button>
+              </div>
+            </div>
           )}
           {showDrawing && open.kind === 'sheet' && openSheet && (
             <ModelFromStore store={modelStore}>
-              {(shownModel) =>
-                shownModel && (
-                  // C10: "Code changed since this was signed", one line per signer who must act.
-                  <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex justify-center">
+              {(shownModel) => {
+                if (!shownModel) return null
+                return (
+                  <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col items-center gap-1.5">
                     <div className="pointer-events-auto max-w-xl">
-                      <SheetCodeChangeBanner projectId={projectId} modelId={config?.authority?.modelId ?? shownModel.modelId} model={shownModel} sheet={openSheet} viewerId={userId} onRecheck={() => setHistoryDialog('responsibilities')} />
+                      <SheetCodeChangeBanner projectId={projectId} modelId={mainModelId(config?.authority?.modelId ?? shownModel.modelId)} model={shownModel} sheet={openSheet} viewerId={userId} onRecheck={() => setHistoryDialog('responsibilities')} />
                     </div>
                   </div>
                 )
-              }
+              }}
             </ModelFromStore>
           )}
           {showDrawing && openView?.viewType === 'schedule' && (
@@ -4040,16 +5006,20 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 key={open.kind === 'sheet' ? open.id : openView?.id}
                 target={open.kind === 'sheet' ? { kind: 'sheet', sheetId: open.id } : { kind: 'detail', viewId: openView?.id ?? '' }}
                 model={shownModel}
+                modelCoverage={syncChannel && syncChannel.currentInterest() === undefined ? 'whole-model' : 'visible-slice'}
+                privatePartPositionPreview={drawingPositionPreview ?? undefined}
                 historyChannel={syncChannel}
+                onCompareRedline3D={(request) => {
+                  openItem({ kind: 'model', mode: '3d' }, 'model', false)
+                  chooseTool('select')
+                  setRedlineReview(request)
+                }}
                 sheetTitle={sheetTitle}
                 canEdit={canEdit}
                 blockedReason={blockedReason}
                 submit={submitWithUndo}
                 onOpenView={(id) => {
                   const clickedView = index?.views.find((v) => v.id === id)
-                  const openForm = sharedValue<(kind: string, elementId: string) => boolean>(workflows.shared, 'openFormView')
-                  const form = clickedView?.props?.formSchedule
-                  if (form?.kind && form.elementId && openForm?.(form.kind, form.elementId)) return
                   const from = openSheet?.id ?? null
                   // Double-clicking any schedule viewport or live schedule table on a sheet always opens its interactive spreadsheet grid (not Print Preview).
                   openItem({ kind: 'view', id }, clickedView?.viewType === 'schedule' ? 'model' : undefined)
@@ -4065,8 +5035,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 selfActorId={userId}
                 onActivity={publishActivity}
                 backgrounds={backgrounds}
+                printBackgrounds={printBackgrounds}
+                backgroundNotice={openSheet ? sheetBackgroundNotice(drawingViews, backgroundStates) : undefined}
                 printedPreview
                 sheetImages={sheetImages}
+                pdfProject={{ projectId, files: host.data.drawingFiles }}
                 focusItem={placedFigure}
                 modelEdit={modelEdit}
                 placing={drawingPlacing}
@@ -4081,7 +5054,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 spaces={{ projectId, mode: spacesTool.mode, drawerOpen: spacesOpen, onDrawn: spacesTool.onDrawn, onCancel: spacesTool.stop, onSeparatorLine: spacesTool.onSeparatorLine }}
                 ceilings={ceilingTool.canvas}
                 questions={{ onOpen: openQuestion, focusedQuestionId: questionFocus?.questionId ?? null }}
-                blockFreshness={openSheet ? (itemId) => <SheetFreshness projectId={projectId} modelId={config?.authority?.modelId ?? shownModel.modelId} sheetNumber={openSheet.number} revision={shownModel.revision} blockId={itemId} /> : undefined}
+                blockFreshness={openSheet ? (itemId) => <SheetFreshness projectId={projectId} modelId={mainModelId(config?.authority?.modelId ?? shownModel.modelId)} sheetNumber={openSheet.number} revision={shownModel.revision} blockId={itemId} /> : undefined}
+                linkedRecords={openSheet && (
+                  <SheetLinkedRecords
+                    model={shownModel}
+                    sheetId={openSheet.id}
+                    onOpen={(section, id) => {
+                      setHubFocusRecordId(id)
+                      openItem({ kind: 'hub', section })
+                    }}
+                    onFocus={(ids) => focusElementsIn3d(ids, `Sheet ${openSheet.number} linked items`, { kind: 'sheet', sheetId: openSheet.id })}
+                  />
+                )}
                 onActiveViewChange={setSheetModelView}
                 onPlanPointer={setSheetPlanPointer}
                 suppressHint={Boolean(toolHint || dragHint || blocker)}
@@ -4098,11 +5082,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   return (
                     <>
                       <ViewProperties
+                        units={unitSystem}
                         view={view}
                         canEdit={canEdit}
                         blockedReason={blockedReason}
                         submit={submitWithUndo}
-                        references={references.map((r) => ({ id: r.id, label: r.label }))}
+                        references={currentReferences.map((r) => ({ id: r.id, label: r.label, discipline: r.discipline }))}
                         display="drawing"
                         onDisplay={() => {}}
                         onRename={() => setRequest({ kind: 'rename_view', view })}
@@ -4138,11 +5123,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   const inspectedLevelId = viewModelLevel(shownModel, inspectedView.props?.level, inspectedView.props?.levelElevationMm)?.id ?? viewLevelId
                   return (
                     <ViewProperties
+                      units={unitSystem}
                       view={inspectedView}
                       canEdit={canEdit}
                       blockedReason={blockedReason}
                       submit={submitWithUndo}
-                      references={references.map((r) => ({ id: r.id, label: r.label }))}
+                      references={currentReferences.map((r) => ({ id: r.id, label: r.label, discipline: r.discipline }))}
                       display={openView ? viewDisplay : 'drawing'}
                       onDisplay={openView ? chooseDisplay : () => {}}
                       onRename={() => setRequest({ kind: 'rename_view', view: inspectedView })}
@@ -4176,6 +5162,117 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               }
             </ModelFromStore>
           )}
+          {open.kind === 'hub' && (
+            <div className="absolute inset-0 z-10 overflow-hidden bg-background" onKeyDown={(e) => e.stopPropagation()} data-testid="project-hub-pane">
+              <ModelFromStore store={modelStore}>
+                {(hubModel) => (
+                  <ProjectHubSurface
+                    key={open.section === 'pull-requests' ? pullNavigation : 'hub'}
+                    projectId={projectId}
+                    projectName={projectName ?? 'Building Model'}
+                    model={hubModel}
+                    section={open.section}
+                    onSectionChange={(section) => {
+                      setHubFocusRecordId(null)
+                      openItem({ kind: 'hub', section })
+                    }}
+                    canEdit={canEdit}
+                    blockedReason={blockedReason}
+                    submit={submitWithUndo}
+                    selectedIds={selectedIds}
+                    focusRecordId={hubFocusRecordId}
+                    onShowInModel={(ids, label, pullId) => {
+                      if (pullId) setHubFocusRecordId(pullId)
+                      focusElementsIn3d(ids, label, { kind: 'hub', section: open.section, recordId: pullId ?? hubFocusRecordId ?? undefined })
+                    }}
+                    onOpenSheet={(sheetId, pullId) => {
+                      if (pullId) setHubFocusRecordId(pullId)
+                      openItem({ kind: 'sheet', id: sheetId }, 'drawing')
+                    }}
+                    onOpenView={(viewId) => openItem({ kind: 'view', id: viewId }, 'model')}
+                    onOpenDialog={(dialog) => {
+                      if (dialog === 'phases') setOrganizationDialog('phases')
+                      else if (dialog === 'filters') setOrganizationDialog('filters')
+                      else if (dialog === 'groups') setOrganizationDialog('groups')
+                      else if (dialog === 'codes') setOrganizationDialog('codes')
+                      else if (dialog === 'versions') setHistoryDialog('versions')
+                      else if (dialog === 'responsibilities') setHistoryDialog('responsibilities')
+                      else if (dialog === 'change_orders') setHistoryDialog('change_orders')
+                      else if (dialog === 'coordination') setCoordinationOpen(true)
+                    }}
+                    branchChannel={syncChannel}
+                    connected={socketLive}
+                    saving={save.pending > 0}
+                    branches={knownBranches}
+                    currentBranch={onBranch}
+                    versions={(versionEntries ?? []).flatMap((e) =>
+                      e.kind === 'saved'
+                        ? [e.version]
+                        : e.kind === 'issued'
+                          ? [{
+                              versionId: `issued:${e.set.issueId}`,
+                              modelId: authorityModelId ?? hubModel?.modelId ?? 'main',
+                              revision: e.set.modelRevision,
+                              name: `Issued: ${e.set.name}`,
+                              savedBy: e.set.issuedByName ?? 'Issued set',
+                              savedAt: e.set.issuedAt,
+                            }]
+                          : [],
+                    )}
+                    onSaveVersion={versions.save}
+                    onOpenBranch={(branch) => {
+                      const targetId = branch ? branch.branchId : null
+                      personChose(targetId)
+                      openBranch(targetId)
+                      openItem({ kind: 'model', mode: '3d' })
+                    }}
+                    requestMergePreview={requestMergePreview}
+                    onOpenPullRequestBranch={(branchId, pullId) => {
+                      personChose(branchId)
+                      setHubFocusRecordId(pullId ?? null)
+                      openBranch(branchId)
+                    }}
+                    onComparePullRequest={(comparison) => {
+                      setHubFocusRecordId(comparison.id)
+                      setPinnedComparison(comparison)
+                      setCompareBranchSeed(comparison.branchId)
+                      openItem({ kind: 'model', mode: '3d' })
+                      setReviewDrawer('branch_diff')
+                      setReviewRailExpandNonce((n) => n + 1)
+                    }}
+                    onMergePullRequest={async (proposalId) => {
+                      if (mergeBlocked) throw new Error(mergeBlocked)
+                      if (!host.data.responsibilities) throw new Error('Merge review is unavailable for this model.')
+                      const result = await requestMergeApply(proposalId)
+                      if (result.landed.length) {
+                        try {
+                          await recordLandedFrom(host.data.responsibilities, projectId, proposalId, result)
+                        } catch {
+                          throw new Error('The target changed. Reopen it to confirm the saved merge before trying again.')
+                        }
+                      }
+                      if (!result.allLanded) throw new Error(mergeResultWords({
+                        landed: result.landed.map(p => disciplineLabel(p.discipline)),
+                        waiting: result.waiting.map(p => ({ part: p.discipline && disciplineLabel(p.discipline), words: p.words })),
+                      }))
+                    }}
+                    onCompareBranch={(branchId) => {
+                      setPinnedComparison(null)
+                      setCompareBranchSeed(branchId)
+                      openItem({ kind: 'model', mode: '3d' })
+                      setReviewDrawer('branch_diff')
+                      setReviewRailExpandNonce((n) => n + 1)
+                    }}
+                    onProposeMerge={() => mergeBlocked ? toast(mergeBlocked) : openMergeReview()}
+                    onCreateBranchFrom={(revision) => {
+                      // A graph node is a concrete snapshot even if nobody saved a named version.
+                      setStartFrom({ key: `history:${revision}`, nonce: Date.now() })
+                    }}
+                  />
+                )}
+              </ModelFromStore>
+            </div>
+          )}
           {scheduleGridOpen && openView && (
             // Keys typed in the grid stay in the grid: the model's shortcuts (undo, delete, tools) must not also fire.
             <div className="absolute inset-y-0 left-0 bg-background" style={{ right: besidePropertiesRight(propertiesOpen, propertiesWidth) }} onKeyDown={(e) => e.stopPropagation()} data-testid="model-schedule-pane">
@@ -4207,6 +5304,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 submit={submitWithUndo}
                 editBlocked={canEdit ? null : blockedReason}
                 onOpenSheet={(sheetId) => openItem({ kind: 'sheet', id: sheetId })}
+                formEditors={sharedValue<FormScheduleEditors>(workflows.shared, 'formScheduleEditors') ?? undefined}
                 onOpenFormEditor={sharedValue<(kind: string, elementId: string) => boolean>(workflows.shared, 'openFormView') ?? undefined}
                 onTogglePrintPreview={() => chooseDisplay('drawing')}
                 backSheet={backSheet ? { number: backSheet.number, onBack: () => openItem({ kind: 'sheet', id: backSheet.id }) } : null}
@@ -4215,7 +5313,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               </ModelFromStore>
             </div>
           )}
-          {phase && !loadError && (
+          {phase && !loadError && !showDrawing && !scheduleGridOpen && open.kind !== 'hub' && !(model !== null && loadingReferenceIds.size > 0) && (
             <div
               className={
                 presentation === 'standalone'
@@ -4224,6 +5322,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               }
             >
               <MutinySplash status={phase} className={presentation === 'standalone' ? undefined : 'rounded-md border bg-background/95 px-4 py-3 shadow-sm'} />
+            </div>
+          )}
+          {loadingReferenceIds.size > 0 && !loadError && (
+            <div
+              className="pointer-events-none absolute bottom-3 right-3 z-20 flex items-center gap-2 rounded-full border border-(--mutiny-border) bg-background/95 px-3 py-1 text-xs text-muted-foreground shadow-sm backdrop-blur-sm"
+              style={propertiesOpen ? { right: propertiesWidth + 16 } : undefined}
+              role="status"
+              aria-live="polite"
+              data-testid="linked-model-loading-pill"
+            >
+              <Spinner className="size-3.5 shrink-0 text-(--mutiny-accent)" />
+              <span>{loadingReferenceLabel ?? `Loading linked model${loadingReferenceIds.size === 1 ? '' : 's'}…`}</span>
             </div>
           )}
           {loadError && (
@@ -4258,12 +5368,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {problem && status !== 'read_only' && status !== 'live' && !showDrawing && (
             <div className="absolute bottom-3 left-3 max-w-md" data-testid="building-model-connection-problem">
-              <Alert variant={problem.kind === 'no_model' ? 'default' : 'destructive'}>
+              <Alert variant={problem.kind === 'no_model' || problem.kind === 'loading' ? 'default' : 'destructive'}>
                 <Wind />
                 <AlertTitle>{problem.title}</AlertTitle>
                 <AlertDescription>
                   <p>{problem.message}</p>
-                  {problem.kind !== 'no_model' && (
+                  {problem.kind !== 'no_model' && problem.kind !== 'loading' && (
                     <Button size="sm" variant="outline" className="mt-2" onClick={() => sessionRef.current?.retry()}>
                       <RefreshCw data-icon="inline-start" />
                       Try again
@@ -4291,12 +5401,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               onUseArchitectLevels={() => setLevelRequest('architect')}
             />
           )}
-          {toolHint && !dragHint && !blocker && (
+          <WalkShell walk={walk} views={index?.views} shown={live3dOpen} units={unitSystem} link={meetLink} invite={invite} />
+          {!gameWalking && toolHint && !dragHint && !blocker && (
             <ToolHintBar text={toolHint} tone={toolHint === refusal ? 'warning' : 'info'} style={propertiesOpen ? { right: propertiesWidth + 24 } : undefined} />
           )}
           {showDrawing && <TrackpadHint />}
-          {viewer && !showDrawing && !scheduleGridOpen && <OrbitPointMarker viewer={viewer} enabled={!planOpen} />}
-          {viewer && !showDrawing && !scheduleGridOpen && <ZoomThroughNotice viewer={viewer} />}
+          {viewer && !showDrawing && !scheduleGridOpen && <OrbitPointMarker viewer={viewer} enabled={!planOpen && !gameWalking} />}
           {backSheet && !showDrawing && !drawingSection && !scheduleGridOpen && (
             <Button size="sm" variant="secondary" className="absolute left-3 top-3 shadow-sm" onClick={() => openItem({ kind: 'sheet', id: backSheet.id })} data-testid="back-to-sheet">
               <ArrowLeft data-icon="inline-start" />
@@ -4334,20 +5444,136 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             />
           )}
           {workflows.overlays}
+          {/* Paint docked sheet comparisons above OrientationControls, Walk overlays and
+              X-Ray Focus (orientation options use a separate z-70 portal outside this host),
+              while keeping the docked ResizableSideRail (z-30, later in DOM order) above the
+              comparison. */}
+          <div
+            ref={setSheetDiffHost}
+            data-testid="sheet-diff-host"
+            className="pointer-events-none absolute inset-0 z-30"
+          />
           {propertiesOpen && (
-            // Opaque over a drawing or a schedule pane: what sits underneath must not show through.
+            // Opaque over a drawing, schedule pane, or docked review drawer: what sits underneath must not show through.
             <ResizableSideRail
               ref={propertiesRef}
               side="right"
               surface={PROPERTIES_SURFACE}
-              title="Properties"
+              title={
+                publishedReview ? (publishedReview.publicationPreview ? 'Publication preview' : 'Published comparison') : !redlineReview && reviewDrawer === 'branch_diff'
+                  ? 'Compare branches'
+                  : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available
+                    ? 'Agent review queue'
+                    : 'Properties'
+              }
               defaultWidthPx={PROPERTIES_DEFAULT_WIDTH_PX}
               shortcut={sidebarShortcuts?.right}
+              expandNonce={reviewRailExpandNonce}
+              keepMounted
               onWidthChange={setPropertiesWidth}
-              className={`absolute inset-y-0 right-0 border-l shadow-sm ${propertiesSurfaceClass(showDrawing, scheduleGridOpen)}`}
+              className={`absolute inset-y-0 right-0 z-30 border-l shadow-sm ${propertiesSurfaceClass(showDrawing, scheduleGridOpen || reviewRailActive)}`}
               bodyClassName="gap-3 p-3"
             >
-              {canShowRunMeasure && (runEndPins || (selection?.kind === 'authored' && selection.element.kind === 'run_segment')) && (
+              {publishedReview ? (
+                <ModelFromStore store={modelStore}>
+                  {(shown) => <PublishedModelReviewPanel
+                    review={publishedReview} model={shown} connected={socketLive && !loadError && !problem}
+                    branchId={pageBranch}
+                    onClose={() => onClosePublishedReview?.()} onDetails={onPublishedReviewDetails} detailsLabel={publishedReviewDetailsLabel}
+                    docked overlayHost={sheetDiffHost} rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                    viewer={live3dOpen && (!publicationPreview ||
+                      (previewCanvas?.review === publicationPreview && previewCanvas.viewer === viewer)) ? viewer : null}
+                    selectedIds={selectedIds}
+                    onShowInModel={() => {
+                      // Free-view display only: show the proposed phase and
+                      // already-authorized affected groups, never edit a view.
+                      const phases = new Set(publishedReview.comparison.changes.map(change =>
+                        change.after.phaseCreated ?? shown?.elements[change.id]?.phaseCreated).filter((id): id is string => !!id))
+                      const groups = publishedReview.comparison.changes.map(change => shown?.elements[change.id]?.groupId).filter((id): id is string => !!id)
+                      setFreeDisplay(prev => ({ ...prev,
+                        ...(phases.size === 1 ? { phaseId: [...phases][0] } : {}),
+                        groupDisplay: { ...prev.groupDisplay, ...Object.fromEntries(groups.map(id => [id, 'show' as const])) },
+                      }))
+                      // The temporary review owns its overlays. Global X-Ray outlives the review.
+                      setFocusIsolation(null)
+                      openItem({ kind: 'model', mode: '3d' })
+                    }}
+                    onOpenSheet={(sheetId) => {
+                      onClosePublishedReview?.()
+                      openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                    }}
+                  />}
+                </ModelFromStore>
+              ) : !redlineReview && reviewDrawer === 'branch_diff' ? (
+                <ModelFromStore store={modelStore}>
+                  {(shown) => (
+                    <>
+                      {pinnedComparison && <Button variant="outline" size="sm" onClick={() => {
+                        openPullRequest(pinnedComparison.id)
+                      }}>Back to pull request</Button>}
+                      <VisualBranchDiff
+                        key={pinnedComparison?.id ?? 'manual'}
+                        pinned={pinnedComparison}
+                        docked
+                        overlayHost={sheetDiffHost}
+                        rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                        channel={syncChannel}
+                        connected={socketLive}
+                        model={shown}
+                        currentBranch={onBranch}
+                        branches={knownBranches}
+                        initialCompareBranchId={compareBranchSeed}
+                        viewer={viewer}
+                        open
+                        onOpenChange={(isOpen) => {
+                          if (!isOpen) {
+                            setReviewDrawer('none')
+                            setPinnedComparison(null)
+                            setCompareBranchSeed(null)
+                          }
+                        }}
+                        onShowInModel={(ids, label) => {
+                          openItem({ kind: 'model', mode: '3d' })
+                          focusElementsIn3d(ids, label)
+                        }}
+                        onOpenSheet={(sheetId) => {
+                          setReviewDrawer('none')
+                          openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                        }}
+                      />
+                    </>
+                  )}
+                </ModelFromStore>
+              ) : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available ? (
+                <ModelFromStore store={modelStore}>
+                  {(shown) => (
+                    <AgentProposalQueueDrawer
+                      key={assistantScope}
+                      docked
+                      overlayHost={sheetDiffHost}
+                      rightInsetPx={besidePropertiesRight(propertiesOpen, propertiesWidth)}
+                      queue={proposalQueue}
+                      model={shown}
+                      viewer={viewer}
+                      selectedIds={selectedIds}
+                      open
+                      onOpenChange={(isOpen) => {
+                        if (!isOpen) setReviewDrawer('none')
+                      }}
+                      onShowInModel={(ids, label) => {
+                        openItem({ kind: 'model', mode: '3d' })
+                        focusElementsIn3d(ids, label)
+                      }}
+                      onOpenSheet={(sheetId) => {
+                        setReviewDrawer('none')
+                        openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
+                      }}
+                    />
+                  )}
+                </ModelFromStore>
+              ) : (
+                <>
+                  {canShowRunMeasure && (runEndPins || (selection?.kind === 'authored' && selection.element.kind === 'run_segment')) && (
                 <RunEndMeasurement
                   savedStore={measureStore}
                   selectedRunId={selection?.kind === 'authored' && selection.element.kind === 'run_segment' ? selection.element.id : null}
@@ -4359,7 +5585,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               {selection ? (
                 <>
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Properties</span>
+                    <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Selection</span>
                     <Button variant="ghost" size="icon-sm" aria-label="Close properties" onClick={() => {
                       setRunEndPins(null)
                       void sessionRef.current?.clearSelection()
@@ -4367,43 +5593,63 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       <X />
                     </Button>
                   </div>
-                  {selection.kind === 'authored' && (
-                    <ModelFromStore store={modelStore}>
-                      {(shown) =>
-                        shown && (
-                          <ShowInScheduleButton
-                            model={shown}
-                            elementId={selection.element.id}
-                            onOpen={(viewId) => {
-                              openItem({ kind: 'view', id: viewId })
-                              setViewDisplay('model')
-                            }}
-                          />
-                        )
-                      }
-                    </ModelFromStore>
+                  {selectedIds.length > 0 && (
+                    <>
+                      <Button type="button" size="sm" variant="outline" disabled={assistantSelectionBlocked !== null} onClick={openAssistantSelection}>
+                        Ask assistant about selection
+                      </Button>
+                      {assistantSelectionBlocked ? <p className="text-xs text-muted-foreground">{assistantSelectionBlocked}</p> : null}
+                    </>
                   )}
+                  <SelectionScheduleAction
+                    store={modelStore}
+                    selection={selection}
+                    onOpen={(viewId) => {
+                      openItem({ kind: 'view', id: viewId })
+                      setViewDisplay('model')
+                    }}
+                  />
                   {selection.kind === 'group' ? (
-                    <GroupProperties
-                      key={groupSelectionKeys(selection).properties}
-                      scope={selection.scope}
-                      count={selection.ids.length}
-                      totals={groupTotals}
-                      canEdit={canEdit}
-                      onMove={(delta, upMm) => {
-                        // null is success; only a missing session is "not connected".
-                        const session = sessionRef.current
-                        return session ? session.moveGroupBy(selection.ids, delta, upMm) : "Live editing isn't connected."
-                      }}
-                      onResize={(size, transition) => {
-                        const session = sessionRef.current
-                        return session ? session.resizeGroup(selection.ids, size, transition) : "Live editing isn't connected."
-                      }}
-                      onDelete={() => requestGroupDelete(selection.ids)}
-                    />
+                    <>
+                      <GroupProperties
+                        key={groupSelectionKeys(selection).properties}
+                        scope={selection.scope}
+                        count={selection.ids.length}
+                        totals={groupTotals}
+                        units={unitSystem}
+                        canEdit={canEdit}
+                        onMove={(delta, upMm) => {
+                          // null is success; only a missing session is "not connected".
+                          const session = sessionRef.current
+                          return session ? session.moveGroupBy(selection.ids, delta, upMm) : "Live editing isn't connected."
+                        }}
+                        onResize={(size, transition) => {
+                          const session = sessionRef.current
+                          return session ? session.resizeGroup(selection.ids, size, transition) : "Live editing isn't connected."
+                        }}
+                        onDelete={() => requestGroupDelete(selection.ids)}
+                      />
+                      <ModelFromStore store={viewStore}>
+                        {(shown) => shown && <StructuralMemberDesignSettings
+                          model={shown}
+                          selectedIds={selection.ids}
+                          canEdit={canEdit}
+                          onSubmit={(command, label) => {
+                            const session = sessionRef.current
+                            return session ? session.submitCommand(command, label) : "Live editing isn't connected."
+                          }}
+                        />}
+                      </ModelFromStore>
+                    </>
                   ) : (
                   <SelectionPanel
+                    key={selection.kind === 'authored' && selection.element.kind === 'part'
+                      ? `${travelViewOpen ? 'live-travel' : privatePositionTargetKey}:${selection.element.id}`
+                      : undefined}
                     projectId={projectId}
+                    backgrounds={backgrounds?.[openView?.id ?? sheetModelView ?? '']}
+                    onPartPositionPreview={previewPositionForDrawing}
+                    travelViewOpen={travelViewOpen}
                     equipmentParameters={equipmentLibrary.parameters}
                     selection={selection}
                     session={live}
@@ -4462,11 +5708,12 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 if (!inspectedView) return null
                 return (
                   <ViewProperties
+                    units={unitSystem}
                     view={inspectedView}
                     canEdit={canEdit}
                     blockedReason={blockedReason}
                     submit={submitWithUndo}
-                    references={references.map((r) => ({ id: r.id, label: r.label }))}
+                    references={currentReferences.map((r) => ({ id: r.id, label: r.label, discipline: r.discipline }))}
                     display={openView ? viewDisplay : 'drawing'}
                     onDisplay={openView ? chooseDisplay : () => {}}
                     onRename={() => setRequest({ kind: 'rename_view', view: inspectedView })}
@@ -4478,6 +5725,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   />
                 )
               })()}
+                </>
+              )}
             </ResizableSideRail>
           )}
           {showStats && !showDrawing && <ViewerStatsReadout feed={statsFeed} />}
@@ -4488,14 +5737,30 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   <ChecklistPane
                     projectId={projectId}
                     branchChannel={syncChannel}
-                    modelId={config?.authority?.modelId ?? shown.modelId}
+                    modelId={mainModelId(config?.authority?.modelId ?? shown.modelId)}
                     model={shown}
                     canEdit={canEdit}
                     blockedReason={blockedReason ?? "Changing the checklist needs edit access to this project's model; ask a project lead."}
+                    manageBlocked={sessionChrome.manageBlocked}
                     actorName={userName}
                     submit={(command, label) => submitWithUndo(command, label)}
+                    onWitness={setWitness}
+                    onPreviewDecision={(pose) => {
+                      if (showDrawing || open.kind !== 'model' || open.mode !== '3d') {
+                        pendingInspection.current = pose
+                        openItem({ kind: 'model', mode: '3d' }, 'model', false)
+                      } else if (pendingInspection.current) {
+                        pendingInspection.current = pose
+                      } else {
+                        void sessionRef.current?.viewer?.previewCameraPose(pose)
+                      }
+                    }}
                     onSelect={(ids) => void sessionRef.current?.selectGroup('box', ids, null)}
-                    onClose={() => setCoordinationOpen(false)}
+                    onClose={closeCoordination}
+                    onReviewMerge={connectedBranch && !mergeBlocked ? () => {
+                      closeCoordination()
+                      openMergeReview()
+                    } : undefined}
                     questions={{
                       model: shown,
                       projectName,
@@ -4508,7 +5773,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       onSelect: (ids) => void sessionRef.current?.selectGroup('box', ids, null),
                       // Round 9 lane Q9: who you are (Ask again, the bell), where notices go, and Revise the design opening a branch.
                       me: questionMe,
-                      notices: { projectId, modelId: config?.authority?.modelId ?? shown.modelId },
+                      notices: { projectId, modelId: mainModelId(config?.authority?.modelId ?? shown.modelId) },
                       revise: syncChannel
                         ? { create: async (name: string) => (await askBranch(syncChannel, { type: 'branch_create', name }, 'branch_saved')).branch.branchId, open: (branchId: string) => openBranch(branchId) }
                         : null,
@@ -4527,72 +5792,209 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             </ModelFromStore>
           )}
         </div>
+        {studio && <ToolTray tabs={ribbonTabs} value={ribbonTab} title={openTitle} />}
+        </div>
+        </div>
+      </Workspace>
+      <div className={libraryOpen ? 'hidden' : 'contents'} inert={libraryOpen}>
+      <WorkspaceBand settings>
+      <div className="flex h-8 shrink-0 items-center border-t bg-(--mutiny-field) px-2 text-xs">
+        <ScrollStrip label="view settings" rowClassName="justify-between gap-2 px-1 [&_button]:px-1.5 [&_button]:text-xs [&_button[data-variant=outline]]:border-transparent [&_button[data-variant=outline]]:bg-transparent [&_button[data-variant=outline]]:hover:bg-muted">
+          <ModelFromStore store={modelStore} zones={ORGANIZATION_ZONES}>
+            {(shown) => <OrganizationStatusBar model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onRefused={(message) => toast.error(message)} />}
+          </ModelFromStore>
+          {!scheduleGridOpen && (
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant={angleSnap === 'free' ? 'default' : 'outline'}
+                    title={`Angle snap: ${angleSnapLabel(angleSnap)}. Click to switch between 90°, 45°, and Free (any angle).`}
+                    aria-label={`Angle snap: ${angleSnapLabel(angleSnap)}`}
+                    data-testid="angle-snap-trigger"
+                  >
+                    <Compass className="size-3" />
+                    Angle: {angleSnapLabel(angleSnap)}
+                    <ChevronDown className="size-3" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44" data-testid="angle-snap-menu">
+                  <DropdownMenuLabel className="text-xs">Angle snap</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {ANGLE_SNAP_OPTIONS.map((opt) => {
+                    const active = opt.mode === angleSnap
+                    return (
+                      <DropdownMenuItem
+                        key={opt.mode}
+                        onSelect={() => setAngleSnap(opt.mode, userId)}
+                        data-testid={`angle-snap-option-${opt.mode}`}
+                        className="flex items-center justify-between text-xs"
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="size-3 text-primary" />}
+                      </DropdownMenuItem>
+                    )
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <SelectionLocksBar
+                viewer={viewer}
+                lightingPreset={viewLight.value.preset}
+                onLightingPresetChange={viewLight.setPreset}
+                realistic={liveStyle === 'realistic'}
+                onToggleRealistic={() => {
+                  const next = liveStyle === 'realistic' ? 'shaded_edges' : 'realistic'
+                  if (openView && !showDrawing) {
+                    if (canEdit) {
+                      submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
+                    } else {
+                      viewer?.setVisualStyle(next)
+                    }
+                  } else {
+                    setFreeVisualStyle(next)
+                  }
+                }}
+                is3d={!showDrawing && !planOpen}
+                hide3dRenderControls={!showDrawing && !planOpen}
+                userId={userId}
+                hasSelection={selectedIds.length > 0}
+                selectionLocked={model !== null && selectedIds.length > 0 && selectedIds.every((id) => isElementPinnedInModel(model, id))}
+                canEdit={canEdit}
+                lockedCategories={model ? organizationOf(model).lockedCategories : undefined}
+                onLockCategory={(category, locked) => {
+                  const refusal = submitWithUndo({ type: 'lock_category', category, locked }, `${locked ? 'lock' : 'unlock'} ${category.replace(/_/g, ' ')}`)
+                  if (refusal) toast.error(refusal)
+                  else toast.success(`${locked ? 'Locked' : 'Unlocked'} ${category.replace(/_/g, ' ')}.`)
+                }}
+                onTogglePin={() => {
+                  if (!model || selectedIds.length === 0) return
+                  const plan = resolve3dPinCommands(model, selectedIds)
+                  const actionLabel = plan.nextLocked ? 'Pin selection' : 'Unpin selection'
+                  for (const cmd of plan.commands) {
+                    submitWithUndo(cmd, actionLabel)
+                  }
+                }}
+              />
+              {!showDrawing && !planOpen && (
+                <>
+                  <span className="mx-0.5 h-4 w-px bg-border" aria-hidden="true" />
+                  <AtmosphereControlsPopover
+                    value={viewLight.value}
+                    onChange={viewLight.setValue}
+                    site={site}
+                    align="end"
+                    className="bg-background/95 shadow-xs"
+                    realistic={liveStyle === 'realistic'}
+                    onToggleRealistic={() => {
+                      const next = liveStyle === 'realistic' ? 'shaded_edges' : 'realistic'
+                      if (openView && !showDrawing) {
+                        if (canEdit) {
+                          submitWithUndo({ type: 'set_view_properties', viewId: openView.id, props: { visualStyle: next } }, `set ${openView.name} visual style to ${next}`)
+                        } else {
+                          viewer?.setVisualStyle(next)
+                        }
+                      } else {
+                        setFreeVisualStyle(next)
+                      }
+                    }}
+                    renderQuality={renderQuality}
+                    onRenderQualityChange={handleRenderQualityChange}
+                    onExportGlb={viewer?.exportGlb ? handleExportGlb : undefined}
+                    exportingGlb={exportingGlb}
+                    savedViewName={openView?.viewType === 'three_d' ? openView.name : undefined}
+                    canSaveToView={canEdit}
+                    onSaveToView={
+                      openView?.viewType === 'three_d'
+                        ? () => {
+                            const nextAtmosphere = viewAtmosphereFromControls(viewLight.value)
+                            submitWithUndo(
+                              {
+                                type: 'set_view_properties',
+                                viewId: openView.id,
+                                props: { atmosphere: nextAtmosphere },
+                              },
+                              `save atmosphere onto ${openView.name}`,
+                            )
+                            toast.success(`Saved atmosphere to "${openView.name}"`)
+                          }
+                        : undefined
+                    }
+                    onOpenRenderExport={viewer ? () => setRenderExportOpen(true) : undefined}
+                    onOpenSiteContext={canEdit && model ? () => setSiteContextOpen(true) : undefined}
+                    onOpenDecals={canEdit && model ? () => setDecalPlacementOpen(true) : undefined}
+                    decalCount={site.visualContext?.decals?.length ?? 0}
+                  />
+                  <RenderExportDialog
+                    {...renderExport}
+                    open={renderExportOpen}
+                    onOpenChange={setRenderExportOpen}
+                    hideTrigger
+                    disabled={!viewer}
+                    className="bg-background/95 shadow-xs"
+                  />
+                  <SiteContextImportDialog
+                    open={siteContextOpen}
+                    onOpenChange={setSiteContextOpen}
+                    hideTrigger
+                    disabled={!canEdit || !model}
+                    initialOrigin={siteOriginFromElement(site) ?? { trueNorthDeg: site.trueNorthDeg, basePointMm: site.basePoint }}
+                    siteContextPort={host.data.siteContext}
+                    className="bg-background/95 shadow-xs"
+                    onApply={(payload) => {
+                      const live = currentModel()
+                      if (!canEdit || !live) throw new Error('You need edit access to import site context.')
+                      if (siteOf(live) !== site) throw new Error('The site changed. Preview the import again.')
+                      const command = siteContextImportCommand(live, payload)
+                      const err = submitWithUndo(command, command.label)
+                      if (err) throw new Error(err)
+                    }}
+                  />
+                  <DecalPlacementDialog
+                    open={decalPlacementOpen}
+                    onOpenChange={setDecalPlacementOpen}
+                    hideTrigger
+                    disabled={!canEdit || !model}
+                    decals={site.visualContext?.decals ?? []}
+                    className="bg-background/95 shadow-xs"
+                    onSaveDecals={(nextDecals) => {
+                      if (!canEdit || !model) return
+                      const err = submitWithUndo(
+                        {
+                          type: 'set_site_visual_context',
+                          decals: nextDecals.length > 0
+                            ? nextDecals.map((d) => ({ ...d, positionMm: { ...d.positionMm }, normal: { ...d.normal } }))
+                            : null,
+                        },
+                        'Update surface decals',
+                      )
+                      if (err) {
+                        toast.error(err)
+                      } else {
+                        toast.success(`Saved ${nextDecals.length} surface decal${nextDecals.length === 1 ? '' : 's'}.`)
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => browseLibrary('materials')}
+                    data-testid="asset-library-trigger"
+                    className="h-7 gap-1 bg-background/95 px-2.5 text-xs shadow-xs"
+                    title="Browse curated Visual Assets, PBR Materials, and Layer Assemblies across all trades"
+                  >
+                    <Sparkles className="size-3.5" />
+                    <span>Library</span>
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+        </ScrollStrip>
       </div>
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-t bg-background px-3 text-xs">
-        <ModelFromStore store={modelStore} zones={ORGANIZATION_ZONES}>
-          {(shown) => <OrganizationStatusBar model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onRefused={(message) => toast.error(message)} />}
-        </ModelFromStore>
-        {!scheduleGridOpen && (
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="sm"
-                  variant={angleSnap === 'free' ? 'default' : 'outline'}
-                  title={`Angle snap: ${angleSnapLabel(angleSnap)}. Click to switch between 90°, 45°, and Free (any angle).`}
-                  aria-label={`Angle snap: ${angleSnapLabel(angleSnap)}`}
-                  data-testid="angle-snap-trigger"
-                >
-                  <Compass className="size-3" />
-                  Angle: {angleSnapLabel(angleSnap)}
-                  <ChevronDown className="size-3" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44" data-testid="angle-snap-menu">
-                <DropdownMenuLabel className="text-xs">Angle snap</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                {ANGLE_SNAP_OPTIONS.map((opt) => {
-                  const active = opt.mode === angleSnap
-                  return (
-                    <DropdownMenuItem
-                      key={opt.mode}
-                      onSelect={() => setAngleSnap(opt.mode, userId)}
-                      data-testid={`angle-snap-option-${opt.mode}`}
-                      className="flex items-center justify-between text-xs"
-                    >
-                      <span>{opt.label}</span>
-                      {active && <Check className="size-3 text-primary" />}
-                    </DropdownMenuItem>
-                  )
-                })}
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <SelectionLocksBar
-              viewer={viewer}
-              lightingPreset={lightingPreset}
-              onLightingPresetChange={applyLightingPreset}
-              is3d={!showDrawing && !planOpen}
-              userId={userId}
-              hasSelection={selectedIds.length > 0}
-              selectionLocked={model !== null && selectedIds.length > 0 && selectedIds.every((id) => isElementPinnedInModel(model, id))}
-              canEdit={canEdit}
-              lockedCategories={model ? organizationOf(model).lockedCategories : undefined}
-              onLockCategory={(category, locked) => {
-                const refusal = submitWithUndo({ type: 'lock_category', category, locked }, `${locked ? 'lock' : 'unlock'} ${category.replace(/_/g, ' ')}`)
-                if (refusal) toast.error(refusal)
-                else toast.success(`${locked ? 'Locked' : 'Unlocked'} ${category.replace(/_/g, ' ')}.`)
-              }}
-              onTogglePin={() => {
-                if (!model || selectedIds.length === 0) return
-                const plan = resolve3dPinCommands(model, selectedIds)
-                const actionLabel = plan.nextLocked ? 'Pin selection' : 'Unpin selection'
-                for (const cmd of plan.commands) {
-                  submitWithUndo(cmd, actionLabel)
-                }
-              }}
-            />
-          </div>
-        )}
+      </WorkspaceBand>
+      </div>
       </div>
       {membersOpen && host.data.modelMembers && (
         <ManageMembersDialog key={JSON.stringify([membersModelId, userId])} port={host.data.modelMembers} modelId={membersModelId}
@@ -4609,7 +6011,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             ) : organizationDialog === 'addons' ? (
               <AddonsPreview model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
             ) : organizationDialog === 'codes' ? (
-              <CodesOfRecordDialog projectId={projectId} modelId={config?.authority?.modelId ?? shown.modelId} model={shown} canEdit={canEdit} actorName={userName} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
+              <CodesOfRecordDialog projectId={projectId} modelId={mainModelId(config?.authority?.modelId ?? shown.modelId)} model={shown} canEdit={canEdit} actorName={userName} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
             ) : organizationDialog === 'message-units' ? (
               <MessageUnitsDialog model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setOrganizationDialog(null)} />
             ) : organizationDialog === 'stages' ? (
@@ -4621,6 +6023,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         </ModelFromStore>
       )}
       {connectAgentOpen && <ConnectAgentDialog open onOpenChange={setConnectAgentOpen} />}
+      {assistantSelection && activeDraft && (
+        <AssistantSelectionDialog
+          context={assistantSelection}
+          blocked={() => assistantReceiptBlocked(assistantSelection)}
+          onClose={() => setAssistantSelection(null)}
+          draft={host.agent?.seedComposer ? (text) => host.agent?.seedComposer?.({ text, modelRef: projectId }) : undefined}
+        />
+      )}
       {provenanceBlocked && (
         <ModelFromStore store={modelStore}>
           {(shown) => (
@@ -4649,9 +6059,39 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           {(shown) => shown && <TextStylesDialog model={shown} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setTextStylesOpen(false)} />}
         </ModelFromStore>
       )}
+      {shapeEditor && (
+        <EditCatalogPart entry={shapeEditor.entry} placed={!!shapeEditor.partId} onClose={() => setShapeEditor(null)}
+          onOpenSketch={shapeEditor.partId || !canEdit ? undefined : (def, sketchAction) => {
+            const copy = catalogSketchCopy(def)
+            if (typeof copy === 'string') return copy
+            setShapeEditor(null)
+            setPartEditor({ definition: copy, freshCopy: true, sketchAction })
+            return null
+          }}
+          onSave={copy => {
+            if (!canEdit) return blockedReason ?? 'This project is read-only.'
+            const { partId, entry } = shapeEditor
+            if (partId) {
+              const part = sessionRef.current?.element(partId)
+              if (part?.kind !== 'part' || part.typeId !== entry.typeId) return 'This part changed. Reopen it before saving.'
+            }
+            const error = partId
+              ? submitWithUndo({ type: 'set_part_type', partIds: [partId], typeId: copy.typeId, partType: copy.definition, label: 'Edit placed part' }, 'Edit placed part')
+              : submitWithUndo({ type: 'save_part_types', types: [{ typeId: copy.typeId, definition: copy.definition }], label: 'Save library copy' }, 'Save library copy')
+            if (!error) {
+              setShapeEditor(null)
+              if (!partId) pickPart({ ...copy, inModel: true })
+              toast.success(partId ? 'Updated this part only' : 'Saved to project parts')
+            }
+            return error
+          }} />
+      )}
       {partEditor && (
         <PartEditorWindow
+          backLabel={libraryOpen ? 'Library' : openTitle}
           initial={partEditor.definition}
+          freshCopy={partEditor.freshCopy}
+          sketchAction={partEditor.sketchAction}
           projectDefinition={partEditor.projectDefinition}
           canEdit={canEdit}
           onSave={(definition, baseline) => {
@@ -4720,20 +6160,34 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
         <CopiesDialog open onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)} projectId={projectId} ask={askCopies} />
       ) : null}
       {historyDialog === 'propose_merge' && onBranch ? (
-        <ProposeMergeDialog
-          open
-          onOpenChange={(isOpen) => !isOpen && setHistoryDialog(null)}
-          projectId={projectId}
-          branchId={onBranch.branchId}
-          blockedReason={mergeBlocked}
-          requestPreview={requestMergePreview}
-          requestApply={requestMergeApply}
-        />
+        <ModelFromStore store={modelStore}>{(live) => (
+          <ProposeMergeDialog
+            key={onBranch.branchId}
+            open
+            model={live}
+            onOpenChange={(isOpen) => {
+              if (isOpen) return
+              setHistoryDialog(null)
+              setProposalsRefreshKey((k) => k + 1)
+            }}
+            projectId={projectId}
+            branchId={onBranch.branchId}
+            targetName={mergeTarget.name}
+            targetId={compareMergeItems ? mergeTarget.id : undefined}
+            branchChannel={compareMergeItems && connectedBranch && !mergeBlocked ? syncChannel : null}
+            blockedReason={mergeBlocked}
+            requestPreview={requestMergePreview}
+            requestApply={requestMergeApply}
+            onReview={() => setCoordinationOpen(true)}
+            onMain={() => { personChose(mergeTarget.id); openBranch(mergeTarget.id) }}
+          />
+        )}</ModelFromStore>
       ) : null}
       <DeleteConfirmDialog pending={pendingDelete} onClose={() => setPendingDelete(null)} onConfirm={confirmDelete} />
 
       {request?.kind === 'new_view' && request.viewType !== 'section' && request.viewType !== 'elevation' && (
         <NewViewDialog
+          units={unitSystem}
           viewType={request.viewType}
           levels={planLevels}
           onCancel={() => setRequest(null)}
@@ -4752,11 +6206,11 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               const old = request.sheet.props?.fields ?? {}
               const fields: Record<string, string> = { ...input.fields }
               for (const key of Object.keys(old)) if (!(key in fields)) fields[key] = ''
-              return submitWithUndo({ type: 'set_sheet_properties', sheetId: request.sheet.id, number: input.number, name: input.name, titleBlock: input.titleBlock, titleBlockRow: input.titleBlockRow, fields, ...sheetCategoryCommandFields(input, 'edit') }, `update sheet ${input.number}`)
+              return submitWithUndo({ type: 'set_sheet_properties', sheetId: request.sheet.id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.showAlignmentGuides !== undefined ? { showAlignmentGuides: input.showAlignmentGuides } : {}), titleBlockRow: input.titleBlockRow, fields, ...sheetCategoryCommandFields(input, 'edit') }, `update sheet ${input.number}`)
             }
             const id = newId('sheet')
             const fields = Object.fromEntries(Object.entries(input.fields).filter(([, v]) => v.trim() !== ''))
-            const refusal = submitWithUndo({ type: 'create_sheet', sheetId: id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.titleBlockRow ? { titleBlockRow: input.titleBlockRow } : {}), fields, ...sheetCategoryCommandFields(input, 'create') }, `create sheet ${input.number}`)
+            const refusal = submitWithUndo({ type: 'create_sheet', sheetId: id, number: input.number, name: input.name, titleBlock: input.titleBlock, ...(input.showAlignmentGuides !== undefined ? { showAlignmentGuides: input.showAlignmentGuides } : {}), ...(input.titleBlockRow ? { titleBlockRow: input.titleBlockRow } : {}), fields, ...sheetCategoryCommandFields(input, 'create') }, `create sheet ${input.number}`)
             if (!refusal) openItem({ kind: 'sheet', id })
             return refusal
           }}
@@ -4765,11 +6219,18 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       {projectInfoOpen && model && (
         <ProjectInfoDialog model={model} host={{ projectName, ...(projectNumber ? { projectNumber } : {}) }} canEdit={canEdit} blockedReason={blockedReason} submit={submitWithUndo} onClose={() => setProjectInfoOpen(false)} />
       )}
-      {figureDialog && openSheet && (
+      {figureDialog === 'pdf' && openSheet && (
+        <SheetPdfDialog sheet={openSheet} projectId={projectId} files={host.data.drawingFiles}
+          submit={submitWithUndo} close={() => setFigureDialog(null)}
+          placed={id => { setFigureDialog(null); setPlacedFigure({ id }) }} />
+      )}
+      {figureDialog && figureDialog !== 'pdf' && openSheet && (
         <ModelFromStore store={modelStore}>
           {(shown) =>
             shown && (
               <SheetFigureDialog
+                key={JSON.stringify([projectId, shown.modelId, openSheet.id, figureDialog])}
+                canEdit={canEdit}
                 mode={figureDialog}
                 sheet={openSheet}
                 model={shown}
@@ -4780,6 +6241,71 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   setFigureDialog(null)
                   setPlacedFigure({ id: itemId })
                   toast.success(figureDialog === 'chart' ? 'Chart placed. Drag it to move, drag a corner to resize; Ctrl+Z takes it off.' : 'Picture placed. Drag it to move, drag a corner to resize; Ctrl+Z takes it off.')
+                }}
+              />
+            )
+          }
+        </ModelFromStore>
+      )}
+      {revisionView && (
+        <ModelFromStore store={modelStore}>
+          {(shown) =>
+            shown && (
+              <DetailRevisionDialog
+                model={shown}
+                view={revisionView}
+                getServerFeatures={() => sessionRef.current?.serverFeatures()}
+                blockedReason={editBlocked}
+                library={detailLibrary}
+                submit={submitWithUndo}
+                onClose={() => setRevisionView(null)}
+                onDone={(message) => {
+                  setRevisionView(null)
+                  toast.success(message)
+                }}
+              />
+            )
+          }
+        </ModelFromStore>
+      )}
+      {saveDetailView && (
+        <ModelFromStore store={modelStore}>
+          {(shown) =>
+            shown && (
+              <SaveDetailDialog
+                model={shown}
+                view={saveDetailView}
+                library={detailLibrary}
+                onClose={() => setSaveDetailView(null)}
+                onSaved={(message) => {
+                  setSaveDetailView(null)
+                  toast.success(message)
+                }}
+              />
+            )
+          }
+        </ModelFromStore>
+      )}
+      {contentLibraryDialog && openSheet && (
+        <ModelFromStore store={modelStore}>
+          {(shown) =>
+            shown && (
+              <SheetContentLibraryDialog
+                getServerFeatures={() => sessionRef.current?.serverFeatures()}
+                detailLibrary={detailLibrary}
+                sheet={openSheet}
+                model={shown}
+                submit={submitWithUndo}
+                onClose={() => setContentLibraryDialog(false)}
+                onPlaced={(placedIds) => {
+                  setContentLibraryDialog(false)
+                  const itemId = placedIds.find((id) => !id.startsWith('vp-'))
+                  if (itemId) setPlacedFigure({ id: itemId })
+                  toast.success(
+                    placedIds.length === 1
+                      ? 'Library item placed on sheet. Drag to move; Ctrl+Z removes it.'
+                      : `${placedIds.length} library items placed on sheet. Drag to move; Ctrl+Z removes them.`,
+                  )
                 }}
               />
             )
@@ -4902,6 +6428,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             model={shown}
             sheets={index?.sheets ?? []}
             selectedIds={selectedIds}
+            readSavedExportModel={readSavedExportModel}
+            meshReferenceIds={request?.kind === 'export_3d' ? currentReferences.map((reference) => reference.id) : undefined}
             save={setSaveState}
             canEdit={canEdit}
             blockedReason={blockedReason}
@@ -4927,6 +6455,31 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
       )}
     </div>
     </LayoutPrefsProviderFrom>
+    </WorkspaceProvider>
+  )
+}
+
+function ScheduleActionUnavailable() {
+  return (
+    <Alert>
+      <AlertTitle>Show in schedule couldn’t load</AlertTitle>
+      <AlertDescription>
+        <Button type="button" size="sm" variant="outline" onClick={reloadPage}>{STALE_CHUNK_RELOAD_ACTION}</Button>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+export function SelectionScheduleAction({ store, selection, onOpen }: {
+  store: ModelStore
+  selection: Selection
+  onOpen: (viewId: string) => void
+}) {
+  if (selection.kind !== 'authored') return null
+  return (
+    <ModelFromStore store={store}>
+      {(model) => model && <ShowInScheduleButton model={model} elementId={selection.element.id} onOpen={onOpen} />}
+    </ModelFromStore>
   )
 }
 

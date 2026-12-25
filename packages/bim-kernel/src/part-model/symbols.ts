@@ -3,7 +3,8 @@ import { resolveDim, type PartTypeDefinition, type SymbolPrimitive } from "../pa
 import type { ParamValue } from "../types";
 import { resolveSketchSet, type ModelIssue } from "./resolve";
 import type { DetailLevel } from "./schema";
-import { isPartModel2, type PartSymbolView } from "./schema-2";
+import type { PartSymbolView } from "./schema-2";
+import { isSolidProgramModel } from "./schema-3";
 
 /**
  * A schema 2 part's symbol lines for one view and detail level (part model
@@ -13,7 +14,7 @@ import { isPartModel2, type PartSymbolView } from "./schema-2";
  */
 export function partSymbolLines(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>, view: PartSymbolView, detail: DetailLevel): SymbolPrimitive[] | null {
   const model = def.model;
-  if (!model || !isPartModel2(model)) return null;
+  if (!model || !isSolidProgramModel(model)) return null;
   const wanted = model.symbols.filter((s) => s.view === view && s.detailLevels.includes(detail));
   if (wanted.length === 0) return null;
   const issues: ModelIssue[] = [];
@@ -27,7 +28,7 @@ export function partSymbolLines(def: PartTypeDefinition, values: Readonly<Record
     }
   };
   const used = new Set(wanted.map((s) => s.sketch).filter((id): id is string => id !== undefined));
-  const sketches = used.size > 0 ? resolveSketchSet({ referencePlanes: model.referencePlanes, sketches: model.sketches.filter((s) => used.has(s.id)) }, safe, issues, notes) : new Map();
+  const sketches = used.size > 0 ? resolveSketchSet({ referencePlanes: model.referencePlanes, sketches: model.sketches.filter((s) => used.has(s.id)) }, safe, issues, notes) : undefined;
   const out: SymbolPrimitive[] = [];
   for (const symbol of wanted) {
     if (symbol.symbolId) {
@@ -40,7 +41,7 @@ export function partSymbolLines(def: PartTypeDefinition, values: Readonly<Record
       ...(symbol.pen !== undefined ? { pen: symbol.pen } : {}),
     };
     const shapeFill = symbol.filled ? ("solid" as const) : symbol.mask ? ("mask" as const) : undefined;
-    const rs = symbol.sketch ? sketches.get(symbol.sketch) : undefined;
+    const rs = symbol.sketch ? sketches?.get(symbol.sketch) : undefined;
     if (rs) {
       const at = (id: string): [number, number] | null => {
         const p = rs.solution.points.get(id);

@@ -221,6 +221,12 @@ describe("equipment-requirements-drift rule", () => {
     expect(hits[0]?.elementIds).toEqual(["eq-1"]);
     expect(hits[0]?.message).toMatch(/EQ-1/);
     expect(hits[0]?.message).toMatch(/service_a/);
+    // Explicitly choosing the declared severity must also cover escalated findings.
+    const config = { ...DEFAULT_LINT_CONFIG, rule_overrides: { "equipment-requirements-drift": { severity: "warning" as const } } };
+    const listed = inspectLintRules(ALL_RULES, config).find((rule) => rule.id === "equipment-requirements-drift");
+    expect(listed).toMatchObject({ severity: "warning", hasOverride: true });
+    expect(engine.check({ config }).find((f) => f.id === hits[0]?.id)?.severity).toBe("warning");
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG }).find((f) => f.id === hits[0]?.id)?.severity).toBe("error");
   });
 
   it("stays quiet when modeled values and connected services satisfy req_baseline", () => {
@@ -302,6 +308,18 @@ describe("extensible rule configuration lookup", () => {
       }
     },
   };
+
+  it("includes opt-in add-on junctions in coordination checks and their configuration report", () => {
+    const junction: RuleDef = { ...addonRule, id: "custom.contact", coordinationGroup: "junctions" };
+    const rules = [addonRule, junction];
+    for (const ruleset of ["default", "issue", "coordination", "documents"] as const) {
+      const cfg: ExtensibleRuleConfig = { ruleset, disabled_rules: [] };
+      const expected = ruleset === "documents" ? [] : ruleset === "coordination" ? [junction] : rules;
+      expect(rulesFor(rules, cfg)).toEqual(expected);
+      expect(inspectLintRules(rules, cfg).filter(rule => rule.inRuleset).map(rule => rule.id)).toEqual(expected.map(rule => rule.id));
+    }
+    expect(rulesFor(rules, { ruleset: "coordination", disabled_rules: [junction.id] })).toEqual([]);
+  });
 
   it("inspects active rules with source (kernel vs addon), severity, and layered overrides", () => {
     const firmOverrides = {

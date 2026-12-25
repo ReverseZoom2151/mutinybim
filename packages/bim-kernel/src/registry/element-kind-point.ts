@@ -1,11 +1,13 @@
 import type { ViewCategory } from "../documents";
+import type { KindPlayFace } from "../play/face";
 import type { KernelErrorCode } from "../model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import type { BimElement, ConnectorEnd, ElementId, ModelSettings, ParamValue, Vec2 } from "../types";
+import type { BimElement, ConnectorEnd, ElementId, ElementTypeSize, ModelSettings, ParamValue, Vec2 } from "../types";
+import type { RunPoint } from "../routing/types";
 import type { ObjectClass } from "./types";
-import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSurfaceQueryFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
+import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSurfaceQueryFace, type KindMoveObstacleFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
 
 /**
  * Element kinds an add-on owns (contract 1.7.0, `kernel.element_kind` v1).
@@ -85,6 +87,12 @@ export interface ElementKindShapeFace {
   readonly fields: readonly KindShapeField[];
   /** The points that place a record in plan (a segment's two ends, a point kind's one), for `anchorOf` when the row has no `anchor`. */
   points?(el: BimElement): readonly Vec2[];
+  /**
+   * The actual path of a line-only record in project millimetres, z above project zero.
+   * Repeat the first point to close a loop. Return null for an unresolved path.
+   * Unlike plan anchors these points define geometry, with no assumed width or volume.
+   */
+  polyline3d?(el: BimElement, elements: Readonly<Record<string, BimElement>>): readonly RunPoint[] | null;
   /** True when `record` has this kind's stored shape. Absent: every named non-optional field is present. */
   accepts?(record: object): boolean;
 }
@@ -178,6 +186,12 @@ export interface ElementKindItem {
   /** Optional guard run by `set_element_values` before storing values on a record of this kind; return a plain refusal message to reject invalid or geometry-shadowing keys. */
   validateValues?(el: BimElement, incoming: Readonly<Record<string, ParamValue | null>>, elements: Readonly<Record<string, BimElement>>): string | null;
   /**
+   * For a record kind: the elements one record is about, when it isn't hosted on them (`hostId`). Deleting one of them
+   * names the records: the `refuse` policy stops, `disconnect` keeps them naming what is gone, `cascade` deletes them too.
+   * Undoing the change that added one stops while a later record is about it. Absent: neither looks at this kind.
+   */
+  describes?(record: BimElement): readonly string[];
+  /**
    * True when no older peer stores records of this kind at all, so creating
    * one needs `KINDS_ADDON_OWNED_FEATURE`; a peer without it is refused in
    * the "older server" words. Kinds older peers already store leave it unset.
@@ -196,10 +210,22 @@ export interface ElementKindItem {
   readonly sectionGraphics?: KindSectionGraphicsFace;
   /** True for vertical-circulation / multi-story kinds that span from their base level to an upper level (`topLevelId` or the next level above) and should appear on that upper level's floor plan. */
   readonly spansLevels?: boolean;
+  /**
+   * True for what stands over the floor when it is above the cut (a roof, trim): a plan leaves a record out when its whole body stands above the plan's cut
+   * plane, and a ceiling plan leaves out what is overhead (`planCutLeavesOut`). Needs `solid`. Absent: only the view range decides.
+   */
+  readonly hiddenAboveCut?: boolean;
   /** Contract 1.11.0: its body for sections, 3D views and plan hiding (registry/kind-row-faces.ts). */
   readonly solid?: KindSolidFace;
+  /** Contract 1.15.0: additional physical parts shown in 3D but not part of the interchange body,
+   * e.g. built-in stair guards/posts. Clearance reads this face with `whole: true`
+   * and must not treat a null supplement as empty. That mode may fail closed on
+   * inputs for which the presentation alone draws a legacy approximation. */
+  readonly displaySupplement?: KindSolidFace;
   /** Optional elevation/slope query evaluator for queryable surfaces (terrain, grading, ground meshes). */
   readonly surfaceQuery?: KindSurfaceQueryFace;
+  /** Contract 1.15.0: per-record move evidence when a kind mixes physical bodies and analysis inputs. */
+  readonly moveObstacle?: KindMoveObstacleFace;
   /**
    * Contract 1.14.0: the IFC occurrence subtype derived from one record.
    * Used only when `entity` matches its resolved class's IFC entity; a
@@ -210,6 +236,13 @@ export interface ElementKindItem {
   ifcPredefinedType?(el: BimElement, cls: ObjectClass): { readonly entity: string; readonly predefinedType: string } | null;
   /** Contract 1.11.0: how `create_element` draws one record (registry/kind-row-faces.ts). Absent: it isn't drawn by command. */
   readonly create?: KindCreateFace;
+  /**
+   * Opts the kind into `set_element_type`: the record with a new type's drawn
+   * size applied (a roof takes the type's thickness). The command writes the
+   * type link itself; clearing a type keeps the current size. Absent: the
+   * kind's records take a type only when they are made.
+   */
+  applyTypeSize?(el: BimElement, size: ElementTypeSize): BimElement;
   /** Contract 1.11.0: the view category its records draw under (Visibility/Graphics, line looks). Absent: none. */
   readonly viewCategory?: ViewCategory;
   /** Contract 1.11.0: the one-sheet schedule lists its records (mark, type, headline value), in stored order or by mark. Absent: not listed. */
@@ -220,6 +253,12 @@ export interface ElementKindItem {
   readonly scheduleCategory?: string;
   /** Contract 1.12.0: the built-in class (`mep.air_terminal`) its records are, joined to that class's recognition. Absent: only classes that name the kind recognise it. */
   readonly classId?: string;
+  /**
+   * What someone let in by a guest link gets of one record (play/face.ts).
+   * `false`: nothing, and nobody needs telling. Absent: a physical kind stays
+   * out of a guest's copy too, and the host is told how many there were.
+   */
+  readonly play?: KindPlayFace | false;
 }
 
 /** Peers that read and write add-on-owned kinds in their parameter form. A writer upgrades a record to it only when the peers advertise it. */
@@ -375,6 +414,7 @@ function faceProblems(item: ElementKindItem, endTypes: ReadonlySet<string> | und
       names.add(field.name);
     }
     if (shape.points !== undefined && typeof shape.points !== "function") out.push(`element kind ${item.kind}: shape points must be a function`);
+    if (shape.polyline3d !== undefined && typeof shape.polyline3d !== "function") out.push(`element kind ${item.kind}: shape polyline3d must be a function`);
     if (shape.accepts !== undefined && typeof shape.accepts !== "function") out.push(`element kind ${item.kind}: shape accepts must be a function`);
   }
   const ends = item.connectorEnds;

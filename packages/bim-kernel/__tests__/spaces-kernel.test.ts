@@ -10,12 +10,12 @@
  * Before this change none of these commands existed: every command below was
  * refused as "not a space command", and no schedule could list a space.
  */
-import { applyChangeset, asElementId, canonicalJson, commandSchema, modelSpaceLocator, planCommit, type Changeset, type Command, DEFAULT_SETTINGS, evaluateScheduleV2, executeCommand, fieldProviderRegistry, type BimElement, type ModelState, type ScheduleDefinitionV2 } from "../src";
+import { UNDERLAYS_CAD_3D_FEATURE, withUpgradePolicy, applyChangeset, asElementId, canonicalJson, commandSchema, modelSpaceLocator, planCommit, type Changeset, type Command, DEFAULT_SETTINGS, evaluateScheduleV2, executeCommand, fieldProviderRegistry, type BimElement, type ModelState, type ScheduleDefinitionV2 } from "../src";
 import { buildRowSet } from "../src/schedules/engine";
 import { executeSpaceDesignCommand, spaceIdForRoom, type SpaceDesignCommand } from "../src/spaces/space-commands";
 import { densityEvaluationCount, densityLoad } from "../src/spaces/space-density";
 import { parseDrawingScale, sourceToModel, spaceAreaM2 } from "../src/spaces/space-geometry";
-import { advanceSpaceIndex, plannedSpaces, spaceAt, spaceIndexStats, spaceOf, spacesOfZone, spacesOnLevel, zonesOfSpace, zonesServedBy } from "../src/spaces/space-index";
+import { advanceSpaceIndex, plannedSpaces, spaceAt, spaceIndexStats, spaceOf, spacesOfZone, spacesOnLevel, underlaysOnLevel, zonesOfSpace, zonesServedBy } from "../src/spaces/space-index";
 import { designOccupants, type PinnedSpaceUse } from "../src/spaces/space-use";
 import type { DrawingUnderlay, Space, Zone } from "../src/spaces/types";
 
@@ -107,6 +107,26 @@ const SPACE_SCHEDULE: ScheduleDefinitionV2 = {
 };
 
 describe("the no-BIM-link job: a PDF, calibrated, traced", () => {
+  it("uses the same host level to list a rehosted drawing and to create or redraw a traced space", () => {
+    const L2 = asElementId("L2");
+    const m = new Model(emptyModel([{ id: L2, kind: "level", version: 1, authoredRev: {}, name: "Level 2", elevationMm: 3000 }]));
+    m.ok({ type: "place_underlay", underlayId: "u", levelId: L1, source: { format: "pdf", provider: "host.workspace", ref: "f", page: 1, name: "plan.pdf" } });
+    m.ok({ type: "calibrate_underlay", underlayId: "u", calibration: { method: "stated_scale", scale: "1:100" } });
+    expect(underlaysOnLevel(m.head.elements, L1)).toEqual([m.underlay("u")]);
+    withUpgradePolicy((feature) => feature === UNDERLAYS_CAD_3D_FEATURE, () => {
+      m.ok({ type: "edit_underlay", underlayId: "u", placement: { kind: "level", levelId: L2 } });
+    });
+    expect(m.underlay("u").levelId).toBe(L1);
+    expect(underlaysOnLevel(m.head.elements, L1)).toEqual([]);
+    expect(underlaysOnLevel(m.head.elements, L2)).toEqual([m.underlay("u")]);
+    const space = { spaceId: "s", name: "Office", number: "201", outline: rect(0, 0, 3000, 3000), origin: { kind: "traced" as const, underlayId: "u" } };
+    expect(m.refused({ type: "create_space", spaces: [{ ...space, levelId: L1 }] }).message).toMatch(/another level/);
+    m.ok({ type: "create_space", spaces: [{ ...space, levelId: L2 }] });
+    const edit = { type: "edit_space" as const, spaceId: "s", outline: rect(0, 0, 4000, 3000), tracedOver: "u" };
+    m.ok({ ...edit, levelId: L2 });
+    expect(m.refused({ ...edit, levelId: L1 }).message).toMatch(/another level/);
+  });
+
   it("places a PDF page, refuses tracing until it is calibrated, then traces Kitchen and Dining with area, occupants and a schedule", () => {
     const m = new Model(emptyModel());
     m.ok({ type: "place_underlay", underlayId: "u-a101", levelId: L1, source: { format: "pdf", provider: "host.workspace", ref: "file-a101", page: 1, name: "A-101 Floor Plan.pdf" } });
@@ -161,6 +181,15 @@ describe("the no-BIM-link job: a PDF, calibrated, traced", () => {
     expect(m.refused({ type: "calibrate_underlay", underlayId: "u", calibration: { method: "two_points", a: { x: 0, y: 0 }, b: { x: 1, y: 0 }, distanceMm: 100 } }).message).toMatch(/locked/);
     m.ok({ type: "edit_underlay", underlayId: "u", hidden: true });
     expect(m.refused({ type: "create_space", spaces: [{ spaceId: "s", number: "1", name: "A", levelId: L1, outline: rect(0, 0, 3000, 3000), origin: { kind: "traced", underlayId: "u" } }] }).message).toMatch(/hidden/);
+  });
+
+  it.each(["1:0", "1:0.00", `1/0" = 1'`, `1 1/0" = 2'`])("refuses a zero paper scale %s and keeps the previous PDF calibration", (scale) => {
+    const m = new Model(emptyModel());
+    m.ok({ type: "place_underlay", underlayId: "u", levelId: L1, source: { format: "pdf", provider: "host.workspace", ref: "file", page: 1, name: "Plan.pdf" } });
+    m.ok({ type: "calibrate_underlay", underlayId: "u", calibration: { method: "stated_scale", scale: "1:100" } });
+    expect(parseDrawingScale(scale)).toBeNull();
+    expect(m.refused({ type: "calibrate_underlay", underlayId: "u", calibration: { method: "stated_scale", scale } }).code).toBe("invalid_value");
+    expect(m.underlay("u").calibration?.mmPerUnit).toBeCloseTo(2540 / 72, 9);
   });
 
   it("reads printed scales the way sheets write them", () => {

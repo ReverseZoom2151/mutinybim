@@ -1,9 +1,8 @@
 /**
- * Demonstrates explicit wall-to-roof junction checks:
- * 1. Builds a 20 ft wall explicitly bound to a roof that stops 8 ft short in plan.
- * 2. Runs `checks.clashReport(ctx, { ids: [wallId], types: ["junctions"], detail: "full" })`
- *    and reports the uncovered 8'-0" span.
- * 3. Extends the roof footprint to cover the full wall and re-checks to confirm 0 findings.
+ * Checks two explicitly roof-bound walls with `checks.clashReport`.
+ * A flat roof stops 8 ft short in plan. Extending it clears the coverage warning.
+ * A gable roof's ridge is 1500 mm along a wall, off its middle: bound to the roof, the
+ * wall top follows both slopes up to the ridge, so the clearance check finds nothing.
  *
  * Run locally with `npm run example -- wall-junctions`.
  */
@@ -94,6 +93,35 @@ export default defineScript({
 
     const after = checks.clashReport(ctx, { ids: [wallId], types: ["junctions"], detail: "full" });
     ctx.report("After roof extension", after);
+
+    // Keep the gable separate from the flat-roof example. Kernel coordinates are in millimetres.
+    const gableRoofId = "roof-gable";
+    const gableWallId = "wall-gable";
+    const roofLevel = ctx.model.get(l2);
+    if (roofLevel.kind !== "level") throw new Error("Expected the roof level.");
+    // The ridge runs across the wall at x = 1500 mm, halfway across the roof (x -4000 to 7000), not over the wall's middle.
+    ctx.edit({
+      type: "create_element", kind: "architecture.roof", elementId: gableRoofId, levelId: l2,
+      placement: { kind: "area", outline: [{ x: -4000, y: 9000 }, { x: 7000, y: 9000 },
+        { x: 7000, y: 11000 }, { x: -4000, y: 11000 }] },
+      values: { "architecture.roof_form": "gable", "architecture.slope_direction_deg": 0,
+        "architecture.slope_rise": 0.1, "architecture.base_offset_mm": 4000 - roofLevel.elevationMm },
+    });
+    ctx.edit({
+      type: "create_element", kind: "wall", elementId: gableWallId, levelId: l1,
+      placement: { kind: "line", start: { x: 0, y: 10000 }, end: { x: 6000, y: 10000 } },
+      size: { thicknessMm: 200 }, topSurface: { to: "roof", elementId: gableRoofId },
+    });
+
+    // The wall's top rises to the ridge (4550 mm, 1500 mm along it) and falls to its east end: nothing to report.
+    const gableWall = ctx.model.get(gableWallId);
+    ctx.report("Wall top under the gable", gableWall.kind === "wall" ? gableWall.bodyProfile : null);
+    ctx.report("Off-centre gable ridge", checks.clashReport(ctx, {
+      ids: [gableWallId], types: ["junctions"], detail: "full",
+    }));
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Demonstrated and verified the repair for roof coverage in plan, and clearance at an off-center gable ridge." });
+    }
     ctx.label("Wall-to-roof junction check and repair");
   },
 });

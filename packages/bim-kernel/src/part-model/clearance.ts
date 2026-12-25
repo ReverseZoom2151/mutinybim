@@ -3,7 +3,8 @@ import { isRegistryIdShape } from "../ids";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import { dimSchema, type Dim } from "../part-dim";
+import { dimSchema, PARAM_NAME, type Dim } from "../part-dim";
+import { CLEARANCE_FACES, type ClearanceFace } from "./faces";
 
 /**
  * Clearance volumes: the space a part needs kept free around it (service
@@ -108,7 +109,7 @@ export function clearancePurposeRowProblems(items: readonly ClearancePurposeDef[
  * doesn't have"), so a screen that indexes it shows an add-on's purpose too.
  */
 export const CLEARANCE_PURPOSE_LABELS: Readonly<Record<ClearancePurpose, string>> & Readonly<Record<string, string | undefined>> = new Proxy(BUILT_IN_PURPOSE_LABELS, {
-  get: (target, key) => (typeof key !== "string" ? undefined : Object.hasOwn(target, key) ? Reflect.get(target, key) : clearancePurposeLabel(key)),
+  get: (target, key): unknown => (typeof key !== "string" ? undefined : Object.hasOwn(target, key) ? Reflect.get(target, key) : clearancePurposeLabel(key)),
 });
 
 const purposeIdSchema = z.string().refine(isRegistryIdShape, "a clearance purpose such as service_access or working_space, or an add-on's (<pack>.<name>)");
@@ -117,8 +118,7 @@ const purposeIdSchema = z.string().refine(isRegistryIdShape, "a clearance purpos
 export const CLEARANCE_EXCLUDES = ["solid", "foreign_systems"] as const;
 export type ClearanceExcludes = (typeof CLEARANCE_EXCLUDES)[number];
 
-export const CLEARANCE_FACES = ["front", "back", "left", "right", "top", "bottom"] as const;
-export type ClearanceFace = (typeof CLEARANCE_FACES)[number];
+export { CLEARANCE_FACES, type ClearanceFace };
 
 const ZONE_ID = /^[a-z][a-z0-9_-]{0,39}$/;
 const zoneIdSchema = z.string().regex(ZONE_ID, "lower case letters, digits, - and _, starting with a letter (40 at most)");
@@ -145,7 +145,7 @@ export type ClearanceBasis = z.infer<typeof clearanceBasisSchema>;
 export const clearanceZoneSchema = z
   .object({
     id: zoneIdSchema,
-    name: z.string().trim().min(1).max(60),
+    name: z.string().trim().min(1).max(120),
     purpose: purposeIdSchema,
     face: z.enum(CLEARANCE_FACES),
     /** How far the zone reaches out from the face. */
@@ -156,8 +156,10 @@ export const clearanceZoneSchema = z
     height: dimSchema.optional(),
     /** Slide along the face from centred; default 0. */
     offset: dimSchema.optional(),
-    /** Starts at the floor or roof the part stands on rather than at the part's base (working space is measured from the floor). */
+    /** Starts at the supporting floor or roof. Existing zones measure their height from there. */
     fromFloor: z.boolean().optional(),
+    /** On a top zone starting at the floor, measure depth upward from the part top. */
+    depthFromFace: z.boolean().optional(),
     basis: clearanceBasisSchema.optional(),
     /** Absent: anything solid. */
     excludes: z.enum(CLEARANCE_EXCLUDES).optional(),
@@ -181,7 +183,7 @@ export const clearanceZonesSchema = z.array(clearanceZoneSchema).max(12);
 export const clearanceOverrideSchema = z
   .object({
     off: z.boolean().optional(),
-    name: z.string().trim().min(1).max(60).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
     purpose: purposeIdSchema.optional(),
     face: z.enum(CLEARANCE_FACES).optional(),
     depth: z.number().finite().min(0).max(30_000).optional(),
@@ -189,6 +191,8 @@ export const clearanceOverrideSchema = z
     height: z.number().finite().min(0).max(30_000).optional(),
     offset: z.number().finite().min(-30_000).max(30_000).optional(),
     fromFloor: z.boolean().optional(),
+    /** On a top zone starting at the floor, measure depth upward from the part top. */
+    depthFromFace: z.boolean().optional(),
     basis: clearanceBasisSchema.optional(),
     excludes: z.enum(CLEARANCE_EXCLUDES).optional(),
     toStructure: z.boolean().optional(),
@@ -214,6 +218,7 @@ export interface ResolvedClearance {
   readonly purpose: ClearancePurposeId;
   readonly face: ClearanceFace;
   readonly fromFloor: boolean;
+  readonly depthFromFace?: boolean;
   readonly basis?: ClearanceBasis;
   /** Present only on dedicated zones and the like (absent: anything solid is kept out). */
   readonly excludes?: ClearanceExcludes;
@@ -223,16 +228,32 @@ export interface ResolvedClearance {
   /** The engineer's statements about the building over this part, mm above its floor. */
   readonly structureMm?: number;
   readonly suspendedCeilingMm?: number;
-  /** Local box (mm). When `fromFloor`, min[2] is the part's base and the world box extends down to the floor. */
+  /** Local box (mm). For top zones, min[2] is the part top even when the world box extends to the floor. */
   readonly min: V3;
   readonly max: V3;
   /** True when this placed part changed or added it. */
   readonly overridden: boolean;
+  /** A travel's swept space whose box holds only at the sweep's tested states, and why (`PartSweepResult.uncertified`). */
+  readonly uncertified?: string;
+  /** Proven enclosure of an uncertified travel, in the same mounted local frame as min and max. */
+  readonly reach?: PartBox;
+}
+
+/** A zone's name as a drawing labels it: a swept space whose box holds only at its tested states says so. */
+export function clearanceLabel(zone: Pick<ResolvedClearance, "name" | "uncertified" | "reach">): string {
+  if (!zone.uncertified) return zone.name;
+  return `${zone.name} (${zone.reach ? "uncertified" : "uncertified, no proven reach"})`;
 }
 
 interface PartBox {
   readonly min: V3;
   readonly max: V3;
+}
+
+/** Width across a clearance face in the part's local axes, before rotation. */
+export function clearanceFaceWidth(face: ClearanceFace, box: PartBox): number {
+  const axis = face === "left" || face === "right" ? 0 : 1;
+  return box.max[axis] - box.min[axis];
 }
 
 /** Whether an override describes a whole zone (so it can add one the type doesn't have). */
@@ -287,12 +308,14 @@ export function resolveClearances(zones: readonly ClearanceZone[] | undefined, o
 }
 
 /** The dedicated-zone fields a zone and its override set, only those present (zones without them resolve exactly as before). */
-function dedicatedFields(z: ClearanceZone | undefined, o: ClearanceOverride | undefined): Pick<ResolvedClearance, "excludes" | "toStructure" | "endsAtSuspendedCeiling" | "cite" | "structureMm" | "suspendedCeilingMm"> {
+function dedicatedFields(z: ClearanceZone | undefined, o: ClearanceOverride | undefined): Pick<ResolvedClearance, "depthFromFace" | "excludes" | "toStructure" | "endsAtSuspendedCeiling" | "cite" | "structureMm" | "suspendedCeilingMm"> {
+  const depthFromFace = o?.depthFromFace ?? z?.depthFromFace;
   const excludes = o?.excludes ?? z?.excludes;
   const toStructure = o?.toStructure ?? z?.toStructure;
   const endsAtSuspendedCeiling = o?.endsAtSuspendedCeiling ?? z?.endsAtSuspendedCeiling;
   const cite = o?.cite ?? z?.cite;
   return {
+    ...(depthFromFace !== undefined ? { depthFromFace } : {}),
     ...(excludes !== undefined ? { excludes } : {}),
     ...(toStructure !== undefined ? { toStructure } : {}),
     ...(endsAtSuspendedCeiling !== undefined ? { endsAtSuspendedCeiling } : {}),
@@ -311,6 +334,16 @@ export interface ZoneTop {
   readonly structureAssumed: boolean;
 }
 
+/** Only explicitly anchored top zones extend down without shifting their upper limit. */
+function reachesAboveTop(zone: ResolvedClearance): boolean {
+  return zone.face === "top" && zone.fromFloor && zone.depthFromFace === true;
+}
+
+/** For a top zone extending to the floor, a raised platform below the part is not overhead structure. */
+export function clearanceFaceElevation(zone: PlacedClearance): number {
+  return reachesAboveTop(zone) ? zone.topMm - (zone.max[2] - zone.min[2]) : zone.bottomMm;
+}
+
 /**
  * The top of a placed zone after the structure and a suspended ceiling cut it.
  * `structureMm` / `suspendedCeilingMm` are model elevations found in the
@@ -320,7 +353,7 @@ export function dedicatedZoneTop(zone: PlacedClearance, floorMm: number, found: 
   let topMm = zone.topMm;
   let endsAt: ZoneTop["endsAt"] = "depth";
   const structure = zone.structureMm !== undefined ? floorMm + zone.structureMm : found.structureMm;
-  if (zone.toStructure && structure !== null && structure > zone.bottomMm && structure < topMm) {
+  if (zone.toStructure && structure !== null && structure > clearanceFaceElevation(zone) && structure < topMm) {
     topMm = structure;
     endsAt = "structure";
   }
@@ -363,7 +396,9 @@ export function clearanceZoneIssues(zones: readonly ClearanceZone[] | undefined)
 
 /** Why a zone's purpose can't be written on this model, or null (strict writer; readers keep any purpose). */
 function purposeIssue(purpose: string): string | null {
-  return clearancePurpose(purpose) ? null : `its purpose "${purpose}" comes from an add-on this model doesn't have`;
+  if (clearancePurpose(purpose)) return null;
+  const available = Array.from(clearancePurposeTable().keys()).join(", ");
+  return `its purpose "${purpose}" comes from an add-on this model doesn't have; available: ${available}`;
 }
 
 // ------------------------------------------------------------------ positions
@@ -381,28 +416,89 @@ function purposeIssue(purpose: string): string | null {
  * others; they are kept clear whatever position the part is in. Of the other
  * positions, the placed part's `positionId` names the one it is in (absent:
  * the first listed).
+ *
+ * A position can also name the parameter values that put the part there
+ * (`stacked: { fold_q: 1 }`). The part is in such a position exactly when its
+ * values are those, so the name and the shape can't disagree;
+ * `set_part_position` writes them. A `travel` position can name a `sweep`: a
+ * parameter and the range it moves through. For a part with bodies and
+ * joints the kernel then works out the swept space from the bodies
+ * (`part-model/motion.ts`), and the coordination check steps the same range.
  */
 export const PART_POSITION_ROLES = ["open", "closed", "travel"] as const;
 export type PartPositionRole = (typeof PART_POSITION_ROLES)[number] | (string & {});
 
+/** A peer that advertises this stores positions that name values or a sweep; an older one would refuse the record. */
+export const PARTS_POSITION_VALUES_FEATURE = "parts:position_values_1";
+
+/** The most steps a sweep may be tested in. */
+export const MAX_SWEEP_STEPS = 3600;
+
+/**
+ * A range one parameter moves through: what a `travel` position sweeps, and
+ * what the coordination check steps. Tested at `steps + 1` evenly spaced
+ * values, the two ends included.
+ */
+export const partSweepSchema = z
+  .object({
+    /** The instance parameter that drives the motion (a number, a length or an angle the part's values can set). */
+    param: z.string().regex(PARAM_NAME),
+    from: z.number().finite(),
+    to: z.number().finite(),
+    /** How many equal steps the range is tested in; absent: `DEFAULT_SWEEP_STEPS`. */
+    steps: z.number().int().min(1).max(MAX_SWEEP_STEPS).optional(),
+    /** What the swept space is kept clear for; absent: `keep_out`. */
+    purpose: purposeIdSchema.optional(),
+    /** The parameter a finding reads the travel in, when the driver itself says little (`fold_deg`, an angle, for a driver that runs 0 to 1). A number, a length or an angle of the part; absent: the driver. */
+    reportAs: z.string().regex(PARAM_NAME).optional(),
+  })
+  .strict();
+export type PartSweep = z.infer<typeof partSweepSchema>;
+
+/** A parameter value a position names (the same shape a part's own values take). */
+const positionValueSchema = z.union([z.number().finite(), z.string().max(400), z.boolean()]);
+
 export const partPositionSchema = z
   .object({
     id: zoneIdSchema,
-    name: z.string().trim().min(1).max(60),
+    name: z.string().trim().min(1).max(120),
     role: z.string().refine(isRegistryIdShape, "a position role such as open, closed or travel, or an add-on's (<pack>.<name>)"),
     /** The space it takes in this position beyond the part's body. A closed position often takes none. */
     envelopes: z.array(clearanceZoneSchema).max(8),
+    /** The instance parameter values that put the part in this position. Not for a travel position. */
+    values: z.record(z.string().regex(PARAM_NAME), positionValueSchema).optional(),
+    /** A travel position only: the parameter range the part moves through. */
+    sweep: partSweepSchema.optional(),
   })
   .strict();
 export type PartPosition = z.infer<typeof partPositionSchema>;
 
 export const partPositionsSchema = z.array(partPositionSchema).max(8);
 
-/** The position a placed part is in: its own `positionId` when the type has it, else the first position that isn't travel. */
-export function currentPosition(positions: readonly PartPosition[] | undefined, positionId: string | undefined): PartPosition | null {
+/** Whether a part whose values `valueOf` reads is where a position's `values` put it (numbers to a billionth). */
+export function positionValuesMatch(values: Readonly<Record<string, number | string | boolean>>, valueOf: (name: string) => number | string | boolean | undefined): boolean {
+  return Object.entries(values).every(([name, want]) => {
+    const has = valueOf(name);
+    return typeof want === "number" && typeof has === "number" ? Math.abs(want - has) <= 1e-9 : want === has;
+  });
+}
+
+/**
+ * The position a placed part is in: its own `positionId` when the type has
+ * it, else the first position that isn't travel. A position that names
+ * values counts only while the part's values are those (`valueOf` reads
+ * them), so a part moved between its positions is in none and keeps only
+ * its travel envelopes. Without `valueOf`, values aren't looked at.
+ */
+export function currentPosition(positions: readonly PartPosition[] | undefined, positionId: string | undefined, valueOf?: (name: string) => number | string | boolean | undefined): PartPosition | null {
   if (!positions?.length) return null;
-  const own = positionId === undefined ? undefined : positions.find((p) => p.id === positionId && p.role !== "travel");
-  return own ?? positions.find((p) => p.role !== "travel") ?? null;
+  const candidates = positions.filter((p) => p.role !== "travel" && (!p.values || !valueOf || positionValuesMatch(p.values, valueOf)));
+  const own = candidates.find((p) => p.id === positionId);
+  if (own) return own;
+  // Named for a position its values have since left, and in no other that names values: between positions, not back in the first one listed.
+  const left = positionId !== undefined && positions.some((p) => p.id === positionId && p.role !== "travel" && p.values !== undefined);
+  if (left && !candidates.some((p) => p.values !== undefined)) return null;
+  return candidates[0] ?? null;
 }
 
 /** A resolved envelope remembers the position it belongs to. */
@@ -415,9 +511,9 @@ export interface ResolvedEnvelope extends ResolvedClearance {
  * position's, and the current position's. Ids are `<position>.<envelope>` so
  * they never meet a clearance id.
  */
-export function resolvePositionEnvelopes(positions: readonly PartPosition[] | undefined, positionId: string | undefined, box: PartBox, dim: (d: Dim) => number): ResolvedEnvelope[] {
+export function resolvePositionEnvelopes(positions: readonly PartPosition[] | undefined, positionId: string | undefined, box: PartBox, dim: (d: Dim) => number, valueOf?: (name: string) => number | string | boolean | undefined): ResolvedEnvelope[] {
   if (!positions?.length) return [];
-  const current = currentPosition(positions, positionId);
+  const current = currentPosition(positions, positionId, valueOf);
   const out: ResolvedEnvelope[] = [];
   for (const p of positions) {
     if (p.role !== "travel" && p !== current) continue;
@@ -435,6 +531,14 @@ export function partPositionIssues(positions: readonly PartPosition[] | undefine
     if (ids.has(p.id)) issues.push({ field: `positions.${p.id}`, message: `Position ${p.id} is defined twice` });
     ids.add(p.id);
     for (const i of clearanceZoneIssues(p.envelopes)) issues.push({ field: `positions.${p.id}.${i.field.replace(/^clearances\./, "")}`, message: `${p.name}: ${i.message}` });
+    if (p.role === "travel" && p.values !== undefined) issues.push({ field: `positions.${p.id}.values`, message: `${p.name} is the travel between positions, so it names no values; give it a sweep (a parameter and its range)` });
+    if (p.role !== "travel" && p.sweep !== undefined) issues.push({ field: `positions.${p.id}.sweep`, message: `${p.name} is a position the part stays in, so it has no sweep; name its values, and give the sweep to a travel position` });
+    if (p.sweep && p.envelopes.some((z) => z.id === "swept")) issues.push({ field: `positions.${p.id}.swept`, message: `${p.name} has a sweep, whose space is its envelope "swept"; give the envelope drawn with that id another` });
+    if (p.sweep && p.sweep.from === p.sweep.to) issues.push({ field: `positions.${p.id}.sweep`, message: `${p.name} sweeps ${p.sweep.param} from ${p.sweep.from} to ${p.sweep.to}: a sweep needs two different ends` });
+    if (p.sweep?.purpose !== undefined) {
+      const purpose = purposeIssue(p.sweep.purpose);
+      if (purpose) issues.push({ field: `positions.${p.id}.sweep`, message: `${p.name}: ${purpose}` });
+    }
   }
   if (positions.every((p) => p.role === "travel")) issues.push({ field: "positions", message: "Give at least one position the part can be in (open, closed…), not only travel" });
   return issues;
@@ -443,7 +547,7 @@ export function partPositionIssues(positions: readonly PartPosition[] | undefine
 function zoneBox(z: { face: ClearanceFace; depth: number; width: number | undefined; height: number | undefined; offset: number }, b: PartBox): { min: V3; max: V3 } | null {
   if (!(z.depth > 0)) return null;
   const sx = b.max[0] - b.min[0];
-  const sy = b.max[1] - b.min[1];
+  const width = z.width ?? clearanceFaceWidth(z.face, b);
   const sz = b.max[2] - b.min[2];
   const cx = (b.min[0] + b.max[0]) / 2;
   const cy = (b.min[1] + b.max[1]) / 2;
@@ -451,14 +555,14 @@ function zoneBox(z: { face: ClearanceFace; depth: number; width: number | undefi
   switch (z.face) {
     case "front":
     case "back": {
-      const [y0, y1] = span(cy + z.offset, z.width ?? sy);
+      const [y0, y1] = span(cy + z.offset, width);
       const h = z.height ?? sz;
       const x0 = z.face === "front" ? b.max[0] : b.min[0] - z.depth;
       return { min: [x0, y0, b.min[2]], max: [x0 + z.depth, y1, b.min[2] + h] };
     }
     case "left":
     case "right": {
-      const [x0, x1] = span(cx + z.offset, z.width ?? sx);
+      const [x0, x1] = span(cx + z.offset, width);
       const h = z.height ?? sz;
       const y0 = z.face === "left" ? b.max[1] : b.min[1] - z.depth;
       return { min: [x0, y0, b.min[2]], max: [x1, y0 + z.depth, b.min[2] + h] };
@@ -466,7 +570,7 @@ function zoneBox(z: { face: ClearanceFace; depth: number; width: number | undefi
     case "top":
     case "bottom": {
       const [x0, x1] = span(cx + z.offset, z.height ?? sx);
-      const [y0, y1] = span(cy, z.width ?? sy);
+      const [y0, y1] = span(cy, width);
       const z0 = z.face === "top" ? b.max[2] : b.min[2] - z.depth;
       return { min: [x0, y0, z0], max: [x1, y1, z0 + z.depth] };
     }
@@ -499,5 +603,6 @@ export function placeClearance(
   const [x0, y0, z0] = zone.min;
   const [x1, y1, z1] = zone.max;
   const bottomMm = zone.fromFloor ? floorMm : baseMm + z0;
-  return { ...zone, partId: part.id, corners: [w(x0, y0), w(x1, y0), w(x1, y1), w(x0, y1)], bottomMm, topMm: bottomMm + (z1 - z0) };
+  const topMm = reachesAboveTop(zone) ? baseMm + z1 : bottomMm + (z1 - z0);
+  return { ...zone, partId: part.id, corners: [w(x0, y0), w(x1, y0), w(x1, y1), w(x0, y1)], bottomMm, topMm };
 }

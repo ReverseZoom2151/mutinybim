@@ -8,7 +8,7 @@
  * types and any drift shows up as a compile error here, not in the grid.
  */
 
-import type { Kind, Measure, Precision, UnitCode } from "@permitzip/bim-units";
+import type { Kind, LengthLabel, Measure, Precision, UnitCode } from "@permitzip/bim-units";
 
 export type RowKey = string;
 export type ColumnId = string;
@@ -43,15 +43,32 @@ export type ScheduleColumnDef =
 export type ScheduleSource =
   | { readonly kind: "classes"; readonly classes: readonly string[]; readonly includeSubclasses: boolean }
   | { readonly kind: "related"; readonly from: ElementId; readonly relationship: string; readonly depth?: number }
-  | { readonly kind: "catalog"; readonly catalog: string };
+  | { readonly kind: "catalog"; readonly catalog: string }
+  | {
+      readonly kind: "static";
+      readonly columns: readonly {
+        readonly key: string;
+        readonly label: string;
+        readonly align?: "left" | "center" | "right";
+        readonly widthMm?: number;
+      }[];
+      readonly rows: readonly Readonly<Record<string, string | number | boolean | LengthLabel | null>>[];
+    };
 
-export type FilterOp = "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
-
-export interface ScheduleFilter {
+export interface ScheduleValueFilter {
   readonly path: string;
-  readonly op: FilterOp;
+  readonly op: "equals" | "not_equals" | "contains" | "greater_than" | "less_than" | "present" | "absent";
   readonly value?: string;
 }
+
+export interface ScheduleListFilter {
+  readonly path: string;
+  readonly op: "in" | "not_in";
+  readonly value: readonly string[];
+}
+
+export type ScheduleFilter = ScheduleValueFilter | ScheduleListFilter;
+export type FilterOp = ScheduleFilter["op"];
 
 export interface ScheduleSort {
   readonly path: string;
@@ -74,6 +91,8 @@ export interface ScheduleDefinitionV2 {
   readonly groups: readonly ScheduleGroup[];
   readonly grandTotals: boolean;
   readonly itemize: boolean;
+  /** False omits the automatic Count on combined rows. Explicit count fields are always kept. */
+  readonly showAutoCount?: boolean;
   readonly presentation: { readonly kind: "list" } | { readonly kind: "form"; readonly template: string };
   readonly display: { readonly profile?: string; readonly textSizeMm: number; readonly emptyText: string };
 }
@@ -90,6 +109,7 @@ export type ScheduleColumnStep =
   | { readonly op: "rename_column"; readonly columnId: ColumnId; readonly heading: string | null }
   | { readonly op: "filter"; readonly filters: readonly ScheduleFilter[] }
   | { readonly op: "sort"; readonly sort: readonly ScheduleSort[] }
+  | { readonly op: "auto_count"; readonly show: boolean }
   | { readonly op: "group"; readonly groups: readonly ScheduleGroup[] }
   | { readonly op: "totals"; readonly columnId?: ColumnId; readonly show: boolean }
   /** A column's paper width, mm (dragged where the schedule sits on a sheet); null sizes it to its text again. */
@@ -161,6 +181,10 @@ export interface RowSet {
   readonly children: ReadonlyMap<ColumnId, ReadonlyMap<RowKey, RowSet>>;
   readonly highlights?: ReadonlyMap<ColumnId, ReadonlyMap<RowKey, RowHighlight>>;
   readonly totals?: ReadonlyMap<ColumnId, Measure | null>;
+  /** Combined rows (itemize off): every element behind each row. */
+  readonly rowElementIds?: readonly (readonly ElementId[])[];
+  /** Grouped rows (itemize off): columns whose underlying elements disagree on a row (shown as `<varies>`). */
+  readonly varying?: ReadonlyMap<ColumnId, ReadonlySet<RowKey>>;
 }
 
 /** A single cell value on the wire: SI number for quantities. */
@@ -171,6 +195,8 @@ export interface RowUpsert {
   readonly elementId: ElementId;
   readonly values: Readonly<Record<ColumnId, CellValue>>;
   readonly children?: Readonly<Record<ColumnId, RowSet>>;
+  readonly elementIds?: readonly ElementId[];
+  readonly varying?: readonly ColumnId[];
 }
 
 /** Incremental change to an open schedule. Applying it equals rebuilding (E's property test). */
@@ -244,8 +270,17 @@ export interface TypeScopeImpact {
   readonly columnHeading: string;
 }
 
+/** What an instance-scope edit on a grouped (`itemize: false`) row touches: every item combined into that row. */
+export interface GroupedRowImpact {
+  readonly rowKey: RowKey;
+  readonly itemCount: number;
+  readonly columnHeading: string;
+  readonly message: string;
+}
+
 export interface EditPreview {
   readonly typeScope: readonly TypeScopeImpact[];
+  readonly groupedRows?: readonly GroupedRowImpact[];
   readonly refusals: readonly (CellRef & { readonly reason: string })[];
 }
 

@@ -5,9 +5,9 @@
  * fires and one near miss where it doesn't. Each fixture is the smallest
  * model that shows the case (LINT-CLASH-ENGINE.md § Proof).
  */
-import { executeCommand, type BimElement, type Command, type ModelState, type Sheet, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
-import { lintEdit, type Finding } from "../src";
-import { FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
+import { buildViewScene, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Sheet, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
+import { LintEngine, lintEdit, type Finding } from "../src";
+import { DIFFUSER, FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
 import { Building, referenceDistribution, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const meta = { version: 0, authoredRev: {} };
@@ -151,8 +151,30 @@ describe("placement (bug log #27)", () => {
   it("outside-building and floating-equipment: an RTU off the roof edge", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 70 * FT, y: 20 * FT });
-    expect(fired(m.head, "outside-building")[0]).toMatch(/RTU-1 is outside the building: 10'-0" past the edge of ROOF \(linked\)/);
+    expect(fired(m.head, "outside-building")[0]).toMatch(/RTU-1 is outside the modeled footprint, 10'-0" past the edge of ROOF \(linked\)/);
     expect(fired(m.head, "floating-equipment")[0]).toMatch(/no floor, roof or curb under it/);
+  });
+
+  it("reports the nearest linked slab edge without prescribing a move across a gap in coverage", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT }, 0, "lvl-1");
+    const site = linkedBuilding();
+    const patch = (name: string, x: number) => ({
+      globalId: name, name, ifcClass: "IFCSLAB", kind: "slab" as const, storey: "LEVEL 01",
+      box: [x * FT, 10 * FT, -FT, (x + 10) * FT, 30 * FT, 0] as const,
+    });
+    const partial = { ...site, elements: [patch("West", 0), patch("East", 60)] };
+    const hits = engineFor(m.head, [partial]).check({ config: config({ ruleset: "issue" }) }).filter((f) => f.rule === "outside-building");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      elementIds: ["rtu-1"],
+      severity: "error",
+      linked: [{ globalId: "East" }],
+      message: `RTU-1 is outside the modeled footprint, 20'-0" past the edge of East (linked)`,
+      fix: { hint: expect.stringContaining("Verify model coverage") },
+    });
+    expect(hits[0]?.fix?.hint).not.toContain("21'-0");
+    expect(fired(m.head, "outside-building", [site])).toEqual([]);
   });
 
   it("near miss: the same RTU on the roof", () => {
@@ -161,6 +183,16 @@ describe("placement (bug log #27)", () => {
     expect(fired(m.head, "outside-building")).toEqual([]);
     expect(fired(m.head, "floating-equipment")).toEqual([]);
     expect(fired(m.head, "buried-equipment")).toEqual([]);
+  });
+
+  it("flags only the diffuser outside the linked ceiling", () => {
+    const m = new Model();
+    m.placeDiffuser("inside", { x: 5 * FT, y: 5 * FT });
+    m.placeDiffuser("outside", { x: 20 * FT, y: 5 * FT });
+    const link = linkedBuilding();
+    const ceiling = { ...link.elements[0]!, kind: "covering" as const, ifcClass: "IFCCOVERING", box: [0, 0, 9 * FT, 10 * FT, 10 * FT, 10 * FT] as const };
+    const hits = engineFor(m.head, [{ ...link, elements: [ceiling] }]).check({ config: config() });
+    expect(hits.filter((f) => f.rule === "no-host").map((f) => f.elementIds)).toEqual([["outside"]]);
   });
 
   it("stays quiet with no building to compare with (no linked model, no slabs or rooms)", () => {
@@ -185,6 +217,67 @@ describe("placement (bug log #27)", () => {
   // RTUs on the Roof level. The lint said "RTU-1 floats 13'-7" above room 101 Dining / Bar".
   const room = (roomId: string, number: string, name: string, x0: number, y0: number, x1: number, y1: number) =>
     ({ ...meta, id: id(roomId), kind: "room", number, name, outline: [{ x: x0 * FT, y: y0 * FT }, { x: x1 * FT, y: y0 * FT }, { x: x1 * FT, y: y1 * FT }, { x: x0 * FT, y: y1 * FT }], areaSqM: 1, partition: { level: "Level 1", zone: "Z1", discipline: "architecture" } }) as BimElement;
+
+  it("gives add-on rules the same linked scope for models, bodies, obstacles and surfaces", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT });
+    const seen: boolean[][] = [];
+    const e = new LintEngine([{
+      id: "sample.linked", version: 1, pack: "sample", title: "Linked coverage", severity: "info",
+      scope: "element", kinds: ["part"],
+      run(ctx, el) {
+        const box = ctx.body(el.id)!.box;
+        seen.push([
+          ctx.linked.length > 0,
+          ctx.bodiesNear(box).some(b => b.linked !== null),
+          ctx.obstaclesNear(box).some(b => b.linked !== null),
+          ctx.surfacesNear(box).some(s => s.linked !== null),
+          ctx.surfacesAt(40 * FT, 20 * FT).some(s => s.linked !== null),
+        ]);
+      },
+    }]);
+    e.build(m.head, [linkedBuilding()]);
+    for (const include_linked of [true, false, true]) e.check({ config: config({ ruleset: "issue", include_linked }) });
+    expect(seen).toEqual([Array(5).fill(true), Array(5).fill(false), Array(5).fill(true)]);
+  });
+
+  it("switches linked placement coverage on and off on a warm index without hiding native gaps", () => {
+    const m = new Model();
+    m.put(room("r-1", "1", "Office", 0, 0, 20, 40));
+    m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT }, 0, "lvl-1");
+    const e = engineFor(m.head, [linkedBuilding()]);
+    const makeConfig = (include_linked: boolean) => config({ ruleset: "issue", include_linked });
+    const gaps = (include: boolean) => e.check({ config: makeConfig(include), onlyRules: ["outside-building"] });
+    expect(gaps(true)).toEqual([]);
+    const native = gaps(false);
+    expect(native).toHaveLength(1);
+    expect(native[0]).toMatchObject({
+      id: "outside-building:rtu-1", severity: "error",
+      message: `RTU-1 is outside every room on its level: 20'-0" past room 1 Office`,
+    });
+    expect(native[0]?.linked).toBeUndefined();
+    expect(gaps(true)).toEqual([]);
+    expect(e.availability(makeConfig(false))).toEqual(engineFor(m.head, []).availability(makeConfig(false)));
+  });
+
+  it("measures a linked corner from the equipment center in model units and respects link exclusion", () => {
+    const m = new Model();
+    m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT }, 0, "lvl-1");
+    m.ok({ type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    const site = { ...linkedBuilding(), elements: [{
+      globalId: "corner", name: "East", kind: "slab" as const, ifcClass: "IFCSLAB", storey: "LEVEL 01",
+      box: [43 * FT, 24 * FT, -FT, 53 * FT, 34 * FT, 0] as const,
+    }] };
+    const e = engineFor(m.head, [site]);
+    const gaps = (include_linked: boolean) => e.check({ config: config({ ruleset: "issue", include_linked }), onlyRules: ["outside-building"] });
+    expect(gaps(false)).toEqual([]);
+    expect(gaps(true)).toMatchObject([{
+      id: "outside-building:rtu-1|linked:corner", severity: "error",
+      message: "RTU-1 is outside the modeled footprint, 1 524 mm past the edge of East (linked)",
+      fix: { hint: "Verify model coverage and alignment on this level before moving the equipment." },
+    }]);
+    expect(gaps(false)).toEqual([]);
+  });
 
   it("a Level 1 room is not what a roof-top unit stands on (7352: RTU-1 'floats 13 ft above room 101')", () => {
     const m = new Model(false);
@@ -217,7 +310,7 @@ describe("placement (bug log #27)", () => {
     const m = new Model();
     m.placeRtu("rtu-4", { x: 90 * FT, y: 20 * FT });
     const all = rulesFired(m.head, [linked]);
-    expect(all.get("outside-building")?.[0]).toMatch(/RTU-4 is outside the building: 30'-0" past the edge of ROOF \(linked\)/);
+    expect(all.get("outside-building")?.[0]).toMatch(/RTU-4 is outside the modeled footprint, 30'-0" past the edge of ROOF \(linked\)/);
     expect(all.get("floating-equipment") ?? []).toEqual([]);
   });
 
@@ -251,6 +344,26 @@ describe("systems", () => {
     expect(hits).toEqual(["SD-0 has 0 CFM"]);
   });
 
+  it("zero-flow-terminal uses the routing demand for a custom terminal and respects an explicit zero", () => {
+    const m = new Model();
+    if (!DIFFUSER) throw new Error("Missing diffuser");
+    for (const [i, airflow] of [190, 0, 190].entries()) {
+      const base = DIFFUSER.definition;
+      const partType = {
+        ...base,
+        instanceParams: base.instanceParams.filter((p) => p.name !== "airflow"),
+        tagFields: ["mark"],
+        connectors: base.connectors.map((c) => ({ ...c, flow: i === 2 ? 0 : undefined })),
+      };
+      const partId = "custom-" + i;
+      m.ok({ type: "place_part", partId, typeId: "test-" + i, partType, mark: "T-" + i, levelId: "lvl-1", position: { x: i * 10 * FT, y: 0 } });
+      withUpgradePolicy(() => true, () => m.ok({ type: "set_element_values", elementIds: [partId], values: { "mechanical.airflow": airflow } }));
+    }
+    expect(fired(m.head, "zero-flow-terminal", []).sort()).toEqual(["T-1 has 0 CFM", "T-2 has 0 CFM"]);
+    m.ok({ type: "set_model_unit_system", expected: "imperial", unitSystem: "metric" });
+    expect(fired(m.head, "zero-flow-terminal", []).sort()).toEqual(["T-1 has 0 L/s", "T-2 has 0 L/s"]);
+  });
+
   it("part-draws-nothing: a part type whose only feature has no size draws nothing in 3D (#20); the built-in RTU draws", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT });
@@ -270,6 +383,18 @@ describe("systems", () => {
     expect(hits).toHaveLength(2);
     expect(hits.join("\n")).toMatch(/150 in\. across/);
     expect(hits.join("\n")).toMatch(/v-tiny's crop is 0'-6 7\/8" x 0'-6 7\/8"/);
+  });
+
+  it("unit-sanity: checks a flex duct's stored curve length, not only its straight chord", () => {
+    const m = new Model();
+    const ids = m.duct("fx", SUPPLY, [[0, 0], [3, 0]], 9, { shape: "round", diameter: 8 * IN });
+    const seg = m.head.elements[ids.find((x) => x.startsWith("fx-s")) as string];
+    if (seg?.kind !== "run_segment") throw new Error("no segment");
+    // Endpoints are 3 ft apart, but a bogus intermediate point sends the curve past two miles.
+    m.put({ ...seg, flex: { path: [{ x: 2_000_000, y: 0, z: seg.start.z }] } });
+    const hits = fired(m.head, "unit-sanity", []);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatch(/feet vs mm\?/);
   });
 
   it("open-validation-issue: a run on a level that no longer exists names the issue", () => {
@@ -300,6 +425,28 @@ describe("documents", () => {
     expect(hits[0]).toMatch(/View v-far shows nothing/);
   });
 
+  it("view-shows-nothing: the unresolved member still draws its stick, but only inside a visible crop", () => {
+    const m = new Model();
+    const crop = { cropMin: { x: 2000, y: -500 }, cropMax: { x: 4000, y: 500 } };
+    m.put(
+      {
+        ...meta, id: id("B1"), kind: "beam", classId: "struct.beam_steel", sectionName: "W16X26", values: { "struct.section": 42 },
+        start: { x: 0, y: 0 }, end: { x: 6000, y: 0 }, partition: { level: "Level 1", zone: "A", discipline: "structure" },
+      },
+      view("visible", crop),
+      view("hidden", { ...crop, props: { level: "Level 1", hiddenElementIds: ["B1"] } }),
+      view("setback", { cropMin: { x: 0, y: -500 }, cropMax: { x: 100, y: 500 } }),
+      view("other", { ...crop, props: { level: "ROOF" } }),
+    );
+    const lines = (key: string) => buildViewScene(m.head, key).scene.primitives.filter((p) => p.kind === "line");
+    expect(lines("visible")).toHaveLength(1);
+    for (const key of ["hidden", "setback", "other"]) expect(lines(key)).toEqual([]);
+    const findings = engineFor(m.head).check({ config: config({ ruleset: "issue" }) });
+    const ids = (rule: string) => findings.filter((f) => f.rule === rule).flatMap((f) => f.elementIds).sort();
+    expect(ids("struct.beam_section_unresolved")).toEqual(["B1"]);
+    expect(ids("view-shows-nothing")).toEqual(["hidden", "other", "setback"]);
+  });
+
   it("empty-schedule-on-sheet: plumbing fixtures schedule on a sheet with none in the model (#10)", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 40 * FT, y: 20 * FT });
@@ -308,12 +455,78 @@ describe("documents", () => {
     expect(fired(m.head, "empty-schedule-on-sheet", [])).toEqual(["Schedule v-pf is on a sheet with no rows (it prints NONE)"]);
   });
 
+  it("empty-schedule-on-sheet: a v2 list schedule that prints its emptyText (#1292); one with rows and one off the sheet stay quiet", () => {
+    const m = new Model();
+    m.duct("sa", SUPPLY, [[0, 0], [20, 0]], 9);
+    const v2 = (viewId: string, cls: string) =>
+      view(viewId, {
+        viewType: "schedule",
+        props: {
+          scheduleV2: {
+            name: viewId,
+            source: { kind: "classes", classes: [cls], includeSubclasses: true },
+            columns: [{ id: "mark", kind: "field", path: "mark", heading: "MARK" }],
+            filters: [],
+            sort: [],
+            groups: [],
+            grandTotals: false,
+            itemize: true,
+            presentation: { kind: "list" },
+            display: { textSizeMm: 2.38, emptyText: "NONE" },
+          },
+        },
+      });
+    m.put(v2("v-pipes", "mep.pipe"), v2("v-ducts", "mep.duct"), v2("v-loose", "mep.pipe"), sheet("s-1"), viewport("vp-pipes", "s-1", "v-pipes", { x: 200, y: 150 }), viewport("vp-ducts", "s-1", "v-ducts", { x: 600, y: 150 }));
+    expect(fired(m.head, "empty-schedule-on-sheet", [])).toEqual(["Schedule v-pipes is on a sheet with no rows (it prints NONE)"]);
+  });
+
   it("title-field-not-printing: the title block prints the model id as the project (#1); a project name clears it", () => {
     const m = new Model();
     m.put(sheet("s-1", { props: { fields: { project_number: "7334" } } }));
     expect(fired(m.head, "title-field-not-printing", [])[0]).toMatch(/prints the model id site-7334/);
     const e = engineFor(m.head);
     expect(e.check({ config: config({ ruleset: "documents" }), projectName: "Hilltop Bistro" }).filter((f) => f.rule === "title-field-not-printing")).toEqual([]);
+  });
+
+  it("title-field-not-printing: fields an A4 title block has no room for are named, with a room hint (#716)", () => {
+    const m = new Model();
+    const fields = { client: "Northgate", address: "12 Example Way", drawn_by: "AB", checked_by: "CD", date: "2026-12-09", status: "FOR REVIEW" };
+    m.put(sheet("s-1", { props: { titleBlock: "iso_a4_mutinybim", fields, revisions: [{ number: "1", date: "2026-12-01", description: "Issue" }] } }));
+    const e = engineFor(m.head);
+    const found = e.check({ config: config({ ruleset: "documents" }), projectName: "Hilltop Bistro" }).filter((f) => f.rule === "title-field-not-printing");
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toMatch(/set but no room to print above the revision table/);
+    expect(found[0]?.fix?.hint).toMatch(/larger paper/);
+  });
+
+  it("labels-collide-on-sheet: two spaces whose labels print on the same spot; near miss: the same spaces apart", () => {
+    const square = (x: number, y: number, w: number) => [{ x: x * FT, y: y * FT }, { x: (x + w) * FT, y: y * FT }, { x: (x + w) * FT, y: (y + w) * FT }, { x: x * FT, y: (y + w) * FT }];
+    const placed = (closetAt: number) => {
+      const m = new Model();
+      m.put(view("v-a"), sheet("s-1"), viewport("vp-a", "s-1", "v-a", { x: 300, y: 250 }));
+      m.ok({ type: "create_space", spaces: [{ spaceId: "sp-a", levelId: "lvl-1", number: "101", name: "Office", outline: square(2, 2, 12) }, { spaceId: "sp-b", levelId: "lvl-1", number: "102", name: "Storage", outline: square(closetAt, closetAt, 4) }] } as Command);
+      return m;
+    };
+    // The storage room sits in the office's middle: both names print at (8 ft, 8 ft).
+    const hits = fired(placed(6).head, "labels-collide-on-sheet", []);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatch(/^Sheet M-101: \d+ labels in \d+ collisions \(estimated text boxes\); "/);
+    expect(hits[0]).toMatch(/space label sp-a/);
+    expect(fired(placed(24).head, "labels-collide-on-sheet", [])).toEqual([]);
+  });
+
+  it("labels-collide-on-sheet: two notes on top of each other on the sheet itself; near miss: the same notes apart", () => {
+    const placed = (y: number) => {
+      const m = new Model();
+      m.put(sheet("s-1"));
+      m.ok({ type: "add_drawing_item", itemId: "note-a", ownerId: "s-1", shape: "text", points: [{ x: 60, y: 60 }], text: "VERIFY IN FIELD" } as Command);
+      m.ok({ type: "add_drawing_item", itemId: "note-b", ownerId: "s-1", shape: "text", points: [{ x: 64, y }], text: "SEE STRUCTURAL" } as Command);
+      return m;
+    };
+    const hits = fired(placed(61).head, "labels-collide-on-sheet", []);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatch(/^Sheet M-101: 2 labels in 1 collisions \(estimated text boxes\); "note" \(note note-[ab]\) and "note" \(note note-[ab]\) at /);
+    expect(fired(placed(80).head, "labels-collide-on-sheet", [])).toEqual([]);
   });
 
   it("viewport-off-sheet: a viewport hanging off the paper, and two overlapping; near miss: two side by side", () => {
@@ -391,6 +604,7 @@ describe("availability", () => {
       "envelope-missing-thermal-zone",
       "level-name-mismatch",
       "no-host",
+      "off-linked-drawing",
       "stack-base-branch-too-close",
       "stale-print-before-issue",
     ]);

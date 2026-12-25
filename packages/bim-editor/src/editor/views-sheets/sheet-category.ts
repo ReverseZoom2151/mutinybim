@@ -1,4 +1,4 @@
-import { disciplineLabel, listDisciplines } from '@permitzip/bim-kernel'
+import { disciplineLabel, listDisciplines, suggestSheetDiscipline } from '@permitzip/bim-kernel'
 
 /** Select value for a sheet with no discipline. The kernel stores that as an absent field (`null` on edit). */
 export const SHEET_DISCIPLINE_NONE = '__none__'
@@ -17,37 +17,20 @@ export function disciplineDisplayLabel(raw: string | undefined): string {
   return disciplineLabel(d)
 }
 
-/** Sheets sidebar heading: a browser group wins, then the discipline, then Other. */
-export function sheetGroupLabel(group: string | undefined, discipline: string | undefined): string {
+/**
+ * Sheets sidebar heading: a browser group wins, then the discipline, then the
+ * discipline the sheet number suggests (E-101 reads as Electrical even when
+ * none was stored), then Other.
+ */
+export function sheetGroupLabel(group: string | undefined, discipline: string | undefined, number?: string): string {
   const heading = group?.trim()
   if (heading) return heading
-  const d = discipline?.trim()
+  const d = discipline?.trim() || suggestSheetDiscipline(number ?? '')
   if (!d) return 'Other'
   return disciplineDisplayLabel(d)
 }
 
-/**
- * Discipline a sheet number suggests, from each registered discipline's
- * `sheetPrefixes`. The longest prefix wins, so ED stays with the discipline
- * that owns ED when another owns E. Null when no registered prefix matches.
- */
-export function suggestSheetDiscipline(number: string): string | null {
-  const letters = number.trim().toUpperCase().match(/^[A-Z]+/)?.[0]
-  if (!letters) return null
-  let bestLength = 0
-  let bestId: string | null = null
-  for (const row of listDisciplines()) {
-    for (const raw of row.sheetPrefixes ?? []) {
-      const prefix = raw.trim().toUpperCase()
-      if (!prefix || prefix.length <= bestLength) continue
-      if (letters === prefix || letters.startsWith(prefix)) {
-        bestLength = prefix.length
-        bestId = row.id
-      }
-    }
-  }
-  return bestId
-}
+export { suggestSheetDiscipline }
 
 export interface SheetDisciplineChoice {
   readonly value: string

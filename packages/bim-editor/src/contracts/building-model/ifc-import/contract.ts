@@ -64,6 +64,7 @@ const openingGeometryCheckSchema = fieldCheckSchema.extend({
 const objectEvidenceRowSchema = z.discriminatedUnion("outcome", [
   z.object({
     ...objectIdentity, outcome: z.literal("converted"), elementId: z.string(), classLabel: z.string(),
+    ambiguousSource: z.literal(true).optional(),
     fieldChecks: z.array(fieldCheckSchema).optional(), openingGeometryChecks: z.array(openingGeometryCheckSchema).optional(),
   }),
   z.object({ ...objectIdentity, outcome: z.literal("linked"), reason: z.string() }),
@@ -78,7 +79,19 @@ export const importReportSchema = z.object({
   classes: z.array(classLineSchema),
   notes: z.array(z.string()),
   summary: z.string(),
-  objectEvidence: z.object({ total: z.number(), rows: z.array(objectEvidenceRowSchema) }).optional(),
+  objectEvidence: z.object({
+    total: z.number(), rows: z.array(objectEvidenceRowSchema),
+    landing: z.object({ modelId: z.string(), revision: z.number().int().nonnegative() }).optional(),
+  }).optional(),
+  pipeSlopeReview: z.object({
+    total: z.number().int().nonnegative(),
+    groups: z.array(z.object({
+      sourceGroupId: z.string().regex(/^[0-3][0-9A-Za-z_$]{21}$/),
+      name: z.string().max(80),
+      bands: z.array(z.object({ maxNominalIn: z.number().positive().max(1000), inPerFt: z.number().min(0).max(2) })).min(1).max(20),
+      status: z.enum(["not_reviewed", "planned", "not_planned"]),
+    })).max(32),
+  }).optional(),
 })
 export type ImportReportView = z.infer<typeof importReportSchema>
 export type ImportObjectEvidenceView = NonNullable<ImportReportView["objectEvidence"]>
@@ -105,6 +118,7 @@ export const PROPOSE_WORDS = {
   openBranch: "Open the branch",
   done: "Your branch is ready.",
   stopped: "Stopped.",
+  noService: (hostName: string) => `Not available here: ${hostName} doesn't convert linked models yet. The linked model still shows for reference.`,
   notConfigured: "Live editing isn't set up for this project yet, so a linked model can't open as a branch here.",
   notReady: "This linked model's current version isn't ready yet. Wait for it to finish converting.",
   fixture: "The project's test model can't be opened as a branch.",

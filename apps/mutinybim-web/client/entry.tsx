@@ -1,6 +1,6 @@
 /**
  * The editor page of the hosted app: the full Building Model editor against
- * this app's model server, under a slim bar with the way back to the model
+ * this app's model server, with a model menu with the way back to the model
  * list, Ask AI (the person's own key, browser to provider) and, when the
  * deployment has one, the quote link. Package imports only.
  */
@@ -8,15 +8,31 @@ import { StrictMode, useCallback, useEffect, useRef, useState, type ReactNode } 
 import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { Toaster } from 'sonner'
-import { Badge, Button, Card, CardDescription, CardTitle, MutinyThemeProvider, Spinner, Textarea, ThemeToggle, isMutinyColorScheme, useMutinyPortalContainer, type ColorSchemeAdapter, type MutinyColorScheme, type MutinyThemeOverrides } from '@permitzip/bim-ui'
+import { Badge, Button, Card, CardDescription, CardTitle, MutinyThemeProvider, Spinner, Textarea, isMutinyColorScheme, useMutinyPortalContainer, type ColorSchemeAdapter, type MutinyColorScheme } from '@permitzip/bim-ui'
+import { Ellipsis, Sparkles } from 'lucide-react'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@permitzip/bim-editor/ui/dropdown-menu'
+import { hostedReferences } from './ifc-references'
+import { modelPictures } from './model-pictures'
+import { uploadFile } from './upload'
+import { meetingRelay } from './meeting-relay'
+import type { EditorDataHost } from '@permitzip/bim-editor-host'
 import { EditorHostProvider } from '@permitzip/bim-editor/host'
+import { editorIfcExport, meetingVoiceWorker } from '../../../packages/bim-editor/demo/browser-exports'
 import { createLocalEditorHost, createLocalShellHost } from '@permitzip/bim-editor/host/local'
 import { PortalContainerProvider } from '@permitzip/bim-editor/ui/overlay-boundary'
 import { TooltipProvider } from '@permitzip/bim-editor/ui/tooltip'
 import { BuildingModelSurface, type BuildingModelView } from '@permitzip/bim-editor/editor/BuildingModelSurface'
 import { mutinyToShadcnVars } from '../../../packages/bim-editor/demo/theme'
-import { AiError, ask, providerName, readAiSettings } from './ai'
+import { pageBuildPort } from '../../../packages/bim-editor/demo/page-build'
+import { registerOptInAddOns } from '../../../packages/bim-editor/demo/opt-in-addons'
+
+registerOptInAddOns()
+import { AiError, providerName, readAiSettings } from './ai'
+import { askAboutModel } from './ask-model'
 import { ApprovalNotices } from './ApprovalNotices'
+import { hostedPullRequests, hostedResponsibilities } from './merges'
+import { hostedGuestLink } from './guest-links'
+import { Reviews, type ActiveCopy, type ReviewComparisonSession } from './Reviews'
 
 interface PageData {
   readonly modelId: string
@@ -24,6 +40,9 @@ interface PageData {
   readonly userId: string
   readonly displayName: string
   readonly quoteLabel: string | null
+  readonly ifc: boolean
+  readonly uploads: boolean
+  readonly reviewsEnabled?: boolean
   /** owner, edit or view (view: the model server refuses edits). */
   readonly access: 'owner' | 'edit' | 'view'
   /** Whose model it is, when it was shared with this person. */
@@ -49,6 +68,9 @@ function readPageData(): PageData {
     userId: text('userId'),
     displayName: text('displayName'),
     quoteLabel: typeof p.quoteLabel === 'string' ? p.quoteLabel : null,
+    ifc: p.ifc === true,
+    uploads: p.uploads === true,
+    reviewsEnabled: p.reviewsEnabled === true,
     access,
     owner: typeof p.owner === 'string' ? p.owner : null,
     colorScheme: isMutinyColorScheme(p.colorScheme) ? p.colorScheme : 'system',
@@ -56,22 +78,75 @@ function readPageData(): PageData {
 }
 
 const data = readPageData()
-const THEME: MutinyThemeOverrides = {
-  brand: { logoUrl: '/assets/bim-ui/mutiny-logo.png', iconUrl: '/assets/bim-ui/mutiny-icon.svg' },
-}
 const params = new URLSearchParams(window.location.search)
 const viewParam = params.get('view')
 const initialView: BuildingModelView = viewParam === '3d' || viewParam === 'sheet' ? viewParam : 'plan'
 const authorityUrl = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/sync`
-const localHost = createLocalEditorHost({
+const editor = createLocalEditorHost({
   authorityUrl,
+  linked: data.ifc ? hostedReferences(data.modelId, data.access !== 'view') : undefined,
   userId: data.userId,
+  partPreview: true,
   displayName: data.displayName,
+  // Export IFC writes the file in this browser from the saved model, as Export 3D does: anyone who can open the model can download it, view-only included.
+  ifcExport: editorIfcExport(data.displayName),
+  meetingVoiceWorker,
+  pageBuild: pageBuildPort,
   token: 'session',
-  connectHint: 'Connect your own AI assistant to this model: Connect an assistant, in the bar above.',
 })
+const filesBase = `/api/models/${encodeURIComponent(data.modelId)}/uploads/`
+const uploadPorts: Partial<EditorDataHost> = data.uploads ? {
+  ...(data.ifc ? { viewBackgrounds: {
+    cut: ({ request }) => (request && typeof request === 'object' && 'kind' in request && request.kind === 'plan') ? fetch(filesBase + 'ifc?plan', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request), cache: 'no-store',
+    }) : Promise.resolve(Response.json({ backgrounds: [], skipped: [] })),
+  } } : {}),
+  saveRender: data.access === 'view' ? undefined : async (file, signal) => {
+    await uploadFile(data.modelId, file, signal)
+  },
+  drawingFiles: {
+    async list(_project, signal) {
+      // An older upload is still a valid sheet source after the first 100 files.
+      const drawings = new Map<string, { id: string; name: string }>()
+      for (let page = 0; ; page++) {
+        const reply = await fetch(filesBase.slice(0, -1) + '?page=' + page, { signal })
+        if (!reply.ok) throw new Error('Unable to list model drawings.')
+        const { files, more } = await reply.json() as { more: boolean; files: { id: string; name: string; category: string; sizeBytes: number }[] }
+        for (const file of files) if (file.category === 'drawing' && file.sizeBytes <= 150 * 1024 ** 2) drawings.set(file.id, file)
+        if (!more) return [...drawings.values()]
+      }
+    },
+    async read(_project, id) {
+      if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('Invalid file.')
+      const reply = await fetch(filesBase + id)
+      if (!reply.ok || Number(reply.headers.get('content-length')) > 150 * 1024 ** 2) throw new Error('Unable to open this drawing.')
+      return reply.blob()
+    },
+  },
+  sheetImages: {
+    ...modelPictures(filesBase, (url, signal) => fetch(url, { signal })),
+    async upload({ file }) {
+      if (!(file instanceof File) || new URLSearchParams(location.search).has('branch')) return Response.json({ error: 'Add pictures on the main model.' }, { status: 403 })
+      try {
+        const id = await uploadFile(data.modelId, file, new AbortController().signal)
+        return Response.json({ results: [{ ok: true, id }] })
+      } catch (error) {
+        return Response.json({ error: error instanceof Error ? error.message : 'Upload failed.' }, { status: 409 })
+      }
+    },
+  },
+} : {}
+const localHost = { ...editor, data: { ...editor.data, ...uploadPorts } }
 const host = {
   ...localHost,
+  data: {
+    ...localHost.data,
+    meetingRelay: meetingRelay(data.modelId),
+    ...(data.access === 'owner' ? { guestLink: hostedGuestLink(data.modelId) } : {}),
+    responsibilities: hostedResponsibilities(data.modelId, data.userId),
+    ...(data.access === 'view' ? {} : { pullRequests: hostedPullRequests(data.modelId, data.userId) }),
+  },
   shell: createLocalShellHost({ connectAgentHref: '/connect' }),
   capabilities: { ...localHost.capabilities, hostName: 'MutinyBIM' },
 }
@@ -86,24 +161,16 @@ const schemeAdapter: ColorSchemeAdapter = {
   },
 }
 
-interface Summary {
-  readonly revision: number
-  readonly elements: number
-  readonly byKind: Readonly<Record<string, number>>
-  readonly levels: readonly string[]
-  readonly connections: number
-}
-
-async function fetchSummary(signal: AbortSignal): Promise<Summary> {
-  const response = await fetch(`/api/hosted/models/${encodeURIComponent(data.modelId)}/summary`, { signal, credentials: 'same-origin' })
-  if (!response.ok) throw new AiError(response.status === 401 ? 'You are signed out. Log in again, then ask.' : 'The model summary could not be read from the server. Try again.')
-  return (await response.json()) as Summary
-}
+type AskState =
+  | { kind: 'idle' }
+  | { kind: 'asking'; text: string }
+  | { kind: 'answer'; text: string; stopped: boolean }
+  | { kind: 'error'; text: string; partial: string }
 
 function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
   const [settings] = useState(() => readAiSettings())
   const [question, setQuestion] = useState('')
-  const [state, setState] = useState<{ kind: 'idle' } | { kind: 'asking' } | { kind: 'answer'; text: string } | { kind: 'error'; text: string }>({ kind: 'idle' })
+  const [state, setState] = useState<AskState>({ kind: 'idle' })
   const abort = useRef<AbortController | null>(null)
   const input = useRef<HTMLTextAreaElement | null>(null)
 
@@ -124,22 +191,32 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
     abort.current?.abort()
     const controller = new AbortController()
     abort.current = controller
-    setState({ kind: 'asking' })
+    let soFar = ''
+    setState({ kind: 'asking', text: '' })
     try {
-      const summary = await fetchSummary(controller.signal)
-      const kinds = Object.entries(summary.byKind).map(([k, n]) => `${k}: ${n}`).join(', ')
-      const system = `You help a person working in MutinyBIM, a browser building model for every AEC trade. Their model "${data.modelName}" is at revision ${summary.revision} with ${summary.elements} elements (${kinds || 'none'}), levels ${summary.levels.join(', ') || 'none'}, and ${summary.connections} connections. You can see only this summary, not the drawing. Answer plainly and briefly. To let an assistant change the model, they connect it with "Connect an assistant".`
-      const text = await ask(settings, { system, question: question.trim(), signal: controller.signal })
-      setState({ kind: 'answer', text })
+      const text = await askAboutModel(settings, {
+        modelId: data.modelId,
+        modelName: data.modelName,
+        question: question.trim(),
+        signal: controller.signal,
+        onText: (_delta, all) => {
+          soFar = all
+          if (abort.current === controller) setState({ kind: 'asking', text: all })
+        },
+      })
+      if (abort.current === controller) setState({ kind: 'answer', text, stopped: false })
     } catch (err) {
+      if (abort.current !== controller && controller.signal.aborted) return
       if (err instanceof DOMException && err.name === 'AbortError') {
-        setState({ kind: 'idle' })
+        setState(soFar ? { kind: 'answer', text: soFar, stopped: true } : { kind: 'idle' })
         return
       }
       if (!(err instanceof AiError)) console.error('[mutinybim-web] Ask AI failed', err)
-      setState({ kind: 'error', text: err instanceof AiError ? err.message : 'Asking failed for a reason this page can\'t name. Try again.' })
+      setState({ kind: 'error', text: err instanceof AiError ? err.message : 'Asking failed for a reason this page can\'t name. Try again.', partial: soFar })
     }
   }, [question, settings])
+
+  const shown = state.kind === 'asking' || state.kind === 'answer' ? state.text : state.kind === 'error' ? state.partial : ''
 
   return (
     <Card role="dialog" aria-label="Ask AI" data-testid="ask-ai-panel" className="fixed top-13 right-3 z-[2147483000] max-h-[calc(100dvh-70px)] w-[min(420px,calc(100vw-24px))] gap-3 overflow-auto shadow-xl">
@@ -151,11 +228,11 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
       </div>
       {!settings ? (
         <CardDescription>
-          No AI key in this browser yet. This app pays for no AI: add your own Claude, ChatGPT or Grok key in <a className="underline" href="/settings#ai">Settings → Your AI</a> (it stays in this browser), or <a className="underline" href="/connect">connect your assistant app</a>.
+          No AI key in this browser yet. This app pays for no AI: add your own Claude, ChatGPT, Grok or OpenRouter key in <a className="underline" href="/settings#ai">Settings → Your AI</a> (it stays in this browser), or <a className="underline" href="/connect">connect your assistant app</a>.
         </CardDescription>
       ) : (
         <>
-          <CardDescription>Uses your {providerName(settings)} key, from this browser straight to {providerName(settings)}. It sees a summary of this model, not the drawing.</CardDescription>
+          <CardDescription>This browser sends your key, question and a summary of Main directly to {providerName(settings)}, even when a copy is open.</CardDescription>
           <Textarea
             ref={input}
             value={question}
@@ -170,7 +247,7 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
           <div className="flex items-center gap-2">
             <Button type="button" disabled={state.kind === 'asking' || !question.trim()} onClick={() => void submit()}>
               {state.kind === 'asking' ? <Spinner /> : null}
-              {state.kind === 'asking' ? 'Asking…' : 'Ask'}
+              {state.kind === 'asking' ? 'Answering…' : 'Ask'}
             </Button>
             {state.kind === 'asking' ? (
               <Button type="button" variant="outline" onClick={() => abort.current?.abort()}>
@@ -179,10 +256,11 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
             ) : null}
             {!question.trim() && state.kind !== 'asking' ? <span className="text-sm text-(--mutiny-muted)">Type a question first.</span> : null}
           </div>
-          <div role="status" aria-live="polite" className="text-sm">
-            {state.kind === 'asking' ? <p className="text-(--mutiny-muted)">Waiting for {providerName(settings)}…</p> : null}
-            {state.kind === 'error' ? <p className="text-(--mutiny-danger)">{state.text}</p> : null}
-            {state.kind === 'answer' ? <div className="rounded-(--mutiny-radius) bg-(--mutiny-subtle) p-2.5 whitespace-pre-wrap">{state.text}</div> : null}
+          <div role="status" aria-live="polite" aria-busy={state.kind === 'asking'} className="text-sm">
+            {state.kind === 'asking' && !state.text ? <p className="text-(--mutiny-muted)">Waiting for {providerName(settings)}…</p> : null}
+            {shown ? <div data-testid="ask-ai-answer" className="rounded-(--mutiny-radius) bg-(--mutiny-subtle) p-2.5 whitespace-pre-wrap">{shown}</div> : null}
+            {state.kind === 'answer' && state.stopped ? <p className="mt-1 text-(--mutiny-muted)">Stopped. The answer above is cut short.</p> : null}
+            {state.kind === 'error' ? <p className="mt-1 text-(--mutiny-danger)">{state.text}</p> : null}
           </div>
         </>
       )}
@@ -190,36 +268,50 @@ function AskAiPanel({ onClose }: { readonly onClose: () => void }) {
   )
 }
 
-function HostedBar() {
+/** Use the existing session check even when cross-window messaging is unavailable.
+ * Unmount the dialog and any pending decisions together on a confirmed sign-out. */
+function HostedEditor() {
+  const [activeCopy, setActiveCopy] = useState<ActiveCopy>(null)
+  const [comparison, setComparison] = useState<ReviewComparisonSession | null>(null)
+  const [signedOut, setSignedOut] = useState(false)
+  const onSignedOut = useCallback(() => setSignedOut(true), [])
+  if (signedOut) return <p role="alert" className="px-3 py-2 text-sm">You are signed out. Log in again and reopen this model.</p>
+  return <>
+    <ApprovalNotices modelId={data.modelId} modelName={data.modelName} onSignedOut={onSignedOut} />
+    <EditorHostProvider host={host}>
+      <BuildingModelSurface compareMergeItems projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} initialSheetNumber={new URLSearchParams(location.search).get('sheet') ?? undefined}
+        workspaceActions={<HostedBar activeCopy={activeCopy} onComparison={setComparison} />}
+        publishedReview={comparison?.review} onClosePublishedReview={comparison?.close} onPublishedReviewDetails={comparison?.details}
+        publishedReviewDetailsLabel={comparison?.detailsLabel}
+        onBranchChange={data.reviewsEnabled ? setActiveCopy : undefined} />
+    </EditorHostProvider>
+  </>
+}
+
+function HostedBar({ activeCopy, onComparison }: { readonly activeCopy: ActiveCopy; readonly onComparison: (session: ReviewComparisonSession | null) => void }) {
   const [askOpen, setAskOpen] = useState(false)
   const close = useCallback(() => setAskOpen(false), [])
   return (
-    <div className="flex flex-none flex-wrap items-center gap-2 border-b border-(--mutiny-border) bg-(--mutiny-surface) px-3 py-1.5 text-sm text-(--mutiny-text)" data-testid="hosted-bar">
-      <Button asChild variant="ghost" size="sm">
-        <a href="/models" title="Back to my models">
-          ← My models
-        </a>
+    <div className="flex h-[37px] max-w-full min-w-0 items-center gap-1 overflow-x-auto border-b border-l border-(--mutiny-border) px-2 [scrollbar-width:none]" data-testid="hosted-bar">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="Model menu" title="Model menu"><Ellipsis /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuLabel className="break-words">{data.modelName}</DropdownMenuLabel>
+          {data.owner && <p className="px-2 pb-2 text-xs text-(--mutiny-muted)">Owned by {data.owner}</p>}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem asChild><a href="/models">My models</a></DropdownMenuItem>
+          <DropdownMenuItem asChild><a href="/connect">Connect an assistant</a></DropdownMenuItem>
+          <DropdownMenuItem asChild><a href={`/models/${encodeURIComponent(data.modelId)}/copy-access`}>Private copies</a></DropdownMenuItem>
+          {data.quoteLabel && <DropdownMenuItem asChild><a href={`/quote?model=${encodeURIComponent(data.modelId)}`}>{data.quoteLabel}</a></DropdownMenuItem>}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {data.access === 'view' && <Badge variant="secondary" title="The owner shared this model to view. Edits are refused.">View only</Badge>}
+      {data.reviewsEnabled ? <Reviews onComparison={onComparison} activeCopy={activeCopy} router={host.router} modelId={data.modelId} modelName={data.modelName} userId={data.userId} onOpen={close} /> : null}
+      <Button type="button" variant={askOpen ? 'outline' : 'default'} size="sm" onClick={() => setAskOpen((v) => !v)} aria-expanded={askOpen}>
+        <Sparkles aria-hidden /> Ask AI
       </Button>
-      <img src="/assets/bim-ui/mutiny-icon.svg" alt="" width={20} height={20} />
-      <strong className="max-w-[40ch] truncate">{data.modelName}</strong>
-      {data.owner ? <span className="text-(--mutiny-muted)">{data.owner}'s</span> : null}
-      {data.access === 'view' ? (
-        <Badge variant="secondary" title="The owner shared this model to view. Edits are refused.">View only</Badge>
-      ) : null}
-      <span className="ml-auto flex items-center gap-2">
-        <ThemeToggle />
-        <Button type="button" variant={askOpen ? 'outline' : 'default'} size="sm" onClick={() => setAskOpen((v) => !v)} aria-expanded={askOpen}>
-          Ask AI
-        </Button>
-        <Button asChild variant="ghost" size="sm">
-          <a href="/connect">Connect an assistant</a>
-        </Button>
-        {data.quoteLabel ? (
-          <Button asChild variant="outline" size="sm">
-            <a href={`/quote?model=${encodeURIComponent(data.modelId)}`}>{data.quoteLabel}</a>
-          </Button>
-        ) : null}
-      </span>
       {askOpen ? createPortal(<AskAiPanel onClose={close} />, document.body) : null}
     </div>
   )
@@ -236,14 +328,10 @@ if (!mount) throw new Error('[mutinybim-web] the page has no #app element')
 
 createRoot(mount).render(
   <StrictMode>
-    <MutinyThemeProvider presentation="standalone" theme={THEME} hostVars={mutinyToShadcnVars} colorSchemeAdapter={schemeAdapter} initialColorScheme={data.colorScheme} applyToDocument className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface)" data-testid="mutiny-root">
+    <MutinyThemeProvider presentation="standalone" initialStudioPreset="mutiny" hostVars={mutinyToShadcnVars} colorSchemeAdapter={schemeAdapter} initialColorScheme={data.colorScheme} applyToDocument className="flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-(--mutiny-surface)" data-testid="mutiny-root">
       <TooltipProvider>
         <Overlays>
-          <HostedBar />
-          <ApprovalNotices modelId={data.modelId} modelName={data.modelName} />
-          <EditorHostProvider host={host}>
-            <BuildingModelSurface projectId={data.modelId} projectName={data.modelName} projectNumber="" userId={data.userId} userName={data.displayName} initialView={initialView} />
-          </EditorHostProvider>
+          <HostedEditor />
         </Overlays>
       </TooltipProvider>
       <Toaster />

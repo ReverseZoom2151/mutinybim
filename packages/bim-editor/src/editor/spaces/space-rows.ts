@@ -1,11 +1,14 @@
 import {
+  areaText,
   derivedRegionsOfZone,
   elementsOfKind,
   fitsZonePurpose,
+  lengthText,
+  occupancyOf,
   outlineAreaMm2,
   pinnedUse,
-  spaceBasis,
   spaceLabel,
+  unitSystemOf,
   zoneBoundsOf,
   zoneSpaceIds,
   zonesOfSpace,
@@ -14,10 +17,12 @@ import {
   type ModelState,
   type QuantityTotals,
   type Space,
+  type SpaceOccupancy,
+  type UnitSystem,
   type Zone,
   type ZonePurpose,
 } from '@permitzip/bim-kernel'
-import { SPACE_USE_RATE_TARGETS, spaceUseCatalog, spaceUseRateTargets, type SpaceUseRow } from '@permitzip/bim-library'
+import { SPACE_USE_RATE_TARGETS, spaceUseCatalog, spaceUseRateTargets, type SpaceUseRow } from '@permitzip/bim-library/editor'
 import { requireAddOns } from '../../contracts/building-model/add-ons'
 
 /**
@@ -50,6 +55,8 @@ export interface SpaceRow {
   readonly areaFt2: number | null
   readonly occupants: number | null
   readonly occupantsTyped: boolean
+  /** The table's count beside the design count, and why they differ. */
+  readonly occupancy: SpaceOccupancy | null
   readonly zones: readonly string[]
   readonly origin: Space['origin']['kind']
   /** "Drawn", "Traced over A-101.pdf", "Not drawn yet". */
@@ -79,7 +86,8 @@ function madeBy(model: ModelState, s: Space): string {
 export function spaceRows(model: ModelState, loads?: SpaceLoadsReader): SpaceRow[] {
   return elementsOfKind(model.elements, 'space')
     .map((s) => {
-      const basis = spaceBasis(model.elements, s)
+      const occupancy = occupancyOf(model.elements, s.id)
+      const areaM2 = occupancy?.areaM2 ?? null
       const level = s.levelId ? model.elements[s.levelId] : undefined
       const use = pinnedUse(s)
       return {
@@ -91,9 +99,10 @@ export function spaceRows(model: ModelState, loads?: SpaceLoadsReader): SpaceRow
         levelName: level?.kind === 'level' ? level.name : null,
         useName: use?.name ?? null,
         useId: s.use?.useId ?? null,
-        areaFt2: basis.areaM2 === null ? null : basis.areaM2 * FT2_PER_M2,
-        occupants: basis.occupants,
-        occupantsTyped: basis.occupantsBasis === 'typed',
+        areaFt2: areaM2 === null ? null : areaM2 * FT2_PER_M2,
+        occupants: occupancy?.designPeople ?? null,
+        occupantsTyped: occupancy?.typed ?? false,
+        occupancy,
         zones: zonesOfSpace(model.elements, s.id).map((z) => z.name),
         origin: s.origin.kind,
         madeBy: madeBy(model, s),
@@ -101,6 +110,17 @@ export function spaceRows(model: ModelState, loads?: SpaceLoadsReader): SpaceRow
       }
     })
     .sort((a, b) => a.number.localeCompare(b.number, undefined, { numeric: true }) || a.name.localeCompare(b.name))
+}
+
+/** Under the design count: "Table 35", and what a typed count still needs. */
+export function tableCountText(row: Pick<SpaceRow, 'occupancy'>): string {
+  const o = row.occupancy
+  if (!o || o.tablePeople === null) return o?.typed && !o.basis && o.relation === 'unknown' ? 'No table count, no reason' : 'No table count'
+  const table = `Table ${o.tablePeople.toLocaleString('en-US')}`
+  if (o.relation !== 'above' && o.relation !== 'below') return table
+  if (!o.basis) return `${table}, no reason`
+  if (o.approvalLapse) return `${table}, ${o.approvalLapse === 'outgrown' ? 'needs approval again' : 'confirm approval'}`
+  return o.needsApproval ? `${table}, needs approval` : table
 }
 
 export interface ZoneRow {
@@ -121,17 +141,18 @@ function markOf(model: ModelState, id: ElementId): string {
 /** What an outlined, derived or unknown zone covers, in words. Null for a spaces zone. */
 export function zoneBoundsLine(model: ModelState, zone: Zone): string | null {
   const b = zoneBoundsOf(zone)
+  const units = unitSystemOf(model)
   switch (b.kind) {
     case 'spaces':
       return null
     case 'outline':
-      return `Drawn outline, ${formatFt2((outlineAreaMm2(b.outline) / 1e6) * FT2_PER_M2)}`
+      return `Drawn outline, ${formatFt2((outlineAreaMm2(b.outline) / 1e6) * FT2_PER_M2, units)}`
     case 'derived': {
       const r = derivedRegionsOfZone(model, zone)
       if (!r || !r.ok) return r ? r.reason : null
       const first = r.regions[0]
-      const highFt = first ? Math.round(((first.topMm - first.bottomMm) / 304.8) * 10) / 10 : null
-      return `Follows ${markOf(model, b.hostId)}${highFt !== null ? `: up to ${highFt} ft above it` : ''}${first?.cite ? `, ${first.cite}` : ''}`
+      const high = !first ? null : units === 'metric' ? lengthText(first.topMm - first.bottomMm, units) : `${Math.round(((first.topMm - first.bottomMm) / 304.8) * 10) / 10} ft`
+      return `Follows ${markOf(model, b.hostId)}${high !== null ? `: up to ${high} above it` : ''}${first?.cite ? `, ${first.cite}` : ''}`
     }
     case 'unknown':
       return 'A kind of zone this version can’t show yet; it is kept as it is'
@@ -189,7 +210,9 @@ export function zoneServers(model: ModelState, purpose: ZonePurpose): { readonly
   return { fits: fits.sort(byLabel), others: others.sort(byLabel) }
 }
 
-export function formatFt2(v: number | null): string {
+/** An area given in ft² as a list prints it: `1,250 sq ft`, or `116.13 m²` in a metric model. */
+export function formatFt2(v: number | null, units: UnitSystem = 'imperial'): string {
+  if (v !== null && units === 'metric') return areaText((v / FT2_PER_M2) * 1e6, units)
   return v === null ? '—' : `${Math.round(v).toLocaleString('en-US')} sq ft`
 }
 

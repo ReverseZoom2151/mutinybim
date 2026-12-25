@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
+import ChevronRight from 'lucide-react/icons/chevron-right'
 import { Button } from '../../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../../ui/collapsible'
 import { cn } from '../../ui/cn'
@@ -33,15 +33,17 @@ export interface LayoutSectionProps {
  */
 export function LayoutSection({ surface, id, title, meta, action, defaultCollapsed = false, testId, className, children }: LayoutSectionProps) {
   const prefs = useLayoutPrefs()
-  // A toggle made before the saved layout arrives wins over it.
-  const [local, setLocal] = useState<boolean | null>(null)
-  const collapsed = local ?? prefs.isCollapsed(surface, id, defaultCollapsed)
+  const bulkRev = prefs.bulkRevision(surface)
+  // A toggle made before the saved layout arrives wins over it, until a newer bulk collapse/expand runs.
+  const [local, setLocal] = useState<{ readonly collapsed: boolean; readonly rev: number } | null>(null)
+  const localCollapsed = local && local.rev === bulkRev ? local.collapsed : null
+  const collapsed = localCollapsed ?? prefs.isCollapsed(surface, id, defaultCollapsed)
   const contentId = `layout-section-${surface}-${id}`
   return (
     <Collapsible
       open={!collapsed}
       onOpenChange={(open) => {
-        setLocal(!open)
+        setLocal({ collapsed: !open, rev: bulkRev })
         prefs.setCollapsed(surface, id, !open)
       }}
       className={cn('flex shrink-0 flex-col', className)}
@@ -54,11 +56,11 @@ export function LayoutSection({ surface, id, title, meta, action, defaultCollaps
           <Button
             variant="ghost"
             size="sm"
-            className="-ml-2 min-w-0 flex-1 justify-start gap-1 px-2 text-sm font-medium"
+            className="-ml-1 h-8 min-w-0 flex-1 justify-start gap-1.5 px-1 text-[13px] font-semibold aria-expanded:bg-transparent aria-expanded:hover:bg-muted"
             aria-controls={contentId}
             data-testid={`panel-section-toggle-${id}`}
           >
-            <ChevronRight data-icon="inline-start" className={cn('transition-transform', !collapsed && 'rotate-90')} aria-hidden />
+            <ChevronRight data-icon="inline-start" className={cn('size-3.5 text-(--mutiny-muted) transition-transform motion-reduce:transition-none', !collapsed && 'rotate-90')} aria-hidden />
             <span className="truncate">{title}</span>
             {meta !== undefined && meta !== null && <span className="ml-1 shrink-0 text-xs font-normal text-muted-foreground tabular-nums">{meta}</span>}
           </Button>

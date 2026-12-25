@@ -1,5 +1,8 @@
+import { readPartition } from "./element-discipline";
 import {
   headlineKindValue,
+  noteText,
+  blockTableScopeId,
   builtinPartTypes,
   PART_CATEGORY_LABELS,
   ductAirway,
@@ -8,15 +11,21 @@ import {
   formatParam,
   paramValue,
   elementValues,
+  elementsById,
   evaluateEquipmentSchedule,
+  evaluateRoutingZones,
   partitionKey,
   partitionOf,
+  GLOBAL_LEVEL,
   resolveFitting,
   runLabel,
   scaleLabel,
+  unitSystemOf,
+  segmentAxisLengthMm,
   sizeLabel,
   systemRules,
   validateModel,
+  orphanedMarkups,
   type BimElement,
   type Discipline,
   type ElementKind,
@@ -26,7 +35,11 @@ import {
   type PartTypeDefinition,
   type Partition,
   type ScheduleRow,
-  elementCount,
+  isLiveElement,
+  evidenceOfRecord,
+  linksOfRecord,
+  publicNoteOf,
+  recordValidityOf,
   bagSummary,
   catalogEntryName,
   connectionTypeOf,
@@ -37,17 +50,33 @@ import {
   loadPointHostState,
   loadPointLabel,
   loadPointQuantities,
+  partOpenConnectors,
   anchorWords,
   loadAnchorOf,
   pinnedUse,
   runEndOf,
+  departsFromTable,
+  occupancyOf,
   spaceBasis,
   linkAdapterId,
   linkServing,
   linksFedFrom,
   serviceLinkName,
+  type OpenEndDisposition,
   type ServiceLink,
+  ELEMENT_KINDS,
+  MATERIAL_ID_KEY,
+  editDistance,
+  elementClass,
+  elementKindTable,
+  elementKindsInForce,
+  fieldProviderRegistry,
+  storedField,
+  type FieldDef,
+  type FieldValue,
+  type Vec2,
 } from "@permitzip/bim-kernel";
+import { modelPackSet, modelStatePackSet } from "@permitzip/bim-kernel/packs";
 
 /**
  * Compact, plain read models for agents. Every read states the revision it
@@ -57,6 +86,14 @@ import {
 
 const MM_PER_FT = 304.8;
 const ft = (mm: number) => Math.round((mm / MM_PER_FT) * 100) / 100;
+
+export interface PinnedAddOnSummary {
+  readonly id: string;
+  readonly version: string;
+  readonly digest?: string;
+  readonly tier?: string;
+  readonly loaded: boolean;
+}
 
 export interface ModelSummary {
   readonly modelId: string;
@@ -68,39 +105,54 @@ export interface ModelSummary {
   /** Routed duct and pipe systems (route_run), by id. */
   readonly routedSystems: readonly { readonly id: string; readonly name: string; readonly system: string; readonly carriedIn: string }[];
   readonly openIssues: number;
+  /** Add-ons pinned in `model.settings.packs`, with whether each pinned version is loaded in the active pack set. */
+  readonly pinned_add_ons: readonly PinnedAddOnSummary[];
 }
 
-export function summarizeModel(model: ModelState): ModelSummary {
+export function summarizeModel(model: ModelState, coverage: "whole-model" | "visible-slice" = "whole-model"): ModelSummary {
   const countsByKind: Record<string, number> = {};
   const areas = new Map<string, { partition: Partition; elements: number }>();
   const systems: { equipmentId: string; mark: string; totalCfm: number }[] = [];
   const routedSystems: { id: string; name: string; system: string; carriedIn: string }[] = [];
+  let liveCount = 0;
   for (const el of elementValues(model.elements)) {
+    if (!isLiveElement(el)) continue;
+    liveCount += 1;
     if (el.kind === "mep_system") routedSystems.push({ id: el.id, name: el.name, system: systemRules(el.systemKind).label, carriedIn: el.domain });
     countsByKind[el.kind] = (countsByKind[el.kind] ?? 0) + 1;
-    const p = partitionOf(el);
+    const p = readPartition(el, model.elements);
     const key = partitionKey(p);
     const area = areas.get(key) ?? { partition: p, elements: 0 };
     area.elements += 1;
     areas.set(key, area);
     if (el.kind === "equipment") systems.push({ equipmentId: el.id, mark: el.mark, totalCfm: headlineKindValue(el)?.value ?? 0 });
   }
+  const loadedPacks = (modelStatePackSet(model) ?? modelPackSet(model.modelId))?.packs ?? [];
+  const pinned_add_ons: PinnedAddOnSummary[] = (model.settings.packs ?? []).map((pin) => ({
+    id: pin.id,
+    version: pin.version,
+    ...(pin.digest !== undefined ? { digest: pin.digest } : {}),
+    ...(pin.tier !== undefined ? { tier: pin.tier } : {}),
+    loaded: loadedPacks.some((p) => p.manifest.id === pin.id && p.manifest.version === pin.version),
+  }));
   return {
     modelId: model.modelId,
     revision: model.revision,
-    elementCount: elementCount(model.elements),
+    elementCount: liveCount,
     countsByKind,
     areas: [...areas.values()]
       .map((a) => ({ level: a.partition.level, zone: a.partition.zone, discipline: a.partition.discipline, elements: a.elements }))
       .sort((a, b) => `${a.level}|${a.zone}|${a.discipline}`.localeCompare(`${b.level}|${b.zone}|${b.discipline}`)),
     systems,
     routedSystems,
-    openIssues: validateModel(model).length,
+    openIssues: validateModel(model).length + orphanedMarkups(model, coverage).length,
+    pinned_add_ons,
   };
 }
 
 export interface ElementQuery {
-  readonly kinds?: readonly ElementKind[];
+  /** Kernel kinds (`wall`) or add-on kinds (`architecture.sweep`); `elementKindRefusal` checks them first. */
+  readonly kinds?: readonly string[];
   readonly level?: string;
   readonly zone?: string;
   readonly discipline?: Discipline;
@@ -159,6 +211,21 @@ function partFacts(el: Extract<BimElement, { kind: "part" }>, model: ModelState)
   return facts;
 }
 
+/**
+ * A run piece's own level: the one its heights are measured from and the one
+ * connect-into matches a branch against. Its area files it under the floor it
+ * physically sits in, so a branch hung under Level 2's floor reads
+ * "Level 1|…" at "-1 ft"; without this an agent took that pipe for a Level 1
+ * pipe under the Level 1 slab (MutinyBench RJ-03).
+ */
+function runLevelFacts(el: Extract<BimElement, { kind: "run_segment" | "run_fitting" }>, model: ModelState): { level: string; level_note?: string } {
+  const own = model.elements[el.levelId];
+  const name = own?.kind === "level" ? own.name : el.levelId;
+  const filed = partitionOf(el).level;
+  if (filed === name || filed === GLOBAL_LEVEL) return { level: name };
+  return { level: name, level_note: `heights are from ${name}'s floor; its area says ${filed} because it sits below ${name}'s floor or above the next one, in ${filed}'s storey` };
+}
+
 function factsOf(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
   switch (el.kind) {
     case "part":
@@ -206,9 +273,10 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
           ? { insulation: insulationLabel(el.insulation), inside_size: sizeLabel(ductAirway(el.size, el.insulation)), outside_size: sizeLabel(ductOuterSize(el.size, el.insulation)) }
           : {}),
         system: el.systemId,
+        ...runLevelFacts(el, model),
         from_ft: `${ft(el.start.x)}, ${ft(el.start.y)} at ${ft(el.start.z)} ft`,
         to_ft: `${ft(el.end.x)}, ${ft(el.end.y)} at ${ft(el.end.z)} ft`,
-        length_ft: ft(Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y, el.end.z - el.start.z)),
+        length_ft: ft(segmentAxisLengthMm(el)),
         flow: unit ? `${el.flow} ${unit}` : el.flow,
         start: el.links.start ? `connected to ${el.links.start.elementId}` : openEnd(model, el.id, "start"),
         end: el.links.end ? `connected to ${el.links.end.elementId}` : openEnd(model, el.id, "end"),
@@ -226,6 +294,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(el.coefficientOverride ? { engineer_c: `${el.coefficientOverride.c} (${el.coefficientOverride.role}, ${el.coefficientOverride.by})` } : {}),
         ...(el.insulation ? { insulation: insulationLabel(el.insulation) } : {}),
         system: el.systemId,
+        ...runLevelFacts(el, model),
         x_ft: ft(el.position.x),
         y_ft: ft(el.position.y),
         height_ft: ft(el.position.z),
@@ -241,7 +310,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
       return {
         sheet: sheet?.kind === "sheet" ? `${sheet.number} (${sheet.id})` : el.sheetId,
         view: view?.kind === "view" ? `${view.name} (${view.id})` : el.viewId,
-        scale: scaleLabel(el.scale),
+        scale: scaleLabel(el.scale, unitSystemOf(model)),
         title: el.title ?? "with_line",
         ...(el.northArrow !== undefined ? { north_arrow: el.northArrow } : {}),
       };
@@ -264,6 +333,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
     case "space": {
       const level = el.levelId ? model.elements[el.levelId] : undefined;
       const basis = spaceBasis(model.elements, el);
+      const occupancy = occupancyOf(model.elements, el.id);
       const use = pinnedUse(el);
       return {
         number: el.number,
@@ -273,6 +343,7 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
         ...(basis.occupants !== null
           ? { occupants: basis.occupants, occupants_from: basis.occupantsBasis === "typed" ? "typed" : "use default" }
           : {}),
+        ...(occupancy && departsFromTable(occupancy) ? { occupancy: occupancy.statement } : {}),
         ...(use ? { use: use.name, use_id: use.useId } : {}),
       };
     }
@@ -299,7 +370,161 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
           ...(el.entry.defaultFor.length ? { default_for: el.entry.defaultFor.join(", ") } : {}),
         };
       }
+      if (el.entry.type === "group") {
+        return {
+          entry_type: "group",
+          name: el.entry.name,
+          locked: el.entry.locked,
+          order: el.entry.order,
+          ...(el.entry.description ? { description: el.entry.description } : {}),
+        };
+      }
+      if (el.entry.type === "phase") {
+        return {
+          entry_type: "phase",
+          name: el.entry.name,
+          order: el.entry.order,
+        };
+      }
+      if (el.entry.type === "phase_filter") {
+        return {
+          entry_type: "phase_filter",
+          name: el.entry.name,
+          order: el.entry.order,
+        };
+      }
       return { entry_type: el.entry.type };
+    }
+    case "drawing_item": {
+      // Owner coordinates are paper mm on sheets and model mm in views.
+      // Keep the query compact; scripts can read full paragraphs by item id.
+      const anchor = el.points[0];
+      const sheet = el.shape === "markup" ? model.elements[el.ownerId] : undefined;
+      const table = el.block?.table;
+      const scopeId = table && "scope" in table ? blockTableScopeId(table) : null;
+      const text = el.note ? noteText(el.note.paragraphs) : el.text ?? el.block?.template;
+      const preview = text?.slice(0, 160).replace(/[\uD800-\uDBFF]$/, "");
+      return {
+        shape: el.shape,
+        owner_id: el.ownerId,
+        ...(sheet?.kind === "sheet" && !sheet.deleted ? { sheet_number: sheet.number, sheet_title: sheet.title } : {}),
+        ...(el.shape === "markup" && el.markup ? { markup_tool: el.markup.tool, markup_status: el.markup.status } : {}),
+        ...(anchor && { anchor_x_mm: anchor.x, anchor_y_mm: anchor.y }),
+        ...(preview !== undefined && { text: preview, text_truncated: preview !== text }),
+        ...(table && { table_kind: table.kind }),
+        ...(table && "scope" in table && { table_scope: table.scope.kind }),
+        ...(scopeId !== null && { table_scope_id: scopeId }),
+        ...(el.fill && { fill_pattern: el.fill.pattern, masking: el.fill.masking === true }),
+        ...(el.tag && { tagged_element_id: el.tag.elementId }),
+      };
+    }
+    case "sheet":
+      return {
+        number: el.number,
+        title: el.title,
+        ...(el.groupId ? { group_id: el.groupId } : {}),
+      };
+    case "construction_stage": {
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      return {
+        name: el.stage.name,
+        order: el.stage.order,
+        stage_kind: el.stage.kind ?? "task",
+        ...(el.stage.phaseId ? { phase_id: el.stage.phaseId } : {}),
+        ...(el.stage.plannedStart ? { planned_start: el.stage.plannedStart } : {}),
+        ...(el.stage.plannedFinish ? { planned_finish: el.stage.plannedFinish } : {}),
+        ...(el.stage.baselineStart ? { baseline_start: el.stage.baselineStart } : {}),
+        ...(el.stage.baselineFinish ? { baseline_finish: el.stage.baselineFinish } : {}),
+        ...(el.stage.percentComplete !== undefined ? { percent_complete: el.stage.percentComplete } : {}),
+        ...(el.stage.dependencies?.length ? { dependencies: el.stage.dependencies.map((d) => `${d.predecessorId}:${d.type}${d.lagDays ? `${d.lagDays > 0 ? "+" : ""}${d.lagDays}d` : ""}`).join(", ") } : {}),
+        ...(el.stage.segments?.length ? { split_segments: el.stage.segments.length } : {}),
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+      };
+    }
+    case "question": {
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      return {
+        number: el.number,
+        status: el.status,
+        question_type: el.type,
+        ask_of: el.askOf,
+        blocks_issue: Boolean(el.blocksIssue),
+        ...(el.closeBy ? { close_by: el.closeBy } : {}),
+        text: el.text.slice(0, 180),
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+      };
+    }
+    case "determination": {
+      const det = el.determination;
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      const val = recordValidityOf(model, el.id);
+      return {
+        key: det.key,
+        ...(det.title ? { title: det.title } : {}),
+        value: typeof det.value === "string" || typeof det.value === "number" || typeof det.value === "boolean" ? det.value : String(det.value),
+        status: det.status,
+        subject: det.subject.id ? `${det.subject.kind}:${det.subject.id}` : det.subject.kind,
+        decided_by: det.decidedBy,
+        ...(det.edition ? { edition: det.edition } : {}),
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(det.libraryTemplateRef ? { library_template: `${det.libraryTemplateRef.id}@v${det.libraryTemplateRef.revision}` } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+        ...(val ? { validity: val.state } : {}),
+      };
+    }
+    case "rule": {
+      const rule = el.rule;
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      const anchorIds = (rule.appliesAt?.anchors ?? []).map((a) => (a.id ? `${a.kind}:${a.id}` : a.kind));
+      return {
+        rule_id: rule.ruleId,
+        title: rule.title,
+        discipline: rule.discipline,
+        citation: `${rule.citation.instrument} ${rule.citation.edition} §${rule.citation.section}`,
+        verification: rule.verification.status,
+        ...(rule.sourceRef ? { source_provider: `${rule.sourceRef.provider}:${rule.sourceRef.ref}` } : {}),
+        ...(anchorIds.length > 0 ? { anchors: anchorIds.slice(0, 6).join(", ") } : {}),
+        summary: rule.summary.slice(0, 180),
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+      };
+    }
+    case "issued_artifact": {
+      const art = el.artifact;
+      const pubNote = publicNoteOf(el);
+      const linksCount = linksOfRecord(el).length;
+      const evCount = evidenceOfRecord(el).length;
+      const val = recordValidityOf(model, el.id);
+      return {
+        issue_number: art.issueNumber,
+        artifact_type: art.artifactType,
+        title: art.title,
+        lineage_id: art.lineageId,
+        revision: art.revision,
+        sealed_by: art.sealedBy,
+        ...(art.licenceRef ? { licence_ref: art.licenceRef } : {}),
+        sealed_at: art.sealedAt,
+        ...(art.discipline ? { discipline: art.discipline } : {}),
+        content_digest: `${art.contentDigest.slice(0, 20)}…`,
+        ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+        ...(linksCount > 0 ? { links_count: linksCount } : {}),
+        ...(evCount > 0 ? { evidence_count: evCount } : {}),
+        ...(val ? { validity: val.state } : {}),
+      };
     }
     case "service_link":
       return { ...serviceLinkFacts(model, el), member_ids: el.members.map((m) => m.elementId).join(", ") };
@@ -307,9 +532,169 @@ function factsOf(el: BimElement, model: ModelState): Record<string, string | num
       return el.entry.type === "connection_type"
         ? { what: `connection type ${el.entry.designator}`, trade: connectionTypeTrade(el.entry), description: el.entry.description, loads: bagSummary(el.entry.quantities ?? {}), ...(typeof el.entry.loadVa === "number" && el.entry.loadVa > 0 ? { electrical: connectionTypeSummary(el.entry) } : {}), ...multiTradeSections(el.entry) }
         : { what: el.entry.type.replace(/_/g, " "), name: catalogEntryName(el.entry) };
-    default:
-      return {};
+    default: {
+      // Submittal and divergence records sit outside the core BimElement union.
+      const rec = el as unknown as Record<string, unknown>;
+      if (rec.kind === "submittal" && typeof rec.submittal === "object" && rec.submittal !== null) {
+        const sub = rec.submittal as {
+          readonly title?: string;
+          readonly revision?: string;
+          readonly items?: readonly { readonly review?: { readonly state?: string } }[];
+          readonly review?: { readonly state?: string };
+        };
+        const itemReviewState = sub.items?.find((i) => i.review?.state && i.review.state !== "pending")?.review?.state;
+        const effectiveState = sub.review?.state && sub.review.state !== "pending" ? sub.review.state : (itemReviewState ?? sub.review?.state);
+        const pubNote = publicNoteOf(el);
+        const linksCount = linksOfRecord(el).length;
+        const evCount = evidenceOfRecord(el).length;
+        return {
+          ...(sub.title ? { title: sub.title } : {}),
+          ...(sub.revision ? { revision: sub.revision } : {}),
+          item_count: sub.items?.length ?? 0,
+          ...(effectiveState ? { review_state: effectiveState } : {}),
+          ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+          ...(linksCount > 0 ? { links_count: linksCount } : {}),
+          ...(evCount > 0 ? { evidence_count: evCount } : {}),
+        };
+      }
+      if (rec.kind === "divergence" && typeof rec.divergence === "object" && rec.divergence !== null) {
+        const div = rec.divergence as { readonly approvedProduct?: { readonly label?: string; readonly submittalId?: string }; readonly notes?: string; readonly responsibleParty?: { readonly label?: string } };
+        const pubNote = publicNoteOf(el);
+        const linksCount = linksOfRecord(el).length;
+        const evCount = evidenceOfRecord(el).length;
+        return {
+          ...(div.approvedProduct?.label ? { approved_product: div.approvedProduct.label } : {}),
+          ...(div.approvedProduct?.submittalId ? { submittal_id: div.approvedProduct.submittalId } : {}),
+          ...(div.responsibleParty?.label ? { responsible_party: div.responsibleParty.label } : {}),
+          ...(div.notes ? { notes: div.notes.slice(0, 180) } : {}),
+          ...(pubNote ? { public_note: pubNote.slice(0, 180) } : {}),
+          ...(linksCount > 0 ? { links_count: linksCount } : {}),
+          ...(evCount > 0 ? { evidence_count: evCount } : {}),
+        };
+      }
+      return addOnRecordFacts(el, model);
+    }
   }
+}
+
+/** Base fields a row says another way (mark, level, what), or that only a schedule wants (a count, a group, the room it sits in). */
+const ROW_SKIPPED_FIELDS: ReadonlySet<string> = new Set(["mark", "level", "family", "count", "group_id", "room"]);
+/** The most characters a text fact copies from a stored or read value. */
+const ROW_TEXT_MAX = 120;
+const FT2_PER_M2 = 10.7639104167;
+
+const samePoint = (a: Vec2 | undefined, b: Vec2 | undefined): boolean => a !== undefined && b !== undefined && a.x === b.x && a.y === b.y;
+const snakeCase = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+const clipText = (text: string): string => (text.length > ROW_TEXT_MAX ? `${text.slice(0, ROW_TEXT_MAX - 1)}…` : text);
+
+/** One class field's value as a row fact (lengths in feet, areas in square feet), under its own name; null when it reads nothing. */
+function fieldFact(field: FieldDef, value: FieldValue): readonly [string, string | number | boolean] | null {
+  if (value === null || value === undefined) return null;
+  const name = field.path.split(".").pop() ?? field.path;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    if (field.kind === "length" && field.unit === "mm") return [`${name.replace(/_mm$/, "")}_ft`, ft(value)];
+    if (field.kind === "area" && field.unit === "m2") return [`${name.replace(/_m2$/, "")}_ft2`, Math.round(value * FT2_PER_M2 * 10) / 10];
+    const n = Math.round(value * 1000) / 1000;
+    return [name, field.unit && field.valueType === "quantity" ? `${n} ${field.unit}` : n];
+  }
+  if (typeof value === "boolean") return [name, value];
+  if (typeof value === "string") return value.trim() === "" ? null : [name, clipText(value)];
+  return value.length === 0 ? null : [name, clipText(value.join(", "))];
+}
+
+/**
+ * A record of an add-on's kind as a row: what it is (its kind row's label),
+ * its class, mark, level and material, how many corners its plan path or
+ * outline turns (and whether it closes on itself), how many each other point
+ * list it keeps has (a sweep's section), and the values its class's fields
+ * read: the same fields a schedule's columns read (a sweep's length, a
+ * railing's height and posts). Stored text is never copied whole. Empty for
+ * a kind no add-on here registers: the record is still listed, as stored.
+ */
+function addOnRecordFacts(el: BimElement, model: ModelState): Record<string, string | number | boolean> {
+  const row = elementKindTable().row(el.kind);
+  if (!row) return {};
+  const facts: Record<string, string | number | boolean> = { what: row.label };
+  const classId = elementClass(model.elements, el);
+  if (classId) facts.class = classId;
+  const values = storedField(el, "values");
+  const own = typeof values === "object" && values !== null && !Array.isArray(values) ? (values as Readonly<Record<string, unknown>>) : {};
+  const mark = storedField(el, "mark") ?? own.mark;
+  if (typeof mark === "string" && mark.trim() !== "") facts.mark = clipText(mark);
+  const levelId = storedField(el, "levelId");
+  if (typeof levelId === "string") {
+    const level = model.elements[levelId];
+    facts.level = level?.kind === "level" ? level.name : levelId;
+  }
+  const material = own[MATERIAL_ID_KEY];
+  if (typeof material === "string" && material !== "") facts.material = clipText(material);
+  const plan = row.shape?.points?.(el) ?? [];
+  if (plan.length > 1) {
+    const closed = plan.length > 2 && samePoint(plan[0], plan[plan.length - 1]);
+    facts.corners = closed ? plan.length - 1 : plan.length;
+    if (closed) facts.closed = true;
+  }
+  for (const f of row.shape?.fields ?? []) {
+    if (f.form !== "points" || f.name === "points") continue;
+    const list = storedField(el, f.name);
+    if (Array.isArray(list) && list.length > 0 && list !== plan) facts[`${snakeCase(f.name)}_corners`] = list.length;
+  }
+  if (classId) {
+    const ctx = { elements: model.elements, unitSystem: unitSystemOf(model) };
+    for (const field of fieldProviderRegistry().fieldsFor(classId)) {
+      if (!field.read || ROW_SKIPPED_FIELDS.has(field.path)) continue;
+      const fact = fieldFact(field, field.read(el, ctx));
+      // A parameter that repeats a field already read under its plain name (`architecture.railing_style`) says nothing new.
+      if (fact && !(fact[0] in facts)) facts[fact[0]] = fact[1];
+    }
+  }
+  return facts;
+}
+
+/** Record kinds the reads list beside the element kinds (stored outside the element union). */
+const RECORD_KINDS = ["submittal", "divergence"] as const;
+
+const kindTail = (kind: string): string => kind.slice(kind.lastIndexOf(".") + 1);
+
+/** Kinds close to `wanted`: a small edit away, the same name in another namespace (`sweep` → `architecture.sweep`), or a name it begins (`duct` → `duct_segment`), nearest first. */
+function closeKinds(wanted: string, known: readonly string[]): string[] {
+  const w = wanted.toLowerCase();
+  const reach = Math.max(1, Math.min(3, Math.floor(w.length / 4)));
+  const tail = kindTail(w);
+  return known
+    .map((k) => {
+      const lower = k.toLowerCase();
+      const whole = editDistance(w, lower, { adjacentSwaps: true });
+      const named = tail.length >= 4 ? editDistance(tail, kindTail(lower), { adjacentSwaps: true }) : Infinity;
+      const begins = tail.length >= 3 && kindTail(lower).startsWith(tail);
+      return { k, d: whole <= reach ? whole : named <= 1 ? named + 0.5 : begins ? 2.5 : Infinity };
+    })
+    .filter((c) => c.d !== Infinity)
+    .sort((a, b) => a.d - b.d || a.k.localeCompare(b.k))
+    .slice(0, 5)
+    .map((c) => c.k);
+}
+
+/**
+ * Null when every kind in `kinds` is one the query can read: a kernel kind,
+ * a kind an add-on registers (in the host's set or the model's own), a record
+ * kind, or a kind the model stores (an add-on not loaded here). Otherwise the
+ * refusal in words, naming the close kinds for each one it can't find.
+ */
+export function elementKindRefusal(model: ModelState, kinds: readonly string[]): string | null {
+  const modelSet = modelStatePackSet(model) ?? modelPackSet(model.modelId);
+  const known = new Set<string>([...ELEMENT_KINDS, ...RECORD_KINDS, ...elementKindsInForce(), ...(modelSet ? elementKindsInForce(modelSet) : [])]);
+  if (kinds.every((k) => known.has(k))) return null;
+  for (const el of elementValues(model.elements)) known.add(el.kind);
+  const missing = [...new Set(kinds.filter((k) => !known.has(k)))];
+  if (missing.length === 0) return null;
+  const pool = [...known];
+  const words = missing.map((k) => {
+    const near = closeKinds(k, pool);
+    return `No element kind ${k}.${near.length > 0 ? ` Close: ${near.join(", ")}.` : ""}`;
+  });
+  return `${words.join(" ")} bim_model_summary counts the model's kinds (countsByKind).`;
 }
 
 /**
@@ -345,14 +730,14 @@ function openEnd(model: ModelState, segmentId: string, end: "start" | "end"): st
 
 export function queryElements(model: ModelState, query: ElementQuery): { readonly revision: number; readonly total: number; readonly rows: readonly ElementRow[] } {
   const kinds = query.kinds ? new Set<string>(query.kinds) : null;
-  const ids = query.ids ? new Set(query.ids) : null;
+  const candidates = query.ids ? elementsById(model.elements, new Set(query.ids)) : elementValues(model.elements);
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 500);
   const matches: ElementRow[] = [];
   let total = 0;
-  for (const el of elementValues(model.elements)) {
+  for (const el of candidates) {
+    if (!isLiveElement(el)) continue;
     if (kinds && !kinds.has(el.kind)) continue;
-    if (ids && !ids.has(el.id)) continue;
-    const p = partitionOf(el);
+    const p = readPartition(el, model.elements);
     if (query.level && p.level !== query.level) continue;
     if (query.zone && p.zone !== query.zone) continue;
     if (query.discipline && p.discipline !== query.discipline) continue;
@@ -362,17 +747,27 @@ export function queryElements(model: ModelState, query: ElementQuery): { readonl
   return { revision: model.revision, total, rows: matches };
 }
 
+export interface NetworkOpenConnector {
+  readonly port: string;
+  readonly label: string;
+  readonly domain: string;
+  readonly systemKind: string | null;
+  readonly disposition: OpenEndDisposition | null;
+}
+
 export interface NetworkInspection {
   readonly revision: number;
   readonly element: ElementRow;
   readonly connectedTo: readonly ElementRow[];
   /** From this element up to its equipment, nearest first (empty if it is not on a network). */
   readonly pathToEquipment: readonly ElementRow[];
+  /** Open (unconnected) connectors on a placed part, including intentionally open dispositions; omitted for non-part elements. */
+  readonly openConnectors?: readonly NetworkOpenConnector[];
 }
 
 export function inspectNetwork(model: ModelState, elementId: string): NetworkInspection | null {
   const el = model.elements[elementId];
-  if (!el) return null;
+  if (!isLiveElement(el)) return null;
   const neighbors = new Map<string, string[]>();
   const link = (a: string, b: string) => {
     const list = neighbors.get(a) ?? [];
@@ -401,7 +796,7 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
   }
   const row = (id: string): ElementRow | null => {
     const found = model.elements[id];
-    return found ? { id: found.id, kind: found.kind, area: partitionKey(partitionOf(found)), facts: factsOf(found, model) } : null;
+    return found ? { id: found.id, kind: found.kind, area: partitionKey(readPartition(found, model.elements)), facts: factsOf(found, model) } : null;
   };
   const connectedTo = [...new Set(neighbors.get(elementId) ?? [])].map(row).filter((r): r is ElementRow => r !== null);
 
@@ -434,12 +829,52 @@ export function inspectNetwork(model: ModelState, elementId: string): NetworkIns
     if (r) path.unshift(r);
   }
   const self = row(elementId) as ElementRow;
-  return { revision: model.revision, element: self, connectedTo, pathToEquipment: found ? path : [] };
+  const openConnectors: readonly NetworkOpenConnector[] | undefined =
+    el.kind === "part"
+      ? partOpenConnectors(model.elements, el, { includeIntentional: true }).map((c) => ({
+          port: c.port,
+          label: c.label,
+          domain: c.domain,
+          systemKind: c.systemKind,
+          disposition: c.disposition,
+        }))
+      : undefined;
+  return {
+    revision: model.revision,
+    element: self,
+    connectedTo,
+    pathToEquipment: found ? path : [],
+    ...(openConnectors !== undefined ? { openConnectors } : {}),
+  };
 }
 
-export function validationIssues(model: ModelState, limit = 50): { readonly revision: number; readonly total: number; readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[] } {
-  const issues = validateModel(model);
-  return { revision: model.revision, total: issues.length, issues: issues.slice(0, Math.max(1, Math.min(limit, 500))) };
+export function validationIssues(model: ModelState, limit = 50, coverage: "whole-model" | "visible-slice" = "whole-model"): {
+  readonly revision: number;
+  readonly scope: "model_invariants";
+  readonly note: string;
+  readonly total: number;
+  readonly issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[];
+} {
+  const invariantIssues = [...validateModel(model), ...orphanedMarkups(model, coverage)];
+  const routingZoneReport = evaluateRoutingZones(model);
+  const issues: readonly { readonly code: string; readonly message: string; readonly elementIds: readonly string[] }[] =
+    routingZoneReport.violations.length === 0
+      ? invariantIssues
+      : [
+          ...invariantIssues,
+          ...routingZoneReport.violations.map((v) => ({
+            code: v.code,
+            message: v.message,
+            elementIds: [...v.elementIds],
+          })),
+        ];
+  return {
+    revision: model.revision,
+    scope: "model_invariants",
+    note: (coverage === "visible-slice" ? "Markup owners not checked on a partial model. " : "") + 'Covers broken links, invalid geometry/values, and active routing-zone policy rules; unconnected part connectors and open run ends are checked via checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }).',
+    total: issues.length,
+    issues: issues.slice(0, Math.max(1, Math.min(limit, 500))),
+  };
 }
 
 export function airDeviceSchedule(model: ModelState): { readonly revision: number; readonly rows: readonly ScheduleRow[] } {
