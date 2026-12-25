@@ -1,14 +1,16 @@
 /** The optional IFC report stays small even when the file contains a large model. */
 export const MAX_EXPORT_RECORD_EVIDENCE_IDS = 32;
 
-const isExactRecordId = (id: unknown): id is string => typeof id === "string" && id !== "" && id.trim() === id && id.length <= 200;
-
 export function exportRecordEvidenceIds(value: unknown): readonly string[] {
-  const ids: readonly unknown[] = Array.isArray(value) ? (value as readonly unknown[]) : [];
-  if (ids.length === 0 || ids.length > MAX_EXPORT_RECORD_EVIDENCE_IDS || !ids.every(isExactRecordId)) {
-    throw new Error("IFC record evidence needs 1 to 32 exact record IDs, at most 200 characters each.");
+  const ids: readonly unknown[] = Array.isArray(value) ? value : [];
+  const message = "IFC record evidence needs 1 to 32 exact record IDs, at most 200 characters each.";
+  if (!ids.length || ids.length > MAX_EXPORT_RECORD_EVIDENCE_IDS) throw new Error(message);
+  const unique = new Set<string>();
+  for (const id of ids) {
+    if (typeof id !== "string" || !id || id.length > 200 || id.trim() !== id) throw new Error(message);
+    unique.add(id);
   }
-  return [...new Set<string>(ids)];
+  return [...unique];
 }
 
 export type ExportRecordEvidenceRow =

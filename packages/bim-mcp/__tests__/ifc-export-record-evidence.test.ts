@@ -8,10 +8,18 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { danglingReferences, exportIfc, readStep } from "@permitzip/bim-ifc";
 import type { BimElement, ModelState } from "@permitzip/bim-kernel";
-import type { ExportRecordEvidence } from "@permitzip/bim-kernel/formats";
+import { exportRecordEvidenceIds, type ExportRecordEvidence } from "@permitzip/bim-kernel/formats";
 import { createBimToolServer, LOCAL_SCHEMAS } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer } from "@permitzip/bim-mcp/local";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+
+test("validates every requested slot before removing duplicates", () => {
+  const sparse = new Array<string>(2);
+  sparse[1] = "wall-a";
+  expect(() => exportRecordEvidenceIds(sparse)).toThrow("exact record IDs");
+  expect(() => exportRecordEvidenceIds(Array<string>(33).fill("wall-a"))).toThrow("exact record IDs");
+  expect(exportRecordEvidenceIds(["b", "a", "b"])).toEqual(["b", "a"]);
+});
 
 const repoRoot = resolve(__dirname, "../../..");
 const modelId = "synthetic-ifc-record-review";
