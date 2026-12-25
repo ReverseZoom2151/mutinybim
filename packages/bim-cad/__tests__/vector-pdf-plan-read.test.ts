@@ -42,6 +42,37 @@ function expectPoint(actual: { x: number; y: number }, expected: readonly [numbe
   expect(Math.abs(actual.y - expected[1])).toBeLessThanOrEqual(1);
 }
 
+describe("registered CAD wall faces", () => {
+  it.each(["mm", "m"] as const)("reads the same physical wall in %s", (cadUnit) => {
+    const k = cadUnit === "m" ? 1000 : 1;
+    const bounds = { minX: 0, minY: 0, maxX: 5000 / k, maxY: 200 / k };
+    const vectors: UnderlayVectorData = {
+      cadUnit, bounds, layers: [{ name: "Walls" }],
+      segments: [[0, 0, 5000 / k, 0, 0], [0, 200 / k, 5000 / k, 200 / k, 0]],
+    };
+    const grid = (x: number, y: number) => ({ sheet: { x: x / k, y: y / k }, modelMm: { x, y } });
+    const read = readRegisteredPlan(vectors, { controls: [grid(0, 0), grid(5000, 0), grid(0, 200)], crop: bounds, toleranceMm: 1 });
+    expect(read.mmPerPoint).toBe(k);
+    expect(read.walls).toMatchObject([{
+      start: { x: 0, y: 100 }, end: { x: 5000, y: 100 }, thicknessMm: 200, confidence: "paired", segmentIds: ["s0", "s1"],
+    }]);
+  });
+
+  it.each([1000, 250])("retains both ends of a longer pair around a %i mm claim", (length) => {
+    const end = 2500 + length;
+    const vectors: UnderlayVectorData = {
+      cadUnit: "mm", layers: [{ name: "Walls" }], bounds: { minX: 0, minY: 0, maxX: 6000, maxY: 200 },
+      segments: [[0, 0, 6000, 0, 0], [6000, 200, 0, 200, 0], [end, 80, 2500, 80, 0]],
+    };
+    const read = readPlanFromVectors(vectors, { mmPerPoint: 1 });
+    expect(read.walls).toMatchObject([
+      { start: { x: 0, y: 100 }, end: { x: 2500, y: 100 }, thicknessMm: 200, segmentIds: ["s0", "s1"] },
+      { start: { x: 2500, y: 40 }, end: { x: end, y: 40 }, thicknessMm: 80, segmentIds: ["s0", "s2"] },
+      { start: { x: end, y: 100 }, end: { x: 6000, y: 100 }, thicknessMm: 200, segmentIds: ["s0", "s1"] },
+    ]);
+  });
+});
+
 describe("reading walls and doors from a one-sheet vector PDF", () => {
   let sheet: { vectors: UnderlayVectorData; warnings: readonly string[] };
   beforeAll(async () => {
@@ -138,9 +169,11 @@ describe("reading walls and doors from a one-sheet vector PDF", () => {
   });
 
   it("refuses a reflected, inconsistent or degenerate reference frame", () => {
-    const check = (x: number) => readRegisteredPlan(sheet.vectors, { ...frame, controls: [
+    const check = (x: number, units?: "imperial" | "metric") => readRegisteredPlan(sheet.vectors, { ...frame, controls: [
       controls[0]!, controls[1]!, { ...controls[2]!, modelMm: { x, y: 20 } },
-    ] });
+    ] }, units);
+    expect(() => check(-3964.6, "imperial")).toThrow('Grid control 3 misses by 1"');
+    expect(() => check(-3964.6, "metric")).toThrow("Grid control 3 misses by 25.4 mm");
     expect(() => check(4010)).toThrow("Grid control 3");
     expect(() => check(-3988)).toThrow("Grid control 3");
     expect(() => readRegisteredPlan(sheet.vectors, { ...frame, controls: [controls[0]!, ...controls] })).toThrow("distinct");

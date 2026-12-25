@@ -1,4 +1,4 @@
-import { DEFAULT_UNIT_SYSTEM, lengthText, type UnitSystem } from "../display-units";
+import { DEFAULT_UNIT_SYSTEM, fineLengthText, lengthText, type UnitSystem } from "../display-units";
 import type { UnderlayVectorData } from "./types";
 
 /**
@@ -132,6 +132,9 @@ interface WallPiece {
   readonly t: number;
   readonly confidence: PlanWallConfidence;
   readonly gap: number;
+  /** An end cut by another pair is occupied, not a drawing gap to bridge. */
+  readonly cutStart?: boolean;
+  readonly cutEnd?: boolean;
   readonly ids: number[];
 }
 
@@ -317,36 +320,49 @@ function pairFaces(lines: readonly Line[], minT: number, maxT: number): { pieces
     }
   }
   cands.sort((a, b) => a.gap - b.gap || a.i - b.i || a.j - b.j);
-  // Claimed stretches per line, in that line's own along-coordinates via world points.
-  const claimed = new Map<number, Array<readonly [number, number, number, number]>>();
-  const overlapsClaim = (k: number, ax: number, ay: number, bx: number, by: number): boolean => {
-    for (const [cx0, cy0, cx1, cy1] of claimed.get(k) ?? []) {
-      const ux = cx1 - cx0;
-      const uy = cy1 - cy0;
-      const l2 = ux * ux + uy * uy || 1;
-      const ta = ((ax - cx0) * ux + (ay - cy0) * uy) / l2;
-      const tb = ((bx - cx0) * ux + (by - cy0) * uy) / l2;
-      if (Math.min(ta, tb) < 1 - 1e-6 && Math.max(ta, tb) > 1e-6) return true;
-    }
-    return false;
-  };
+  // Store occupied lengths on each face. Project both lists onto the current candidate so
+  // a shorter, thinner pair can claim the middle without consuming either free end.
+  const axes = lines.map(dir);
+  const claimed = lines.map(() => [] as Array<readonly [number, number]>);
   const pieces: WallPiece[] = [];
   const used = new Set<number>();
   for (const c of cands) {
-    const nx = -c.uy;
-    const ny = c.ux;
-    const sx = c.ox + c.lo * c.ux;
-    const sy = c.oy + c.lo * c.uy;
-    const ex = c.ox + c.hi * c.ux;
-    const ey = c.oy + c.hi * c.uy;
-    if (overlapsClaim(c.i, sx, sy, ex, ey) || overlapsClaim(c.j, sx, sy, ex, ey)) continue;
-    for (const k of [c.i, c.j]) claimed.set(k, [...(claimed.get(k) ?? []), [sx, sy, ex, ey]]);
-    used.add(c.i);
-    used.add(c.j);
-    pieces.push({
-      sx: sx + nx * c.mid, sy: sy + ny * c.mid, ex: ex + nx * c.mid, ey: ey + ny * c.mid, t: c.gap,
-      confidence: "paired", gap: 0, ids: [...item(lines, c.i).ids, ...item(lines, c.j).ids],
+    const faces = [c.i, c.j].map((k) => {
+      const line = item(lines, k);
+      const axis = item(axes, k);
+      const origin = (line.ax - c.ox) * c.ux + (line.ay - c.oy) * c.uy;
+      // Parallel by construction, but the two axes can point in opposite directions.
+      const scale = axis.ux * c.ux + axis.uy * c.uy;
+      return { origin, scale, spans: item(claimed, k) };
     });
+    const blocked: Array<readonly [number, number]> = [];
+    for (const { origin, scale, spans } of faces) {
+      for (const [a, b] of spans) {
+        const start = origin + a * scale;
+        const end = origin + b * scale;
+        const lo = Math.max(c.lo, Math.min(start, end));
+        const hi = Math.min(c.hi, Math.max(start, end));
+        if (hi - lo > 1e-6) blocked.push([lo, hi]);
+      }
+    }
+    const addPiece = (lo: number, hi: number) => {
+      if (hi - lo <= c.gap) return;
+      for (const { origin, scale, spans } of faces) spans.push([(lo - origin) / scale, (hi - origin) / scale]);
+      used.add(c.i);
+      used.add(c.j);
+      pieces.push({
+        sx: c.ox + lo * c.ux - c.uy * c.mid, sy: c.oy + lo * c.uy + c.ux * c.mid,
+        ex: c.ox + hi * c.ux - c.uy * c.mid, ey: c.oy + hi * c.uy + c.ux * c.mid,
+        cutStart: lo > c.lo, cutEnd: hi < c.hi, t: c.gap,
+        confidence: "paired", gap: 0, ids: [...item(lines, c.i).ids, ...item(lines, c.j).ids],
+      });
+    };
+    let cursor = c.lo;
+    for (const [lo, hi] of blocked.sort((a, b) => a[0] - b[0])) {
+      addPiece(cursor, lo);
+      cursor = Math.max(cursor, hi);
+    }
+    addPiece(cursor, c.hi);
   }
   return { pieces, used };
 }
@@ -393,7 +409,7 @@ function joinCorners(walls: WallPiece[], tol: number): void {
 }
 
 function orient(w: WallPiece): WallPiece {
-  if (w.ex < w.sx - 1e-6 || (Math.abs(w.ex - w.sx) <= 1e-6 && w.ey < w.sy)) return { ...w, sx: w.ex, sy: w.ey, ex: w.sx, ey: w.sy };
+  if (w.ex < w.sx - 1e-6 || (Math.abs(w.ex - w.sx) <= 1e-6 && w.ey < w.sy)) return { ...w, sx: w.ex, sy: w.ey, ex: w.sx, ey: w.sy, cutStart: w.cutEnd, cutEnd: w.cutStart };
   return w;
 }
 
@@ -419,8 +435,10 @@ function readPlanCore(vectors: UnderlayVectorData, options: ReadPlanOptions, sou
   const maxGap = options.maxGapMm ?? 300;
   if (![minT, maxT, minW, maxW, maxGap].every(Number.isFinite) || minT <= 0 || maxT < minT || minW <= 0 || maxW < minW || maxGap < 0)
     throw new Error("Give positive wall thickness and door width ranges (smallest first) and a gap of 0 mm or more.");
-  // A quarter point of drawing slack, never less than 1 mm of model.
-  const tol = Math.max(1, 0.25 * k);
+  // PDF extraction rounds in sheet points. CAD source units are arbitrary, so compare
+  // CAD geometry with the same model-space slack as a millimetre drawing.
+  const slackScale = vectors.cadUnit || vectors.sourceVersion?.startsWith("AC") ? 1 : k;
+  const tol = Math.max(1, 0.25 * slackScale);
   const notes: PlanReadNote[] = [];
   const units = options.units ?? DEFAULT_UNIT_SYSTEM;
   const where = (x: number, y: number) => `(${lengthText(x, units)}, ${lengthText(y, units)}) from the sheet origin`;
@@ -437,7 +455,7 @@ function readPlanCore(vectors: UnderlayVectorData, options: ReadPlanOptions, sou
   let i = 0;
   while (i < raw.length) {
     let j = i + 1;
-    while (j < raw.length && near(item(raw, j - 1).bx, item(raw, j - 1).by, item(raw, j).ax, item(raw, j).ay, 1e-6 + 0.002 * k)) j++;
+    while (j < raw.length && near(item(raw, j - 1).bx, item(raw, j - 1).by, item(raw, j).ax, item(raw, j).ay, 1e-6 + 0.002 * slackScale)) j++;
     // A path may run straight into an arc (a leaf drawn on to its swing): take the longest arc from each start.
     let s = i;
     while (s < j) {
@@ -550,7 +568,7 @@ function readPlanCore(vectors: UnderlayVectorData, options: ReadPlanOptions, sou
         if (p === q) continue;
         const a = item(pieces, p);
         const b = item(pieces, q);
-        if (Math.abs(a.t - b.t) > tol) continue;
+        if (a.cutEnd || b.cutStart || Math.abs(a.t - b.t) > tol) continue;
         const al = Math.hypot(a.ex - a.sx, a.ey - a.sy) || 1;
         const ux = (a.ex - a.sx) / al;
         const uy = (a.ey - a.sy) / al;
@@ -566,7 +584,7 @@ function readPlanCore(vectors: UnderlayVectorData, options: ReadPlanOptions, sou
         const shortGap = !door && gap > tol && gap <= maxGap + tol;
         if (!door && !shortGap) continue;
         const confidence: PlanWallConfidence = shortGap || a.confidence === "gap_closed" || b.confidence === "gap_closed" ? "gap_closed" : "paired";
-        pieces[p] = { sx: a.sx, sy: a.sy, ex: b.ex, ey: b.ey, t: a.t, confidence, gap: a.gap + b.gap + (shortGap ? gap : 0), ids: [...a.ids, ...b.ids] };
+        pieces[p] = { sx: a.sx, sy: a.sy, ex: b.ex, ey: b.ey, cutStart: a.cutStart, cutEnd: b.cutEnd, t: a.t, confidence, gap: a.gap + b.gap + (shortGap ? gap : 0), ids: [...a.ids, ...b.ids] };
         pieces.splice(q, 1);
         merged = true;
         break outer;
@@ -702,7 +720,7 @@ export function readRegisteredPlan(vectors: UnderlayVectorData, frame: PlanFrame
   const residualsMm = controls.map(({sheet, modelMm}, i) => {
     const p = at(sheet.x, sheet.y);
     const error = Math.hypot(p.x - modelMm.x, p.y - modelMm.y);
-    if (error > toleranceMm) throw new Error(`Grid control ${i + 1} misses by ${lengthText(error, units ?? DEFAULT_UNIT_SYSTEM)}. Check the scale and orientation of this plan.`);
+    if (error > toleranceMm) throw new Error(`Grid control ${i + 1} misses by ${fineLengthText(error, units)}. Check the scale and orientation of this plan.`);
     return error;
   });
   const kept: number[] = [];
