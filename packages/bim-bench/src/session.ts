@@ -3,7 +3,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, readModelSnapshot, type ModelState } from "@permitzip/bim-kernel";
 import { LOCAL_SCHEMAS, TOOL_FAMILIES, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, serveHttp, startInMemoryModelServer } from "@permitzip/bim-mcp/local";
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
@@ -81,10 +81,12 @@ function tapped(server: McpServer, session: number, onWire: (message: WireMessag
   return server;
 }
 
-function makeServers(options: SessionOptions) {
+async function makeServers(options: SessionOptions) {
+  const seed = readModelSnapshot(JSON.stringify(options.model), "the MutinyBench session model");
   // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is decided.
   installFirstPartyAddOns();
   const models = startInMemoryModelServer();
+  await models.seed(seed);
   const host = createLocalHost({ server: models, repoRoot: options.repoRoot, approve: options.approve });
   const instructions = instructionsFor(options.model.modelId, options.approve);
   let sessions = 0;
@@ -110,8 +112,7 @@ async function withClient<T>(server: McpServer, work: (client: Client) => Promis
 }
 
 export async function startSession(options: SessionOptions): Promise<Session> {
-  const { models, host, make, untapped } = makeServers(options);
-  await models.seed(JSON.parse(JSON.stringify(options.model)) as ModelState);
+  const { models, host, make, untapped } = await makeServers(options);
   const http = await serveHttp(make, { port: 0, host: "127.0.0.1", families: TOOL_FAMILIES });
   const modelId = options.model.modelId;
   return {
@@ -138,8 +139,7 @@ export async function startSession(options: SessionOptions): Promise<Session> {
 
 /** A client joined to a fresh server in this process (no HTTP), for the runner's own calls. */
 async function withLocalClient<T>(options: SessionOptions, work: (client: Client, head: () => Promise<ModelState | null>) => Promise<T>): Promise<T> {
-  const { models, host, make } = makeServers(options);
-  await models.seed(JSON.parse(JSON.stringify(options.model)) as ModelState);
+  const { models, host, make } = await makeServers(options);
   try {
     return await withClient(make(), (client) => work(client, () => models.head(options.model.modelId)));
   } finally {

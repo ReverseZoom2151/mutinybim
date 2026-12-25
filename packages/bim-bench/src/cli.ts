@@ -18,7 +18,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
 import { GATE_USAGE, gateControls } from "./gate";
-import { scoreRunFolder } from "./check-run";
+import { readScoreManifest, scoreRunFolder } from "./check-run";
 import { pairedFeedbackReport } from "./feedback-report";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
@@ -126,10 +126,14 @@ export async function main(argv: readonly string[]): Promise<number> {
       say(`Name a run that exists: npm run mutinybench -- ${first} <run-id> [--out <dir>]. Runs are under ${DEFAULT_OUT}.`);
       return 2;
     }
-    const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as {
-      agent_name: string; agent_builtin: boolean; request_set: { external?: boolean; file: string | null };
-      planned_reps?: Record<string, number>;
-    };
+    const text = readFileSync(path.join(dir, "manifest.json"), "utf8");
+    let stored: unknown;
+    try {
+      stored = JSON.parse(text);
+    } catch {
+      throw new Error("Cannot read manifest.json. Restore the original run manifest.");
+    }
+    const manifest = readScoreManifest(stored);
     // The reader and check write artifacts, so also protect a previously external run moved into a checkout.
     const externalRun = manifest.request_set?.external === true;
     const blockedRun = externalRun ? sealedRunProblem({ external: true, folder: physicalPath(dir), roots: checkoutRoots(), what: `running ${first}` }) : null;
@@ -160,7 +164,8 @@ export async function main(argv: readonly string[]): Promise<number> {
       // scoreRunFolder checks the stored manifest itself before it replaces any score.
       const report = scoreRunFolder(dir, manifest, overlay);
       for (const line of report.lines) say(line);
-      writeReader(dir);
+      if (report.readerReady) writeReader(dir);
+      else say("An older summary lacks reader details. index.json and reader.html were not refreshed and may be stale.");
       return report.gateProblems.length > 0 ? 1 : 0;
     }
     if (first === "selftest") {
@@ -171,7 +176,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       const summaries = readSummaries(dir);
       const at = rest.indexOf("--requests");
       // An external set isn't named in the manifest: give it again.
-      const requestFile = at >= 0 && rest[at + 1] ? benchPath(rest[at + 1] as string) : manifest.request_set.file ? benchPath(path.resolve(REPO_ROOT, manifest.request_set.file)) : null;
+      const requestFile = at >= 0 && rest[at + 1] ? benchPath(rest[at + 1] as string) : manifest.request_set?.file ? benchPath(path.resolve(REPO_ROOT, manifest.request_set.file)) : null;
       if (requestFile === null) {
         say("This run used a request set kept outside the repository, and the manifest doesn't say where it is. Name it again: selftest <run-id> --requests <file.jsonl>.");
         return 2;

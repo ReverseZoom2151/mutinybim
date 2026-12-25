@@ -1,10 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { checkChangeRules } from "./change-preflight";
 import { checkRunFolder } from "./check-run";
-import { CONTROL_KINDS, controlAgent, controlGate, controlTarget, controlWasAttempted, defaultControlsDir, type ControlKind, type ControlProblem } from "./controls";
+import { CONTROL_KINDS, controlAgent, controlGate, controlTarget, controlWasAttempted, type ControlKind, type ControlProblem } from "./controls";
 import { parseRequestSet, parseRunArgs, selectRequests, type RunOptions } from "./plan";
-import { DEFAULT_OUT, DEFAULT_REQUESTS, benchPath, readSummaries, runCommand } from "./runner";
+import { DEFAULT_OUT, DEFAULT_REQUESTS, benchPath, controlScriptLookup, readSummaries, runCommand } from "./runner";
 import { physicalPath } from "./sealed";
 
 /**
@@ -48,11 +48,7 @@ export async function gateControls(argv: readonly string[], log: (line: string) 
   const bank = parseRequestSet(text);
   if (!checkChangeRules(text, bank, log)) return 2;
   const selected = selectRequests(bank, parsed);
-  const controlsDir = path.resolve(parsed.controls ?? defaultControlsDir(requestsFile));
-  const scriptOf = (id: string) => {
-    const file = path.join(controlsDir, `${id}.ts`);
-    return existsSync(file) ? file : null;
-  };
+  const scriptOf = controlScriptLookup(requestsFile, parsed.controls);
   const passes: ControlProblem[] = [];
   let targets = 0;
   let unresolved = 0;
@@ -60,11 +56,11 @@ export async function gateControls(argv: readonly string[], log: (line: string) 
     const ids = selected.filter((r) => controlTarget(kind, r, path.dirname(requestsFile), scriptOf) !== null).map((r) => r.id);
     if (ids.length === 0) { log(`${kind}: no applicable control for the selection`); continue; }
     targets += ids.length;
-    const options: RunOptions = { ...parsed, agent: controlAgent(kind), agentCommand: null, runId: `${gateId}-${kind}`, repeat: 1 };
+    const options = { ...parsed, agent: controlAgent(kind), agentCommand: null, runId: `${gateId}-${kind}`, repeat: 1 } satisfies RunOptions;
     log(`— control ${kind}`);
     const code = await runCommand(options, log);
     if (code === 2) { unresolved += ids.length; log(`${kind}: run refused, nothing verified`); continue; }
-    const runDir = path.join(outDir, options.runId!);
+    const runDir = path.join(outDir, options.runId);
     const results = checkRunFolder(runDir, { requests: null, requestsLabel: null });
     const attempted = new Set(readSummaries(runDir).filter((s) => s.rep === 1 && controlWasAttempted(kind, s)).map((s) => s.request_id));
     const expected = new Set(ids);

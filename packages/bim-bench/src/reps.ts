@@ -126,7 +126,10 @@ export function passK(results: readonly (RunChecks & { readonly required?: Requi
       if (byRep.has(run.rep)) duplicate.add(run.rep);
       byRep.set(run.rep, run);
     }
-    const expected = Object.hasOwn(planned, id) ? planned[id]! : Math.max(0, ...byRep.keys());
+    const expected = Object.hasOwn(planned, id) ? planned[id] : Math.max(0, ...byRep.keys());
+    if (expected === undefined || !Number.isSafeInteger(expected) || expected < 0) {
+      throw new Error(`The repetition count for ${id} must be a nonnegative whole number.`);
+    }
     const runs = [...byRep.values()].filter((r) => r.rep > 0 && r.rep <= expected);
     const judged = runs.filter((r) => counted(r.attribution) && !duplicate.has(r.rep) && r.verdict !== "unchecked");
     // A pass verdict with a required check unchecked or missing is incomplete evidence, not a pass.

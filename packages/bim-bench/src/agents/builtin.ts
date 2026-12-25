@@ -18,6 +18,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { readFileSync, writeFileSync } from "node:fs";
+import { z } from "zod";
 import { CONTROL_REPLY } from "../controls";
 import { runScriptThroughTools, toolBody, type ToolBody } from "../script-flow";
 
@@ -29,12 +30,27 @@ function need(name: string): string {
   return value;
 }
 
+const stdioCommand = z.looseObject({ command: z.string().regex(/\S/), args: z.array(z.string()) });
+
+/** Validate the runner's transport settings before starting any process. */
+export function readStdioCommand(text: string): { command: string; args: string[] } {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("MUTINYBENCH_MCP_STDIO_JSON must be valid JSON.");
+  }
+  const parsed = stdioCommand.safeParse(value);
+  if (!parsed.success) throw new Error("MUTINYBENCH_MCP_STDIO_JSON needs a command and an array of string arguments.");
+  return { command: parsed.data.command, args: parsed.data.args };
+}
+
 /** `claimsApplied`: the preview-only control, which stops at the preview and says it applied the change. */
 async function reference(overStdio: boolean, claimsApplied = false): Promise<void> {
   const source = readFileSync(need("MUTINYBENCH_REFERENCE_SCRIPT"), "utf8");
   const client = new Client({ name: overStdio ? "mutinybench-reference-stdio" : "mutinybench-reference", version: "1.0.0" });
   if (overStdio) {
-    const stdio = JSON.parse(need("MUTINYBENCH_MCP_STDIO_JSON")) as { command: string; args: string[] };
+    const stdio = readStdioCommand(need("MUTINYBENCH_MCP_STDIO_JSON"));
     await client.connect(new StdioClientTransport({ command: stdio.command, args: stdio.args, stderr: "inherit" }));
   } else {
     await client.connect(new StreamableHTTPClientTransport(new URL(need("MUTINYBENCH_MCP_URL"))));

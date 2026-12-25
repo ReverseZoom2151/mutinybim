@@ -1,4 +1,6 @@
-import type { ModelState } from "@permitzip/bim-kernel";
+import { readModelSnapshot } from "@permitzip/bim-kernel";
+import { z } from "zod";
+import { readStored, runSummarySchema } from "./stored-run";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
@@ -7,7 +9,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { DEFAULT_PROMPT_TEMPLATE } from "./command";
 import { CONTROL_KINDS, controlAgent, controlKindOf, controlTarget, defaultControlsDir } from "./controls";
-import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
+import { classifyRun, parseRequestSet, planRuns, resumeProblems, runKeys, selectRequests, validFolderName, type BenchRequest, type RunIdentity, type RunKey, type RunOptions } from "./plan";
 import { checkChangeRules } from "./change-preflight";
 import { writeReader } from "./reader";
 import { runFolder, runOne, type RunSummary } from "./run-one";
@@ -84,9 +86,11 @@ function git(args: string[]): string {
   }
 }
 
+const versionInfo = z.looseObject({ version: z.string().optional() });
+
 function packageVersion(dir: string): string {
   try {
-    return String((JSON.parse(readFileSync(path.join(REPO_ROOT, dir, "package.json"), "utf8")) as { version?: unknown }).version ?? "");
+    return readStored(path.join(REPO_ROOT, dir, "package.json"), versionInfo).version ?? "";
   } catch {
     return "";
   }
@@ -129,6 +133,20 @@ interface Manifest extends RunIdentity {
   readonly planned_reps: Record<string, number>;
 }
 
+// Resume reads the identity and plan, including older runs from before per-request counts.
+const requestId = z.string().refine(validFolderName);
+const repeatCount = z.number().int().nonnegative();
+const resumeManifest = z.looseObject({
+  schema: z.literal(MANIFEST_SCHEMA), run_id: requestId, created_at: z.string().min(1),
+  agent_name: z.string(), agent_command: z.string(), request_set_sha256: z.string(),
+  repo_commit: z.string(), time_limit_s: z.number().int().positive(), approve: z.enum(["ask", "auto"]), prompt_template: z.string(),
+  request_set: z.looseObject({
+    sha256: z.string().optional(), external: z.boolean().optional(), count: repeatCount.optional(),
+  }).optional(),
+  repeat: repeatCount.optional(), selected: requestId.array().optional(), not_applicable: requestId.array().optional(),
+  planned_reps: z.record(requestId, repeatCount).optional(),
+});
+
 function sha256(text: string | Buffer): string {
   return createHash("sha256").update(text).digest("hex");
 }
@@ -157,7 +175,12 @@ export function readSummaries(runDir: string): RunSummary[] {
     const requestDir = path.join(runDir, entry.name);
     for (const rep of readdirSync(requestDir).sort((a, b) => Number(a) - Number(b))) {
       const file = path.join(requestDir, rep, "summary.json");
-      if (existsSync(file)) summaries.push(JSON.parse(readFileSync(file, "utf8")) as RunSummary);
+      if (!existsSync(file)) continue;
+      const summary = readStored(file, runSummarySchema);
+      if (summary.request_id !== entry.name || String(summary.rep) !== rep) {
+        throw new Error(`Cannot read ${file}. Its request or repetition does not match the folder.`);
+      }
+      summaries.push(summary);
     }
   }
   return summaries;
@@ -182,6 +205,15 @@ function flagWords(s: RunSummary): string {
   ].join(", ");
 }
 
+/** Gate selection and execution must find the same controls, including paths from before the move. */
+export function controlScriptLookup(requestsFile: string, controls: RunOptions["controls"]) {
+  const controlsDir = controls ? benchPath(controls) : defaultControlsDir(requestsFile);
+  return (id: string) => {
+    const file = path.join(controlsDir, `${id}.ts`);
+    return existsSync(file) ? file : null;
+  };
+}
+
 export async function runCommand(options: RunOptions, log: (line: string) => void = (line) => process.stdout.write(`${line}\n`)): Promise<number> {
   const requestsFile = physicalPath(options.requests ? benchPath(options.requests) : DEFAULT_REQUESTS);
   const requestsBytes = readFileSync(requestsFile);
@@ -199,11 +231,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   const promptTemplate = options.promptTemplateFile ? readFileSync(path.resolve(options.promptTemplateFile), "utf8") : DEFAULT_PROMPT_TEMPLATE;
   const usesReference = builtin && options.agent.startsWith("reference");
   const control = builtin ? controlKindOf(options.agent) : null;
-  const controlsDir = options.controls ? benchPath(options.controls) : path.resolve(defaultControlsDir(requestsFile));
-  const controlScript = (id: string) => {
-    const file = path.join(controlsDir, `${id}.ts`);
-    return existsSync(file) ? file : null;
-  };
+  const controlScript = controlScriptLookup(requestsFile, options.controls);
   // The script a built-in agent replays for a request, and whether it stops at the preview.
   const scriptOf = (r: BenchRequest): { file: string; previewOnly: boolean } | null => {
     if (usesReference) return r.reference_script ? { file: path.join(requestsDir, r.reference_script), previewOnly: r.reference_preview_only === true } : null;
@@ -232,7 +260,6 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     return 2;
   }
   const modelsDir = path.join(runDir, "_models");
-  mkdirSync(modelsDir, { recursive: true });
 
   const v = versions();
   const identity: RunIdentity = {
@@ -248,7 +275,19 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
   let createdAt = new Date().toISOString();
   let earlier: Pick<Manifest, "selected" | "not_applicable" | "repeat" | "planned_reps"> = { selected: [], not_applicable: [], repeat: 0, planned_reps: {} };
   if (existsSync(manifestPath)) {
-    const saved = JSON.parse(readFileSync(manifestPath, "utf8")) as Manifest;
+    let saved: z.infer<typeof resumeManifest>;
+    try {
+      saved = readStored(manifestPath, resumeManifest);
+    } catch (error) {
+      log(error instanceof Error ? error.message : "Cannot read manifest.json.");
+      return 2;
+    }
+    const bank = saved.request_set;
+    if (saved.run_id !== runId || (bank?.sha256 !== undefined && bank.sha256 !== saved.request_set_sha256) ||
+        (bank?.external !== undefined && bank.external !== requestSet.external) || (bank?.count !== undefined && bank.count !== requestSet.count)) {
+      log("The run or request set in manifest.json is inconsistent. Restore the original manifest or use another --run-id.");
+      return 2;
+    }
     const problems = resumeProblems(saved, identity);
     if (problems.length > 0) {
       log(`Run ${runId} was started with other settings, so these runs can't join it: ${problems.join("; ")}. Use another --run-id, or the same settings to resume.`);
@@ -256,6 +295,13 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     }
     createdAt = saved.created_at;
     earlier = { selected: saved.selected ?? [], not_applicable: saved.not_applicable ?? [], repeat: saved.repeat ?? 0, planned_reps: saved.planned_reps ?? Object.fromEntries((saved.selected ?? []).map((id) => [id, saved.repeat ?? 1])) };
+  }
+  // Read once before replacing the manifest. A damaged summary must not look like an interrupted run.
+  mkdirSync(modelsDir, { recursive: true });
+  const previous = readSummaries(runDir);
+  if (previous.some(s => s.run_id !== runId)) {
+    log("A summary.json belongs to a different run. Restore the original summaries or use another --run-id.");
+    return 2;
   }
   const served = await servedTools(REPO_ROOT, options.approve, path.join(runDir, "_models", "files"));
   const manifest: Manifest = {
@@ -274,28 +320,22 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     selected: all.map((r) => r.id).filter((id) => earlier.selected.includes(id) || requests.some((r) => r.id === id)),
     not_applicable: all.map((r) => r.id).filter((id) => earlier.not_applicable.includes(id) || notApplicable.includes(id)),
     runs: [],
-    planned_reps: { ...earlier.planned_reps, ...Object.fromEntries(requests.map((r) => [r.id, Math.max(options.repeat, Object.hasOwn(earlier.planned_reps, r.id) ? earlier.planned_reps[r.id]! : 0)])) },
+    planned_reps: { ...earlier.planned_reps, ...Object.fromEntries(requests.map((r) => [r.id, Math.max(options.repeat, Object.hasOwn(earlier.planned_reps, r.id) ? (earlier.planned_reps[r.id] ?? 0) : 0)])) },
   };
   const order = all.map((r) => r.id);
   // The manifest keeps one record per repetition: rewritten from the summaries on disk as each run finishes.
-  const writeManifest = () => {
-    const text = `${JSON.stringify({ ...manifest, updated_at: new Date().toISOString(), runs: repetitionRecords(readSummaries(runDir), order) }, null, 2)}\n`;
+  const writeManifest = (summaries = readSummaries(runDir)) => {
+    const text = `${JSON.stringify({ ...manifest, updated_at: new Date().toISOString(), runs: repetitionRecords(summaries, order) }, null, 2)}\n`;
     writeFileSync(`${manifestPath}.tmp`, text);
     renameSync(`${manifestPath}.tmp`, manifestPath);
   };
-  writeManifest();
+  writeManifest(previous);
+  const byFolder = new Map(previous.map(s => [runFolder(runDir, s.request_id, s.rep), s]));
 
   const stateOf = (key: RunKey) => {
     const dir = runFolder(runDir, key.requestId, key.rep);
     if (!existsSync(dir)) return classifyRun(null, null);
-    const file = path.join(dir, "summary.json");
-    let summary: { attribution?: unknown } | null = null;
-    try {
-      summary = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { attribution?: unknown }) : null;
-    } catch {
-      summary = null;
-    }
-    return classifyRun(readdirSync(dir), summary);
+    return classifyRun(readdirSync(dir), byFolder.get(dir) ?? null);
   };
   const plan = planRuns(runKeys(requests, options.repeat), stateOf);
   const todo = plan.filter((p) => p.action !== "skip");
@@ -332,7 +372,8 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
     for (;;) {
       const item = todo[next++];
       if (!item) return;
-      const request = byId.get(item.key.requestId) as BenchRequest;
+      const request = byId.get(item.key.requestId);
+      if (!request) throw new Error("The planned request is missing from the request set.");
       const summary = await runOne({
         runId,
         runDir,
@@ -344,7 +385,7 @@ export async function runCommand(options: RunOptions, log: (line: string) => voi
         timeLimitS: options.timeLimitS,
         approve: options.approve,
         repoRoot: REPO_ROOT,
-        model: async () => JSON.parse(await modelText(request)) as ModelState,
+        model: async () => readModelSnapshot(await modelText(request), `the starting model for ${request.id}`),
         stdioCommand,
         ...((script) => (script ? { extraEnv: { MUTINYBENCH_REFERENCE_SCRIPT: script.file, ...(script.previewOnly ? { MUTINYBENCH_REFERENCE_PREVIEW_ONLY: "1" } : {}) } } : {}))(scriptOf(request)),
       });

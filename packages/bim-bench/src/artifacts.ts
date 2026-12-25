@@ -128,10 +128,12 @@ function dxf(bytes: Buffer): Record<string, number> {
   const lines = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trimEnd().split(/\r?\n/u);
   if (lines.length < 8 || lines.length % 2 !== 0) throw new Error("Expected a complete text DXF with marker/value pairs.");
   let section = false, inEntities = false, eof = false;
-  const entities: Record<string, number> = Object.create(null);
+  const entities = new Map<string, number>();
   for (let i = 0; i < lines.length; i += 2) {
-    if (!/^\s*\d{1,4}\s*$/u.test(lines[i]!)) throw new Error("A DXF group marker is invalid.");
-    const marker = Number(lines[i]), value = lines[i + 1]!.trim();
+    const code = lines[i], text = lines[i + 1];
+    if (code === undefined || !/^\s*\d{1,4}\s*$/u.test(code)) throw new Error("A DXF group marker is invalid.");
+    if (text === undefined) throw new Error("A DXF group is missing its value.");
+    const marker = Number(code), value = text.trim();
     if (marker === 0 && value === "SECTION") {
       if (section || Number(lines[i + 2]) !== 2) throw new Error("A DXF section is missing its end or name.");
       section = true;
@@ -143,10 +145,10 @@ function dxf(bytes: Buffer): Record<string, number> {
     } else if (marker === 0 && value === "EOF") {
       if (section || i !== lines.length - 2) throw new Error("The DXF end marker is misplaced.");
       eof = true;
-    } else if (inEntities && marker === 0 && /^[A-Z][A-Z0-9_]*$/u.test(value)) entities[value] = (entities[value] ?? 0) + 1;
+    } else if (inEntities && marker === 0 && /^[A-Z][A-Z0-9_]*$/u.test(value)) entities.set(value, (entities.get(value) ?? 0) + 1);
   }
-  if (!eof || !Object.keys(entities).length) throw new Error("The DXF has no supported entity records or complete file end.");
-  return entities;
+  if (!eof || !entities.size) throw new Error("The DXF has no supported entity records or complete file end.");
+  return Object.fromEntries(entities);
 }
 
 async function readFacts(expectation: ArtifactExpectation, bytes: Buffer): Promise<ArtifactFacts> {
@@ -170,13 +172,13 @@ async function readFacts(expectation: ArtifactExpectation, bytes: Buffer): Promi
       if (id < 0) throw new Error("The independent IFC reader could not open the model.");
       try {
         if (!api.GetAllLines(id).size()) throw new Error("The independent IFC reader found no model records.");
-        const entities: Record<string, number> = Object.create(null);
+        const entities = new Map<string, number>();
         for (const kind of Object.keys(expectation.proof?.entities ?? {})) {
           const type = api.GetTypeCodeFromName(kind);
           if (!type) throw new Error("The independent IFC reader does not know one requested entity type.");
-          entities[kind] = api.GetLineIDsWithType(id, type).size();
+          entities.set(kind, api.GetLineIDsWithType(id, type).size());
         }
-        return { reader: "web-ifc entities and STEP schema header", schema, entities };
+        return { reader: "web-ifc entities and STEP schema header", schema, entities: Object.fromEntries(entities) };
       } finally { api.CloseModel(id); }
     }
   }

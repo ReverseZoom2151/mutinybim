@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { gateControls } from "../src/gate";
 import { parseRunArgs, type RunOptions } from "../src/plan";
-import { DEFAULT_OUT, REPO_ROOT, checkoutRoots, runCommand } from "../src/runner";
+import { DEFAULT_OUT, LEGACY_BENCH_DIR, PACKAGE_DIR, REPO_ROOT, checkoutRoots, runCommand } from "../src/runner";
 import { DEFAULT_EXTERNAL_LABEL, isInside, physicalPath, requestSetRecord, sealedRunProblem } from "../src/sealed";
 
 // A request set kept outside the repository (a private holdout): recorded by hash, never written into the checkout.
@@ -75,6 +75,24 @@ describe("a request set kept outside the repository", () => {
     expect(options.requests).toBe("/private/h.jsonl");
     expect(options.requestsLabel).toBe("holdout A");
     expect((parseRunArgs(["--agent", "noop"]) as RunOptions).requestsLabel).toBeNull();
+  });
+
+  test.each([["package", PACKAGE_DIR], ["legacy", LEGACY_BENCH_DIR]])("the gate and runner find a wrong-element target through the %s controls path", async (_name, base) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "mutinybench-controls-"));
+    try {
+      const file = path.join(dir, "holdout.jsonl");
+      writeFileSync(file, JSON.stringify({ id: "AR-02", task: "edit", model: "empty", request: "Synthetic edit." }));
+      // A sealed set reaches the runner's output check only if both stages found the target. No agent starts.
+      expect(isInside(physicalPath(file), physicalPath(REPO_ROOT))).toBe(false);
+      const controls = path.join(base, "requests", "controls", "v3");
+      const lines: string[] = [];
+      const code = await gateControls(["--kinds", "wrong-element", "--requests", file, "--controls", controls], (line) => lines.push(line));
+      expect(lines.join("\n")).toMatch(/outside the repository/);
+      expect(lines).toContain("wrong-element: run refused, nothing verified");
+      expect(code).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("the runner refuses an external set with the default run folder, and writes nothing", async () => {

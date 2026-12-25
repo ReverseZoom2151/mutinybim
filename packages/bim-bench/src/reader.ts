@@ -10,7 +10,9 @@ import path from "node:path";
 // The theme file only, not the package index: the index pulls in the React components.
 import { themeStyleSheet } from "../../bim-ui/src/theme-css";
 import { effectiveAttribution, environmentFault } from "./attribution";
-import type { RunChecks } from "./check";
+import { z } from "zod";
+import { CHECKS_SCHEMA, type RunChecks } from "./check";
+import { readTraceEvents, runSummarySchema } from "./stored-run";
 import type { RunSummary } from "./run-one";
 
 /**
@@ -38,16 +40,8 @@ type Event = Record<string, unknown>;
 
 /** A trace as the reader needs it: tool calls whole, protocol chatter as one line each. */
 function readerEvents(traceFile: string): Event[] {
-  if (!existsSync(traceFile)) return [];
   const events: Event[] = [];
-  for (const line of readFileSync(traceFile, "utf8").split("\n")) {
-    if (line.trim() === "") continue;
-    let event: Event;
-    try {
-      event = JSON.parse(line) as Event;
-    } catch {
-      continue;
-    }
+  for (const event of readTraceEvents(traceFile)) {
     if (event.type === "mcp") {
       const { message, ...rest } = event;
       const text = JSON.stringify(message);
@@ -55,7 +49,7 @@ function readerEvents(traceFile: string): Event[] {
     } else if (event.type === "model_captured") {
       const { diff: _diff, ...rest } = event;
       events.push(rest);
-    } else events.push(trimmed(event) as Event);
+    } else events.push(Object.fromEntries(Object.entries(event).map(([k, v]) => [k, trimmed(v)])));
   }
   return events;
 }
@@ -74,6 +68,31 @@ export interface ReaderData {
   readonly runs: readonly { readonly key: string; readonly summary: ReaderSummary; readonly events: readonly Event[]; readonly stderr_tail: string; readonly checks?: RunChecks | null }[];
 }
 
+const status = z.enum(["pass", "fail", "unchecked"]);
+const count = z.number().int().nonnegative();
+const checksSchema: z.ZodType<RunChecks> = z.looseObject({
+  schema: z.literal(CHECKS_SCHEMA), run_id: z.string(), request_id: z.string(), rep: count,
+  checks_from: z.string(), checks_from_digest: z.string().optional(), attribution: z.string(), verdict: status,
+  counts: z.looseObject({ pass: count, fail: count, unchecked: count }),
+  items: z.array(z.looseObject({
+    id: z.string(), group: z.enum(["positive", "negative", "nothing_else_changed"]), on: z.string(),
+    text: z.string(), status, reason: z.string(), required: z.literal(true).optional(),
+  })),
+});
+
+function readForDisplay<T>(file: string, schema: z.ZodType<T>): T {
+  const text = readFileSync(file, "utf8");
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error(`Cannot read ${file}. Expected JSON.`);
+  }
+  const parsed = schema.safeParse(trimmed(value));
+  if (!parsed.success) throw new Error(`Cannot read ${file}. Check ${parsed.error.issues[0]?.path.join(".") || "the stored data"}.`);
+  return parsed.data;
+}
+
 export function readerData(runDir: string): ReaderData {
   const manifestFile = path.join(runDir, "manifest.json");
   const runs: ReaderData["runs"][number][] = [];
@@ -83,13 +102,13 @@ export function readerData(runDir: string): ReaderData {
       const dir = path.join(runDir, entry.name, rep);
       const file = path.join(dir, "summary.json");
       if (!existsSync(file)) continue;
-      const saved = trimmed(JSON.parse(readFileSync(file, "utf8"))) as RunSummary;
+      const saved = readForDisplay(file, runSummarySchema);
       const events = readerEvents(path.join(dir, "trace.jsonl"));
       // A summary written before "environment" existed: the trace still shows the runner that didn't start.
       const effective = effectiveAttribution(saved, events);
       const summary: ReaderSummary = effective.rederived ? { ...saved, attribution: effective.attribution, environment: environmentFault(events), attribution_rederived: true } : saved;
       const checksFile = path.join(dir, "checks.json");
-      const checks = existsSync(checksFile) ? (trimmed(JSON.parse(readFileSync(checksFile, "utf8"))) as RunChecks) : null;
+      const checks = existsSync(checksFile) ? readForDisplay(checksFile, checksSchema) : null;
       runs.push({ key: `${entry.name}/${rep}`, summary, events, stderr_tail: tail(path.join(dir, "agent-stderr.txt"), 3000), checks });
     }
   }
@@ -419,7 +438,13 @@ export async function serveReader(runDir: string, port: number): Promise<{ reado
     const host = (req.headers.host ?? "").replace(/:\d+$/, "");
     if (host !== "127.0.0.1" && host !== "localhost") return send(403, "text/plain", "This reader answers on this computer only.");
     const url = (req.url ?? "/").split("?")[0];
-    if (req.method === "GET" && (url === "/" || url === "/reader.html")) return send(200, "text/html; charset=utf-8", readerHtml(readerData(runDir)));
+    if (req.method === "GET" && (url === "/" || url === "/reader.html")) {
+      try {
+        return send(200, "text/html; charset=utf-8", readerHtml(readerData(runDir)));
+      } catch (error) {
+        return send(500, "text/plain; charset=utf-8", error instanceof Error ? error.message : "The run could not be read.");
+      }
+    }
     if (req.method === "GET" && url === "/notes.json") return existsSync(notesFile) ? send(200, "application/json", readFileSync(notesFile, "utf8")) : send(404, "application/json", "{}");
     if (req.method === "PUT" && url === "/notes.json") {
       if (!(req.headers["content-type"] ?? "").startsWith("application/json")) return send(415, "text/plain", "Send the notes as application/json.");

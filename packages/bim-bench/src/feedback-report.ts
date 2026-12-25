@@ -91,7 +91,8 @@ export function pairedFeedbackReport(value: unknown) {
     }
     byArm.set(armKey, run);
   }
-  const pairs = [...byPair.entries()].sort(([, a], [, b]) => sortText(a.caseId, b.caseId) || a.repeat - b.repeat).map(([key, pair]) => {
+  const ordered = [...byPair.entries()].sort(([, a], [, b]) => sortText(a.caseId, b.caseId) || a.repeat - b.repeat);
+  const pairs = ordered.map(([key, pair]) => {
     const full = byArm.get(key + "full"), terse = byArm.get(key + "terse");
     const result = full && terse ? evaluated(full, terse, pair) : { state: "missing_arm" as const, tiers: null };
     const f = readFeedbackTokenCounts(full?.tokens), t = readFeedbackTokenCounts(terse?.tokens);
@@ -106,7 +107,7 @@ export function pairedFeedbackReport(value: unknown) {
   return { format: "mutinybench-feedback-report/v1" as const, basis: {
     studyId: plan.studyId, model: plan.model, runnerCommit: plan.runnerCommit, contextDigest: plan.contextDigest, usageBasis: plan.usageBasis,
     scorerDigest: plan.scorerDigest, fullPolicyDigest: plan.fullPolicyDigest, tersePolicyDigest: plan.tersePolicyDigest,
-    planDigest: pinned({ ...plan, pairs: pairs.map((pair) => byPair.get(pairKey(pair))!) }),
+    planDigest: pinned({ ...plan, pairs: ordered.map(([, pair]) => pair) }),
   }, summary: { planned: pairs.length, matchedOutcomePairs: comparable,
     eligibleTokenPairs: pairs.filter((pair) => pair.tokens.terseMinusFull !== null).length,
     pairsWithOutcomeBlockers: pairs.length - comparable },

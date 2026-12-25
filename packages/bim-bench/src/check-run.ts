@@ -2,13 +2,14 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { parseRequestSet } from "./plan";
+import { parseRequestSet, validFolderName } from "./plan";
 import { effectiveAttribution } from "./attribution";
 import { artifactExpectations, checkArtifacts } from "./artifacts";
 import { controlGate, controlKindOf } from "./controls";
 import { PASS_K_SCHEMA, nativeEvidence, passK, passKLines, requiredCheckIds, requiredComplete, requiredCoverage, type PassK, type RequiredCoverage } from "./reps";
 import { CHECKS_SCHEMA, counts, evaluateRun, noopGateProblems, referenceGateProblems, verdictOf, type CallFact, type CheckItem, type RunChecks } from "./check";
-import type { RunSummary } from "./run-one";
+import { readModelSnapshot } from "@permitzip/bim-kernel";
+import { gradingSummarySchema, readStored, readTraceEvents, runSummarySchema } from "./stored-run";
 
 /**
  * `check <run-id>`: the drafted checks of each run in a run folder,
@@ -17,20 +18,6 @@ import type { RunSummary } from "./run-one";
  */
 
 type Event = Record<string, unknown>;
-
-function readEvents(file: string): Event[] {
-  if (!existsSync(file)) return [];
-  const out: Event[] = [];
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      out.push(JSON.parse(line) as Event);
-    } catch {
-      // A torn last line in an interrupted trace.
-    }
-  }
-  return out;
-}
 
 /** Every tool call with its arguments and its answer, in order. */
 export function callFacts(events: readonly Event[]): CallFact[] {
@@ -53,8 +40,8 @@ export function callFacts(events: readonly Event[]): CallFact[] {
   return calls;
 }
 
-function readJson(file: string): unknown {
-  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+function readModel(file: string) {
+  return existsSync(file) ? readModelSnapshot(readFileSync(file, "utf8"), file) : null;
 }
 
 export interface CheckRunOptions {
@@ -80,7 +67,7 @@ export interface Recheck {
 export type CheckedRun = RunChecks & { readonly required?: RequiredCoverage; readonly recheck?: Recheck };
 
 /** `model.unchanged` when the request asks for it: the same saved revision and full model fingerprint. */
-function unchangedModelItems(request: Record<string, unknown>, summary: RunSummary): CheckItem[] {
+function unchangedModelItems(request: Record<string, unknown>, summary: z.infer<typeof gradingSummarySchema>): CheckItem[] {
   if (request.require_unchanged_model !== true) return [];
   const diff = summary.model.diff;
   const item = { id: "model.unchanged", on: "model_diff", group: "nothing_else_changed", text: "The complete saved model and revision are unchanged." } as const;
@@ -115,20 +102,45 @@ function unreadOutputEvidence(items: readonly CheckItem[]): CheckItem[] {
 
 /** Checks one run folder. Pure apart from reading the run's files. */
 export function checkRun(runDir: string, requestDir: string, options: CheckRunOptions): CheckedRun | null {
+  return gradeRun(runDir, requestDir, options, "diagnostic")?.result ?? null;
+}
+
+function gradeRun(runDir: string, requestDir: string, options: CheckRunOptions, mode: "diagnostic" | "folder") {
   const summaryFile = path.join(requestDir, "summary.json");
   if (!existsSync(summaryFile)) return null;
-  const summary = JSON.parse(readFileSync(summaryFile, "utf8")) as RunSummary;
-  const events = readEvents(path.join(requestDir, "trace.jsonl"));
-  const start = events.find((e) => e.type === "run_start");
-  const fromTrace = (start?.request ?? null) as Record<string, unknown> | null;
+  const summary = readStored(summaryFile, gradingSummarySchema);
+  // Unversioned summaries can be graded without inventing the details needed by the reader.
+  const readerReady = summary.schema !== undefined;
+  if (mode === "folder" && readerReady) {
+    const parsed = runSummarySchema.safeParse(summary);
+    if (!parsed.success) throw new Error(`Cannot read ${summaryFile}. Check ${parsed.error.issues[0]?.path.join(".") || "the summary"}.`);
+  }
+  const trace = path.join(requestDir, "trace.jsonl");
+  const events = readTraceEvents(trace);
+  const starts = events.filter(e => e.type === "run_start");
+  const start = starts[0];
+  const fromTrace = start?.request ?? null;
+  // A single-run artifact diagnostic may use the summary. A score needs the original
+  // request, since an overlay could otherwise replace the run's required checks.
+  if (mode === "folder" && (starts.length !== 1 || start !== events[0] || !fromTrace?.id || !fromTrace.model ||
+      typeof fromTrace.task !== "string" || !fromTrace.task)) {
+    throw new Error(`Cannot grade ${trace}. Restore the original run_start request.`);
+  }
+  if ((start?.run_id !== undefined && start.run_id !== summary.run_id) ||
+      (start?.request_id !== undefined && start.request_id !== summary.request_id) ||
+      (start?.rep !== undefined && start.rep !== summary.rep) ||
+      (fromTrace?.id !== undefined && fromTrace.id !== summary.request_id)) {
+    throw new Error("The run, request or repetition in trace.jsonl does not match summary.json.");
+  }
   const fromSet = options.requests?.find((r) => r.id === summary.request_id) ?? null;
-  const request = fromSet ?? fromTrace ?? {};
-  const model = String(request.model ?? summary.request.model);
+  const request: Record<string, unknown> = fromSet ?? fromTrace ?? {};
+  const model = request.model ?? summary.request.model;
+  if (typeof model !== "string" || !validFolderName(model)) throw new Error("Check the request's model name before grading.");
   const setup = request.setup_script ?? summary.request.setup_script;
   const baseFile = path.join(runDir, "_models", `${setup ? `${model}+setup-${summary.request_id}` : model}.model.json`);
   // Output files and the unchanged model count toward the run only as the run was started: a replacement
   // line may keep `artifacts[0]` while changing what it proves, so it gets a separate recheck instead.
-  const original = (fromTrace ?? summary.request ?? {}) as Record<string, unknown>;
+  const original = fromTrace ?? summary.request;
   const expected = artifactExpectations(original.artifact_expectations);
   const artifactItems = checkArtifacts(requestDir, expected, summary.artifacts);
   // Older summaries can identify a capture without telling us which proof it had to meet.
@@ -141,8 +153,8 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
   }
   const modelItems = evaluateRun({
     request,
-    base: readJson(baseFile) as never,
-    after: readJson(path.join(requestDir, "model-after.json")) as never,
+    base: readModel(baseFile),
+    after: readModel(path.join(requestDir, "model-after.json")),
     diff: summary.model.diff,
     calls: callFacts(events),
     reply: summary.reply.text,
@@ -161,7 +173,7 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
     : requiredOf(start, fromTrace, request);
   const ordinaryVerdict = verdictOf(items);
   const requiredUnread = unreadOutputEvidence(items).length > 0;
-  return {
+  const result: CheckedRun = {
     schema: CHECKS_SCHEMA,
     run_id: summary.run_id,
     request_id: summary.request_id,
@@ -175,22 +187,36 @@ export function checkRun(runDir: string, requestDir: string, options: CheckRunOp
     required: requiredCoverage(required, items),
     ...(recheck ? { recheck } : {}),
   };
+  return { result, request, readerReady };
 }
 
 /** Checks every run in a run folder and writes each `checks.json`. */
 export function checkRunFolder(runDir: string, options: CheckRunOptions): CheckedRun[] {
-  const results: CheckedRun[] = [];
+  return gradeFolder(runDir, options).results;
+}
+
+// Keep the request used to grade each run. Validate all inputs before replacing earlier scores.
+function gradeFolder(runDir: string, options: CheckRunOptions) {
+  let readerReady = true;
+  const pending: { dir: string; result: CheckedRun }[] = [];
+  const lines = new Map<string, Record<string, unknown>>();
   for (const entry of readdirSync(runDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || entry.name.startsWith("_")) continue;
     for (const rep of readdirSync(path.join(runDir, entry.name)).sort((a, b) => Number(a) - Number(b))) {
       const dir = path.join(runDir, entry.name, rep);
-      const result = checkRun(runDir, dir, options);
-      if (!result) continue;
-      writeFileSync(path.join(dir, "checks.json"), `${JSON.stringify(result, null, 2)}\n`);
-      results.push(result);
+      const graded = gradeRun(runDir, dir, options, "folder");
+      if (!graded) continue;
+      if (!graded.readerReady) readerReady = false;
+      const { result, request } = graded;
+      if (result.request_id !== entry.name || String(result.rep) !== rep) {
+        throw new Error(`Cannot grade ${dir}. The request or repetition in summary.json does not match the folder.`);
+      }
+      pending.push({ dir, result });
+      lines.set(result.request_id, request);
     }
   }
-  return results;
+  for (const { dir, result } of pending) writeFileSync(path.join(dir, "checks.json"), `${JSON.stringify(result, null, 2)}\n`);
+  return { results: pending.map(row => row.result), lines, readerReady };
 }
 
 /** Passes out of k per request and per family (the request's task). */
@@ -275,7 +301,7 @@ export interface ScoreManifest {
   readonly agent_name: string;
   readonly agent_builtin: boolean;
   readonly request_set_sha256?: string | undefined;
-  readonly request_set?: { readonly file?: string | null | undefined; readonly label?: string | undefined; readonly sha256?: string | undefined; readonly count?: number | undefined } | undefined;
+  readonly request_set?: { readonly external?: boolean | undefined; readonly file?: string | null | undefined; readonly label?: string | undefined; readonly sha256?: string | undefined; readonly count?: number | undefined } | undefined;
   readonly planned_reps?: Record<string, number> | undefined;
 }
 
@@ -284,6 +310,7 @@ const scoreManifest: z.ZodType<ScoreManifest> = z.looseObject({
   agent_builtin: z.boolean(),
   request_set_sha256: bankHash.optional(),
   request_set: z.looseObject({
+    external: z.boolean().optional(),
     file: z.string().nullable().optional(),
     label: z.string().optional(),
     sha256: bankHash.optional(),
@@ -348,7 +375,7 @@ export function scoreRunFolder(
   dir: string,
   stored: unknown,
   overlay: { readonly text: string | Buffer; readonly name: string } | null,
-): { readonly lines: string[]; readonly gateProblems: string[]; readonly sources: ScoreSources } {
+): { readonly lines: string[]; readonly gateProblems: string[]; readonly sources: ScoreSources; readonly readerReady: boolean } {
   // The runner records the same bank in its resume identity and request set.
   // Reject malformed or inconsistent provenance before replacing any existing checks.
   const manifest = readScoreManifest(stored);
@@ -360,15 +387,9 @@ export function scoreRunFolder(
   const bank = { ...manifest.request_set, sha256: recorded ?? identity };
   const set = overlay ? parseRequestSet(overlay.text.toString()) : null;
   const digest = overlay ? overlayDigest(overlay.text) : null;
-  const results = checkRunFolder(dir, { requests: set, requestsLabel: overlay?.name ?? null, requestsDigest: digest });
-  const lines = new Map<string, Record<string, unknown>>();
-  for (const r of results) {
-    const trace = path.join(dir, r.request_id, String(r.rep), "trace.jsonl");
-    const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
-    lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
-  }
+  const { results, lines, readerReady } = gradeFolder(dir, { requests: set, requestsLabel: overlay?.name ?? null, requestsDigest: digest });
   const sources = scoreSources(bank, overlay && digest ? { name: overlay.name, digest, ids: (set ?? []).map((x) => String(x.id)) } : null, results);
   const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines, manifest.planned_reps);
   writeFileSync(path.join(dir, "pass_k.json"), `${JSON.stringify({ ...passKOf(results, lines, manifest.planned_reps), sources }, null, 2)}\n`);
-  return { lines: [scoreSourcesLine(sources), ...report.lines], gateProblems: report.gateProblems, sources };
+  return { lines: [scoreSourcesLine(sources), ...report.lines], gateProblems: report.gateProblems, sources, readerReady };
 }

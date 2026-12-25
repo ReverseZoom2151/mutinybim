@@ -173,7 +173,7 @@ export async function runOne(options: RunOneOptions): Promise<RunSummary> {
     emit({ type: "harness_fault", t_ms: now(), stage, message: err instanceof Error ? (err.stack ?? err.message) : String(err) });
   };
 
-  emit({ type: "run_start", t_ms: 0, schema: TRACE_SCHEMA, at: startedAt.toISOString(), run_id: options.runId, request_id: request.id, rep, agent: options.agentName, request, required_checks: requiredCheckIds(request as unknown as Record<string, unknown>) });
+  emit({ type: "run_start", t_ms: 0, schema: TRACE_SCHEMA, at: startedAt.toISOString(), run_id: options.runId, request_id: request.id, rep, agent: options.agentName, request, required_checks: requiredCheckIds(request) });
 
   let before: ModelState | null = null;
   let session: Session | null = null;

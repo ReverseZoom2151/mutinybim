@@ -22,9 +22,7 @@ export default [
   },
   {
     files: ["packages/*/src/**/*.{ts,tsx,mts,cts}", "services/*/src/**/*.{ts,tsx,mts,cts}", "apps/*/{client,src}/**/*.{ts,tsx,mts,cts}"],
-    // bim-bench moved here from tools/mutinybench, which lint did not cover. Its JSON reads and
-    // non-null assertions are a known debt (21 sites), left as they were so the move changes no behaviour.
-    ignores: [...nonProductFiles, "packages/bim-bench/src/**"],
+    ignores: nonProductFiles,
     plugins: { "@typescript-eslint": tseslint, "permitzip-mutinybim-data": mutinybimOutsideDataPlugin },
     rules: {
       "permitzip-mutinybim-data/no-unchecked-json": "error",
