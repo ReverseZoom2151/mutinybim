@@ -9,6 +9,8 @@ import type { FieldProviderRow } from "../fields/providers";
 import { constructionStageIdOf, qtoGroupOf } from "./group";
 import { BUILTIN_MEASURE_RULES, measureElement } from "./measure";
 import { isConstructionStage } from "../construction/members";
+import { firstPartyBaseRevision, installedFirstPartyPacks } from "../packs/set";
+import { MEASURE_RULE_POINT, type MeasureRuleDef } from "./types";
 
 /**
  * `qto.*` derived parameters as fields, on every class the kernel measures:
@@ -20,20 +22,23 @@ import { isConstructionStage } from "../construction/members";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
-/** Kinds a pack's rule may measure beyond the kernel's own (links a service draws between parts). */
-const PACK_MEASURED_KINDS: readonly string[] = ["service_link"];
+/** The kinds the installed add-ons' own rules measure (links a service draws between parts, roofs). */
+const packMeasuredKinds = (): readonly string[] =>
+  installedFirstPartyPacks().flatMap((pack) => pack.contributions.filter((c) => c.pointId === MEASURE_RULE_POINT.id).flatMap((c) => c.items as readonly MeasureRuleDef[])).flatMap((rule) => rule.kinds ?? []);
 
-let measuredClasses: readonly ClassId[] | null = null;
+let measuredClasses: { readonly revision: number; readonly ids: readonly ClassId[] } | undefined;
 
 /** Every built-in class whose elements a measure rule reads: recognised from a measured kind, or a part category. */
 export function qtoMeasuredClasses(): readonly ClassId[] {
-  if (measuredClasses) return measuredClasses;
-  const kinds = new Set<string>([...BUILTIN_MEASURE_RULES.flatMap((r) => r.kinds ?? []), ...PACK_MEASURED_KINDS]);
-  measuredClasses = builtinRegistry()
+  const revision = firstPartyBaseRevision();
+  if (measuredClasses?.revision === revision) return measuredClasses.ids;
+  const kinds = new Set<string>([...BUILTIN_MEASURE_RULES.flatMap((r) => r.kinds ?? []), ...packMeasuredKinds()]);
+  const ids = builtinRegistry()
     .listClasses()
     .filter((c) => (c.recognize?.elementKinds ?? []).some((k) => kinds.has(k)) || (c.recognize?.partCategories?.length ?? 0) > 0)
     .map((c) => c.id);
-  return measuredClasses;
+  measuredClasses = { revision, ids };
+  return ids;
 }
 
 /** What a takeoff groups an uncoded or unstaged element under, so the group has words. */
@@ -52,6 +57,8 @@ function quantityField(key: string, label: string, kind: Kind, unit: UnitCode, f
     valueType: "quantity",
     kind,
     unit,
+    // Takeoff quantities add: a schedule total (and a combined row) sums them, and `totals: true` picks them up.
+    aggregation: "sum",
     writer: READ_ONLY,
     deps: { elementKinds: ["opening", "element_type", "room"] },
     group: "Quantities",
@@ -92,10 +99,12 @@ const definitions = (): readonly ProviderField[] => {
   return [
     quantityField("qto.length", "Length", "length", "m", from("qto.length", "centreline length")),
     quantityField("qto.area", "Area", "area", "m2", from("qto.area", "plan area")),
-    quantityField("qto.area_gross", "Face area", "area", "m2", from("qto.area_gross", "length × height, one face")),
+    quantityField("qto.area_gross", "Face area", "area", "m2", from("qto.area_gross", "one wall face between the base and top profiles")),
     quantityField("qto.area_net", "Net face area", "area", "m2", from("qto.area_net", "face area less hosted doors and windows")),
     quantityField("qto.area_surface", "Surface area", "area", "m2", from("qto.area_surface", "surface area along its slope")),
     quantityField("qto.volume", "Volume", "volume", "m3", from("qto.volume", "area × thickness")),
+    quantityField("qto.volume_edge_thickening", "Edge thickening volume", "volume", "m3", from("qto.volume_edge_thickening", "the concrete of a slab's turned-down edges")),
+    quantityField("qto.edge_thickening_unbound", "Unbound edge thickenings", "count", "ea", from("qto.edge_thickening_unbound", "turned-down edges that no longer fit")),
     quantityField("qto.count", "Count", "count", "ea", "one per element"),
     quantityField("qto.mass", "Weight", "mass", "kg", "the type's unit weight or weight per length"),
     {
@@ -166,24 +175,26 @@ const definitions = (): readonly ProviderField[] => {
   ];
 };
 
-let provider: FieldProvider | null = null;
+let provider: { readonly revision: number; readonly value: FieldProvider } | undefined;
 
-/** The quantities provider (built on first use, after every class has registered). */
+/** The quantities provider for the currently installed first-party classes. */
 export function qtoFieldProvider(): FieldProvider {
-  provider ??= { id: "qto", fields: definitions() };
-  return provider;
+  const revision = firstPartyBaseRevision();
+  if (provider?.revision !== revision) provider = { revision, value: { id: "qto", fields: definitions() } };
+  return provider.value;
 }
 
 /** Rank among the built-in providers: after spatial, serves, placement and loads. */
 export const QTO_FIELD_PROVIDER_RANK = 80;
 
-const withQto = new WeakMap<readonly FieldProviderRow[], readonly FieldProviderRow[]>();
+const withQto = new WeakMap<readonly FieldProviderRow[], { readonly revision: number; readonly rows: readonly FieldProviderRow[] }>();
 
-/** `rows` plus the quantities provider, the same array on every call (the pack set caches by identity). */
+/** `rows` plus the quantities provider. Identity stays stable for the same installed base. */
 export function withQtoFieldProvider(rows: readonly FieldProviderRow[]): readonly FieldProviderRow[] {
+  const revision = firstPartyBaseRevision();
   const hit = withQto.get(rows);
-  if (hit) return hit;
+  if (hit?.revision === revision) return hit.rows;
   const out: readonly FieldProviderRow[] = Object.freeze([...rows, { id: "qto", provider: qtoFieldProvider(), rank: QTO_FIELD_PROVIDER_RANK }]);
-  withQto.set(rows, out);
+  withQto.set(rows, { revision, rows: out });
   return out;
 }

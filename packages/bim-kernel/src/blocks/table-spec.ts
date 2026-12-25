@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { TrackedReader } from "../model";
 import { asElementId, type ElementId } from "../types";
 import type { KeynotesTableSpec } from "../annotation/keynotes";
+import { cleanSheetTableGraphics, keynoteBadgeShapeSchema, sheetTableGraphicsSchema, type SheetTableGraphics } from "../drawing/table-graphics";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 /**
  * Computed tables on a field block (r2-ventilation §4): a field block is one
  * subject's text template and can't repeat a line per space or per fan, so a
@@ -24,6 +26,39 @@ export interface VentilationTableSpec {
 export interface PressurizationTableSpec {
   readonly kind: "pressurization";
   readonly scope: AirTableScope;
+}
+
+export interface ThermalLoadsTableSpec {
+  readonly kind: "mech.thermal_loads_table";
+  readonly scope: AirTableScope;
+}
+
+export interface PsychrometricCoilTableSpec {
+  readonly kind: "mech.psychrometric_coil_table";
+  readonly scope: AirTableScope;
+}
+
+export interface BuildingEnvelopeTableSpec {
+  readonly kind: "mech.building_envelope_table";
+  readonly scope: AirTableScope;
+}
+
+export interface LoadAssumptionsTableSpec {
+  readonly kind: "mech.load_assumptions_table";
+  readonly scope: AirTableScope;
+}
+
+/** The parts of a load calculation report, in the order they are printed. */
+export const LOAD_REPORT_SECTIONS = ["summary", "rooms", "assumptions"] as const;
+export type LoadReportSection = (typeof LOAD_REPORT_SECTIONS)[number];
+
+/** One part of the load calculation report. A long room list goes on over several blocks, each with the next `page`. */
+export interface LoadReportTableSpec {
+  readonly kind: "mech.load_report_table";
+  readonly scope: AirTableScope;
+  readonly section: LoadReportSection;
+  /** Which page of the section, from 1 (absent: the first). */
+  readonly page?: number;
 }
 
 /** The gas schedule's spec: stored on a field block whether or not Plumbing and gas is loaded, so the kernel owns its shape. */
@@ -71,15 +106,52 @@ export interface LegendTableSpec {
   readonly columns?: 1 | 2;
   /** Render system line samples in black ink matching monochrome drawings (default: uses explicit colour overrides only). */
   readonly monochromeLines?: boolean;
+  /** Optional shared sheet table graphics overrides. */
+  readonly graphics?: SheetTableGraphics;
 }
 
-export type BlockTableSpec = VentilationTableSpec | PressurizationTableSpec | GasTableSpec | KeynotesTableSpec | LegendTableSpec;
+/** One CSI or general-notes section in a multi-column specification sheet block. */
+export interface SpecSheetSection {
+  /** Optional CSI or note section code prefix (e.g. "01 10 00" or "PART 1"). */
+  readonly code?: string;
+  readonly heading: string;
+  readonly paragraphs: readonly string[];
+}
+
+/** Multi-column CSI specification / general notes sheet block (trade-neutral). */
+export interface SpecSheetTableSpec {
+  readonly kind: "spec_sheet";
+  readonly title: string;
+  readonly columns: 2 | 3 | 4;
+  /** Horizontal gap between adjacent columns, paper mm (default 6). */
+  readonly columnGapMm?: number;
+  /** Maximum total block height before overflow, paper mm (absent: auto-balanced across columns). */
+  readonly maxHeightMm?: number;
+  /** Total outer width of the spec sheet block, paper mm (default 760). */
+  readonly widthMm?: number;
+  readonly sections: readonly SpecSheetSection[];
+  /** Optional shared sheet table graphics overrides. */
+  readonly graphics?: SheetTableGraphics;
+}
+
+export type BlockTableSpec =
+  | VentilationTableSpec
+  | PressurizationTableSpec
+  | ThermalLoadsTableSpec
+  | PsychrometricCoilTableSpec
+  | BuildingEnvelopeTableSpec
+  | LoadAssumptionsTableSpec
+  | LoadReportTableSpec
+  | GasTableSpec
+  | KeynotesTableSpec
+  | LegendTableSpec
+  | SpecSheetTableSpec;
 export type BlockTableKind = BlockTableSpec["kind"];
 
 /** Gas loads standing on devices have no zone to read, so a gas schedule lists the model or a level. */
 export const GAS_TABLE_ZONE_REFUSAL = "A gas schedule lists the whole model or one level. Pick one of those.";
 
-const id = z.string().min(1).max(200);
+const id = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const scope = z.discriminatedUnion("kind", [z.object({ kind: z.literal("model") }).strict(), z.object({ kind: z.literal("level"), levelId: id }).strict(), z.object({ kind: z.literal("zone"), zoneId: id }).strict()]);
 
 /** A table as commands take it and undo restores it (ids as plain strings). */
@@ -92,15 +164,63 @@ const keynoteTable = z
   })
   .strict();
 
-const scopedTableKind = z.enum(["ventilation", "pressurization", "gas"]);
+const scopedTableKind = z.enum([
+  "ventilation",
+  "pressurization",
+  "mech.thermal_loads_table",
+  "mech.psychrometric_coil_table",
+  "mech.building_envelope_table",
+  "mech.load_assumptions_table",
+  "gas",
+]);
 
 /** Every computed table kind a field block may hold. */
-export const blockTableKindSchema = z.enum([...scopedTableKind.options, "keynotes", "legend"]);
+export const blockTableKindSchema = z.enum([...scopedTableKind.options, "mech.load_report_table", "keynotes", "legend", "spec_sheet"]);
+
+const specSheetSectionSchema = z
+  .object({
+    code: z.string().trim().min(1).max(40).optional(),
+    heading: z.string().trim().min(1).max(200),
+    paragraphs: z.array(z.string().trim().min(1).max(4000)).min(1).max(200).readonly(),
+  })
+  .strict();
+
+export const specSheetTableInputSchema = z
+  .object({
+    kind: z.literal("spec_sheet"),
+    title: z.string().trim().min(1).max(200),
+    columns: z.union([z.literal(2), z.literal(3), z.literal(4)]),
+    columnGapMm: z.number().finite().min(2).max(40).optional(),
+    maxHeightMm: z.number().finite().min(40).max(1200).optional(),
+    widthMm: z.number().finite().min(80).max(1200).optional(),
+    sections: z.array(specSheetSectionSchema).min(1).max(100).readonly(),
+    graphics: sheetTableGraphicsSchema.optional(),
+  })
+  .strict();
 
 export const blockTableInputSchema = z.union([
   z.object({ kind: scopedTableKind, scope }).strict(),
+  /** One part of the load calculation report. */
+  z
+    .object({
+      kind: z.literal("mech.load_report_table"),
+      scope,
+      section: z.enum(LOAD_REPORT_SECTIONS),
+      page: z.number().int().min(1).max(200).optional(),
+    })
+    .strict(),
   /** A sheet's keynote list: the keynotes on its placed views, worded by the keynote table it was given (copied). */
-  z.object({ kind: z.literal("keynotes"), sheetId: id, table: keynoteTable }).strict(),
+  z
+    .object({
+      kind: z.literal("keynotes"),
+      sheetId: id,
+      table: keynoteTable,
+      keyBadge: keynoteBadgeShapeSchema.optional(),
+      showGroups: z.boolean().optional(),
+      showColumnHeaders: z.boolean().optional(),
+      graphics: sheetTableGraphicsSchema.optional(),
+    })
+    .strict(),
   /** Live model-driven legend: active routed systems and placed part symbols for a discipline or the whole model. */
   z
     .object({
@@ -121,16 +241,30 @@ export const blockTableInputSchema = z.union([
       lineSeparator: z.enum(["solid", "hairline", "none"]).optional(),
       columns: z.union([z.literal(1), z.literal(2)]).optional(),
       monochromeLines: z.boolean().optional(),
+      graphics: sheetTableGraphicsSchema.optional(),
     })
     .strict(),
+  specSheetTableInputSchema,
 ]);
 export type BlockTableInput = z.infer<typeof blockTableInputSchema>;
 
 
 /** The kernel's spec from the command's plain form. */
 export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
-  if (input.kind === "keynotes") return { kind: "keynotes", sheetId: asElementId(input.sheetId), table: input.table };
+  if (input.kind === "keynotes") {
+    const graphics = cleanSheetTableGraphics(input.graphics);
+    return {
+      kind: "keynotes",
+      sheetId: asElementId(input.sheetId),
+      table: input.table,
+      ...(input.keyBadge !== undefined ? { keyBadge: input.keyBadge } : {}),
+      ...(input.showGroups !== undefined ? { showGroups: input.showGroups } : {}),
+      ...(input.showColumnHeaders !== undefined ? { showColumnHeaders: input.showColumnHeaders } : {}),
+      ...(graphics ? { graphics } : {}),
+    };
+  }
   if (input.kind === "legend") {
+    const graphics = cleanSheetTableGraphics(input.graphics);
     return {
       kind: "legend",
       ...(input.discipline !== undefined ? { discipline: input.discipline } : {}),
@@ -147,6 +281,24 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
       ...(input.lineSeparator !== undefined ? { lineSeparator: input.lineSeparator } : {}),
       ...(input.columns !== undefined ? { columns: input.columns } : {}),
       ...(input.monochromeLines !== undefined ? { monochromeLines: input.monochromeLines } : {}),
+      ...(graphics ? { graphics } : {}),
+    };
+  }
+  if (input.kind === "spec_sheet") {
+    const graphics = cleanSheetTableGraphics(input.graphics);
+    return {
+      kind: "spec_sheet",
+      title: input.title,
+      columns: input.columns,
+      ...(input.columnGapMm !== undefined ? { columnGapMm: input.columnGapMm } : {}),
+      ...(input.maxHeightMm !== undefined ? { maxHeightMm: input.maxHeightMm } : {}),
+      ...(input.widthMm !== undefined ? { widthMm: input.widthMm } : {}),
+      sections: input.sections.map((s) => ({
+        ...(s.code !== undefined ? { code: s.code } : {}),
+        heading: s.heading,
+        paragraphs: [...s.paragraphs],
+      })),
+      ...(graphics ? { graphics } : {}),
     };
   }
   const s = input.scope;
@@ -156,6 +308,16 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
       return { kind: "ventilation", scope: typed };
     case "pressurization":
       return { kind: "pressurization", scope: typed };
+    case "mech.thermal_loads_table":
+      return { kind: "mech.thermal_loads_table", scope: typed };
+    case "mech.psychrometric_coil_table":
+      return { kind: "mech.psychrometric_coil_table", scope: typed };
+    case "mech.building_envelope_table":
+      return { kind: "mech.building_envelope_table", scope: typed };
+    case "mech.load_assumptions_table":
+      return { kind: "mech.load_assumptions_table", scope: typed };
+    case "mech.load_report_table":
+      return { kind: "mech.load_report_table", scope: typed, section: input.section, ...(input.page !== undefined ? { page: input.page } : {}) };
     case "gas":
       return { kind: "gas", scope: typed };
   }
@@ -163,13 +325,13 @@ export function blockTableSpec(input: BlockTableInput): BlockTableSpec {
 
 /** The element a table's scope names, if any (a level or a zone). */
 export function blockTableScopeId(table: BlockTableSpec): ElementId | null {
-  if (table.kind === "keynotes" || table.kind === "legend") return null;
+  if (table.kind === "keynotes" || table.kind === "legend" || table.kind === "spec_sheet") return null;
   return table.scope.kind === "level" ? table.scope.levelId : table.scope.kind === "zone" ? table.scope.zoneId : null;
 }
 
 /** Why a table can't be placed, in words, or null. */
 export function blockTableProblem(reader: Pick<TrackedReader, "find">, table: BlockTableSpec): string | null {
-  if (table.kind === "legend") return null;
+  if (table.kind === "legend" || table.kind === "spec_sheet") return null;
   if (table.kind === "keynotes") {
     const sheet = reader.find(table.sheetId);
     return sheet?.kind === "sheet" && !sheet.deleted ? null : "A keynote list reads the sheet it is placed on. Place it on a sheet.";

@@ -100,11 +100,15 @@ describe("c5p a pack's rate on a built-in space use", () => {
     });
   });
 
-  it("built-in rows pin only the first-party add-ons' parameter rates (Structural's live load since round 14)", () => {
+  it("built-in rows pin only the first-party add-ons' parameter rates (Structural live load and Mechanical LPD / plug-load densities)", () => {
     const office = spaceUseCatalog().catalog.get("office_space");
     if (!office) throw new Error("no office row");
     const pinned = pinSpaceUse("builtin:space-uses", office, spaceUseRateTargets());
-    expect(typeof pinned !== "string" && (pinned.parameterRates ?? []).map((r) => r.key)).toEqual(["struct.live_load"]);
+    expect(typeof pinned !== "string" && (pinned.parameterRates ?? []).map((r) => r.key)).toEqual([
+      "mechanical.lighting_power_density",
+      "mechanical.plug_load_density",
+      "struct.live_load",
+    ]);
   });
 });
 
@@ -127,5 +131,14 @@ describe("c5p conformance covers the new points", () => {
         expect.stringContaining('"cfm" isn\'t a unit for live'),
       ]),
     );
+  });
+
+  it("a parameter that yields to itself, or to one the add-on doesn't have, is listed", () => {
+    const row = (name: string, yieldsTo?: string) => ({ key: `yy.${name}`, label: name, classes: ["arch.wall"], valueType: "text", ...(yieldsTo ? { yieldsTo } : {}) }) as const;
+    const pack = definePack({ id: "yy", name: "Yields", version: "1.0.0", kernel: "^1.0.0" }, [
+      contribute(PARAMETER_SET_POINT, [{ id: "yy.set", label: "S", parameters: [row("exact"), row("even", "yy.exact"), row("self", "yy.self"), row("typo", "yy.exat")] }]),
+    ]);
+    const problems = runPackConformance(pack).problems.filter((p) => p.includes("yields"));
+    expect(problems).toEqual([expect.stringContaining('yy.self (in yy.set) yields to "yy.self"'), expect.stringContaining('yy.typo (in yy.set) yields to "yy.exat"')]);
   });
 });

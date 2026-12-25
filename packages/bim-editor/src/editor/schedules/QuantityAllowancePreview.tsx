@@ -26,6 +26,7 @@ export function QuantityAllowancePreview({ report, disabled, onPlan }: {
   const preview = () => {
     if (!basis || !valid) return
     onPlan({ modelKey: basis.modelKey, expectedGross: basis.gross, expectedNet: basis.net,
+      expectedContributors: basis.contributors,
       waste: measure('ratio', percent, '%'), ...(areaPerPack === undefined ? {} : { packageArea: measure('area', areaPerPack, 'm2') }) })
   }
   if (!choices.length && !report.planning) return null
@@ -44,7 +45,8 @@ export function QuantityAllowancePreview({ report, disabled, onPlan }: {
         <Button size="sm" variant="outline" disabled={disabled || !basis || !valid} onClick={preview}>Preview allowance</Button>
       </div>
       {report.planning?.status === 'not_checked' && <Alert><AlertDescription>The basis changed or these assumptions could not be calculated. Choose the current model row and preview again.</AlertDescription></Alert>}
-      {planned && <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm" data-testid="quantity-allowance-receipt">
+      {planned && <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-sm" data-testid="quantity-allowance">
+        <dt>Contributing elements</dt><dd>{number.format(planned.basis.contributors.length)}</dd>
         <dt>Gross face area</dt><dd>{areaText(planned.basis.gross)}</dd>
         <dt>Openings deducted</dt><dd>{areaText(planned.basis.openingsDeduction)}</dd>
         <dt>Net face area</dt><dd>{areaText(planned.basis.net)}</dd>

@@ -1,6 +1,10 @@
 import { qty, to, unitAllowed, type Quantity, type UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, SurfaceBoundsMm, SurfaceEvaluator, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
+import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, PlanGraphicsContext, SurfaceBoundsMm, SurfaceEvaluator, SurfaceProfilePiece, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
 import { CIVIL_CLASS } from "./ids";
+import { CIVIL_MATERIAL } from "./materials";
+import { extractGradingContours } from "./contours";
+import { duplicateTinFootprint } from "./tin-face-footprints";
+import { civilViewElevationFrame } from "./vertical-datum";
 
 /**
  * A grading TIN owned by the civil add-on.
@@ -47,6 +51,7 @@ export interface GradingSurface {
    * the international foot and not the survey foot; `linearUnit` is then `m`.
    */
   readonly sourceLinearUnit: string;
+  readonly sourceNotice?: string;
   readonly points: readonly TinVertex[];
   readonly faces: readonly TinFace[];
 }
@@ -105,6 +110,7 @@ export function decodeGradingRecord(record: object): DecodedSurface {
     role?: unknown;
     linearUnit?: unknown;
     sourceLinearUnit?: unknown;
+    sourceNotice?: unknown;
     points?: unknown;
     faces?: unknown;
   };
@@ -127,6 +133,8 @@ export function decodeGradingRecord(record: object): DecodedSurface {
     if (typeof f === "string") return { ok: false, reason: `${raw.name}: ${f}` };
     faces.push(f);
   }
+  const duplicate = duplicateTinFootprint(points, faces);
+  if (duplicate) return { ok: false, reason: `${raw.name}: ${duplicate}` };
   const unit = raw.linearUnit;
   const source = typeof raw.sourceLinearUnit === "string" && raw.sourceLinearUnit.trim() !== "" ? raw.sourceLinearUnit : unit;
   return {
@@ -137,6 +145,7 @@ export function decodeGradingRecord(record: object): DecodedSurface {
       role: raw.role,
       linearUnit: unit,
       sourceLinearUnit: source,
+      ...(typeof raw.sourceNotice === "string" ? { sourceNotice: raw.sourceNotice } : {}),
       points: points.map((p) => ({
         id: p.id,
         easting: qty("length", p.easting, unit),
@@ -178,6 +187,7 @@ export function gradingSurfaceRecord(
     role: surface.role,
     linearUnit: unit,
     sourceLinearUnit: surface.sourceLinearUnit,
+    ...(surface.sourceNotice ? { sourceNotice: surface.sourceNotice } : {}),
     points: surface.points.map((p) => storedPoint(unit, p)),
     faces: surface.faces.map((f) => ({ a: f.a, b: f.b, c: f.c })),
   };
@@ -331,7 +341,12 @@ function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimEleme
     return { form: "prisms", blocks, category: "structure", role: "architecture" };
   }
   const positionsMm: number[] = [];
-  for (const p of pts) positionsMm.push(p.x, p.y, p.z);
+  const uvs: number[] = [];
+  const UV_TILE_MM = 10_000; // 10 m repeating world-scale terrain UVs
+  for (const p of pts) {
+    positionsMm.push(p.x, p.y, p.z);
+    uvs.push(p.x / UV_TILE_MM, p.y / UV_TILE_MM);
+  }
   const indices: number[] = [];
   for (const f of surface.faces) {
     const a = pts[f.a];
@@ -345,10 +360,20 @@ function gradingSolid(el: BimElement, elements: Readonly<Record<string, BimEleme
     else indices.push(f.a, f.c, f.b);
   }
   if (indices.length === 0) return null;
-  return { form: "mesh", positionsMm, indices, category: "structure", role: "architecture" };
+  return {
+    form: "mesh",
+    positionsMm,
+    indices,
+    uvs,
+    materialId: CIVIL_MATERIAL.turfLawn,
+    category: "structure",
+    role: "architecture",
+  };
 }
 
 interface IndexedTinTri {
+  /** Place in the file: the first triangle wins where two overlap. */
+  readonly order: number;
   readonly ax: number;
   readonly ay: number;
   readonly az: number;
@@ -367,13 +392,65 @@ interface IndexedTinTri {
   readonly maxY: number;
 }
 
+/** How much of each corner of a triangle a point takes; below zero is outside. */
+type Weights = readonly [number, number, number];
+
+/** Along a line, less than this between two faces is rounding, as it is to the kernel's cover check. */
+const SEAM_MM = 2;
+/** Faces a rounding error apart agree on the height to within this; a real step differs by more. */
+const SAME_HEIGHT_MM = 1;
+
+const heightAlong = (p: SurfaceProfilePiece, atMm: number): number =>
+  p.fromElevationMm + ((atMm - p.fromMm) / (p.toMm - p.fromMm)) * (p.toElevationMm - p.fromElevationMm);
+
+/**
+ * What a face adds where the line runs along its edge, within rounding of it:
+ * all of it where another face there has a different height, so the step reads
+ * as conflicting ground; else only the stretches no other face covers.
+ */
+function edgeStretches(wide: SurfaceProfilePiece, pieces: readonly SurfaceProfilePiece[]): readonly SurfaceProfilePiece[] {
+  const out: SurfaceProfilePiece[] = [];
+  let reachedMm = wide.fromMm;
+  const fillTo = (mm: number): void => {
+    if (mm - reachedMm > SEAM_MM) out.push({ fromMm: reachedMm, toMm: mm, fromElevationMm: heightAlong(wide, reachedMm), toElevationMm: heightAlong(wide, mm) });
+  };
+  for (const p of [...pieces].sort((x, y) => x.fromMm - y.fromMm)) {
+    const from = Math.max(p.fromMm, wide.fromMm);
+    const to = Math.min(p.toMm, wide.toMm);
+    if (to <= from) continue;
+    const differs = (mm: number): boolean => Math.abs(heightAlong(p, mm) - heightAlong(wide, mm)) > SAME_HEIGHT_MM;
+    if (to - from > SEAM_MM && (differs(from) || differs(to))) return [wide];
+    fillTo(from);
+    reachedMm = Math.max(reachedMm, to);
+  }
+  fillTo(wide.toMm);
+  return out;
+}
+
+interface GradingEvaluator extends SurfaceEvaluator {
+  facesIn(box: SurfaceBoundsMm): readonly IndexedTinTri[];
+}
+
+// Records are replaced on edit. Use their identity, not the surface ID, so
+// the kernel's sampler and Civil's face queries share the same triangle grid.
+const gradingIndexes = new WeakMap<BimElement, GradingEvaluator>();
+
 /**
  * Spatially-indexed `SurfaceEvaluator` for a `civil.grading_surface` TIN:
  * answers `elevationAt(xMm, yMm)` and `slopeAt(xMm, yMm)` in O(1) average time
  * via a uniform 2D triangle grid, powering kernel `querySurfaceElevation`,
- * `sampleSurfaceAlongPath`, and `"terrain"` surface binding.
+ * `sampleSurfaceAlongPath`, and `"terrain"` surface binding. `profileAlong`
+ * cuts the triangles under a line, for `surfaceProfileAlong`.
  */
-export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
+export function gradingSurfaceQuery(el: BimElement): GradingEvaluator | null {
+  const cached = gradingIndexes.get(el);
+  if (cached) return cached;
+  const result = buildGradingIndex(el);
+  if (result) gradingIndexes.set(el, result);
+  return result;
+}
+
+function buildGradingIndex(el: BimElement): GradingEvaluator | null {
   const decoded = decodeGradingRecord(el);
   if (!decoded.ok) return null;
   const pts = surfacePointsMm(decoded.surface);
@@ -407,7 +484,7 @@ export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
     if (tMinY < minY) minY = tMinY;
     if (tMaxX > maxX) maxX = tMaxX;
     if (tMaxY > maxY) maxY = tMaxY;
-    tris.push({ ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, cx: c.x, cy: c.y, cz: c.z, det, riseX, riseY, minX: tMinX, minY: tMinY, maxX: tMaxX, maxY: tMaxY });
+    tris.push({ order: tris.length, ax: a.x, ay: a.y, az: a.z, bx: b.x, by: b.y, bz: b.z, cx: c.x, cy: c.y, cz: c.z, det, riseX, riseY, minX: tMinX, minY: tMinY, maxX: tMaxX, maxY: tMaxY });
   }
   if (tris.length === 0 || !Number.isFinite(minX)) return null;
 
@@ -454,9 +531,89 @@ export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
     return null;
   };
 
+  /** The triangles the line from `a` to `b` can touch, from the grid cells it passes, in file order. */
+  const trianglesAlong = (a: Vec2, b: Vec2): readonly IndexedTinTri[] => {
+    const pad = 1e-3;
+    const column = (x: number): number => clampCell(Math.floor((x - minX) / cellW));
+    const row = (y: number): number => clampCell(Math.floor((y - minY) / cellH));
+    const [west, east] = a.x <= b.x ? [a, b] : [b, a];
+    const dx = east.x - west.x;
+    const dy = east.y - west.y;
+    const lengthMm = Math.hypot(dx, dy);
+    const aside = (x: number, y: number): number => dx * (y - west.y) - dy * (x - west.x);
+    const found = new Set<IndexedTinTri>();
+    for (let ix = column(west.x - pad); ix <= column(east.x + pad); ix++) {
+      const yAt = (x: number): number => west.y + Math.max(0, Math.min(1, (x - west.x) / dx)) * dy;
+      const y0 = dx > pad ? yAt(minX + ix * cellW - pad) : west.y;
+      const y1 = dx > pad ? yAt(minX + (ix + 1) * cellW + pad) : east.y;
+      for (let iy = row(Math.min(y0, y1) - pad); iy <= row(Math.max(y0, y1) + pad); iy++) {
+        for (const t of cells.get(iy * gridN + ix) ?? []) {
+          const slack = -BARY_EPS * (t.maxX - t.minX + t.maxY - t.minY) * lengthMm;
+          const da = aside(t.ax, t.ay), db = aside(t.bx, t.by), dc = aside(t.cx, t.cy);
+          if ((da > slack && db > slack && dc > slack) || (da < -slack && db < -slack && dc < -slack)) continue;
+          found.add(t);
+        }
+      }
+    }
+    return [...found].sort((p, q) => p.order - q.order);
+  };
+
+  const weights = (t: IndexedTinTri, p: Vec2): Weights => {
+    const u = ((p.x - t.ax) * (t.cy - t.ay) - (p.y - t.ay) * (t.cx - t.ax)) / t.det;
+    const v = ((t.bx - t.ax) * (p.y - t.ay) - (t.by - t.ay) * (p.x - t.ax)) / t.det;
+    return [u, v, 1 - u - v];
+  };
+
+  /** The part of the line over one triangle, whose edges give way by `edge`. */
+  const cutTriangle = (t: IndexedTinTri, atA: Weights, atB: Weights, lengthMm: number, edge: number): SurfaceProfilePiece | null => {
+    let from = 0;
+    let to = 1;
+    for (const [p, q] of [[atA[0], atB[0]], [atA[1], atB[1]], [atA[2], atB[2]]] as const) {
+      if (p < edge && q < edge) return null;
+      if (p < edge) from = Math.max(from, (edge - p) / (q - p));
+      else if (q < edge) to = Math.min(to, (edge - p) / (q - p));
+    }
+    if (from >= to) return null;
+    const low = Math.min(t.az, t.bz, t.cz);
+    const high = Math.max(t.az, t.bz, t.cz);
+    const zAt = (f: number): number =>
+      Math.max(low, Math.min(high, t.az + (atA[0] + f * (atB[0] - atA[0])) * (t.bz - t.az) + (atA[1] + f * (atB[1] - atA[1])) * (t.cz - t.az)));
+    return { fromMm: from * lengthMm, toMm: to * lengthMm, fromElevationMm: zAt(from), toElevationMm: zAt(to) };
+  };
+
   const bounds: SurfaceBoundsMm = { minX, minY, maxX, maxY };
   return {
     boundsMm: () => bounds,
+    facesIn(box) {
+      // Return each candidate once, in the same order as point evaluation.
+      const hits = new Set<IndexedTinTri>();
+      const ix1 = clampCell(Math.floor((box.maxX - minX) / cellW));
+      const iy1 = clampCell(Math.floor((box.maxY - minY) / cellH));
+      for (let iy = clampCell(Math.floor((box.minY - minY) / cellH)); iy <= iy1; iy++) {
+        for (let ix = clampCell(Math.floor((box.minX - minX) / cellW)); ix <= ix1; ix++) {
+          for (const t of cells.get(iy * gridN + ix) ?? []) {
+            if (t.minX <= box.maxX && t.maxX >= box.minX && t.minY <= box.maxY && t.maxY >= box.minY) hits.add(t);
+          }
+        }
+      }
+      return [...hits].sort((a, b) => a.order - b.order);
+    },
+    profileAlong: (a, b) => {
+      const lengthMm = Math.hypot(b.x - a.x, b.y - a.y);
+      // Neighbours meet at their shared edge. If both gave way there, every change of slope would read as conflicting ground.
+      const pieces: SurfaceProfilePiece[] = [];
+      const alongEdge: SurfaceProfilePiece[] = [];
+      for (const t of trianglesAlong(a, b)) {
+        const atA = weights(t, a);
+        const atB = weights(t, b);
+        const inside = cutTriangle(t, atA, atB, lengthMm, 0);
+        if (inside) pieces.push(inside);
+        const wide = cutTriangle(t, atA, atB, lengthMm, BARY_EPS);
+        if (wide && wide.toMm - wide.fromMm - (inside ? inside.toMm - inside.fromMm : 0) > SEAM_MM) alongEdge.push(wide);
+      }
+      for (const wide of alongEdge) pieces.push(...edgeStretches(wide, pieces));
+      return pieces;
+    },
     elevationAt: (xMm, yMm) => hitTriangle(xMm, yMm)?.zMm ?? null,
     slopeAt: (xMm, yMm): SurfaceSlope | null => {
       const hit = hitTriangle(xMm, yMm);
@@ -467,114 +624,18 @@ export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
   };
 }
 
-function boundaryEdges(pts: readonly PointMm[], faces: readonly TinFace[]): readonly [Vec2, Vec2][] {
-  const counts = new Map<string, { readonly a: number; readonly b: number; count: number }>();
-  const addEdge = (u: number, v: number) => {
-    const lo = Math.min(u, v);
-    const hi = Math.max(u, v);
-    const key = `${lo}:${hi}`;
-    const hit = counts.get(key);
-    if (hit) hit.count += 1;
-    else counts.set(key, { a: lo, b: hi, count: 1 });
-  };
-  for (const f of faces) {
-    addEdge(f.a, f.b);
-    addEdge(f.b, f.c);
-    addEdge(f.c, f.a);
-  }
-  const out: [Vec2, Vec2][] = [];
-  for (const e of counts.values()) {
-    if (e.count !== 1) continue;
-    const a = pts[e.a];
-    const b = pts[e.b];
-    if (a && b) out.push([{ x: a.x, y: a.y }, { x: b.x, y: b.y }]);
-  }
-  return out;
-}
-
-function contourSegments(pts: readonly PointMm[], faces: readonly TinFace[], zLevel: number): readonly [Vec2, Vec2][] {
-  const out: [Vec2, Vec2][] = [];
-  const interp = (p: PointMm, q: PointMm): Vec2 | null => {
-    const dp = p.z - zLevel;
-    const dq = q.z - zLevel;
-    if ((dp > 0 && dq > 0) || (dp < 0 && dq < 0)) return null;
-    const denom = q.z - p.z;
-    if (Math.abs(denom) < 1e-6) return null;
-    const t = (zLevel - p.z) / denom;
-    if (t < 0 || t > 1) return null;
-    return { x: p.x + t * (q.x - p.x), y: p.y + t * (q.y - p.y) };
-  };
-  for (const f of faces) {
-    const a = pts[f.a];
-    const b = pts[f.b];
-    const c = pts[f.c];
-    if (!a || !b || !c) continue;
-    const hits: Vec2[] = [];
-    for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
-      const h = interp(p, q);
-      if (h && !hits.some((prev) => Math.hypot(prev.x - h.x, prev.y - h.y) < 1e-3)) hits.push(h);
-    }
-    if (hits.length === 2 && hits[0] && hits[1]) out.push([hits[0], hits[1]]);
-  }
-  return out;
-}
-
-function gradingPlanGraphics(el: BimElement, discipline: string | undefined, lookingUp: boolean): readonly PlanGraphic[] | null {
+function gradingPlanGraphics(el: BimElement, ctx: PlanGraphicsContext): readonly PlanGraphic[] | null {
   // Draw site grading contours on civil/site/general plans only; keep architectural/structural/MEP sheets clean.
-  if (lookingUp) return [];
-  if (discipline !== undefined && discipline !== "civil" && discipline !== "site") return [];
+  if (ctx.lookingUp) return [];
+  if (ctx.discipline !== undefined && ctx.discipline !== "civil" && ctx.discipline !== "site") return [];
   const decoded = decodeGradingRecord(el);
   if (!decoded.ok) return null;
-  const surface = decoded.surface;
-  const pts = surfacePointsMm(surface);
-  const stats = gradingSurfaceStats(surface);
-  if (!stats) return null;
-
-  const isExisting = surface.role === "existing";
-  const graphics: PlanGraphic[] = [];
-  // Outer perimeter of the TIN
-  for (const [a, b] of boundaryEdges(pts, surface.faces)) {
-    graphics.push({
-      form: "line",
-      a,
-      b,
-      pen: isExisting ? "thin" : "medium",
-      ...(isExisting ? { dash: "dashed", tone: "halftone" as const } : {}),
-    });
-  }
-  // Exact triangle-plane elevation contours (1 ft interval for imperial surfaces, 0.5 m for metric)
-  const stepMm = surface.linearUnit === "ft" || surface.linearUnit === "in" ? 304.8 : 500;
-  const first = Math.ceil((stats.minElevationMm + 1) / stepMm) * stepMm;
-  const last = Math.floor((stats.maxElevationMm - 1) / stepMm) * stepMm;
-  const maxLines = 24;
-  let count = 0;
-  for (let z = first; z <= last + 1e-6 && count < maxLines; z += stepMm, count++) {
-    const segs = contourSegments(pts, surface.faces, z);
-    for (const [a, b] of segs) {
-      graphics.push({
-        form: "line",
-        a,
-        b,
-        pen: "thin",
-        ...(isExisting ? { dash: "dashed", tone: "halftone" as const } : {}),
-      });
-    }
-    const mid = segs[Math.floor(segs.length / 2)];
-    if (mid) {
-      const label = surface.linearUnit === "ft" || surface.linearUnit === "in"
-        ? `${isExisting ? "EG" : "FG"} ${(z / 304.8).toFixed(1)}'`
-        : `${isExisting ? "EG" : "FG"} ${(z / 1000).toFixed(2)}m`;
-      graphics.push({
-        form: "text",
-        at: { x: (mid[0].x + mid[1].x) / 2, y: (mid[0].y + mid[1].y) / 2 },
-        text: label,
-        heightMm: 1.7,
-        rotationDeg: 0,
-        anchor: "middle",
-      });
-    }
-  }
-  return graphics;
+  // Choose contour levels in the same frame used for the view's spot elevations.
+  const frame = civilViewElevationFrame(ctx.elements, ctx.viewHints?.civilSite);
+  return extractGradingContours(decoded.surface, {
+    ...(ctx.unitSystem !== undefined ? { units: ctx.unitSystem } : {}),
+    ...(frame.offsetMm !== 0 ? { elevationOffsetMm: frame.offsetMm } : {}),
+  });
 }
 
 function gradingBoundsOutline(el: BimElement): readonly Vec2[] | null {
@@ -619,6 +680,7 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
       { name: "role", form: "text", authored: true },
       { name: "linearUnit", form: "text", authored: true },
       { name: "sourceLinearUnit", form: "text", optional: true },
+      { name: "sourceNotice", form: "text", optional: true },
       { name: "points", form: "civil.tin_vertices", authored: true },
       { name: "faces", form: "civil.tin_faces", authored: true },
     ],
@@ -639,9 +701,9 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
   },
   pickShape: (el) => {
     const outline = gradingBoundsOutline(el);
-    return outline ? { form: "outline", points: outline } : null;
+    return outline ? { form: "outline", points: outline, background: true } : null;
   },
-  planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx.discipline, ctx.lookingUp),
+  planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx),
   solid: (el, ctx) => gradingSolid(el, ctx.elements, ctx.whole === true),
   surfaceQuery: (el) => gradingSurfaceQuery(el),
 };

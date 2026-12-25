@@ -1,4 +1,4 @@
-import { SERVICES_REGISTRY_FEATURE, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
+import { SERVICES_REGISTRY_FEATURE, type ServiceBranchDef, type ServiceOpenEndDef, type ServiceLineCodeDef, type ServiceRow } from "@permitzip/bim-kernel";
 
 /**
  * Plumbing and gas's service rows (round 12 P12 move handshake): what flows in
@@ -26,6 +26,27 @@ export const PLUMBING_SERVICE_ROWS: readonly ServiceRow[] = [
   { id: "indirect_waste", label: "Indirect waste", discipline: "plumbing", medium: "liquid", regime: "gravity", connector: "pipe", adapter: "plumbing", quantities: ["load.dfu"], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "IndirectWaste"), graphics: { colour: "#a1795a", pattern: "dashed" }, feature: SERVICES_REGISTRY_FEATURE, pipeFamily: "drainage", flowUnit: "DFU", solver: "dfu" },
 ];
 
+/**
+ * Specialty commercial/industrial process piping services contributed alongside
+ * the frozen Round-13 plumbing rows (`SERVICES_REGISTRY_FEATURE`, stand-in
+ * `"other"` on older peers).
+ */
+export const PLUMBING_PROCESS_SERVICE_ROWS: readonly ServiceRow[] = [
+  // Keep the existing bare ids first in both the extension point and the registry.
+  { id: "compressed_air", label: "Compressed air", discipline: "plumbing", medium: "gas", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("COMPRESSEDAIR"), graphics: { colour: "#00838f", pattern: "dash_dot" }, feature: SERVICES_REGISTRY_FEATURE, flowUnit: "" },
+  { id: "vacuum", label: "Vacuum", discipline: "plumbing", medium: "air", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("VACUUM"), graphics: { colour: "#6a1b9a", pattern: "dashed" }, feature: SERVICES_REGISTRY_FEATURE, flowUnit: "" },
+  { id: "process_water", label: "Process water", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "ProcessWater"), graphics: { colour: "#00695c", pattern: "dash_dot_dot" }, feature: SERVICES_REGISTRY_FEATURE, pipeFamily: "water", flowUnit: "GPM" },
+  { id: "plumbing_gas.force_main", label: "Sewage force main", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("SEWAGE"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#765444", pattern: "solid" }, flowUnit: "GPM" },
+  { id: "plumbing_gas.sump_discharge", label: "Pumped stormwater", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: ["load.gpm_fixed"], asSystem: true, asLoad: false, ifc: dist("STORMWATER"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#366392", pattern: "solid" }, flowUnit: "GPM" },
+  // Keep chemical feeds separate from potable water and from one another.
+  { id: "plumbing_gas.detergent", label: "Detergent", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "Detergent"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#9c5eaa", pattern: "dash_dot_dot" }, flowUnit: "GPM" },
+  { id: "plumbing_gas.rinse_agent", label: "Rinse agent", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "RinseAgent"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#5098b7", pattern: "dash_dot_dot" }, flowUnit: "GPM" },
+  { id: "plumbing_gas.diesel_supply", label: "Diesel supply", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "DieselSupply"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#8c6627", pattern: "dash_dot_dot" }, flowUnit: "GPM" },
+  { id: "plumbing_gas.diesel_return", label: "Diesel return", discipline: "plumbing", medium: "liquid", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "DieselReturn"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#a87854", pattern: "dash_dot_dot" }, flowUnit: "GPM" },
+  // A regulator spring case can breathe or relieve gas. It cannot share a drain vent or a gas supply.
+  { id: "plumbing_gas.regulator_vent", label: "Gas regulator vent", discipline: "plumbing", medium: "gas", regime: "pressure", connector: "pipe", quantities: [], asSystem: true, asLoad: false, ifc: dist("USERDEFINED", "GasRegulatorVent"), feature: SERVICES_REGISTRY_FEATURE, graphics: { colour: "#d9a800", pattern: "dashed" }, flowUnit: "" },
+];
+
 /** Default repeating inline schematic codes for plumbing and gas services. */
 export const PLUMBING_SERVICE_LINE_CODES: readonly ServiceLineCodeDef[] = [
   { id: "plumbing_gas.domestic_cold_water", serviceId: "domestic_cold_water", lineCode: "CW" },
@@ -37,6 +58,9 @@ export const PLUMBING_SERVICE_LINE_CODES: readonly ServiceLineCodeDef[] = [
   { id: "plumbing_gas.natural_gas", serviceId: "natural_gas", lineCode: "G" },
   { id: "plumbing_gas.grease_waste", serviceId: "grease_waste", lineCode: "GW" },
   { id: "plumbing_gas.indirect_waste", serviceId: "indirect_waste", lineCode: "IW" },
+  { id: "plumbing_gas.compressed_air", serviceId: "compressed_air", lineCode: "CA" },
+  { id: "plumbing_gas.vacuum", serviceId: "vacuum", lineCode: "VAC" },
+  { id: "plumbing_gas.process_water", serviceId: "process_water", lineCode: "PW" },
 ];
 
 /**
@@ -60,3 +84,21 @@ export const PLUMBING_SERVICE_SOLVERS: Readonly<Record<string, string>> = {
 export function serviceSolverOf(serviceId: string): string | undefined {
   return PLUMBING_SERVICE_SOLVERS[serviceId] ?? PLUMBING_SERVICE_ROWS.find((r) => r.id === serviceId)?.solver;
 }
+
+/**
+ * A vent pipe may take off the drain it relieves: the vent leaves a fixture
+ * drain or stack through a fitting on that drain (an individual vent off a
+ * trap arm, an air admittance valve's riser). Drains never branch off vents.
+ */
+export const PLUMBING_SERVICE_BRANCHES: readonly ServiceBranchDef[] = [
+  // A return tees off the hot supply. Each side keeps its own flow and sizing calculation.
+  { id: "plumbing_gas.domestic_hot_water_return", serviceId: "domestic_hot_water_return", branchesFrom: ["domestic_hot_water"], continuesFrom: "takeoff_only" },
+  // A vent continues end to end only from the top of a stack (a stack vent), never from a drain's low or level end.
+  { id: "plumbing_gas.vent", serviceId: "vent", branchesFrom: ["sanitary", "grease_waste", "indirect_waste"], continuesFrom: "upright_top" },
+];
+
+/** Open discharge is a design intent only. Measured receptor and air-gap checks remain independent. */
+export const INDIRECT_DISCHARGE_SERVICES: readonly ServiceOpenEndDef[] = [
+  { id: "plumbing_gas.indirect_waste", serviceId: "indirect_waste" },
+  { id: "plumbing_gas.condensate", serviceId: "condensate" },
+];

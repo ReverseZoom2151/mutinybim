@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
-import { catalogElementId, connectionTypeOf } from "../catalog/model";
+import { catalogElementId, connectionTypeOf, loadTemplateOf } from "../catalog/model";
 import type { ServiceCatalogElement } from "../catalog/types";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "../command-core";
 import { sourceTradeOf } from "../connections/model";
@@ -16,11 +16,13 @@ import { BUILTIN_LOAD_SERVICE_IDS } from "../services/builtin";
 // Load and system writes are checked against the service registry in every command's finish (registers the edit hook).
 import "../services/write-gate";
 import { draftElements } from "../store";
-import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
+import { MARK_MAX_LENGTH, asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import { loadPointFingerprint } from "./fingerprint";
 import { hostPorts, loadPointAt, loadPointId, loadPointLabel, loadPointQuantities, loadPointsOfPart, loadPointTotals } from "./model";
+import { refuseReplacedLoad } from "./save-check";
 import { loadPointSystemFit } from "./system-fit";
 import type { LoadPointElement } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Load edits: the one path the Properties panel, the "Place load point"
@@ -39,8 +41,8 @@ import type { LoadPointElement } from "./types";
  * `loadId`, with `loadPointId` accepted as its old name for one release.
  */
 
-const id = z.string().trim().min(1).max(200);
-const mark = z.string().trim().max(40);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
+const mark = z.string().trim().max(MARK_MAX_LENGTH);
 const designator = z.string().trim().max(20);
 const port = z.string().trim().min(1).max(40);
 
@@ -51,7 +53,9 @@ const placement = z.object({
   port,
   /** A connection type in the project catalog, or a starter one ("WC-FT"), which is added with it. "" for a point with only its own values. */
   connectionType: designator.optional(),
-  /** Values that differ from the connection type's. */
+  /** Optional `load_template` catalog key whose rolled-up quantities this point tracks live. */
+  templateKey: z.string().trim().min(1).max(40).optional(),
+  /** Values that differ from the connection type's or template's. */
   values: quantityBagSchema.optional(),
   mark: mark.optional(),
   schematic: z.boolean().optional(),
@@ -85,6 +89,8 @@ const lifecycle = {
   /** The source before anything is drawn: WH-1, the gas meter, panel P1, the grease interceptor. */
   servedBy: id.optional(),
   source: loadSource.optional(),
+  /** Optional `load_template` catalog key whose rolled-up quantities this load tracks live. */
+  templateKey: z.string().trim().min(1).max(40).optional(),
   future: z.boolean().optional(),
 };
 
@@ -124,6 +130,10 @@ export const loadPointCommandSchemas = [
     ...lifecycle,
     /** Drop the named source (servedBy) so the load is unassigned again. */
     clearServedBy: z.boolean().optional(),
+    /** Drop the linked load template (`templateKey`) so only the point's own connectionType/values apply. */
+    clearTemplateKey: z.boolean().optional(),
+    /** Replace a load that a save check keeps (an EnergyPlus or typed room load, when this one is a quick estimate). */
+    replaceSavedLoads: z.boolean().optional(),
   }),
   /** `loadPointId` takes any load id (`lp:` or generated). */
   z.object({ type: z.literal("attach_part_to_load_point"), loadPointId: id, partId: id }),
@@ -265,12 +275,24 @@ function openEnd(e: Edit, p: { readonly hostId: string; readonly port: string },
   return host;
 }
 
+function resolveTemplateKey(e: Edit, raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const k = raw.trim();
+  if (k === "") return undefined;
+  const id = catalogElementId("load_template", k);
+  e.reader.find(id);
+  const tpl = loadTemplateOf(e.working, k);
+  if (!tpl) refuse("element_not_found", `There is no load template "${k}" in this project; save the load template first`, [id]);
+  return tpl.key;
+}
+
 function newPoint(e: Edit, p: Placement, values: QuantityBag | undefined): LoadPointElement {
   const host = openEnd(e, p);
   const lpId = loadPointId(host.id, p.port);
   // The id this end would have had before Oct 2026 may still name a load that moved elsewhere: give the new one the next free id.
   const freeId = e.working[lpId] ? nextFreeId(e, lpId) : lpId;
   const connectionType = resolveConnectionType(e, p.connectionType);
+  const templateKey = resolveTemplateKey(e, p.templateKey);
   return {
     id: freeId,
     kind: "load_point",
@@ -281,6 +303,7 @@ function newPoint(e: Edit, p: Placement, values: QuantityBag | undefined): LoadP
     host: { elementId: host.id, port: p.port },
     connectionType,
     values: values ?? {},
+    ...(templateKey ? { templateKey } : {}),
     ...(p.mark ? { mark: p.mark } : {}),
     ...(p.schematic ? { schematic: true } : {}),
     ...(p.note ? { note: p.note } : {}),
@@ -369,9 +392,10 @@ function checkBasis(spec: { readonly basis?: LoadSpec["basis"]; readonly rates?:
   if (spec.count !== undefined && spec.basis !== "count") refuse("invalid_value", `${label}: count is for basis "count" (n × the connection type's values)`);
 }
 
-function lifecycleFields(e: Edit, spec: Pick<LoadSpec, "service" | "basis" | "rates" | "count" | "servedBy" | "source" | "future">): Partial<LoadRecord> {
+function lifecycleFields(e: Edit, spec: Pick<LoadSpec, "service" | "basis" | "rates" | "count" | "servedBy" | "source" | "templateKey" | "future">): Partial<LoadRecord> {
   const rates: readonly DensityRate[] | undefined = spec.rates?.map((r) => ({ key: r.key, per: r.per, value: r.value }));
   const source: LoadSource | undefined = spec.source ? { kind: spec.source.kind, ref: spec.source.ref } : undefined;
+  const templateKey = resolveTemplateKey(e, spec.templateKey);
   return {
     ...(spec.service ? { service: spec.service } : {}),
     ...(spec.basis && spec.basis !== "lump" ? { basis: spec.basis } : {}),
@@ -379,6 +403,7 @@ function lifecycleFields(e: Edit, spec: Pick<LoadSpec, "service" | "basis" | "ra
     ...(spec.count !== undefined ? { count: spec.count } : {}),
     ...(spec.servedBy ? { servedBy: checkSource(e, spec.servedBy) } : {}),
     ...(source ? { source } : {}),
+    ...(templateKey ? { templateKey } : {}),
     ...(spec.future ? { future: true } : {}),
   };
 }
@@ -450,6 +475,7 @@ function createLoads(model: ModelState, command: Extract<LoadPointCommand, { typ
     if (seen.has(spec.id)) refuse("invalid_value", `${spec.id} is given twice; one id per load`);
     seen.add(spec.id);
     const lp = newLoad(e, spec, spec.values);
+    refuseReplacedLoad(model.elements, lp, false);
     put(e, lp);
     made.push(lp.id);
   }
@@ -487,13 +513,14 @@ function edit(model: ModelState, command: Extract<LoadPointCommand, { type: "edi
   } else targets = [requireLoadPoint(e, loadIdOf(command))];
   const connectionType = command.connectionType !== undefined ? resolveConnectionType(e, command.connectionType) : undefined;
   if (command.servedBy && command.clearServedBy) refuse("invalid_value", "Name a source (servedBy) or clear it (clearServedBy), not both");
+  if (command.templateKey && command.clearTemplateKey) refuse("invalid_value", "Name a load template (templateKey) or clear it (clearTemplateKey), not both");
   const life = lifecycleFields(e, command);
   const changed: ElementId[] = [];
   for (const lp of targets) {
     let values = command.reset ? dropKeys(lp.values, command.reset) : lp.values;
     if (command.values) values = mergeBags(values, command.values);
     const basis = command.basis ?? lp.basis;
-    if ((command.basis !== undefined || command.rates !== undefined || command.count !== undefined) && command.basis !== "lump") checkBasis({ basis, rates: command.rates ?? lp.rates, count: command.count ?? lp.count }, loadAnchorOf(lp), lp.mark || lp.connectionType || lp.id);
+    if ((command.basis !== undefined || command.rates !== undefined || command.count !== undefined) && command.basis !== "lump") checkBasis({ basis, rates: command.rates ?? lp.rates, count: command.count ?? lp.count }, loadAnchorOf(lp), lp.mark || lp.templateKey || lp.connectionType || lp.id);
     const merged: LoadRecord = {
       ...lp,
       ...(connectionType !== undefined ? { connectionType } : {}),
@@ -504,9 +531,12 @@ function edit(model: ModelState, command: Extract<LoadPointCommand, { type: "edi
       ...life,
     };
     const { servedBy: _cleared, ...unserved } = merged;
-    const lumped = command.basis === "lump" ? asLump(command.clearServedBy ? unserved : merged) : command.clearServedBy ? unserved : merged;
-    const next = lumped;
+    const afterServed = command.clearServedBy ? unserved : merged;
+    const { templateKey: _clearedTpl, ...untemplated } = afterServed;
+    const afterTemplate = command.clearTemplateKey ? untemplated : afterServed;
+    const next = command.basis === "lump" ? asLump(afterTemplate) : afterTemplate;
     if (loadPointFingerprint(next) === loadPointFingerprint(lp)) continue;
+    if ((command.source !== undefined || command.basis !== undefined) && !command.replaceSavedLoads) refuseReplacedLoad(model.elements, next, true);
     put(e, next);
     changed.push(lp.id);
     // An attached fixture names the same connection type: one record, two views.

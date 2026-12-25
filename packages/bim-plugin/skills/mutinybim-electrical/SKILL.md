@@ -1,12 +1,13 @@
 ---
 name: mutinybim-electrical
-description: "MutinyBIM pack for electrical design: panels and their schedules, circuits and feeders, rebalancing, connection and feeder types, room circuit templates, receptacle proposals by code spacing, service layout, and live one-line, electrical riser and plumbing riser diagrams. Use with the mutinybim core. Trigger on: panel, circuit, feeder, breaker, load, receptacle, service size, one-line diagram, riser diagram, plumbing riser."
+description: "DEPRECATED legacy MCP pack — use the core mutinybim MCP server (/mcp) + @permitzip/bim-script instead. MutinyBIM pack for electrical design: panels and their schedules, circuits and feeders, rebalancing, connection and feeder types, room circuit templates, receptacle proposals by code spacing, service layout, and live one-line, electrical riser and plumbing riser diagrams. Use with the mutinybim core. Trigger on: panel, circuit, feeder, breaker, load, receptacle, service size, one-line diagram, riser diagram, plumbing riser."
 license: Apache-2.0
-compatibility: "Needs the mutinybim MCP server with the electrical family turned on (bim_enable_pack, --packs electrical, or /packs/electrical/mcp under the MutinyBIM base)."
+compatibility: "DEPRECATED legacy MCP family — prefer the core mutinybim MCP server (/mcp) + @permitzip/bim-script. Needs the mutinybim MCP server with the electrical family turned on (bim_enable_pack, --packs electrical, or /packs/electrical/mcp under the MutinyBIM base)."
 metadata:
   pack: "electrical"
   mcp-server: "mutinybim"
   family: "electrical"
+  deprecated: "true"
   token-cap: "9300"
   tools: "bim_electrical_report bim_read_panel bim_electrical_catalog bim_propose_links_from_text bim_preview_circuit_edit bim_create_circuit bim_edit_circuit bim_add_to_circuit bim_remove_from_circuit bim_feed_panel bim_rebalance_panel bim_save_electrical_type bim_apply_circuit_template bim_preview_one_line bim_layout_one_line bim_propose_receptacles bim_accept_receptacles bim_place_service_layout"
 ---
@@ -184,11 +185,15 @@ source but nothing feeds it ("says MDP but nothing feeds it"): feed it with
 
 ## Schedules and live tags
 
-Electrical schedules are schedule views whose every value is read from the
-model when the sheet is drawn: circuits, breakers, loads, per-phase kVA,
-demand, "Supply from". **Never type a load or a circuit into a schedule or a
-note**; change the model (circuits above, `bim_set_parameters` for a load) and
-every schedule and tag follows in the same revision.
+Electrical schedules and one-line diagrams are live views read from the model
+when the sheet is drawn: circuits, breakers, loads, per-phase kVA, demand,
+"Supply from", and available fault current. **Never type a load or a circuit
+into a schedule or a note, and never replace a native `one_line` diagram or
+native `panel` / `switchboard` form schedule with a static `detail` drafting
+view or floating text** (even when asked for custom styling — keep the native
+live view intact unless the person explicitly asks to remove it); change the
+model (circuits above, `bim_set_parameters` for a load) and every schedule,
+diagram and tag follows in the same revision.
 
 Making, changing and reading them is the `mutinybim-schedules` pack
 (activate it): `bim_schedule_define` with `form: { kind, panel, template_name,
@@ -451,7 +456,9 @@ Point-to-point fault current is a preview calc (`elec.fault_current_p2p` through
 
 <!-- tools: rendered from the catalogue by `npm run build:files`; edit the catalogue, not this list -->
 
-## Tools in this family
+## Tools in this legacy family (deprecated)
+
+> **Deprecated:** Non-core MCP servers (`/packs/<family>/mcp`) and legacy tool packs are deprecated in favor of the core `mutinybim` MCP server (`/mcp`) + `@permitzip/bim-script`.
 
 | Tool |
 | --- |

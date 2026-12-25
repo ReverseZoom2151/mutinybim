@@ -5,7 +5,7 @@ import type { ModelState } from '@permitzip/bim-kernel'
 import { activeLintRules, DEFAULT_LINT_CONFIG, LintEngine, type Finding, type LintConfig, type LinkedModelIndex } from '@permitzip/bim-lint'
 import type { EditorDataAnswer, EditorDataHost } from '@permitzip/bim-editor-host'
 import { useOptionalEditorHost } from '@permitzip/bim-editor/host'
-import { EditorServiceUnavailableError, unavailableWords } from '@permitzip/bim-editor/host/unavailable'
+import { EditorServiceUnavailableError } from '@permitzip/bim-editor/host/unavailable'
 import { requireAddOns } from '../../contracts/building-model/add-ons'
 
 /**
@@ -44,6 +44,10 @@ export type CoordinationState =
       readonly linkedCount: number
       readonly linkedNote: string | null
       readonly notAvailable: ReadonlyArray<{ readonly rule: string; readonly reason: string | null }>
+      readonly availableRuleCount: number
+      /** What rules ran on but couldn't judge, in words. */
+      readonly partlyChecked: ReadonlyArray<{ readonly rule: string; readonly count: number; readonly message: string }>
+      readonly modelId: string
       readonly revision: number
     }
 
@@ -66,13 +70,23 @@ async function readJson<T>(res: EditorDataAnswer, what: string): Promise<T> {
 
 const COORDINATION = 'Coordination (lint settings, accepted findings and linked models)'
 
+// Standalone editors have the model and engine but no project coordination service.
+// Never treat a failed server read as a local check or imply that linked data was read.
+const LOCAL_CHECKS: ServerState = {
+  settings: DEFAULT_LINT_CONFIG, acceptances: [], linked: [], projectName: null,
+  linkedNote: 'Local checks only. Linked models and saved acceptances are unavailable.',
+}
+
 export function useCoordinationFrom(port: EditorDataHost['coordination'], projectId: string, modelId: string, model: ModelState | null) {
   const capabilities = useOptionalEditorHost()?.capabilities ?? null
-  const [server, setServer] = useState<ServerState | null>(null)
+  const [remote, setServer] = useState<ServerState | null>(null)
+  const server = port ? remote : LOCAL_CHECKS
   const [state, setState] = useState<CoordinationState>({ status: 'loading', message: 'Loading coordination settings and linked models (the first time a linked model is read takes a few seconds)…' })
-  const [config, setConfig] = useState<LintConfig | null>(null)
+  const [chosen, setConfig] = useState<LintConfig | null>(null)
+  const config = chosen ?? server?.settings ?? DEFAULT_LINT_CONFIG
   const engineRef = useRef<{ engine: LintEngine; linked: readonly LinkedModelIndex[] } | null>(null)
   const [reload, setReload] = useState(0)
+  const localRetry = port ? 0 : reload
 
   useEffect(() => {
     if (!port) return
@@ -95,7 +109,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
   }, [port, projectId, modelId, reload])
 
   useEffect(() => {
-    if (!server || !model || !config) return
+    if (!server || !model) return
     let cancelled = false
     // A tick first so the loading state paints before the check runs.
     const timer = setTimeout(() => {
@@ -103,7 +117,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
       try {
         const acceptedIds = new Set(server.acceptances.map((a) => a.findingId))
         // The rules of the add-ons this model pins (and this deployment has) run with the built-in ones.
-        const { all, notAvailable } = requireAddOns().host.withPinnedPacks(model, () => {
+        const { all, availability } = requireAddOns().host.withPinnedPacks(model, () => {
           let held = engineRef.current
           if (!held || held.linked !== server.linked) {
             held = { engine: new LintEngine(), linked: server.linked }
@@ -114,7 +128,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
           }
           return {
             all: held.engine.check({ config, accepted: acceptedIds, includeAccepted: true, projectName: server.projectName }),
-            notAvailable: held.engine.availability(config).filter((r) => !r.available).map((r) => ({ rule: r.rule, reason: r.reason })),
+            availability: held.engine.availability(config),
           }
         })
         const byId = new Map(server.acceptances.map((a) => [a.findingId, a]))
@@ -130,7 +144,10 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
           settings: config,
           linkedCount: server.linked.length,
           linkedNote: server.linkedNote,
-          notAvailable,
+          notAvailable: availability.filter((r) => !r.available).map(({ rule, reason }) => ({ rule, reason })),
+          availableRuleCount: availability.filter((r) => r.available).length,
+          partlyChecked: availability.flatMap(({ notChecked }) => (notChecked ? [{ rule: notChecked.rule, count: notChecked.count, message: notChecked.message }] : [])),
+          modelId: model.modelId,
           revision: model.revision,
         })
       } catch (err) {
@@ -142,7 +159,7 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
       cancelled = true
       clearTimeout(timer)
     }
-  }, [server, model, config])
+  }, [server, model, config, localRetry])
 
   const post = useCallback(
     async (body: Record<string, unknown>) => {
@@ -182,6 +199,6 @@ export function useCoordinationFrom(port: EditorDataHost['coordination'], projec
     setReload((n) => n + 1)
   }, [])
 
-  const shown: CoordinationState = port ? state : { status: 'error', message: unavailableWords(COORDINATION, capabilities) }
-  return { state: shown, config: config ?? DEFAULT_LINT_CONFIG, setConfig, accept, retract, saveSettings, retry }
+  const currentIndex = useCallback(() => engineRef.current?.engine, [])
+  return { state, config, currentIndex, localOnly: !port, setConfig, accept, retract, saveSettings, retry }
 }

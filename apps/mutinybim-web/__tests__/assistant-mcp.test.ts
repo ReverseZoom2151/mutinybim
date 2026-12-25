@@ -8,20 +8,30 @@
  * change asking the person (in the assistant, or on the approvals page),
  * and a model shared view-only staying view-only.
  */
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { CORE_TOOLS, CORE_TOOL_BUDGET, PACK_CONTROL_TOOL, toolFamily } from "@permitzip/bim-mcp";
+import { AgentSession } from "@permitzip/bim-sync";
+import { WebSocket } from "ws";
+import { createUploads } from "../src/uploads";
+import { ifcReferences, placement, withIfcVersion } from "../src/ifc-references";
+import { managedFiles } from "../src/managed-files";
+import { webRest } from "../src/db-supabase";
+import type { Fetch } from "../src/oauth";
+import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { createApp, type App } from "../src/app";
+import { createLocalWebStorage } from "../src/web-storage";
 import { approvalTitle } from "../src/assistant-approvals";
 import { checkAuthorize, redirectUriMatches } from "../src/assistant-auth";
 import { HOSTED_PROJECT_ID } from "../src/assistant-tools";
 import type { WebConfig } from "../src/config";
-import { openDb } from "../src/db";
+import { openDb, type ShareRole } from "../src/db";
 import { DatabaseSync } from "node:sqlite";
 import { shareByInvitation } from "../__fixtures__/invitation";
 import { seedTeamShare } from "../__fixtures__/team-share";
@@ -76,10 +86,10 @@ function pkce(): { verifier: string; challenge: string } {
 }
 
 /** The whole sign-in an assistant does: register, the person allows, the code for tokens. */
-async function signInAssistant(cookie: string, resource = `${base}/mcp`): Promise<{ clientId: string; access: string; refresh: string; consentHtml: string }> {
+async function signInAssistant(cookie: string, resource = `${base}/mcp`, scope = "models"): Promise<{ clientId: string; access: string; refresh: string; consentHtml: string }> {
   const registered = (await (await register()).json()) as { client_id: string };
   const { verifier, challenge } = pkce();
-  const params = new URLSearchParams({ response_type: "code", client_id: registered.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state: "s-1", scope: "models", resource });
+  const params = new URLSearchParams({ response_type: "code", client_id: registered.client_id, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: "S256", state: "s-1", scope, resource });
   const consent = await fetch(`${base}/oauth/authorize?${params}`, { headers: { cookie } });
   expect(consent.status).toBe(200);
   const consentHtml = await consent.text();
@@ -222,6 +232,92 @@ test("tokens: refresh rotates, a reused refresh token ends the sign-in, and sign
   expect((await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${second.access}`, "content-type": "application/json" }, body: "{}" })).status).toBe(401);
 });
 
+test("records that don't answer in time end a tool call in words, not the site's error page", async () => {
+  const cookie = await signUp("late-records@example.test", "Late records");
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access);
+  const late = () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  const grants = jest.spyOn(app!.db, "assistantGrantByAccess").mockImplementation(late);
+
+  const ended = await client.callTool({ name: "bim_script_reference", arguments: {} });
+  expect(ended.isError).toBe(true);
+  expect(textOf(ended)).toBe("The server's records didn't answer in time, so this call wasn't run and nothing changed. Send it again.");
+  grants.mockRestore();
+  // The same call again, in the same session, is answered.
+  expect((await client.callTool({ name: "bim_script_reference", arguments: {} })).isError).not.toBe(true);
+
+  // Any other message gets a plain protocol error it can try again after.
+  jest.spyOn(app!.db, "assistantGrantByAccess").mockImplementationOnce(late);
+  const start = await fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }) });
+  expect(start.status).toBe(503);
+  expect(start.headers.get("retry-after")).toBe("2");
+  expect(await start.json()).toMatchObject({ jsonrpc: "2.0", error: { code: -32000, message: "The server's records didn't answer in time, so this request wasn't run and nothing changed. Send it again." } });
+  await client.close();
+}, 60_000);
+
+test("a message the tool server already has is never said not to have run", async () => {
+  const cookie = await signUp("handed-over@example.test", "Handed over");
+  const { access } = await signInAssistant(cookie);
+  const send = (body: unknown, session?: string) => fetch(`${base}/mcp`, { method: "POST", headers: { authorization: `Bearer ${access}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(session ? { "mcp-session-id": session } : {}) }, body: JSON.stringify(body) });
+  const start = { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "1" } } };
+  const late = () => Promise.reject(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+  jest.spyOn(console, "error").mockImplementation(() => {});
+  const opened = await send(start);
+  const session = opened.headers.get("mcp-session-id") ?? "";
+  expect(session).not.toBe("");
+  await opened.text();
+
+  // Several calls in one message, then a person's answer to an approval box: it has an id but names no method.
+  for (const body of [[{ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "bim_script_reference", arguments: {} } }], { jsonrpc: "2.0", id: 3, result: { action: "accept" } }]) {
+    const handled = jest.spyOn(WebStandardStreamableHTTPServerTransport.prototype, "handleRequest").mockImplementationOnce(late);
+    const answer = await send(body, session);
+    expect(handled).toHaveBeenCalled();
+    expect(answer.status).toBe(500);
+    expect(await answer.text()).not.toContain("wasn't run");
+    handled.mockRestore();
+  }
+  // A session that started, but whose record wasn't saved.
+  const saved = jest.spyOn(app!.db, "saveAssistantSession").mockImplementationOnce(late);
+  const unsaved = await send(start);
+  expect(saved).toHaveBeenCalled();
+  expect(await unsaved.text()).not.toContain("wasn't run");
+}, 60_000);
+
+test("shutdown drains a running MCP tool after its response stream disconnects", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const { access } = await signInAssistant(cookie);
+  const client = await connect(access);
+  const current = app!;
+  const events: string[] = [];
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const close = current.db.close.bind(current.db);
+  jest.spyOn(current.db, "close").mockImplementation(async () => { events.push("records"); await close(); });
+  jest.spyOn(current.db, "modelsOf").mockImplementationOnce(async () => {
+    entered.resolve();
+    await release.promise;
+    events.push("tool");
+    return [];
+  });
+  const pending = client.callTool({ name: "bim_model_summary", arguments: { model_id: "list" } }).catch(() => null);
+  try {
+    await entered.promise;
+    const closed = new Promise<void>((resolve) => current.server.once("close", resolve));
+    const done = current.close();
+    app = null;
+    await closed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release.resolve();
+    await done;
+    expect(events).toEqual(["tool", "records"]);
+  } finally {
+    release.resolve();
+    await client.close();
+    await pending;
+  }
+});
+
 test("/mcp lists only the core (ten at most); /packs/<family>/mcp adds that family", async () => {
   const cookie = await signUp("sam@example.com", "Sam Example");
   const { access } = await signInAssistant(cookie);
@@ -267,15 +363,20 @@ test("every change asks first: the assistant's own box, or the approvals page; a
   expect(await levels()).toBe(2);
   await hasty.close();
 
+  // A declined edit still has a history link. Only a waiting edit has an approval form.
+  const waitingEdit = async () => (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+  expect(await waitingEdit()).toBeUndefined();
+
   // No approval box: the change waits on the approvals page; approving it there lands it.
   const plain = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
   const call = plain.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 3", elevation_ft: 24 } });
   let approvalId: string | undefined;
   for (let i = 0; i < 40 && !approvalId; i += 1) {
     await new Promise((r) => setTimeout(r, 50));
-    approvalId = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    approvalId = await waitingEdit();
   }
   expect(approvalId).toBeTruthy();
+  expect(approvalId).not.toBe(hastyId);
   const answered = await post(`/approvals/${approvalId}`, { decision: "approve" }, cookie);
   expect(answered.status).toBe(200);
   expect(textOf(await call)).toContain('"saved"');
@@ -291,6 +392,66 @@ test("every change asks first: the assistant's own box, or the approvals page; a
   expect(page).toContain("Approved and applied");
   expect(await levels()).toBe(4);
   await plain.close();
+}, 30_000);
+
+test.each([false, true])("a change approved as the call stops waiting respects the originating grant (revoked: %s)", async revoked => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(cookie, "Sample Warehouse");
+  const { access } = await signInAssistant(cookie);
+  const levels = async () => Object.values((await app?.models.head(modelId))?.elements ?? {}).filter((e) => e.kind === "level").length;
+  const plain = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
+  const call = plain.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 2", elevation_ft: 12 } });
+  let id: string | undefined;
+  for (let i = 0; i < 40 && !id; i += 1) {
+    await new Promise((r) => setTimeout(r, 50));
+    id = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+  }
+  // A hosted account database answers over the network: hold its answer to the approval until the call has given up.
+  const db = app!.db;
+  const write = db.updateAssistantApproval.bind(db);
+  const recorded = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  jest.spyOn(db, "updateAssistantApproval").mockImplementationOnce(async (...args) => {
+    const saved = await write(...args);
+    recorded.resolve();
+    await answer.promise;
+    return saved;
+  });
+  const approved = post(`/approvals/${id}`, { decision: "approve" }, cookie);
+  await recorded.promise;
+  expect(textOf(await call)).toContain("awaiting_approval");
+  if (revoked) {
+    await fetch(`${base}/oauth/revoke`, { method: "POST", body: new URLSearchParams({ token: access }) });
+    await signInAssistant(cookie); // A new connection under the same name cannot inherit the old request.
+  }
+  answer.resolve();
+  const words = revoked ? "disconnected" : "Approved and applied";
+  expect(await (await approved).text()).toContain(words);
+  expect(await (await fetch(`${base}/approvals/${id}`, { headers: { cookie } })).text()).toContain(words);
+  expect(await levels()).toBe(revoked ? 1 : 2);
+  await plain.close();
+}, 30_000);
+
+test("a direct edit rechecks the assistant grant when the page answers a waiting call", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const modelId = await makeModel(cookie, "Sample Warehouse");
+  const { access } = await signInAssistant(cookie);
+  const user = await app!.db.userByEmail("sam@example.com");
+  const client = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
+  try {
+    const call = client.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: modelId, name: "Level 2", elevation_ft: 12 } });
+    let id: string | undefined;
+    for (let i = 0; i < 40 && !id; i++) {
+      await new Promise(r => setTimeout(r, 50));
+      id = (await (await fetch(`${base}/approvals`, { headers: { cookie } })).text()).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    }
+    expect(id).toBeTruthy();
+    await app!.db.deleteAssistantGrantsOf(user!.id);
+    await post(`/approvals/${id}`, { decision: "approve" }, cookie);
+    const result = await call;
+    expect(textOf(result)).toContain("disconnected");
+    expect(Object.values((await app!.models.head(modelId)).elements).filter(e => e.kind === "level")).toHaveLength(1);
+  } finally { await client.close(); }
 }, 30_000);
 
 test("a waiting change shows on every signed-in page and to the editor, only to its person, and reads Applied once it landed", async () => {
@@ -364,6 +525,7 @@ test("a waiting change shows on every signed-in page and to the editor, only to 
 test("an approval's title names the model and what changes, never the model's id", () => {
   const modelId = "m-0123456789abcdef0123";
   expect(approvalTitle({ summary: `land "Mechanical: supply ductwork" in model ${modelId} as one undo step: 319 new, 0 changed, 0 deleted`, modelId, modelName: "Sample Project" })).toBe("Mechanical: supply ductwork — 319 new, 0 changed, 0 deleted, in “Sample Project”");
+  expect(approvalTitle({ summary: `land "Mechanical: supply ductwork" (the agent's description) in model ${modelId} as one undo step: 319 new, 0 changed, 0 deleted`, modelId, modelName: "Sample Project" })).toBe("Mechanical: supply ductwork — 319 new, 0 changed, 0 deleted, in “Sample Project”");
   expect(approvalTitle({ summary: `make the edit "create_level" in model ${modelId}`, modelId, modelName: "Sample Project" })).toBe("Make the edit \"create_level\" in “Sample Project”");
   expect(approvalTitle({ summary: "save 2 part types (Fan, Coil) and the script version to the library", modelId: "", modelName: "your script library" })).toBe("Save 2 part types (Fan, Coil) and the script version to the library");
 });
@@ -395,6 +557,325 @@ test("an assistant lists East plant once and reads its new role in the same sess
     expect(await app.db.transfers.respond("open-offer", beaId, "accept", 5)).toMatchObject({ state: "accepted" });
   } finally { await client.close(); }
 }, 30_000);
+
+test("two teams, an overlapping member and an invited reviewer keep their exact hosted model and history scope as grants change", async () => {
+  if (!app) throw new Error("Missing test app");
+  const db = app.db;
+  async function person(name: string) {
+    const email = `${name.toLowerCase().replaceAll(" ", "-")}@example.test`;
+    const cookie = await signUp(email, name);
+    const user = await db.userByEmail(email);
+    if (!user) throw new Error(`Missing fixture account: ${name}`);
+    return { name, email, cookie, id: user.id };
+  }
+  const owner = await person("Model Owner");
+  const northMember = await person("North Member");
+  const southMember = await person("South Member");
+  const both = await person("Both Teams");
+  const guest = await person("Guest Reviewer");
+  const north = { id: await makeModel(owner.cookie, "North plant matrix"), name: "North plant matrix", datum: "North archive datum", added: "North after issue", version: "North issued history" };
+  const south = { id: await makeModel(owner.cookie, "South plant matrix"), name: "South plant matrix", datum: "South archive datum", added: "South after issue", version: "South issued history" };
+  const levelId = "matrix-datum"; // Deliberately the same element id on both models.
+  const addedId = "matrix-after-issue";
+  const sqlitePath = path.join(dataDir, "accounts.sqlite");
+  seedTeamShare(sqlitePath, { id: "north-team", name: "North engineering", ownerId: owner.id, memberId: northMember.id, modelId: north.id, role: "edit" });
+  seedTeamShare(sqlitePath, { id: "south-team", name: "South engineering", ownerId: owner.id, memberId: southMember.id, modelId: south.id, role: "view" });
+  // There are no team-management forms yet. Team fixtures seed the real roster and share tables.
+  const sqlite = new DatabaseSync(sqlitePath);
+  try {
+    const addMember = sqlite.prepare("INSERT INTO team_members(team_id, user_id, role, added_by, created_at) VALUES (?, ?, 'member', ?, ?)");
+    for (const teamId of ["north-team", "south-team"]) addMember.run(teamId, both.id, owner.id, new Date().toISOString());
+  } finally { sqlite.close(); }
+  for (const reviewer of [both, guest]) {
+    await shareByInvitation(base, dataDir, { owner: owner.cookie, recipient: reviewer.cookie, modelId: north.id, email: reviewer.email, role: "view" });
+  }
+
+  const sessions: AgentSession[] = [];
+  const assistants: Client[] = [];
+  async function editor(user: typeof owner, id: string) {
+    const session = await AgentSession.open({
+      url: `${base.replace(/^http/, "ws")}/sync`, token: "local", modelId: id,
+      actor: { id: user.id, name: user.name, kind: "human" }, timeoutMs: 4_000,
+      // Unlike API key attachment, this uses the same authenticated session cookie as an editor tab.
+      socketFactory: (url, handlers) => {
+        const ws = new WebSocket(url, { headers: { cookie: user.cookie } });
+        ws.on("open", handlers.onOpen);
+        ws.on("message", (data) => handlers.onMessage(data.toString()));
+        ws.on("close", (_code, reason) => handlers.onClose(reason.toString()));
+        ws.on("error", (error) => handlers.onClose(error.message));
+        return ws;
+      },
+    });
+    sessions.push(session);
+    return session;
+  }
+  async function issueHistory(model: typeof north) {
+    const session = await editor(owner, model.id);
+    try {
+      const before = await session.edit({ type: "create_level", levelId, name: model.datum, elevationMm: 3000 }, { idempotencyKey: "matrix-pinned" });
+      expect(before.status).toBe("saved");
+      if (before.status !== "saved") throw new Error("No saved datum");
+      const saved = await session.request({ type: "version_save", name: model.version, revision: before.revision });
+      expect(saved).toMatchObject({ type: "version_saved", version: { modelId: model.id, revision: before.revision, name: model.version, savedBy: owner.id } });
+      if (saved.type !== "version_saved") throw new Error("No saved version");
+      const after = await session.edit({ type: "create_level", levelId: addedId, name: model.added, elevationMm: 6000 }, { idempotencyKey: "matrix-after" });
+      if (after.status !== "saved") throw new Error("No edit after saved version");
+      expect(after.revision).toBeGreaterThan(before.revision);
+      return { ...model, saved: saved.version, head: after.revision };
+    } finally { session.close(); }
+  }
+  async function expectHistory(session: AgentSession, model: Awaited<ReturnType<typeof issueHistory>>) {
+    expect(session.model()).toMatchObject({ modelId: model.id, revision: model.head, elements: { [addedId]: { name: model.added } } });
+    expect(await session.request({ type: "version_list" })).toMatchObject({ type: "versions", head: model.head, versions: [model.saved] });
+    expect(await session.request({ type: "state_at", revision: model.saved.revision, ids: [levelId, addedId] })).toMatchObject({
+      type: "state_at_result", revision: model.saved.revision, elements: { [levelId]: { name: model.datum }, [addedId]: null },
+    });
+  }
+  type IssuedModel = Awaited<ReturnType<typeof issueHistory>>;
+  type AccessPair = readonly [ShareRole | null, ShareRole | null];
+  async function expectReads(user: typeof owner, client: Client, models: readonly [IssuedModel, IssuedModel], access: AccessPair) {
+    const headers = { cookie: user.cookie };
+    const listing = await fetch(`${base}/models`, { headers });
+    expect(listing.status).toBe(200);
+    const page = await listing.text();
+    const tools = textOf(await client.callTool({ name: "bim_model_summary", arguments: { model_id: "list" } }));
+    for (const [i, model] of models.entries()) {
+      const other = models[i === 0 ? 1 : 0];
+      const response = await fetch(`${base}/api/hosted/models/${model.id}/summary`, { headers });
+      const answer = await client.callTool({ name: "bim_query_elements", arguments: { model_id: model.id, ids: [levelId, addedId] } });
+      const text = textOf(answer);
+      const role = access[i];
+      if (role) {
+        expect(page).toContain(model.name);
+        expect(tools).toContain(`${model.name} (model_id ${model.id}, ${role === "edit" ? "you can edit" : "view only"}, shared by ${owner.name}`);
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ revision: model.head, levels: expect.arrayContaining([model.datum, model.added]) });
+        expect(answer.isError).toBeFalsy();
+        expect(text).toContain(model.datum);
+        expect(text).toContain(model.added);
+      } else {
+        expect(page).not.toContain(model.name);
+        expect(tools).not.toContain(model.id);
+        expect(response.status).toBe(404);
+        const pageError = await response.text();
+        expect(pageError).not.toContain(model.datum);
+        expect(pageError).not.toContain(model.added);
+        expect(answer.isError).toBe(true);
+        expect(text).toContain("isn't in your account or shared with you");
+        expect(text).not.toContain(model.datum);
+        expect(text).not.toContain(model.added);
+        await expect(editor(user, model.id)).rejects.toMatchObject({ code: "denied" });
+      }
+      expect(text).not.toContain(other.datum);
+    }
+  }
+
+  try {
+    const issued = [await issueHistory(north), await issueHistory(south)] as const;
+    const reviewers = [
+      { user: northMember, before: ["edit", null], after: [null, null] },
+      { user: southMember, before: [null, "view"], after: [null, "view"] },
+      { user: both, before: ["edit", "view"], after: ["view", "view"] },
+      { user: guest, before: ["view", null], after: [null, null] },
+    ] as const;
+    const signedIn = [];
+    for (const reviewer of reviewers) {
+      const client = await connect((await signInAssistant(reviewer.user.cookie)).access);
+      assistants.push(client);
+      signedIn.push({ ...reviewer, client });
+    }
+    for (const { user, client, before } of signedIn) await expectReads(user, client, issued, before);
+    const [northEditor, southEditor, bothNorth, bothSouth, guestNorth] = await Promise.all([
+      editor(northMember, north.id), editor(southMember, south.id), editor(both, north.id), editor(both, south.id), editor(guest, north.id),
+    ]);
+    await expectHistory(northEditor, issued[0]);
+    await expectHistory(guestNorth, issued[0]);
+    await expectHistory(bothNorth, issued[0]);
+    await expectHistory(southEditor, issued[1]);
+    await expectHistory(bothSouth, issued[1]);
+    expect(await guestNorth.request({ type: "version_save", name: "Not mine to save" })).toMatchObject({ type: "request_refused", reason: expect.stringContaining("not save versions") });
+
+    const removeGuest = await post(`/models/${north.id}/share/${guest.id}/delete`, {}, owner.cookie);
+    expect(removeGuest.status).toBe(200);
+    expect(await removeGuest.text()).toContain("They no longer have access.");
+    const shares = new DatabaseSync(sqlitePath);
+    try {
+      expect(shares.prepare("DELETE FROM team_shares WHERE team_id = ? AND model_id = ?").run("north-team", north.id).changes).toBe(1);
+    } finally { shares.close(); }
+
+    // Re-use the OAuth sessions. Current grants, not what the person saw at consent, govern every read.
+    for (const { user, client, after } of signedIn) await expectReads(user, client, issued, after);
+    await expect(guestNorth.request({ type: "version_list" })).rejects.toMatchObject({ code: "closed" });
+    // Roster changes are seeded directly above. The next privileged sync request rechecks them.
+    await expect(northEditor.request({ type: "state_at", revision: issued[0].saved.revision, ids: [levelId] })).rejects.toThrow("Lost the connection to the model server before it answered");
+    const alternate = await editor(both, north.id);
+    await expectHistory(alternate, issued[0]);
+    expect(await alternate.request({ type: "version_save", name: "Team edit is gone" })).toMatchObject({ type: "request_refused", reason: expect.stringContaining("not save versions") });
+    await expectHistory(southEditor, issued[1]);
+    await expectHistory(bothSouth, issued[1]);
+  } finally {
+    for (const session of sessions) session.close();
+    await Promise.all(assistants.map((client) => client.close()));
+  }
+}, 30_000);
+
+test("hosted IFC placement pins Main, link, version and adjustment through approval and Update file", async () => {
+  await app?.close();
+  const referenceId = randomUUID(), expectedVersionId = randomUUID();
+  const file = { id: expectedVersionId, fileId: randomUUID(), number: 1, bytes: 9, fragBytes: 8, originalFileName: "Entry.ifc",
+    createdAt: "2026-01-01", suppliedBy: { name: "Test", organization: null } };
+  const before = { x: 1, y: 2, z: 3, rotationDeg: 0 }, after = { x: -1.5, y: 0, z: 4, rotationDeg: 90 };
+  let reference: IfcReference = { id: referenceId, currentVersionId: expectedVersionId, versions: [file],
+    label: "Entry", disciplines: ["architecture"], contributor: null, adjustment: before, adjustedAt: null };
+  let revision = 1, saves = 0, model = "";
+  const fetchImpl: Fetch = async (input, init) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/rpc/web_upload_usage")) return Response.json({ quota: 1000, used: 9, reserved: 0, categories: { ifc: 9 } });
+    if (url.pathname.endsWith("/web_ifc_references") && url.searchParams.get("model_id") === "eq." + model) {
+      return Response.json([{ revision, data: reference }]);
+    }
+    if (url.pathname.endsWith("/rpc/web_save_ifc")) {
+      const body = JSON.parse(String(init?.body));
+      if (body.p_revision !== revision || body.p_id !== referenceId || body.p_model !== model) return Response.json(false);
+      saves++;
+      revision++;
+      reference = body.p_data;
+      return Response.json(true);
+    }
+    return Response.json([]);
+  };
+  const backend = { url: "https://example.test", secretKey: "test", fetchImpl };
+  const db = webRest(backend), managed = managedFiles(backend), uploads = createUploads(db, { id: "test", managed });
+  const ifc = ifcReferences(db, uploads, managed);
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false, storage: context => ({ ...createLocalWebStorage(context), uploads, ifc }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Owner");
+  model = await makeModel(owner, "Entry model");
+  const viewer = await signUp("viewer@example.com", "Viewer");
+  const ownerId = (await app.db.userByEmail("owner@example.com"))?.id;
+  const viewerId = (await app.db.userByEmail("viewer@example.com"))?.id;
+  if (!ownerId || !viewerId) throw new Error("Missing synthetic accounts");
+  expect(await app.db.share({ modelId: model, userId: viewerId, invitedBy: ownerId, role: "view" })).toBe(true);
+  const asked: string[] = [];
+  let onApprove: (() => void) | undefined;
+  const client = await connect((await signInAssistant(owner)).access, "/mcp", message => {
+    asked.push(message);
+    onApprove?.();
+    return "accept";
+  });
+  const reader = await connect((await signInAssistant(viewer)).access);
+  try {
+    const tools = (await client.listTools()).tools;
+    expect(tools.length).toBeLessThanOrEqual(CORE_TOOL_BUDGET);
+    for (const name of ["bim_run_script", "bim_apply_output"]) {
+      const schema = tools.find(t => t.name === name)?.inputSchema;
+      expect(Object.keys(schema?.properties ?? {})).toEqual(expect.arrayContaining(["script", "values", "branch"]));
+      expect(JSON.stringify(schema).includes("ifc-placement")).toBe(true);
+    }
+    const call = async (name: string, args: Record<string, unknown>, who = client) =>
+      JSON.parse(textOf(await who.callTool({ name, arguments: args })));
+    const { script } = await call("bim_script_reference", { topic: "ifc-placement" });
+    const target = { branch: "main", model_id: model, script };
+    expect(await call("bim_check_output", target)).toMatchObject({ ok: true });
+    expect(await call("bim_run_script", target, reader)).toMatchObject({ canEdit: false, references: [
+      { referenceId, currentVersionId: expectedVersionId, referenceRevision: 1, adjustment: before },
+    ] });
+    const privateModel = await makeModel(owner, "Private entry");
+    expect(await call("bim_run_script", { ...target, model_id: privateModel }, reader)).toMatchObject({ status: "refused" });
+    const values = { referenceId, expectedVersionId, expectedReferenceRevision: 1, ...after };
+    const preview = { ...target, values };
+    for (const args of [{ ...preview, branch: "other" }, { ...preview, values: { ...values, x: 1e7 } },
+      { ...preview, values: { ...values, expectedVersionId: randomUUID() } }]) {
+      expect(await call("bim_run_script", args)).toMatchObject({ status: "refused" });
+    }
+    expect(await call("bim_run_script", preview, reader)).toMatchObject({ status: "refused" });
+    const result = await call("bim_run_script", preview);
+    expect(result).toMatchObject({ status: "preview", before, after });
+    const { tool, args } = result.apply_with;
+    expect(await call(tool, args, reader)).toMatchObject({ status: "refused" });
+    expect(await call(tool, { ...args, values: { ...values, y: 3 } })).toMatchObject({ status: "refused" });
+    expect(asked).toHaveLength(0);
+    onApprove = () => { reference.adjustment = { ...before, x: 0 }; };
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    reference.adjustment = before;
+    onApprove = () => { reference.currentVersionId = randomUUID(); };
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    reference.currentVersionId = expectedVersionId;
+    onApprove = () => { revision++; };
+    expect(await call(tool, args)).toMatchObject({ status: "refused" });
+    expect(saves).toBe(0);
+    onApprove = undefined;
+    const next = await call("bim_run_script", { ...target, values: { ...values, expectedReferenceRevision: revision } });
+    expect(await call(tool, next.apply_with.args)).toMatchObject({ status: "saved", referenceId, adjustment: after });
+    expect(asked).toHaveLength(4);
+    expect(asked[3]).toContain(referenceId);
+    expect(asked[3]).toContain(JSON.stringify(after));
+    expect(await call(tool, next.apply_with.args)).toMatchObject({ status: "refused" });
+    expect(saves).toBe(1);
+    const updated = { ...file, number: 2, id: randomUUID(), fileId: randomUUID() };
+    reference = withIfcVersion(reference, referenceId, { action: "link", referenceId, label: "Entry", fileId: updated.fileId,
+      discipline: "architecture" }, updated);
+    expect(reference).toMatchObject({ id: referenceId, currentVersionId: updated.id, versions: [updated, file], adjustment: after });
+    expect(await ifc.session(model)).toMatchObject([{ id: referenceId, ifcPlacement: placement(after) }]);
+    expect(await call("bim_run_script", target, reader)).toMatchObject({ references: [
+      { referenceId, currentVersionId: updated.id, adjustment: after },
+    ] });
+
+    // Revoking this assistant while the final model revision loads must still prevent the write.
+    const undo = await call("bim_run_script", { ...target, values: {
+      ...values, ...before, expectedVersionId: updated.id, expectedReferenceRevision: revision,
+    } });
+    const host = app;
+    const change = ifc.change.bind(ifc);
+    jest.spyOn(ifc, "change").mockImplementationOnce(async (...args) => {
+      const head = host.models.headFor.bind(host.models);
+      jest.spyOn(host.models, "headFor").mockImplementationOnce(async (...ids) => {
+        const current = await head(...ids);
+        await host.db.deleteAssistantGrantsOf(ownerId);
+        return current;
+      });
+      return change(...args);
+    });
+    const revoked = await call(tool, undo.apply_with.args);
+    expect(saves).toBe(1);
+    expect(revoked).toMatchObject({ status: "refused", nothing_changed: true });
+    expect(reference.adjustment).toEqual(after);
+  } finally { await client.close(); await reader.close(); }
+}, 120000);
+
+test("hosted IFC summaries use each authorized model even during concurrent reads", async () => {
+  await app?.close();
+  const read = jest.fn(async (model: string, allowed: () => Promise<boolean>) => {
+    if (!await allowed()) throw new Error("Access denied.");
+    return { sources: [{ modelId: "link-" + model, label: "reference-" + model, elements: [] }], note: "Viewer bounds only." };
+  });
+  app = createApp(config(Number(new URL(base).port)), {
+    editor: false,
+    storage: context => ({
+      ...createLocalWebStorage(context),
+      ifc: { registrationEmpty: async () => false, plans: async () => ({ backgrounds: [], skipped: [] }), surfaces: read, open: async () => null, reap: async () => {}, change: async () => null,
+        isCurrentSource: async () => false,
+        panel: async () => { throw new Error("Unexpected panel read"); }, session: async () => [] },
+    }),
+  });
+  await app.listen();
+  const owner = await signUp("owner@example.com", "Example Owner");
+  const a = await makeModel(owner, "A");
+  const b = await makeModel(owner, "B");
+  const other = await makeModel(await signUp("other@example.com", "Example Other"), "Other");
+  const client = await connect((await signInAssistant(owner)).access);
+  try {
+    const summary = (model_id: string) => client.callTool({ name: "bim_model_summary", arguments: { model_id } });
+    const [first, second, denied] = await Promise.all([summary(a), summary(b), summary(other)]);
+    expect(textOf(first)).toContain("reference-" + a);
+    expect(textOf(first)).not.toContain("reference-" + b);
+    expect(textOf(second)).toContain("reference-" + b);
+    expect(denied.isError).toBe(true);
+    expect(read.mock.calls.map(c => c[0]).sort()).toEqual([a, b].sort());
+  } finally { await client.close(); }
+}, 30000);
 
 test("a model shared view-only: the assistant reads it but can't change it, and is never asked to approve", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");
@@ -643,6 +1124,23 @@ test("when a metadata address answers 403, pinned Claude and Claude Code still c
   expect(await liveConsent.text()).toContain("Let “Claude Live” use your models?");
 }, 30_000);
 
+test("the built-in CLI accepts only CLI scopes and its loopback callback", async () => {
+  const db = openDb(":memory:");
+  try {
+    const params = new URLSearchParams({ client_id: "mutiny-cli", response_type: "code", code_challenge: pkce().challenge,
+      code_challenge_method: "S256", redirect_uri: "http://127.0.0.1:43210/callback", scope: "cli:read" });
+    const check = () => checkAuthorize(params, { origin: "https://example.test", families: [], db });
+    expect((await check()).ok).toBe(true);
+    params.set("scope", "models");
+    expect(await check()).toMatchObject({ ok: false, redirect: expect.stringContaining("invalid_scope") });
+    params.set("scope", "cli:read");
+    params.set("redirect_uri", "https://example.test/callback");
+    expect(await check()).toMatchObject({ ok: false, show: expect.any(String) });
+  } finally {
+    await db.close();
+  }
+});
+
 test("stale cached metadata survives a failed refresh, and loopback redirect matching follows RFC 8252 + localhost", async () => {
   expect(redirectUriMatches("http://127.0.0.1/callback", "http://127.0.0.1:43210/callback")).toBe(true);
   expect(redirectUriMatches("http://[::1]/callback", "http://[::1]:43210/callback")).toBe(true);
@@ -689,5 +1187,30 @@ test("stale cached metadata survives a failed refresh, and loopback redirect mat
     if (onError.ok) expect(onError.request.client.client_name).toBe("Cached Assistant");
   } finally {
     await db.close();
+  }
+});
+
+test("CLI grant restricts even an owner to one read-only model and revokes immediately", async () => {
+  const cookie = await signUp("sam@example.com", "Sam Example");
+  const id = await makeModel(cookie, "Allowed");
+  const other = await makeModel(cookie, "Private");
+  const scope = `cli:read:${id}`;
+  const { access, consentHtml } = await signInAssistant(cookie, undefined, scope);
+  expect(consentHtml).toContain("It can’t make changes.");
+  const account = () => fetch(`${base}/cli/account`, { headers: { authorization: `Bearer ${access}` } });
+  expect((await fetch(`${base}/cli/snapshot?model=${other}`, { headers: { authorization: `Bearer ${access}` } })).status).toBe(403);
+  expect(await (await account()).json()).toMatchObject({ scope, models: [{ id }] });
+  const client = await connect(access, `/packs/${EDIT_FAMILY}/mcp`);
+  try {
+    const summary = (model_id: string) => client.callTool({ name: "bim_model_summary", arguments: { model_id } });
+    expect((await summary(id)).isError).toBeFalsy();
+    expect((await summary(other)).isError).toBe(true);
+    expect((await summary("list")).isError).toBe(true);
+    const edit = await client.callTool({ name: "bim_create_level", arguments: { project_id: HOSTED_PROJECT_ID, model_id: id, name: "Denied", elevation_ft: 12 } });
+    expect(textOf(edit)).toContain("Outside the access");
+    await fetch(`${base}/oauth/revoke`, { method: "POST", body: new URLSearchParams({ token: access }) });
+    expect((await account()).status).toBe(401);
+  } finally {
+    await client.close();
   }
 });

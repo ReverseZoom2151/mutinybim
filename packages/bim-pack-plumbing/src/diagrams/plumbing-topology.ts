@@ -1,8 +1,9 @@
-import { feetText, runHeightMm, slopeText, loadOf, runNeighbours, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
+import { loadPointLoad, runEndOf, heightText, resolveConnectors, runHeightMm, slopeText, loadOf, runNeighbours, linksOf, partNode, type RunGraphNode, segmentLength3, elementsOfKind, slopeInPerFt, pipeDims, nominalSizeText, systemRules, partLabelOf, drainSystemKinds, paramValue, resolveFitting } from "@permitzip/bim-kernel";
+import { isDeclaredVentThroughRoof } from "../checks/venting";
 import { gasNetwork, pressureLabel, type GasRegulator, type RegulatorRole } from "../routing/pipe/gas-zones";
 import { GAS_FUEL_LABEL, type GasFuel } from "../routing/pipe/gas-fuel";
-import { pipeSystemReportOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
-import type { MepSystem, PartInstance, PartTypeDefinition, RunFitting, RunPoint, RunSegment, BimElement, ElementId, DiagramEdge, DiagramNode, DiagramPipe, DiagramPipeRole } from "@permitzip/bim-kernel";
+import { pipeSystemAnalysisOf, type PipeSystemReport } from "../routing/pipe/hydraulics";
+import type { UnitSystem, MepSystem, PartInstance, PartTypeDefinition, RunFitting, RunPoint, RunSegment, BimElement, ElementId, DiagramEdge, DiagramNode, DiagramPipe, DiagramPipeRole } from "@permitzip/bim-kernel";
 
 /** Semantic device classification propagated from model part types / fitting families to diagram renderers. */
 export type PlumbingDeviceKind =
@@ -347,7 +348,7 @@ export function classifyPlumbingFixture(node: DiagramNode): PlumbingFixtureClass
  * own. Each drawn piece of pipe between two of those carries its size, length,
  * slope, invert and what it carries.
  *
- * The root and the loads are the pipe report's (`pipeSystemReportOf`), so the
+ * The root and the loads are the pipe report's (`pipeSystemAnalysisOf`), so the
  * riser prints the same numbers as the Properties panel and `bim_pipe_report`.
  * The walk is the report's breadth-first tree over `runNeighbours` (neighbours
  * in id order), so the same model always gives the same tree.
@@ -383,7 +384,67 @@ interface Walk {
   readonly weight: ReadonlyMap<Node, number>;
 }
 
+/**
+ * The piping graph both ways. `runNeighbours` follows the links an element
+ * holds; a link written on one side only (a tee whose run ports hold no link
+ * back to the header, a header that never listed the tee, a pipe end that
+ * names a part that doesn't name it) still joins the two here, so the riser
+ * walks through every port of a tee or cross whichever port it came in by.
+ * Built once per model state.
+ */
+interface Adjacency {
+  readonly neighbours: (n: Node) => Node[];
+  /** What a segment's end is joined to: its own link, else the element whose port names that end. */
+  readonly endLink: (seg: RunSegment, end: "start" | "end") => ElementId | null;
+}
+
+const ADJACENCY = new WeakMap<Elements, Adjacency>();
+
+function adjacencyOf(elements: Elements): Adjacency {
+  const cached = ADJACENCY.get(elements);
+  if (cached) return cached;
+  const reverse = new Map<Node, Set<Node>>();
+  const backEnds = new Map<string, ElementId>();
+  const addReverse = (from: Node, to: Node) => {
+    let set = reverse.get(from);
+    if (!set) reverse.set(from, (set = new Set()));
+    set.add(to);
+  };
+  const noteEnds = (el: BimElement) => {
+    for (const [, link] of linksOf(el)) {
+      const target = elements[link.elementId];
+      if (target?.kind === "run_segment" && (link.port === "start" || link.port === "end")) {
+        const key = `${target.id}:${link.port}`;
+        if (!backEnds.has(key)) backEnds.set(key, el.id);
+      }
+    }
+  };
+  for (const el of elementsOfKind(elements, "run_segment", "run_fitting")) {
+    for (const m of runNeighbours(elements, el.id)) addReverse(m, el.id);
+    noteEnds(el);
+  }
+  for (const part of elementsOfKind(elements, "part")) {
+    if (!part.links) continue;
+    for (const connector of Object.keys(part.links)) {
+      const n = partNode(part.id, connector);
+      for (const m of runNeighbours(elements, n)) addReverse(m, n);
+    }
+    noteEnds(part);
+  }
+  const adjacency: Adjacency = {
+    neighbours: (n) => {
+      const out = new Set(runNeighbours(elements, n));
+      for (const m of reverse.get(n) ?? []) out.add(m);
+      return [...out];
+    },
+    endLink: (seg, end) => (seg.links[end]?.elementId ?? backEnds.get(`${seg.id}:${end}`) ?? null) as ElementId | null,
+  };
+  ADJACENCY.set(elements, adjacency);
+  return adjacency;
+}
+
 function component(elements: Elements, start: Node): Node[] {
+  const { neighbours } = adjacencyOf(elements);
   const seen = new Set<Node>([start]);
   const stack = [start];
   const out: Node[] = [];
@@ -391,7 +452,7 @@ function component(elements: Elements, start: Node): Node[] {
     const n = stack.pop();
     if (n === undefined) break;
     out.push(n);
-    for (const m of runNeighbours(elements, n)) {
+    for (const m of neighbours(n)) {
       if (seen.has(m) || (!m.includes("#") && !elements[m])) continue;
       seen.add(m);
       stack.push(m);
@@ -401,6 +462,7 @@ function component(elements: Elements, start: Node): Node[] {
 }
 
 function walkFrom(elements: Elements, root: Node): Walk {
+  const { neighbours } = adjacencyOf(elements);
   const parent = new Map<Node, Node | null>([[root, null]]);
   const children = new Map<Node, Node[]>();
   const order: Node[] = [];
@@ -410,7 +472,7 @@ function walkFrom(elements: Elements, root: Node): Walk {
     if (n === undefined) break;
     order.push(n);
     const kids: Node[] = [];
-    for (const m of runNeighbours(elements, n).sort()) {
+    for (const m of neighbours(n).sort()) {
       if (parent.has(m) || (!m.includes("#") && !elements[m])) continue;
       parent.set(m, n);
       kids.push(m);
@@ -435,8 +497,16 @@ function positionOn(elements: Elements, seg: RunSegment, n: Node | null, length:
   const id = idOf(n);
   if (seg.links.start?.elementId === id) return 0;
   if (seg.links.end?.elementId === id) return length;
-  const hosted = elements[id];
-  if (hosted?.kind === "run_fitting" && hosted.host?.segmentId === seg.id) return hosted.host.s;
+  const other = elements[id];
+  if (other?.kind === "run_fitting" && other.host?.segmentId === seg.id) return other.host.s;
+  // Joined from its side only (a tee's run port naming this pipe's end): the end it names.
+  if (other) {
+    for (const [, link] of linksOf(other)) {
+      if (link.elementId !== seg.id) continue;
+      if (link.port === "start") return 0;
+      if (link.port === "end") return length;
+    }
+  }
   return 0;
 }
 
@@ -457,24 +527,40 @@ function rootNode(elements: Elements, system: MepSystem, report: PipeSystemRepor
     if (el?.kind === "part") return nodes.find((n) => n.startsWith(`${rootId}#`)) ?? null;
     if (nodes.includes(rootId)) return rootId;
   }
-  // Vent and other uncalculated piping: the highest open end (the vent through the roof), else the system's entry run.
+  // A connected roof outlet closes the pipe end. Include it alongside open ends before falling back to the entry run.
   let best: { n: Node; z: number } | null = null;
   for (const n of nodes) {
-    const el = elements[n];
+    const el = elements[idOf(n)];
+    if (system.systemKind === "vent" && el?.kind === "part" && isDeclaredVentThroughRoof(elements, el)) {
+      const z = runHeightMm(elements, el.levelId, el.offsetMm ?? 0);
+      if (!best || z > best.z + 0.5) best = { n, z };
+    }
     if (el?.kind !== "run_segment") continue;
     for (const end of ["start", "end"] as const) {
-      if (el.links[end]) continue;
+      if (adjacencyOf(elements).endLink(el, end)) continue;
       const z = runHeightMm(elements, el.levelId, el[end].z);
       if (!best || z > best.z + 0.5) best = { n, z };
     }
   }
   if (best) return best.n;
+  // No open end on piping the report doesn't calculate: it counts from the highest one-connector terminal it ends on (an air admittance valve, a roof cap).
+  let terminal: { n: Node; z: number } | null = null;
+  for (const n of nodes) {
+    if (report.kind !== "not_calculated" || !n.includes("#")) continue;
+    const part = elements[idOf(n)];
+    const type = part?.kind === "part" ? elements[part.typeId] : undefined;
+    if (part?.kind !== "part" || type?.kind !== "part_type" || resolveConnectors(type.definition, part.values).filter((c) => c.domain === "pipe").length !== 1) continue;
+    const z = runHeightMm(elements, part.levelId, part.offsetMm ?? 0);
+    if (!terminal || z > terminal.z + 0.5) terminal = { n, z };
+  }
+  if (terminal) return terminal.n;
   return system.entryId && nodes.includes(system.entryId) ? system.entryId : (nodes.find((n) => !n.includes("#")) ?? null);
 }
 
 /** The end a root segment is entered from: its open end (the highest for a vent through the roof, else the lowest: the outfall, the service). */
 function rootEntry(elements: Elements, seg: RunSegment, top: boolean): "start" | "end" {
-  const open = (["start", "end"] as const).filter((e) => !seg.links[e]);
+  const { endLink } = adjacencyOf(elements);
+  const open = (["start", "end"] as const).filter((e) => !endLink(seg, e));
   if (open.length === 1) return open[0] as "start" | "end";
   const zs = runHeightMm(elements, seg.levelId, seg.start.z);
   const ze = runHeightMm(elements, seg.levelId, seg.end.z);
@@ -487,7 +573,7 @@ function rootEntry(elements: Elements, seg: RunSegment, top: boolean): "start" |
  * floor before its riser joins them is several pieces. The system's entry run
  * first, then the others by their lowest id.
  */
-export function plumbingTrees(elements: Elements, system: MepSystem, hidden: ReadonlySet<string> = new Set()): PipingTree[] {
+export function plumbingTrees(elements: Elements, system: MepSystem, hidden: ReadonlySet<string> = new Set(), units: UnitSystem = "imperial"): PipingTree[] {
   const members: ElementId[] = [];
   for (const el of elementsOfKind(elements, "run_segment", "run_fitting")) if (el.systemId === system.id) members.push(el.id);
   members.sort(cmp);
@@ -497,22 +583,24 @@ export function plumbingTrees(elements: Elements, system: MepSystem, hidden: Rea
   const out: PipingTree[] = [];
   for (const anchor of anchors) {
     if (covered.has(anchor)) continue;
-    const tree = plumbingTree(elements, system, hidden, anchor, covered, ids);
+    const tree = plumbingTree(elements, system, hidden, anchor, covered, ids, units);
     if (tree) out.push(tree);
     covered.add(anchor);
   }
   return out;
 }
 
-function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet<string>, anchor: ElementId, covered: Set<string>, seenIds: Set<string>): PipingTree | null {
-  const report = pipeSystemReportOf(elements, system.id, {}, anchor);
-  if (!report) return null;
+function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet<string>, anchor: ElementId, covered: Set<string>, seenIds: Set<string>, units: UnitSystem): PipingTree | null {
+  const analysis = pipeSystemAnalysisOf(elements, system.id, {}, anchor);
+  if (!analysis) return null;
+  const { report } = analysis;
   const nodes = component(elements, anchor);
   for (const n of nodes) covered.add(n);
   const root = rootNode(elements, system, report, nodes);
   if (!root) return null;
   const walk = walkFrom(elements, root);
-  const reads = new Set<ElementId>([system.id]);
+  const adj = adjacencyOf(elements);
+  const reads = new Set<ElementId>([system.id, ...(analysis.alsoRead ?? [])]);
   for (const n of nodes) {
     const el = elements[idOf(n)];
     if (!el) continue;
@@ -553,16 +641,18 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     }
     const sloped = drain ? piece.segments.find((s) => Math.hypot(s.end.x - s.start.x, s.end.y - s.start.y) > 1 && slopeInPerFt(s) > 0.001) : undefined;
     const entry = piece.entry;
-    const invert = drain && entry && first.size.shape === "pipe" ? feetText((runHeightMm(elements, first.levelId, entry.z) - pipeDims(first.size).idMm / 2) / FT) : undefined;
+    const invert = drain && entry && first.size.shape === "pipe" ? heightText(runHeightMm(elements, first.levelId, entry.z) - pipeDims(first.size).idMm / 2, units) : undefined;
     const round = Math.round(load * 100) / 100;
     return {
       linkId: first.id,
       device: "none",
-      label: nominalSizeText(first.size),
+      label: nominalSizeText(first.size, units),
+      ...(first.size.shape === "pipe" ? { nominalMm: first.size.nominalMm } : {}),
       elementIds: ids,
       lengthFt: Math.max(1, Math.round(lengthMm / FT)),
+      lengthMm,
       ...(round > 0 && unit ? { load: `${round.toLocaleString("en-US")} ${unit}` } : {}),
-      ...(sloped ? { slope: slopeText(slopeInPerFt(sloped)) } : {}),
+      ...(sloped ? { slope: slopeText(slopeInPerFt(sloped), units), slopeInPerFt: slopeInPerFt(sloped) } : {}),
       ...(invert ? { invert: `INV ${invert}` } : {}),
       ...(rise > run ? { vertical: true } : {}),
     };
@@ -607,13 +697,31 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     return out;
   };
 
+  // A connected end on a different system terminates the walk, even though it is not open.
+  // Keep the destination short enough for a narrow terminal box.
+  const destination = (id: string | null | undefined): string | null => {
+    const run = id ? elements[id] : undefined;
+    if ((run?.kind !== "run_segment" && run?.kind !== "run_fitting") || run.systemId === system.id) return null;
+    const other = elements[run.systemId];
+    if (other?.kind !== "mep_system") return null;
+    return drainSystemKinds().has(other.systemKind) ? "TO DRAIN" : `TO ${other.name.toUpperCase()}`;
+  };
+
   const terminalOfPart = (n: Node, piece: Piece): DiagramNode => {
     const partId = idOf(n);
     const part = elements[partId];
     const name = partName(elements, partId);
     const feed = edgeOf(piece);
     // The fixture's own load (its connector), not the pipe's: the pipe reaching it may carry the fixtures beyond it too.
-    const own = part?.kind === "part" && calculated ? Math.round(loadOf(elements, part, n.slice(n.indexOf("#") + 1)) * 100) / 100 : 0;
+    let own = 0;
+    if (part?.kind === "part" && calculated) {
+      const connectorId = n.slice(n.indexOf("#") + 1);
+      // Use the report's actual supply load, including hot demand carried by a heater inlet.
+      const load = report.kind === "water" && kind !== "domestic_hot_water_return"
+        ? (analysis.own?.get(n) ?? 0)
+        : loadOf(elements, part, connectorId);
+      own = Math.round(load * 100) / 100;
+    }
     const appliance = gas?.appliances.find((a) => a.elementId === partId);
     const lines = [{ text: name.toUpperCase(), bold: true }, ...(appliance ? [{ text: mbhText(appliance.mbh) }] : own > 0 && unit ? [{ text: `${own.toLocaleString("en-US")} ${unit}` }] : [])];
     const at = part?.kind === "part" ? { x: part.position.x, y: part.position.y, z: runHeightMm(elements, part.levelId, part.offsetMm ?? 0) } : undefined;
@@ -666,10 +774,13 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
         const farPos = e <= 0.5 ? length : e >= length - 0.5 ? 0 : null;
         const farEnd = farPos === 0 ? "start" : "end";
         const placed = kids.map((k) => ({ k, pos: positionOn(elements, seg, k, length) })).sort((a, b) => Math.abs(a.pos - e) - Math.abs(b.pos - e) || cmp(a.k, b.k));
-        const far = farPos === null ? null : (placed.find((p) => Math.abs(p.pos - farPos) < 0.5 && (seg.links.start?.elementId === idOf(p.k) || seg.links.end?.elementId === idOf(p.k)))?.k ?? null);
-        // Straight through to the far end when there is one; an open far end finishes the line there.
-        const openFar = farPos !== null && !seg.links[farEnd];
-        const next = far ?? (openFar ? null : heaviest(kids));
+        const startLink = adj.endLink(seg, "start");
+        const endLink = adj.endLink(seg, "end");
+        const far = farPos === null ? null : (placed.find((p) => Math.abs(p.pos - farPos) < 0.5 && (startLink === idOf(p.k) || endLink === idOf(p.k)))?.k ?? null);
+        // A side branch must not displace the terminal at the far end.
+        const farLink = farEnd === "start" ? startLink : endLink;
+        const terminal = farPos === null ? null : farLink === null ? "OPEN END" : destination(farLink);
+        const next = far ?? (terminal ? null : heaviest(kids));
         let lastPos = e;
         const advance = (pos: number) => {
           piece.lengthMm += Math.abs(pos - lastPos);
@@ -696,11 +807,15 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
         }
         if (farPos !== null) advance(farPos);
         if (next === null) {
-          // The far end: open (a fixture's or the service's end), else the line stops where the walk met itself.
-          const end = farEnd;
-          if (openFar) {
-            const id = `${seg.id}:${end}`;
-            if (!hidden.has(id)) stations.push(node(uniqueId(id), seg.id, "terminal", "OPEN END", [{ text: "OPEN END" }], seg.levelId, abs3(elements, seg.levelId, seg[end]), edgeOf(close()), []));
+          // A load point on that end (a typical unit, an estimate) is what the line ends at; it is drawn by its own node, not as an open end.
+          const loadOnEnd = kids.some((k) => {
+            const lp = elements[idOf(k)];
+            const on = lp?.kind === "load_point" ? runEndOf(lp) : null;
+            return on !== null && on !== undefined && on.elementId === seg.id && on.port === farEnd;
+          });
+          if (terminal && !loadOnEnd) {
+            const id = `${seg.id}:${farEnd}`;
+            if (!hidden.has(id)) stations.push(node(uniqueId(id), seg.id, "terminal", terminal, [{ text: terminal }], seg.levelId, abs3(elements, seg.levelId, seg[farEnd]), edgeOf(close()), []));
           }
           return stations;
         }
@@ -712,7 +827,9 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
         const f: RunFitting = el;
         piece.ids.push(f.id);
         if (f.fittingType === "cap" || kids.length === 0) {
-          if (!hidden.has(f.id)) stations.push(node(uniqueId(f.id), f.id, "terminal", f.fittingType === "cap" ? "CAP" : "OPEN END", [{ text: f.fittingType === "cap" ? "CAP" : "OPEN END" }], f.levelId, abs3(elements, f.levelId, f.position), edgeOf(close()), []));
+          // A takeoff crosses at its host, a reducer at one of its ports.
+          const word = f.fittingType === "cap" ? "CAP" : destination(f.host?.segmentId) ?? f.ports.map((p) => destination(p.link?.elementId)).find(Boolean) ?? "OPEN END";
+          if (!hidden.has(f.id)) stations.push(node(uniqueId(f.id), f.id, "terminal", word, [{ text: word }], f.levelId, abs3(elements, f.levelId, f.position), edgeOf(close()), []));
           return stations;
         }
         if (f.fittingType === "transition" && cur !== root) {
@@ -736,8 +853,21 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     if (!el || hidden.has(el.id)) return [];
     const where = el.kind === "run_fitting" ? abs3(elements, el.levelId, el.position) : el.kind === "run_segment" ? abs3(elements, el.levelId, el.start) : undefined;
     const levelId = el.kind === "run_fitting" || el.kind === "run_segment" || el.kind === "part" ? el.levelId : null;
-    const name = el.kind === "run_fitting" ? el.label : el.kind === "part" ? partName(elements, el.id) : "BRANCH";
+    // A pipe reached straight from a fitting (the second arm of a double sanitary tee or double wye) is named by that fitting.
+    const from = elements[idOf(at)];
+    const name = el.kind === "run_fitting" ? el.label : el.kind === "part" ? partName(elements, el.id) : el.kind === "run_segment" && from?.kind === "run_fitting" ? from.label : "BRANCH";
     if (el.kind === "part") return line(k, at, null);
+    if (el.kind === "load_point") {
+      // A load point on a run end stands for what is connected there (a typical unit): a terminal at that end, named by its mark.
+      const on = runEndOf(el);
+      const host = on ? elements[on.elementId] : undefined;
+      const end = host?.kind === "run_segment" && on ? (on.port === "start" ? host.start : host.end) : undefined;
+      const label = (el.mark || el.templateKey || el.connectionType || "LOAD").toUpperCase();
+      // Its own load, as a fixture's is written, so a floor's total counts it.
+      const own = calculated ? Math.round(loadPointLoad(elements, el) * 100) / 100 : 0;
+      const lines = [{ text: label, bold: true }, ...(own > 0 && unit ? [{ text: `${own.toLocaleString("en-US")} ${unit}` }] : [])];
+      return [node(uniqueId(el.id), el.id, "terminal", label, lines, host?.kind === "run_segment" ? host.levelId : null, host?.kind === "run_segment" && end ? abs3(elements, host.levelId, end) : undefined, edgeOf(before), [])];
+    }
     return [node(uniqueId(el.id), el.id, "branch", name, [], levelId, where, edgeOf(before), line(k, at, null))];
   };
 
@@ -772,7 +902,7 @@ function plumbingTree(elements: Elements, system: MepSystem, hidden: ReadonlySet
     const entryEnd = rootEl.kind === "run_segment" ? rootEntry(elements, rootEl, kind === "vent") : null;
     const main = line(root, null, entryEnd);
     // Counted from an open end: where the pipe leaves the building (or enters it). Otherwise the report had nowhere to start; say so.
-    const open = rootEl.kind === "run_segment" && entryEnd !== null && !rootEl.links[entryEnd];
+    const open = rootEl.kind === "run_segment" && entryEnd !== null && !adj.endLink(rootEl, entryEnd);
     const word = !open ? (drain ? "NO OUTFALL CONNECTED" : "NO SOURCE CONNECTED") : drain ? (kind === "storm" ? "TO STORM" : "TO SEWER") : kind === "vent" ? "THRU ROOF" : "SERVICE";
     const at = rootEl.kind === "run_segment" && entryEnd ? abs3(elements, rootEl.levelId, rootEl[entryEnd]) : rootEl.kind === "run_fitting" ? abs3(elements, rootEl.levelId, rootEl.position) : undefined;
     const levelId = rootEl.kind === "run_segment" || rootEl.kind === "run_fitting" ? rootEl.levelId : null;

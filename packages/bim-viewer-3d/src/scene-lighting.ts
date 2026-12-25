@@ -1,6 +1,10 @@
 import * as THREE from "three";
+import { isMesh } from "./scene-objects";
+import { VIEW_LIGHT_ENVIRONMENTS, type PhotometricDistribution } from "@permitzip/bim-kernel";
+import { FLICKER_GROUPS, flickerGroup } from "./walk-light";
 import { MM, kernelToScene } from "./coords";
-import { buildMoodEnvironment, disposeEnvironmentTexture } from "./procedural-textures";
+import { buildMoodEnvironment, disposeEnvironmentTexture, environmentLight } from "./procedural-textures";
+import { buildIesSpotTexture, buildIesSpotTexture2d } from "./ies-cookie";
 
 /**
  * Trade-agnostic 3D atmosphere, time-of-day sky/sun presets, and physical
@@ -54,7 +58,7 @@ export interface SceneLightEmitter {
   /** Plan yaw rotation in degrees (matches kernel part rotation). */
   readonly rotationDeg?: number;
   /** Mount geometry hint. */
-  readonly mountKind?: "ceiling" | "wall" | "pendant";
+  readonly mountKind?: "ceiling" | "wall" | "pendant" | "pole" | "bollard";
   /** Role controlling when the emitter activates (`standard` = normal + optional blackout, `emergency_only` = blackout only, `sign` = always-lit luminous legend without floodlight). */
   readonly emitterRole?: "standard" | "emergency_only" | "sign";
   /** True when this emitter illuminates during normal evening/night presets (defaults true except `emergency_only`). */
@@ -65,6 +69,10 @@ export interface SceneLightEmitter {
   readonly blackoutScale?: number;
   /** Relative intensity scale `[0..1]` at 90-minute end-of-discharge (`night_blackout_90min`). */
   readonly blackout90MinScale?: number;
+  /** Optional normalized vertical IES candela curve samples from 0° nadir to 90° for spotlight projection. */
+  readonly candelaCurve?: readonly number[];
+  /** Optional full 2D (azimuth × elevation) IES photometric candela distribution for asymmetric / bilateral spotlight projection. */
+  readonly photometricDistribution?: PhotometricDistribution;
 }
 
 export interface ScenePresetConfig {
@@ -92,6 +100,10 @@ export interface ScenePresetConfig {
   readonly blackoutOnly: boolean;
   /** When true (with `blackoutOnly`), applies 90-minute end-of-discharge battery derate (`blackout90MinScale`). */
   readonly blackout90Min?: boolean;
+  /** How much of the daylight is left, 0 to 1 (`moodLight`). The levels above already have it; a sky or an environment picture doesn't. Absent: all of it. */
+  readonly daylight?: number;
+  /** Fog, ready for three.js. Absent: clear air. */
+  readonly fog?: { readonly colorHex: number; readonly density: number };
 }
 
 export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, ScenePresetConfig>> = {
@@ -99,19 +111,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "morning",
     label: "Morning",
     mood: "day",
-    backgroundHex: 0xe7eff8,
-    envIntensity: 0.64,
-    hemiSkyHex: 0xf2f6fd,
-    hemiGroundHex: 0x86909c,
-    hemiIntensity: 0.8,
-    sunAzimuthDeg: 55,
-    sunElevationDeg: 28,
-    sunColorHex: 0xffebd0,
-    sunIntensity: 2.15,
+    ...VIEW_LIGHT_ENVIRONMENTS.morning,
     sunShadows: true,
     fillColorHex: 0xdce7ff,
     fillIntensity: 0.45,
-    exposure: 1.05,
     emitterFactor: 0.72,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -120,19 +123,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "noon",
     label: "Noon",
     mood: "day",
-    backgroundHex: 0xeef1f5,
-    envIntensity: 0.65,
-    hemiSkyHex: 0xf6f8fc,
-    hemiGroundHex: 0x7d8794,
-    hemiIntensity: 0.85,
-    sunAzimuthDeg: 135,
-    sunElevationDeg: 62,
-    sunColorHex: 0xfff6ea,
-    sunIntensity: 2.2,
+    ...VIEW_LIGHT_ENVIRONMENTS.noon,
     sunShadows: true,
     fillColorHex: 0xdfe8ff,
     fillIntensity: 0.5,
-    exposure: 1.05,
     emitterFactor: 0.7,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -141,19 +135,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "afternoon",
     label: "Afternoon",
     mood: "day",
-    backgroundHex: 0xf0e7dc,
-    envIntensity: 0.58,
-    hemiSkyHex: 0xfbe8d3,
-    hemiGroundHex: 0x7c6d63,
-    hemiIntensity: 0.72,
-    sunAzimuthDeg: 235,
-    sunElevationDeg: 24,
-    sunColorHex: 0xffcfa1,
-    sunIntensity: 2.25,
+    ...VIEW_LIGHT_ENVIRONMENTS.afternoon,
     sunShadows: true,
     fillColorHex: 0xc9d7f0,
     fillIntensity: 0.4,
-    exposure: 1.06,
     emitterFactor: 0.82,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -162,19 +147,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "evening",
     label: "Evening",
     mood: "evening",
-    backgroundHex: 0x22314a,
-    envIntensity: 0.36,
-    hemiSkyHex: 0x6b86b0,
-    hemiGroundHex: 0x2b3342,
-    hemiIntensity: 0.48,
-    sunAzimuthDeg: 268,
-    sunElevationDeg: 10,
-    sunColorHex: 0xffa86b,
-    sunIntensity: 0.72,
+    ...VIEW_LIGHT_ENVIRONMENTS.evening,
     sunShadows: true,
     fillColorHex: 0x4b648c,
     fillIntensity: 0.24,
-    exposure: 1.02,
     emitterFactor: 1.0,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -183,19 +159,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "night",
     label: "Night",
     mood: "night",
-    backgroundHex: 0x101929,
-    envIntensity: 0.28,
-    hemiSkyHex: 0x4c6896,
-    hemiGroundHex: 0x2a3342,
-    hemiIntensity: 0.42,
-    sunAzimuthDeg: 210,
-    sunElevationDeg: 48,
-    sunColorHex: 0x9ebae8,
-    sunIntensity: 0.48,
+    ...VIEW_LIGHT_ENVIRONMENTS.night,
     sunShadows: true,
     fillColorHex: 0x354b70,
     fillIntensity: 0.24,
-    exposure: 1.04,
     emitterFactor: 1.0,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -204,19 +171,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "night_blackout",
     label: "Blackout",
     mood: "night",
-    backgroundHex: 0x070c16,
-    envIntensity: 0.08,
-    hemiSkyHex: 0x1b2840,
-    hemiGroundHex: 0x090d14,
-    hemiIntensity: 0.1,
-    sunAzimuthDeg: 210,
-    sunElevationDeg: 48,
-    sunColorHex: 0x6982ad,
-    sunIntensity: 0.14,
+    ...VIEW_LIGHT_ENVIRONMENTS.night_blackout,
     sunShadows: true,
     fillColorHex: 0x152036,
     fillIntensity: 0.06,
-    exposure: 1.05,
     emitterFactor: 1.0,
     beamConeOpacity: 0,
     blackoutOnly: true,
@@ -248,19 +206,10 @@ export const SCENE_LIGHTING_PRESETS: Readonly<Record<SceneLightingPreset, SceneP
     preset: "no_shadows",
     label: "No shadows",
     mood: "day",
-    backgroundHex: 0xeef1f5,
-    envIntensity: 0.65,
-    hemiSkyHex: 0xf6f8fc,
-    hemiGroundHex: 0x7d8794,
-    hemiIntensity: 0.85,
-    sunAzimuthDeg: 135,
-    sunElevationDeg: 62,
-    sunColorHex: 0xfff6ea,
-    sunIntensity: 2.2,
+    ...VIEW_LIGHT_ENVIRONMENTS.noon,
     sunShadows: false,
     fillColorHex: 0xdfe8ff,
     fillIntensity: 0.5,
-    exposure: 1.05,
     emitterFactor: 0.0,
     beamConeOpacity: 0,
     blackoutOnly: false,
@@ -297,13 +246,19 @@ function bouncePoolBudget(renderQuality: "draft" | "standard" | "high", mood: "d
 
 interface PrecomputedSpotCandidate {
   readonly id: string;
+  /** Which lamps it flickers with. */
+  readonly group: number;
   readonly isWall: boolean;
+  readonly isExterior: boolean;
   readonly effectiveLumens: number;
   readonly colorHex: number;
   readonly intensity: number;
   readonly distanceM: number;
+  readonly beamAngleDeg: number;
   readonly halfAngleRad: number;
   readonly penumbra: number;
+  readonly candelaCurve?: readonly number[];
+  readonly photometricDistribution?: PhotometricDistribution;
   readonly pos: readonly [number, number, number];
   readonly target: readonly [number, number, number];
   /** Bounding sphere center (midway down light cone) & radius for accurate camera frustum culling. */
@@ -321,7 +276,7 @@ export function clearEmitterGroup(group: THREE.Group): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
+    if (isMesh(obj)) {
       geometries.add(obj.geometry);
       if (Array.isArray(obj.material)) obj.material.forEach((m) => materials.add(m));
       else materials.add(obj.material);
@@ -349,10 +304,10 @@ interface ActiveEmitterItem {
  */
 function selectDynamicSpotlights(items: readonly ActiveEmitterItem[], maxCount: number): ActiveEmitterItem[] {
   if (items.length <= maxCount) return [...items];
-  // Prioritize wall-mounted exterior/accent sconces first (few in count, high visual impact), then brightest ceiling fixtures
+  // Prioritize exterior luminaires (poles, bollards, wall sconces) first (few in count, high site impact), then brightest ceiling fixtures
   const sorted = [...items].sort((a, b) => {
-    const aw = a.emitter.mountKind === "wall" ? 1 : 0;
-    const bw = b.emitter.mountKind === "wall" ? 1 : 0;
+    const aw = a.emitter.mountKind === "wall" || a.emitter.mountKind === "pole" || a.emitter.mountKind === "bollard" ? 1 : 0;
+    const bw = b.emitter.mountKind === "wall" || b.emitter.mountKind === "pole" || b.emitter.mountKind === "bollard" ? 1 : 0;
     if (aw !== bw) return bw - aw;
     return b.effectiveLumens - a.effectiveLumens;
   });
@@ -396,17 +351,19 @@ function prepareActiveEmitters(
     } else {
       const normalOn = em.activeInNormal ?? role !== "emergency_only";
       if (!normalOn) continue;
-      // Dusk-to-dawn photocell behavior: exterior wall sconces switch OFF during bright daylight while interior fixtures stay ON
-      if (config.mood === "day" && role === "standard" && em.mountKind === "wall") continue;
+      // Dusk-to-dawn photocell behavior: exterior sconces, site light poles & bollards switch OFF during bright daylight while interior fixtures stay ON
+      if (config.mood === "day" && role === "standard" && (em.mountKind === "wall" || em.mountKind === "pole" || em.mountKind === "bollard")) continue;
     }
     const modeScale = config.blackoutOnly
       ? config.blackout90Min
-        ? Math.max(0.05, em.blackout90MinScale ?? (em.blackoutScale ?? 0.35) * 0.6)
-        : Math.max(0.05, em.blackoutScale ?? 0.35)
+        ? (em.blackout90MinScale ?? (em.blackoutScale ?? 0.35) * 0.6)
+        : (em.blackoutScale ?? 0.35)
       : 1.0;
+    // Normal-view visibility floors would brighten a low or discharged emergency source.
+    if (config.blackoutOnly && role !== "sign" && !(modeScale > 0)) continue;
     const scale = modeScale * config.emitterFactor;
-    const effectiveLumens = role === "sign" ? 0 : Math.max(10, em.lumens * scale);
-    const effectiveCandela = role === "sign" ? 0 : Math.max(5, em.intensityCandela * scale);
+    const effectiveLumens = role === "sign" ? 0 : Math.max(config.blackoutOnly ? 0 : 10, em.lumens * scale);
+    const effectiveCandela = role === "sign" ? 0 : Math.max(config.blackoutOnly ? 0 : 5, em.intensityCandela * scale);
     active.push({ emitter: em, scale, effectiveLumens, effectiveCandela });
   }
 
@@ -425,41 +382,56 @@ function prepareActiveEmitters(
     tmpDir.normalize();
 
     const isWall = em.mountKind === "wall";
+    const isPole = em.mountKind === "pole";
+    const isBollard = em.mountKind === "bollard";
+    const isExterior = isWall || isPole || isBollard;
     // Gently normalize overlapping dense fixture grids on the same storey so paired/grouped fixtures stay balanced
-    // without stacking into pure-white floor clipping, while lone wall sconces keep full architectural punch.
+    // without stacking into pure-white floor clipping, while exterior sconces/poles/bollards keep full punch.
     let nearbySameStorey = 0;
-    if (!isWall) {
+    if (!isExterior) {
       const [ex, ey, ez] = em.positionMm;
       for (let j = 0; j < illuminating.length; j++) {
         if (i === j) continue;
         const other = illuminating[j]!.emitter;
-        if (other.mountKind === "wall") continue;
+        if (other.mountKind === "wall" || other.mountKind === "pole" || other.mountKind === "bollard") continue;
         const [ox, oy, oz] = other.positionMm;
         if (Math.abs(ez - oz) < 1400 && Math.hypot(ex - ox, ey - oy) < 3200) nearbySameStorey++;
       }
     }
-    const densityAtten = isWall ? 1.0 : 1 / Math.sqrt(1 + nearbySameStorey * 0.55);
+    const densityAtten = isExterior ? 1.0 : 1 / Math.sqrt(1 + nearbySameStorey * 0.55);
 
-    const gain = isWall ? 0.019 : 0.0105;
-    const maxCap = isWall ? 18 : 11.5;
-    const intensity = Math.max(0.45, Math.min(maxCap, item.effectiveCandela * gain) * densityAtten);
-    // Keep ceiling SpotLight reach generous (~1.65x mounting height) so Three.js's
-    // `(1 - (d/D)^4)^2` attenuation window delivers realistic brightness all the way to the floor.
-    const distanceM = isWall ? Math.max(3.2, Math.min(6.0, em.rangeMm * MM)) : Math.max(3.8, Math.min(6.4, em.rangeMm * MM));
+    const gain = isPole ? 0.042 : isBollard ? 0.028 : isWall ? 0.019 : 0.0105;
+    const maxCap = isPole ? 42 : isBollard ? 14 : isWall ? 18 : 11.5;
+    const intensity = Math.max(config.blackoutOnly ? 0 : 0.45, Math.min(maxCap, item.effectiveCandela * gain) * densityAtten);
+    // Exterior 18 ft site poles need ~15–20 m reach to wash parking stalls beneath them; interior
+    // ceiling fixtures stay bounded (~1.65x mounting height) so Three.js attenuation stops cleanly at the floor.
+    const distanceM = isPole
+      ? Math.max(10.0, Math.min(24.0, em.rangeMm * MM))
+      : isBollard
+        ? Math.max(3.0, Math.min(6.0, em.rangeMm * MM))
+        : isWall
+          ? Math.max(3.2, Math.min(6.0, em.rangeMm * MM))
+          : Math.max(3.8, Math.min(6.4, em.rangeMm * MM));
     // IES `beamAngleDeg` is the 50%-intensity FWHM angle, whereas Three.js `SpotLight.angle` is the
     // 0%-intensity field cutoff. Convert interior ceiling FWHM -> outer field half-angle (`* 0.72`,
     // clamped at `82°`) with soft `penumbra ~0.90` so Lambertian 120° troffers approximate cos(theta)
     // smoothly across upper walls & equipment tops without hard spotlight rings.
-    // Exterior wall sconces stay dark-sky full-cutoff clamped (`<= 50°` half-angle) so roof soffits stay clean.
-    const halfAngleDeg = isWall
-      ? Math.max(24, Math.min(50, em.beamAngleDeg * 0.5))
-      : Math.max(28, Math.min(82, em.beamAngleDeg * 0.72));
+    // Exterior wall sconces & full-cutoff poles stay dark-sky bounded (`<= 70°` half-angle) so roof soffits/sky stay clean.
+    const halfAngleDeg = isPole
+      ? Math.max(52, Math.min(72, em.beamAngleDeg * 0.62))
+      : isBollard
+        ? 68
+        : isWall
+          ? Math.max(24, Math.min(50, em.beamAngleDeg * 0.5))
+          : Math.max(28, Math.min(82, em.beamAngleDeg * 0.72));
     const halfAngleRad = (halfAngleDeg * Math.PI) / 180;
     const penumbra = isWall
       ? Math.max(0.65, Math.min(0.95, em.penumbra + 0.18))
-      : Math.max(0.84, Math.min(0.96, em.penumbra + 0.25));
+      : isPole || isBollard
+        ? 0.85
+        : Math.max(0.84, Math.min(0.96, em.penumbra + 0.25));
 
-    const launchOffsetM = isWall ? 0.08 : 0.04;
+    const launchOffsetM = isWall ? 0.08 : isPole ? 0.12 : 0.04;
     const px = sx + tmpDir.x * launchOffsetM;
     const py = sy + tmpDir.y * launchOffsetM;
     const pz = sz + tmpDir.z * launchOffsetM;
@@ -482,26 +454,31 @@ function prepareActiveEmitters(
     let bounceTarget: readonly [number, number, number] | undefined;
     let bounceIntensity: number | undefined;
     let bounceDistanceM: number | undefined;
-    if (!isWall && config.mood !== "day") {
+    if (!isExterior && (config.mood !== "day" || config.emitterFactor >= 0.85)) {
       const floorY = em.floorElevationMm !== undefined ? em.floorElevationMm * MM : Math.max(0, sy - 2.8);
       const mountH = Math.max(1.8, sy - floorY);
       const bounceY = floorY + 0.4;
-      const moodBounce = config.mood === "night" ? 1.0 : 0.72;
+      const moodBounce = config.mood === "night" ? 1.0 : config.mood === "evening" ? 0.72 : 0.65;
       bouncePos = [sx, bounceY, sz];
       bounceTarget = [sx, bounceY + 3, sz];
-      bounceIntensity = Math.min(4.2, Math.max(0.35, (item.effectiveLumens / 1150) * 1.65 * densityAtten * moodBounce));
+      bounceIntensity = Math.min(4.2, Math.max(config.blackoutOnly ? 0 : 0.35, (item.effectiveLumens / 1150) * 1.65 * densityAtten * moodBounce));
       bounceDistanceM = Math.min(4.8, Math.max(3.1, mountH * 1.42));
     }
 
     spotCandidates.push({
       id: em.id,
+      group: flickerGroup(em.id),
       isWall,
+      isExterior,
       effectiveLumens: item.effectiveLumens,
       colorHex: em.colorHex,
       intensity,
       distanceM,
+      beamAngleDeg: em.beamAngleDeg,
       halfAngleRad,
       penumbra,
+      ...(em.candelaCurve ? { candelaCurve: em.candelaCurve } : {}),
+      ...(em.photometricDistribution ? { photometricDistribution: em.photometricDistribution } : {}),
       pos: [px, py, pz],
       target: [tx, ty, tz],
       boundCenter: [bx, by, bz],
@@ -513,14 +490,15 @@ function prepareActiveEmitters(
   return { active, spotCandidates };
 }
 
-function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterItem[]): void {
+function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterItem[]): readonly THREE.MeshBasicMaterial[] {
   const roundGeo = new THREE.CircleGeometry(0.5, 20);
   const rectGeo = new THREE.PlaneGeometry(1, 1);
   const diffuserMatCache = new Map<string, THREE.MeshBasicMaterial>();
 
-  const diffuserMatOf = (colorHex: number, brightness: number): THREE.MeshBasicMaterial => {
+  // One material per color, brightness and group of lamps, so a flicker sets a few colors however many lamps there are.
+  const diffuserMatOf = (colorHex: number, brightness: number, group: number): THREE.MeshBasicMaterial => {
     const bucket = Math.round(Math.max(0.35, Math.min(1.0, brightness)) * 10);
-    const key = `${colorHex}:${bucket}`;
+    const key = `${colorHex}:${bucket}:${group}`;
     let mat = diffuserMatCache.get(key);
     if (!mat) {
       const col = new THREE.Color(colorHex).multiplyScalar(bucket / 10);
@@ -529,6 +507,7 @@ function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterIt
         side: THREE.DoubleSide,
         toneMapped: true,
       });
+      if (group >= 0) mat.userData.flicker = { group, color: col.clone() };
       diffuserMatCache.set(key, mat);
     }
     return mat;
@@ -541,7 +520,7 @@ function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterIt
     const lM = Math.max(0.05, em.apertureMm[1] * MM);
     const yawRad = ((em.rotationDeg ?? 0) * Math.PI) / 180;
     const lensBrightness = em.emitterRole === "sign" ? 0.92 : 0.45 + 0.55 * Math.min(1, item.scale);
-    const mat = diffuserMatOf(em.colorHex, lensBrightness);
+    const mat = diffuserMatOf(em.colorHex, lensBrightness, em.emitterRole === "sign" ? -1 : flickerGroup(em.id));
 
     if (em.diffuserPlane === "vertical_double_face") {
       const halfDepthM = Math.max(0.015, (em.signDepthMm ?? 52) * 0.5 * MM) + 0.003;
@@ -578,9 +557,45 @@ function buildDiffuserMeshes(root: THREE.Group, active: readonly ActiveEmitterIt
     diffuser.userData.nonPickable = true;
     root.add(diffuser);
   }
+  return [...diffuserMatCache.values()];
 }
 
-function applyCandidateToSpot(spot: THREE.SpotLight, cand: PrecomputedSpotCandidate): void {
+const IES_COOKIE_CACHE = new Map<string, THREE.DataTexture>();
+
+function iesCookieFor(cand: PrecomputedSpotCandidate): THREE.DataTexture {
+  const beamBucket = Math.round(cand.beamAngleDeg / 10) * 10;
+  const penBucket = Math.round(cand.penumbra * 10);
+  const dist = cand.photometricDistribution;
+  const distSig = dist
+    ? `2d:${dist.symmetry}:${Math.round(dist.yawOffsetDeg ?? 0)}:${dist.horizontalAnglesDeg.length}x${dist.verticalAnglesDeg.length}:${Math.round(dist.peakCandela)}:${dist.candelaGrid
+        .slice(0, 4)
+        .map((row) => row.slice(0, 6).map((v) => Math.round((v / Math.max(1e-6, dist.peakCandela)) * 100)).join(","))
+        .join(";")}`
+    : "";
+  const curveSig = !dist && cand.candelaCurve ? cand.candelaCurve.map((v) => Math.round(v * 100)).join(",") : "";
+  const key = `${beamBucket}:${penBucket}:${distSig || curveSig}`;
+  let tex = IES_COOKIE_CACHE.get(key);
+  if (!tex) {
+    tex = dist
+      ? buildIesSpotTexture2d(beamBucket, penBucket / 10, dist)
+      : buildIesSpotTexture(beamBucket, penBucket / 10, cand.candelaCurve);
+    IES_COOKIE_CACHE.set(key, tex);
+    if (IES_COOKIE_CACHE.size > 32) {
+      const oldest = IES_COOKIE_CACHE.keys().next();
+      if (!oldest.done) {
+        IES_COOKIE_CACHE.get(oldest.value)?.dispose();
+        IES_COOKIE_CACHE.delete(oldest.value);
+      }
+    }
+  }
+  return tex;
+}
+
+function applyCandidateToSpot(
+  spot: THREE.SpotLight,
+  cand: PrecomputedSpotCandidate,
+  iesProjection = false,
+): void {
   spot.color.setHex(cand.colorHex);
   spot.intensity = cand.intensity;
   spot.distance = cand.distanceM;
@@ -589,6 +604,7 @@ function applyCandidateToSpot(spot: THREE.SpotLight, cand: PrecomputedSpotCandid
   spot.position.set(cand.pos[0], cand.pos[1], cand.pos[2]);
   spot.target.position.set(cand.target[0], cand.target[1], cand.target[2]);
   spot.target.updateMatrixWorld();
+  spot.map = iesProjection ? iesCookieFor(cand) : null;
 }
 
 const BOUNCE_HALF_ANGLE_RAD = (74 * Math.PI) / 180;
@@ -683,15 +699,67 @@ export function buildSceneLightEmitterGroup(
  * Caches PMREM environments per mood (`day` | `evening` | `night`) so toggling
  * Morning -> Evening -> Night -> Blackout is instantaneous with zero shader stalls.
  */
+/**
+ * Reserve fragment texture image units for base PBR maps + PMREM envMap +
+ * directional sun shadow + transmission/clearcoat so spotlight shadow maps and
+ * IES projection maps can NEVER exceed WebGL's `MAX_TEXTURE_IMAGE_UNITS` (16 on
+ * Apple Silicon / Chrome ANGLE).
+ */
+export const RESERVED_BASE_FRAGMENT_TEXTURES = 10;
+
+export function computeSpotTextureBudget(opts: {
+  readonly maxTextures?: number;
+  readonly directionalShadowCount?: number;
+  readonly requestedSpotShadows?: number;
+  readonly iesProjection?: boolean;
+  readonly requestedIesMaps?: number;
+}): { readonly maxSpotShadows: number; readonly maxIesSpotMaps: number } {
+  const maxTex = Math.max(8, Math.floor(opts.maxTextures ?? 16));
+  // RESERVED_BASE_FRAGMENT_TEXTURES already includes 1 directional sun shadow map; extra CSM cascades consume 1 sampler each.
+  const extraDirShadows = Math.max(0, Math.round(opts.directionalShadowCount ?? 1) - 1);
+  const available = Math.max(0, maxTex - RESERVED_BASE_FRAGMENT_TEXTURES - extraDirShadows);
+  const wantShadows = Math.max(0, Math.min(4, Math.round(opts.requestedSpotShadows ?? 0)));
+  const wantIes = opts.iesProjection ? Math.max(0, Math.min(3, Math.round(opts.requestedIesMaps ?? 2))) : 0;
+
+  // Split available sampler budget conservatively: prioritize shadows first, then closest hero IES cookies.
+  const maxSpotShadows = Math.min(wantShadows, Math.max(0, available - Math.min(wantIes, 1)));
+  const remaining = Math.max(0, available - maxSpotShadows);
+  const maxIesSpotMaps = Math.min(wantIes, remaining);
+  return { maxSpotShadows, maxIesSpotMaps };
+}
+
 export class SceneLightingController {
   private preset: SceneLightingPreset = "noon";
+  private customConfig: ScenePresetConfig | null = null;
+  private emitterDimmer = 1.0;
+  private emitterColorHexOverride: number | null = null;
   private emitters: readonly SceneLightEmitter[] = [];
+  private maxSpotShadows = 0;
+  private maxIesSpotMaps = 0;
+  private iesProjection = false;
+  /** True while cascaded shadow maps carry the sun: the single sun light stays dark and shadowless. */
+  private sunDrivenByCsm = false;
+  /** What the applied preset asks of the single sun; restored when CSM lets go of it. */
+  private sunWantsShadow = false;
+  private sunWantsIntensity = 0;
   private readonly envCache = new Map<"day" | "evening" | "night", THREE.Texture | null>();
   /** Fixed-size pre-allocated SpotLight pool reassigned in-place by camera frustum + focus proximity (zero shader recompiles on orbit/zoom). */
   private spotPool: THREE.SpotLight[] = [];
   /** Fixed-size pre-allocated floor-to-ceiling upward bounce SpotLight pool for evening/night/blackout interior inter-reflection (zero allocations on orbit/zoom). */
   private bouncePool: THREE.SpotLight[] = [];
   private spotCandidates: PrecomputedSpotCandidate[] = [];
+  /** The fixture each pooled spot and bounce stands for now. */
+  private spotShown: PrecomputedSpotCandidate[] = [];
+  private bounceShown: (PrecomputedSpotCandidate | null)[] = [];
+  private lenses: readonly THREE.MeshBasicMaterial[] = [];
+  private lampLevels = new Float32Array(FLICKER_GROUPS).fill(1);
+  /**
+   * Stands in for the environment picture in a 3D view drawn without one. The
+   * picture is most of the light a surface turned from the sun gets. Being a
+   * second sky light, it also tells metals to reflect the sky (`reflectSkyLight`).
+   */
+  private readonly standInLight = new THREE.HemisphereLight();
+  private standInWanted = false;
   private scoredIndices: Array<{ idx: number; score: number }> = [];
   private bounceChosen: PrecomputedSpotCandidate[] = [];
   private readonly frustum = new THREE.Frustum();
@@ -713,7 +781,14 @@ export class SceneLightingController {
     private readonly defaultDayEnv: THREE.Texture | null,
     private readonly dayBackground: THREE.Color,
   ) {
+    this.standInLight.name = "environment-stand-in";
+    this.standInLight.visible = false;
+    scene.add(this.standInLight);
+    // three.js asks before it gathers the lights, for every frame, still, video and reflection.
+    scene.onBeforeRender = () => this.settleStandIn();
     this.envCache.set("day", defaultDayEnv);
+    this.sunWantsShadow = sunLight.castShadow;
+    this.sunWantsIntensity = sunLight.intensity;
   }
 
   getPreset(): SceneLightingPreset {
@@ -721,7 +796,21 @@ export class SceneLightingController {
   }
 
   getConfig(): ScenePresetConfig {
-    return SCENE_LIGHTING_PRESETS[this.preset];
+    return this.customConfig ?? SCENE_LIGHTING_PRESETS[this.preset];
+  }
+
+  /** Set live luminaire dimmer (`0..2`) and optional Kelvin color override (`0xRRGGBB` or `null` for fixture default). */
+  setEmitterOverrides(
+    opts: { readonly dimmer?: number; readonly colorHex?: number | null },
+    is3d: boolean,
+    renderQuality: "draft" | "standard" | "high",
+  ): void {
+    const nextDimmer = opts.dimmer !== undefined ? Math.max(0, Math.min(2, opts.dimmer)) : this.emitterDimmer;
+    const nextColor = opts.colorHex !== undefined ? opts.colorHex : this.emitterColorHexOverride;
+    if (nextDimmer === this.emitterDimmer && nextColor === this.emitterColorHexOverride) return;
+    this.emitterDimmer = nextDimmer;
+    this.emitterColorHexOverride = nextColor;
+    this.rebuildEmitters(is3d, renderQuality);
   }
 
   setEmitters(emitters: readonly SceneLightEmitter[], is3d: boolean, renderQuality: "draft" | "standard" | "high"): void {
@@ -739,8 +828,39 @@ export class SceneLightingController {
     },
   ): ScenePresetConfig {
     this.preset = preset;
+    this.customConfig = null;
     const cfg = SCENE_LIGHTING_PRESETS[preset];
+    return this.applyResolvedConfig(cfg, options);
+  }
 
+  /** Apply a continuously synthesized solar/atmosphere lighting configuration (e.g. from `synthesizeSolarSceneConfig`). */
+  applyCustomConfig(
+    cfg: ScenePresetConfig,
+    options: {
+      readonly is3d: boolean;
+      readonly shadowsEnabled: boolean;
+      readonly renderQuality: "draft" | "standard" | "high";
+      readonly customBackground?: boolean;
+    },
+  ): ScenePresetConfig {
+    this.customConfig = cfg;
+    return this.applyResolvedConfig(cfg, options);
+  }
+
+  /** Light the scene as it is lit now, for another mode or quality: solar time, a room's own light and the mood stay. */
+  reapply(options: Parameters<SceneLightingController["applyCustomConfig"]>[1]): ScenePresetConfig {
+    return this.applyResolvedConfig(this.getConfig(), options);
+  }
+
+  private applyResolvedConfig(
+    cfg: ScenePresetConfig,
+    options: {
+      readonly is3d: boolean;
+      readonly shadowsEnabled: boolean;
+      readonly renderQuality: "draft" | "standard" | "high";
+      readonly customBackground?: boolean;
+    },
+  ): ScenePresetConfig {
     // 2D plan views always stay crisp bright daylight regardless of 3D night/evening mode
     const active = options.is3d ? cfg : SCENE_LIGHTING_PRESETS.noon;
 
@@ -775,10 +895,22 @@ export class SceneLightingController {
       }
     }
 
+    this.scene.backgroundIntensity = active.daylight ?? 1;
+    if (active.fog) this.scene.background = new THREE.Color(active.fog.colorHex);
+    this.scene.fog = active.fog ? new THREE.FogExp2(active.fog.colorHex, active.fog.density) : null;
+
     // 2. Hemisphere, directional sun/moon, and sky fill
     this.hemiLight.color.setHex(active.hemiSkyHex);
     this.hemiLight.groundColor.setHex(active.hemiGroundHex);
     this.hemiLight.intensity = active.hemiIntensity;
+    this.standInWanted = options.is3d && options.renderQuality === "draft";
+    if (this.standInWanted) {
+      const { up, down } = environmentLight(active.mood);
+      this.standInLight.color.copy(up);
+      this.standInLight.groundColor.copy(down);
+      this.standInLight.intensity = active.envIntensity;
+    }
+    this.settleStandIn();
 
     const az = (active.sunAzimuthDeg * Math.PI) / 180;
     const el = (Math.max(4, Math.min(85, active.sunElevationDeg)) * Math.PI) / 180;
@@ -786,8 +918,9 @@ export class SceneLightingController {
     const horiz = Math.cos(el) * dist;
     this.sunLight.position.set(Math.cos(az) * horiz, Math.sin(el) * dist, Math.sin(az) * horiz);
     this.sunLight.color.setHex(active.sunColorHex);
-    this.sunLight.intensity = active.sunIntensity;
-    this.sunLight.castShadow = options.is3d && options.shadowsEnabled && active.sunShadows && options.renderQuality !== "draft";
+    this.sunWantsIntensity = active.sunIntensity;
+    this.sunWantsShadow = options.is3d && options.shadowsEnabled && active.sunShadows && options.renderQuality !== "draft";
+    this.applySunState();
 
     this.fillLight.color.setHex(active.fillColorHex);
     this.fillLight.intensity = active.fillIntensity;
@@ -802,6 +935,123 @@ export class SceneLightingController {
     return cfg;
   }
 
+  /** Whether the stand-in lights what is drawn next. A style can bring its own environment picture after `apply`. */
+  private settleStandIn(): void {
+    this.standInLight.visible = this.standInWanted && !this.scene.environment;
+  }
+
+  /** Dip the lamps: one level, 0 to 1, for each flicker group. Grows with the pooled lights and lens colors, never with the lamps in the model. */
+  setLampLevels(levels: Float32Array): void {
+    this.lampLevels.set(levels);
+    for (const [i, spot] of this.spotPool.entries()) {
+      const cand = this.spotShown[i];
+      if (cand) spot.intensity = cand.intensity * this.lampLevel(cand.group);
+    }
+    for (const [i, bounce] of this.bouncePool.entries()) {
+      const cand = this.bounceShown[i];
+      if (cand) bounce.intensity = (cand.bounceIntensity ?? 0) * this.lampLevel(cand.group);
+    }
+    for (const lens of this.lenses) {
+      const own = lens.userData.flicker as { readonly group: number; readonly color: THREE.Color } | undefined;
+      if (own) lens.color.copy(own.color).multiplyScalar(this.lampLevel(own.group));
+    }
+  }
+
+  /** Every lamp's shadow is out of date: something in the model moved. */
+  invalidateShadows(): void {
+    for (const spot of this.spotPool) spot.shadow.needsUpdate = true;
+  }
+
+  private showSpot(i: number, cand: PrecomputedSpotCandidate): boolean {
+    const spot = this.spotPool[i]!;
+    const changed = this.spotShown[i] !== cand;
+    this.spotShown[i] = cand;
+    applyCandidateToSpot(spot, cand, i < this.maxIesSpotMaps);
+    spot.intensity *= this.lampLevel(cand.group);
+    if (changed) spot.shadow.needsUpdate = true;
+    return changed && spot.castShadow;
+  }
+
+  private showBounce(i: number, cand: PrecomputedSpotCandidate | null): void {
+    const bounce = this.bouncePool[i]!;
+    this.bounceShown[i] = cand;
+    applyCandidateToBounce(bounce, cand);
+    if (cand) bounce.intensity *= this.lampLevel(cand.group);
+  }
+
+  private lampLevel(group: number): number {
+    return this.lampLevels[group] ?? 1;
+  }
+
+  /**
+   * Hand the sun to cascaded shadow maps (`true`) or take it back (`false`).
+   *
+   * Three's CSM shader indexes its `CSM_cascades[CSM_CASCADES]` array once per
+   * shadow-casting directional light, so a sun that still casts beside the
+   * cascades fails every CSM material's compile ("array index out of range").
+   * While driven by CSM, every preset, solar or enclosure re-apply keeps the
+   * sun dark and shadowless; on release it gets what the current preset asks.
+   */
+  setSunDrivenByCsm(driven: boolean): void {
+    if (this.sunDrivenByCsm === driven) return;
+    this.sunDrivenByCsm = driven;
+    this.applySunState();
+  }
+
+  isSunDrivenByCsm(): boolean {
+    return this.sunDrivenByCsm;
+  }
+
+  private applySunState(): void {
+    if (this.sunDrivenByCsm) {
+      this.sunLight.castShadow = false;
+      this.sunLight.intensity = 0;
+    } else {
+      this.sunLight.castShadow = this.sunWantsShadow;
+      this.sunLight.intensity = this.sunWantsIntensity;
+    }
+  }
+
+  /** Enable/disable realistic-mode interior spotlight shadows and IES photometric projection cookies within WebGL's texture unit budget. */
+  setRealisticOptions(opts: {
+    readonly maxSpotShadows?: number;
+    readonly iesProjection?: boolean;
+    readonly maxIesSpotMaps?: number;
+    readonly maxTextures?: number;
+    readonly directionalShadowCount?: number;
+  }): void {
+    const budget = computeSpotTextureBudget({
+      maxTextures: opts.maxTextures,
+      directionalShadowCount: opts.directionalShadowCount,
+      requestedSpotShadows: opts.maxSpotShadows,
+      iesProjection: opts.iesProjection,
+      requestedIesMaps: opts.maxIesSpotMaps,
+    });
+    const nextShadows = budget.maxSpotShadows;
+    const nextIesMaps = budget.maxIesSpotMaps;
+    const nextIes = nextIesMaps > 0;
+    if (nextShadows === this.maxSpotShadows && nextIesMaps === this.maxIesSpotMaps && nextIes === this.iesProjection) return;
+    this.maxSpotShadows = nextShadows;
+    this.maxIesSpotMaps = nextIesMaps;
+    this.iesProjection = nextIes;
+    for (let i = 0; i < this.spotPool.length; i++) {
+      const spot = this.spotPool[i]!;
+      const enableShadow = i < this.maxSpotShadows;
+      spot.castShadow = enableShadow;
+      if (enableShadow) {
+        spot.shadow.mapSize.set(512, 512);
+        spot.shadow.bias = -0.0005;
+        spot.shadow.normalBias = 0.03;
+        spot.shadow.camera.near = 0.25;
+        spot.shadow.autoUpdate = false;
+        spot.shadow.needsUpdate = true;
+      }
+      const cand = this.spotCandidates[this.scoredIndices[i]?.idx ?? i];
+      if (cand) this.showSpot(i, cand);
+      else spot.map = null;
+    }
+  }
+
   rebuildEmitters(is3d: boolean, renderQuality: "draft" | "standard" | "high"): void {
     clearEmitterGroup(this.emitterRoot);
     this.spotPool = [];
@@ -809,20 +1059,33 @@ export class SceneLightingController {
     this.spotCandidates = [];
     this.scoredIndices = [];
     this.bounceChosen = [];
+    this.spotShown = [];
+    this.bounceShown = [];
+    this.lenses = [];
     this.lastCamPos.set(Infinity, Infinity, Infinity);
     if (!is3d) return;
 
-    const cfg = SCENE_LIGHTING_PRESETS[this.preset];
-    if (cfg.emitterFactor <= 0.001 || this.emitters.length === 0) return;
+    const baseCfg = this.getConfig();
+    const minFactor = this.emitterColorHexOverride !== null && this.emitterDimmer > 0 ? 0.95 : 0;
+    const effectiveFactor = Math.max(0, Math.max(baseCfg.emitterFactor, minFactor) * this.emitterDimmer);
+    if (effectiveFactor <= 0.001 || this.emitters.length === 0) return;
 
-    const { active, spotCandidates } = prepareActiveEmitters(this.emitters, cfg);
+    const cfg: ScenePresetConfig =
+      effectiveFactor === baseCfg.emitterFactor ? baseCfg : { ...baseCfg, emitterFactor: effectiveFactor };
+    const effectiveEmitters =
+      this.emitterColorHexOverride === null
+        ? this.emitters
+        : this.emitters.map((e) => (e.emitterRole === "sign" ? e : { ...e, colorHex: this.emitterColorHexOverride! }));
+
+    const { active, spotCandidates } = prepareActiveEmitters(effectiveEmitters, cfg);
     if (active.length === 0) return;
 
     const group = new THREE.Group();
     group.name = "scene-light-emitters";
-    buildDiffuserMeshes(group, active);
+    this.lenses = buildDiffuserMeshes(group, active);
 
-    const poolSize = Math.min(spotCandidates.length, spotPoolBudget(renderQuality, cfg.mood));
+    const poolMood: "day" | "evening" | "night" = cfg.mood === "day" && cfg.emitterFactor >= 0.85 ? "evening" : cfg.mood;
+    const poolSize = Math.min(spotCandidates.length, spotPoolBudget(renderQuality, poolMood));
     this.spotCandidates = spotCandidates;
     this.scoredIndices = spotCandidates.map((_, idx) => ({ idx, score: 0 }));
 
@@ -835,17 +1098,25 @@ export class SceneLightingController {
     for (let i = 0; i < poolSize; i++) {
       const cand = byId.get(initial[i]?.emitter.id ?? "") ?? spotCandidates[i]!;
       const spot = new THREE.SpotLight(cand.colorHex, cand.intensity, cand.distanceM, cand.halfAngleRad, cand.penumbra, 1.4);
-      spot.castShadow = false;
+      const enableShadow = i < this.maxSpotShadows && renderQuality !== "draft";
+      spot.castShadow = enableShadow;
+      if (enableShadow) {
+        spot.shadow.mapSize.set(512, 512);
+        spot.shadow.bias = -0.0005;
+        spot.shadow.normalBias = 0.03;
+        spot.shadow.camera.near = 0.25;
+        spot.shadow.autoUpdate = false;
+      }
       spot.name = "direct-emitter";
-      applyCandidateToSpot(spot, cand);
       group.add(spot);
       group.add(spot.target);
       this.spotPool.push(spot);
+      this.showSpot(i, cand);
     }
 
     // Bounded floor-to-ceiling diffuse bounce pool (evening/night/blackout interior rooms only)
     const bounceCands = spotCandidates.filter((c) => c.bouncePos !== undefined);
-    const bounceSize = Math.min(bounceCands.length, bouncePoolBudget(renderQuality, cfg.mood));
+    const bounceSize = Math.min(bounceCands.length, bouncePoolBudget(renderQuality, poolMood));
     const initialBounce: PrecomputedSpotCandidate[] = [];
     for (const c of bounceCands) {
       if (initialBounce.length >= bounceSize) break;
@@ -868,12 +1139,13 @@ export class SceneLightingController {
       );
       bounce.castShadow = false;
       bounce.name = "interior-bounce";
-      applyCandidateToBounce(bounce, cand);
       group.add(bounce);
       group.add(bounce.target);
       this.bouncePool.push(bounce);
+      this.showBounce(i, cand);
     }
 
+    this.setLampLevels(this.lampLevels);
     this.emitterRoot.add(group);
   }
 
@@ -882,19 +1154,20 @@ export class SceneLightingController {
    * the fixtures visible inside the current camera frustum and closest to the
    * orbit focus. Runs in < 0.03 ms with zero allocations and zero WebGL shader
    * recompilations; skips work entirely whenever the camera has not moved.
+   * True when a light that casts shadows moved, so its map is out of date.
    */
-  updateCameraFocus(camera: THREE.Camera, orbitTarget: THREE.Vector3): void {
+  updateCameraFocus(camera: THREE.Camera, orbitTarget: THREE.Vector3): boolean {
     const poolLen = this.spotPool.length;
     const bounceLen = this.bouncePool.length;
     const candLen = this.spotCandidates.length;
-    if ((poolLen === 0 && bounceLen === 0) || candLen === 0) return;
-    if (candLen <= poolLen && candLen <= bounceLen) return;
+    if ((poolLen === 0 && bounceLen === 0) || candLen === 0) return false;
+    if (candLen <= poolLen && candLen <= bounceLen) return false;
 
     camera.getWorldDirection(this.scratchDir);
     const posMovedSq = camera.position.distanceToSquared(this.lastCamPos);
     const tgtMovedSq = orbitTarget.distanceToSquared(this.lastCamTarget);
     const dirDot = this.scratchDir.dot(this.lastCamDir);
-    if (posMovedSq < 0.04 && tgtMovedSq < 0.04 && dirDot > 0.9994) return;
+    if (posMovedSq < 0.04 && tgtMovedSq < 0.04 && dirDot > 0.9994) return false;
 
     this.lastCamPos.copy(camera.position);
     this.lastCamTarget.copy(orbitTarget);
@@ -920,9 +1193,9 @@ export class SceneLightingController {
       const dy = c.pos[1] - fy;
       const dz = c.pos[2] - fz;
       const dist = Math.hypot(dx, dy, dz);
-      // Off-screen lights get pushed behind all visible lights; exterior sconces keep priority when zoomed out on facade
+      // Off-screen lights get pushed behind all visible lights; exterior poles, bollards & sconces keep priority when zoomed out on site
       let score = dist + (inFrustum ? 0 : 1000);
-      if (zoomedOut && c.isWall && inFrustum) score *= 0.45;
+      if (zoomedOut && c.isExterior && inFrustum) score *= 0.35;
       const slot = this.scoredIndices[i]!;
       slot.idx = i;
       slot.score = score;
@@ -930,10 +1203,11 @@ export class SceneLightingController {
 
     this.scoredIndices.sort((a, b) => a.score - b.score);
 
+    let shadowsMoved = false;
     const activeSpots = Math.min(poolLen, candLen);
     for (let i = 0; i < activeSpots; i++) {
       const cand = this.spotCandidates[this.scoredIndices[i]!.idx]!;
-      applyCandidateToSpot(this.spotPool[i]!, cand);
+      if (this.showSpot(i, cand)) shadowsMoved = true;
     }
 
     if (bounceLen > 0) {
@@ -953,12 +1227,15 @@ export class SceneLightingController {
         if (!tooClose) this.bounceChosen.push(cand);
       }
       for (let i = 0; i < bounceLen; i++) {
-        applyCandidateToBounce(this.bouncePool[i]!, this.bounceChosen[i] ?? null);
+        this.showBounce(i, this.bounceChosen[i] ?? null);
       }
     }
+    return shadowsMoved;
   }
 
   dispose(): void {
+    this.scene.remove(this.standInLight);
+    this.scene.onBeforeRender = () => {};
     clearEmitterGroup(this.emitterRoot);
     this.spotPool = [];
     this.bouncePool = [];

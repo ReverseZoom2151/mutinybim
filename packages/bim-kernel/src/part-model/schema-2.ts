@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { CONTENT_DIGEST_RE } from "../authorship/canonical";
 import { dimSchema } from "../part-dim";
-import { DETAIL_LEVELS, PLANE_AXES, partModelSchema, partTypeRowSchema, referencePlaneSchema, sketchSchema, type PartModel } from "./schema";
+import { DETAIL_LEVELS, PLANE_AXES, partTypeRowSchema, referencePlaneSchema, sketchSchema } from "./schema";
 
 /**
  * Part model schema 2: the solid program (contract 1.13.0). One description
@@ -20,8 +21,9 @@ import { DETAIL_LEVELS, PLANE_AXES, partModelSchema, partTypeRowSchema, referenc
  *   solid, per detail level and per view direction.
  *
  * Schema 1 (no `schema` field) still reads unchanged through
- * `anyPartModelSchema`; nothing upgrades a stored part. Lane G15 builds the
- * engine; peers that read schema 2 advertise the feature.
+ * `anyPartModelSchema` (schema-3.ts, which holds every version's union and
+ * guards); nothing upgrades a stored part. Lane G15 builds the engine; peers
+ * that read schema 2 advertise the feature.
  */
 export const GEOMETRY_SOLID_PROGRAM_2_FEATURE = "geometry:solid_program_2";
 
@@ -57,7 +59,11 @@ export const importedBodyRefSchema = z.object({
   /** Where the host keeps the file (a firm library or project file id). */
   fileId: z.string().min(1).max(200),
   format: z.string().regex(/^[a-z0-9]{2,10}$/, "a file format such as gltf or obj"),
-  contentHash: z.string().min(1).max(100),
+  /**
+   * The file's content hash. A full algorithm-agile digest (`sha256:`, `sha384:` or `sha512:` and its hex, as a mesh
+   * file is named) is always taken, up to sha512's 135 characters; any other text up to 100, as before.
+   */
+  contentHash: z.union([z.string().regex(CONTENT_DIGEST_RE, "a content digest such as sha384:<96 hex>"), z.string().min(1).max(100)]),
   /** Millimetres per file unit (25.4 for a file drawn in inches). */
   mmPerUnit: z.number().positive().max(1e6),
   /** The file's up axis; absent: z. */
@@ -194,16 +200,3 @@ export const partModelSchema2 = z.object({
   types: z.array(partTypeRowSchema).max(200),
 });
 export type PartModel2 = z.infer<typeof partModelSchema2>;
-
-/** Any stored part model: schema 2, or schema 1 read exactly as before. */
-export const anyPartModelSchema = z.union([partModelSchema2, partModelSchema]);
-export type AnyPartModel = PartModel | PartModel2;
-
-export function isPartModel2(model: AnyPartModel): model is PartModel2 {
-  return "schema" in model && model.schema === PART_MODEL_SCHEMA_2;
-}
-
-/** Which schema a stored part model is written in. */
-export function partModelSchemaVersion(model: AnyPartModel): 1 | 2 {
-  return isPartModel2(model) ? 2 : 1;
-}

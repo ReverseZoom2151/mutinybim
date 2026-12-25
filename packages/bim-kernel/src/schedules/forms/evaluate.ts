@@ -33,10 +33,26 @@ export interface FormScheduleDef {
   readonly template?: FormTemplate;
   /** Set when it is the schedule of one element: what that element is, in words (the refusal names it). */
   readonly boundTo?: string;
+  /** Eligible subjects for bound schedules whose pack owns equipment selection. */
+  readonly subjects?: (model: Pick<ModelState, "elements">) => readonly { id: string; name: string }[];
+  /** When populated, the grid shows where its pack edits the underlying records. */
+  readonly readOnlyHint?: string;
   /** What it lists, for the grid and agents. Absent: nothing listed outside the form. */
   readonly source?: ScheduleSource;
   /** Where it sorts among the kinds in force, lowest first. Absent: after the ordered ones, in contribution order. */
   readonly order?: number;
+  /**
+   * How a view of this kind is named from the subject it is bound to, and how
+   * that name is read back. The pack owns the words. Absent: the view's stored
+   * name is left as it was written.
+   */
+  readonly viewName?: FormScheduleViewName;
+}
+
+/** The name a new bound schedule view gets, and the subject token inside a name that still follows it. */
+export interface FormScheduleViewName {
+  generated(equipmentName: string): string | null;
+  equipmentIn(viewName: string): string | null;
 }
 
 /** Form schedule evaluators, by stored form kind (bare: kinds are stored). */

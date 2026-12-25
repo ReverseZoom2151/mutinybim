@@ -1,5 +1,5 @@
 import { lineJoinRow } from "../joins/contract";
-import { surfaceFaceRow } from "../surfaces/faces";
+import { bindingFaceRow } from "../surfaces/faces";
 import { surfacesAt, type SurfaceAt, type SurfaceOrigin } from "../surfaces/surfaces-at";
 import type { BimElement, ElementId, ModelState, Vec2, WallBodyPoint } from "../types";
 import type { LinePlacement, SurfaceBinding } from "./geometric";
@@ -109,7 +109,7 @@ function faceHit(model: ModelState, levelId: ElementId, b: SurfaceBinding, p: Ve
   }
   if (b.elementId !== undefined) {
     const el = model.elements[b.elementId];
-    const row = el ? surfaceFaceRow(el.kind) : null;
+    const row = el ? bindingFaceRow(el.kind) : null;
     const pair = el && row ? row.faceAt(el, model.elements, p) : null;
     if (!pair) return null;
     const face = b.face ?? (b.to === "floor" ? "top" : "underside");
@@ -209,39 +209,42 @@ export function resolveBoundBody(model: ModelState, el: BimElement): BoundBody |
   if (typeof first === "string") return { ok: false, reason: first };
   const last = sample(length);
   if (typeof last === "string") return { ok: false, reason: last };
-  const samples: Sample[] = [first];
+  const found: Sample[] = [first];
   const isTerrainHit = (h: Hit): boolean => h.source.startsWith("terrain:");
-  // Halve a stretch whose two ends read different faces (or non-linear terrain) until the change is pinned down.
-  const refine = (a: Sample, b: Sample, depth: number): string | null => {
+  const sameSources = (a: Sample, b: Sample): boolean => a.base.source === b.base.source && a.top.source === b.top.source;
+  // Stretches under one element's face that still bend (a gable's ridge, a hip, a fold in terrain), pinned to a short pair.
+  const bent: Sample[] = [];
+  // Halve a stretch whose two ends read different faces, or whose middle is off the straight line between them (one
+  // element can have several faces: a gable roof is one roof), until the change is pinned down.
+  const refine = (a: Sample, b: Sample, depth: number, bends = false): string | null => {
     if (b.at - a.at <= SURFACE_STEP_MM || depth > 24) {
-      samples.push(b);
+      if (bends && sameSources(a, b)) bent.push(b);
+      found.push(b);
       return null;
     }
-    const sameSource = a.base.source === b.base.source && a.top.source === b.top.source;
+    const sameSource = sameSources(a, b);
     const terrain = isTerrainHit(a.base) || isTerrainHit(b.base) || isTerrainHit(a.top) || isTerrainHit(b.top);
-    if (sameSource && !terrain) {
-      samples.push(b);
-      return null;
-    }
     const mid = sample((a.at + b.at) / 2);
-    if (typeof mid === "string") return mid;
-    if (
-      sameSource &&
-      terrain &&
-      mid.base.source === a.base.source &&
-      mid.top.source === a.top.source &&
-      Math.abs(mid.base.z - (a.base.z + b.base.z) / 2) <= SAME_MM &&
-      Math.abs(mid.top.z - (a.top.z + b.top.z) / 2) <= SAME_MM
-    ) {
-      samples.push(b);
+    if (typeof mid === "string") {
+      // A gap in one face between two ends that read it (a hole in a slab) was never a reason to refuse.
+      if (sameSource && !terrain) {
+        found.push(b);
+        return null;
+      }
+      return mid;
+    }
+    const straight = Math.abs(mid.base.z - (a.base.z + b.base.z) / 2) <= SAME_MM && Math.abs(mid.top.z - (a.top.z + b.top.z) / 2) <= SAME_MM;
+    if (sameSource && sameSources(a, mid) && straight) {
+      found.push(b);
       return null;
     }
-    return refine(a, mid, depth + 1) ?? refine(mid, b, depth + 1);
+    return refine(a, mid, depth + 1, sameSource) ?? refine(mid, b, depth + 1, sameSource);
   };
   const middle = sample(length / 2);
   if (typeof middle === "string") return { ok: false, reason: middle };
   const failed = refine(first, middle, 0) ?? refine(middle, last, 0);
   if (failed) return { ok: false, reason: failed };
+  const samples = withBendsPlaced(found, new Set(bent));
 
   const stepped: WallBodyPoint[] = [];
   for (let i = 0; i < samples.length; i++) {
@@ -259,17 +262,59 @@ export function resolveBoundBody(model: ModelState, el: BimElement): BoundBody |
     stepped.push(point);
   }
   const flat = stepped.every((q) => Math.abs(q.baseMm - (stepped[0]?.baseMm ?? 0)) < SAME_MM && Math.abs(q.topMm - (stepped[0]?.topMm ?? 0)) < SAME_MM);
-  const heightMm = Math.max(...stepped.map((q) => q.topMm - q.baseMm));
+  // The profile grid is whole millimetres. On a flat support a fixed-height
+  // element needs no profile, so keep the actual seat and the authored height.
+  // Rounding both elevations first can change the height each time it moves.
+  const fixedOnFlat = flat && !p.topSurface && !topLevel && samples.every((s) => Math.abs(s.base.z - first.base.z) < 1e-6);
+  const heightMm = fixedOnFlat ? fixedHeight : Math.max(...stepped.map((q) => q.topMm - q.baseMm));
   const ids = new Set<ElementId>();
   for (const s of samples) for (const h of [s.base, s.top]) if (h.id !== null) ids.add(h.id);
   return {
     ok: true,
     heightMm,
-    startOffsetMm: stepped[0]?.baseMm ?? 0,
-    endOffsetMm: stepped[stepped.length - 1]?.baseMm ?? 0,
+    startOffsetMm: fixedOnFlat ? first.base.z - z0 : stepped[0]?.baseMm ?? 0,
+    endOffsetMm: fixedOnFlat ? first.base.z - z0 : stepped[stepped.length - 1]?.baseMm ?? 0,
     profile: flat ? null : collinearDropped(stepped),
     sourceIds: [...ids].sort(),
   };
+}
+
+/**
+ * A bend found between two close samples (`ends`: the later of each pair) placed exactly: faces are planes, so the
+ * straight runs either side, continued, meet at the ridge or valley. A station goes in where they meet when that is
+ * between the pair; the other height (base, or top) is read along the pair.
+ */
+function withBendsPlaced(samples: readonly Sample[], ends: ReadonlySet<Sample>): Sample[] {
+  if (ends.size === 0) return [...samples];
+  const out: Sample[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const b = samples[i] as Sample;
+    const a = samples[i - 1];
+    const before = samples[i - 2];
+    const after = samples[i + 1];
+    if (ends.has(b) && a && before && after) {
+      const meet = (z: (s: Sample) => number): { at: number; z: number } | null => {
+        const left = (z(a) - z(before)) / (a.at - before.at);
+        const right = (z(after) - z(b)) / (after.at - b.at);
+        if (!Number.isFinite(left) || !Number.isFinite(right) || Math.abs(left - right) < 1e-9) return null;
+        const at = (z(b) - z(a) + left * a.at - right * b.at) / (left - right);
+        return at > a.at && at < b.at ? { at, z: z(a) + left * (at - a.at) } : null;
+      };
+      const top = meet((s) => s.top.z);
+      const base = meet((s) => s.base.z);
+      const at = top?.at ?? base?.at;
+      if (at !== undefined) {
+        const t = (at - a.at) / (b.at - a.at);
+        out.push({
+          at,
+          base: { ...a.base, z: base && base.at === at ? base.z : lerp(a.base.z, b.base.z, t) },
+          top: { ...a.top, z: top ? top.z : lerp(a.top.z, b.top.z, t) },
+        });
+      }
+    }
+    out.push(b);
+  }
+  return out;
 }
 
 /** Profile points that sit on the straight line between their neighbours are dropped (a long run under one sloped roof is two points). */
@@ -303,44 +348,4 @@ export function withBoundBody(el: BimElement, body: BoundBodyOk): BimElement | n
   return { ...rest, placement, ...(body.profile ? { bodyProfile: body.profile } : {}) };
 }
 
-/**
- * A wall's body profile for drawing: the derived one, else a flat body
- * raised by its base offset (start to end), else null (it stands on its
- * level, `height` tall: drawn as it always was).
- */
-export function wallBodyProfile(el: BimElement): readonly WallBodyPoint[] | null {
-  if (el.kind !== "wall") return null;
-  if (el.bodyProfile && el.bodyProfile.length >= 2) return el.bodyProfile;
-  const p = el.placement?.kind === "line" ? el.placement : null;
-  const a = p?.startOffsetMm ?? 0;
-  const b = p?.endOffsetMm ?? a;
-  if (a === 0 && b === 0) return null;
-  const length = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y);
-  return [
-    { atMm: 0, baseMm: a, topMm: a + el.height },
-    { atMm: Math.round(length), baseMm: b, topMm: b + el.height },
-  ];
-}
-
-/**
- * The base elevation (mm above the wall's own level) at distance `sMm` along
- * the wall from its start. Matches the base surface `hostSolidBlocks` cuts
- * voids against (`bodyProfile`, `startOffsetMm`, and `endOffsetMm`), or `0`
- * when the wall stands flat on its level.
- */
-export function wallBaseAtMm(el: BimElement, sMm: number): number {
-  const profile = wallBodyProfile(el);
-  if (!profile || profile.length < 2) return 0;
-  let stretch: readonly [WallBodyPoint, WallBodyPoint] | null = null;
-  for (let i = 0; i + 1 < profile.length; i++) {
-    const p = profile[i] as WallBodyPoint;
-    const q = profile[i + 1] as WallBodyPoint;
-    if (q.atMm - p.atMm < 1e-6) continue;
-    stretch = [p, q];
-    if (sMm <= q.atMm) break;
-  }
-  if (!stretch) return profile[0]?.baseMm ?? 0;
-  const [p, q] = stretch;
-  const run = q.atMm - p.atMm;
-  return p.baseMm + ((q.baseMm - p.baseMm) / run) * (sMm - p.atMm);
-}
+export { sampleWallProfileMm, wallBaseAtMm, wallBodyProfile, wallProfileAt, wallSpan } from "./wall-span";

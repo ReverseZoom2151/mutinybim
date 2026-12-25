@@ -14,8 +14,10 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { build, type Plugin } from 'esbuild'
+import { build, transform, type Plugin } from 'esbuild'
 import postcss from 'postcss'
+import { optInAddOnNames } from '@permitzip/bim-kernel/packs'
+import { PAGE_BUILD_FILE, pageBuildStamp } from './page-build'
 
 export const DEMO_DIR = path.dirname(fileURLToPath(import.meta.url))
 /** The folder holding every bim-* package (`packages/`). */
@@ -24,7 +26,29 @@ export const PACKAGES_DIR = path.resolve(DEMO_DIR, '../..')
 export const REPO_ROOT = path.resolve(PACKAGES_DIR, '..')
 
 const ENTRY = path.join(DEMO_DIR, 'entry.tsx')
+const VOICE_WORKER = path.join(PACKAGES_DIR, 'bim-meetings/src/voice-worker.ts')
 const STYLES = path.join(DEMO_DIR, 'styles.css')
+const OPT_IN_MODULE = path.join(DEMO_DIR, 'opt-in-addons.ts')
+/**
+ * The DXF reader dispatches by class name. Preserve names only in acad-ts:
+ * global keepNames injects helpers into Three's stringified Draco and KTX2
+ * workers that are unavailable in their standalone Blob scope.
+ */
+const preserveCadNames: Plugin = {
+  name: 'preserve-acad-names',
+  setup(builder) {
+    builder.onLoad({ filter: /[\\/]@node-projects[\\/]acad-ts[\\/].*\.js$/ }, async ({ path }) => {
+      const source = await readFile(path, 'utf8')
+      const result = await transform(source, { keepNames: true, target: 'es2022', sourcefile: path, sourcemap: 'inline' })
+      return { contents: result.code }
+    })
+  },
+}
+
+export function editorMinify(plugins: Plugin[]) {
+  return { minify: true, plugins: [...plugins, preserveCadNames] }
+}
+
 /** Files that change the build without being esbuild inputs. */
 const BUILD_FILES = [STYLES, path.join(DEMO_DIR, 'tokens.css'), fileURLToPath(import.meta.url)]
 
@@ -38,6 +62,8 @@ export interface BuildReport {
   /** Every source file the bundle read (absolute): a newer one means rebuild. */
   readonly inputs: readonly string[]
   readonly warnings: readonly string[]
+  /** Opt-in add-on package names (`MUTINYBIM_OPT_IN_ADDONS`) bundled into this build. */
+  readonly optInAddOns?: readonly string[]
 }
 
 export interface BuildOptions {
@@ -48,11 +74,19 @@ export interface BuildOptions {
   readonly tsconfig?: string
   /** The page script to bundle in place of this demo's entry.tsx (another app hosting the editor). */
   readonly entry?: string
+  /** Bundle the shared file worker for a custom host entry. The local demo always uses it. */
+  readonly fileWorker?: boolean
+  /** Bundle the worker that encrypts meeting voice, for a host whose model server has meetings. */
+  readonly voiceWorker?: boolean
+  /** Other host UI sources with Tailwind classes, relative to the build's working directory or absolute. */
+  readonly cssSources?: readonly string[]
   /**
    * Check source times again on each call (the default, for local work). Off: keep the first good
    * build for the life of the process, as a prebuilt image wants, with no per-request disk scan.
    */
   readonly watchSources?: boolean
+  /** Opt-in add-on packages to bundle for per-model switching; default: `MUTINYBIM_OPT_IN_ADDONS`. */
+  readonly optInAddOns?: readonly string[]
 }
 
 /** One folder per checkout, so two checkouts on one computer don't share a build. */
@@ -61,6 +95,30 @@ export function defaultOutDir(): string {
   if (fromEnv) return path.resolve(fromEnv)
   const key = createHash('sha256').update(REPO_ROOT).digest('hex').slice(0, 12)
   return path.join(os.tmpdir(), 'mutinybim-editor-demo', key)
+}
+
+function optInAddOnsPlugin(names: readonly string[]): Plugin {
+  return {
+    name: 'mutinybim-editor-opt-in-addons',
+    setup(b) {
+      if (names.length === 0) return
+      b.onLoad({ filter: /opt-in-addons\.ts$/ }, (args) => {
+        if (path.resolve(args.path) !== OPT_IN_MODULE) return null
+        const imports = names.map((pkg, i) => `import { addOnPack as p${i} } from ${JSON.stringify(pkg)};`).join('\n')
+        const list = names.map((_, i) => `p${i}`).join(', ')
+        return {
+          contents: `import { installOptInPacks } from '@permitzip/bim-editor/contracts/building-model/installed-packs';\n${imports}\nexport function registerOptInAddOns(): void { installOptInPacks([${list}]); }\n`,
+          loader: 'ts',
+          resolveDir: REPO_ROOT,
+        }
+      })
+    },
+  }
+}
+
+function sameList(a: readonly string[] | undefined, b: readonly string[]): boolean {
+  const left = a ?? []
+  return left.length === b.length && left.every((v, i) => v === b[i])
 }
 
 function demoResolve(): Plugin {
@@ -79,10 +137,12 @@ function demoResolve(): Plugin {
   }
 }
 
-/** `entry`: another app's page script; its own Tailwind classes are added to the sheet. */
-async function buildCss(entry?: string): Promise<string> {
+/** Tailwind also needs the host page sources that aren't in the demo's base sheet. */
+async function buildCss(entry?: string, cssSources: readonly string[] = []): Promise<string> {
   const base = await readFile(STYLES, 'utf8')
-  const source = entry ? `${base}\n@source "${path.relative(DEMO_DIR, entry).split(path.sep).join('/')}";\n` : base
+  const inputs = entry ? [entry, ...cssSources] : cssSources
+  const sources = inputs.map((input) => `@source "${path.relative(DEMO_DIR, input).split(path.sep).join('/')}";\n`).join('')
+  const source = sources ? `${base}\n${sources}` : base
   const { default: tailwind } = await import('@tailwindcss/postcss')
   const result = await postcss([tailwind({ base: DEMO_DIR })]).process(source, { from: STYLES })
   return result.css
@@ -101,8 +161,29 @@ function isBuildReport(value: unknown): value is BuildReport {
   return typeof value === 'object' && value !== null && 'builtAt' in value && typeof value.builtAt === 'string' && 'inputs' in value && Array.isArray(value.inputs)
 }
 
+/**
+ * Name the build by what a browser downloads, so rebuilding the same sources
+ * keeps the name. These files are enough: every other script is named by its
+ * own content hash inside them. The name goes above app.js's source map
+ * comment, after all the mapped code, so the map still lines up.
+ */
+async function stampPageBuild(outDir: string): Promise<void> {
+  const app = path.join(outDir, 'app.js')
+  const digest = createHash('sha384')
+  for (const name of ['app.js', 'styles.css', 'file-worker.js', 'voice-worker.js']) {
+    const file = path.join(outDir, name)
+    if ((await mtimeMs(file)) !== null) digest.update(name).update('\0').update(await readFile(file)).update('\0')
+  }
+  const build = digest.digest('base64url').slice(0, 32)
+  const script = await readFile(app, 'utf8')
+  const mapAt = script.lastIndexOf('//# sourceMappingURL=')
+  const end = mapAt < 0 ? script.length : mapAt
+  await writeFile(app, `${script.slice(0, end)}${mapAt < 0 ? '\n' : ''}${pageBuildStamp(build)}${script.slice(end)}`)
+  await writeFile(path.join(outDir, PAGE_BUILD_FILE), JSON.stringify({ build }))
+}
+
 /** The previous build's report when its output is there and no source changed since; null otherwise. */
-export async function freshBuild(outDir: string = defaultOutDir()): Promise<BuildReport | null> {
+export async function freshBuild(outDir: string = defaultOutDir(), expectedOptIn: readonly string[] = optInAddOnNames(process.env)): Promise<BuildReport | null> {
   let report: unknown
   try {
     report = JSON.parse(await readFile(path.join(outDir, 'report.json'), 'utf8'))
@@ -112,17 +193,26 @@ export async function freshBuild(outDir: string = defaultOutDir()): Promise<Buil
     return null
   }
   if (!isBuildReport(report)) return null
+  if (!sameList(report.optInAddOns, expectedOptIn)) return null
   const builtAt = Date.parse(report.builtAt)
-  for (const out of ['app.js', 'styles.css']) if ((await mtimeMs(path.join(outDir, out))) === null) return null
-  for (const file of [...BUILD_FILES, ...report.inputs]) {
-    const changed = await mtimeMs(file)
-    if (changed === null || changed > builtAt) return null
+  for (const out of ['app.js', 'styles.css', PAGE_BUILD_FILE]) if ((await mtimeMs(path.join(outDir, out))) === null) return null
+  for (const [source, out] of [[path.join(DEMO_DIR, 'file-worker.ts'), 'file-worker.js'], [VOICE_WORKER, 'voice-worker.js']] as const) {
+    if (report.inputs.includes(source) && (await mtimeMs(path.join(outDir, out))) === null) return null
+  }
+  // A large editor has thousands of inputs. Check a bounded batch per turn
+  // instead of serialising every stat or queuing the entire tree at once.
+  const files = [...BUILD_FILES, ...report.inputs]
+  const batchSize = 64
+  for (let start = 0; start < files.length; start += batchSize) {
+    const times = await Promise.all(files.slice(start, start + batchSize).map(mtimeMs))
+    if (times.some((changed) => changed === null || changed > builtAt)) return null
   }
   return report
 }
 
 export async function buildEditorDemo(options: BuildOptions = {}): Promise<BuildReport> {
   const finalDir = options.outDir ?? defaultOutDir()
+  const optInNames = options.optInAddOns ?? optInAddOnNames(process.env)
   // Build beside the current one and swap on success, so a failed rebuild keeps the last good build.
   const outDir = `${finalDir}.next`
   const started = performance.now()
@@ -130,7 +220,11 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
   await rm(outDir, { recursive: true, force: true })
   await mkdir(outDir, { recursive: true })
   const result = await build({
-    entryPoints: { app: options.entry ?? ENTRY },
+    entryPoints: {
+      app: options.entry ?? ENTRY,
+      ...(!options.entry || options.fileWorker ? { 'file-worker': path.join(DEMO_DIR, 'file-worker.ts') } : {}),
+      ...(!options.entry || options.voiceWorker ? { 'voice-worker': VOICE_WORKER } : {}),
+    },
     absWorkingDir: REPO_ROOT,
     bundle: true,
     splitting: true,
@@ -141,7 +235,6 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
     entryNames: '[name]',
     chunkNames: 'chunks/[name]-[hash]',
     assetNames: 'assets/[name]-[hash]',
-    minify: true,
     sourcemap: 'linked',
     metafile: true,
     jsx: 'automatic',
@@ -149,12 +242,13 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
     define: { 'process.env.NODE_ENV': '"production"' },
     banner: { js: 'globalThis.process ??= { env: {} };' },
     loader: { '.png': 'file', '.svg': 'file', '.woff2': 'file', '.woff': 'file', '.wasm': 'file', '.glb': 'file' },
-    plugins: [...(options.plugins ?? []), demoResolve()],
+    ...editorMinify([...(options.plugins ?? []), optInAddOnsPlugin(optInNames), demoResolve()]),
     logLevel: 'warning',
     logLimit: 0,
   })
-  const css = await buildCss(options.entry)
+  const css = await buildCss(options.entry, options.cssSources)
   await writeFile(path.join(outDir, 'styles.css'), css)
+  await stampPageBuild(outDir)
 
   const outputs = Object.entries(result.metafile.outputs)
   const report: BuildReport = {
@@ -164,10 +258,12 @@ export async function buildEditorDemo(options: BuildOptions = {}): Promise<Build
     cssBytes: Buffer.byteLength(css),
     files: outputs.length,
     entryBytes: outputs.find(([file]) => file.endsWith('/app.js'))?.[1].bytes ?? 0,
-    inputs: Object.keys(result.metafile.inputs)
-      .filter((file) => !file.includes(':'))
-      .map((file) => path.resolve(REPO_ROOT, file)),
+    inputs: [...new Set([
+      ...Object.keys(result.metafile.inputs).filter((file) => !file.includes(':')).map((file) => path.resolve(REPO_ROOT, file)),
+      ...(options.cssSources ?? []).map((file) => path.resolve(file)),
+    ])],
     warnings: result.warnings.map((w) => `${w.location?.file ?? '?'}:${w.location?.line ?? '?'} ${w.text}`),
+    optInAddOns: optInNames,
   }
   await writeFile(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2))
   await rm(finalDir, { recursive: true, force: true })
@@ -192,7 +288,8 @@ export function ensureEditorDemoBuilt(options: BuildOptions = {}): Promise<Build
   const running = pending.get(outDir)
   if (running) return running
   const next = (async () => {
-    const fresh = await freshBuild(outDir)
+    const expectedOptIn = options.optInAddOns ?? optInAddOnNames(process.env)
+    const fresh = await freshBuild(outDir, expectedOptIn)
     if (fresh) {
       console.log('[editor-demo] using the cached build', { out: outDir, builtAt: fresh.builtAt })
       return fresh

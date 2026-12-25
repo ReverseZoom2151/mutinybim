@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { canonicalJson } from "../canonical";
 import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { levelOf } from "../fields/providers/spatial";
 import { TrackedReader } from "../model";
@@ -8,26 +9,32 @@ import { connectorEndsTable } from "../kinds/ends";
 import { asElementId, type BimElement, type ElementId, type ModelState, type Vec2 } from "../types";
 import { spatialDesignFingerprint, SPATIAL_DESIGN_FIELD } from "./space-fingerprint";
 import {
+  boxOf,
   CAD_UNIT_MM,
   calibrateTwoPoints,
   cleanOutline,
   isCalibrated,
+  inBox,
   outlineAreaMm2,
   outlineProblem,
   parseDrawingScale,
+  spaceAreaM2,
   spaceLabel,
   spaceOutlines,
   statedScaleMmPerUnit,
   tracingRefusal,
   MM2_PER_M2,
+  type Box,
 } from "./space-geometry";
 import { addCeilings, beginCeilingEdit, finishCeilingEdit } from "../ceilings/commands";
 import { peerReadsServiceFeature } from "../services/write-gate";
-import { pinnedSpaceUseSchema, SPACES_PARAMETER_RATES_FEATURE } from "./space-use";
+import { pinnedSpaceUseSchema, SPACES_BUILTIN_USE_FEATURE, SPACES_PARAMETER_RATES_FEATURE } from "./space-use";
+import { occupantsBasisSchema, SPACES_OCCUPANTS_BASIS_FEATURE, withApprovedTableCount } from "./occupancy-basis";
+import { tableOccupants } from "./space-density";
 import { ALLOCATION_POLICY_LABELS } from "../requirements/policy";
 import { DEDICATED_SPACE_RULE, derivedZoneRule, resolveDerivedZone } from "./derived-zones";
 import { activePackSet } from "../packs/scope";
-import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
+import { ZONE_PURPOSE_POINT, type DrawingUnderlay, type OccupantsBasis, type Space, type SpaceBounds, type SpaceSeparator, type SpaceOrigin, type UnderlayCalibration, type UnderlayPlacement, type UnderlayVectorData, type Zone, type ZoneBounds, type ZonePurpose } from "./types";
 import "./boundaries/follow";
 import "./boundaries/open-findings";
 import { roomAt } from "./boundaries/room-at";
@@ -43,6 +50,8 @@ import { plannedSpaces, spaceAt, spacesOnLevel } from "./space-index";
 import { loadIndexOf } from "../requirements/load-index";
 import { isSpacesZone, KNOWN_ZONE_PURPOSES, withZoneSpaceIds, zoneBoundsOf, zoneBoundsWritable, zonePurposeWords, zoneSpaceIds, ZONE_BOUNDS_NOT_YET } from "./zone-bounds";
 import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREMENT_MAX_POINTS, REFERENCE_MEASUREMENT_MAX_ROWS, REFERENCE_MEASUREMENTS_FEATURE, REFERENCE_SOURCE_DIGEST } from "./reference-measurement";
+import { UNDERLAY_MAX_LAYERS, UNDERLAY_MAX_SEGMENTS, UNDERLAY_MAX_TEXTS, UNDERLAYS_CAD_3D_FEATURE } from "./underlay-plane";
+import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 /**
  * Space, zone and drawing-underlay edits: the one path the Spaces panel, the
@@ -51,11 +60,46 @@ import { measureReferencePoints, referenceMeasurementStatus, REFERENCE_MEASUREME
  * outline or the rooms.
  */
 
-const id = z.string().trim().min(1).max(200);
+const id = z.string().trim().min(1).max(ELEMENT_ID_MAX_LENGTH);
 const vec2 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9) }).strict();
+const vec3 = z.object({ x: z.number().finite().min(-1e9).max(1e9), y: z.number().finite().min(-1e9).max(1e9), z: z.number().finite().min(-1e9).max(1e9) }).strict();
 const outline = z.array(vec2).min(3).max(2000);
 const text = (max: number) => z.string().trim().max(max);
 const mm = z.number().finite().min(0).max(1_000_000);
+const signedMm = z.number().finite().min(-1_000_000).max(1_000_000);
+const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
+
+const underlayPlacementSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("level"), levelId: id, elevationOffsetMm: signedMm.optional() }).strict(),
+  z.object({ kind: z.literal("reference_plane"), referencePlaneId: id, baseElevationMm: signedMm.optional(), offsetMm: signedMm.optional(), flipNormal: z.boolean().optional() }).strict(),
+  z.object({ kind: z.literal("view_plane"), viewId: id, offsetMm: signedMm.optional() }).strict(),
+  z.object({ kind: z.literal("plane"), origin: vec3, uAxis: vec3, vAxis: vec3 }).strict(),
+]);
+
+const underlayLayerSchema = z.object({ name: text(120).min(1), color: hexColor.optional(), visible: z.boolean().optional() }).strict();
+const finiteNum = z.number().finite().min(-1e9).max(1e9);
+const layerIdx = z.number().int().min(0).max(UNDERLAY_MAX_LAYERS);
+const underlaySegment2dSchema = z.tuple([finiteNum, finiteNum, finiteNum, finiteNum, layerIdx]).readonly();
+const underlaySegment3dSchema = z.tuple([finiteNum, finiteNum, finiteNum, finiteNum, finiteNum, finiteNum, layerIdx]).readonly();
+const underlayTextSchema = z.object({
+  x: finiteNum,
+  y: finiteNum,
+  z: finiteNum.optional(),
+  text: z.string().min(1).max(200),
+  height: z.number().finite().positive().max(1e7),
+  rotationDeg: z.number().finite().min(-360).max(360).optional(),
+  layerIndex: layerIdx,
+}).strict();
+const underlayVectorDataSchema = z.object({
+  layers: z.array(underlayLayerSchema).max(UNDERLAY_MAX_LAYERS).readonly(),
+  segments: z.array(underlaySegment2dSchema).max(UNDERLAY_MAX_SEGMENTS).readonly(),
+  segments3d: z.array(underlaySegment3dSchema).max(UNDERLAY_MAX_SEGMENTS).readonly().optional(),
+  texts: z.array(underlayTextSchema).max(UNDERLAY_MAX_TEXTS).readonly().optional(),
+  bounds: z.object({ minX: finiteNum, minY: finiteNum, maxX: finiteNum, maxY: finiteNum, minZ: finiteNum.optional(), maxZ: finiteNum.optional() }).strict(),
+  cadUnit: z.enum(["mm", "cm", "m", "in", "ft"]).optional(),
+  sourceVersion: text(40).optional(),
+  externalDrawingCount: z.number().int().nonnegative().optional(),
+}).strict();
 const sourceDigest = z.string().regex(REFERENCE_SOURCE_DIGEST, "Use a content digest for the drawing");
 const pdfSource = z.object({
   format: z.literal("pdf"), provider: text(40).min(1), ref: text(400).min(1),
@@ -102,6 +146,8 @@ const spaceInput = z
     origin: originInput.optional(),
     use: pinnedSpaceUseSchema.optional(),
     occupants: z.number().int().min(0).max(100_000).optional(),
+    /** Why `occupants` differs from the use's table count. Needs `occupants`. */
+    occupantsBasis: occupantsBasisSchema.optional(),
     ceilingHeightMm: mm.optional(),
     slabToSlabMm: mm.optional(),
     block: z.boolean().optional(),
@@ -141,6 +187,8 @@ export const spaceCommandSchemas = [
       number: text(20).optional(),
       name: text(80).optional(),
       levelId: id.optional(),
+      /** Rebuild an existing room from its saved seed, retaining its wall associations. */
+      retrace: z.literal(true).optional(),
       /** Redraw it. With `tracedOver`, the new outline was traced over that underlay. */
       outline: outline.optional(),
       tracedOver: id.optional(),
@@ -148,6 +196,8 @@ export const spaceCommandSchemas = [
       use: pinnedSpaceUseSchema.nullable().optional(),
       /** `null`: back to the use's default density. */
       occupants: z.number().int().min(0).max(100_000).nullable().optional(),
+      /** Why the typed count differs from the use's table count. `null` clears it; a new count without one drops the last count's. */
+      occupantsBasis: occupantsBasisSchema.nullable().optional(),
       ceilingHeightMm: mm.nullable().optional(),
       slabToSlabMm: mm.nullable().optional(),
       block: z.boolean().nullable().optional(),
@@ -158,6 +208,18 @@ export const spaceCommandSchemas = [
       accept: z.literal(true).optional(),
     })
     .strict(),
+  z.object({
+    type: z.literal("redraw_spaces_in_region"),
+    /** Use the exact committed basis. A later model revision needs a fresh review. */
+    modelId: id,
+    baseRevision: z.number().int().nonnegative(),
+    levelId: id,
+    /** Closed rectangle in native plan mm. Both the old and new outlines must fit entirely. */
+    region: z.object({ min: vec2, max: vec2 }).strict(),
+    /** These selected drawn spaces' plan bounds are keep-outs, never edit targets. */
+    keepSpaceIds: z.array(id).max(16),
+    spaces: z.array(z.object({ spaceId: id, outline: z.array(vec2).min(3).max(128) }).strict()).min(1).max(8),
+  }).strict(),
   z.object({ type: z.literal("delete_spaces"), spaceIds: z.array(id).min(1).max(500) }).strict(),
   z
     .object({
@@ -218,9 +280,21 @@ export const spaceCommandSchemas = [
           page: z.number().int().min(1).max(10_000).optional(),
           name: text(200).min(1),
           sourceDigest: sourceDigest.optional(),
+          sourceFileDigest: sourceDigest.optional(),
         })
         .strict(),
       opacityPct: z.number().finite().min(0).max(100).optional(),
+      placement: underlayPlacementSchema.optional(),
+      viewOnlyId: id.optional(),
+      displayMode: z.enum(["background", "foreground"]).optional(),
+      colorMode: z.enum(["preserve", "halftone", "monochrome"]).optional(),
+      hiddenLayers: z.array(text(120).min(1)).max(UNDERLAY_MAX_LAYERS).optional(),
+      vectors: underlayVectorDataSchema.optional(),
+      /** Optional immediate calibration (requires `underlays:cad_3d_placement`). */
+      calibration: calibrationInput.optional(),
+      modelAt: vec2.optional(),
+      rotationDeg: z.number().finite().min(-360).max(360).optional(),
+      locked: z.boolean().optional(),
     })
     .strict(),
   z
@@ -237,6 +311,16 @@ export const spaceCommandSchemas = [
   z
     .object({
       type: z.literal("edit_underlay"),
+      /** Compare-and-swap a vector drawing, retaining its calibration and placement. */
+      replacement: z.object({
+        expectedDigest: sourceDigest,
+        format: z.enum(["dwg", "dxf", "pdf"]),
+        provider: text(40).min(1),
+        ref: text(400).min(1),
+        name: text(200).min(1),
+        sourceFileDigest: sourceDigest,
+        page: z.number().int().min(1).max(10_000).optional(),
+      }).strict().optional(),
       underlayId: id,
       opacityPct: z.number().finite().min(0).max(100).optional(),
       locked: z.boolean().optional(),
@@ -244,6 +328,13 @@ export const spaceCommandSchemas = [
       /** Slide a calibrated underlay so its anchor sits here (mm). */
       modelAt: vec2.optional(),
       rotationDeg: z.number().finite().min(-360).max(360).optional(),
+      placement: underlayPlacementSchema.optional(),
+      /** Set a view-only binding, or `null` to show in 3D and all coplanar views. */
+      viewOnlyId: id.nullable().optional(),
+      displayMode: z.enum(["background", "foreground"]).optional(),
+      colorMode: z.enum(["preserve", "halftone", "monochrome"]).optional(),
+      hiddenLayers: z.array(text(120).min(1)).max(UNDERLAY_MAX_LAYERS).optional(),
+      vectors: underlayVectorDataSchema.optional(),
     })
     .strict(),
   z.object({ type: z.literal("delete_underlays"), underlayIds: z.array(id).min(1).max(100) }).strict(),
@@ -376,9 +467,8 @@ function cleaned(points: readonly Vec2[]): Vec2[] {
 
 function requireTraceable(e: Edit, underlayId: string, levelId: ElementId | undefined): DrawingUnderlay {
   const u = current(e, underlayId, "drawing_underlay", "underlay");
-  const why = tracingRefusal(u);
+  const why = tracingRefusal(u, levelId);
   if (why) refuse("invalid_value", why, [u.id]);
-  if (levelId && u.levelId !== levelId) refuse("invalid_value", `${u.source.name} is on another level; trace over an underlay on the space's own level`, [u.id]);
   return u;
 }
 
@@ -402,13 +492,24 @@ function originFor(e: Edit, input: SpaceInput, levelId: ElementId | undefined): 
   }
 }
 
+const BASIS_NEEDS_COUNT = "A justification goes with a number of people. Send the count with it, or leave both out to use the table's count";
+
+/** A space with its approval tied to the table count as this command leaves it: its use, outline and rooms included. */
+function withRecordedApproval(e: Edit, space: Space, prior?: OccupantsBasis): Space {
+  if (space.occupantsBasis?.approval === undefined) return space;
+  // The count rests on these rooms' areas.
+  if (space.bounds.kind === "rooms") for (const id of space.bounds.roomIds) e.reader.find(id);
+  return { ...space, occupantsBasis: withApprovedTableCount(space.occupantsBasis, prior, tableOccupants(space, spaceAreaM2(e.working, space))) };
+}
+
 function newSpace(e: Edit, input: SpaceInput): Space {
   const spaceId = asElementId(input.spaceId);
   if (e.working[spaceId] ?? e.reader.find(spaceId)) refuse("already_exists", `${input.spaceId} already exists; choose a new id for the space`, [spaceId]);
+  if (input.occupantsBasis && input.occupants === undefined) refuse("invalid_value", BASIS_NEEDS_COUNT);
   const levelId = input.levelId !== undefined ? requireLevel(e, input.levelId) : undefined;
   if (input.outline && !levelId) refuse("invalid_value", "A drawn space needs its level");
   const bounds: SpaceBounds = input.outline ? { kind: "outline", outline: cleaned(input.outline) } : { kind: "none" };
-  return {
+  return withRecordedApproval(e, {
     id: spaceId,
     kind: "space",
     version: 0,
@@ -421,11 +522,12 @@ function newSpace(e: Edit, input: SpaceInput): Space {
     origin: originFor(e, input, levelId),
     ...(input.use ? { use: input.use } : {}),
     ...(input.occupants !== undefined ? { occupants: input.occupants } : {}),
+    ...(input.occupantsBasis ? { occupantsBasis: input.occupantsBasis } : {}),
     ...(input.ceilingHeightMm !== undefined ? { ceilingHeightMm: input.ceilingHeightMm } : {}),
     ...(input.slabToSlabMm !== undefined ? { slabToSlabMm: input.slabToSlabMm } : {}),
     ...(input.block !== undefined ? { block: input.block } : {}),
     ...(input.note ? { note: input.note } : {}),
-  };
+  });
 }
 
 function refuseDuplicateNumbers(e: Edit, made: readonly Space[]): void {
@@ -465,7 +567,24 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
   const levelId = command.levelId !== undefined ? requireLevel(e, command.levelId) : s.levelId;
   let bounds = s.bounds;
   let origin = s.origin;
-  if (command.outline) {
+  if (command.retrace) {
+    if (!peerReadsServiceFeature(SPACES_BOUNDED_FEATURE)) refuse("invalid_value", SPACES_BOUNDED_NOT_YET);
+    if (bounds.kind !== "bounded" || command.outline || command.tracedOver || command.levelId !== undefined) {
+      refuse("invalid_value", "Retrace a room found from walls on its saved level, without sending a new outline", [s.id]);
+    }
+    if (s.parentId || childrenOf(model.elements, s.id).length) {
+      refuse("invalid_value", "Review the split before changing a nested room's boundary", [s.id]);
+    }
+    if (s.levelId !== undefined && s.levelId !== bounds.levelId) {
+      refuse("invalid_value", "The room and its saved boundary are on different levels. Resolve the level before retracing", [s.id]);
+    }
+    const savedLevel = requireLevel(e, bounds.levelId);
+    const found = previewRoomFromWalls(model.elements, savedLevel, bounds.seed);
+    if (!found.ok) refuse("invalid_value", found.message, found.gap ? [found.gap.elementId] : [s.id]);
+    for (const ref of found.boundary) e.reader.find(ref.elementId);
+    const { open: _closed, ...kept } = bounds;
+    bounds = { ...kept, outline: found.outline, boundary: found.boundary };
+  } else if (command.outline) {
     if (!levelId) refuse("invalid_value", "Put the space on a level before drawing it", [s.id]);
     bounds = { kind: "outline", outline: cleaned(command.outline) };
     origin = command.tracedOver ? { kind: "traced", underlayId: requireTraceable(e, command.tracedOver, levelId).id } : { kind: "drawn" };
@@ -474,15 +593,18 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
     if (origin.kind !== "detected") refuse("invalid_value", `${spaceLabel(s)} wasn't proposed by a detector; there is nothing to accept`, [s.id]);
     origin = { ...origin, accepted: true };
   }
-  const { use: priorUse, occupants: priorOccupants, ceilingHeightMm: priorCeiling, slabToSlabMm: priorSlab, block: priorBlock, note: priorNote, estimateCounting: priorCounting, ...base } = s;
+  const { use: priorUse, occupants: priorOccupants, occupantsBasis: priorBasis, ceilingHeightMm: priorCeiling, slabToSlabMm: priorSlab, block: priorBlock, note: priorNote, estimateCounting: priorCounting, ...base } = s;
   const estimateCounting = keep(command.estimateCounting, priorCounting);
   const use = keep(command.use, priorUse);
   const occupants = keep(command.occupants, priorOccupants);
+  if (command.occupantsBasis && occupants === undefined) refuse("invalid_value", BASIS_NEEDS_COUNT, [s.id]);
+  // A reason, and any approval with it, belongs to the count it was given for.
+  const occupantsBasis = occupants === undefined ? undefined : keep(command.occupantsBasis, occupants === priorOccupants ? priorBasis : undefined);
   const ceilingHeightMm = keep(command.ceilingHeightMm, priorCeiling);
   const slabToSlabMm = keep(command.slabToSlabMm, priorSlab);
   const block = keep(command.block, priorBlock);
   const note = keep(command.note, priorNote);
-  const next: Space = {
+  const edited: Space = {
     ...base,
     ...(command.number !== undefined ? { number: command.number } : {}),
     ...(command.name !== undefined ? { name: command.name } : {}),
@@ -491,23 +613,95 @@ function editSpace(model: ModelState, command: Extract<SpaceDesignCommand, { typ
     origin,
     ...(use !== undefined ? { use } : {}),
     ...(occupants !== undefined ? { occupants } : {}),
+    ...(occupantsBasis !== undefined ? { occupantsBasis } : {}),
     ...(ceilingHeightMm !== undefined ? { ceilingHeightMm } : {}),
     ...(slabToSlabMm !== undefined ? { slabToSlabMm } : {}),
     ...(block !== undefined ? { block } : {}),
     ...(note !== undefined && note !== "" ? { note } : {}),
     ...(estimateCounting !== undefined ? { estimateCounting } : {}),
   };
+  const next = command.occupantsBasis ? withRecordedApproval(e, edited, occupants === priorOccupants ? priorBasis : undefined) : edited;
   if (spatialDesignFingerprint(next) === spatialDesignFingerprint(s)) refuse("invalid_value", `Nothing to change: ${spaceLabel(s)} already reads that way`, [s.id]);
   put(e, next);
   if (command.number !== undefined) refuseDuplicateNumbers(e, [next]);
   const what: string[] = [];
+  if (command.retrace) what.push("retraced from walls");
   if (command.outline) what.push(`outline (${bounds.kind === "outline" ? sqft(outlineAreaMm2(bounds.outline)) : "no area"})`);
   if (command.use !== undefined) what.push(command.use ? `use ${command.use.name}` : "use cleared");
   if (command.occupants !== undefined) what.push(command.occupants === null ? "occupants from the use" : `${plural(command.occupants, "occupant")}`);
+  if (command.occupantsBasis) what.push("reason for the count recorded");
+  else if (priorBasis !== undefined && occupantsBasis === undefined) what.push("reason for the last count cleared");
   if (command.estimateCounting !== undefined) what.push(command.estimateCounting === null ? "estimates count as the model says" : `estimates count: ${ALLOCATION_POLICY_LABELS[command.estimateCounting].toLowerCase()}`);
   if (command.accept) what.push("accepted the proposed outline");
   e.summary.push(`Changed space ${spaceLabel(next)}${what.length > 0 ? `: ${what.join(", ")}` : ""}`);
   return done(e);
+}
+
+const boxOverlap = (a: Box, b: Box): boolean => Math.min(a.maxX, b.maxX) > Math.max(a.minX, b.minX) &&
+  Math.min(a.maxY, b.maxY) > Math.max(a.minY, b.minY);
+
+function redrawSpacesInRegion(model: ModelState, command: Extract<SpaceDesignCommand, { type: "redraw_spaces_in_region" }>): ExecuteResult {
+  if (model.modelId !== command.modelId || model.revision !== command.baseRevision) {
+    refuse("invalid_value", "The model or saved revision changed. Review the space redraw on the current revision.");
+  }
+  const { min, max } = command.region;
+  const region = { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y };
+  if (![min.x, min.y, max.x, max.y].every(Number.isFinite) || !(min.x < max.x && min.y < max.y)) {
+    refuse("invalid_value", "Draw a finite region with positive width and height.");
+  }
+  if (!command.spaces.length || command.spaces.length > 8 || command.keepSpaceIds.length > 16 ||
+    command.spaces.some((space) => space.outline.length > 128)) {
+    refuse("invalid_value", "Choose up to eight spaces to redraw, with no more than 128 points each, and 16 spaces to keep.");
+  }
+  const editIds = new Set(command.spaces.map(({ spaceId }) => spaceId));
+  const keepIds = new Set(command.keepSpaceIds);
+  if (editIds.size !== command.spaces.length || keepIds.size !== command.keepSpaceIds.length || [...editIds].some((id) => keepIds.has(id))) {
+    refuse("invalid_value", "Choose distinct space IDs, with separate spaces to redraw and keep.");
+  }
+  const e = begin(model);
+  const level = requireLevel(e, command.levelId);
+  const atLevel = (id: string) => {
+    const space = current(e, id, "space", "space");
+    if (space.origin.kind !== "drawn" || space.bounds.kind !== "outline" || space.levelId !== level ||
+      space.bounds.outline.length > 128 || outlineProblem(space.bounds.outline)) {
+      refuse("invalid_value", `Choose an explicitly drawn space on the reviewed level for ${id}.`, [space.id]);
+    }
+    return { space, prior: space.bounds.outline };
+  };
+  const held = [...keepIds].map((id) => ({ id, box: boxOf(atLevel(id).prior) }));
+  const proposals: { id: string; box: Box }[] = [];
+  const expected = new Map<string, Space>();
+  for (const { spaceId, outline } of command.spaces) {
+    const { space, prior } = atLevel(spaceId);
+    const next = cleaned(outline);
+    if (!prior.every((point) => inBox(point, region)) || !next.every((point) => inBox(point, region))) {
+      refuse("invalid_value", `The existing and proposed outlines of ${spaceId} must both fit inside the reviewed region.`, [space.id]);
+    }
+    const box = boxOf(next);
+    const collision = [...held, ...proposals].find((candidate) => boxOverlap(candidate.box, box));
+    if (collision) refuse("invalid_value", `The proposed plan bounds of ${spaceId} overlap the bounds of ${collision.id}. Move the outline away or review a different scope.`, [space.id]);
+    proposals.push({ id: spaceId, box });
+    const desired: Space = { ...space, bounds: { kind: "outline", outline: next } };
+    if (spatialDesignFingerprint(desired) !== spatialDesignFingerprint(space)) {
+      expected.set(desired.id, desired);
+      put(e, desired);
+    }
+  }
+  if (!e.touched.length) refuse("invalid_value", "No selected outline would change.");
+  e.summary.push(`Redrew ${plural(e.touched.length, "selected space")} inside the reviewed region.`);
+  const result = done(e);
+  if (result.ok && (result.changedIds.some((id) => !expected.has(id)) || result.removedIds.length ||
+    result.addedConnections.length || result.removedConnections.length)) {
+    refuse("invalid_value", "This redraw would also change a record or connection outside the reviewed scope. Edit it separately after review.");
+  }
+  if (result.ok) for (const [id, desired] of expected) {
+    const saved = result.model.elements[id];
+    if (saved?.kind !== "space" ||
+      canonicalJson({ ...saved, version: desired.version, authoredRev: desired.authoredRev }) !== canonicalJson(desired)) {
+      refuse("invalid_value", `This redraw would also change more than the reviewed outline of ${id}. Edit it separately after review.`, [desired.id]);
+    }
+  }
+  return result;
 }
 
 /** An edit's optional field: `null` clears it, absent keeps what was there. */
@@ -960,6 +1154,61 @@ function deleteZones(model: ModelState, command: Extract<SpaceDesignCommand, { t
 
 // ---------------------------------------------------------------- underlays
 
+function requireCad3dPlacement(): void {
+  if (!peerReadsServiceFeature(UNDERLAYS_CAD_3D_FEATURE)) {
+    refuse("invalid_value", "This model server does not support 3D CAD/vector underlay placement yet. Update the server and reload.");
+  }
+}
+
+function validatePlacement(e: Edit, raw: z.infer<typeof underlayPlacementSchema>): UnderlayPlacement {
+  switch (raw.kind) {
+    case "level": {
+      const lid = requireLevel(e, raw.levelId);
+      return { kind: "level", levelId: lid, ...(raw.elevationOffsetMm !== undefined ? { elevationOffsetMm: raw.elevationOffsetMm } : {}) };
+    }
+    case "reference_plane": {
+      const rpid = asElementId(raw.referencePlaneId);
+      const rp = e.reader.find(rpid);
+      if (!rp || rp.kind !== "reference_plane") refuse("element_not_found", `There is no reference plane ${raw.referencePlaneId}`, [rpid]);
+      return {
+        kind: "reference_plane",
+        referencePlaneId: rp.id,
+        ...(raw.baseElevationMm !== undefined ? { baseElevationMm: raw.baseElevationMm } : {}),
+        ...(raw.offsetMm !== undefined ? { offsetMm: raw.offsetMm } : {}),
+        ...(raw.flipNormal !== undefined ? { flipNormal: raw.flipNormal } : {}),
+      };
+    }
+    case "view_plane": {
+      const vid = asElementId(raw.viewId);
+      const v = e.reader.find(vid);
+      if (!v || v.kind !== "view" || v.deleted) refuse("element_not_found", `There is no view ${raw.viewId}`, [vid]);
+      if (!v.props?.section) refuse("invalid_value", `${v.name} is not a section or elevation view with a cut plane`, [vid]);
+      return {
+        kind: "view_plane",
+        viewId: v.id,
+        ...(raw.offsetMm !== undefined ? { offsetMm: raw.offsetMm } : {}),
+      };
+    }
+    case "plane": {
+      const uLen = Math.hypot(raw.uAxis.x, raw.uAxis.y, raw.uAxis.z);
+      const vLen = Math.hypot(raw.vAxis.x, raw.vAxis.y, raw.vAxis.z);
+      if (!(uLen > 1e-6) || !(vLen > 1e-6)) refuse("invalid_value", "A 3D plane needs non-zero uAxis and vAxis directions");
+      const nx = raw.uAxis.y * raw.vAxis.z - raw.uAxis.z * raw.vAxis.y;
+      const ny = raw.uAxis.z * raw.vAxis.x - raw.uAxis.x * raw.vAxis.z;
+      const nz = raw.uAxis.x * raw.vAxis.y - raw.uAxis.y * raw.vAxis.x;
+      if (!(Math.hypot(nx, ny, nz) > 1e-6 * uLen * vLen)) refuse("invalid_value", "A 3D plane needs uAxis and vAxis that are not parallel");
+      return { kind: "plane", origin: raw.origin, uAxis: raw.uAxis, vAxis: raw.vAxis };
+    }
+  }
+}
+
+function validateViewOnly(e: Edit, viewId: string): ElementId {
+  const vid = asElementId(viewId);
+  const v = e.reader.find(vid);
+  if (!v || v.kind !== "view" || v.deleted) refuse("element_not_found", `There is no view ${viewId}`, [vid]);
+  return v.id;
+}
+
 function placeUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { type: "place_underlay" }>): ExecuteResult {
   const e = begin(model);
   const uid = asElementId(command.underlayId);
@@ -968,7 +1217,21 @@ function placeUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, {
   const { page, ...source } = command.source;
   if (source.format === "pdf" && page === undefined) refuse("invalid_value", "Say which page of the PDF to place");
   if (source.sourceDigest !== undefined) requireReferenceMeasurements();
-  const u: DrawingUnderlay = {
+  const usesCad3d =
+    command.placement !== undefined ||
+    command.viewOnlyId !== undefined ||
+    command.displayMode !== undefined ||
+    command.colorMode !== undefined ||
+    command.hiddenLayers !== undefined ||
+    command.vectors !== undefined ||
+    command.calibration !== undefined ||
+    command.modelAt !== undefined ||
+    command.rotationDeg !== undefined ||
+    command.locked !== undefined;
+  if (usesCad3d) requireCad3dPlacement();
+  const placement = command.placement ? validatePlacement(e, command.placement) : undefined;
+  const viewOnlyId = command.viewOnlyId !== undefined ? validateViewOnly(e, command.viewOnlyId) : undefined;
+  const base: DrawingUnderlay = {
     id: uid,
     kind: "drawing_underlay",
     version: 0,
@@ -977,9 +1240,30 @@ function placeUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, {
     levelId,
     source: { ...source, ...(page !== undefined ? { page } : {}) },
     ...(command.opacityPct !== undefined ? { opacityPct: command.opacityPct } : {}),
+    ...(placement !== undefined ? { placement } : {}),
+    ...(viewOnlyId !== undefined ? { viewOnlyId } : {}),
+    ...(command.displayMode !== undefined ? { displayMode: command.displayMode } : {}),
+    ...(command.colorMode !== undefined ? { colorMode: command.colorMode } : {}),
+    ...(command.hiddenLayers !== undefined ? { hiddenLayers: [...new Set(command.hiddenLayers)] } : {}),
+    ...(command.vectors !== undefined ? { vectors: command.vectors } : {}),
+    ...(command.locked !== undefined ? { locked: command.locked } : {}),
   };
+  const cal = command.calibration
+    ? calibration(base, {
+        type: "calibrate_underlay",
+        underlayId: uid,
+        calibration: command.calibration,
+        ...(command.modelAt !== undefined ? { modelAt: command.modelAt } : {}),
+        ...(command.rotationDeg !== undefined ? { rotationDeg: command.rotationDeg } : {}),
+      })
+    : undefined;
+  const u: DrawingUnderlay = cal ? { ...base, calibration: cal } : base;
   put(e, u);
-  e.summary.push(`Placed ${source.name}${page !== undefined ? ` page ${page}` : ""} as an underlay. It isn't calibrated yet, so tracing over it is off until you set its scale`);
+  e.summary.push(
+    cal
+      ? `Linked ${source.name}${page !== undefined ? ` page ${page}` : ""} at scale`
+      : `Placed ${source.name}${page !== undefined ? ` page ${page}` : ""} as an underlay. It isn't calibrated yet, so tracing over it is off until you set its scale`,
+  );
   return done(e);
 }
 
@@ -1020,18 +1304,68 @@ function calibrateUnderlay(model: ModelState, command: Extract<SpaceDesignComman
   return done(e);
 }
 
+/** A scan can yield only labels or an empty vector container. Preserve existing
+ * linework on reload, including vertical segments that have no length in plan. */
+function hasUnderlayLinework(data: UnderlayVectorData): boolean {
+  return data.segments.some(([x, y, a, b]) => x !== a || y !== b) ||
+    !!data.segments3d?.some(([x, y, z, a, b, c]) => x !== a || y !== b || z !== c);
+}
+
+function validateReloadVectors(id: ElementId, before: UnderlayVectorData, next: UnderlayVectorData): void {
+  // A drawing without a layer table uses implicit layer 0. Visibility choices
+  // on real layers are independent of whether the drawing has usable geometry.
+  const count = Math.max(1, next.layers.length);
+  if (next.segments.some(s => s[4] >= count) || next.segments3d?.some(s => s[6] >= count) || next.texts?.some(t => t.layerIndex >= count))
+    refuse("invalid_value", "The replacement drawing refers to a missing layer. The current drawing is unchanged.", [id]);
+  if (!hasUnderlayLinework(next) && (hasUnderlayLinework(before) || !next.texts?.some(t => t.text.trim())))
+    refuse("invalid_value", "No usable linework in the replacement drawing. Check the file and page. The current drawing is unchanged.", [id]);
+}
+
 function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { type: "edit_underlay" }>): ExecuteResult {
   const e = begin(model);
   const u = current(e, command.underlayId, "drawing_underlay", "underlay");
-  const moving = command.modelAt !== undefined || command.rotationDeg !== undefined;
+  const usesCad3d =
+    command.placement !== undefined ||
+    command.viewOnlyId !== undefined ||
+    command.displayMode !== undefined ||
+    command.colorMode !== undefined ||
+    command.hiddenLayers !== undefined ||
+    command.vectors !== undefined;
+  if (usesCad3d) requireCad3dPlacement();
+  const replacement = command.replacement;
+  if (replacement) {
+    const previous = u.source;
+    if (!u.vectors || !command.vectors || previous.sourceDigest || previous.sourceFileDigest !== replacement.expectedDigest)
+      refuse("invalid_value", "Reload requires the current original drawing digest and replacement vectors. Check the link again.", [u.id]);
+    if (previous.format !== replacement.format || previous.page !== replacement.page || u.vectors.cadUnit !== command.vectors.cadUnit)
+      refuse("invalid_value", "Keep the same format, page and drawing units when reloading. Link separately to change scale.", [u.id]);
+    validateReloadVectors(u.id, u.vectors, command.vectors);
+  }
+  const moving = command.modelAt !== undefined || command.rotationDeg !== undefined || command.placement !== undefined;
   if (moving && (command.locked ?? u.locked)) lockedRefusal(u);
-  if (moving && !isCalibrated(u)) refuse("invalid_value", `Calibrate ${u.source.name} before moving it, so it moves at the right size`, [u.id]);
+  if ((command.modelAt !== undefined || command.rotationDeg !== undefined) && !isCalibrated(u))
+    refuse("invalid_value", `Calibrate ${u.source.name} before moving it, so it moves at the right size`, [u.id]);
+  const placement = command.placement ? validatePlacement(e, command.placement) : undefined;
+  const resolvedViewOnly = command.viewOnlyId === null ? undefined : command.viewOnlyId !== undefined ? validateViewOnly(e, command.viewOnlyId) : u.viewOnlyId;
+  const { viewOnlyId: _prevViewOnly, ...rest } = u;
   const next: DrawingUnderlay = {
-    ...u,
+    ...rest,
+    ...(replacement ? { source: {
+      name: replacement.name, provider: replacement.provider, ref: replacement.ref, format: replacement.format,
+      sourceFileDigest: replacement.sourceFileDigest, ...(replacement.page ? { page: replacement.page } : {}),
+    } } : {}),
     ...(command.opacityPct !== undefined ? { opacityPct: command.opacityPct } : {}),
     ...(command.locked !== undefined ? { locked: command.locked } : {}),
     ...(command.hidden !== undefined ? { hidden: command.hidden } : {}),
-    ...(moving && u.calibration ? { calibration: { ...u.calibration, ...(command.modelAt ? { modelOrigin: command.modelAt } : {}), ...(command.rotationDeg !== undefined ? { rotationDeg: command.rotationDeg } : {}) } } : {}),
+    ...(placement !== undefined ? { placement } : {}),
+    ...(resolvedViewOnly !== undefined ? { viewOnlyId: resolvedViewOnly } : {}),
+    ...(command.displayMode !== undefined ? { displayMode: command.displayMode } : {}),
+    ...(command.colorMode !== undefined ? { colorMode: command.colorMode } : {}),
+    ...(command.hiddenLayers !== undefined ? { hiddenLayers: [...new Set(command.hiddenLayers)] } : {}),
+    ...(command.vectors !== undefined ? { vectors: command.vectors } : {}),
+    ...((command.modelAt !== undefined || command.rotationDeg !== undefined) && u.calibration
+      ? { calibration: { ...u.calibration, ...(command.modelAt ? { modelOrigin: command.modelAt } : {}), ...(command.rotationDeg !== undefined ? { rotationDeg: command.rotationDeg } : {}) } }
+      : {}),
   };
   if (spatialDesignFingerprint(next) === spatialDesignFingerprint(u)) refuse("invalid_value", `Nothing to change on ${u.source.name}`, [u.id]);
   put(e, next);
@@ -1039,7 +1373,13 @@ function editUnderlay(model: ModelState, command: Extract<SpaceDesignCommand, { 
     command.opacityPct !== undefined ? `opacity ${Math.round(command.opacityPct)}%` : null,
     command.locked !== undefined ? (command.locked ? "locked" : "unlocked") : null,
     command.hidden !== undefined ? (command.hidden ? "hidden" : "shown") : null,
-    moving ? "moved" : null,
+    command.displayMode !== undefined ? command.displayMode : null,
+    command.colorMode !== undefined ? command.colorMode : null,
+    command.hiddenLayers !== undefined ? "layers updated" : null,
+    command.placement !== undefined ? "re-hosted" : null,
+    command.viewOnlyId !== undefined ? (command.viewOnlyId === null ? "shown in all views" : "bound to view") : null,
+    replacement ? `reloaded from ${replacement.name}` : command.vectors !== undefined ? "geometry updated" : null,
+    command.modelAt !== undefined || command.rotationDeg !== undefined ? "moved" : null,
   ].filter((w): w is string => w !== null);
   e.summary.push(`${u.source.name}: ${what.join(", ")}`);
   return done(e);
@@ -1157,21 +1497,25 @@ function makeCeilingFromSpaceHeight(model: ModelState, command: Extract<SpaceDes
   return finishCeilingEdit(e);
 }
 
-/** A use with add-on parameter rates is written only to peers that store them. */
-function requireParameterRatesWritable(command: SpaceDesignCommand): void {
+/** A use with add-on parameter rates, or a link to a built-in use, is written only to peers that store them. */
+function requireUseWritable(command: SpaceDesignCommand): void {
+  const bases = command.type === "create_space" ? command.spaces.map((s) => s.occupantsBasis) : command.type === "edit_space" ? [command.occupantsBasis] : [];
+  if (bases.some((b) => b !== undefined) && !peerReadsServiceFeature(SPACES_OCCUPANTS_BASIS_FEATURE)) refuse("invalid_value", "The model server this model is open on can't store yet why a number of people was typed. Set the count alone, and add the reason once the server is updated.");
   const uses = command.type === "create_space" ? command.spaces.map((s) => s.use) : command.type === "edit_space" || command.type === "make_spaces_from_rooms" || command.type === "place_space_in_walls" ? [command.use] : [];
-  if (!uses.some((u) => (u?.parameterRates?.length ?? 0) > 0)) return;
-  if (!peerReadsServiceFeature(SPACES_PARAMETER_RATES_FEATURE)) refuse("invalid_value", "This use carries an add-on's rates (a live load), which the model server this model is open on can't store yet; set the use again once the server is updated");
+  if (uses.some((u) => u?.builtinUseId !== undefined) && !peerReadsServiceFeature(SPACES_BUILTIN_USE_FEATURE)) refuse("invalid_value", "This use names the built-in use it stands for, which the model server this model is open on can't store yet. Set it once the server is updated.");
+  if (uses.some((u) => (u?.parameterRates?.length ?? 0) > 0) && !peerReadsServiceFeature(SPACES_PARAMETER_RATES_FEATURE)) refuse("invalid_value", "This use carries an add-on's rates (a live load), which the model server this model is open on can't store yet; set the use again once the server is updated");
 }
 
 export function executeSpaceDesignCommand(model: ModelState, command: SpaceDesignCommand): ExecuteResult {
   return guard(() => {
-    requireParameterRatesWritable(command);
+    requireUseWritable(command);
     switch (command.type) {
       case "create_space":
         return createSpaces(model, command);
       case "edit_space":
         return editSpace(model, command);
+      case "redraw_spaces_in_region":
+        return redrawSpacesInRegion(model, command);
       case "delete_spaces":
         return deleteSpaces(model, command);
       case "make_spaces_from_rooms":

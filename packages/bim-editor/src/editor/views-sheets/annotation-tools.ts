@@ -1,7 +1,10 @@
 import {
+  BOX_EDGE_ANCHORS,
+  PLACEMENT_ANCHORS_FEATURE,
   anchorInView,
   dimensionPoints,
   defaultTagStyleFor,
+  elementBodyInView,
   elementsOfKind,
   hostAreaOutlinesInView,
   organizationOf,
@@ -14,6 +17,7 @@ import {
   visibleViewLevelElements,
   type AnchorName,
   type AnchorRef,
+  type BimElement,
   type DimSpec,
   type DrawingItem,
   type ModelState,
@@ -37,17 +41,61 @@ export interface SnapPoint {
 }
 
 const TAGGABLE = new Set(['run_segment', 'duct_segment', 'terminal', 'equipment', 'part', 'opening'])
+/** Kinds whose drawn body, not only the insertion point, is the tag target. */
+const BODY_TAGGABLE = new Set(['terminal', 'equipment', 'part', 'opening'])
 
-function anchorsFor(kind: string): readonly AnchorName[] {
+/** Drawing-frame body outlines, one per model. A model object is immutable, so a later edit is a new cache. */
+const bodyOutlines = new WeakMap<ModelState, Map<string, readonly Vec2[] | null>>()
+
+function bodyOutline(model: ModelState, view: ViewElement, el: BimElement): readonly Vec2[] | null {
+  let byElement = bodyOutlines.get(model)
+  if (!byElement) bodyOutlines.set(model, (byElement = new Map<string, readonly Vec2[] | null>()))
+  const key = `${view.id}\0${el.id}`
+  const cached = byElement.get(key)
+  if (cached !== undefined) return cached
+  const outline = elementBodyInView(model, view, el)
+  byElement.set(key, outline)
+  return outline
+}
+
+/** Distance from a paper point to a closed outline, and whether the point is inside it. */
+function paperBodyHit(poly: readonly Vec2[], p: Vec2): { inside: boolean; dist: number; closest: Vec2 } {
+  let best = Infinity
+  let closest = poly[0]!
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!
+    const b = poly[(i + 1) % poly.length]!
+    const cp = closestPointOnSegment(a, b, p)
+    if (cp.dist < best) {
+      best = cp.dist
+      closest = cp.point
+    }
+  }
+  return { inside: insidePaper(poly, p), dist: best, closest }
+}
+
+/** A point-placed element's anchors: its insertion point, and in plan the middles of its plan box's four sides when the model server stores them. */
+function anchorsFor(kind: string, sides: boolean): readonly AnchorName[] {
   if (kind === 'run_segment' || kind === 'duct_segment' || kind === 'wall') return ['start', 'end', 'mid', 'edge_left', 'edge_right']
   if (kind === 'grid') return ['start', 'end', 'mid']
+  if (sides && (kind === 'component' || kind === 'column')) return ['insertion', ...BOX_EDGE_ANCHORS]
   return ['insertion']
 }
 
-const ANCHOR_WORDS: Record<AnchorName, string> = { start: 'end', end: 'end', mid: 'middle', center: 'centre', insertion: 'insertion point', edge_left: 'edge', edge_right: 'edge' }
+/**
+ * Whether a dimension in this view may snap to the sides of footings, columns and other point-placed parts. Only in plan:
+ * a section or elevation sees a side square to its cut at the part's centre. And only on a model server that stores such
+ * a dimension (`placement:anchors`); an older one refuses it, so the snap isn't offered there.
+ */
+export function sideSnapsIn(view: ViewElement, serverFeatures: readonly string[] | undefined): boolean {
+  if (view.viewType !== 'floor_plan' && view.viewType !== 'ceiling_plan') return false
+  return Boolean(serverFeatures?.includes(PLACEMENT_ANCHORS_FEATURE))
+}
+
+const ANCHOR_WORDS: Record<AnchorName, string> = { start: 'end', end: 'end', mid: 'middle', center: 'centre', insertion: 'insertion point', edge_left: 'edge', edge_right: 'edge', edge_minx: 'side', edge_maxx: 'side', edge_miny: 'side', edge_maxy: 'side' }
 
 /** Every point a dimension can follow in this drawing. */
-export function snapPoints(model: ModelState, view: ViewElement, items: readonly DrawingItem[], toPaper: (p: Vec2) => Vec2): SnapPoint[] {
+export function snapPoints(model: ModelState, view: ViewElement, items: readonly DrawingItem[], toPaper: (p: Vec2) => Vec2, options: { readonly serverFeatures?: readonly string[] } = {}): SnapPoint[] {
   const out: SnapPoint[] = []
   if (view.viewType === 'detail') {
     for (const item of items) {
@@ -60,9 +108,10 @@ export function snapPoints(model: ModelState, view: ViewElement, items: readonly
     }
     return out
   }
+  const sides = sideSnapsIn(view, options.serverFeatures)
   for (const el of viewLevelElements(model, view)) {
     if ('deleted' in el && el.deleted) continue
-    for (const anchor of anchorsFor(el.kind)) {
+    for (const anchor of anchorsFor(el.kind, sides)) {
       if (anchor === 'insertion' && !TAGGABLE.has(el.kind) && el.kind !== 'column') continue
       const at = anchorInView(model, view, { elementId: el.id, anchor })
       if (at) out.push({ ref: { elementId: el.id, anchor }, at: toPaper(at), label: `${el.kind.replace(/_/g, ' ')} ${ANCHOR_WORDS[anchor]}` })
@@ -161,7 +210,7 @@ function closestPointOnSegment(a: Vec2, b: Vec2, p: Vec2): { readonly point: Vec
  * The element a Tag hover or click lands on:
  * - Only inspects elements ACTUALLY VISIBLE in `view` (`visibleViewLevelElements`).
  * - Matches anywhere along the full length of horizontal pipes, ducts, and conduits (setting `anchorT` right under the pointer),
- *   vertical riser circles, and visible parts/equipment/fixtures.
+ *   vertical riser circles, and anywhere on a part or piece of equipment (the whole drawn body, not only its insertion point).
  * - When Create Similar (`tagLike`) came from a run or part, strongly prefers the same tag category and NEVER falls back
  *   to tagging a background room/space floor behind the pipe.
  */
@@ -210,6 +259,21 @@ export function tagTargetAt(
           dist = Math.hypot(at.x - a.x, at.y - a.y)
           highlight = { kind: 'circle', at: a, r: 2.2 }
           isVerticalRiser = true
+        }
+      }
+    }
+
+    // A cabinet on an elevation is tall. The insertion sits at the floor, so a point hit only
+    // catches the bottom. The drawn body is the target: anywhere on it, or within reach of its edge.
+    if (!hitAt && BODY_TAGGABLE.has(el.kind)) {
+      const outline = bodyOutline(model, view, el)
+      if (outline && outline.length >= 3) {
+        const on = paperBodyHit(outline.map(toPaper), at)
+        if (on.inside || on.dist <= reachMm) {
+          // The leader lands on the edge. The highlight stays under the pointer, so any part of the cabinet lights up.
+          hitAt = on.closest
+          dist = on.inside ? 0.35 : on.dist
+          highlight = { kind: 'circle', at: on.inside ? at : on.closest, r: 2.6 }
         }
       }
     }

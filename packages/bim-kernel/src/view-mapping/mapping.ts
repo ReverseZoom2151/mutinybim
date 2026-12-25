@@ -1,4 +1,4 @@
-import { feetInches } from "../drawing/sheet";
+import { lengthText, type UnitSystem } from "../display-units";
 import { viewFloorMm } from "../levels";
 import { p3 } from "../routing/geometry";
 import type { RunPoint } from "../routing/types";
@@ -20,7 +20,7 @@ import type { ModelState, Vec2, ViewElement } from "../types";
  * Every point is model millimetres; z is above project zero (level elevation
  * included), as in `drawing/solids.ts`.
  */
-export type ViewSurfaceKind = "plan" | "section" | "isometric" | "drafting" | "schedule" | "profile";
+export type ViewSurfaceKind = "plan" | "section" | "isometric" | "drafting" | "schedule" | "profile" | "chart";
 
 export interface DrawingPoint {
   readonly u: number;
@@ -64,6 +64,7 @@ const ISO_NEAR = 1 / Math.sqrt(3);
 export const DRAFTING_VIEW_REASON =
   "A detail view is drawing only, with no model in it. Lines, text and dimensions work here; open a plan, section or the 3D model to change the model.";
 export const SCHEDULE_VIEW_REASON = "A schedule is a table of the model. Open a plan, section or the 3D model to change what it lists.";
+export const CHART_VIEW_REASON = "A chart shows numbers read from the model. Open a plan, section or the 3D model to change what they come from.";
 export const PROFILE_VIEW_REASON =
   "A profile view plots station against elevation with separate horizontal and vertical scales. Open a plan, section or the 3D model to change the model.";
 export const ISOMETRIC_VIEW_REASON =
@@ -137,6 +138,8 @@ export function viewMapping(model: ModelState, view: ViewElement): ViewMapping {
       };
     case "schedule":
       return { ...base, kind: "schedule", modelReason: SCHEDULE_VIEW_REASON, toDrawing: (p) => ({ u: p.x, v: p.y, depth: 0 }), toModel: () => null, deltaToModel: () => null, depthOf: () => ({}) };
+    case "chart":
+      return { ...base, kind: "chart", modelReason: CHART_VIEW_REASON, toDrawing: (p) => ({ u: p.x, v: p.y, depth: 0 }), toModel: () => null, deltaToModel: () => null, depthOf: () => ({}) };
     case "profile":
       return { ...base, kind: "profile", modelReason: PROFILE_VIEW_REASON, toDrawing: (p) => ({ u: p.x, v: p.z, depth: 0 }), toModel: () => null, deltaToModel: () => null, depthOf: () => ({}) };
     default:
@@ -154,10 +157,10 @@ export function viewMapping(model: ModelState, view: ViewElement): ViewMapping {
 }
 
 /** Plain words for what a drawing move does in the model (the hint while dragging). */
-export function describeModelDelta(mapping: ViewMapping, delta: RunPoint): string {
+export function describeModelDelta(mapping: ViewMapping, delta: RunPoint, units?: UnitSystem): string {
   if (mapping.kind === "section") {
     const along = mapping.axis ? delta.x * mapping.axis.x + delta.y * mapping.axis.y : Math.hypot(delta.x, delta.y);
-    return `${feetInches(Math.abs(along))} along the section, ${feetInches(Math.abs(delta.z))} ${delta.z >= 0 ? "up" : "down"}`;
+    return `${lengthText(Math.abs(along), units)} along the section, ${lengthText(Math.abs(delta.z), units)} ${delta.z >= 0 ? "up" : "down"}`;
   }
-  return `${feetInches(Math.abs(delta.x))} east-west, ${feetInches(Math.abs(delta.y))} north-south`;
+  return `${lengthText(Math.abs(delta.x), units)} east-west, ${lengthText(Math.abs(delta.y), units)} north-south`;
 }

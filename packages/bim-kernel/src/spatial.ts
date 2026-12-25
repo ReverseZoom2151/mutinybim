@@ -1,14 +1,21 @@
 import { z } from "zod";
 import { lengthText, unitSystemOf } from "./display-units";
-import { round, roundVec } from "./geometry";
+import { round, roundVec, tiltedZ } from "./geometry";
+import { supportsPlacement } from "./materials/registry";
+import { carryHostedIndex } from "./qto/hosted";
+import { planGapsOf } from "./hosting/voids";
 import { viewFloorMm } from "./levels";
-import { localBounds, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
-import { placeClearance, resolveClearances, resolvePositionEnvelopes, type PlacedClearance } from "./part-model/clearance";
+import { footprintOverOpening, inSlabOpening, slabTop, type FootprintOverOpening } from "./placement/slab-top";
+import { localBounds, paramValue, partFootprint, partSweep, resolveDim, resolveGeometry, resolveSymbol, type PartTypeDefinition } from "./parts";
+import { placeClearance, resolveClearances, resolvePositionEnvelopes, type ClearanceFace, type PlacedClearance, type ResolvedEnvelope } from "./part-model/clearance";
 import type { Dim } from "./part-dim";
+import { mountPoint } from "./part-mount";
 import { pathLength, profileElevationAt } from "./placement/geometric-math";
+import { pointInOutline } from "./propose/perimeter";
 import { registerRevisionCarry } from "./revision-carry";
 import { elementsOfKind } from "./store";
-import type { BimElement, ElementId, ModelState, PartInstance, Vec2, Wall } from "./types";
+import type { BimElement, ElementId, ModelState, PartInstance, Slab, Vec2, Wall } from "./types";
+import { ELEMENT_ID_MAX_LENGTH } from "./ids";
 
 /**
  * Where equipment sits and the space it needs, read from the model: the
@@ -22,14 +29,29 @@ import type { BimElement, ElementId, ModelState, PartInstance, Vec2, Wall } from
  * re-checks that against the current linked index.
  */
 
-const idSchema = z.string().min(1).max(200);
+const idSchema = z.string().min(1).max(ELEMENT_ID_MAX_LENGTH);
 
 export const HOST_SURFACES = ["slab", "roof"] as const;
 export type HostSurface = (typeof HOST_SURFACES)[number];
 
+const facePoint = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+
 export const partHostSchema = z.discriminatedUnion("kind", [
-  /** One of our slabs; its top is its level's floor. */
+  /** One of our slabs. Read its face at the part's insertion point. */
   z.object({ kind: z.literal("slab"), elementId: idSchema }).strict(),
+  // Snapshot the oriented finish segment so replay and offline moves need no external IFC.
+  z.object({
+    kind: z.literal("linked_wall_face"),
+    linkedModelId: idSchema,
+    globalId: idSchema,
+    start: facePoint,
+    end: facePoint,
+    // A finish segment may start at a doorway. The full axis survives offline moves.
+    wallAxis: z.object({ start: facePoint, end: facePoint }).strict().optional(),
+    stationMm: z.number().finite().min(0).max(10_000_000),
+    side: z.union([z.literal(1), z.literal(-1)]),
+    faceOffsetMm: z.number().finite().min(-1000).max(1000).optional(),
+  }).strict(),
   /** A linked model's slab or roof. */
   z
     .object({
@@ -74,6 +96,13 @@ export type PartHost = z.infer<typeof partHostSchema>;
 
 /** The protocol feature for a part mounted on a wall's finish face (`PartHost` kind `wall_face`). */
 export const PARTS_WALL_FACE_HOST_FEATURE = "parts:wall_face_host";
+
+export const PARTS_LINKED_WALL_FACE_FEATURE = "parts:linked_wall_face";
+export type LinkedWallHost = Extract<PartHost, { kind: "linked_wall_face" }>;
+
+export function linkedWallFrame(host: LinkedWallHost): WallFaceFrame {
+  return wallFaceFrame({ ...host, thickness: 0 }, host.stationMm, host.side, host.faceOffsetMm);
+}
 
 export interface WallFaceFrame {
   readonly position: Vec2;
@@ -367,15 +396,29 @@ export function nearestWallFace(
   model: ModelState,
   levelId: string,
   point: Vec2,
-  opts: {
-    readonly maxDistanceMm?: number;
-    readonly excludeIds?: ReadonlySet<string>;
-    /** Optional committed base record whose spatial index can be queried when `model.elements` is a mutable draft overlay. */
-    readonly baseElements?: SpatialElements;
-    /** Wall ids added or moved in the draft overlay beyond `baseElements`. */
-    readonly overlayWallIds?: ReadonlySet<string>;
-  } = {},
+  opts: WallFaceSearchOptions = {},
 ): NearestWallFace | null {
+  return wallFaceSearch(model, levelId, point, opts).face;
+}
+
+interface WallFaceSearchOptions {
+  /** Insertion height above the level. Without a part, use the plan cut. */
+  readonly heightMm?: number;
+  readonly maxDistanceMm?: number;
+  readonly excludeIds?: ReadonlySet<string>;
+  /** Optional committed base record whose spatial index can be queried when `model.elements` is a mutable draft overlay. */
+  readonly baseElements?: SpatialElements;
+  /** Wall ids added or moved in the draft overlay beyond `baseElements`. */
+  readonly overlayWallIds?: ReadonlySet<string>;
+  /** Include draft additions, removals and changes to opening hosts. A move only changes stations. */
+  readonly overlayChangedIds?: readonly ElementId[];
+}
+
+/** A blocked face is different from open space: a move into a doorway must
+ * not silently detach a hosted part. Another nearby solid face can still win. */
+export function wallFaceSearch(
+  model: ModelState, levelId: string, point: Vec2, opts: WallFaceSearchOptions = {},
+): { face: NearestWallFace | null; blocked: boolean } {
   const maxDist = opts.maxDistanceMm ?? 450;
   const levelEl = model.elements[levelId];
   const levelName = levelEl?.kind === "level" ? levelEl.name : undefined;
@@ -411,6 +454,7 @@ export function nearestWallFace(
     for (const id of opts.overlayWallIds) candidateIds.add(id);
   }
   let best: NearestWallFace | null = null;
+  let blocked = false;
   for (const wallId of candidateIds) {
     if (opts.excludeIds?.has(wallId)) continue;
     const wall = model.elements[wallId];
@@ -419,6 +463,12 @@ export function nearestWallFace(
     const hit = wallStationOf(wall, point);
     if (hit.distanceMm > maxDist) continue;
     if (!best || hit.distanceMm < best.distanceMm) {
+      if (opts.baseElements) carryHostedIndex(opts.baseElements, model.elements, opts.overlayChangedIds ?? []);
+      const gaps = planGapsOf(model.elements, wall.id, opts.heightMm);
+      if (gaps.some(gap => hit.stationMm >= gap.a && hit.stationMm <= gap.b)) {
+        blocked = true;
+        continue;
+      }
       best = {
         wallId: wall.id,
         stationMm: hit.stationMm,
@@ -430,7 +480,7 @@ export function nearestWallFace(
       };
     }
   }
-  return best;
+  return { face: best, blocked: !best && blocked };
 }
 
 /**
@@ -441,21 +491,33 @@ export function resolveMovedWallFacePart(
   model: ModelState,
   prev: PartInstance,
   candidatePos: Vec2,
-  opts: {
-    readonly wallFaceAllowed: boolean;
-    readonly baseElements?: SpatialElements;
-    readonly overlayWallIds?: ReadonlySet<string>;
-    readonly maxDistanceMm?: number;
-  },
-): { readonly position: Vec2; readonly rotationDeg: number; readonly host: PartHost | undefined; readonly changed: boolean } {
+  opts: WallFaceSearchOptions & { readonly wallFaceAllowed: boolean },
+): { readonly position: Vec2; readonly rotationDeg: number; readonly host: PartHost | undefined; readonly changed: boolean; readonly refusal?: string } {
+  const search = { ...opts, heightMm: opts.heightMm ?? prev.offsetMm };
   const hasLinks = Boolean(prev.links && Object.keys(prev.links).length > 0);
   const maxDistanceMm = opts.maxDistanceMm ?? 450;
+  if (prev.host?.kind === "linked_wall_face") {
+    const host = prev.host;
+    const { stationMm } = wallStationOf({ ...host, thickness: 0 }, candidatePos);
+    const next = { ...host, stationMm };
+    const frame = linkedWallFrame(next);
+    const distance = Math.hypot(candidatePos.x - frame.position.x, candidatePos.y - frame.position.y);
+    const native = nearestWallFace(model, prev.levelId, candidatePos, search);
+    if (distance <= maxDistanceMm && (!native || distance <= native.distanceMm) && (!hasLinks || frame.rotationDeg === prev.rotationDeg)) {
+      return { position: frame.position, rotationDeg: frame.rotationDeg, host: next, changed: true };
+    }
+    if (native && (!hasLinks || native.rotationDeg === prev.rotationDeg)) {
+      return { position: native.position, rotationDeg: native.rotationDeg,
+        host: { kind: "wall_face", elementId: native.wallId, side: native.side, stationMm: native.stationMm }, changed: true };
+    }
+    return { position: candidatePos, rotationDeg: prev.rotationDeg, host: undefined, changed: true };
+  }
   if (prev.host?.kind === "wall_face") {
-    const snap = nearestWallFace(model, prev.levelId, candidatePos, {
-      maxDistanceMm,
-      baseElements: opts.baseElements,
-      overlayWallIds: opts.overlayWallIds,
-    });
+    const { face: snap, blocked } = wallFaceSearch(model, prev.levelId, candidatePos, search);
+    if (blocked) {
+      return { position: prev.position, rotationDeg: prev.rotationDeg, host: prev.host, changed: false,
+        refusal: `${prev.mark || prev.id} would land in a wall opening. Move it onto a solid face or change its height` };
+    }
     if (snap) {
       const faceOffsetMm = prev.host.faceOffsetMm ?? 0;
       const wall = model.elements[snap.wallId];
@@ -484,11 +546,7 @@ export function resolveMovedWallFacePart(
     if (typeEl?.kind !== "part_type" || !isWallFaceMountable(typeEl.definition)) {
       return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
     }
-    const snap = nearestWallFace(model, prev.levelId, candidatePos, {
-      maxDistanceMm,
-      baseElements: opts.baseElements,
-      overlayWallIds: opts.overlayWallIds,
-    });
+    const snap = nearestWallFace(model, prev.levelId, candidatePos, search);
     if (!snap) return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
     const wall = model.elements[snap.wallId];
     const frame = wall?.kind === "wall" ? wallFaceFrame(wall, snap.stationMm, snap.side, 0) : { position: snap.position, rotationDeg: snap.rotationDeg };
@@ -569,17 +627,25 @@ export const MAX_CURB_MM = 3048;
 /** Base this close to the host top plus curb is seated. */
 export const SEATED_TOLERANCE_MM = 13;
 
-export type HostStatus = "seated" | "floating" | "buried" | "missing" | "none";
+/**
+ * `missing`: the host is gone (deleted, or not that kind of element).
+ * `unsupported`: the existing host material cannot support placement.
+ * `over_opening`: the host slab is there, but the part is over an opening in
+ * it with none of the slab under its footprint.
+ */
+export type HostStatus = "seated" | "floating" | "buried" | "missing" | "unsupported" | "over_opening" | "none";
 
 export interface HostState {
   readonly status: HostStatus;
   /** Plain words: "Stands on Roof deck (linked) on a 14" curb". */
   readonly label: string;
-  /** Top of the host surface (model elevation, mm); null with no host or a missing one. */
+  /** Top of the host surface (model elevation, mm); null with no host, a missing one, or one it is wholly over an opening in. */
   readonly topMm: number | null;
   readonly curbMm: number;
   /** Part base minus (host top + curb); positive floats, negative buries. Null without a usable host. */
   readonly gapMm: number | null;
+  /** How the part's plan bounds overlap openings in its host slab (`footprintOverOpening`). */
+  readonly opening?: FootprintOverOpening;
 }
 
 /** Model elevation of a placed part's base (its insertion point). */
@@ -626,8 +692,9 @@ export function lineHostTopMm(model: ModelState, elementId: string, stationMm: n
   return null;
 }
 
-/** Top of the surface a host names, or null when it is gone. */
-export function hostTopMm(model: ModelState, host: PartHost): number | null {
+/** Top of the named host. A sloping slab needs the insertion point to resolve its height. */
+export function hostTopMm(model: ModelState, host: PartHost, point?: Vec2): number | null {
+  if (host.kind === "linked_wall_face") return null;
   if (host.kind === "linked") return host.topMm;
   if (host.kind === "element") return lineHostTopMm(model, host.elementId, host.stationMm);
   if (host.kind === "wall_face") {
@@ -637,11 +704,53 @@ export function hostTopMm(model: ModelState, host: PartHost): number | null {
     return levelElevation(model, levelId, wall.partition?.level);
   }
   const slab = model.elements[host.elementId];
-  if (slab?.kind !== "slab") return null;
-  return viewFloorMm(model, slab.partition?.level) ?? 0;
+  if (slab?.kind !== "slab" || !supportsPlacement(model, slab)) return null;
+  if (point && inSlabOpening(slab, point)) return null;
+  return slabPlaneMm(model, slab, point);
+}
+
+/** A slab's top plane at a plan point (model elevation, mm), openings or not; null for a sloping slab without a point. */
+function slabPlaneMm(model: ModelState, slab: Slab, point?: Vec2): number | null {
+  const plane = slabTop(slab);
+  if (plane.tilt && !point) return null;
+  const levelId = slab.placement?.kind === "area" ? slab.placement.levelId : undefined;
+  return levelElevation(model, levelId, slab.partition?.level) + tiltedZ(plane.topMm, plane.tilt, point ?? plane.at);
+}
+
+/** What a placed part's host gives it to stand on. */
+export interface HostSupport {
+  /** The host's top under the part (model elevation, mm); null when the host is gone or the part is wholly over an opening in it. */
+  readonly topMm: number | null;
+  /** How the part's plan bounds overlap openings in its host slab. */
+  readonly opening: FootprintOverOpening | null;
+  readonly unsupported?: true;
+}
+
+/**
+ * The top a placed part stands on at `host` (its own by default). As
+ * `hostTopMm` at the insertion point, but over an opening in a host slab it
+ * reads the part's footprint: a curb or base whose edge bears on the slab
+ * round the opening (an exhaust fan over a shaft, a roof hatch) stands on
+ * the slab's plane; one with none of the slab under it has no top. Every
+ * reader of a part's host (its state, its floor, `set_part_host`, the
+ * surfaces at it) takes the top from here, so they agree.
+ */
+export function hostSupport(model: ModelState, part: PartInstance, host: PartHost | undefined = part.host): HostSupport {
+  if (!host) return { topMm: null, opening: null };
+  if (host.kind !== "slab") return { topMm: hostTopMm(model, host, part.position), opening: null };
+  const slab = model.elements[host.elementId];
+  if (slab?.kind !== "slab") return { topMm: null, opening: null };
+  if (!supportsPlacement(model, slab)) return { topMm: null, opening: null, unsupported: true };
+  let opening: FootprintOverOpening | null = null;
+  if (slab.placement?.kind === "area" && slab.placement.holes?.length) {
+    const type = model.elements[part.typeId];
+    opening = footprintOverOpening(slab, part.position, type?.kind === "part_type" ? partFootprint(type, part) : []);
+  }
+  return { topMm: opening === "clear" ? null : slabPlaneMm(model, slab, part.position), opening };
 }
 
 export function hostName(model: ModelState, host: PartHost): string {
+  if (host.kind === "linked_wall_face") return `linked wall ${host.globalId}`;
   if (host.kind === "linked") return `${host.name} (linked)`;
   if (host.kind === "wall_face") {
     const wall = model.elements[host.elementId];
@@ -665,22 +774,26 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
   if (part.planned !== undefined) return { status: "none", label: "Not placed yet", topMm: null, curbMm, gapMm: null };
   if (!part.host) return { status: "none", label: "No host", topMm: null, curbMm, gapMm: null };
   const name = hostName(model, part.host);
-  if (part.host.kind === "wall_face") {
-    const wall = model.elements[part.host.elementId];
+  if (part.host.kind === "wall_face" || part.host.kind === "linked_wall_face") {
+    const wall = part.host.kind === "wall_face" ? model.elements[part.host.elementId] : { ...part.host, kind: "wall" as const, thickness: 0 };
     if (wall?.kind !== "wall") return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
-    const top = hostTopMm(model, part.host);
+    const top = hostTopMm(model, part.host, part.position);
     const expected = wallFaceFrame(wall, part.host.stationMm, part.host.side, part.host.faceOffsetMm ?? 0);
     const gap = round(Math.hypot(part.position.x - expected.position.x, part.position.y - expected.position.y));
     if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} off ${name}`, topMm: top, curbMm, gapMm: gap };
     return { status: "seated", label: `Mounted on ${name}`, topMm: top, curbMm, gapMm: gap };
   }
-  const top = hostTopMm(model, part.host);
+  const { topMm: top, opening, unsupported } = hostSupport(model, part);
+  if (unsupported) return { status: "unsupported", label: `The material of ${name} cannot support placement`, topMm: null, curbMm, gapMm: null };
+  if (opening === "clear") return { status: "over_opening", label: `Over an opening in ${name}, with none of the slab under it`, topMm: null, curbMm, gapMm: null, opening };
   if (top === null) return { status: "missing", label: `Its host ${name} is gone`, topMm: null, curbMm, gapMm: null };
   const gap = partBaseMm(model, part) - (top + curbMm);
   const on = `${name}${curbMm > 0 ? ` on a ${len(curbMm)} curb` : ""}`;
-  if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} above ${on}`, topMm: top, curbMm, gapMm: gap };
-  if (gap < -SEATED_TOLERANCE_MM) return { status: "buried", label: `${len(-gap)} below the top of ${on}`, topMm: top, curbMm, gapMm: gap };
-  return { status: "seated", label: `Stands on ${on}`, topMm: top, curbMm, gapMm: gap };
+  const over = opening === "spans" ? ", over an opening in it" : opening === "partly" ? ", partly over an opening in it" : "";
+  const withOpening = opening ? { opening } : {};
+  if (gap > SEATED_TOLERANCE_MM) return { status: "floating", label: `${len(gap)} above ${on}${over}`, topMm: top, curbMm, gapMm: gap, ...withOpening };
+  if (gap < -SEATED_TOLERANCE_MM) return { status: "buried", label: `${len(-gap)} below the top of ${on}${over}`, topMm: top, curbMm, gapMm: gap, ...withOpening };
+  return { status: "seated", label: `Stands on ${on}${over}`, topMm: top, curbMm, gapMm: gap, ...withOpening };
 }
 
 /**
@@ -688,7 +801,7 @@ export function hostState(model: ModelState, part: PartInstance): HostState {
  * host's top when it has one, else its level's floor.
  */
 export function partFloorMm(model: ModelState, part: PartInstance): number {
-  const top = part.host ? hostTopMm(model, part.host) : null;
+  const top = hostSupport(model, part).topMm;
   if (top !== null) return top;
   const level = model.elements[part.levelId];
   return level?.kind === "level" ? level.elevationMm : 0;
@@ -774,8 +887,64 @@ function autoShiftClearanceForWalls(
   return { ...z, min: nextMin, max: nextMax };
 }
 
-/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions). Empty when its type has none. */
-export function partClearances(model: ModelState, part: PartInstance): PlacedClearance[] {
+/**
+ * The space each travel position's sweep takes, worked out from the part's
+ * bodies (`part-model/motion.ts`): one box per sweep, kept clear whatever
+ * position the part is in, like any travel envelope. Its id is
+ * `<position>.swept`. `face` names the side of the part's box the swept space
+ * reaches furthest beyond, so a finding reads the way a drawn envelope's
+ * does. The box is where the part's mount puts it (a part turned over hangs
+ * its travel below its insertion point). A sweep the part can't be posed
+ * through gives no box here; the part type's own issues say why. One whose
+ * sampling bound can't be shown gives its tested box, marked `uncertified`,
+ * with a separate reach when proved.
+ */
+function sweptEnvelopes(def: PartTypeDefinition, part: PartInstance, drawnBox: { readonly min: readonly [number, number, number]; readonly max: readonly [number, number, number] }): ResolvedEnvelope[] {
+  const out: ResolvedEnvelope[] = [];
+  // A box in the part's frame as drawn, where the part's mount puts it (turned over, on its side): still in its own frame, before its plan turn.
+  const mounted = (min: readonly [number, number, number], max: readonly [number, number, number]): { min: [number, number, number]; max: [number, number, number] } => {
+    const lo: [number, number, number] = [Infinity, Infinity, Infinity];
+    const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (const x of [min[0], max[0]]) {
+      for (const y of [min[1], max[1]]) {
+        for (const z of [min[2], max[2]]) {
+          const q = mountPoint(part.mount, [x, y, z]);
+          for (const a of [0, 1, 2] as const) {
+            lo[a] = Math.min(lo[a], q[a]);
+            hi[a] = Math.max(hi[a], q[a]);
+          }
+        }
+      }
+    }
+    return { min: lo, max: hi };
+  };
+  const box = mounted(drawnBox.min, drawnBox.max);
+  for (const p of def.positions ?? []) {
+    if (p.role !== "travel" || !p.sweep) continue;
+    const result = partSweep(def, part.values, p.sweep);
+    if ("refusedAt" in result) continue;
+    const swept = mounted(result.bounds.min, result.bounds.max);
+    const reach: Array<[ClearanceFace, number]> = [
+      ["front", swept.max[0] - box.max[0]],
+      ["back", box.min[0] - swept.min[0]],
+      ["left", swept.max[1] - box.max[1]],
+      ["right", box.min[1] - swept.min[1]],
+      ["top", swept.max[2] - box.max[2]],
+      ["bottom", box.min[2] - swept.min[2]],
+    ];
+    const face = reach.reduce((best, r) => (r[1] > best[1] ? r : best))[0];
+    out.push({
+      id: `${p.id}.swept`, name: p.name, purpose: p.sweep.purpose ?? "keep_out", face, fromFloor: false, min: swept.min, max: swept.max,
+      overridden: false, position: { id: p.id, name: p.name, role: p.role },
+      ...(result.uncertified ? { uncertified: result.uncertified } : {}),
+      ...(result.reach ? { reach: mounted(result.reach.min, result.reach.max) } : {}),
+    });
+  }
+  return out;
+}
+
+/** A placed part's clearance zones in the world (type zones with its overrides, then the envelopes of its current and travel positions, drawn or swept). Obstacle lint can request only the swept envelopes. */
+export function partClearances(model: ModelState, part: PartInstance, scope: "all" | "swept" = "all"): PlacedClearance[] {
   if (part.planned !== undefined) return [];
   const type = model.elements[part.typeId];
   if (type?.kind !== "part_type") return [];
@@ -783,13 +952,14 @@ export function partClearances(model: ModelState, part: PartInstance): PlacedCle
   if (!def.clearances?.length && !part.clearances && !def.positions?.length) return [];
   const box = localBounds(resolveGeometry(def, part.values));
   const dim = (d: Dim) => resolveDim(def, part.values, d);
-  const zones = [
+  const zones = scope === "swept" ? sweptEnvelopes(def, part, box) : [
     ...resolveClearances(def.clearances, part.clearances, box, dim).map((z) => autoShiftClearanceForWalls(model, part, box, z)),
-    ...resolvePositionEnvelopes(def.positions, part.positionId, box, dim),
+    ...resolvePositionEnvelopes(def.positions, part.positionId, box, dim, (name) => paramValue(def, part.values, name)),
+    ...sweptEnvelopes(def, part, box),
   ];
   if (zones.length === 0) return [];
   const base = partBaseMm(model, part);
-  const floor = partFloorMm(model, part);
+  const floor = scope === "swept" ? base : partFloorMm(model, part);
   return zones.map((z) => placeClearance(z, part, base, floor));
 }
 
@@ -811,21 +981,21 @@ export function partsHostedOn(model: ModelState, removed: ReadonlySet<string>): 
     .map((el) => el.id);
 }
 
-function insideOutline(p: { readonly x: number; readonly y: number }, poly: readonly { readonly x: number; readonly y: number }[]): boolean {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i];
-    const b = poly[j];
-    if (!a || !b) continue;
-    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
-  }
-  return inside;
+/** Candidate slab top at a point or under a part, for both picking and changing a host. */
+export function slabSupportTopMm(model: ModelState, slab: Slab, target: Vec2 | PartInstance): number | null {
+  const point = "position" in target ? target.position : target;
+  if (slab.outline.length < 3 || !pointInOutline(point, slab.outline)) return null;
+  const host: PartHost = { kind: "slab", elementId: slab.id };
+  return "position" in target ? hostSupport(model, target, host).topMm : hostTopMm(model, host, point);
 }
 
-/** Our slabs whose outline holds a plan point, highest top first, with their tops: the decks a part there could stand on. */
-export function slabsUnder(model: ModelState, point: { readonly x: number; readonly y: number }): Array<{ readonly id: ElementId; readonly name: string; readonly topMm: number }> {
+/** Slabs under a point or the footprint of a placed part, highest first. */
+export function slabsUnder(model: ModelState, target: Vec2 | PartInstance): Array<{ readonly id: ElementId; readonly name: string; readonly topMm: number }> {
   return elementsOfKind(model.elements, "slab")
-    .filter((s) => s.outline.length >= 3 && insideOutline(point, s.outline))
-    .map((s) => ({ id: s.id, name: hostName(model, { kind: "slab", elementId: s.id }), topMm: viewFloorMm(model, s.partition?.level) ?? 0 }))
+    .flatMap((s) => {
+      const host: PartHost = { kind: "slab", elementId: s.id };
+      const topMm = slabSupportTopMm(model, s, target);
+      return topMm === null ? [] : [{ id: s.id, name: hostName(model, host), topMm }];
+    })
     .sort((a, b) => b.topMm - a.topMm);
 }

@@ -1,7 +1,7 @@
 import { contribute, type Pack } from "../packs/contract";
 import { firstPartyBaseRevision, installedFirstPartyPacks, PackSet, PackSetError, type PackPin } from "../packs/set";
 import { pinKey, type PackDigest, type PackTier } from "../packs/pin";
-import { setModelStateBinder, type ModelPackState, type ModelStateBinder } from "../packs/scope";
+import { activePackSet, modelStatePackSet, setModelStateBinder, type ModelPackState, type ModelStateBinder } from "../packs/scope";
 import { DISCIPLINE_POINT, type DisciplineDef } from "../disciplines/types";
 import { organizationOf } from "./model";
 import { registerRevisionCarry } from "../revision-carry";
@@ -249,7 +249,23 @@ export function modelSetupHostPacks(): readonly Pack[] | null {
   return hostPacks ? hostPacks() : null;
 }
 
+/**
+ * Why a model can't show content that names an add-on's item (`<add-on>.<name>`),
+ * and what to do about it: the add-on is off, isn't installed here, or its
+ * version here has no such item. `what` is the content in words ("chart").
+ */
+export function missingAddOnWords(model: ModelPackState, itemId: string, what: string): string {
+  const owns = (packId: string) => itemId.startsWith(`${packId}.`);
+  const found = (modelStatePackSet(model) ?? activePackSet()).packs.find((p) => owns(p.manifest.id));
+  if (found) return `${found.manifest.name} has no "${itemId}" ${what} in this version`;
+  const installed = (hostPacks?.() ?? []).find((p) => owns(p.manifest.id));
+  if (installed) return `This ${what} comes from ${installed.manifest.name}, which is off for this model. Turn it on in Manage › Model settings › Add-ons`;
+  return `No add-on installed here has the "${itemId}" ${what}`;
+}
+
 export interface ModelStateBinderOptions {
+  /** Resolve legacy settings-only pins when the host opens stateless sessions without binding models by id. */
+  readonly resolveSettingsPins?: boolean;
   /** Called once per new resolution that has missing pins or refused firm rows. */
   readonly onProblem?: (modelId: string, resolved: ResolvedModelPacks) => void;
 }
@@ -269,7 +285,7 @@ export function createModelStateBinder(available: () => readonly Pack[], options
   return (model) => {
     const setup = modelSetupOf(model);
     const hit = held.get(model.modelId);
-    if (!setup.hasEntries && !hit) return null;
+    if (!setup.hasEntries && !hit && !(options.resolveSettingsPins && setup.pins.length)) return null;
     const host = available();
     const revision = firstPartyBaseRevision();
     if (hit && hit.setupKey === setup.key && hit.revision === revision && (hit.host === host || hit.hostKey === hostKeyOf(host))) return hit.set;

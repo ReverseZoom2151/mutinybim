@@ -1,12 +1,13 @@
 ---
 name: mutinybim-ducts-pipes
-description: "MutinyBIM pack for duct and pipe runs: route and connect runs, flex, resize runs and stretches, slide branches, terminal airflow, move equipment, risers, fittings and offsets, elevation changes, splitting and dragging runs, system design, duct insulation, drain slope and inline pipe accessories. Duct size advice and the pressure and pipe reports are in the calculations pack. Use with the mutinybim core. Trigger on: route duct, route pipe, connect, resize, fitting, offset, elevation, slope, insulation, system design."
+description: "DEPRECATED legacy MCP pack — use the core mutinybim MCP server (/mcp) + @permitzip/bim-script instead. MutinyBIM pack for duct and pipe runs: route and connect runs, flex, resize runs and stretches, slide branches, terminal airflow, move equipment, risers, fittings and offsets, elevation changes, splitting and dragging runs, system design, duct insulation, drain slope and inline pipe accessories. Duct size advice and the pressure and pipe reports are in the calculations pack. Use with the mutinybim core. Trigger on: route duct, route pipe, connect, resize, fitting, offset, elevation, slope, insulation, system design."
 license: Apache-2.0
-compatibility: "Needs the mutinybim MCP server with the ducts-pipes family turned on (bim_enable_pack, --packs ducts-pipes, or /packs/ducts-pipes/mcp under the MutinyBIM base)."
+compatibility: "DEPRECATED legacy MCP family — prefer the core mutinybim MCP server (/mcp) + @permitzip/bim-script. Needs the mutinybim MCP server with the ducts-pipes family turned on (bim_enable_pack, --packs ducts-pipes, or /packs/ducts-pipes/mcp under the MutinyBIM base)."
 metadata:
   pack: "ducts_pipes"
   mcp-server: "mutinybim"
   family: "ducts-pipes"
+  deprecated: "true"
   token-cap: "10800"
   tools: "bim_route_run bim_connect_runs bim_disconnect_run bim_route_flex bim_resize_run bim_slide_branch bim_set_terminal_airflow bim_move_equipment bim_resize_riser bim_list_fitting_types bim_swap_fitting bim_offset_run bim_change_elevation bim_split_run bim_resize_stretch bim_drag_run bim_set_system_design bim_set_duct_insulation bim_set_slope bim_place_pipe_accessory"
 ---
@@ -157,7 +158,7 @@ no `elevation_ft` (the tap takes the trunk's height and system) → fix any
 **Rooftop unit to ceiling diffusers on the floor below** (a downflow RTU):
 1. `bim_list_levels` (the roof and the floor below; their elevations) and
    `bim_list_part_types` `search: "rooftop"`: place the current RTU
-   (`builtin:rtu-5-ton@2`, with its outdoor-air hood) on the **roof** level at
+   (`builtin:rtu-5-ton@3`, with its outdoor-air hood) on the **roof** level at
    its curb height.
 2. Diffusers on the floor below: on the ceiling (`height_above_level_ft`),
    or where there is no ceiling, `bim_set_mounting_plane` (`mutinybim-parts`) and
@@ -233,7 +234,9 @@ tool is missing; don't substitute another.
 
 <!-- tools: rendered from the catalogue by `npm run build:files`; edit the catalogue, not this list -->
 
-## Tools in this family
+## Tools in this legacy family (deprecated)
+
+> **Deprecated:** Non-core MCP servers (`/packs/<family>/mcp`) and legacy tool packs are deprecated in favor of the core `mutinybim` MCP server (`/mcp`) + `@permitzip/bim-script`.
 
 | Tool |
 | --- |

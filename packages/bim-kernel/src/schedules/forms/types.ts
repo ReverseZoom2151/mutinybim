@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { sheetTableGraphicsSchema, type SheetTableGraphics } from "../../drawing/table-graphics";
 import { parseFieldTemplate } from "../../fields/template";
 import { formScheduleRow } from "./evaluate";
+import { ELEMENT_ID_MAX_LENGTH } from "../../ids";
 
 /**
  * Form schedules (G6): a schedule bound to one element (a panel) or to a
@@ -91,6 +93,8 @@ export interface FormScheduleDefinition {
   readonly emptyText?: string;
   /** The firm template it was made from, for "update from firm template". */
   readonly templateSource?: { readonly name: string; readonly revision: number };
+  /** Optional shared sheet table graphics overrides. */
+  readonly graphics?: SheetTableGraphics;
 }
 
 // ------------------------------------------------------------------ validation
@@ -141,12 +145,13 @@ export const formTemplateSchema = z
 export const formScheduleSchema = z
   .object({
     kind: z.string().trim().min(1).max(60),
-    elementId: z.string().min(1).max(200).optional(),
+    elementId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).optional(),
     template: formTemplateSchema,
     rules: z.string().trim().min(1).max(40).optional(),
     textSizeMm: z.number().min(1.5).max(6).optional(),
     emptyText: z.string().trim().max(60).optional(),
     templateSource: z.object({ name: z.string().min(1).max(80), revision: z.number().int().min(1) }).strict().optional(),
+    graphics: sheetTableGraphicsSchema.optional(),
   })
   .strict()
   .superRefine((def, ctx) => {

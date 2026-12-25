@@ -26,6 +26,11 @@ import { CIVIL_CLASS, CIVIL_RCP, CIVIL_RUNOFF, CIVIL_STORM_ADAPTER, CIVIL_STORM_
 const byClassId = (kind: ElementKind, id: CivilClassId) => ({ elementKinds: [kind], where: [{ path: "classId", op: "equals" as const, value: id }] });
 
 export const CIVIL_CLASSES: readonly PackClass[] = [
+  // Explicit site prisms. These object types are user-defined descriptions,
+  // not new IFC enumerators or inferred from a face's appearance.
+  { id: CIVIL_CLASS.waterBody, label: "Water bodies", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "WATER_BODY", exportOnly: true }, recognize: byClassId("slab", CIVIL_CLASS.waterBody) },
+  { id: CIVIL_CLASS.siteSurface, label: "Site surfaces", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "SITE_SURFACE", exportOnly: true }, recognize: byClassId("slab", CIVIL_CLASS.siteSurface) },
+  { id: CIVIL_CLASS.basinBase, label: "Basin bases", discipline: "civil", ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "BASIN_BASE", exportOnly: true }, recognize: byClassId("slab", CIVIL_CLASS.basinBase) },
   { id: CIVIL_CLASS.stormInlet, label: "Storm inlet", discipline: "civil", ifc: { entity: "IfcWasteTerminal", predefinedType: "GULLYSUMP" }, recognize: byClassId("part", CIVIL_CLASS.stormInlet), description: "A grate or curb inlet that takes surface runoff into the storm network" },
   { id: CIVIL_CLASS.manhole, label: "Manhole", discipline: "civil", ifc: { entity: "IfcDistributionChamberElement", predefinedType: "MANHOLE" }, recognize: byClassId("part", CIVIL_CLASS.manhole), description: "A structure where storm pipes join, with a rim and an invert" },
   { id: CIVIL_CLASS.outfall, label: "Outfall", discipline: "civil", ifc: { entity: "IfcDistributionChamberElement", predefinedType: "USERDEFINED", objectType: "OUTFALL" }, recognize: byClassId("part", CIVIL_CLASS.outfall), description: "Where the storm network discharges, at a fixed invert" },
@@ -39,7 +44,15 @@ export const CIVIL_CLASSES: readonly PackClass[] = [
     discipline: "civil",
     ifc: { entity: "IfcGeographicElement", predefinedType: "TERRAIN" },
     recognize: { elementKinds: [CIVIL_CLASS.gradingSurface], where: [{ path: "classId", op: "equals", value: CIVIL_CLASS.gradingSurface }] },
-    description: "A TIN of existing or proposed ground, imported from LandXML 1.2 (points and faces)",
+    description: "A TIN of existing or proposed ground, imported from LandXML 1.2 or built from feature lines",
+  },
+  {
+    id: CIVIL_CLASS.featureLine,
+    label: "Feature line",
+    discipline: "civil",
+    ifc: { entity: "IfcGeographicElement", predefinedType: "USERDEFINED", objectType: "FEATURE_LINE" },
+    recognize: { elementKinds: [CIVIL_CLASS.featureLine], where: [{ path: "classId", op: "equals", value: CIVIL_CLASS.featureLine }] },
+    description: "An authorable 3D grading breakline (building pad, curb, gutter, sidewalk, swale, ADA route/ramp/stall, or daylight tie-in)",
   },
 ];
 
@@ -60,4 +73,15 @@ export const CIVIL_STORM_SERVICE_ROW: ServiceRow = {
 };
 
 /** Reinforced concrete pipe: the kernel's tables size and fit it as PE; the pack's Manning n reads the row. */
-export const CIVIL_PIPE_MATERIALS: readonly PipeMaterialRow[] = [{ id: CIVIL_RCP, label: "Reinforced concrete pipe", fallback: "pe", description: "Class III RCP, ASTM C76" }];
+export const CIVIL_PIPE_MATERIALS: readonly PipeMaterialRow[] = [
+  {
+    id: CIVIL_RCP,
+    label: "Reinforced concrete pipe",
+    fallback: "pe",
+    description: "Class III RCP, ASTM C76",
+    // Con Cast Pipe nominal vs actual IDs (e.g. 375 vs 381 mm). No substitution of the specified class.
+    // https://www.concastpipe.com/wp-content/uploads/2026/04/Joint-details-300-975mm-Diameter-Pipes.pdf
+    // https://www.concastpipe.com/wp-content/uploads/2026/04/1050mm-3000mm-Diameter-Pipe-Bends.pdf
+    dnSizesIn: [12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 48, 54, 60, 66, 72, 78, 84],
+  },
+];

@@ -1,15 +1,14 @@
 import { z } from "zod";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { SystemKind } from "../parts";
-import type { AuthoredRevisions, ElementId, Partition, ValuedCore } from "../types";
+import type { AuthoredRevisions, ElementId, ImportProvenance, ParamValue, Partition, ValuedCore } from "../types";
 import type { PipeDesign } from "./pipe/design";
 import type { RunInsulation, RunSizingCriteria } from "./run-insulation";
 import type { SystemGraphics } from "./system-graphics";
 import type { FlexPath } from "./flex";
 
 /**
- * Connected runs for every discipline: duct, pipe and (structure only, for
- * now) conduit. A run is straight segments joined by fittings. Each end of a
+ * Connected runs for every discipline: duct, pipe and conduit. A run is straight segments joined by fittings. Each end of a
  * segment and each fitting port holds a link to what it meets, and the thing
  * it meets holds the link back (placed parts keep theirs per connector), so
  * every routing edit reads and writes only the elements it touches.
@@ -25,8 +24,9 @@ export interface RunPoint {
   readonly z: number;
 }
 
-export const RUN_DOMAINS = ["duct", "pipe", "conduit"] as const;
+export const RUN_DOMAINS = ["duct", "pipe", "conduit", "profile"] as const;
 export type RunDomain = (typeof RUN_DOMAINS)[number];
+export const ROUTING_PROFILE_FEATURE = "routing:profile_paths";
 
 export const PIPE_MATERIALS = ["copper", "pex", "cpvc", "cast_iron", "pvc", "abs", "steel", "black_steel", "galvanized", "pp_r", "csst", "pe"] as const;
 export type PipeMaterial = (typeof PIPE_MATERIALS)[number];
@@ -41,13 +41,13 @@ export type PipeMaterial = (typeof PIPE_MATERIALS)[number];
 export const PIPE_SPEC_IDS = ["type_k", "type_l", "type_m", "sch40", "dwv_sch40", "no_hub", "service_weight", "sdr9", "sdr11", "sdr7_4", "csst"] as const;
 export type PipeSpecId = (typeof PIPE_SPEC_IDS)[number];
 
-export const CONDUIT_TYPES = ["emt", "rmc", "imc", "pvc", "fmc"] as const;
+export const CONDUIT_TYPES = ["emt", "rmc", "imc", "pvc", "fmc", "ser", "seu"] as const;
 export type ConduitType = (typeof CONDUIT_TYPES)[number];
 
 const mm = z.number().finite().positive().max(10_000);
 
 export const runSizeSchema = z.discriminatedUnion("shape", [
-  z.object({ shape: z.literal("rect"), width: mm, height: mm }),
+  z.object({ shape: z.literal("rect"), width: mm, height: mm, openWallMm: mm.optional() }),
   z.object({ shape: z.literal("round"), diameter: mm }),
   /** Flat oval: width across, height top to bottom (width ≥ height). */
   z.object({ shape: z.literal("oval"), width: mm, height: mm }),
@@ -65,7 +65,7 @@ export const runSizeSchema = z.discriminatedUnion("shape", [
      */
     materialId: z.string().max(96).regex(/^[a-z][a-z0-9_]*\.[a-z0-9][a-z0-9_.]*$/, "a pack material id (civil.rcp)").optional(),
   }),
-  /** Conduit trade size in millimetres (3/4" = 19.05). Structure only: conduit can't be routed yet. */
+  /** Trade size in millimetres (3/4" = 19.05) and the product type; which sizes a type is made in is its add-on's. */
   z.object({ shape: z.literal("conduit"), tradeSizeMm: mm, conduitType: z.enum(CONDUIT_TYPES) }),
 ]);
 export type RunSize = z.infer<typeof runSizeSchema>;
@@ -195,11 +195,18 @@ export interface RunSegment extends RunElementBase, ValuedCore {
   readonly insulation?: RunInsulation;
   /** Flexible duct: the curve between `start` and `end` (flex.ts). Absent: straight sheet metal. */
   readonly flex?: FlexPath;
+  /** Plumb flat-sided segments (rectangular/oval risers): preserved horizontal unit width axis when no end-connected elbow supplies it (e.g. after `elbow_to_tee`). Absent: inferred from joined runs/fittings. */
+  readonly widthAxis?: RunPoint;
 }
 
 /** `accessory`: an inline pipe item hosted on a segment (valve, union, cleanout, trap, drip leg); the pipe stays one piece through it. */
-export const FITTING_TYPES = ["elbow", "transition", "tap", "tee", "wye", "cap", "offset", "accessory"] as const;
+export const ELBOW_FITTING = "elbow";
+export const TAP_FITTING = "tap";
+export const FITTING_TYPES = [ELBOW_FITTING, "transition", TAP_FITTING, "tee", "wye", "cap", "offset", "accessory"] as const;
 export type FittingType = (typeof FITTING_TYPES)[number];
+
+/** Terminal itself supplies the collar at the skin. This joint takes no separate default takeoff. */
+export const RUN_FACE_PORT = "face";
 
 export interface RunPort {
   readonly id: string;
@@ -222,6 +229,10 @@ export interface HostedOn {
   readonly face?: string;
   /** Level hosts: across the face from its centre line, mm (feature `routing:tap_offset`). Absent: on the centre line, as every tap before it. */
   readonly t?: number;
+  /** Branch entry angle relative to the host centerline in degrees (e.g. 45 for a lateral wye; absent or 90 for a square branch). */
+  readonly angleDeg?: number;
+  /** Host axis sign pointing downstream (+1 along start->end, -1 along end->start) so angled branches tilt upstream into flow. */
+  readonly downstreamSign?: 1 | -1;
 }
 
 /**
@@ -250,7 +261,9 @@ export interface RunFitting extends RunElementBase {
   /** Authored, duct and pipe: set with the segments it joins (routing and insulation edits write both). */
   readonly insulation?: RunInsulation;
   /** Set on a fitting that came in from a linked model (import/): the file's id for it and the linked model version, as on the runs it joins. */
-  readonly provenance?: { readonly ifcGlobalId?: string; readonly source?: string };
+  readonly provenance?: ImportProvenance;
+  /** Authored: its own material and texture (`material.*` keys only; feature `routing:fitting_finish`). Absent: it looks like the runs it joins when those agree (`instanceMaterial`). */
+  readonly values?: Readonly<Record<string, ParamValue>>;
 }
 
 export interface CoefficientOverride {

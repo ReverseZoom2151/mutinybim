@@ -3,23 +3,29 @@
  *
  *   npm run mutinybench -- --agent noop                       every request, the agent that does nothing
  *   npm run mutinybench -- --agent reference --only RJ-01     one request, its reference script replayed
- *   npm run mutinybench -- --agent my-agent --agent-command '<shell command>' --repeat 3 --jobs 2
+ *   npm run mutinybench -- --agent my-agent --agent-command '<shell command>' --reps 3 --jobs 2
  *   npm run mutinybench -- report <run-id>                    write index.json and reader.html again
  *   npm run mutinybench -- read <run-id>                      open the reader and save notes to the run folder
  *   npm run mutinybench -- selftest <run-id>                  check a built-in agent's run against what it must do
  *   npm run mutinybench -- check <run-id> [--requests <file>] evaluate the drafted checks (diagnostic only; writes checks.json)
+ *   npm run mutinybench -- feedback-report <study.json>     compare locally retained paired feedback metadata
  *   npm run mutinybench -- list [--requests <file.jsonl>]     the requests
+ *   npm run mutinybench -- gate controls [--only <id,id>]     every known-wrong control must fail every request it targets
  *
  * See README.md here.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { ECHO_REPLY } from "./agents/builtin";
-import { checkReport, checkRunFolder } from "./check-run";
+import { GATE_USAGE, gateControls } from "./gate";
+import { scoreRunFolder } from "./check-run";
+import { pairedFeedbackReport } from "./feedback-report";
 import { RUN_USAGE, parseRequestSet, parseRunArgs, validFolderName, type BenchRequest } from "./plan";
 import { attributionLine, readerData, serveReader, writeReader } from "./reader";
 import type { RunSummary } from "./run-one";
-import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, readSummaries, runCommand } from "./runner";
+import { MAY_CHANGE_FORMS, unreadableMayChange } from "./check";
+import { DEFAULT_OUT, DEFAULT_REQUESTS, REPO_ROOT, checkoutRoots, readSummaries, runCommand } from "./runner";
+import { isInside, physicalPath, sealedRunProblem } from "./sealed";
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
@@ -71,11 +77,48 @@ export function selftestProblems(agent: string, summaries: readonly RunSummary[]
 
 async function main(argv: readonly string[]): Promise<number> {
   const [first, ...rest] = argv;
+  if (first === "feedback-report") {
+    if (rest.length !== 1 || !rest[0]) {
+      say("Usage: npm run mutinybench -- feedback-report <study.json>");
+      return 2;
+    }
+    const input = statSync(rest[0]);
+    if (!input.isFile() || input.size > 4_000_000) {
+      say("Use a regular metadata JSON file no larger than 4 MB.");
+      return 2;
+    }
+    say(JSON.stringify(pairedFeedbackReport(JSON.parse(readFileSync(rest[0], "utf8"))), null, 2));
+    return 0;
+  }
   if (first === "list") {
     const at = rest.indexOf("--requests");
     const requests = parseRequestSet(readFileSync(at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS, "utf8"));
     for (const r of requests) say(`${r.id}\t${r.task}\t${r.model}${r.setup_script ? "+setup" : ""}\t${r.reference_script ? "ref" : "-"}\t${r.request.replace(/\s+/g, " ").slice(0, 100)}`);
     return 0;
+  }
+  if (first === "lint") {
+    if (rest.length && (rest.length !== 2 || rest[0] !== "--requests" || !rest[1] || rest[1].startsWith("--"))) {
+      say("usage: mutinybench lint [--requests <file.jsonl>]");
+      return 2;
+    }
+    const at = rest.indexOf("--requests");
+    const file = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : DEFAULT_REQUESTS;
+    const unread = unreadableMayChange(parseRequestSet(readFileSync(file, "utf8")));
+    for (const u of unread) say(`${u.id}\tmay_change ${JSON.stringify(u.piece)} isn't read (in ${JSON.stringify(u.text)})`);
+    if (unread.length === 0) {
+      say(`Every may_change line in ${path.basename(file)} is in a form the checker reads.`);
+      return 0;
+    }
+    say(`${unread.length} may_change piece(s) in ${path.basename(file)} aren't read; a run leaves them unchecked. The forms the checker reads:`);
+    for (const form of MAY_CHANGE_FORMS) say(`  ${form}`);
+    return 1;
+  }
+  if (first === "gate") {
+    if (rest[0] !== "controls") {
+      say(GATE_USAGE);
+      return 2;
+    }
+    return gateControls(rest.slice(1), say);
   }
   if (first === "report" || first === "read" || first === "selftest" || first === "check") {
     const dir = runDirOf(rest);
@@ -83,36 +126,56 @@ async function main(argv: readonly string[]): Promise<number> {
       say(`Name a run that exists: npm run mutinybench -- ${first} <run-id> [--out <dir>]. Runs are under ${DEFAULT_OUT}.`);
       return 2;
     }
+    const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as {
+      agent_name: string; agent_builtin: boolean; request_set: { external?: boolean; file: string | null };
+      planned_reps?: Record<string, number>;
+    };
+    // The reader and check write artifacts, so also protect a previously external run moved into a checkout.
+    const externalRun = manifest.request_set?.external === true;
+    const blockedRun = externalRun ? sealedRunProblem({ external: true, folder: physicalPath(dir), roots: checkoutRoots(), what: `running ${first}` }) : null;
+    if (blockedRun) { say(blockedRun); return 2; }
     if (first === "report") {
       say(`Wrote ${writeReader(dir)}`);
       say(attributionLine(readerData(dir)));
       return 0;
     }
     if (first === "check") {
-      const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as { agent_name: string; agent_builtin: boolean; request_set: { file: string } };
       const at = rest.indexOf("--requests");
-      const requestsFile = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : null;
-      const set = requestsFile ? (parseRequestSet(readFileSync(requestsFile, "utf8")) as unknown as Record<string, unknown>[]) : null;
-      const results = checkRunFolder(dir, { requests: set, requestsLabel: requestsFile ? path.relative(REPO_ROOT, requestsFile).split(path.sep).join("/") : null });
-      const lines = new Map<string, Record<string, unknown>>();
-      for (const r of results) {
-        const trace = path.join(dir, r.request_id, String(r.rep), "trace.jsonl");
-        const first = readFileSync(trace, "utf8").split("\n")[0] ?? "{}";
-        lines.set(r.request_id, set?.find((x) => x.id === r.request_id) ?? ((JSON.parse(first) as { request?: Record<string, unknown> }).request ?? {}));
+      const file = at >= 0 ? rest[at + 1] : undefined;
+      if (at >= 0 && (!file || file.startsWith("--") || rest.lastIndexOf("--requests") !== at)) {
+        say("Give --requests once followed by the overlay file, or omit it to grade from traces.");
+        return 2;
       }
-      const report = checkReport(results, { name: manifest.agent_name, builtin: manifest.agent_builtin }, lines);
+      const requestsFile = file ? physicalPath(file) : null;
+      // checks.json holds every check's text: an external set's checks stay out of the checkout too.
+      const root = physicalPath(REPO_ROOT);
+      const outside = requestsFile !== null && !isInside(requestsFile, root);
+      const sealed = outside ? sealedRunProblem({ external: true, folder: physicalPath(dir), roots: checkoutRoots(), what: "checking this run with it" }) : null;
+      if (sealed) {
+        say(sealed);
+        return 2;
+      }
+      // The overlay: a set whose lines replace the bank's by id. Its hash goes beside the bank's in every score.
+      const overlay = requestsFile ? { text: readFileSync(requestsFile), name: !outside ? path.relative(root, requestsFile).split(path.sep).join("/") : "external request set" } : null;
+      // scoreRunFolder checks the stored manifest itself before it replaces any score.
+      const report = scoreRunFolder(dir, manifest, overlay);
       for (const line of report.lines) say(line);
       writeReader(dir);
       return report.gateProblems.length > 0 ? 1 : 0;
     }
     if (first === "selftest") {
-      const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8")) as { agent_name: string; agent_builtin: boolean; request_set: { file: string } };
       if (!manifest.agent_builtin) {
         say("selftest checks the runner with a built-in agent's run (noop, echo, reference). This run used another agent.");
         return 2;
       }
       const summaries = readSummaries(dir);
-      const requestFile = path.resolve(REPO_ROOT, manifest.request_set.file);
+      const at = rest.indexOf("--requests");
+      // An external set isn't named in the manifest: give it again.
+      const requestFile = at >= 0 && rest[at + 1] ? path.resolve(rest[at + 1] as string) : manifest.request_set.file ? path.resolve(REPO_ROOT, manifest.request_set.file) : null;
+      if (requestFile === null) {
+        say("This run used a request set kept outside the repository, and the manifest doesn't say where it is. Name it again: selftest <run-id> --requests <file.jsonl>.");
+        return 2;
+      }
       const problems = selftestProblems(manifest.agent_name, summaries, parseRequestSet(readFileSync(requestFile, "utf8")));
       for (const p of problems) say(p);
       say(`${manifest.agent_name}: ${summaries.length} runs checked, ${problems.length} problems.`);
@@ -126,7 +189,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (first === undefined || first === "--help" || first === "-h") {
     say(RUN_USAGE);
-    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id>, check <run-id> [--requests <file.jsonl>], list [--requests <file.jsonl>].");
+    say("Other commands: report <run-id>, read <run-id> [--port N], selftest <run-id> [--requests <file>], check <run-id> [--requests <file>], list [--requests <file>], lint [--requests <file>], gate controls, feedback-report <study.json>.");
     return first === undefined ? 2 : 0;
   }
   const options = parseRunArgs(first === "run" ? rest : argv);

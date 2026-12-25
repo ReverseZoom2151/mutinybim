@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { schemaOnce, schemaOnce2 } from "../support/edit-schemas";
-import { resolveNecEdition, type NecEdition, type NecEditionYear } from "@permitzip/bim-calc";
-import { necElectricalRules, nextStandardRating, CONNECTED_LOAD_ONLY, ElectricalLoadEngine, PHASE_NAMES, describeCircuit, distributionEquipment, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut } from "@permitzip/bim-pack-electrical";
+import { notTheRecordedCode, recordedCodeOutsideNec, resolveNecEdition, type NecEdition, type NecEditionYear } from "@permitzip/bim-calc";
+import { necElectricalRules, nextStandardRating, connectedLoadsOnly, ElectricalLoadEngine, PHASE_NAMES, describeCircuit, distributionEquipment, electricalNodeDisplayReport, electricalConnections, isCircuitableLoad, panelSchedule, planDedicatedCircuits, type DedicatedCircuitsPlan, type ElectricalNodeReport, type ElectricalRules, type LinkLoad, CIRCUIT_EDIT_ARGS, ELECTRICAL_TOOL_ARGS, ELECTRICAL_TOOL_GROUPS, OCCUPANCIES, conductorArgs, faultCurrentOut } from "@permitzip/bim-pack-electrical";
 import { plannedPartGroups, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { tradeBaseRevision as baseRevision, explain, failure, runEdit, tradeTarget as target, text, withSession, type Extra, type ResolveBimCaller } from "../runtime";
 import type { ProjectAdoptionLookup } from "../calc/capabilities";
@@ -27,7 +27,8 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 async function rulesFor(extra: Extra, projectId: string, args: { nec_edition?: NecEditionYear; state?: string; occupancy: (typeof OCCUPANCIES)[number] }, projectAdoption: ProjectAdoptionLookup): Promise<{ rules: ElectricalRules; code: string; nec: NecEdition | null }> {
   const adoption = args.nec_edition ? null : await projectAdoption(extra, projectId);
   const resolved = resolveNecEdition({ necEdition: args.nec_edition, projectAdoption: adoption, state: args.state });
-  if (!resolved.ok) return { rules: CONNECTED_LOAD_ONLY, code: `No NEC edition: ${resolved.reason} These totals are connected loads only, not a code calculation.`, nec: null };
+  const outsideNec = adoption ? recordedCodeOutsideNec(adoption) : null;
+  if (!resolved.ok) return { rules: connectedLoadsOnly(outsideNec), code: `${outsideNec ? "" : "No NEC edition: "}${resolved.reason} These totals are connected loads only, not a code calculation.`, nec: null };
   return { rules: necElectricalRules(resolved.edition, { occupancy: args.occupancy }), code: `NEC ${resolved.edition.edition}${resolved.step ? ` (${resolved.step.detail})` : args.nec_edition ? " (asked for)" : ""}`, nec: resolved.edition };
 }
 
@@ -116,8 +117,9 @@ function nodeOut(r: ElectricalNodeReport, withCircuits: boolean) {
     connected_a: r1(r.connectedA),
     demand_va: r1(r.demand.demandVa),
     demand_a: r1(r.demandA),
-    sizing_va: r1(r.demand.sizingVa),
-    sizing_a: r1(r.sizingA),
+    ...(r.demand.sizingHold ? { sizing_hold: r.demand.sizingHold } : {}),
+    sizing_va: r.demand.sizingVa === null ? null : r1(r.demand.sizingVa),
+    sizing_a: r.sizingA === null ? null : r1(r.sizingA),
     minimum_device_a: r.demand.minimumDeviceA,
     per_phase: r.perPhase.map((p) => ({ phase: p.phase, va: r1(p.va), a: r1(p.amps) })),
     demand_by_class: r.demand.lines.map((l) => ({ class: l.key, units: l.units, connected_va: r1(l.connectedVa), demand_va: r1(l.demandVa), basis: l.basis, cite: l.cite })),
@@ -128,21 +130,35 @@ function nodeOut(r: ElectricalNodeReport, withCircuits: boolean) {
   };
 }
 
-/** What a whole-building or one-panel report says, as the tool returns it. */
+/**
+ * What a whole-building or one-panel report says, as the tool returns it.
+ * Each node goes through the same node-aware path as its printed schedule
+ * (`electricalNodeDisplayReport`): a panel that names its own demand profile
+ * is reported under it, and a refused calculation says why.
+ */
 export function describeElectrical(model: ModelState, rules: ElectricalRules, code: string, panel: string | undefined, withCircuits: boolean | undefined) {
   const engine = new ElectricalLoadEngine(rules);
   const ids = engine.distribution(model);
-  const wanted = panel ? ids.filter((id) => id === panel || engine.report(model, id)?.name.toLowerCase() === panel.toLowerCase()) : ids;
-  if (panel && wanted.length === 0) return { error: `No panel, switchboard or transformer "${panel}" in this model. Distribution equipment here: ${ids.map((id) => engine.report(model, id)?.name ?? id).join(", ") || "none (place a panel with a voltage first)"}.` };
-  const reports = wanted.flatMap((id) => {
-    const r = engine.report(model, id);
-    return r ? [r] : [];
+  const names = new Map(distributionEquipment(model.elements).map((d) => [d.id, d.name]));
+  const nameOf = (id: string) => names.get(id) ?? id;
+  const wanted = panel ? ids.filter((id) => id === panel || nameOf(id).toLowerCase() === panel.toLowerCase()) : ids;
+  if (panel && wanted.length === 0) return { error: `No panel, switchboard or transformer "${panel}" in this model. Distribution equipment here: ${ids.map(nameOf).join(", ") || "none (place a panel with a voltage first)"}.` };
+  const shown = wanted.flatMap((id) => {
+    const { report, override, refused } = electricalNodeDisplayReport(model, id, engine);
+    return report ? [{ report, override, refused }] : [];
   });
   return {
     revision: model.revision,
-    code,
+    code: rules.outsideNec && shown.some(({ override }) => override?.used) ? `Default for panels without an advisory comparison. ${code}` : code,
     rules_placeholder: rules.placeholder,
-    nodes: reports.map((r) => ({ ...nodeOut(r, withCircuits ?? Boolean(panel)), ...faultCurrentOut(model, r.nodeId) })),
+    nodes: shown.map(({ report, override, refused }) => ({
+      ...nodeOut(report, withCircuits ?? Boolean(panel)),
+      ...(report.rules !== rules ? { rules: report.rules.label } : {}),
+      ...(override ? { demand_profile: { profile: override.profile, reason: override.reason, used: override.used, says: override.says } } : {}),
+      ...(override?.used && rules.outsideNec ? { code_note: `Advisory comparison under ${report.rules.label}. ${notTheRecordedCode(rules.outsideNec)}` } : {}),
+      ...(refused ? { demand_refused: refused } : {}),
+      ...faultCurrentOut(model, report.nodeId),
+    })),
   };
 }
 

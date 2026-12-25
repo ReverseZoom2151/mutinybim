@@ -1,10 +1,11 @@
+import type { FramedSettings } from "../hosting/framed-layout";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import { recognizes } from "../registry/recognition";
 import type { KindSolidContext, KindSolidShape } from "../registry/kind-row-faces";
 import type { ObjectClass, Registry } from "../registry/types";
-import type { BimElement } from "../types";
+import type { BimElement, SectionPoint } from "../types";
 
 /**
  * Bodies by class (contract 1.13.0, `kernel.class_solids` v1).
@@ -28,16 +29,43 @@ export type SolidLook = (typeof SOLID_LOOKS)[number];
 export interface ClassSolidPart {
   readonly shape: KindSolidShape;
   readonly look?: SolidLook;
+  /** Contract 1.20.0. This part's own material (a storefront's bars beside its glass). Absent: the record's. */
+  readonly materialId?: string;
+  /** Contract 1.15.0: the returned prismatic pieces use a resolved engineering section, not a drawing fallback.
+   * Derived provider evidence only; not a document or storage field. */
+  readonly resolvedSection?: true;
 }
 
-/** A record's body by its class, or null when this one has none (not hosted yet, zero size). */
+/** Null defers to the kind. An empty array withholds an unverified body from checks. */
 export type ClassSolidsFace = (el: BimElement, ctx: KindSolidContext) => readonly ClassSolidPart[] | null;
+
+/** The catalogue's section in member coordinates (mm): beam top at y=0, column around its insertion point.
+ * Published area can include fillets omitted from the outline; absent when nobody published or gave one. */
+export interface CatalogueProfile {
+  /** Through-openings in a column section, in the same local frame as its outer ring. */
+  readonly holes?: readonly (readonly SectionPoint[])[];
+  readonly outline: readonly SectionPoint[];
+  readonly areaMm2?: number;
+  /** The section's dimensions were given with the member (`detailFields`), not taken from the catalogue. */
+  readonly stated?: true;
+}
 
 export interface ClassSolidsRow {
   /** The class it builds (a pack's class id, e.g. `zz.louvre`). One row per class. */
   readonly classId: string;
   readonly label: string;
   readonly solids: ClassSolidsFace;
+  /** Contract 1.22.0. How a framed host of this class (a storefront) is framed, so its plan matches its body. Absent or null: the usual frame. */
+  readonly framing?: (el: BimElement, elements: Readonly<Record<string, BimElement>>) => FramedSettings | null;
+  /** A catalogue also used by plain members through this field. Null for a free-form name. */
+  readonly sectionCatalogue?: {
+    readonly kind: "beam" | "column";
+    readonly field: string;
+    /** Other parameters that say what the named section is (a section given with its own dimensions). Editing one redraws the member. */
+    readonly detailFields?: readonly string[];
+    /** `valueOf` reads the member's value of a detail field: its own, else its type's. */
+    readonly lookup: (name: string, valueOf?: (field: string) => unknown) => CatalogueProfile | null;
+  };
 }
 
 export const CLASS_SOLIDS_POINT = defineExtensionPoint<ClassSolidsRow>({
@@ -55,7 +83,12 @@ export function classSolidsRowProblems(rows: readonly ClassSolidsRow[]): string[
     if (seen.has(row.classId)) out.push(`class body ${row.classId} is declared twice`);
     seen.add(row.classId);
     if (row.label.trim().length === 0) out.push(`class body ${row.classId} has no label`);
+    const catalogue = row.sectionCatalogue;
+    if (catalogue && (!(catalogue.kind === "beam" || catalogue.kind === "column") || !catalogue.field?.trim() || typeof catalogue.lookup !== "function")) {
+      out.push(`class body ${row.classId}: a section catalogue needs a member kind, field and lookup`);
+    }
     if (typeof row.solids !== "function") out.push(`class body ${row.classId}: solids must be a function`);
+    if (row.framing !== undefined && typeof row.framing !== "function") out.push(`class body ${row.classId}: framing must be a function`);
   }
   return out;
 }
@@ -110,22 +143,38 @@ function candidates(registry: Registry, table: Table, kind: string): readonly Ca
   return out;
 }
 
-/** The face that builds `el`'s body by its class under `registry`: its explicit class's row, else the deepest recognised class's; null when none has a row. */
-export function classSolidsFace(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): ClassSolidsFace | null {
+/** `el`'s class body row under `registry`: its explicit class's, else the deepest recognised class's; null when none has one. */
+function classRowOf(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): ClassSolidsRow | null {
   const table = activePackSet().memo("kernel.class_solids#table", tableOf);
   if (table.rows.size === 0) return null;
   const explicit = "classId" in el && typeof el.classId === "string" ? rowFor(registry, table.rows, el.classId) : null;
-  if (explicit) return explicit.solids;
+  if (explicit) return explicit;
   const found = candidates(registry, table, el.kind);
-  for (const c of found) if (recognizes(c.cls, el, elements)) return c.row.solids;
+  for (const c of found) if (recognizes(c.cls, el, elements)) return c.row;
   return null;
 }
 
-/** `el`'s body parts from its class's row, or null when its class has no row (or the row answers none). */
-export function classSolidsOf(el: BimElement, ctx: KindSolidContext, registry: Registry): readonly ClassSolidPart[] | null {
+/** The face that builds `el`'s body by its class under `registry`, or null when its classes have no row. */
+export function classSolidsFace(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): ClassSolidsFace | null {
+  return classRowOf(el, elements, registry)?.solids ?? null;
+}
+
+/** How `el`'s class frames it (`ClassSolidsRow.framing`), for `framedLayoutOf`; undefined for the usual frame. */
+export function classFramingOf(el: BimElement, elements: Readonly<Record<string, BimElement>>, registry: Registry): FramedSettings | undefined {
+  return classRowOf(el, elements, registry)?.framing?.(el, elements) ?? undefined;
+}
+
+export type ClassSolidPurpose = "display" | "check";
+
+/**
+ * A missing row or null lets the kind supply its ordinary geometry. A class
+ * can return [] to allow a display fallback while declining to supply a body
+ * for measurements such as clash checks or import comparisons.
+ */
+export function classSolidsOf(el: BimElement, ctx: KindSolidContext, registry: Registry, purpose: ClassSolidPurpose = "display"): readonly ClassSolidPart[] | null {
   const face = classSolidsFace(el, ctx.elements, registry);
   const parts = face ? face(el, ctx) : null;
-  return parts && parts.length > 0 ? parts : null;
+  return purpose === "display" && parts?.length === 0 ? null : parts;
 }
 
 /** True when any class row is in force (a quick skip for drawings with no add-on bodies). */

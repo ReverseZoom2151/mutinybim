@@ -19,6 +19,7 @@ import { ELECTRICAL_COMPONENTS, ELECTRICAL_PLAN_SYMBOLS, electricalAdapter } fro
 import { NETWORK_ADAPTER_POINT, adapterForService, networkAdapterOwner, tradeAdapter } from "../src/connections/model";
 import { plumbingAdapter } from "@permitzip/bim-pack-plumbing";
 import { MECHANICAL_DETAIL_SYMBOLS, mechanicalAdapter } from "@permitzip/bim-pack-mechanical";
+import { STRUCTURAL_DETAIL_SYMBOLS, STRUCTURAL_PLAN_SYMBOLS } from "@permitzip/bim-pack-structural";
 import type { TradeAdapter } from "../src/connections/adapter";
 import { BUILTIN_SERVICE_REGISTRY, SERVICE_POINT, activeServiceRegistry, firstPartyServiceRegistry, serviceById, serviceLabel, serviceRowOwner } from "../src/services/registry";
 import type { ServiceRow } from "../src/services/builtin";
@@ -71,13 +72,37 @@ describe("c5p kernel points outside any scope: what they answered before packs",
     for (const [id, row] of BUILTIN_SERVICE_REGISTRY.byId) expect(services.byId.get(id)).toBe(row);
     expect([...BUILTIN_SERVICE_REGISTRY.byId.keys()]).toEqual(["other"]);
     for (const pack of FIRST_PARTY_PACKS) for (const c of pack.contributions) if (c.pointId === SERVICE_POINT.id) for (const row of c.items as readonly ServiceRow[]) expect(services.byId.get(row.id)).toBe(row);
-    expect([...services.byId.keys()].filter((id) => /[.:]/.test(id))).toEqual(["struct.gravity_load", "civil.storm"]);
+    expect([...services.byId.keys()].filter((id) => /[.:]/.test(id))).toEqual([
+      "electrical.data_tray",
+      "electrical.busway_path",
+      "electrical.controls",
+      "electrical.battery_dc",
+      "plumbing_gas.force_main",
+      "plumbing_gas.sump_discharge",
+      "plumbing_gas.detergent",
+      "plumbing_gas.rinse_agent",
+      "plumbing_gas.diesel_supply",
+      "plumbing_gas.diesel_return", "plumbing_gas.regulator_vent",
+      "mechanical.flue",
+      "mechanical.combustion_air",
+      "mechanical.transfer_air",
+      "struct.gravity_load",
+      "civil.storm",
+      "civil.water",
+      "civil.fire_water",
+      "civil.sanitary",
+      "civil.gas_site",
+      "civil.electric_site",
+      "civil.telecom",
+    ]);
     expect(activeFacetRegistry()).toBe(BUILTIN_FACET_REGISTRY);
     expect(BUILTIN_SYMBOL_REGISTRY.rows).toEqual([]);
     expect(activeSymbolRegistry().rows.map((r) => r.id)).toEqual([
       ...ELECTRICAL_COMPONENTS.map((c) => c.id),
       ...ELECTRICAL_PLAN_SYMBOLS.map((s) => s.id),
       ...MECHANICAL_DETAIL_SYMBOLS.map((s) => s.id),
+      ...STRUCTURAL_DETAIL_SYMBOLS.map((s) => s.id),
+      ...STRUCTURAL_PLAN_SYMBOLS.map((s) => s.id),
     ]);
     expect(activeSymbolRegistry()).toBe(activeSymbolRegistry());
     expect(activeCategoryRegistry()).toBe(builtinCategoryRegistry());

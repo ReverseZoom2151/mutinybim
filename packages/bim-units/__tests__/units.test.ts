@@ -190,6 +190,30 @@ describe("display", () => {
 });
 
 describe("parsing", () => {
+  it.each([999.5, 1000, 1250.5, -12345.25, 1234567.125])("reads back %s feet with the profile's grouping", (feet) => {
+    const text = formatQuantity(ft(feet), "length", PROFILE_US_FEET_INCHES);
+    expect(parseQuantity(text, "length", PROFILE_US_FEET_INCHES)).toBeCloseTo(ft(feet), 9);
+  });
+
+  it("reads metric grouping in lengths, decimal areas, masses and bare cells", () => {
+    for (const m of [measure("length", 1219, "mm"), measure("area", 1234.5, "m2"), measure("mass", -1234567, "kg")]) {
+      for (const label of ["suffix", "none"] as const) {
+        const text = formatMeasure(m, PROFILE_METRIC_MM, { label });
+        expect(parseQuantity(text, m.kind, PROFILE_METRIC_MM)).toBeCloseTo(m.value, 9);
+      }
+    }
+  });
+
+  it("keeps fraction numerators separate and refuses incomplete groups", () => {
+    expect(to(parseQuantity("1 123/128 in", "length", PROFILE_METRIC_MM), "in")).toBeCloseTo(1 + 123 / 128, 9);
+    expect(to(parseQuantity("1 234 1/2 in", "length", PROFILE_METRIC_MM), "in")).toBeCloseTo(1234.5, 9);
+    for (const text of ["1 23 mm", "1 2345 mm", "12 345 67 mm", "1 234 56 in", "12 34 in"]) {
+      expect(() => parseQuantity(text, "length", PROFILE_METRIC_MM)).toThrow(UnitError);
+    }
+    expect(() => parseQuantity("1 219 mm", "length", PROFILE_US_FEET_INCHES)).toThrow(UnitError);
+    expect(() => parseQuantity(`1,25'-6"`, "length", PROFILE_US_FEET_INCHES)).toThrow(UnitError);
+  });
+
   it("reads station 12+50.00 as 1,250 ft", () => {
     expect(to(parseQuantity("12+50.00", "length", PROFILE_US_DECIMAL_FEET), "ft")).toBeCloseTo(1250, 9);
     expect(to(parseQuantity("1+250.000", "length", PROFILE_METRIC_MM), "m")).toBeCloseTo(1250, 9);
@@ -202,6 +226,21 @@ describe("parsing", () => {
     expect(to(parseQuantity("3 ft", "length"), "mm")).toBeCloseTo(914.4, 9);
     expect(to(parseQuantity("1200", "length", PROFILE_METRIC_MM), "mm")).toBeCloseTo(1200, 9);
     expect(to(parseQuantity("10.5", "length", PROFILE_US_DECIMAL_FEET), "ft")).toBeCloseTo(10.5, 9);
+  });
+
+  it("reads a fraction right after the feet as the inches, not as an inch and a smaller fraction", () => {
+    // 5' 13/16" was read as 5'-1 3/16": the whole-inch digit was split off the numerator.
+    expect(to(parseQuantity(`5' 13/16"`, "length"), "in")).toBeCloseTo(60.8125, 9);
+    expect(to(parseQuantity(`5'-11/16"`, "length"), "in")).toBeCloseTo(60.6875, 9);
+    expect(to(parseQuantity(`5'-15/32"`, "length"), "in")).toBeCloseTo(60.46875, 9);
+    expect(to(parseQuantity(`-2' 3/4"`, "length"), "in")).toBeCloseTo(-24.75, 9);
+    // Whole inches with a fraction, decimals and the short forms read as before.
+    expect(to(parseQuantity(`5' 11 13/16"`, "length"), "in")).toBeCloseTo(71.8125, 9);
+    expect(to(parseQuantity(`5'-0 13/16"`, "length"), "in")).toBeCloseTo(60.8125, 9);
+    expect(to(parseQuantity(`5'-6.5"`, "length"), "in")).toBeCloseTo(66.5, 9);
+    expect(to(parseQuantity(`5'6`, "length"), "in")).toBeCloseTo(66, 9);
+    expect(to(parseQuantity("5ft 6in", "length"), "in")).toBeCloseTo(66, 9);
+    expect(to(parseQuantity(`5'`, "length"), "in")).toBeCloseTo(60, 9);
   });
 
   it("reads units by code, symbol or alias for the kind", () => {

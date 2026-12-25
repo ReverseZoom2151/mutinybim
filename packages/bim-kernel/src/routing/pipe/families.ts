@@ -1,5 +1,5 @@
 import type { SystemKind } from "../../parts";
-import { packFittingDefault, packFittingFamily, packFittingFamilyRow } from "../../registry/fitting-family-point";
+import { packFittingDefault, packFittingFamilies, packFittingFamily, packFittingFamilyRow } from "../../registry/fitting-family-point";
 import type { FittingFamily } from "../fittings/library";
 import type { FittingChoice, FittingSlot, FittingType, PipeMaterial, RunSize } from "../types";
 import { serviceOf, type DirectionRule, type PipeServiceOf } from "./design";
@@ -15,6 +15,9 @@ import { PIPE_JOINT_END_TYPE_PARAM, endTypeOfStoredJoint, pipeJointEndType, pipe
 
 export type PipeForm = "bend" | "tee" | "reducer" | "cap" | "inline" | "trap" | "drip_leg";
 
+/** Trade-neutral visual and geometric style of a pipe branch fitting. */
+export type PipeBranchStyle = "tee" | "wye" | "combo_wye" | "swept_tee";
+
 export type AccessoryKind = "valve" | "union" | "coupling" | "cleanout" | "test_tee" | "trap" | "drip_leg" | "gas_cock" | "prv" | "regulator";
 
 export interface PipeFamilyInfo {
@@ -26,8 +29,21 @@ export interface PipeFamilyInfo {
   readonly form: PipeForm;
   /** Bends: centreline radius over the pipe's outside diameter. */
   readonly rOverD?: number;
-  /** Branches: the angle the branch meets the run at, and whether it sweeps into it. */
-  readonly branch?: { readonly angleDeg: number; readonly sweep: boolean };
+  /** Branches: the angle the branch meets the run at, whether it sweeps into it, and its style. */
+  readonly branch?: {
+    readonly angleDeg: number;
+    readonly sweep: boolean;
+    readonly style?: PipeBranchStyle;
+    /** A long-turn branch pattern: the branch sweeps further into the run, so the body is longer. */
+    readonly longTurn?: boolean;
+  };
+  /**
+   * Branches: this family takes two branches from opposite sides at one point
+   * on the run (a double tee, a double wye, a cross), and is the
+   * double of the single-branch family with this id. A second branch routed
+   * opposite an existing one at the same point merges into it as this family.
+   */
+  readonly doubleOf?: string;
   /** Inline items: laying length over the outside diameter. */
   readonly layingOverOd?: number;
   /** Typical equivalent length in diameters, per path. */
@@ -36,6 +52,11 @@ export interface PipeFamilyInfo {
   readonly direction?: DirectionRule;
   /** No sweep, so it can't take gravity flow (the add-on's fit rule reads it). */
   readonly ventOnly?: boolean;
+  /**
+   * Transitions that change the pipe's material rather than its size: the pairs of materials one of
+   * these joins, in either order, at one nominal size. Absent: it joins pipe of one material only.
+   */
+  readonly joinsMaterials?: readonly (readonly [string, string])[];
   /** Made in these nominal sizes only (inches). */
   readonly sizesIn?: { readonly min?: number; readonly max?: number };
   readonly accessory?: AccessoryKind;
@@ -98,12 +119,42 @@ export function pipeDefaultChoice(kind: SystemKind, slot: FittingSlot, size: Pip
   return packFittingDefault("pipe", slot) ?? { family: UNFILLED_PIPE_FAMILY };
 }
 
+/** Resolve the visual/geometric branch style of a pipe fitting family without hardcoding ids. */
+export function pipeBranchStyle(family: FittingFamily | null | undefined): PipeBranchStyle {
+  const br = family?.pipe?.branch;
+  if (!br) return "tee";
+  if (br.style) return br.style;
+  if (Math.abs(br.angleDeg - 45) <= 1) return "wye";
+  if (br.sweep) {
+    const dir = family?.pipe?.direction;
+    if (dir && dir.hh === false && dir.vh === false) return "swept_tee";
+    return "combo_wye";
+  }
+  return "tee";
+}
+
+/**
+ * First registered pipe branch family whose branch angle matches `angleDeg`
+ * (e.g. a 45° lateral wye) and fits `kind` and `size`, or null when none does.
+ */
+export function pipeBranchForAngle(kind: SystemKind, size: PipeSize | undefined, angleDeg: number): FittingFamily | null {
+  for (const f of packFittingFamilies()) {
+    if (f.domain !== "pipe" || f.pipe?.form !== "tee" || !f.pipe.branch) continue;
+    if (Math.abs(f.pipe.branch.angleDeg - angleDeg) > 1) continue;
+    const type: FittingType = f.fittingTypes.includes("wye") ? "wye" : "tee";
+    if (pipeFamilyMismatch(f, { fittingType: type, sizes: size ? [size] : [], systemKind: kind, angleDeg }) === null) {
+      return f;
+    }
+  }
+  return null;
+}
+
 // ------------------------------------------------------------------ fit checks
 
 /** Why a pipe family can't be this fitting (its add-on's fit rules: material, size, service, branch angle), or null. */
 export function pipeFamilyMismatch(
   family: FittingFamily,
-  f: { readonly fittingType: FittingType; readonly sizes: readonly RunSize[]; readonly systemKind?: SystemKind; readonly main?: RunSize },
+  f: { readonly fittingType: FittingType; readonly sizes: readonly RunSize[]; readonly systemKind?: SystemKind; readonly main?: RunSize; readonly angleDeg?: number },
 ): string | null {
   if (!family.pipe) return null;
   return packFittingFamilyRow(family.id)?.mismatch?.(family, { ...f, domain: "pipe" }) ?? null;
@@ -120,6 +171,12 @@ export function jointIssue(family: FittingFamily, params: Readonly<Record<string
   if (typeof byId === "string" && pipeJointLabel(byId) === undefined) {
     const dot = byId.indexOf(".");
     return `This fitting's joint (${byId}) comes from ${dot > 0 ? `the ${byId.slice(0, dot)} add-on` : "an add-on"}, which isn't on for this model. It is kept as stored, but nothing checks it until that add-on is turned on`;
+  }
+  // A transition coupling can join unlike plain ends. Its own declared end types still apply.
+  if (family.pipe.joinsMaterials) {
+    const joint = endType ? storedJointName(endType) : stored;
+    if (typeof joint === "string" && family.pipe.joints.includes(joint)) return null;
+    return `${family.name} does not support the selected joint`;
   }
   const product = table.ofSize(size);
   if (!product || (endType !== undefined && table.makes(product, endType))) return null;

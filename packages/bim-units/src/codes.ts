@@ -65,9 +65,17 @@ export const KIND_IDS = [
   // section properties: how a member's cross-section resists bending (beams, columns, joists, deck)
   "section_modulus",
   "second_moment_of_area",
+  "warping_constant",
   "thermal_resistance",
   "thermal_resistance_area",
   "specific_heat",
+  "thermal_transmittance",
+  "thermal_conductivity",
+  "humidity_ratio",
+  "specific_enthalpy",
+  "specific_volume",
+  "energy_use_intensity",
+  "air_change_rate",
 ] as const;
 
 export const UNIT_CODES = [
@@ -76,6 +84,7 @@ export const UNIT_CODES = [
   "%",
   "in/ft",
   "ft/ft",
+  "m/m",
   "ea",
   "ls",
   "occ",
@@ -247,6 +256,9 @@ export const UNIT_CODES = [
   "mm4",
   "cm4",
   "in4",
+  "mm6",
+  "cm6",
+  "in6",
   // thermal resistance, insulation R-value and specific heat
   "K/W",
   "h.degF/Btu",
@@ -255,6 +267,27 @@ export const UNIT_CODES = [
   "J/kg.K",
   "kJ/kg.K",
   "Btu/lb.degF",
+  // thermal transmittance (U-value) and thermal conductivity (k-value)
+  "W/m2.K",
+  "Btu/h.ft2.degF",
+  "W/m.K",
+  "Btu.in/h.ft2.degF",
+  "Btu/h.ft.degF",
+  // psychrometrics, building energy use intensity, and air change rate
+  "kg/kg",
+  "g/kg",
+  "lb/lb",
+  "gr/lb",
+  "J/kg",
+  "kJ/kg",
+  "Btu/lb",
+  "m3/kg",
+  "ft3/lb",
+  "J/m2.yr",
+  "kWh/m2.yr",
+  "kBtu/ft2.yr",
+  "ACH",
+  "1/s",
 ] as const;
 
 /**
@@ -266,7 +299,7 @@ export const UNIT_CODES = [
 export const KIND_UNITS = {
   dimensionless: ["1", "%"],
   ratio: ["1", "%"],
-  slope: ["1", "%", "in/ft", "ft/ft"],
+  slope: ["1", "%", "in/ft", "ft/ft", "m/m"],
   count: ["ea", "ls"],
   occupants: ["occ"],
   length: ["m", "mm", "cm", "km", "in", "ft", "yd", "mi", "ftUS"],
@@ -317,7 +350,15 @@ export const KIND_UNITS = {
   airflow_per_person: ["L/s/occ", "cfm/occ"],
   section_modulus: ["mm3", "cm3", "in3"],
   second_moment_of_area: ["mm4", "cm4", "in4"],
+  warping_constant: ["mm6", "cm6", "in6"],
   thermal_resistance: ["K/W", "h.degF/Btu"],
   thermal_resistance_area: ["m2.K/W", "h.ft2.degF/Btu"],
   specific_heat: ["J/kg.K", "kJ/kg.K", "Btu/lb.degF"],
+  thermal_transmittance: ["W/m2.K", "Btu/h.ft2.degF"],
+  thermal_conductivity: ["W/m.K", "Btu.in/h.ft2.degF", "Btu/h.ft.degF"],
+  humidity_ratio: ["kg/kg", "g/kg", "lb/lb", "gr/lb"],
+  specific_enthalpy: ["J/kg", "kJ/kg", "Btu/lb"],
+  specific_volume: ["m3/kg", "ft3/lb"],
+  energy_use_intensity: ["J/m2.yr", "kWh/m2.yr", "kBtu/ft2.yr"],
+  air_change_rate: ["ACH", "1/s"],
 } as const satisfies Readonly<Record<(typeof KIND_IDS)[number], readonly [(typeof UNIT_CODES)[number], ...(typeof UNIT_CODES)[number][]]>>;

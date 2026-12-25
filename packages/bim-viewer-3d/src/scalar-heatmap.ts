@@ -18,15 +18,35 @@ export interface ScalarHeatmapCell {
   readonly yMm: number;
   /** Evaluation plane elevation in kernel mm (absolute Z). */
   readonly zMm: number;
+  /** Optional owning level ID so 2D floor/ceiling plans match by level before Z-band fallback. */
+  readonly levelId?: string;
   /** Cell footprint in kernel mm. */
   readonly widthMm: number;
   readonly depthMm: number;
   /** Optional cell plan yaw rotation in degrees (for rotated stair flights & surfaces). */
   readonly rotationDeg?: number;
+  /** Optional exact plan-view polygon in kernel mm (e.g. curved duct elbows/fittings) for 2D plan projection. */
+  readonly polygon?: readonly { readonly x: number; readonly y: number }[];
   /** Numeric scalar value for false-color mapping. */
   readonly value: number;
   /** Optional threshold breach marker (renders a crisp high-contrast border). */
   readonly fail?: boolean;
+}
+
+export interface ScalarHeatmapLegendSwatch {
+  readonly color: string;
+  readonly label: string;
+}
+
+export interface ScalarHeatmapLegend {
+  readonly title: string;
+  readonly unit?: string;
+  readonly minLabel?: string;
+  readonly maxLabel?: string;
+  readonly thresholdLabel?: string;
+  readonly note?: string;
+  /** Optional categorical swatches (e.g. Critical Path vs Other Runs) instead of a continuous bar. */
+  readonly swatches?: readonly ScalarHeatmapLegendSwatch[];
 }
 
 export interface ScalarHeatmapOverlay {
@@ -38,6 +58,8 @@ export interface ScalarHeatmapOverlay {
   readonly palette?: ScalarHeatmapPalette;
   /** Mesh opacity in (0, 1]; default 0.72. */
   readonly opacity?: number;
+  /** Optional legend metadata rendered on 2D plans, sheets, and 3D HUDs. */
+  readonly legend?: ScalarHeatmapLegend;
 }
 
 const HEATMAP_Z_LIFT_MM = 12;
@@ -99,6 +121,12 @@ export function sampleHeatmapColor(
   const span = Math.max(1e-6, maxValue - minValue);
   const t = (value - minValue) / span;
   return palette === "thermal" ? lerpStops(THERMAL_STOPS, t) : lerpStops(VIRIDIS_STOPS, t);
+}
+
+/** `sampleHeatmapColor` as a CSS colour, for keys and plan overlays. */
+export function heatmapCssColor(...args: Parameters<typeof sampleHeatmapColor>): string {
+  const [r, g, b] = sampleHeatmapColor(...args);
+  return `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
 }
 
 /** Build a Three.js Group containing the vertex-colored scalar heatmap and optional fail outlines. */

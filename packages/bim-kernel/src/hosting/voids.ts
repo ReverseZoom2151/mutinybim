@@ -1,8 +1,13 @@
-import { lineJoinsOf, type LineJoins } from "../joins/solve";
-import { wallBaseAtMm } from "../placement/surface-bind";
+import { signedPolygonArea } from "../drawing/polygon-clip";
+import { planRings } from "../placement/plan-rings";
+import { areaConvexPieces } from "../placement/area-pieces";
+import { joinsChangeNothing, lineJoinsOf, type LineJoins } from "../joins/solve";
+import type { PhaseStanding } from "../organization/standing";
+import { wallBaseAtMm, wallBodyProfile } from "../placement/wall-span";
 import { hostedIds } from "../qto/hosted";
-import { tiltedZ, type Tilt } from "../geometry";
-import type { BimElement, Vec2, WallBodyPoint } from "../types";
+import type { Tilt } from "../geometry";
+import type { BimElement, Opening, Vec2, Wall, WallBodyPoint } from "../types";
+import { openingSillMm } from "./rows";
 import { hostVoidRow, type HostVoid } from "./contract";
 
 /**
@@ -14,16 +19,32 @@ import { hostVoidRow, type HostVoid } from "./contract";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
+/** Bottom of the opening itself above the host level, excluding any extra reach of the rough cut. */
+export function openingBottomOffsetMm(opening: Opening, elements: Elements): number {
+  const host = elements[opening.hostId];
+  return (host ? wallBaseAtMm(host, opening.offset) : 0) + openingSillMm(opening, elements);
+}
+
 /** Plans cut through hosts at this height above their base: a void that spans it is a gap in plan. */
 export const PLAN_CUT_HEIGHT_MM = 1219;
 
-/** The voids cut in `hostId` by the elements hosted on it, in id order. */
-export function hostVoidsOf(elements: Elements, hostId: string): HostVoid[] {
+/** Plan cuts through an area host, including both drawn rings and hosted
+ * elements. Pass all profiles to areaConvexPieces so overlaps cut only once.
+ * With `standing`, only what is cut in that view's phase. */
+export function planHostHoles(elements: Elements, host: BimElement, standing: PhaseStanding | null = null): readonly (readonly Vec2[])[] {
+  const native = planRings(host)?.holes ?? [];
+  const hosted = hostVoidsOf(elements, host.id, standing);
+  return hosted.length ? [...native, ...hosted.map(v => v.profile)] : native;
+}
+
+/** The voids cut in `hostId` by the elements hosted on it, in id order. With `standing`, only those cut in that view's phase. */
+export function hostVoidsOf(elements: Elements, hostId: string, standing: PhaseStanding | null = null): HostVoid[] {
   const host = elements[hostId];
   if (!host) return [];
   const out: HostVoid[] = [];
   for (const id of [...hostedIds(elements, hostId)].sort()) {
     const el = elements[id];
+    if (el && standing && !standing.cuts(host, el)) continue;
     const row = el ? hostVoidRow(el.kind) : null;
     const v = el && row ? row.voidOf(el, host, elements) : null;
     if (v) out.push(v);
@@ -49,6 +70,61 @@ interface Span {
   /** Up from the host's base, mm. */
   readonly lo: number;
   readonly hi: number;
+}
+
+/** A stretch of the host, from `a` to `b` along it, and the voids that cut all of it. */
+interface Cut {
+  readonly a: number;
+  readonly b: number;
+  readonly holes: readonly Span[];
+}
+
+/**
+ * The stretches of the host that voids cut, start to end, each with every void over it, so openings over the same
+ * stretch (a door with a window over it, a stack of windows) are cut together. A void that shares its stretch with
+ * no other is one stretch of its own, as it always was; voids that overlap along the host are split where any of
+ * them starts or ends. `spans` sorted by `a`. Sorting is the only cost for voids that don't overlap; overlapping
+ * ones add one entry per void over each piece, which is what the blocks around them need anyway.
+ */
+function cutsOf(spans: readonly Span[]): Cut[] {
+  const out: Cut[] = [];
+  for (let i = 0; i < spans.length; ) {
+    const first = spans[i] as Span;
+    let end = first.b;
+    let k = i + 1;
+    while (k < spans.length && (spans[k] as Span).a < end) end = Math.max(end, (spans[k++] as Span).b);
+    if (k === i + 1) out.push({ a: first.a, b: first.b, holes: [first] });
+    else {
+      const group = spans.slice(i, k);
+      const cuts = [...new Set(group.flatMap((s) => [s.a, s.b]))].sort((x, y) => x - y);
+      const ends = [...group].sort((x, y) => x.b - y.b);
+      const active = new Set<Span>();
+      let next = 0;
+      let gone = 0;
+      for (let c = 0; c + 1 < cuts.length; c++) {
+        const a = cuts[c] as number;
+        const b = cuts[c + 1] as number;
+        while (next < group.length && (group[next] as Span).a <= a) active.add(group[next++] as Span);
+        while (gone < ends.length && (ends[gone] as Span).b <= a) active.delete(ends[gone++] as Span);
+        out.push({ a, b, holes: [...active] });
+      }
+    }
+    i = k;
+  }
+  return out;
+}
+
+/** The heights a set of voids leaves open, lowest first, as merged `[lo, hi]` ranges (an overlap is one range). */
+function mergedHeights(ranges: ReadonlyArray<readonly [number, number]>): Array<[number, number]> {
+  const [only] = ranges;
+  if (ranges.length === 1 && only) return [[only[0], only[1]]];
+  const out: Array<[number, number]> = [];
+  for (const [lo, hi] of [...ranges].sort((x, y) => x[0] - y[0])) {
+    const last = out[out.length - 1];
+    if (last && lo <= last[1]) last[1] = Math.max(last[1], hi);
+    else out.push([lo, hi]);
+  }
+  return out;
 }
 
 function spanOf(v: HostVoid): Span {
@@ -89,6 +165,66 @@ export interface HostBlock {
   readonly tilt1?: Tilt;
 }
 
+/** Decompose the elevation along station, keeping both edges of every chord.
+ * The section coordinates here are (height, station), so each convex piece
+ * is a pair of vertical ends joined by two planes along the host axis. */
+function elevationPieces(host: BimElement, voids: readonly HostVoid[], height: number, min: number, max: number, profile?: readonly WallBodyPoint[] | null): Vec2[][] {
+  const holes = voids.map((v) => {
+    const span = spanOf(v);
+    const base = profile ? wallBaseAtMm(host, (span.a + span.b) / 2) : 0;
+    return v.profile.map((p) => ({ x: base + p.y, y: p.x }));
+  });
+  const stretches = profile && profile.length >= 2 ? stretchesOf(profile) :
+    [{ a: min, b: max, ref: min, base: 0, top: height, baseRise: 0, topRise: 0 }];
+  const low: Vec2[] = [], high: Vec2[] = [];
+  for (const st of stretches) {
+    const a = Math.max(min, st.a), b = Math.min(max, st.b);
+    if (a >= b) continue;
+    for (const y of [a, b]) {
+      low.push({ x: st.base + (y - st.ref) * st.baseRise, y });
+      high.push({ x: st.top + (y - st.ref) * st.topRise, y });
+    }
+  }
+  return areaConvexPieces([...low, ...high.reverse()], holes);
+}
+
+/** Net centreline face, without the solid's extensions into joined corners.
+ * Only material inside the wall is removed, and overlapping cuts count once. */
+export function netWallFaceM2(wall: Wall, voids: readonly HostVoid[], grossM2: number): number {
+  if (!voids.length) return grossM2;
+  const profile = wallBodyProfile(wall);
+  const length = profile && wall.bodyProfile === profile ? profile[profile.length - 1]!.atMm : Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+  // A single contained void on a flat wall needs no decomposition.
+  const [only] = voids;
+  if (!profile && voids.length === 1 && only && only.profile.every((p) => p.x >= 0 && p.x <= length && p.y >= 0 && p.y <= wall.height)) {
+    return Math.max(0, grossM2 - voidAreaM2(only));
+  }
+  const pieces = elevationPieces(wall, voids, wall.height, 0, length, profile);
+  return pieces.reduce((area, piece) => area + Math.abs(signedPolygonArea(piece)), 0) / 1e6;
+}
+
+function polygonBlocks(j: LineJoins, host: BimElement, voids: HostVoid[], height: number, profile?: readonly WallBodyPoint[] | null): HostBlock[] {
+  const min = Math.min(j.faces.startLeft, j.faces.startRight);
+  const max = Math.max(j.faces.endLeft, j.faces.endRight);
+  const blocks: HostBlock[] = [];
+  for (const piece of elevationPieces(host, voids, height, min, max, profile)) {
+    const a = Math.min(...piece.map(p => p.y)), b = Math.max(...piece.map(p => p.y));
+    const outline = outlineBetween(j, a, b);
+    if (!outline) continue;
+    const end = (s: number) => piece.filter(p => p.y === s).map(p => p.x);
+    const left = end(a), right = end(b);
+    const lo = [Math.min(...left), Math.min(...right)] as const;
+    const hi = [Math.max(...left), Math.max(...right)] as const;
+    const mid = (a + b) / 2;
+    const at = { x: j.start.x + j.u.x * mid, y: j.start.y + j.u.y * mid };
+    const plane = (dz: number): Tilt => ({ at, rise: { x: j.u.x * dz / (b-a), y: j.u.y * dz / (b-a) } });
+    blocks.push({ outline, z0: (lo[0]+lo[1])/2, z1: (hi[0]+hi[1])/2,
+      ...(lo[0] !== lo[1] ? { tilt0: plane(lo[1]-lo[0]) } : {}),
+      ...(hi[0] !== hi[1] ? { tilt1: plane(hi[1]-hi[0]) } : {}) });
+  }
+  return blocks;
+}
+
 /**
  * A line-placed host's body with its ends joined and its voids cut out, as
  * blocks: full height between voids, under each sill and over each head.
@@ -99,13 +235,18 @@ export interface HostBlock {
  * level and always returned: one run of blocks per stretch of the profile,
  * each with its base and top tilted along the host. A void's sill and head
  * stay measured from the base where the void is.
+ *
+ * With `standing`, joined and cut only by what stands in that view's phase.
  */
-export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: number, profile?: readonly WallBodyPoint[] | null): HostBlock[] | null {
-  const j = lineJoinsOf(elements, host.id);
+export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: number, profile?: readonly WallBodyPoint[] | null, standing: PhaseStanding | null = null): HostBlock[] | null {
+  const j = lineJoinsOf(elements, host.id, undefined, standing);
   if (!j) return null;
-  const voids = hostVoidsOf(elements, host.id);
-  if (profile && profile.length >= 2) return profiledBlocks(j, voids.map(spanOf).filter((s) => s.b > s.a && s.hi > s.lo).sort((x, y) => x.a - y.a), profile);
-  if (voids.length === 0 && j.cleanups.every((c) => c.style === "free")) return null;
+  const voids = hostVoidsOf(elements, host.id, standing);
+  if ((profile && profile.length >= 2) || voids.some(v => v.profile.length !== 4 || v.profile.some((p, i) => {
+    const q = v.profile[(i+1) % v.profile.length]!;
+    return p.x !== q.x && p.y !== q.y;
+  }))) return polygonBlocks(j, host, voids, heightMm, profile);
+  if (voids.length === 0 && joinsChangeNothing(j)) return null;
   const spans = voids.map(spanOf).filter((s) => s.b > s.a && s.hi > s.lo).sort((x, y) => x.a - y.a);
   const out: HostBlock[] = [];
   const block = (s0: number, s1: number, z0: number, z1: number): void => {
@@ -114,11 +255,17 @@ export function hostSolidBlocks(elements: Elements, host: BimElement, heightMm: 
     if (outline) out.push({ outline, z0, z1 });
   };
   let from = -Infinity;
-  for (const s of spans) {
-    block(from, s.a, 0, heightMm);
-    block(s.a, s.b, 0, Math.min(heightMm, Math.max(0, s.lo)));
-    block(s.a, s.b, Math.max(0, Math.min(heightMm, s.hi)), heightMm);
-    from = Math.max(from, s.b);
+  for (const c of cutsOf(spans)) {
+    block(from, c.a, 0, heightMm);
+    // Under the lowest void, between the voids over this stretch, and over the highest.
+    const open = mergedHeights(c.holes.map((s) => [Math.min(heightMm, Math.max(0, s.lo)), Math.max(0, Math.min(heightMm, s.hi))]));
+    let z = 0;
+    for (const [lo, hi] of open) {
+      block(c.a, c.b, z, lo);
+      z = hi;
+    }
+    block(c.a, c.b, z, heightMm);
+    from = Math.max(from, c.b);
   }
   block(from, Infinity, 0, heightMm);
   return out;
@@ -152,51 +299,114 @@ function stretchesOf(profile: readonly WallBodyPoint[]): Stretch[] {
   return out;
 }
 
-function profiledBlocks(j: LineJoins, spans: readonly Span[], profile: readonly WallBodyPoint[]): HostBlock[] {
-  const out: HostBlock[] = [];
-  const point = (s: number): Vec2 => ({ x: j.start.x + j.u.x * s, y: j.start.y + j.u.y * s });
+/**
+ * A level cut sits on the wall base at its midpoint, just as in elevationPieces.
+ * Each cut edge and each stretch of wall top are straight, so checking both
+ * ends of their common span catches low points even between the jambs.
+ */
+export function voidAboveWallTop(wall: Wall, hole: HostVoid): boolean {
+  const profile = wallBodyProfile(wall);
+  const span = spanOf(hole);
+  if (!profile) return span.hi > wall.height + 0.5;
+  const base = wallBaseAtMm(wall, (span.a + span.b) / 2);
   for (const st of stretchesOf(profile)) {
-    const at = point(st.ref);
-    const tilt = (rise: number): Tilt | undefined => (Math.abs(rise) < 1e-9 ? undefined : { at, rise: { x: j.u.x * rise, y: j.u.y * rise } });
-    const baseTilt = tilt(st.baseRise);
-    const topTilt = tilt(st.topRise);
-    const baseAt = (s: number) => st.base + st.baseRise * (s - st.ref);
-    const block = (s0: number, s1: number, z0: number, t0: Tilt | undefined, z1: number, t1: Tilt | undefined): void => {
-      const a = Math.max(s0, st.a);
-      const b = Math.min(s1, st.b);
-      if (b - a < 1e-6) return;
-      const outline = outlineBetween(j, a, b);
-      if (!outline) return;
-      // A block with no height at either end (a head at or over the top) is left out.
-      const ends = [Number.isFinite(a) ? a : b - 1, Number.isFinite(b) ? b : a + 1];
-      if (ends.every((s) => tiltedZ(z1, t1, point(s)) - tiltedZ(z0, t0, point(s)) < 1e-6)) return;
-      out.push({ outline, z0, z1, ...(t0 ? { tilt0: t0 } : {}), ...(t1 ? { tilt1: t1 } : {}) });
-    };
-    let from = -Infinity;
-    for (const s of spans) {
-      if (s.b <= st.a || s.a >= st.b) continue;
-      block(from, s.a, st.base, baseTilt, st.top, topTilt);
-      // Both sill and head of a hosted opening are level, anchored from the wall base under the void's midpoint
-      // so the wall cutout and horizontal door/window frame align cleanly at both jambs even over a sloped wall base.
-      const midBase = baseAt((s.a + s.b) / 2);
-      if (s.lo > 0) block(s.a, s.b, st.base, baseTilt, midBase + s.lo, undefined);
-      block(s.a, s.b, midBase + s.hi, undefined, st.top, topTilt);
-      from = Math.max(from, s.b);
+    if (st.b <= span.a || st.a >= span.b) continue;
+    for (let i = 0; i < hole.profile.length; i++) {
+      const p = hole.profile[i]!;
+      const q = hole.profile[(i + 1) % hole.profile.length]!;
+      // The two adjoining edges already test the ends of a vertical edge.
+      if (p.x === q.x) continue;
+      const left = Math.max(st.a, Math.min(p.x, q.x));
+      const right = Math.min(st.b, Math.max(p.x, q.x));
+      if (left > right) continue;
+      for (const x of [left, right]) {
+        const cut = base + p.y + (q.y - p.y) * (x - p.x) / (q.x - p.x);
+        if (cut > st.top + (x - st.ref) * st.topRise + 0.5) return true;
+      }
     }
-    block(from, Infinity, st.base, baseTilt, st.top, topTilt);
+  }
+  return false;
+}
+
+/**
+ * Distances along a wall where the plan cut passes below the base or above the top.
+ * Retain the projected outline there, but omit details of the cut body. Like the
+ * wall solid, extend the end slopes through any joined corner.
+ */
+export function outsideWallCut(wall: Wall, cutMm: number): Array<{ a: number; b: number }> {
+  const profile = wallBodyProfile(wall);
+  if (!profile) return cutMm < 0 || cutMm > wall.height ? [{ a: -Infinity, b: Infinity }] : [];
+  const out: Array<{ a: number; b: number }> = [];
+  for (const st of stretchesOf(profile)) {
+    // The positive part of each linear excess is outside the cut.
+    const outside = (excess: number, rise: number): void => {
+      let { a, b } = st;
+      if (rise > 0) a = Math.max(a, st.ref - excess / rise);
+      else if (rise < 0) b = Math.min(b, st.ref - excess / rise);
+      else if (excess <= 0) return;
+      if (b > a) out.push({ a, b });
+    };
+    outside(st.base - cutMm, st.baseRise);
+    outside(cutMm - st.top, -st.topRise);
   }
   return out;
 }
 
-/** Along-the-host ranges a plan shows as gaps: voids that span the cut height. */
-export function planGapsOf(elements: Elements, hostId: string, cutMm: number = PLAN_CUT_HEIGHT_MM): Array<{ readonly a: number; readonly b: number }> {
+/** Less wall than this over an opening is none: the opening reaches the wall's top. */
+const HEADER_MIN_MM = 0.5;
+
+/**
+ * The stretches of a plan's `gaps` in a wall (`planGapsOf`, at the same `cutMm`) that have wall over them: what a
+ * ceiling plan, looking up, sees between the jambs. Empty where the opening reaches the wall's top. May touch or overlap.
+ */
+export function wallOverGaps(elements: Elements, wall: Wall, cutMm: number, gaps: ReadonlyArray<{ readonly a: number; readonly b: number }>, standing: PhaseStanding | null = null): Array<{ readonly a: number; readonly b: number }> {
+  if (gaps.length === 0) return [];
+  const min = Math.min(...gaps.map((g) => g.a));
+  const max = Math.max(...gaps.map((g) => g.b));
+  const out: Array<{ a: number; b: number }> = [];
+  // A piece is (height, station): keep what stands over the cut, as the stretch it covers.
+  for (const piece of elevationPieces(wall, hostVoidsOf(elements, wall.id, standing), wall.height, min, max, wallBodyProfile(wall))) {
+    const over = piece.flatMap((p, i) => {
+      const q = piece[(i + 1) % piece.length] ?? p;
+      const at = (p.x < cutMm) !== (q.x < cutMm) ? [{ x: cutMm, y: p.y + (q.y - p.y) * (cutMm - p.x) / (q.x - p.x) }] : [];
+      return p.x < cutMm ? at : [p, ...at];
+    });
+    const heights = over.map((p) => p.x);
+    if (over.length < 3 || Math.max(...heights) - Math.min(...heights) < HEADER_MIN_MM) continue;
+    const from = Math.min(...over.map((p) => p.y));
+    const to = Math.max(...over.map((p) => p.y));
+    for (const g of gaps) {
+      const a = Math.max(from, g.a);
+      const b = Math.min(to, g.b);
+      if (b > a) out.push({ a, b });
+    }
+  }
+  return out;
+}
+
+/** Along-the-host ranges a plan shows as gaps: voids that span the cut height, in the view's phase when `standing` is given. */
+export function planGapsOf(elements: Elements, hostId: string, cutMm: number = PLAN_CUT_HEIGHT_MM, standing: PhaseStanding | null = null): Array<{ readonly a: number; readonly b: number }> {
   const host = elements[hostId];
-  return hostVoidsOf(elements, hostId)
-    .map(spanOf)
-    .filter((s) => {
-      const base = host ? wallBaseAtMm(host, (s.a + s.b) / 2) : 0;
-      return base + s.lo <= cutMm && base + s.hi >= cutMm && s.b > s.a;
+  return hostVoidsOf(elements, hostId, standing)
+    .flatMap((v) => {
+      const span = spanOf(v);
+      const y = cutMm - (host ? wallBaseAtMm(host, (span.a + span.b) / 2) : 0);
+      if (y < span.lo || y > span.hi) return [];
+      const hits: number[] = [];
+      const gaps: { a: number; b: number }[] = [];
+      v.profile.forEach((p, i) => {
+        const q = v.profile[(i + 1) % v.profile.length]!;
+        if (p.y === q.y) return;
+        // Include the top edge at an exact head cut, matching rectangular openings.
+        const cross = y === span.hi ? (p.y < y) !== (q.y < y) : (p.y <= y) !== (q.y <= y);
+        if (cross) hits.push(p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y));
+      });
+      hits.sort((a, b) => a - b);
+      for (let i = 1; i < hits.length; i += 2) {
+        const a = hits[i-1]!, b = hits[i]!;
+        if (b > a) gaps.push({ a, b });
+      }
+      return gaps;
     })
-    .sort((x, y) => x.a - y.a)
-    .map((s) => ({ a: s.a, b: s.b }));
+    .sort((x, y) => x.a - y.a);
 }

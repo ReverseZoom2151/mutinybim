@@ -1,10 +1,14 @@
 import type { Rect } from "../crop";
+import { ceilingsOfSpace } from "../ceilings/ceiling-index";
+import { ceilingInSection } from "../drawing/section-cuts";
 import { otherLevelElementsInRange, planViewRangeExcludes, viewCropAndWindow } from "../drawing/views";
 import { planGraphicsContext, planGraphicsOf } from "../drawing/plan-graphics";
 import { resolveViewProps } from "../documents";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { partPlanOutline } from "../drawing/runs";
-import { elementSolid, hull2 } from "../drawing/solids";
+import { hull2 } from "../drawing/solids";
+import { openingDirection } from "../hosting/rows";
+import { projectSolidOutline } from "./body";
 import { spaceOutlines, outlineAreaMm2 } from "../spaces/space-geometry";
 import { modelLevels, viewLevelNames, viewModelLevel } from "../levels";
 import { displayContextOf, displayResolver } from "../organization/model";
@@ -13,7 +17,8 @@ import { straightPiece } from "../routing/fittings/geometry";
 import type { RunPoint, RunSegment } from "../routing/types";
 import { DEFAULT_PARTITION, type BimElement, type ModelState, type Vec2, type ViewElement } from "../types";
 import { viewMapping, type ViewMapping } from "./mapping";
-import { elementEntries } from "../store";
+import { elementEntries, elementsOfKind } from "../store";
+import { surfaceFaceRow } from "../surfaces/faces";
 import { elementLook } from "../categories/element";
 import { kindRowOf } from "../kinds/rows";
 
@@ -33,11 +38,11 @@ import { kindRowOf } from "../kinds/rows";
  */
 
 /** Kinds a person can select in a drawing (annotations belong to the drafting tools). */
-const PICKABLE = new Set<BimElement["kind"]>(["run_segment", "run_fitting", "part", "wall", "column", "beam", "component", "opening", "room", "space", "ceiling", "grid"]);
+const PICKABLE = new Set<BimElement["kind"]>(["run_segment", "run_fitting", "part", "wall", "column", "beam", "component", "opening", "room", "space", "zone", "ceiling", "grid"]);
 /** Drawn only in plans (a section draws their cut through solids, which these don't have). */
-const PLAN_ONLY = new Set<BimElement["kind"]>(["opening", "room", "space", "ceiling", "grid"]);
-/** Picked only when nothing else is under the pointer (they cover whole rooms and floors). */
-const BACKGROUND = new Set<BimElement["kind"]>(["room", "space", "ceiling", "grid"]);
+const PLAN_ONLY = new Set<BimElement["kind"]>(["opening", "room", "space", "zone", "grid"]);
+/** Picked only when nothing else is under the pointer (they cover whole rooms, zones, and floors). */
+const BACKGROUND = new Set<BimElement["kind"]>(["room", "space", "zone", "ceiling", "grid"]);
 /** Changes to these never change what a drawing can pick. */
 const INERT = new Set<BimElement["kind"]>(["view", "view_template", "viewport", "sheet", "drawing_item", "mep_system", "tag", "dimension"]);
 
@@ -62,6 +67,8 @@ export interface Footprint {
   readonly poly: readonly Vec2[];
   /** Cutout polygons inside `poly` (e.g. stairwell holes in a ceiling) excluded from interior hits. */
   readonly holes?: ReadonlyArray<readonly Vec2[]>;
+  /** The separate shapes it draws in a section (a two-point one is a line). Only these pick; the gaps between them stay empty. */
+  readonly parts?: ReadonlyArray<readonly Vec2[]>;
   /** A straight run's centreline and half-width; picks by distance to the line. */
   readonly strip: { readonly a: Vec2; readonly b: Vec2; readonly half: number } | null;
   readonly min: Vec2;
@@ -172,7 +179,7 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
   const { mapping } = b;
   const section = mapping.kind === "section";
   if (section && PLAN_ONLY.has(el.kind)) return null;
-  const make = (poly: readonly Vec2[], depth: number, far: number, strip: Footprint["strip"] = null): Footprint => ({
+  const make = (poly: readonly Vec2[], depth: number, far: number, strip: Footprint["strip"] = null, backgroundOverride?: boolean): Footprint => ({
     id: el.id,
     kind: el.kind,
     poly,
@@ -180,7 +187,7 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
     ...boundsOf(poly),
     depth,
     far,
-    background: BACKGROUND.has(el.kind),
+    background: backgroundOverride ?? BACKGROUND.has(el.kind),
   });
   const at = (x: number, y: number, z: number) => mapping.toDrawing({ x, y, z });
   const row = kindRowOf(el.kind);
@@ -196,6 +203,7 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
       drawing: "view",
       lookingUp: b.view.viewType === "ceiling_plan",
       ...(rp.discipline ? { discipline: rp.discipline } : {}),
+      viewHints: rp,
     });
     const graphics = planGraphicsOf(el, gCtx);
     if (graphics !== null && graphics.length === 0) return null;
@@ -212,16 +220,17 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
       case "segment": {
         const pa = flat(shape.a);
         const pb = flat(shape.b);
-        return make(stripBox(pa.p, pb.p, shape.halfWidthMm), pa.depth, pa.depth, { a: pa.p, b: pb.p, half: shape.halfWidthMm });
+        return make(stripBox(pa.p, pb.p, shape.halfWidthMm), pa.depth, pa.depth, { a: pa.p, b: pb.p, half: shape.halfWidthMm }, shape.background);
       }
       case "point": {
         const c = flat(shape.at);
-        return make(squareAround(c.p, shape.radiusMm), c.depth, c.depth);
+        return make(squareAround(c.p, shape.radiusMm), c.depth, c.depth, null, shape.background);
       }
       case "outline": {
         if (shape.points.length < 3) return null;
         const pts = shape.points.map(flat);
-        return make(hull2(pts.map((q) => q.p)), pts[0]?.depth ?? mapping.floorMm, pts[0]?.depth ?? mapping.floorMm);
+        const depth = shape.background ? (pts[0]?.depth ?? mapping.floorMm) - 1000 : (pts[0]?.depth ?? mapping.floorMm);
+        return make(hull2(pts.map((q) => q.p)), depth, depth, null, shape.background);
       }
     }
   }
@@ -256,18 +265,10 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
     case "opening": {
       const half = Math.max(el.width / 2, 180);
       const host = b.model.elements[el.hostId];
-      let ux = 1;
-      let uy = 0;
+      const { x: ux, y: uy } = openingDirection(el, b.model.elements);
       let wallHalfT = 100;
       let zTop = mapping.floorMm + el.height;
       if (host?.kind === "wall") {
-        const dx = host.end.x - host.start.x;
-        const dy = host.end.y - host.start.y;
-        const len = Math.hypot(dx, dy);
-        if (len > 1e-6) {
-          ux = dx / len;
-          uy = dy / len;
-        }
         wallHalfT = host.thickness / 2;
         zTop = mapping.floorMm + host.height + 60;
       }
@@ -287,7 +288,25 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
         mapping.floorMm,
       );
     }
+    case "zone": {
+      if (el.bounds?.kind !== "outline" || el.bounds.outline.length < 3) return null;
+      const pts = el.bounds.outline.map((q) => at(q.x, q.y, mapping.floorMm));
+      return make(
+        pts.map((q) => ({ x: q.u, y: q.v })),
+        mapping.floorMm,
+        mapping.floorMm,
+      );
+    }
     case "ceiling": {
+      if (section) {
+        const seen = ceilingInSection(b.model, b.view, el, b.levelZ.get(el.levelId) ?? mapping.floorMm);
+        const shapes = seen.bodies.flatMap((s) => [...s.cuts, ...s.cutFills, ...s.faces.map((f) => f.poly)]);
+        const parts = [...seen.lines.map(({ a, b }) => [a, b]), ...shapes.map((poly) => poly.map((q) => ({ x: q.u, y: q.v })))];
+        if (parts.length === 0) return null;
+        // A finish line lies on the cut (depth 0); a body runs back from where the section first meets it.
+        const depths = shapes.flatMap((poly) => poly.map((q) => Math.min(0, q.near)));
+        return { ...make(hull2(parts.flat()), Math.max(...depths, seen.lines.length > 0 ? 0 : -Infinity), Math.min(...depths, 0), null, false), parts };
+      }
       if (b.view.viewType !== "ceiling_plan" || el.outline.length < 3) return null;
       const z = (b.levelZ.get(el.levelId) ?? mapping.floorMm) + (el.heightMm ?? 2700);
       const pts = el.outline.map((q) => at(q.x, q.y, z));
@@ -323,16 +342,11 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
       const pts: Vec2[] = [];
       let depth = -Infinity;
       let far = Infinity;
-      const solid = elementSolid(b.model, el, mapping.floorMm);
-      if (solid) {
-        for (const piece of solid.pieces) {
-          for (const q of [...piece.r0, ...piece.r1]) {
-            const d = mapping.toDrawing(q);
-            pts.push({ x: d.u, y: d.v });
-            if (d.depth > depth) depth = d.depth;
-            if (d.depth < far) far = d.depth;
-          }
-        }
+      const body = projectSolidOutline(b.model, mapping, el);
+      if (body) {
+        pts.push(...body.pts);
+        depth = body.depth;
+        far = body.far;
       }
       // In plans, include the rendered annotative plan symbol bounds so clicking/dragging
       // a paper-space or minPaperMm-clamped symbol picks the part directly, not only its 3D wall box.
@@ -364,19 +378,9 @@ function footprintOf(b: Build, el: BimElement): Footprint | null {
       return poly.length > 0 ? make(poly.length < 3 ? stripBox(poly[0] as Vec2, (poly[1] ?? poly[0]) as Vec2, 25) : poly, depth, far) : null;
     }
     default: {
-      const solid = elementSolid(b.model, el, mapping.floorMm);
-      if (!solid || solid.pieces.length === 0) return null;
-      const pts: Vec2[] = [];
-      let depth = -Infinity;
-      let far = Infinity;
-      for (const piece of solid.pieces) {
-        for (const q of [...piece.r0, ...piece.r1]) {
-          const d = mapping.toDrawing(q);
-          pts.push({ x: d.u, y: d.v });
-          if (d.depth > depth) depth = d.depth;
-          if (d.depth < far) far = d.depth;
-        }
-      }
+      const body = projectSolidOutline(b.model, mapping, el);
+      if (!body) return null;
+      const { pts, depth, far } = body;
       const poly = hull2(pts);
       return poly.length > 0 ? make(poly.length < 3 ? stripBox(poly[0] as Vec2, (poly[1] ?? poly[0]) as Vec2, 25) : poly, depth, far) : null;
     }
@@ -390,11 +394,20 @@ function shownFilter(model: ModelState, view: ViewElement): (el: BimElement) => 
   const reached = names ? new Set(otherLevelElementsInRange(model, view).map((el) => el.id)) : null;
   const outsideRange = planViewRangeExcludes(model, view);
   const display = displayResolver(model, displayContextOf(view));
+  const resolvedProps = resolveViewProps(model.elements, view).props;
+  const isSiteOrCivilPlan =
+    resolvedProps.discipline === "civil" ||
+    resolvedProps.discipline === "site" ||
+    Boolean((resolvedProps as { readonly civilSite?: unknown }).civilSite);
   return (el) => {
     if (!PICKABLE.has(el.kind) && !rowPicks(el.kind)) return false;
     if (el.kind === "space") {
       if (level && el.levelId !== level.id) return false;
-    } else if (el.kind === "ceiling") {
+    } else if (el.kind === "zone") {
+      if (el.bounds?.kind !== "outline" || el.bounds.outline.length < 3) return false;
+      if (level && el.bounds.levelId !== level.id) return false;
+      if (String(el.purpose).startsWith("civil.") && !isSiteOrCivilPlan) return false;
+    } else if (el.kind === "ceiling" && view.viewType !== "section" && view.viewType !== "elevation") {
       if (view.viewType !== "ceiling_plan") return false;
       if (level && el.levelId !== level.id) return false;
     } else if (names && !names.has((el.partition ?? DEFAULT_PARTITION).level) && !reached?.has(el.id)) {
@@ -509,12 +522,20 @@ export function buildViewPickIndex(model: ModelState, view: ViewElement, previou
       const withLegs = new Set(changed);
       const roomToSpaces = previous.roomToSpaces;
       for (const id of changed) {
+        if (view.viewType === "section") {
+          const host = model.elements[id] ?? previous.model.elements[id];
+          if (host?.kind === "space") for (const c of ceilingsOfSpace(model.elements, host.id)) withLegs.add(c.id);
+        }
         const depSpaces = roomToSpaces.get(id);
         if (depSpaces) for (const sid of depSpaces) withLegs.add(sid);
         for (const el of [model.elements[id], previous.model.elements[id]]) {
           if (el?.kind !== "run_fitting") continue;
           for (const port of el.ports) if (port.link) withLegs.add(port.link.elementId);
         }
+      }
+      // A soffit's skirt runs up to the roof or deck over it: a changed one re-measures the soffits a section shows. (A changed slab or level rebuilds the index.)
+      if (previous.mapping.kind === "section" && changed.some((id) => [model.elements[id], previous.model.elements[id]].some((el) => el && el.kind !== "ceiling" && surfaceFaceRow(el.kind)))) {
+        for (const c of elementsOfKind(model.elements, "ceiling")) if (c.form === "soffit") withLegs.add(c.id);
       }
       const footprints = previous.footprints;
       const grid = { cells: previous.cells, big: previous.big };
@@ -583,16 +604,19 @@ function insidePoly(p: Vec2, poly: readonly Vec2[]): boolean {
 
 /** Distance from a drawing point to the footprint (0 inside, excluding any interior cutout holes). */
 export function footprintDistance(f: Footprint, p: Vec2): number {
+  if (f.parts) return Math.min(...f.parts.map((part) => (insidePoly(p, part) ? 0 : distToOutline(p, part))));
   if (f.strip) return Math.max(0, distToSegment(p, f.strip.a, f.strip.b) - f.strip.half);
   if (insidePoly(p, f.poly)) {
     const hole = f.holes?.find((h) => insidePoly(p, h));
     if (!hole) return 0;
-    let best = Infinity;
-    for (let i = 0; i < hole.length; i++) best = Math.min(best, distToSegment(p, hole[i] as Vec2, hole[(i + 1) % hole.length] as Vec2));
-    return best;
+    return distToOutline(p, hole);
   }
+  return distToOutline(p, f.poly);
+}
+
+function distToOutline(p: Vec2, poly: readonly Vec2[]): number {
   let best = Infinity;
-  for (let i = 0; i < f.poly.length; i++) best = Math.min(best, distToSegment(p, f.poly[i] as Vec2, f.poly[(i + 1) % f.poly.length] as Vec2));
+  for (let i = 0; i < poly.length; i++) best = Math.min(best, distToSegment(p, poly[i] as Vec2, poly[(i + 1) % poly.length] as Vec2));
   return best;
 }
 
@@ -641,13 +665,17 @@ function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
 
 function touchesRect(f: Footprint, r: Rect): boolean {
   if (!(f.max.x >= r.min.x && f.min.x <= r.max.x && f.max.y >= r.min.y && f.min.y <= r.max.y)) return false;
+  return (f.parts ?? [f.poly]).some((poly) => polyTouchesRect(poly, r));
+}
+
+function polyTouchesRect(poly: readonly Vec2[], r: Rect): boolean {
   const inR = (q: Vec2) => q.x >= r.min.x && q.x <= r.max.x && q.y >= r.min.y && q.y <= r.max.y;
-  if (f.poly.some(inR)) return true;
+  if (poly.some(inR)) return true;
   const corners = [r.min, { x: r.max.x, y: r.min.y }, r.max, { x: r.min.x, y: r.max.y }];
-  if (corners.some((c) => insidePoly(c, f.poly))) return true;
-  for (let i = 0; i < f.poly.length; i++) {
-    const a = f.poly[i] as Vec2;
-    const b = f.poly[(i + 1) % f.poly.length] as Vec2;
+  if (corners.some((c) => insidePoly(c, poly))) return true;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i] as Vec2;
+    const b = poly[(i + 1) % poly.length] as Vec2;
     for (let k = 0; k < 4; k++) if (segmentsCross(a, b, corners[k] as Vec2, corners[(k + 1) % 4] as Vec2)) return true;
   }
   return false;

@@ -448,6 +448,11 @@ describe('WS-7 Step 4: Unified Interactive Schedule Viewer for formSchedule', ()
     })
     m = run(m, { type: 'set_parameters', id: 'eq-1', scope: 'instance', mark: 'ET-1', values: { notes: 'Basement' } })
 
+    // This instance is not shown in the form, but shares the edited type.
+    m = run(m, {
+      type: 'place_part', partId: 'eq-2', typeId: 'type-et', partType: def,
+      levelId: 'lvl-1', position: { x: 1200, y: 0 }, offsetMm: 0, rotationDeg: 0,
+    })
     const formDef: FormScheduleDefinition = {
       kind: 'test_gas_equipment',
       template: {
@@ -459,6 +464,7 @@ describe('WS-7 Step 4: Unified Interactive Schedule Viewer for formSchedule', ()
           columns: [
             { heading: 'MARK', value: '{mark}', align: 'left' },
             { heading: 'NOTES', value: '{param.notes}', align: 'left' },
+            { heading: 'VOLUME', value: '{param.volume_gal}', align: 'left' },
           ],
         },
         notes: [],
@@ -550,12 +556,26 @@ describe('WS-7 Step 4: Unified Interactive Schedule Viewer for formSchedule', ()
     fireEvent.click(screen.getByTestId('form-row-locate-0'))
     expect(onShowInModel).toHaveBeenCalledWith(['eq-1'])
 
+    fireEvent.click(screen.getByTestId('form-cell-edit-0-2'))
+    expect(screen.getByText(/Type parameter.*Updates 2 instances/)).toBeVisible()
+    const shared = screen.getByTestId('form-cell-input-0-2')
+    fireEvent.change(shared, { target: { value: 'bad value' } })
+    fireEvent.keyDown(shared, { key: 'Enter' })
+    expect(screen.getByRole('alert')).toHaveTextContent('must be a number')
+    expect(submit).not.toHaveBeenCalled()
+    fireEvent.change(shared, { target: { value: '8' } })
+    fireEvent.keyDown(shared, { key: 'Enter' })
+    expect(submit).toHaveBeenCalledWith(
+      { type: 'set_parameters', id: 'eq-1', scope: 'type', values: { volume_gal: 8 } },
+      expect.stringContaining('Gas Equipment Schedule'),
+    )
     // Inline edit of editable mark cell
     const binding = editableFieldOfTemplate(m, 'eq-1', '{mark}')
     expect(binding?.kind).toBe('mark')
     expect(formCellEditCommand(binding!, 'ET-2')).toEqual({ type: 'set_parameters', id: 'eq-1', scope: 'instance', mark: 'ET-2' })
 
     fireEvent.click(screen.getByTestId('form-cell-edit-0-0'))
+    expect(screen.queryByText(/Type parameter/)).toBeNull()
     const input = screen.getByTestId('form-cell-input-0-0')
     fireEvent.change(input, { target: { value: 'ET-2' } })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -587,7 +607,7 @@ describe('WS-7 Step 5: Discipline picker in NewViewDialog, double-click rename, 
     )
   })
 
-  test('ViewsSheetsPanel double-click on a view row opens inline rename input and commits on Enter', () => {
+  test('ViewsSheetsPanel click opens a view, and does not start a rename', () => {
     let m = modelWithLevel()
     m = run(m, {
       type: 'create_view',
@@ -596,6 +616,7 @@ describe('WS-7 Step 5: Discipline picker in NewViewDialog, double-click rename, 
       viewType: 'floor_plan',
       props: { level: 'L1', scale: 48 },
     })
+    const onOpen = jest.fn()
     const onRenameView = jest.fn(() => null)
     render(
       <TooltipProvider>
@@ -604,7 +625,7 @@ describe('WS-7 Step 5: Discipline picker in NewViewDialog, double-click rename, 
           canEdit
           blockedReason=""
           open={{ kind: 'model', mode: '3d' }}
-          onOpen={jest.fn()}
+          onOpen={onOpen}
           onRequest={jest.fn()}
           onRenameView={onRenameView}
         />
@@ -612,15 +633,9 @@ describe('WS-7 Step 5: Discipline picker in NewViewDialog, double-click rename, 
     )
 
     const row = screen.getByTestId('view-row-v-plan-1')
-    fireEvent.doubleClick(within(row).getByText('L1 Mechanical Plan'))
-
-    const renameInput = screen.getByTestId('view-rename-input-v-plan-1')
-    expect(renameInput).toHaveValue('L1 Mechanical Plan')
-
-    fireEvent.change(renameInput, { target: { value: 'L1 Plumbing Plan' } })
-    fireEvent.keyDown(renameInput, { key: 'Enter' })
-
-    expect(onRenameView).toHaveBeenCalledWith(expect.objectContaining({ id: 'v-plan-1' }), 'L1 Plumbing Plan')
+    fireEvent.click(within(row).getByText('L1 Mechanical Plan'))
+    expect(onOpen).toHaveBeenCalledWith({ kind: 'view', id: 'v-plan-1' })
+    expect(screen.queryByTestId('view-rename-input-v-plan-1')).not.toBeInTheDocument()
   })
 
   test('last-open-view persists and restores view/sheet per project/model/user in localStorage', () => {

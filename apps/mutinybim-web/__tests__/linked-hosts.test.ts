@@ -46,7 +46,11 @@ interface FakeHost {
   readonly revoked: string[];
   listStatus: number;
   refreshStatus: number;
+  tokenExchanges: number;
+  subject: string | null;
   accessToken: string;
+  /** What its tools answer, beside the ids they were sent. */
+  answer: Record<string, unknown>;
   close(): Promise<void>;
 }
 
@@ -64,12 +68,12 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 }
 
 async function startHost(): Promise<FakeHost> {
-  const host: FakeHost = { url: "", calls: [], revoked: [], listStatus: 200, refreshStatus: 200, accessToken: "pass-access-1", close: async () => undefined };
+  const host: FakeHost = { url: "", calls: [], revoked: [], listStatus: 200, refreshStatus: 200, tokenExchanges: 0, subject: "host-person-1", accessToken: "pass-access-1", answer: { status: "ok" }, close: async () => undefined };
   const toolServer = (headers: IncomingMessage["headers"]) => {
     const server = new McpServer({ name: "fake-host", version: "1.0.0" });
     const record = (tool: string) => async (args: Record<string, unknown>) => {
       host.calls.push({ tool, args, agentName: typeof headers["x-linked-agent-name"] === "string" ? headers["x-linked-agent-name"] : null, authorization: typeof headers.authorization === "string" ? headers.authorization : null });
-      return { content: [{ type: "text" as const, text: JSON.stringify({ status: "ok", tool, model_id: args.model_id, project_id: args.project_id }) }] };
+      return { content: [{ type: "text" as const, text: JSON.stringify({ ...host.answer, tool, model_id: args.model_id, project_id: args.project_id }) }] };
     };
     for (const tool of ["bim_model_summary", "bim_run_script", "bim_apply_output"]) {
       server.registerTool(tool, { inputSchema: { project_id: z.string(), model_id: z.string(), label: z.string().optional() }, annotations: {} }, record(tool) as never);
@@ -92,13 +96,14 @@ async function startHost(): Promise<FakeHost> {
           return json(res, 200, { access_token: host.accessToken, refresh_token: "pass-refresh-2", expires_in: 3600, token_type: "Bearer" });
         }
         if (form.get("code") !== "models-code" || form.get("client_id") !== "client-bim:models") return json(res, 400, { error: "invalid_grant" });
+        host.tokenExchanges += 1;
         return json(res, 200, { access_token: host.accessToken, refresh_token: "pass-refresh-1", expires_in: 3600, token_type: "Bearer", scope: "bim:models" });
       }
       if (url.pathname === "/linked/models") {
         if (req.headers.authorization !== `Bearer ${host.accessToken}`) return json(res, 401, { error: "reconnect" });
         if (host.listStatus !== 200) return json(res, host.listStatus, { error: "down" });
         return json(res, 200, {
-          subject: "host-person-1",
+          ...(host.subject === null ? {} : { subject: host.subject }),
           models: [
             { id: "site-9901", project_id: PROJECT, label: "9901 Sample Warehouse", group: "Example projects", can_edit: true, open_url: `${host.url}/models/${PROJECT}` },
             { id: "site-9902", project_id: VIEW_PROJECT, label: "9902 Sample Office", group: "Example projects", can_edit: false, open_url: "https://elsewhere.example/steal" },
@@ -182,11 +187,21 @@ async function post(pathname: string, form: Record<string, string>, cookie = "")
 
 const page = async (pathname: string, cookie: string) => (await fetch(`${base}${pathname}`, { headers: { cookie } })).text();
 
+function oauthBindCookie(res: Response): string {
+  const cookies = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [res.headers.get("set-cookie") ?? ""];
+  for (const header of cookies) {
+    const match = header.match(/mutinybim_oauth_bind=[^;]+/);
+    if (match) return match[0];
+  }
+  return "";
+}
+
 /** Logs in with the host, then (unless `skipModels`) allows the models pass the app offers next. */
 async function signInWithHost(options: { readonly skipModels?: boolean } = {}): Promise<string> {
   const begin = await fetch(`${base}/auth/example/start?return_to=%2Fmodels`, { redirect: "manual" });
   const state = new URL(begin.headers.get("location") ?? "").searchParams.get("state") ?? "";
-  const back = await fetch(`${base}/auth/example/callback?code=identity-code&state=${state}`, { redirect: "manual" });
+  const bind = oauthBindCookie(begin);
+  const back = await fetch(`${base}/auth/example/callback?code=identity-code&state=${state}`, { redirect: "manual", headers: { cookie: bind } });
   expect(back.status).toBe(303);
   expect(back.headers.get("location")).toBe("/auth/example/models/offer?return_to=%2Fmodels");
   const cookie = (back.headers.get("set-cookie") ?? "").match(/mutinybim_session=[^;]+/)?.[0] ?? "";
@@ -201,7 +216,11 @@ async function signInWithHost(options: { readonly skipModels?: boolean } = {}): 
   expect(authorize.origin + authorize.pathname).toBe(`${host.url}/authorize`);
   expect(authorize.searchParams.get("scope")).toBe("bim:models");
   expect(authorize.searchParams.get("redirect_uri")).toBe(`${base}/auth/example/models/callback`);
-  const linked = await fetch(`${base}/auth/example/models/callback?code=models-code&state=${authorize.searchParams.get("state")}`, { redirect: "manual", headers: { cookie } });
+  const linkBind = oauthBindCookie(allow);
+  const linked = await fetch(`${base}/auth/example/models/callback?code=models-code&state=${authorize.searchParams.get("state")}`, {
+    redirect: "manual",
+    headers: { cookie: [cookie, linkBind].filter(Boolean).join("; ") },
+  });
   expect(linked.status).toBe(303);
   expect(linked.headers.get("location")).toBe("/models?linked_models=example");
   return cookie;
@@ -274,7 +293,7 @@ test("right after the first sign-in: one extra Allow, then the host's projects u
   // The next sign-in doesn't ask again.
   const begin = await fetch(`${base}/auth/example/start?return_to=%2Fmodels`, { redirect: "manual" });
   const state = new URL(begin.headers.get("location") ?? "").searchParams.get("state") ?? "";
-  const again = await fetch(`${base}/auth/example/callback?code=identity-code&state=${state}`, { redirect: "manual" });
+  const again = await fetch(`${base}/auth/example/callback?code=identity-code&state=${state}`, { redirect: "manual", headers: { cookie: oauthBindCookie(begin) } });
   expect(again.headers.get("location")).toBe("/models");
 });
 
@@ -285,7 +304,10 @@ test("not now, then later from My models; host down; reconnect", async () => {
 
   const allow = await fetch(`${base}/auth/example/models/start?return_to=%2Fmodels`, { redirect: "manual", headers: { cookie } });
   const state = new URL(allow.headers.get("location") ?? "").searchParams.get("state");
-  await fetch(`${base}/auth/example/models/callback?code=models-code&state=${state}`, { redirect: "manual", headers: { cookie } });
+  await fetch(`${base}/auth/example/models/callback?code=models-code&state=${state}`, {
+    redirect: "manual",
+    headers: { cookie: [cookie, oauthBindCookie(allow)].filter(Boolean).join("; ") },
+  });
   expect(await page("/models", cookie)).toContain("9901 Sample Warehouse");
 
   host.listStatus = 503;
@@ -299,6 +321,79 @@ test("not now, then later from My models; host down; reconnect", async () => {
   const reconnect = await page("/models?fresh=1", cookie);
   expect(reconnect).toContain("Example needs you to reconnect.");
   expect(reconnect).toContain("Reconnect");
+});
+
+async function beginLink(cookie: string): Promise<{ readonly state: string; readonly bind: string }> {
+  const started = await fetch(`${base}/auth/example/models/start?return_to=%2Fmodels`, { redirect: "manual", headers: { cookie } });
+  expect(started.status).toBe(303);
+  return { state: new URL(started.headers.get("location") ?? "").searchParams.get("state") ?? "", bind: oauthBindCookie(started) };
+}
+
+function finishLink(cookie: string, state: string, bind = ""): Promise<Response> {
+  return fetch(`${base}/auth/example/models/callback?code=models-code&state=${encodeURIComponent(state)}`, {
+    redirect: "manual",
+    headers: { cookie: [cookie, bind].filter(Boolean).join("; ") },
+  });
+}
+
+test("only the signed-in person who started the model link can complete it", async () => {
+  await start();
+  const pat = await signInWithHost({ skipModels: true });
+  const started = await beginLink(pat);
+  expect(started.state).not.toBe("");
+  const otherAccount = await post("/signup", { name: "Riley Other", email: "riley@example.com", password: "correct-horse" });
+  const otherCookie = (otherAccount.headers.get("set-cookie") ?? "").match(/mutinybim_session=[^;]+/)?.[0] ?? "";
+  expect(otherCookie).not.toBe("");
+
+  expect((await finishLink(otherCookie, started.state, started.bind)).status).toBe(400);
+  expect(host.tokenExchanges).toBe(0);
+  const retryStart = await beginLink(pat);
+  const retry = await finishLink(pat, retryStart.state, retryStart.bind);
+  expect(retry.status).toBe(303);
+  expect(host.tokenExchanges).toBe(1);
+});
+
+test("a connection returned for another source account does not replace a proven pass or its aliases", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  expect(user).not.toBeNull();
+  const saved = await app!.db.linkedGrant(user!.id, "example");
+  expect(saved).toMatchObject({ state: "ok" });
+  const aliases = await app!.db.linkedModelsOf(user!.id, "example");
+
+  host.subject = "another-host-person";
+  host.accessToken = "other-person-pass";
+  const started = await beginLink(cookie);
+  const refused = await finishLink(cookie, started.state, started.bind);
+  expect(refused.status).toBe(502);
+  expect(await refused.text()).toContain("Connect again with the same Example account.");
+  expect(await app!.db.linkedGrant(user!.id, "example")).toEqual(saved);
+  expect(await app!.db.linkedModelsOf(user!.id, "example")).toEqual(aliases);
+});
+
+test("a refreshed pass for another source account does not reach a linked model", async () => {
+  await start();
+  const cookie = await signInWithHost();
+  const user = await app!.db.userByEmail("pat@example.com");
+  const [linked] = await app!.db.linkedModelsOf(user!.id, "example");
+  expect(linked).toBeDefined();
+  const client = await assistant(cookie, null);
+  try {
+    host.accessToken = "pass-has-changed";
+    host.subject = "another-host-person";
+    const reply = await client.callTool({ name: "bim_model_summary", arguments: { model_id: linked!.alias_id } });
+    expect(textOf(reply)).toContain("needs you to reconnect");
+    expect(host.calls).toHaveLength(0);
+    expect(await app!.db.linkedGrant(user!.id, "example")).toMatchObject({ state: "reconnect" });
+  } finally { await client.close(); }
+});
+
+test("a source that omits its optional subject still works from the same signed-in account", async () => {
+  await start();
+  host.subject = null;
+  const cookie = await signInWithHost();
+  expect(await page("/models", cookie)).toContain("9901 Sample Warehouse");
 });
 
 test("an assistant works on linked models through the host, in this app's ids; view-only and other families stay out", async () => {
@@ -348,7 +443,7 @@ test("an assistant works on linked models through the host, in this app's ids; v
   await client.close();
 }, 30_000);
 
-test("a change approved on the approvals page after the call returned lands on the host once", async () => {
+test.each(["current", "revoked", "legacy"])("after a linked call returns, approval checks the original grant and lands at most once (%s)", async mode => {
   await start();
   const cookie = await signInWithHost();
   await page("/models", cookie);
@@ -359,11 +454,69 @@ test("a change approved on the approvals page after the call returned lands on t
   const id = textOf(waiting).match(/approvals\/([0-9a-f-]{36})/)?.[1] ?? "";
   expect(id).not.toBe("");
   expect(host.calls.filter((c) => c.tool === "bim_apply_output")).toHaveLength(0);
+  if (mode === "revoked") await app!.db.deleteAssistantGrantsOf(user!.id);
+  if (mode === "legacy") {
+    const row = (await app!.db.assistantApproval(id))!;
+    // Existing queued edits did not bind the grant. Do not guess from the assistant name.
+    const { forward } = row.landing as { forward: unknown };
+    await app!.db.updateAssistantApproval({ ...row, landing: { forward } }, "waiting");
+  }
   const approved = await post(`/approvals/${id}`, { decision: "approve" }, cookie);
-  expect(await approved.text()).toContain("Approved and applied in Example.");
+  expect(await approved.text()).toContain(mode === "current" ? "Approved and applied in Example." : mode === "legacy" ? "new preview" : "disconnected");
   const again = await post(`/approvals/${id}`, { decision: "approve" }, cookie);
   expect(again.status).toBeLessThan(500);
-  expect(host.calls.filter((c) => c.tool === "bim_apply_output")).toHaveLength(1);
+  expect(host.calls.filter((c) => c.tool === "bim_apply_output")).toHaveLength(mode === "current" ? 1 : 0);
+  await client.close();
+});
+
+test.each([false, true])("a linked approval while the call waits checks the grant and tracks an unconfirmed host (revoked: %s)", async revoked => {
+  await start();
+  const cookie = await signInWithHost();
+  await page("/models", cookie);
+  const user = await app!.db.userByEmail("pat@example.com");
+  const editable = (await app!.db.linkedModelsOf(user!.id, "example")).find(r => r.can_edit)!.alias_id;
+  const client = await assistant(cookie, null);
+  try {
+    host.answer = { status: "pending", apply_id: "apply_live" };
+    const call = client.callTool({ name: "bim_apply_output", arguments: { model_id: editable, ...APPLY } });
+    let id: string | undefined;
+    for (let i = 0; i < 40 && !id; i++) {
+      await new Promise(r => setTimeout(r, 50));
+      id = (await page("/approvals", cookie)).match(/ action="\/approvals\/([0-9a-f-]{36})"/)?.[1];
+    }
+    expect(id).toBeTruthy();
+    if (revoked) await app!.db.deleteAssistantGrantsOf(user!.id);
+    await post(`/approvals/${id}`, { decision: "approve" }, cookie);
+    const reply = textOf(await call);
+    expect(reply).toContain(revoked ? "disconnected" : "pending");
+    expect(host.calls.filter(c => c.tool === "bim_apply_output")).toHaveLength(revoked ? 0 : 1);
+    const shown = await page(`/approvals/${id}`, cookie);
+    expect(shown).toContain(revoked ? "disconnected" : "confirmed");
+    expect(shown).not.toContain("Applying it now");
+  } finally { await client.close(); }
+}, 30_000);
+
+test.each([
+  ["refuses it", { status: "refused", message: "The level is locked." }, "didn&#x27;t apply it: The level is locked.", true],
+  ["returns a failure", { status: "failed", message: "Host refused." }, "didn&#x27;t apply it: Host refused.", true],
+  ["cannot confirm delivery", { status: "refused", code: "host_unavailable" }, "hasn&#x27;t confirmed it yet", false],
+  ["saved only part of it", { status: "partly_saved" }, "hasn&#x27;t confirmed it yet", false],
+  ["reports an unknown result", { status: "queued_elsewhere" }, "hasn&#x27;t confirmed it yet", false],
+  ["is still working on it", { status: "pending", apply_id: "apply_1" }, "hasn&#x27;t confirmed it yet", false],
+])("a change approved after the call returned isn't shown as applied when the host %s", async (_what, answer, words, failed) => {
+  await start();
+  const cookie = await signInWithHost();
+  await page("/models", cookie);
+  const user = await app?.db.userByEmail("pat@example.com");
+  const editable = user ? ((await app?.db.linkedModelsOf(user.id, "example"))?.find((r) => r.can_edit)?.alias_id ?? "") : "";
+  const client = await assistant(cookie, null);
+  const waiting = await client.callTool({ name: "bim_apply_output", arguments: { model_id: editable, ...APPLY } });
+  const id = textOf(waiting).match(/approvals\/([0-9a-f-]{36})/)?.[1] ?? "";
+  host.answer = answer;
+  const shown = await (await post(`/approvals/${id}`, { decision: "approve" }, cookie)).text();
+  expect(shown).toContain(words);
+  expect(shown).not.toContain("Approved and applied");
+  expect(shown.includes("Couldn&#x27;t apply")).toBe(failed);
   await client.close();
 });
 
@@ -389,7 +542,7 @@ test("with no link key the feature is off and says so; the person's own models a
   await start(null);
   const begin = await fetch(`${base}/auth/example/start?return_to=%2Fmodels`, { redirect: "manual" });
   const state = new URL(begin.headers.get("location") ?? "").searchParams.get("state") ?? "";
-  const back = await fetch(`${base}/auth/example/callback?code=identity-code&state=${state}`, { redirect: "manual" });
+  const back = await fetch(`${base}/auth/example/callback?code=identity-code&state=${state}`, { redirect: "manual", headers: { cookie: oauthBindCookie(begin) } });
   expect(back.headers.get("location")).toBe("/models");
   const cookie = (back.headers.get("set-cookie") ?? "").match(/mutinybim_session=[^;]+/)?.[0] ?? "";
   const models = await page("/models", cookie);

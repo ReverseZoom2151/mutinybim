@@ -6,7 +6,23 @@
  * A merge is never a change order and never carries a cost: a part lands on
  * Main as ordinary revisions attributed to the person who pressed Merge.
  */
-import type { BimElement, Connection, ElementId } from "../types";
+import { z } from "zod";
+import { boundedWords } from "../words";
+import { asElementId, type BimElement, type Connection, type ElementId, type ModelSettings } from "../types";
+
+/** Synthetic element id representing `ModelState.settings` in merge parts, conflicts, and resolutions. */
+export const MODEL_SETTINGS_MERGE_ID: ElementId = asElementId("__model_settings__");
+
+/** Discipline key for governed `ModelState.settings` changes (routed to the project lead). */
+export const MODEL_SETTINGS_DISCIPLINE = "model_settings";
+
+/** Longest conflict words: the merge contracts store them under this. */
+export const MERGE_CONFLICT_WORDS_MAX = 1000;
+
+/** A conflict whose words fit `MERGE_CONFLICT_WORDS_MAX` (cut at a space, never mid-id). */
+export function boundedConflict<C extends { readonly words: string }>(conflict: C): C {
+  return conflict.words.length <= MERGE_CONFLICT_WORDS_MAX ? conflict : { ...conflict, words: boundedWords(conflict.words, MERGE_CONFLICT_WORDS_MAX) };
+}
 
 /** One discipline's share of a merge, and the responsibilities that approve it. */
 export interface MergePart {
@@ -16,9 +32,143 @@ export interface MergePart {
   readonly elementIds: readonly ElementId[];
 }
 
-/** An element both sides changed differently, in words a person reads. */
+/** One conflicting field on an element changed differently by both sides. */
+export interface MergeFieldConflict {
+  /** Dot-separated field path (e.g. `"values.serves"`, `"mark"`, `"position"`). */
+  readonly path: string;
+  readonly base: unknown;
+  readonly ours: unknown;
+  readonly theirs: unknown;
+}
+
+export type MergeConflictKind = "both_modified" | "deleted_on_main" | "deleted_on_branch" | "both_added" | "connection" | "duplicate_document" | "locked_on_target";
+
+/**
+ * What holds an element a merge would change on the receiving side, so the
+ * landing would be refused. `kind` is the element's own lock state
+ * (`existing` conditions, `issued` work, or a newer state kept as stored), or
+ * an organization lock: the element is in the locked elements (`element`), in
+ * a locked group (`group`) or in a locked category (`category`).
+ */
+export interface MergeTargetLock {
+  readonly kind: "existing" | "issued" | "element" | "group" | "category" | (string & {});
+  /** Why it was locked, in the words of whoever locked it ("Pinned by user"). */
+  readonly reason?: string;
+  /** Who locked it (the actor id), when the lock records it. */
+  readonly by?: string;
+  /** When, ISO 8601, when the lock records it. */
+  readonly at?: string;
+  /** The locked group's name or category's label. */
+  readonly name?: string;
+}
+
+/** An element both sides changed differently, with both plain words and structured field-level details for agents & UIs. */
 export interface MergeConflict {
   readonly elementId: ElementId;
+  /** The element's record kind (`"wall"`, `"level"`, `"view"`), when the merge read its record. */
+  readonly elementKind?: string;
+  /** The element's mark, name or label, when it has one. */
+  readonly elementName?: string;
+  readonly words: string;
+  readonly kind?: MergeConflictKind;
+  /** Structured per-field differences when both sides modified or added the element. */
+  readonly fields?: readonly MergeFieldConflict[];
+  /** On `duplicate_document` conflicts, the existing Main element id that this branch element duplicates or overlaps. */
+  readonly duplicateOfElementId?: ElementId;
+  /** On a removal that would leave records pointing at nothing (#1402): the records that still use it, or the removed records a carried record uses. */
+  readonly dependentIds?: readonly ElementId[];
+  /** The receiving side's lock on this element (`locked_on_target`, or a conflict whose element is also locked there): the landing would be refused. */
+  readonly lock?: MergeTargetLock;
+}
+
+/** One explicit resolution supplied by a person or AI agent to settle a merge conflict. */
+export interface MergeResolution {
+  readonly elementId: ElementId;
+  /** Optional field path (e.g. `"values.serves"`). Omit to resolve the entire element. */
+  readonly field?: string;
+  readonly choose: "ours" | "theirs" | "custom";
+  /** Required when `choose === "custom"`. */
+  readonly value?: unknown;
+}
+
+/** Grouped whole-element target-keep entry accepted by branch-to-branch merges. */
+export interface MergeIntoKeepGroup {
+  readonly choose: "ours";
+  readonly elementIds: readonly string[];
+}
+
+/** One resolution entry accepted by branch-to-branch merges: either a single element/field choice or one grouped target-keep list. */
+export type MergeIntoResolutionInput =
+  | {
+      readonly elementId: string;
+      readonly field?: string;
+      readonly choose: "ours" | "theirs" | "custom";
+      readonly value?: unknown;
+    }
+  | MergeIntoKeepGroup;
+
+/** Whole-record null is an explicit deletion. An absent choice must never imply one. */
+export function hasMergeResolutionValue(r: Pick<MergeResolution, "choose" | "value">): boolean {
+  return r.choose !== "custom" || r.value !== undefined;
+}
+
+/** A rebase or branch merge needs every choice in one request. Keep the list bounded independently of edit batches. */
+export const MAX_MERGE_RESOLUTIONS = 2000;
+
+/** Same wire contract for raw script actions and hosted branch messages. */
+export const mergeResolutionInputSchema = z.object({
+  elementId: z.string().min(1).max(200),
+  field: z.string().min(1).max(200).optional(),
+  choose: z.enum(["ours", "theirs", "custom"]),
+  value: z.unknown().optional(),
+}).strict().refine(hasMergeResolutionValue, { path: ["value"], message: "A custom resolution requires an explicit value." });
+
+export const mergeResolutionsInputSchema = z.array(mergeResolutionInputSchema).max(MAX_MERGE_RESOLUTIONS);
+
+/**
+ * Merge into a branch only. Keeping an exact list of target records costs one
+ * entry on the wire, but the planner still sees a bounded set of explicit
+ * whole-element choices. No singular elementId means older readers reject
+ * the entry instead of silently dropping an unfamiliar top-level option.
+ */
+export const MAX_MERGE_INTO_CHOICES = 4096;
+const keepTargets = z.object({
+  choose: z.literal("ours"),
+  elementIds: z.array(z.string().min(1).max(200).refine(id =>
+    id.trim() === id && !Array.from(id).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127),
+  "Use exact element ids without surrounding whitespace or control characters.")).min(1).max(MAX_MERGE_INTO_CHOICES),
+}).strict();
+
+export const mergeIntoResolutionsInputSchema = z.array(z.union([mergeResolutionInputSchema, keepTargets]))
+  .max(MAX_MERGE_RESOLUTIONS).superRefine((entries, ctx) => {
+    const [group, other] = entries.filter(r => "elementIds" in r);
+    if (!group) return;
+    if (other) {
+      ctx.addIssue({ code: "custom", message: "Use only one group of target ids to keep." });
+      return;
+    }
+    const ids = group.elementIds;
+    const kept = new Set(ids);
+    if (ids.length + entries.length - 1 > MAX_MERGE_INTO_CHOICES) {
+      ctx.addIssue({ code: "custom", message: `Supply at most ${MAX_MERGE_INTO_CHOICES} choices including all grouped target ids.` });
+    }
+    if (kept.size !== ids.length || entries.some(r => "elementId" in r && kept.has(r.elementId.trim()))) {
+      ctx.addIssue({ code: "custom", message: "List each grouped target id only once, with no separate choice for that id." });
+    }
+  });
+
+/**
+ * What became of one supplied resolution. `applied`: it settled a conflict,
+ * or (`ours` on the whole element) kept the receiving side's copy of an
+ * element the merge would otherwise change. `not_applied`: it names an
+ * element this merge changes, but it changed nothing (`words` says why).
+ * `unmatched`: nothing in this merge has that id.
+ */
+export interface MergeResolutionOutcome {
+  readonly elementId: ElementId;
+  readonly field?: string;
+  readonly choose: MergeResolution["choose"];
+  readonly outcome: "applied" | "not_applied" | "unmatched";
   readonly words: string;
 }
 
@@ -33,6 +183,20 @@ export interface MergeProposal {
 
 /** An element at one revision: the record, `null` when it doesn't exist there. */
 export type ElementAt = (id: ElementId) => BimElement | null;
+
+/**
+ * How a merge's conflict words name its two sides. Absent: a merge into Main,
+ * whose words say "Main" and "this branch" and end in "propose again". A
+ * branch-to-branch merge names both branches and settles a conflict with
+ * resolutions (`ours` = receiving, `theirs` = incoming, or `custom`), then a
+ * fresh preview.
+ */
+export interface MergeSideNames {
+  /** The receiving side ("ours") as people name it, e.g. `"Unified set"`. */
+  readonly receiving: string;
+  /** The incoming side ("theirs") as people name it, e.g. `"Option B"`. */
+  readonly incoming: string;
+}
 
 /** Connections a side made and cut since the base revision. */
 export interface ConnectionChanges {
@@ -53,6 +217,8 @@ export interface ThreeWayMerge {
   readonly removeConnections: readonly Connection[];
   /** Branch changes Main already has the same way: nothing to do. */
   readonly alreadyOnMain: readonly ElementId[];
+  /** Elements where Main and Branch edited disjoint fields and the kernel auto-merged both cleanly. */
+  readonly autoMerged?: readonly ElementId[];
   readonly conflicts: readonly MergeConflict[];
 }
 
@@ -72,8 +238,33 @@ export interface PartVerdict {
   readonly words: string | null;
 }
 
+/** Outcome of a key-level three-way merge over `ModelSettings`. */
+export interface SettingsMergeResult {
+  /** Merged settings to write, or `null` when identical to `ours` (`main`). */
+  readonly nextSettings: ModelSettings | null;
+  readonly changedKeys: readonly string[];
+  readonly autoMergedKeys: readonly string[];
+  readonly alreadyOnMainKeys: readonly string[];
+  readonly conflict: MergeConflict | null;
+}
+
+/**
+ * One atomic landing unit on Main (Tarjan strongly-connected component):
+ * length 1 for acyclic parts; >1 when mutually dependent parts form a cycle
+ * and must commit together in a single Main revision.
+ */
+export interface LandingGroup {
+  readonly parts: readonly MergePart[];
+  /** Union of `elementIds` across `parts`, deduplicated in deterministic part order. */
+  readonly elementIds: readonly ElementId[];
+  /** Deduplicated disciplines in deterministic part order. */
+  readonly disciplines: readonly string[];
+}
+
 /** What a merge apply may land, and what waits. */
 export interface LandingPlan {
   readonly verdicts: readonly PartVerdict[];
   readonly landingElementIds: readonly ElementId[];
+  /** Atomic landing groups for landing parts, in dependency-first topological order. */
+  readonly landingGroups: readonly LandingGroup[];
 }

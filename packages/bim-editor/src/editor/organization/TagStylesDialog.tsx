@@ -17,6 +17,9 @@ import {
   tagStyleCategoryOf,
   tagStylePreset,
   tagStylePresets,
+  unitSystemOf,
+  unitsInSystem,
+  dimensionUnitsOf,
   type BimElement,
   type ModelState,
   type TagStyleCategory,
@@ -54,6 +57,9 @@ export const TAG_STYLE_KIND_LABEL: Record<TagStyleCategory, string> = {
   part: 'Other parts',
   room: 'Rooms',
   space: 'Spaces',
+  beam: 'Beams',
+  column: 'Columns',
+  footing: 'Footings',
 }
 
 const SHAPE_LABEL: Record<(typeof TAG_STYLE_BOXES)[number], string> = {
@@ -63,6 +69,7 @@ const SHAPE_LABEL: Record<(typeof TAG_STYLE_BOXES)[number], string> = {
   circle: 'Circle',
   hexagon: 'Hexagon',
   diamond: 'Diamond',
+  pill: 'Pill',
 }
 
 const UNITS_LABEL: Record<(typeof TAG_STYLE_UNITS)[number], string> = {
@@ -293,6 +300,9 @@ function StyleEditor({
   const labelOf = (name: string) => TAG_FIELDS.find((f) => f.name === name)?.label ?? fieldPaths().find((f) => f.path === name)?.label ?? name
   const sample = sampleFor(model, entry, sampleElementId)
   const draftLines = linesText.split('\n').map((l) => l.trim()).filter(Boolean)
+  // A style that names no units prints in the model's: the picker shows those until a person chooses.
+  const system = unitSystemOf(model)
+  const defaultUnits = system === 'metric' ? 'mm' : 'ft_in'
   const preview = sample ? renderTagStyleLines(model, sample, draftLines, { units: entry.units, prefix: entry.prefix, suffix: entry.suffix }) : []
   const update = (patch: Partial<Omit<TagStyleEntry, 'type' | 'order' | 'arrow'>> & { readonly arrow?: TagStyleEntry['arrow'] | 'none' }, label: string) => run(submit({ type: 'update_tag_style', styleId, ...patch }, label))
   const saveLines = () => {
@@ -434,16 +444,16 @@ function StyleEditor({
         </Field>
         <Field>
           <FieldLabel htmlFor="tag-style-units">Lengths and heights</FieldLabel>
-          <Select value={entry.units ?? 'ft_in'} disabled={!canEdit} onValueChange={(v) => {
+          <Select value={entry.units ? unitsInSystem(entry.units, system) : defaultUnits} disabled={!canEdit} onValueChange={(v) => {
               const units = TAG_STYLE_UNITS.find((u) => u === v)
-              if (units && units !== (entry.units ?? 'ft_in')) update({ units }, `print "${entry.name}" lengths in ${UNITS_LABEL[units].toLowerCase()}`)
+              if (units && units !== entry.units) update({ units }, `print "${entry.name}" lengths in ${UNITS_LABEL[units].toLowerCase()}`)
             }}>
             <SelectTrigger id="tag-style-units" size="sm">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                {TAG_STYLE_UNITS.map((u) => (
+                {dimensionUnitsOf(system).map((u) => (
                   <SelectItem key={u} value={u}>
                     {UNITS_LABEL[u]}
                   </SelectItem>

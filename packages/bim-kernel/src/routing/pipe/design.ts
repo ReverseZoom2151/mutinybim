@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { formatter, PROFILE_METRIC_MM, toSI } from "@permitzip/bim-units";
+import { DEFAULT_UNIT_SYSTEM, type UnitSystem } from "../../display-units";
 import type { SystemKind } from "../../parts";
 import type { PipeService } from "./specs";
-import { pipeFamilyOf } from "../../services/registry";
+import { pipeFamilyOf, serviceById } from "../../services/registry";
 
 /** A system's auto-sizing: check (audit and suggest, never edit) or auto. Stored on `design.pipe.sizingMode`; frozen values. */
 export const PIPE_SIZING_MODES = ["check", "auto"] as const;
@@ -163,6 +165,28 @@ export function isGravity(kind: SystemKind): boolean {
   return serviceOf(kind) === "drainage";
 }
 
+/**
+ * How a system's level pipe is graded, read from its service row: `always` for
+ * gravity liquid (`isGravity`: it falls at its system's minimum when no slope is
+ * given); `when_given` for any other gravity service, which drains back by
+ * gravity when given a slope and otherwise stays level; `as_drawn` for sized
+ * pressure pipe, which never takes one; null for a pack's kind the kernel doesn't
+ * size (left to its pack, as before).
+ */
+export function gradeRule(kind: SystemKind): "always" | "when_given" | "as_drawn" | null {
+  if (isGravity(kind)) return "always";
+  const row = serviceById(kind);
+  if (!row || row.connector !== "pipe") return null;
+  if (row.regime === "gravity" && row.medium !== "liquid") return "when_given";
+  return row.regime === "pressure" && serviceOf(kind) !== null ? "as_drawn" : null;
+}
+
+/** Pipe whose level runs can be graded (`gradeRule` always or when given). */
+export function takesSlope(kind: SystemKind): boolean {
+  const rule = gradeRule(kind);
+  return rule === "always" || rule === "when_given";
+}
+
 /** Firm values under the project's own: the project wins field by field. */
 export function mergePipeDesign(firm: PipeDesign | undefined, project: PipeDesign | undefined): PipeDesign {
   return { ...(firm ?? {}), ...(project ?? {}) };
@@ -175,7 +199,15 @@ export function minSlopeFor(nominalIn: number, design: PipeDesign | undefined): 
   return bands[bands.length - 1]?.inPerFt ?? 0.125;
 }
 
-export function inPerFtLabel(v: number): string {
+const metricSlope = formatter("slope", PROFILE_METRIC_MM, { trimZeros: true });
+const metricSlopeStep = toSI(0.01, "%");
+
+/** Render stored inches per foot without changing the grade. Round a displayed minimum up so it remains safe to follow. */
+export function inPerFtLabel(v: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM, minimum = false): string {
+  if (units === "metric") {
+    const si = toSI(v, "in/ft");
+    return metricSlope(minimum ? Math.ceil(si / metricSlopeStep - 1e-9) * metricSlopeStep : si);
+  }
   const eighths = Math.round(v * 8 * 1000) / 1000;
   const named: Readonly<Record<string, string>> = { "1": "1/8", "2": "1/4", "4": "1/2", "8": "1", "16": "2", "0.5": "1/16", "3": "3/8" };
   return `${named[String(eighths)] ?? String(Math.round(v * 1000) / 1000)}" per ft`;

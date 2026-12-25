@@ -1,21 +1,41 @@
-import { elementsOfKind, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
+import { asCeiling, ceilingsAt, ceilingThicknessMm, elementsOfKind, hostState, isOpenToStructure, lengthText, unitSystemOf, type BimElement, type PartInstance, type PartTypeElement } from "@permitzip/bim-kernel";
 import { growAabb } from "../../geometry/convex";
-import type { Surface } from "../../index-state";
-import { clip, feet, feetInches, inches } from "../format";
+import { surfaceHoldsUp, type Surface } from "../../index-state";
+import { clip, feet } from "../format";
+import { bearsOnWall, containmentByWalls, outsideFootprint, standsOn, surfacesInBand } from "./footprint";
+import { slabOpeningRules } from "./slab-openings";
 import { hostFinding } from "./spatial";
+
+export { isSiteSlabName } from "./footprint";
 import type { RuleContext, RuleDef } from "../registry";
 
 /**
  * Where equipment sits against the building: inside it, on something, not
  * sunk into it (bug log #27). Surfaces are linked slabs, roofs and spaces
- * plus our own slabs and rooms. With no surfaces near a part's height there
- * is nothing to compare with, and these rules stay quiet rather than guess.
+ * plus our own slabs, rooms, spaces and the roofs and decks add-ons draw (read through
+ * their `kernel.surface_face` rows, as `surfacesAt` reads them). With no
+ * surfaces near a part's height there is nothing to compare with, and these
+ * rules stay quiet rather than guess.
+ *
+ * A part mounted on a face of a wall is held up by that wall, on whichever
+ * face, so it is in the building wherever its centre falls: a wall cap or
+ * a stone surround on the outside face of a facade stands past the slab's
+ * edge by design. Whether it is still on the face is the floating rule's
+ * (`hostFinding`), and when its wall is gone that rule says so.
+ *
+ * A part placed free (no host) whose body bears on the outside face of a
+ * wall is held up by that wall too: an eave bracket row under a cornice, an
+ * eyebrow pergola whose ledger is bolted to the facade, a sunshade or a
+ * canopy. Its centre stands past the slab's edge by design, and re-hosting
+ * it on the face would turn its local +Y into the room. Bearing means its
+ * solid touches or overlaps the wall's solid within `tolerance_in` (default
+ * 1/2 in.), measured on the wall's own rotated body (centreline, thickness
+ * and direction, from its base to its top), never on axis-aligned boxes.
+ * A part only near a wall, farther off than that, or touching no wall, is
+ * still outside the building (`bearsOnWall`, in `footprint.ts`).
  */
 
 const MM_PER_IN = 25.4;
-/** Surfaces this far below a part's base still count as "its level" (a diffuser hung 9 ft above its floor). */
-const BAND_BELOW_MM = 6000;
-const BAND_ABOVE_MM = 300;
 /** A base sunk deeper than this is not "buried"; it is on the level below. */
 const BURIED_MAX_MM = 1000;
 
@@ -41,6 +61,19 @@ export function mountingOf(part: PartInstance, type: PartTypeElement): Mounting 
   return "unknown";
 }
 
+/** A part mounted on a face of a wall that is there (ours or a linked model's). */
+function onWallFace(ctx: RuleContext, part: PartInstance): boolean {
+  const host = part.host;
+  if (host?.kind !== "wall_face" && host?.kind !== "linked_wall_face") return false;
+  return hostState(ctx.model, part).status !== "missing";
+}
+
+/** Its own host is a wall, whatever its type says. */
+const onWall = (part: PartInstance): boolean => part.host?.kind === "wall_face" || part.host?.kind === "linked_wall_face";
+
+/** Categories whose parts mount on something and are small enough to lose: the ones worth counting when their type doesn't say what they mount on. */
+const HOSTED_DEVICES: ReadonlySet<string> = new Set(["lighting_fixture", "electrical_device"]);
+
 function isSite(part: PartInstance, type: PartTypeElement): boolean {
   const flag = (v: unknown) => v === true || (typeof v === "string" && /^(site|true|yes)$/i.test(v));
   return flag(part.values.site) || flag(type.definition.typeValues.site) || flag(part.values.location);
@@ -63,14 +96,6 @@ function placed(ctx: RuleContext, el: BimElement): Placed | null {
   return { part: el, type, cx: (body.box.min.x + body.box.max.x) / 2, cy: (body.box.min.y + body.box.max.y) / 2, bottom: body.box.min.z };
 }
 
-function standsOn(s: Surface): number {
-  return s.kind === "space" || s.kind === "room" ? s.bottom : s.top;
-}
-
-function inBand(s: Surface, bottom: number): boolean {
-  return s.bottom <= bottom + BAND_ABOVE_MM && standsOn(s) >= bottom - BAND_BELOW_MM;
-}
-
 function edgeDistance(x: number, y: number, poly: Surface["outline"]): number {
   let best = Infinity;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -88,27 +113,8 @@ function surfaceLabel(s: Surface): string {
   return `${s.name}${s.linked ? " (linked)" : ""}`;
 }
 
-/**
- * Linked slabs that are the site, not the building: an architect models the
- * grass, parking and sidewalk around a building as floor slabs, and those
- * reach far past its walls. The index has only the element name to tell them
- * by (IFC exports them as IfcSlab with no site predefined type).
- */
-const SITE_SLAB_NAME = /\b(sidewalks?|parking|paving|pavement|grass|lawn|landscap\w*|hardscape|topo\w*|driveway|asphalt|gravel)\b/i;
-
-export function isSiteSlabName(name: string): boolean {
-  return SITE_SLAB_NAME.test(name);
-}
-
-function isSiteSurface(s: Surface): boolean {
-  return s.linked !== null && s.kind === "slab" && isSiteSlabName(s.name);
-}
-
 function bandSurfacesNear(ctx: RuleContext, p: Placed): Surface[] {
-  // Surfaces whose box is within reach of this part (the band's height, 200 ft in plan).
-  const reach = 60_960;
-  const q = growAabb({ min: { x: p.cx, y: p.cy, z: p.bottom - BAND_BELOW_MM }, max: { x: p.cx, y: p.cy, z: p.bottom + BAND_ABOVE_MM } }, 0);
-  return ctx.surfacesNear({ min: { x: q.min.x - reach, y: q.min.y - reach, z: q.min.z }, max: { x: q.max.x + reach, y: q.max.y + reach, z: q.max.z } }).filter((s) => inBand(s, p.bottom) && !isSiteSurface(s));
+  return surfacesInBand(ctx, p.part.id, p.cx, p.cy, p.bottom);
 }
 
 /** Floor elevations of our levels and the linked models' storeys. */
@@ -140,8 +146,9 @@ function at(ctx: RuleContext, p: Placed) {
 
 /**
  * The surface a standing part rests on: the highest one under its centre
- * whose top is at or below its base (within tolerance), on the part's own
- * level. "lower" when everything under it is on a level below.
+ * that holds it up (a top at or below its base, within tolerance; one of our
+ * roofs from its underside up), on the part's own level. "lower" when
+ * everything under it is on a level below.
  */
 function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
   const tol = ctx.config.tolerance_in * MM_PER_IN;
@@ -151,7 +158,7 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
   let lower = false;
   for (const s of ctx.surfacesAt(p.cx, p.cy)) {
     const top = standsOn(s);
-    if (top > p.bottom + tol) continue;
+    if (!surfaceHoldsUp(s, p.bottom, tol) || (s.elementId !== null && !ctx.coexists(p.part.id, s.elementId))) continue;
     if (onLowerLevel(s, own, levels, tol)) {
       lower = true;
       continue;
@@ -164,21 +171,29 @@ function hostUnder(ctx: RuleContext, p: Placed): Surface | "lower" | null {
 export const placementRules: readonly RuleDef[] = [
   {
     id: "outside-building",
-    version: 1,
+    version: 6,
     pack: "placement",
     severity: "error",
-    title: "Equipment outside every slab, roof, space or room on its level",
+    title: "Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building",
     scope: "element",
     kinds: ["part"],
+    reads: ["wall", "room", "space"],
     run: (ctx, el) => {
       const p = placed(ctx, el);
-      if (!p || isSite(p.part, p.type)) return;
+      if (!p || isSite(p.part, p.type) || onWallFace(ctx, p.part)) return;
       const band = bandSurfacesNear(ctx, p);
       if (band.length === 0) return;
-      const inside = ctx.surfacesAt(p.cx, p.cy).some((s) => inBand(s, p.bottom) && !isSiteSurface(s));
-      if (inside) return;
-      // Rooms alone are where someone traced, not the building's edge: say what was compared.
+      // Inside the footprint: over (or under) any slab, roof, space or room of the building at this point, on any level.
+      // A rooftop unit over our own roof, or over the floors below it with no roof drawn, is inside; the site's slabs are not the building.
+      if (!outsideFootprint(ctx, p.part.id, p.cx, p.cy)) return;
+      // Bolted to the outside face of a wall (an eave bracket row, a pergola's ledger, a sunshade): the wall holds it up.
+      if (bearsOnWall(ctx, p.part)) return;
+      // Slabs and traced rooms can both be partial. Their nearest edge measures
+      // the gap in modeled coverage, not the distance to a safe placement.
       const roomsOnly = band.every((s) => s.kind === "room" || s.kind === "space");
+      // Only rooms to go on: a corridor nobody has traced is not proof of outside. The walls on its level say which it is.
+      const byWalls = roomsOnly ? containmentByWalls(ctx, p.part, p.cx, p.cy, band) : null;
+      if (byWalls?.kind === "inside") return;
       let nearest: Surface | null = null;
       let d = Infinity;
       for (const s of band) {
@@ -189,25 +204,36 @@ export const placementRules: readonly RuleDef[] = [
         }
       }
       const name = ctx.name(el.id);
+      const distance = lengthText(d, unitSystemOf(ctx.model));
+      const unconfirmed = byWalls?.kind === "unconfirmed" ? byWalls : null;
+      const where = nearest ? surfaceLabel(nearest) : null;
+      const text = unconfirmed
+        ? `${name} can't be confirmed inside the building: it is outside every modeled room on its level, and ${unconfirmed.why === "gap" ? "the walls round it leave a gap" : "the walls round it touch no modeled room"}`
+        : roomsOnly
+          ? `${name} is outside every room on its level: ${distance} past ${where ?? "the nearest room"}`
+          : `${name} is outside the modeled footprint, ${distance} past the edge of ${where ?? "the nearest floor or roof"}`;
       ctx.emit({
         rule: "outside-building",
-        severity: "error",
+        severity: unconfirmed ? "warning" : "error",
         elementIds: [el.id],
         ...(nearest?.linked ? { linked: [nearest.linked] } : {}),
         at: at(ctx, p),
-        message: clip(roomsOnly ? `${name} is outside every room on its level: ${feet(d)} ft past ${nearest ? surfaceLabel(nearest) : "the nearest room"}` : `${name} is outside the building: ${feet(d)} ft past the edge of ${nearest ? surfaceLabel(nearest) : "the nearest floor or roof"}`),
-        fix: { tool: "bim_move_elements", hint: clip(`move ${name} at least ${feet(d) + 1} ft back over ${nearest ? surfaceLabel(nearest) : "the building"}`, 120) },
+        message: clip(text),
+        fix: unconfirmed
+          ? { tool: "bim_move_elements", hint: unconfirmed.why === "gap" ? "Close the gap in the walls round it, or trace the room it stands in, then recheck." : "Trace the room it stands in (Room from walls), or tie its walls to the building, then recheck." }
+          : { tool: "bim_move_elements", hint: "Verify model coverage and alignment on this level before moving the equipment." },
       });
     },
   },
   {
     id: "floating-equipment",
-    version: 2,
+    version: 4,
     pack: "placement",
     severity: "warning",
     title: "Standing equipment above the surface under it (or its stated host and curb), or with nothing under it",
     scope: "element",
     kinds: ["part"],
+    reads: ["space"],
     run: (ctx, el) => {
       const hosted = hostFinding(ctx, el);
       if (hosted !== undefined) {
@@ -218,6 +244,8 @@ export const placementRules: readonly RuleDef[] = [
       if (!p || isSite(p.part, p.type) || mountingOf(p.part, p.type) !== "standing") return;
       if (bandSurfacesNear(ctx, p).length === 0) return;
       const tol = ctx.config.tolerance_in * MM_PER_IN;
+      // Outside the footprint and bearing on a wall's outside face: the wall holds it up, as outside-building reads it.
+      if (outsideFootprint(ctx, p.part.id, p.cx, p.cy) && bearsOnWall(ctx, p.part)) return;
       const host = hostUnder(ctx, p);
       if (host === "lower") return;
       const name = ctx.name(el.id);
@@ -227,14 +255,16 @@ export const placementRules: readonly RuleDef[] = [
       }
       const gap = p.bottom - standsOn(host);
       if (gap <= tol) return;
+      const units = unitSystemOf(ctx.model);
+      const gapText = lengthText(gap, units);
       ctx.emit({
         rule: "floating-equipment",
         severity: "warning",
         elementIds: [el.id],
         ...(host.linked ? { linked: [host.linked] } : {}),
         at: at(ctx, p),
-        message: clip(`${name} floats ${gap >= 304.8 ? feetInches(gap) : inches(gap)} above ${surfaceLabel(host)} (top ${feetInches(standsOn(host))})`),
-        fix: { tool: "bim_set_part_host", hint: clip(`stand ${name} on ${surfaceLabel(host)} with a ${inches(gap)} curb, or lower it ${inches(gap)}`, 120) },
+        message: clip(`${name} floats ${gapText} above ${surfaceLabel(host)} (top ${lengthText(standsOn(host), units)})`),
+        fix: { tool: "bim_set_part_host", hint: clip(`stand ${name} on ${surfaceLabel(host)} with a ${gapText} curb, or lower it ${gapText}`, 120) },
       });
     },
   },
@@ -251,18 +281,22 @@ export const placementRules: readonly RuleDef[] = [
       if (!p || isSite(p.part, p.type) || mountingOf(p.part, p.type) !== "standing") return;
       const tol = ctx.config.tolerance_in * MM_PER_IN;
       for (const s of ctx.surfacesAt(p.cx, p.cy)) {
-        if (s.kind === "space" || s.kind === "room") continue;
+        // Our roofs and decks: a unit set on a roof from its underside up stands on it (`faceHoldsUp`), so its thickness
+        // is not a pit. This rule keeps to slabs and linked surfaces, as before roofs and decks were read.
+        if (s.kind === "space" || s.kind === "room" || s.faceRole) continue;
         const sunk = s.top - p.bottom;
         if (sunk <= tol || sunk > BURIED_MAX_MM || s.bottom >= p.bottom + sunk) continue;
         const name = ctx.name(el.id);
+        const units = unitSystemOf(ctx.model);
+        const sunkText = lengthText(sunk, units);
         ctx.emit({
           rule: "buried-equipment",
           severity: "warning",
           elementIds: [el.id],
           ...(s.linked ? { linked: [s.linked] } : {}),
           at: at(ctx, p),
-          message: clip(`${name} is sunk ${inches(sunk)} into ${surfaceLabel(s)} (top ${feetInches(s.top)})`),
-          fix: { tool: "bim_set_parameters", hint: `raise ${name} by ${inches(sunk)} (offset)` },
+          message: clip(`${name} is sunk ${sunkText} into ${surfaceLabel(s)} (top ${lengthText(s.top, units)})`),
+          fix: { tool: "bim_set_parameters", hint: `raise ${name} by ${sunkText} (offset)` },
         });
         return;
       }
@@ -270,29 +304,72 @@ export const placementRules: readonly RuleDef[] = [
   },
   {
     id: "no-host",
-    version: 1,
+    version: 3,
     pack: "placement",
     severity: "warning",
-    title: "A ceiling air terminal with no ceiling at its height",
+    title: "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height",
     scope: "element",
     kinds: ["part"],
+    // A ceiling has no body, and phases say which ceilings and slabs stand beside the device. An edit to anything else it
+    // reads (its type, plane or level, a slab or roof over it) already puts the device in the edit's own scope.
+    reads: ["ceiling", "organization"],
+    notChecked: {
+      skips: (model, el) => {
+        if (el.kind !== "part" || el.planned !== undefined || onWall(el)) return false;
+        const type = model.elements[el.typeId];
+        return type?.kind === "part_type" && type.definition.hosting === undefined && HOSTED_DEVICES.has(type.definition.category);
+      },
+      words: (n) => `not checked for a ceiling: ${n} light${n === 1 ? "" : "s"} or electrical device${n === 1 ? "" : "s"}, because ${n === 1 ? "its type doesn't" : "their types don't"} say what ${n === 1 ? "it mounts" : "they mount"} on. Set the type's hosting to "ceiling" to check for a ceiling, or to "wall_face", "floor" or "free".`,
+    },
     available: (ctx) => (ctx.hasNativeCeilings || ctx.linked.some((m) => m.elements.some((e) => e.kind === "covering")) ? null : "No ceilings in this model or its linked models to host terminals"),
     run: (ctx, el) => {
+      const type = el.kind === "part" && !onWall(el) ? ctx.model.elements[el.typeId] : undefined;
+      if (type?.kind !== "part_type") return;
+      const { category, hosting } = type.definition;
+      // An air terminal goes in a ceiling unless its type says otherwise. Anything else is checked only when its type says "ceiling".
+      if (hosting !== "ceiling" && (category !== "air_terminal" || hosting === "wall_face" || hosting === "floor")) return;
       const p = placed(ctx, el);
-      if (!p || p.type.definition.category !== "air_terminal") return;
+      if (!p) return;
       const body = ctx.body(el.id);
       if (!body) return;
       const reach = 150;
-      const linkedCeiling = ctx.bodiesNear(growAabb(body.box, reach)).some((b) => b.linkedKind === "covering");
+      const linkedCeiling = ctx.linked.length > 0 && ctx.bodiesNear(growAabb(body.box, reach)).some((b) => b.linkedKind === "covering");
+      if (linkedCeiling) return;
+      const elements = ctx.model.elements;
+      const story = elements[p.part.levelId];
+      const panels = story?.kind !== "level" ? [] : ceilingsAt(elements, story.id, { x: p.cx, y: p.cy }).flatMap((hit) => {
+        const panel = asCeiling(elements[hit.ceilingId]);
+        if (!panel || isOpenToStructure(panel) || !ctx.coexists(p.part.id, panel.id)) return [];
+        const underside = story.elevationMm + hit.heightMm;
+        return [{ id: panel.id, cloud: hit.form === "cloud", underside, top: underside + ceilingThicknessMm(panel) }];
+      });
+      if (panels.some((c) => c.underside <= body.box.max.z + reach && c.top >= body.box.min.z - reach)) return;
       const level = p.part.partition?.level;
-      const nativeCeiling = ctx.nativeCeilings().some((id) => {
+      const legacyCeiling = ctx.nativeCeilings().some((id) => {
         const e = ctx.model.elements[id];
         return e?.kind === "component" && (!level || e.partition?.level === level) && Math.abs(p.cx - e.position.x) <= e.size.x / 2 && Math.abs(p.cy - e.position.y) <= e.size.y / 2;
       });
-      const hosted = linkedCeiling || nativeCeiling;
-      if (hosted) return;
+      if (legacyCeiling) return;
       const name = ctx.name(el.id);
-      ctx.emit({ rule: "no-host", severity: "warning", elementIds: [el.id], at: at(ctx, p), message: clip(`${name} has no ceiling within 6 in. of it`), fix: { tool: "bim_set_parameters", hint: `set ${name}'s height to the ceiling's` } });
+      const units = unitSystemOf(ctx.model);
+      const finding = { rule: "no-host", severity: "warning", elementIds: [el.id], at: at(ctx, p) } as const;
+      // The highest ceiling under it hides it from the room, even with structure right above. A cloud leaves the structure around it open.
+      const under = panels.filter((c) => !c.cloud && c.top < body.box.min.z).at(-1);
+      if (under) {
+        const gap = lengthText(body.box.min.z - under.underside, units);
+        ctx.emit({ ...finding, message: clip(`${name} is ${gap} above its ceiling (${ctx.name(under.id)})`), fix: { tool: "bim_set_parameters", hint: clip(`lower ${name} by ${gap}, to the ceiling`, 120) } });
+        return;
+      }
+      const tol = ctx.config.tolerance_in * MM_PER_IN;
+      if (ctx.surfacesAt(p.cx, p.cy).some((s) => s.kind !== "room" && s.kind !== "space" && s.bottom >= body.box.min.z - tol && s.bottom <= body.box.max.z + reach && (s.elementId === null || ctx.coexists(p.part.id, s.elementId)))) return;
+      // A mounting plane is only a height: it says how high the part goes, not what holds it up.
+      const plane = p.part.planeId === undefined ? undefined : elements[p.part.planeId];
+      if (plane?.kind === "mounting_plane") {
+        ctx.emit({ ...finding, message: clip(`${clip(name, 50)} hangs at mounting plane "${clip(plane.name, 40)}", but no ceiling, slab or roof is drawn there. Draw what it hangs from`), fix: { tool: "bim_run_script", hint: "a mounting plane is only a height: draw the ceiling, slab or roof at it" } });
+        return;
+      }
+      ctx.emit({ ...finding, message: clip(`${name} has no ceiling, slab or roof within ${lengthText(reach, units)} of it`), fix: { tool: "bim_set_parameters", hint: `check the ceiling outline and openings, then align ${name} with the ceiling height` } });
     },
   },
+  ...slabOpeningRules,
 ];

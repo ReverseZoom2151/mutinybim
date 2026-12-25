@@ -40,6 +40,8 @@ export interface PriceBookSummary {
   readonly id: string
   readonly name: string
   readonly basis: PriceBookBasis
+  /** Optional AACE maturity level (`schematic_assembly` | `systems` | `detailed_line` | `contractor_bid` | `gmp_sov`). */
+  readonly basisLevel?: string
   readonly currency: string
   /** ISO date (YYYY-MM-DD). */
   readonly effectiveDate: string
@@ -52,17 +54,32 @@ export interface PriceBookSummary {
   readonly updatedAt: string
 }
 
+/** Optional industry-standard unit cost breakdown (Material / Labor crew & hours / Equipment / Subcontract / Indirects & OH&P). */
+export interface PriceBookRateBreakdown {
+  readonly materialMinor?: number
+  readonly laborHoursPerUnit?: number
+  readonly laborRateMinor?: number
+  readonly crew?: string
+  readonly equipmentMinor?: number
+  readonly subcontractMinor?: number
+  readonly indirectPct?: number
+  readonly markupPct?: number
+}
+
 /** One unit rate. `unitRateMinor` is in the book currency's minor unit (cents). */
 export interface PriceBookRate {
   readonly system: string
   readonly code: string
   readonly stageId: string | null
   readonly typeKey: string | null
+  /** Only objects of this class ("mep.mechanical_equipment"). Absent: every object with the code. */
+  readonly classId?: string
   /** The model quantity it prices (`qto.length`). */
   readonly measure: string
   /** One unit of that quantity (`ft`). */
   readonly unit: string
   readonly unitRateMinor: number
+  readonly breakdown?: PriceBookRateBreakdown
   readonly description: string | null
 }
 

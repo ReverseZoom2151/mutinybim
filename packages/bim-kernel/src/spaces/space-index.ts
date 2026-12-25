@@ -1,9 +1,10 @@
 import { loadPointPosition } from "../load-points/model";
 import { registerRevisionCarry } from "../revision-carry";
+import { readingKinds } from "../elements/reads";
 import { elementsOfKind } from "../store";
 import type { BimElement, ElementId, Room, Vec2 } from "../types";
 import type { SpaceLocator } from "../requirements/locator";
-import { boxOf, containsPoint, inBox, spaceAreaM2, spaceOutlines, type Box } from "./space-geometry";
+import { boxOf, containsPoint, inBox, spaceAreaM2, spaceOutlines, underlayHostLevelId, type Box } from "./space-geometry";
 import { designOccupants } from "./space-use";
 import type { DrawingUnderlay, Space, Zone } from "./types";
 import { zoneSpaceIds } from "./zone-bounds";
@@ -102,14 +103,15 @@ function grid(state: SpaceIndexState, levelId: ElementId): LevelGrid {
   return g;
 }
 
-function unplace(state: SpaceIndexState, entry: SpaceEntry): void {
+/** `staysOnLevel`: an edited space keeps its place among its level's spaces, so they print in the order a reload gives. */
+function unplace(state: SpaceIndexState, entry: SpaceEntry, staysOnLevel = false): void {
   const id = entry.space.id;
   state.planned.delete(id);
   for (const r of entry.rooms) state.spacesOfRoom.get(r.id)?.delete(id);
   if (entry.space.bounds.kind === "rooms") for (const r of entry.space.bounds.roomIds) state.spacesOfRoom.get(r)?.delete(id);
   if (entry.space.bounds.kind === "bounded") state.boundedByLevel.get(entry.space.bounds.levelId)?.delete(id);
   if (!entry.levelId) return;
-  state.byLevel.get(entry.levelId)?.delete(id);
+  if (!staysOnLevel) state.byLevel.get(entry.levelId)?.delete(id);
   const g = state.grids.get(entry.levelId);
   if (!g) return;
   g.wide.delete(id);
@@ -118,7 +120,7 @@ function unplace(state: SpaceIndexState, entry: SpaceEntry): void {
 
 function place(state: SpaceIndexState, elements: Elements, space: Space): void {
   const prior = state.spaces.get(space.id);
-  if (prior) unplace(state, prior);
+  if (prior) unplace(state, prior, prior.levelId === (space.levelId ?? null));
   state.measured += 1;
   const outlines = spaceOutlines(elements, space).filter((o) => o.length >= 3);
   const rooms: Room[] = [];
@@ -234,7 +236,8 @@ function rebind(state: SpaceIndexState, elements: Elements): void {
   latest = state;
 }
 
-function indexFor(elements: Elements): SpaceIndexState {
+function indexFor(model: Elements): SpaceIndexState {
+  const elements = readingKinds(model, ["space", "zone", "drawing_underlay", "room"]);
   const hit = byElements.get(elements);
   if (hit && hit.bound === elements) return hit;
   const stepped = previewIndex(elements);
@@ -383,8 +386,12 @@ export function zonesServedBy(elements: Elements, equipmentId: ElementId): Zone[
   return [...indexFor(elements).zones.values()].filter((z) => z.servedBy === equipmentId);
 }
 
+export function allUnderlays(elements: Elements): DrawingUnderlay[] {
+  return [...indexFor(elements).underlays.values()];
+}
+
 export function underlaysOnLevel(elements: Elements, levelId: ElementId): DrawingUnderlay[] {
-  return [...indexFor(elements).underlays.values()].filter((u) => u.levelId === levelId);
+  return [...indexFor(elements).underlays.values()].filter((u) => underlayHostLevelId(u) === levelId);
 }
 
 /** Levels that hold a space bounded by walls. */
@@ -419,7 +426,7 @@ export function openBoundedSpaces(elements: Elements): Space[] {
  * dwelling block drawn over its rooms) the smallest one wins: it is the more
  * specific answer.
  */
-export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2): Space | null {
+export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2, accept?: (space: Space) => boolean): Space | null {
   const state = indexFor(elements);
   const g = state.grids.get(levelId);
   if (!g) return null;
@@ -428,6 +435,7 @@ export function spaceAt(elements: Elements, levelId: ElementId, point: Vec2): Sp
   for (const id of [...(cell ?? []), ...g.wide]) {
     const e = state.spaces.get(id);
     if (!e?.box || !inBox(point, e.box)) continue;
+    if (accept && !accept(e.space)) continue;
     if (!e.outlines.some((o) => containsPoint(o, point))) continue;
     if (!best || (e.areaM2 ?? Infinity) < (best.areaM2 ?? Infinity)) best = e;
   }

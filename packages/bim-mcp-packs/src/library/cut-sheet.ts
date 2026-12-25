@@ -8,7 +8,10 @@ import {
   partDefinitionFieldsSchema,
   partGroupName,
   partMesh,
+  partConnectorServiceProblems,
   partTypeIssues,
+  partWithoutPictures,
+  picturesLeftWords,
   resolveConnectors,
   resolveGeometry,
   type PartTypeDefinition,
@@ -150,7 +153,7 @@ export function registerBimCutSheetTools(server: McpServer, host: CutSheetToolsH
       try {
         const drafted = draftPartFromCutSheet(facts, { fileName: file.fileName, ...(file.fileId ? { fileId: file.fileId } : {}), ...(args.kind ? { kind: args.kind } : {}), ...(args.part_name ? { partName: args.part_name } : {}) });
         const def = partDefinition(drafted.partName, drafted.definition);
-        const issues = partTypeIssues(def).map((i) => `${i.field}: ${i.message}`);
+        const issues = [...partTypeIssues(def), ...partConnectorServiceProblems(def)].map((i) => `${i.field}: ${i.message}`);
         return json({
           status: issues.length === 0 ? "drafted" : "has_issues",
           file: { name: file.fileName, ...(file.fileId ? { file_id: file.fileId } : {}) },
@@ -213,11 +216,11 @@ export function registerBimCutSheetTools(server: McpServer, host: CutSheetToolsH
       if (!fields.success) return failure(`Those arguments don't fit bim_save_firm_part: ${fields.error.issues.map((i) => `definition.${i.path.join(".")} ${i.message}`).join("; ")}`);
       try {
         const userId = await host.signedInPerson(extra);
-        const def = partDefinition(args.part_name, fields.data);
+        const { definition: def, pictures } = partWithoutPictures(partDefinition(args.part_name, fields.data));
         await initPartGeometry();
         for (const { definition } of definitionTypes(def)) if (definition.model) partMesh(definition);
         const saved = await (await firm(extra)).save(def, userId);
-        return json({ status: "saved", library: "firm", change: saved.status, model_id: saved.modelId, revision: saved.revision, part_name: partGroupName(def), message: `${saved.status === "added" ? "Added" : "Updated"} ${partGroupName(def)} in the firm library (revision ${saved.revision}). Place it on any project with bim_place_part and from_firm_library.` });
+        return json({ status: "saved", library: "firm", change: saved.status, model_id: saved.modelId, revision: saved.revision, part_name: partGroupName(def), message: `${saved.status === "added" ? "Added" : "Updated"} ${partGroupName(def)} in the firm library (revision ${saved.revision}). Place it on any project with bim_place_part and from_firm_library.${picturesLeftWords(pictures)}` });
       } catch (err) {
         if (err instanceof FirmPartRefusal) return json({ status: "refused", message: `Not saved: ${err.message}. Nothing changed.` });
         console.error("[bim_save_firm_part] failed", err);

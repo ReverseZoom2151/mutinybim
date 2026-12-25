@@ -1,17 +1,42 @@
 import type { Loop, SolidStep, Vec3Tuple } from "@permitzip/bim-geometry";
 import type { Dim } from "../part-dim";
 import type { DetailLevel, PartFeature, PartModel } from "./schema";
-import { isPartModel2, type AnyPartModel } from "./schema-2";
+import { isPartModel2, isPartModel3, type AnyPartModel } from "./schema-3";
 import { modelDims2, resolvePartModel2 } from "./resolve-2";
+import { modelDims3, resolvePartModel3 } from "./resolve-3";
 import { boundsOf, DEFAULT_CIRCULAR_SEGMENTS, inFrame, resolveSketchSet, safeNum, type ModelIssue, type ResolvedPartModel, type ResolvedSketch, type ResolveOptions } from "./resolve-common";
 import { sketchProfile } from "./sketch";
 
-export { allPlanes, boundsOf, DEFAULT_CIRCULAR_SEGMENTS, inFrame, planeFrame, planeLineIn, resolveSketchSet, safeNum, type ModelIssue, type ResolvedPartModel, type ResolvedSketch, type ResolveOptions } from "./resolve-common";
+export { allPlanes, boundsOf, DEFAULT_CIRCULAR_SEGMENTS, inFrame, planeFrame, planeLineIn, resolveSketchSet, safeNum, type ModelIssue, type ResolvedBody, type ResolvedClosure, type ResolvedJoint, type ResolvedPartModel, type ResolvedSketch, type ResolveOptions } from "./resolve-common";
 
 /**
  * Part model → solved sketches, a numeric solid program and bounds. Pure
  * TypeScript: commands validate with it without loading the geometry engine.
  */
+
+/**
+ * A repeat has no finish of its own. The resolver appends "~..." to the source id for
+ * every pattern and mirror (including nested repeats). Authored ids cannot contain "~".
+ * Both the solid engine's steps and the stand-in boxes use these same resolved ids.
+ */
+export function featureMaterials(model: AnyPartModel) {
+  const byId = new Map<string, string>();
+  const finishes = new Set<string | undefined>();
+  for (const feature of model.features) {
+    if (!("operation" in feature) || feature.operation !== "join") continue;
+    const material = feature.material?.trim() || undefined;
+    if (material) byId.set(feature.id, material);
+    finishes.add(material);
+  }
+  return {
+    finishes,
+    forId(id: string): string | undefined {
+      // A step is its feature's id, ".2" for the second piece along a path, then "~" and the copy.
+      const own = id.split("~", 1)[0] ?? id;
+      return byId.get(own) ?? byId.get(own.replace(/\.\d+$/, ""));
+    },
+  };
+}
 
 export function featureShows(feature: PartFeature, detail: DetailLevel): boolean {
   return !feature.visibility || feature.visibility.includes(detail);
@@ -22,6 +47,7 @@ export function featureShows(feature: PartFeature, detail: DetailLevel): boolean
  * definition's parameters and the instance's values already bound).
  */
 export function resolvePartModel(model: AnyPartModel, num: (d: Dim, field: string) => number, options: ResolveOptions = {}): ResolvedPartModel {
+  if (isPartModel3(model)) return resolvePartModel3(model, num, options);
   if (isPartModel2(model)) return resolvePartModel2(model, num, options);
   const detail = options.detail ?? "fine";
   const segments = options.circularSegments ?? DEFAULT_CIRCULAR_SEGMENTS;
@@ -132,6 +158,7 @@ function round(v: number): number {
 
 /** Every dimension in a model (for finding the parameters it reads). */
 export function modelDims(model: AnyPartModel): Dim[] {
+  if (isPartModel3(model)) return modelDims3(model);
   if (isPartModel2(model)) return modelDims2(model);
   const out: Dim[] = [];
   for (const p of model.referencePlanes) out.push(p.offset);

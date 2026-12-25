@@ -1,6 +1,8 @@
-import { ALLOCATION_POLICY_LABELS, QUANTITY_KEYS, allocate, allQuestions, answerValidity, askerWords, authorWords, modelAnswerFor, ownerWords, questionAt, recordValidity, productChainOf, questionOutcomeLabel, questionThread, submittalsIn, type Question, allocatedActualLine, allocationPolicyOf, designOccupants, elementsOfKind, formatQuantity, modelSpaceLocator, plannedPartGroups, spaceAreaM2, spaceLabel, tracingRefusal, zonesOfSpace, zoneBoundsOf, elementCoreOf, isClassifiedElement, isCoreElement, type BimElement, type AllocationGroup, type DrawingUnderlay, type ModelState, type Space, type Zone } from "@permitzip/bim-kernel";
+import { ALLOCATION_POLICY_LABELS, QUANTITY_KEYS, allocate, allQuestions, answerValidity, askerWords, modelAnswerFor, ownerWords, questionAt, recordValidity, productChainOf, questionThread, threadEntryWords, submittalsIn, type Question, allocatedActualLine, allocationPolicyOf, designOccupants, elementsOfKind, formatQuantity, modelSpaceLocator, plannedPartGroups, spaceAreaM2, spaceLabel, tracingRefusal, underlayHostLevelId, zonesOfSpace, zoneBoundsOf, elementCoreOf, isClassifiedElement, isCoreElement, type BimElement, type AllocationGroup, type DrawingUnderlay, type ModelState, type Space, type Zone, occupancyOf, departsFromTable } from "@permitzip/bim-kernel";
 import { DEFAULT_SETTINGS } from "@permitzip/bim-kernel";
+import type { SliceBranchQuestions } from "@permitzip/bim-script";
 import { PACK_READ_POINT, activePackSet } from "@permitzip/bim-kernel/packs";
+import { serviceLinkFacts } from "@permitzip/bim-sync";
 
 /**
  * What the agent reads about things that exist before they are drawn (planned
@@ -45,8 +47,19 @@ function isPlannedRowFacts(value: unknown): value is PlannedRowFacts {
   return typeof facts === "object" && facts !== null && (waiting === undefined || typeof waiting === "string");
 }
 
-function rowFactsOf(elements: Elements, id: string): { facts: Record<string, string | number | boolean>; waiting: string[] } {
-  const reads = activePackSet().items(PACK_READ_POINT).filter((r) => r.id.endsWith(PLANNED_ROW_FACTS_SUFFIX));
+/**
+ * What installed add-ons say about one row of an element read, in their own
+ * words: a pack read whose id ends in `.element_row_facts`, run with
+ * `{ elementId }`, answers `{ facts }` (or null when it has nothing to say).
+ * The facts are merged over the row's own, so an add-on can name a key the
+ * plain read already has in its trade's words (a served-from link's
+ * `source`: "panel LP-1"). The model summary's served-from list carries them
+ * too.
+ */
+export const ELEMENT_ROW_FACTS_SUFFIX = ".element_row_facts";
+
+function rowFactsOf(elements: Elements, id: string, suffix = PLANNED_ROW_FACTS_SUFFIX): { facts: Record<string, string | number | boolean>; waiting: string[] } {
+  const reads = activePackSet().items(PACK_READ_POINT).filter((r) => r.id.endsWith(suffix));
   const out = { facts: {} as Record<string, string | number | boolean>, waiting: [] as string[] };
   if (reads.length === 0) return out;
   const model: ModelState = { modelId: "", revision: 0 as ModelState["revision"], elements, connections: [], settings: DEFAULT_SETTINGS };
@@ -81,6 +94,28 @@ export function notPlacedYet(model: Pick<ModelState, "elements">) {
   };
 }
 
+const SERVED_FROM_LIMIT = 50;
+
+/**
+ * Every served-from link (a circuit, a feeder: what feeds what) by name, with
+ * its source, positions, member count and what its add-on says (connected
+ * load). Members by count only, so the summary stays small; a link's own
+ * bim_query_elements row lists them.
+ */
+export function servedFromLinks(model: Pick<ModelState, "elements">) {
+  const links = elementsOfKind(model.elements, "service_link");
+  const rows = links
+    .map((l) => ({ id: l.id, ...serviceLinkFacts(model, l) }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }) || a.id.localeCompare(b.id))
+    .slice(0, SERVED_FROM_LIMIT)
+    .map((r) => ({ ...r, ...rowFactsOf(model.elements, r.id, ELEMENT_ROW_FACTS_SUFFIX).facts }));
+  return {
+    count: links.length,
+    rows,
+    ...(links.length > SERVED_FROM_LIMIT ? { more: links.length - SERVED_FROM_LIMIT, read_more: 'bim_query_elements with kinds: ["service_link"]' } : {}),
+  };
+}
+
 const QUESTION_ROWS = 30;
 const QUESTION_ROWS_ALL = 200;
 
@@ -89,21 +124,10 @@ const THREAD_LINES = 8;
 
 function threadOf(model: Pick<ModelState, "elements">, q: Question) {
   const entries = questionThread(model.elements, q.id)?.entries ?? [];
-  return entries.slice(-THREAD_LINES).map((e) =>
-    e.kind === "answer"
-      ? (() => {
-          const v = recordValidity(model.elements, e.id);
-          return { who: e.record.answer.author ? authorWords(e.record.answer.author) : e.record.answer.by, did: `answered: ${questionOutcomeLabel(e.record.answer.outcome).toLowerCase()}`, text: e.record.answer.text, at: e.record.answer.at, ...(v.state === "may_not_hold" ? { may_no_longer_hold: v.words } : {}) };
-        })()
-      : {
-          who: authorWords(e.record.reply.author),
-          did: e.record.reply.event ? e.record.reply.event.kind.replace(/_/g, " ") : e.record.reply.statusChange ? `set it ${e.record.reply.statusChange.to.replace(/_/g, " ")}` : "replied",
-          ...(e.record.reply.event?.to ? { to: e.record.reply.event.to.label } : {}),
-          ...(e.record.reply.event?.reason ? { reason: e.record.reply.event.reason } : {}),
-          ...(e.record.reply.text ? { text: e.record.reply.text } : {}),
-          at: e.record.reply.at,
-        },
-  );
+  return entries.slice(-THREAD_LINES).map((e) => {
+    const v = e.kind === "answer" ? recordValidity(model.elements, e.id) : null;
+    return { ...threadEntryWords(e), ...(v?.state === "may_not_hold" ? { may_no_longer_hold: v.words } : {}) };
+  });
 }
 
 /**
@@ -167,6 +191,38 @@ export function questionsList(model: Pick<ModelState, "elements">, which?: "all"
   };
 }
 
+/** Longest question or reply a summary quotes; a script reads the whole one. */
+const SUMMARY_WORDS = 240;
+const SUMMARY_ABOUT = 5;
+
+/** What the model's other branches say that this one doesn't have, for the summary: who it waits for and where to read on. */
+export function otherBranchQuestions(read: SliceBranchQuestions) {
+  const cut = (words: string) => (words.length > SUMMARY_WORDS ? `${words.slice(0, SUMMARY_WORDS - 3)}...` : words);
+  return {
+    note: read.note,
+    count: read.total,
+    waiting_for_this_branch: read.waiting,
+    rows: read.questions.map((q) => {
+      const last = q.replies.at(-1);
+      return {
+        id: q.id,
+        number: q.number,
+        branch: q.line.name,
+        ...(q.waiting ? { waiting: true } : {}),
+        ...(q.type === "question" ? {} : { type: q.type }),
+        status: q.status,
+        ask_of: q.askOf,
+        ...(q.askedBy ? { asked_by: q.askedBy } : {}),
+        text: cut(q.text),
+        about: q.elementIds.slice(0, SUMMARY_ABOUT),
+        ...(last ? { latest_reply: { branch: last.line.name, who: last.who, did: last.did, ...(last.text ? { text: cut(last.text) } : {}) } } : {}),
+      };
+    }),
+    ...(read.notRead ? { branches_not_read: read.notRead } : {}),
+    read_more: "In a script: reads { branchQuestions: true }, branches.questions(ctx) and documents.replyQuestion.",
+  };
+}
+
 function levelName(elements: Elements, id: string | undefined): string | null {
   const el = id ? elements[id] : undefined;
   return el?.kind === "level" ? el.name : null;
@@ -226,6 +282,7 @@ function loadsText(groups: readonly AllocationGroup[] | undefined): Facts {
 function spaceFacts(elements: Elements, space: Space): Facts {
   const m2 = spaceAreaM2(elements, space);
   const occupants = designOccupants(space, m2);
+  const occupancy = occupancyOf(elements, space.id);
   const zones = zonesOfSpace(elements, space.id);
   const level = levelName(elements, space.levelId);
   return {
@@ -235,6 +292,7 @@ function spaceFacts(elements: Elements, space: Space): Facts {
     ...(space.use?.name ? { use: space.use.name } : {}),
     area_ft2: m2 === null ? "no area until drawn" : Math.round(m2 * FT2_PER_M2),
     ...(occupants ? { occupants: occupants.value, occupants_from: occupants.basis === "typed" ? "typed" : "use default" } : {}),
+    ...(occupancy && departsFromTable(occupancy) ? { occupancy: occupancy.statement } : {}),
     ...(zones.length > 0 ? { zones: zones.map((z) => z.name).join(", ") } : {}),
     origin: originText(elements, space),
     estimates_count: space.estimateCounting ? ALLOCATION_POLICY_LABELS[space.estimateCounting] : `as the model says (${ALLOCATION_POLICY_LABELS[allocationPolicyOf(elements)].toLowerCase()})`,
@@ -266,10 +324,11 @@ function zoneFacts(elements: Elements, zone: Zone): Facts {
 
 function underlayFacts(elements: Elements, u: DrawingUnderlay): Facts {
   const refusal = tracingRefusal(u);
+  const levelId = underlayHostLevelId(u);
   return {
     file: u.source.name,
     ...(u.source.page ? { page: u.source.page } : {}),
-    level: levelName(elements, u.levelId) ?? u.levelId,
+    ...(levelId ? { level: levelName(elements, levelId) ?? levelId } : {}),
     scale: u.calibration ? u.calibration.method.replace(/_/g, " ") : "not set",
     tracing: refusal ?? "on",
   };
@@ -300,11 +359,9 @@ export function withDesignFacts<T extends { readonly rows: readonly Row[] }>(res
     if (el.kind === "space") return { ...row, facts: { ...row.facts, ...spaceFacts(model.elements, el), ...loadsOf(`space:${el.id}`) } };
     if (el.kind === "zone") return { ...row, facts: { ...row.facts, ...zoneFacts(model.elements, el), ...loadsOf(`zone:${el.id}`) } };
     if (el.kind === "drawing_underlay") return { ...row, facts: { ...row.facts, ...underlayFacts(model.elements, el) } };
-    if (isCoreElement(el) || isClassifiedElement(el)) {
-      const core = elementCoreFacts(model.elements, el);
-      return Object.keys(core).length > 0 ? { ...row, facts: { ...row.facts, ...core } } : row;
-    }
-    return row;
+    const own = el.kind === "part" || el.kind === "service_link" ? rowFactsOf(model.elements, el.id, ELEMENT_ROW_FACTS_SUFFIX).facts : {};
+    const core = isCoreElement(el) || isClassifiedElement(el) || el.kind === "run_fitting" ? elementCoreFacts(model.elements, el) : {};
+    return Object.keys(own).length + Object.keys(core).length > 0 ? { ...row, facts: { ...row.facts, ...own, ...core } } : row;
   });
   return { ...result, rows };
 }

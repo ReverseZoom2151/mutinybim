@@ -894,6 +894,38 @@ describe("plumbing.connectCombustionVent intake start (#287)", () => {
 });
 
 describe("WS-5 mechanical kit (pack-decoupled)", () => {
+  it("replaces a rated pressure drop with a design drop or a loss coefficient", async () => {
+    const script = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true },
+      run(ctx) {
+        const diffusers = [10, 20].map((x) => equipment.place(ctx, {
+          level: "L1",
+          type: "builtin:supply-diffuser-24@1",
+          at: { x: units.ft(x), y: units.ft(10) },
+          height: units.ft(9),
+          mark: `SD-${x}`,
+        }));
+        mechanical.setPressureDrop(ctx, { parts: diffusers, drop: 0.1, atCfm: 300 });
+        mechanical.setPressureDrop(ctx, { parts: diffusers[0]!, drop: 0.08 });
+        mechanical.setPressureDrop(ctx, { parts: diffusers[1]!, lossCoefficient: 1.5 });
+        ctx.report("ids", diffusers.map((d) => d.id));
+      },
+    });
+    const { result, output, model } = await execScript(emptyModel(), script);
+    expect(result.ok).toBe(true);
+    if (!result.ok || !output) return;
+    const [first, second] = reportValue(output, "ids") as [string, string];
+    const design = (model.elements[first] as PartInstance).values;
+    const coefficient = (model.elements[second] as PartInstance).values;
+    expect(design["mechanical.pressure_drop"]).toBe(0.08);
+    expect(design["mechanical.pressure_drop_airflow"]).toBeUndefined();
+    expect(coefficient["mechanical.loss_coefficient"]).toBe(1.5);
+    expect(coefficient["mechanical.pressure_drop"]).toBeUndefined();
+    expect(coefficient["mechanical.pressure_drop_airflow"]).toBeUndefined();
+  });
+
   it("sets duct design, connects diffusers with CFM, sizes ducts, inserts dampers & inline fans, and runs airBalance", async () => {
     const script = defineScript({
       kind: "layout",
@@ -1155,6 +1187,9 @@ describe("WS-5 reference entries & error hints", () => {
     expect(underSlabHits.some((r) => r.kind === "recipe" && /viewBottom.*viewDepth/i.test(r.name))).toBe(true);
     expect(underSlabHits.some((e) => e.kind === "function" && e.name === "documents.planView" && /viewDepthMm >= 0/i.test(e.summary))).toBe(true);
 
+    for (const term of ["Fahrenheit", "round temperature"]) {
+      expect(searchReference(term).some((hit) => hit.kind === "recipe" && hit.name.startsWith("Schedule column and formula syntax"))).toBe(true);
+    }
     const schedHits = searchReference("schedule formula");
     expect(schedHits.some((r) => r.kind === "recipe" && /schedule/i.test(r.name))).toBe(true);
     expect(schedHits.some((e) => e.kind === "function" && e.name === "documents.schedule" && /curly braces/i.test(e.summary))).toBe(true);
@@ -1268,6 +1303,108 @@ describe("#277 / #271: the worked examples pass their own checks", () => {
     });
     const { output } = await execScript(necked, read, { skipSelfClash: true });
     expect(reportValue(output!, "issues")).toContainEqual(expect.objectContaining({ elementIds: [main.id] }));
+  });
+
+  it("names the pipes on a gas zone's own sizing issues in sizeSystem issues", async () => {
+    const { model } = await execScript(emptyModel("gas-issue-ids", false), fuelGasHybridExample, { skipSelfClash: true });
+    const read = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system"], calc: ["plumbing.gas_system"] },
+      run(ctx) {
+        ctx.report("issues", plumbing.sizeSystem(ctx, { system: "gas-1", fuelGasEdition: "2021" }).issues);
+      },
+    });
+    const { output } = await execScript(model, read, { skipSelfClash: true });
+    const issues = reportValue(output!, "issues") as { message: string; elementIds: readonly string[] }[];
+    // The zone from the meter has no table bundled for its pressure, so its pipes are sized by the equation.
+    const equation = issues.filter((i) => /sized by the equation only/.test(i.message));
+    expect(equation).not.toEqual([]);
+    const gasPipes = new Set(Object.values(model.elements).filter((e) => e.kind === "run_segment" && e.systemId === "gas-1").map((e) => String(e.id)));
+    for (const i of equation) {
+      expect(i.elementIds.length).toBeGreaterThan(0);
+      for (const id of i.elementIds) expect(gasPipes.has(id)).toBe(true);
+    }
+    expect(issues.filter((i) => i.elementIds.length === 0)).toEqual([]);
+  });
+
+  it("preserves exact 2 psi / 1 psi drop and 1.5 psi high-pressure classification through kit-to-calc round-trip", async () => {
+    // Regression: kit-plumbing converted psi with 27.68 while gas-zones / IFGC read back with 27.7,
+    // turning 2 psi into 1.999 psi (missing Table 402.4(28)) and 1.5 psi into low pressure (< 41.55 in. w.c.).
+    const makeMeter = (ctx: Parameters<typeof building.level>[0]) => {
+      const mp = parts.part("Gas meter", { type: "2 psi Commercial", category: "pipe_accessory" });
+      mp.box({ length: units.in(14), width: units.in(10), height: units.in(12) });
+      mp.connector("front", { id: "g", label: "Gas Outlet", domain: "pipe", systemKind: "natural_gas", shape: "round", diameter: units.in(1.25), flowDirection: "out" });
+      ctx.edit({ type: "save_part_types", label: "Gas meter", types: [{ typeId: "test.gas.meter.2psi", definition: mp.build() }] });
+      return "test.gas.meter.2psi";
+    };
+    const buildPropane2Psi = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system"], calc: ["plumbing.gas_system"] },
+      run(ctx) {
+        const L1 = building.level(ctx, { name: "Level 1", elevation: units.ft(0), id: "L1" });
+        const sys = { id: "pg-2", kind: "natural_gas" as const, name: "Propane 2 PSI" };
+        const meterType = makeMeter(ctx);
+        const meter = equipment.place(ctx, { level: L1, type: meterType, at: { x: units.ft(0), y: units.ft(0) }, height: units.ft(8), mark: "GM-1" });
+        const range = equipment.place(ctx, { level: L1, type: "builtin:plumbing-gas-range@1", at: { x: units.ft(14), y: units.ft(4) }, mark: "GR-1" });
+        const main = routes.along(ctx, { level: L1, domain: "pipe", size: routes.pipe(units.in(1), "black_steel"), system: sys, height: units.ft(8.5), from: routes.atConnector(meter.id, "g"), points: [{ x: units.ft(20), y: units.ft(0) }] });
+        routes.connectInto(ctx, { from: [{ elementId: range.id, port: "g" }], into: main.segment(1) });
+        plumbing.setSystemDesign(ctx, "pg-2", { fuel: "propane", inletPressurePsi: 2, allowableDropPsi: 1, gasSizing: "longest_length", fixtureTable: [{ fixture: "Gas range", mbh: 220 }] });
+      },
+    });
+    const { model: m2 } = await execScript(emptyModel("gas-2psi-roundtrip", false), buildPropane2Psi, { skipSelfClash: true });
+    const size2 = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system"], calc: ["plumbing.gas_system"] },
+      run(ctx) {
+        const res = plumbing.sizeSystem(ctx, { system: "pg-2", fuelGasEdition: "2021" });
+        const raw = res.raw as { readonly ok: boolean; readonly run?: { readonly detail?: unknown } };
+        ctx.report("sizing", raw.ok ? (raw.run?.detail ?? null) : null);
+      },
+    });
+    const r2 = await execScript(m2, size2, { skipSelfClash: true });
+    const sizing2 = reportValue(r2.output!, "sizing") as { zones: readonly { inlet: string; allowableDrop: string; highPressure: boolean; table: string | null }[] };
+    expect(sizing2.zones[0]).toMatchObject({ inlet: "2 psi", allowableDrop: "1 psi", highPressure: true });
+    expect(sizing2.zones[0]?.table).toContain("402.4(27)");
+
+    // 1.5 psi via Measure (`units.of("pressure", 1.5, "psi")`) must classify as high pressure (IFGC 402.4 Eq. 4-2).
+    const build15Psi = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system"], calc: ["plumbing.gas_system"] },
+      run(ctx) {
+        const L1 = building.level(ctx, { name: "Level 1", elevation: units.ft(0), id: "L1" });
+        const sys = { id: "ng-15", kind: "natural_gas" as const, name: "Natural Gas 1.5 PSI" };
+        const meterType = makeMeter(ctx);
+        const meter = equipment.place(ctx, { level: L1, type: meterType, at: { x: units.ft(0), y: units.ft(0) }, height: units.ft(8), mark: "GM-1" });
+        const range = equipment.place(ctx, { level: L1, type: "builtin:plumbing-gas-range@1", at: { x: units.ft(14), y: units.ft(4) }, mark: "GR-1" });
+        const main = routes.along(ctx, { level: L1, domain: "pipe", size: routes.pipe(units.in(1), "black_steel"), system: sys, height: units.ft(8.5), from: routes.atConnector(meter.id, "g"), points: [{ x: units.ft(20), y: units.ft(0) }] });
+        routes.connectInto(ctx, { from: [{ elementId: range.id, port: "g" }], into: main.segment(1) });
+        plumbing.setSystemDesign(ctx, "ng-15", {
+          fuel: "natural_gas",
+          inletPressure: units.of("pressure", 1.5, "psi"),
+          allowableDrop: units.of("pressure", 0.5, "psi"),
+          gasSizing: "longest_length",
+          fixtureTable: [{ fixture: "Gas range", mbh: 220 }],
+        });
+      },
+    });
+    const { model: m15 } = await execScript(emptyModel("gas-15psi-roundtrip", false), build15Psi, { skipSelfClash: true });
+    const size15 = defineScript({
+      kind: "layout",
+      parameters: {},
+      reads: { levels: true, kinds: ["run_segment", "run_fitting", "part", "part_type", "mep_system"], calc: ["plumbing.gas_system"] },
+      run(ctx) {
+        const res = plumbing.sizeSystem(ctx, { system: "ng-15", fuelGasEdition: "2021" });
+        const raw = res.raw as { readonly ok: boolean; readonly run?: { readonly detail?: unknown } };
+        ctx.report("sizing", raw.ok ? (raw.run?.detail ?? null) : null);
+      },
+    });
+    const r15 = await execScript(m15, size15, { skipSelfClash: true });
+    const sizing15 = reportValue(r15.output!, "sizing") as { zones: readonly { inlet: string; highPressure: boolean }[] };
+    expect(sizing15.zones[0]).toMatchObject({ inlet: "1.5 psi", highPressure: true });
   });
 
   it("fuel-gas-hybrid-pressure: every appliance is downstream of the line regulator, and the model has no check errors", async () => {
