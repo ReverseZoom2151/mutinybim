@@ -90,7 +90,10 @@ UPDATE_GOLDEN=1 npx jest packages/bim-script/__tests__/public-shape.test.ts pack
 Say in the pull request what changed and whether it breaks anything. A
 feature dropped from `serverProtocol()` or `PROTOCOL_FEATURES` fails the
 protocol test, and the rewrite refuses, until the feature is listed in
-`RETIRED_SERVER_FEATURES`.
+`RETIRED_SERVER_FEATURES`. CI also checks the snapshot on the receiving
+branch before the pull request or merge group. This catches a feature that
+vanished from both the code and the proposed snapshot. The first snapshot
+establishes the baseline.
 
 The snapshots do not cover the types the kit's signatures name, the fields of
 each edit command, features a model server adds only when it is configured to
