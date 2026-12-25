@@ -239,6 +239,17 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it("services-in-wall lists the conduit on LP-1-3 a planned opening would cut, and the whole wall's services", async () => {
+    const result = await run("services-in-wall");
+    expect(ofKind(result.model, "opening")).toHaveLength(1);
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["This opening would cut"]).toEqual([expect.objectContaining({ kind: "conduit", carries: "Power", circuits: ["LP-1-3"] })]);
+    const wall = report["Inside the wall, or within 4 in. of it, from the north face"] as { kind: string; circuits: string[] }[];
+    expect(wall.map((i) => i.kind).sort()).toEqual(["conduit", "duct", "electrical_device", "pipe"]);
+    expect(wall.find((i) => i.kind === "electrical_device")?.circuits).toEqual(["LP-1-3"]);
+    expect(String(report.Note)).toMatch(/Confirm on site/);
+  }, 120_000);
+
   it("pocket-and-casing creates a leafless passage and a pocket door on one wall", async () => {
     const result = await run("pocket-and-casing");
     expect(ofKind(result.model, "wall")).toHaveLength(1);

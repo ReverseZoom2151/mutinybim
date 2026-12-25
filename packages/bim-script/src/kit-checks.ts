@@ -76,6 +76,7 @@ import { assertKnownOptions, knownOptionKeys, nearestOf } from "./option-keys";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
 import { ScriptBuildError, comparingResults, onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
+import { servicesIn } from "./services-in";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
@@ -83,6 +84,7 @@ import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } 
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
 
 export type { FloorFinishCoverage, FloorFinishCoverageSpec } from "./floor-finish-coverage";
+export type { ServiceCircuit, ServiceInZone, ServicesInRegion, ServicesInResult, ServicesInSpec } from "./services-in";
 export type { InsulationFitResult, InsulationFitSpec, InsulationPenetrationResult, InsulationPenetrationSpec };
 
 /**
@@ -1342,6 +1344,13 @@ export const checks = {
   },
   /** Compare a saved room or explicit zone with the named finish areas, before any script edits. */
   floorFinishCoverage,
+  /**
+   * What runs inside a wall, behind its face, or in a box: every pipe, duct, conduit, fitting and service part whose body
+   * passes through the zone (or comes within `margin`, default 1 in.), nearest the face first, with its system, what it
+   * carries, its size, its depth from the face and the panel circuit it is on. Give `{ opening }` to list what a planned
+   * wall opening in the same script would cut. Read only, from the model: it never says a circuit is off. Needs `reads: { all: true }`.
+   */
+  servicesIn,
   /** Check a selected insulation proxy against one solid, without inferring material or intent. */
   insulationPenetration(ctx: ScriptContext, spec: InsulationPenetrationSpec): InsulationPenetrationResult {
     return onWorking(ctx, "checks.insulationPenetration", model =>

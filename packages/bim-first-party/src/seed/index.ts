@@ -6,6 +6,8 @@ export { RECORDED_CO2_DAY, RECORDED_CO2_UNITS, SHOWCASE_CO2_RUN } from "./showca
 export { adoptShowcaseTemplate, buildShowcaseTemplate, copyOfShowcase, prepareShowcaseCopies, type ShowcaseTemplate } from "./showcase-copy";
 export { showcaseVehicleType } from "./showcase-site-vehicles";
 export { SHOWCASE_OUTLINE } from "./showcase-outline";
+export { HIDDEN_SERVICES_REGION, HIDDEN_SERVICES_SHEET, HIDDEN_SERVICES_WALL, type HiddenServiceRow } from "./showcase-hidden-services";
+export { RECORDED_HIDDEN_SERVICES } from "./showcase-hidden-services.recorded";
 export { starterOutlineOf, type StarterOutline } from "./starter-outline";
 export { RISER_TAKEOFF_SYSTEM } from "./showcase-duct-riser-takeoffs";
 export { SHOWCASE_CLOSABLE_BRANCH } from "./branch-close-showcase";
