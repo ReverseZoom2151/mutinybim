@@ -3,7 +3,7 @@ import { canonicalJson, commandIssueMessage, commandSchema, elementLevel, execut
 import { ScriptRunError, type ScriptContext } from "./context";
 import { units } from "./define";
 import { parts } from "./kit-parts";
-import { chunkEdits } from "./output";
+import { chunkEdits, type EditStep } from "./output";
 import { markScriptRefusal } from "./refusal";
 import { onWorking, sliceOf } from "./working";
 
@@ -46,6 +46,18 @@ function placement(member: Member, levelId: string, levelElevationMm: number) {
 
   return { type: "place_part" as const, partId: partIdFor(member.id), typeId: typeIdFor(member.id), partType: definition,
     levelId, position, offsetMm, rotationDeg };
+}
+
+/** Run the whole command sequence on a scratch copy of the working model and throw the first refusal. */
+function preflight(model: Parameters<typeof executeCommand>[0], label: string, commands: readonly EditStep[]): void {
+  let trial = model;
+  for (const batch of chunkEdits(label, commands)) {
+    const parsed = commandSchema.safeParse(batch);
+    if (!parsed.success) throw new ScriptRunError(commandIssueMessage(parsed.error, batch));
+    const result = executeCommand(trial, parsed.data, { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" } });
+    if (!result.ok) throw markScriptRefusal(new ScriptRunError(result.error.message), result.error);
+    trial = result.model;
+  }
 }
 
 const placeable = (member: Member) => member.reference.state === "specified" && member.geometry !== null && member.section !== null;
@@ -101,11 +113,11 @@ export function regenerateAssetMembers(
     for (const part of Object.values(model.elements)) if (part.kind === "part") {
       partsByType.set(part.typeId, 1 + (partsByType.get(part.typeId) ?? 0));
     }
-    return bodies.flatMap((member): Command[] => {
+    const staged = bodies.flatMap((member): EditStep[] => {
       const part = must(prior.get(member.id), member.id);
       const next = placement(member, levelId, level.elevationMm);
       const previous = placement(must(old.get(member.id), member.id), levelId, level.elevationMm);
-      const out: Command[] = canonicalJson(next.partType) === canonicalJson(previous.partType) ? []
+      const out: EditStep[] = canonicalJson(next.partType) === canonicalJson(previous.partType) ? []
         : [{ type: "save_part_types", label: `Regenerate ${member.label}`, types: [{ typeId: next.typeId, definition: next.partType }] }];
       const turn = round(((next.rotationDeg - part.rotationDeg) % 360 + 540) % 360 - 180, 6);
       if (turn !== 0) out.push({ type: "rotate_elements", ids: [next.partId], angleDeg: turn });
@@ -121,6 +133,10 @@ export function regenerateAssetMembers(
       regenerated.add(next.partId);
       return out;
     });
+    // A script may catch a refusal and report it. Check the whole sequence before
+    // staging any of it, so a later refused step cannot leave earlier steps applied.
+    preflight(model, "Regenerate asset basis", staged);
+    return staged;
   });
   for (const command of commands) ctx.edit(command);
   return {
@@ -145,14 +161,7 @@ export function placeAssetMembers(ctx: ScriptContext, proof: GeneratedAssetBasis
     const bodies = candidates.map((member) => placement(member, levelId, level.elevationMm));
     // A script may catch a refusal and report it. Keep ctx.edit untouched until
     // the kernel has checked the entire plan, including conflicts between grids.
-    let trial = model;
-    for (const batch of chunkEdits("Place asset basis", [...grids, ...bodies])) {
-      const parsed = commandSchema.safeParse(batch);
-      if (!parsed.success) throw new ScriptRunError(commandIssueMessage(parsed.error, batch));
-      const result = executeCommand(trial, parsed.data, { actorId: "script-runner", actor: { id: "script-runner", name: "Script", kind: "human" } });
-      if (!result.ok) throw markScriptRefusal(new ScriptRunError(result.error.message), result.error);
-      trial = result.model;
-    }
+    preflight(model, "Place asset basis", [...grids, ...bodies]);
     return bodies;
   });
   for (const grid of grids) ctx.edit(grid);

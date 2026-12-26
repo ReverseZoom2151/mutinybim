@@ -122,6 +122,30 @@ describe("regenerating part of a placed asset basis", () => {
     expect(result.model).toBe(model);
   }, 120_000);
 
+  it("stages nothing when a script catches a refusal partway through one member's regeneration", async () => {
+    const prior = basis();
+    const { model } = await place(level(), prior);
+    // A new section stages save_part_types first. Lifting the whole member 101 m then needs a move past
+    // the native 100 m vertical step, which the kernel refuses. Neither step may be left staged.
+    const lifted = { ...prior, revision: "lifted", members: prior.members.map((m) => m.id === "edge"
+      ? { ...m, a: n("x0", "y1", 105.2), b: n("x2", "y1", 105.1), section: { width: 0.18, depth: 0.3 } } : m) };
+    const script = defineScript({
+      kind: "layout", reads: { levels: true, kinds: ["grid", "part", "part_type", "organization"] }, parameters: {},
+      run(ctx) {
+        try {
+          building.placeAssetBasis(ctx, lifted, { level: LEVEL, reviewedSha256: generateAssetBasis(lifted).sha256, previous: prior });
+          ctx.report("outcome", "staged");
+        } catch (error) {
+          ctx.report("outcome", (error as Error).message);
+        }
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], FEATURES), values: {}, scriptHash: `sha256:${"c".repeat(64)}` });
+    if (out.kind !== "edits") throw new Error(`expected edits: ${JSON.stringify(out)}`);
+    expect(out.report?.[0]?.value).not.toBe("staged");
+    expect(out.batches).toEqual([]);
+  }, 120_000);
+
   it("refuses if the previous basis no longer matches the saved geometry", async () => {
     const { model } = await place(level(), basis());
     const changed = apply(model, { type: "move_elements", ids: ["asset-candidate:frame-annex-member-edge"], delta: { x: 25, y: 0 } });
