@@ -93,7 +93,6 @@ import {
   previewGroupAssignment,
   previewWallGapRepair,
   querySurfaceElevation,
-  round,
   resolveLoadTemplate,
   reviewNativeSubsystem,
   reviewNativeSubsystemAssembly,
