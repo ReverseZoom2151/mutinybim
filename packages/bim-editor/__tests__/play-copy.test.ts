@@ -4,12 +4,14 @@
  * building to look at and use, and nothing else that was written in it.
  */
 import { z } from "zod";
-import { avatarOf, canonicalJson, elementsOfKind, elementValues, GLOBAL_LEVEL, partOwnMaterial, playCopy, simulateWalkGame, storedPartTypeDefinitionSchema, updatePlayCopy, usablesOf, walkGameSchema, type BimElement, type ModelState, type PartMaterial, type WalkGame } from "@permitzip/bim-kernel";
+import { AvatarGait, avatarOf, canonicalJson, elementsOfKind, elementValues, GLOBAL_LEVEL, partDrawnSkins, partOwnMaterial, partPoser, type PartTypeDefinition, playCopy, simulateWalkGame, storedPartTypeDefinitionSchema, updatePlayCopy, usablesOf, walkGameSchema, type BimElement, type ModelState, type PartMaterial, type WalkGame } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { liveView, modelSolids, type Solid } from "@permitzip/bim-viewer-3d";
 
 installFirstPartyAddOns();
+
+const hasSkin = ({ model: drawn }: PartTypeDefinition) => drawn?.features.some((f) => f.kind === "skin") ?? false;
 
 let model: ModelState;
 let copy: ReturnType<typeof playCopy>;
@@ -29,6 +31,9 @@ function withMore(from: ModelState): ModelState {
   const [seat] = elementsOfKind(from.elements, "part");
   const type = seat && from.elements[seat.typeId];
   if (!wall || !group || !site || !material || type?.kind !== "part_type") throw new Error("the Showcase lost a wall, a group, its site, its materials or its parts");
+  const animal = elementsOfKind(from.elements, "part_type").find((el) => hasSkin(el.definition) && avatarOf(el.definition));
+  const worn = animal && avatarOf(animal.definition);
+  if (!animal || !worn?.motions || !worn.look) throw new Error("the Showcase lost the avatar whose skin bends");
   const square = [{ x: 0, y: 0 }, { x: 9000, y: 0 }, { x: 9000, y: 9000 }];
   const more = [
     // It says which level it is on by a name no level has.
@@ -43,6 +48,12 @@ function withMore(from: ModelState): ModelState {
     { ...material, id: "painted", entry: { ...material.entry, id: "project.painted", textures: PAINTED } },
     { ...type, id: "painted-type", definition: { ...type.definition, materials: [{ id: "part.seat", name: "Behind the bar", category: "Vinyl", color: "#223344", textures: PAINTED }] } },
     { ...seat, id: "painted-part", typeId: "painted-type" },
+    // One whose poses and small movements say what they are called.
+    { ...animal, id: "named-animal", definition: { ...animal.definition, behaviors: [{
+      ...worn, kind: "avatar",
+      motions: worn.motions.map((motion) => ({ ...motion, poses: motion.poses.map((pose) => ({ ...pose, name: "Limp from the accident" })) })),
+      layers: [{ name: "Shiver", seconds: 1, poses: [{ name: "Cold", values: { [worn.look]: 0 } }, { values: { [worn.look]: 4 } }] }],
+    }] } },
     // Nobody placed one, so a guest gets none of it and the host isn't told of its picture.
     { ...type, id: "unplaced-type", definition: { ...type.definition, materials: [{ id: "part.seat", name: "Spare", color: "#223344", textures: PAINTED }] } },
   ];
@@ -71,9 +82,6 @@ function differences(full: ReadonlyMap<string, string>, own: ReadonlyMap<string,
   return [...new Set([...full.keys(), ...own.keys()])].filter((id) => full.get(id) !== own.get(id)).map((id) => `${of.elements[id]?.kind} ${id}: ${full.get(id)?.slice(0, 160)} | ${own.get(id)?.slice(0, 160)}`);
 }
 
-/** The Civil add-on says what a walk needs of its kinds in a change of its own. Until then guests don't see them. */
-const civil = (of: ModelState) => elementValues(of.elements).filter((el) => (el.kind as string).startsWith("civil.")).map((el) => el.id);
-
 test("a guest's copy draws exactly what the model does, but for files they can't fetch", () => {
   const full = drawn(modelSolids(model));
   const own = drawn(modelSolids(copy.model));
@@ -81,7 +89,7 @@ test("a guest's copy draws exactly what the model does, but for files they can't
     const type = el.kind === "part" ? model.elements[el.typeId] : undefined;
     return type?.kind === "part_type" && ((type.definition.visualAsset && !type.definition.visualAsset.uri.startsWith("data:")) || type.definition.model?.features.some((f) => f.kind === "imported"));
   }).map((el) => el.id));
-  for (const id of [...fromFile, ...civil(model)]) for (const map of [full, own]) map.delete(id);
+  for (const id of fromFile) for (const map of [full, own]) map.delete(id);
   expect(differences(full, own, model)).toEqual([]);
   expect(full.size).toBeGreaterThan(500);
 });
@@ -111,6 +119,24 @@ test("a finish that looks different is seen to be different, and never shares it
   expect(new Set([asMade, ...others].map((one) => one.number)).size).toBe(looks.length + 1);
 });
 
+test("graded ground reaches a guest with every face on its own points, or not at all", () => {
+  const ground = elementValues(model.elements).find((el) => (el.kind as string) === "civil.grading_surface");
+  if (!ground) throw new Error("the Showcase lost its graded ground");
+  const { points, faces } = ground as unknown as { points: { easting: number; northing: number; elevation: number }[]; faces: { a: number; b: number; c: number }[] };
+  const guests = (own: object) => playCopy({ ...model, elements: { [ground.id]: { ...ground, ...own } } } as unknown as ModelState).model.elements[ground.id];
+  const got = guests({}) as unknown as { points: object[]; faces: unknown };
+  expect(got.faces).toEqual(Reflect.get(ground, "faces"));
+  expect(got.points).toEqual(points.map(({ easting, northing, elevation }, i) => ({ id: String(i + 1), easting, northing, elevation })));
+  // A readable triangle may carry other fields a surveyor added. Only its indices belong in the walk.
+  const annotated = guests({ faces: faces.map((face) => ({ ...face, note: "Surveyor only" })) });
+  expect(annotated).toEqual(got);
+  expect(guests({ faces: faces.map((face, i) => i === 0 ? { ...face, a: points.length } : face) })).toBeUndefined();
+  expect(guests({ role: "Surveyor only" })).toBeUndefined();
+  expect(guests({ linearUnit: "Surveyor only" })).toBeUndefined();
+  // Left out, one bad point would move every point after it to another face's corner.
+  expect(guests({ points: points.map((point, i) => (i === 1 ? { ...point, elevation: null } : point)) })).toBeUndefined();
+});
+
 test("a part whose drawing can't be read is counted, never lost in silence", () => {
   const truck = elementsOfKind(model.elements, "part").find((el) => el.id === "showcase-drive-truck");
   const type = truck && model.elements[truck.typeId];
@@ -126,9 +152,7 @@ test("the view a guest starts in shows the same levels", () => {
   const own = copy.model.elements[copy.startViewId ?? ""];
   if (view?.kind !== "view" || own?.kind !== "view") throw new Error("no starting view");
   const shown = (of: ModelState, v: typeof view) => new Set(modelSolids(of, undefined, liveView(of, v).levels ?? undefined).map((s) => s.elementId));
-  const everyone = shown(model, view);
-  for (const id of civil(model)) everyone.delete(id);
-  expect(shown(copy.model, own)).toEqual(everyone);
+  expect(shown(copy.model, own)).toEqual(shown(model, view));
   expect(own.name).toBe("Walk");
   // Nothing asked for and nothing saved for them: what everyone sees who opens the 3D model.
   expect(playCopy({ ...model, elements: { [view.id]: view } } as ModelState).startViewId).toBeNull();
@@ -150,6 +174,25 @@ test("everything people can use works the same", () => {
 test("every character someone can be is in it", () => {
   const people = (of: ModelState) => elementValues(of.elements).filter((el) => el.kind === "part_type" && avatarOf(el.definition)).map((el) => el.id);
   expect(people(copy.model)).toEqual(people(model));
+});
+
+test("skins are drawn, follow and move for a guest as they do for members", () => {
+  const skinned = elementsOfKind(model.elements, "part_type").filter((el) => hasSkin(el.definition));
+  expect(skinned.length).toBeGreaterThan(2);
+  for (const { id, definition } of skinned) {
+    const own = copy.model.elements[id];
+    if (own?.kind !== "part_type") throw new Error(`a guest has no ${id}`);
+    const surfaces = (of: typeof definition) => partDrawnSkins(of, {}, "coarse").map(({ id: skin, bodies, boxes, surface }) => ({ skin, bodies, boxes, ...surface, parts: surface.parts.map(({ indices }) => indices) }));
+    expect(surfaces(definition).length).toBeGreaterThan(0);
+    expect(surfaces(own.definition)).toEqual(surfaces(definition));
+    const strides = (of: typeof definition) => {
+      const worn = avatarOf(of);
+      const gait = worn && new AvatarGait(of, worn);
+      const pose = partPoser(of);
+      return gait && pose && Array.from({ length: 12 }, () => pose(gait.step({ seconds: 0.1, movedMm: 90, crouched: false, airborne: false, reach: 0, lookDeg: 5 })));
+    };
+    expect(strides(own.definition)).toEqual(strides(definition));
+  }
 });
 
 /**
@@ -180,7 +223,7 @@ const SHARED: readonly RegExp[] = [
   // Words people see while walking. The next test says whose.
   /^(?:part|opening)\.mark$/, /^part_type\.definition\.(?:familyName|typeName)$/,
   /\.values\.use\.\w+$/,
-  /^part_type\.definition\.(?:interactions|behaviors|positions)\b/,
+  /^part_type\.definition\.(?:interactions|positions)\b/, /^part_type\.definition\.behaviors\b(?!.*\.(?:poses|layers)\[\]\.name$)/,
   // A part's drawing: its ids, formulas and materials. Its own names are not among them.
   /^part_type\.definition\.(?:category|hosting|geometry\b.*|datumFrames\b.*|visualAsset\.(?:uri|format))$/,
   /^part_type\.definition\.model\.(?!types|symbols)(?!.*\.(?:name|fileId|fileName)$)/,
@@ -342,9 +385,13 @@ const PART_TEXTS = {
   "model.closures[].line": "body",
   "model.closures[].point": "body",
   "model.closures[].solve": "joints[]",
-  "model.features[]": "axis features[] id material name plane profile profiles[] sketch",
+  // A skin follows body IDs. Its patches and spans refer to materials, like a solid does.
+  "model.features[]": "axis features[] follow[] id material name plane profile profiles[] sketch",
   "model.features[].body": "contentHash fileId format",
+  "model.features[].patches[]": "material",
+  "model.features[].patches[].materials[]": "material",
   "model.features[].path": "edges[] sketch",
+  "model.features[].regions[]": "body",
   "model.joints[]": "child id name parent",
   "model.profiles[]": "id name sketch",
   "model.profiles[].holes[]": "edges[]",
@@ -359,6 +406,31 @@ const PART_TEXTS = {
   "model.types[]": "name values{}",
   "visualAsset": "digest uri",
 };
+
+test("a guest keeps a skin's body and material references without its private feature name", () => {
+  const truck = model.elements["showcase-drive-truck"];
+  const type = truck?.kind === "part" ? model.elements[truck.typeId] : undefined;
+  if (!truck || type?.kind !== "part_type" || !type.definition.model) throw new Error("Missing the truck drawing");
+  const drawing = type.definition.model;
+  const at = { x: 0, y: 0, z: 0 };
+  const skin = {
+    kind: "skin", id: "cover", name: "Private workshop name", operation: "join",
+    follow: ["ground"], regions: [{ body: "ground", at, radius: 25 }],
+    patches: [{
+      rings: [{ at, radius: 20 }, { at: { ...at, z: 100 }, radius: 20 }],
+      material: "#112233", materials: [{ material: "#445566", points: [0, 1] }],
+    }],
+  };
+  const definition = { ...type.definition, model: { ...drawing, features: [...drawing.features, skin] } };
+  expect(storedPartTypeDefinitionSchema.safeParse(definition).success).toBe(true);
+  const altered = { ...type, definition } as BimElement;
+  const guest = playCopy({ ...model, elements: { [type.id]: altered, [truck.id]: truck } } as ModelState).model;
+  const kept = guest.elements[type.id];
+  expect(kept?.kind === "part_type" && kept.definition.model?.features).toContainEqual(expect.objectContaining({
+    id: skin.id, name: skin.id, follow: skin.follow, regions: skin.regions, patches: skin.patches,
+  }));
+  expect(JSON.stringify(guest)).not.toContain(skin.name);
+});
 
 test("every text a part's drawing can hold is known here, so a new one is decided about before a guest gets it", () => {
   const found: Record<string, string[]> = {};
@@ -466,11 +538,10 @@ test("only what someone can use keeps its mark, and only who someone can walk as
 });
 
 test("the copy says what it leaves out, and has none of the project's paperwork", () => {
-  // The Civil add-on says what a walk needs of its kinds in a change of its own.
-  expect(Object.keys(copy.leftOut.kinds).filter((kind) => !kind.startsWith("civil."))).toEqual([]);
+  expect(copy.leftOut.kinds).toEqual({});
   expect(copy.leftOut.fileParts).toBeGreaterThan(0);
   const strange = { id: "thing", kind: "acme.thing", version: 1, authoredRev: {}, note: "x" } as unknown as ModelState["elements"][string];
-  expect(playCopy({ ...model, elements: { ...model.elements, thing: strange } }).leftOut.kinds).toEqual({ ...copy.leftOut.kinds, "acme.thing": 1 });
+  expect(playCopy({ ...model, elements: { ...model.elements, thing: strange } }).leftOut.kinds).toEqual({ "acme.thing": 1 });
   expect(new Set(elementValues(copy.model.elements).filter((el) => el.kind === "view").map((el) => el.id))).toEqual(new Set([copy.startViewId]));
   for (const kind of ["sheet", "annotation", "issue", "record", "zone", "drawing"]) expect(elementValues(copy.model.elements).some((el) => (el.kind as string) === kind)).toBe(false);
   expect(copy.model.modelId).toBe("play");
