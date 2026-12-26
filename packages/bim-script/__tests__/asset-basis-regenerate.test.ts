@@ -5,7 +5,7 @@ import {
   type AssetDesignBasis, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
 import { serverProtocol } from "@permitzip/bim-sync";
-import { building, defineScript, runScript, sliceModel } from "../src";
+import { building, defineScript, parts, runScript, sliceModel, units } from "../src";
 
 const LEVEL = "asset-level";
 const FEATURES = [...new Set([...serverProtocol().features, GEOMETRY_SOLID_PROGRAM_2_FEATURE])];
@@ -71,6 +71,14 @@ const native = (model: ModelState, id: string) => {
 };
 
 describe("regenerating part of a placed asset basis", () => {
+  it("retains the exact saved type from the original script part builder", async () => {
+    const { model } = await place(level(), basis());
+    const legacy = parts.part("Asset basis candidate", { category: "generic", type: "Frame post" })
+      .extrude(parts.polygon(([[-100, 0], [100, 0], [100, 4500], [-100, 4500]] as const).map(([x, z]) => [units.mm(x), units.mm(z)])),
+        { on: "side", from: units.mm(-100), to: units.mm(100), id: "candidate" }).build();
+    expect(native(model, "post").definition).toBe(canonicalJson(legacy));
+  });
+
   it("rebuilds only the regraded and swung members under their stable IDs, matching a fresh generation exactly", async () => {
     const first = await place(level(), basis());
     const grids = Object.values(first.model.elements).filter((el) => el.kind === "grid").map((el) => canonicalJson(el));

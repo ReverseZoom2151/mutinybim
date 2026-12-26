@@ -44,6 +44,7 @@ export * from "./partition";
 export * from "./disciplines";
 export * from "./responsibility";
 export * from "./authorship";
+export { assetDatumCommands, planAssetMembers, planAssetRegeneration } from "./coordination/asset-placement";
 export { compareAssetBases, generateAssetBasis, type AssetDesignBasis, type GeneratedAssetBasis } from "./coordination/asset-basis";
 export * from "./coordination/project-intake";
 export * from "./coordination/blocking-inputs";
