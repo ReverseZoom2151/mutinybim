@@ -8,7 +8,7 @@
  * Fails on main: the IFC target takes the whole model only, so every `elements` scope is refused.
  */
 import { IFC_CHOSEN_SAMPLES, createShowcaseDemoModel, showcaseIfcChosenRows } from "@permitzip/bim-first-party/seed";
-import { activeClassRegistry, asElementId, withPackClasses, type BimElement, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
+import { activeClassRegistry, asElementId, typicalOfGroup, withPackClasses, type BimElement, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
 import { ExportTargetError, exportTo } from "@permitzip/bim-kernel/formats";
 import { IFC_EXPORT_TARGET, danglingReferences, entityCounts, exportIfc, exportIfcSelection, readIfcSource, readStep, rootedEntities } from "../src";
 
@@ -175,6 +175,55 @@ describe("whole-model identity in chosen exports", () => {
     expect(rootedEntities(part).filter(e => e.type === "IFCSLAB").map(e => e.globalId)).toEqual([generated]);
     expect(() => chosen([second.id], on)).toThrow(ExportTargetError);
   });
+
+  const typesById = (text: string) => new Map(rootedEntities(readStep(text)).map((e) => [e.globalId, e.type]));
+  /** Every rooted object of a chosen file but its relationships must be the same object in the full file. */
+  const sameAsFull = (text: string, whole: ReadonlyMap<string, string>) => {
+    return rootedEntities(readStep(text))
+      .filter((e) => !e.type.startsWith("IFCREL") && e.type !== "IFCPROJECT" && whole.get(e.globalId) !== e.type)
+      .map((e) => `${e.type} ${e.globalId}`);
+  };
+  const selectable = (on: ModelState) => Object.values(on.elements)
+    .filter((e) => (e.kind === "slab" || e.kind === "run_segment") && !typicalOfGroup(on.elements, e.groupId))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+
+  it("gives every Showcase slab and run segment, chosen together, the IDs a full export gives", () => {
+    const pieces = selectable(model).filter((e) => full.report.globalIds[e.id]);
+    expect(pieces.length).toBeGreaterThan(100);
+    const text = decode(chosen(pieces.map((e) => e.id)).bytes);
+    expect(sameAsFull(text, typesById(full.text))).toEqual([]);
+    const products = new Set(rootedEntities(readStep(text)).map((e) => e.globalId));
+    expect(pieces.filter((e) => !products.has(full.report.globalIds[e.id]!)).map((e) => e.id)).toEqual([]);
+  }, 240_000);
+
+  it("matches a full export for each piece when imported IDs collide, in either order, and a claimant fails", () => {
+    const pieces = selectable(model).filter((e) => e.kind === "slab").slice(0, 12);
+    const generated = full.report.globalIds;
+    const shared = "0YvctVUKr0kugbFTf53O9L";
+    const elements: Record<string, BimElement> = { ...model.elements };
+    const set = (el: BimElement, patch: Record<string, unknown>) => { elements[el.id] = { ...elements[el.id], ...patch } as BimElement; };
+    // Four slabs share one imported ID; the first of them can't be drawn, so the full writer drops it.
+    for (const el of pieces.slice(0, 4)) set(el, { provenance: { ifcGlobalId: shared } });
+    set(pieces[0]!, { outline: [{ x: Infinity, y: 0 }, ...(pieces[0] as { outline: readonly unknown[] }).outline] });
+    // A slab claims the generated ID of a slab sorting after it, and another of one sorting before it.
+    set(pieces[5]!, { provenance: { ifcGlobalId: generated[pieces[9]!.id] } });
+    set(pieces[11]!, { provenance: { ifcGlobalId: generated[pieces[6]!.id] } });
+    const on: ModelState = { ...model, elements };
+    const whole = exportIfc({ model: on, project, timeStamp: TIME_STAMP });
+    const wholeTypes = typesById(whole.text);
+    expect(whole.report.globalIds[pieces[0]!.id]).toBeUndefined();
+    for (const el of pieces) {
+      const want = whole.report.globalIds[el.id];
+      if (!want) {
+        expect(() => chosen([el.id], on)).toThrow(ExportTargetError);
+        continue;
+      }
+      const text = decode(chosen([el.id], on).bytes);
+      expect(sameAsFull(text, wholeTypes)).toEqual([]);
+      // Written once, under the full file's ID and entity (a site surface slab is an IfcGeographicElement).
+      expect(rootedEntities(readStep(text)).filter((e) => e.globalId === want).map((e) => e.type)).toEqual([wholeTypes.get(want)]);
+    }
+  }, 240_000);
 
   it("releases an imported ID when the first claimant fails and is skipped", () => {
     const { first, second, level } = twoSlabs();
