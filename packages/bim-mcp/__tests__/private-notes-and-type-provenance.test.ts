@@ -9,6 +9,8 @@
  *    part of that type is governed by an active decision, unless the
  *    decision is superseded in the same run.
  */
+import { RUNNER_CONTRACT } from "@permitzip/bim-script";
+import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { elementsOfKind, storybookIndex } from "@permitzip/bim-kernel";
@@ -52,6 +54,14 @@ ${body}
 
 const freshShowcase = withShowcaseFixture();
 
+// Compile the production runner once. Each script still gets a separate capped
+// process, and each case keeps its own host, model, previews and note policy.
+const runner = new LocalScriptRunner({ repoRoot: process.cwd(), limits: RUNNER_CONTRACT });
+beforeAll(async () => {
+  expect(await runner.availability()).toMatchObject({ ok: true });
+});
+afterAll(() => runner.dispose());
+
 async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {}) {
   const showcase = freshShowcase();
   // The summary only lists the first eight decisions. Model-wide codes can push
@@ -62,7 +72,7 @@ async function openShowcase(opts: { readonly includePrivateNotes?: boolean } = {
   const noted = { ...record, determination: { ...record.determination, privateNote: SUMMARY_PRIVATE } };
   const models = startInMemoryModelServer();
   await models.seed({ ...showcase, elements: { ...showcase.elements, [record.id]: noted } });
-  const host = createLocalHost({ server: models, repoRoot: process.cwd(), approve: "auto", ...(opts.includePrivateNotes ? { includePrivateNotes: true } : {}) });
+  const host = createLocalHost({ runner, server: models, repoRoot: process.cwd(), approve: "auto", ...(opts.includePrivateNotes ? { includePrivateNotes: true } : {}) });
   const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "private-notes-test", version: "1.0.0" });
@@ -174,6 +184,57 @@ describe("#275 private notes and strict provenance through the core tools", () =
     }
   });
 
+  it("refuses a type edit on a governed part under strict provenance and leaves the model untouched", async () => {
+    const env = await openShowcase();
+    try {
+      const before = await env.models.head(env.modelId);
+      const rp1 = before?.elements["rp-1"];
+      const typeId = rp1?.kind === "part" ? rp1.typeId : "";
+      expect(typeId).not.toBe("");
+
+      const { body: stopped } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    ctx.edit({ type: "set_parameters", id: "rp-1", scope: "type", values: { pump_rated_gpm: 3, pump_rated_head_ft: 15 } });
+    ctx.note({ publicNote: "RP-1 rated duty set to 3 GPM at 15 ft head." });`),
+      });
+      expect(stopped.status).toBe("stopped");
+      const blocking = stopped.blocking_decisions as Array<{ id: string; subjectId: string }>;
+      expect(blocking.some((d) => d.id === "det-dhwr-basis" && d.subjectId === "rp-1")).toBe(true);
+      expect((await env.models.head(env.modelId))?.revision).toBe(before?.revision);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("lands the governed type edit only when its decision is superseded in the same script", async () => {
+    const env = await openShowcase();
+    try {
+      const before = await env.models.head(env.modelId);
+      const rp1 = before?.elements["rp-1"];
+      const typeId = rp1?.kind === "part" ? rp1.typeId : "";
+      expect(typeId).not.toBe("");
+      const active = before?.elements["det-dhwr-basis"];
+      expect(active?.kind === "determination" ? active.determination.status : undefined).toBe("recorded");
+
+      const { body: run } = await callJson(env.client, "bim_run_script", {
+        model_id: env.modelId,
+        script: layoutScript(`    ctx.decisions.supersede({ determinationId: "det-dhwr-basis", value: "3 GPM @ 15 ft HD (Inline Bronze RP-1)", reasoning: "Loop re-balanced.", publicNote: "RP-1 re-rated to 3 GPM at 15 ft head.", decidedBy: "K. Engineer, PE" });
+    ctx.edit({ type: "set_parameters", id: "rp-1", scope: "type", values: { pump_rated_gpm: 3, pump_rated_head_ft: 15 } });
+    ctx.label("Re-rate RP-1");`),
+      });
+      expect(run.status).toBe("previewed");
+      const { body: applied } = await callJson(env.client, "bim_apply_output", (run.apply_with as { args: JsonObject }).args);
+      expect(applied.status).toBe("saved");
+      const after = await env.models.head(env.modelId);
+      const type = after?.elements[typeId];
+      expect(type?.kind === "part_type" ? type.definition.typeValues.pump_rated_gpm : undefined).toBe(3);
+      const basis = after?.elements["det-dhwr-basis"];
+      expect(basis?.kind === "determination" ? basis.determination.status : undefined).toBe("superseded");
+    } finally {
+      await env.close();
+    }
+  });
+
   it("SH-25: a shared-only script drafts from the outside view even where the host would give it private notes", async () => {
     const env = await openShowcase({ includePrivateNotes: true });
     try {
@@ -214,42 +275,6 @@ describe("#275 private notes and strict provenance through the core tools", () =
       const reports = run.report as Array<{ label: string; value: unknown }>;
       expect(Number(reports.find((r) => r.label === "Private notes this draft could not see")?.value)).toBeGreaterThan(0);
       expect(reports.find((r) => r.label === "Private notes in the draft")?.value).toBe(0);
-    } finally {
-      await env.close();
-    }
-  });
-
-  it("refuses a type edit on a governed part under strict provenance, and lands it with a supersede", async () => {
-    const env = await openShowcase();
-    try {
-      const before = await env.models.head(env.modelId);
-      const rp1 = before?.elements["rp-1"];
-      const typeId = rp1?.kind === "part" ? rp1.typeId : "";
-      expect(typeId).not.toBe("");
-
-      const { body: stopped } = await callJson(env.client, "bim_run_script", {
-        model_id: env.modelId,
-        script: layoutScript(`    ctx.edit({ type: "set_parameters", id: "rp-1", scope: "type", values: { pump_rated_gpm: 3, pump_rated_head_ft: 15 } });
-    ctx.note({ publicNote: "RP-1 rated duty set to 3 GPM at 15 ft head." });`),
-      });
-      expect(stopped.status).toBe("stopped");
-      const blocking = stopped.blocking_decisions as Array<{ id: string; subjectId: string }>;
-      expect(blocking.some((d) => d.id === "det-dhwr-basis" && d.subjectId === "rp-1")).toBe(true);
-
-      const { body: run } = await callJson(env.client, "bim_run_script", {
-        model_id: env.modelId,
-        script: layoutScript(`    ctx.decisions.supersede({ determinationId: "det-dhwr-basis", value: "3 GPM @ 15 ft HD (Inline Bronze RP-1)", reasoning: "Loop re-balanced.", publicNote: "RP-1 re-rated to 3 GPM at 15 ft head.", decidedBy: "K. Engineer, PE" });
-    ctx.edit({ type: "set_parameters", id: "rp-1", scope: "type", values: { pump_rated_gpm: 3, pump_rated_head_ft: 15 } });
-    ctx.label("Re-rate RP-1");`),
-      });
-      expect(run.status).toBe("previewed");
-      const { body: applied } = await callJson(env.client, "bim_apply_output", (run.apply_with as { args: JsonObject }).args);
-      expect(applied.status).toBe("saved");
-      const after = await env.models.head(env.modelId);
-      const type = after?.elements[typeId];
-      expect(type?.kind === "part_type" ? type.definition.typeValues.pump_rated_gpm : undefined).toBe(3);
-      const basis = after?.elements["det-dhwr-basis"];
-      expect(basis?.kind === "determination" ? basis.determination.status : undefined).toBe("superseded");
     } finally {
       await env.close();
     }
