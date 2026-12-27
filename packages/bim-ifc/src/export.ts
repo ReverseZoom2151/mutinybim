@@ -143,9 +143,10 @@ import { derivedIfcGuid, ifcGuidToUuid, isIfcGuid, isUuid, projectNamespace, rel
 import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 import { putFittingMake } from "./fitting-params";
 import { putParameterKey } from "./parameter-keys";
+import { baseQuantities } from "./base-quantities";
 import { CONNECTOR_KIND, CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, keptSetWithoutSizes, keptValuesLeftOut, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
-import { ownAttributes, predefinedTypes, statedEnumMembers, turnedOperation, type StatedEnumAttribute } from "./schema-ifc4x3";
+import { isElementEntity, isFeatureElementEntity, ownAttributes, predefinedTypes, statedEnumMembers, turnedOperation, type StatedEnumAttribute } from "./schema-ifc4x3";
 import { str255 } from "./labels";
 import { IFC4_ARCHITECTURE_SCHEMA, Ifc4ArchitectureRefusal, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
@@ -205,8 +206,14 @@ export interface IfcExportCounts {
   readonly zones: number;
   readonly systems: number;
   readonly circuits: number;
-  /** Building elements (not spaces, zones, systems or ports). */
+  /**
+   * Every IfcElement in the file except feature elements (openings, voids) and the typical-layout assemblies counted in
+   * `assemblies`: model records and the parts written for them alike (a roof's body slab, a stair's flights, a run's
+   * insulation covering). Spaces, zones, systems and ports are not elements.
+   */
   readonly elements: number;
+  /** Every IfcOpeningElement: openings nothing fills, written as the hole, and the voids behind doors and windows. */
+  readonly openings: number;
   readonly planned: number;
   readonly ports: number;
   readonly types: number;
@@ -218,7 +225,7 @@ export interface IfcExportCounts {
 export interface IfcExportReport<Schema extends string = typeof IFC_SCHEMA> {
   readonly schema: Schema;
   readonly counts: IfcExportCounts;
-  /** Building elements by IFC entity. */
+  /** What the file holds by IFC entity: elements, their parts and openings, grids, annotations and the relationships the model's rows ask for. */
   readonly byEntity: Readonly<Record<string, number>>;
   /** Records not written as building elements (drawings, views, types, decisions, intents, kinds no row names), by kind. */
   readonly skipped: Readonly<Record<string, number>>;
@@ -973,7 +980,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const els = model.elements;
   const skipped: Record<string, number> = {};
   const byEntity: Record<string, number> = {};
-  const counts = { storeys: 0, spaces: 0, zones: 0, systems: 0, circuits: 0, elements: 0, planned: 0, ports: 0, types: 0, assemblies: 0, propertySets: 0, quantitySets: 0 };
+  const counts = { storeys: 0, spaces: 0, zones: 0, systems: 0, circuits: 0, elements: 0, openings: 0, planned: 0, ports: 0, types: 0, assemblies: 0, propertySets: 0, quantitySets: 0 };
 
   // ---------------------------------------------------------------- one record at a time
   // A store can hold a record no command would write (an older file, a script, a peer on another release). Each
@@ -1225,9 +1232,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // after an edit they describe a shape it no longer has. The IFC4 architecture profile writes the model's own
     // fields only, so it leaves them all out.
     const kept = element ? keptSetsOf(element, els) : [];
+    // Decide once per occurrence whether the imported measurements still apply.
+    // The IFC4 architecture profile has no area or volume quantities.
+    const current = element && kept.length > 0 && schema !== IFC4_ARCHITECTURE_SCHEMA && keptSetsCurrent(element, els);
+    if (element && entity && schema !== IFC4_ARCHITECTURE_SCHEMA) baseQuantities(bag, els, element, entity, current ? kept : [], warn);
     if (element && kept.length > 0 && schema === IFC4_ARCHITECTURE_SCHEMA) keptSetsOutOfProfile += kept.length;
     else if (element && kept.length > 0) {
-      const current = keptSetsCurrent(element, els);
       const sizes: string[] = [];
       for (const set of kept) {
         if (current) bag.keep(set);
@@ -1495,7 +1505,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         : [str(guid), $, opt(name), $, opt(cls.objectType), placement ?? $, body ?? $, tag === null ? $ : str255(tag), ...tail];
     const ref = g.add(cls.entity.toUpperCase(), attrs);
     tally(cls.entity);
-    counts.elements++;
+    // An opening written as the hole itself is a feature element, not an element: it counts with the openings.
+    if (cls.entity === "IfcOpeningElement") counts.openings++;
+    else if (!isFeatureElementEntity(cls.entity)) counts.elements++;
     let missingClass: string | null = null;
     if (cls.entity === PROXY && cls.classId === BUILDING_FALLBACK_CLASS_ID && "classId" in el && el.classId && !registry.getClass(el.classId)) {
       missingClass = el.classId;
@@ -1767,7 +1779,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       if (!plane.tilt) layerPlace = flatLayerPlace(0);
       // The body is the slab's own prism. Turned-down edges hang below it and aren't in the file; the slab itself is unchanged.
       const turned = readSlabEdgeThickenings(el).resolved.length;
-      if (turned > 0) warn(`${el.id}: its ${turned} turned-down edge${turned === 1 ? "" : "s"} below the slab (concrete the model measures) ${turned === 1 ? "is" : "are"} not in the file; the slab is written at its stated thickness`);
+      if (turned > 0) warn(`${el.id}: its ${turned} turned-down edge${turned === 1 ? "" : "s"} below the slab (concrete the model measures) ${turned === 1 ? "is" : "are"} not drawn in the file; the slab is written at its stated thickness. A calculated NetVolume quantity counts them when included`);
     } else if (el.kind === "opening") {
       // Turned with its host and boxed through it, from its sill to its head, so a reader sees the door's own shape.
       const hostEl = els[el.hostId];
@@ -2481,6 +2493,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         }
         synthetic.set(o.key, { ref, guid });
         tally(o.entity);
+        // A part (a roof's body slab, a stair's flight) is an element of the file like its owner; a void is an opening.
+        if (o.entity === "IfcOpeningElement") counts.openings++;
+        else if (isElementEntity(o.entity) && !isFeatureElementEntity(o.entity)) counts.elements++;
       }
       for (const r of out.relations) {
         const relating = endOf(r.relating);
@@ -2646,6 +2661,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     }
     g.add("IFCRELDEFINESBYTYPE", [str(guids.rel("IfcRelDefinesByType", [typeGuid])), $, $, $, list(instances), assemblyType]);
     counts.assemblies += instances.length;
+    for (let i = 0; i < instances.length; i++) tally("IfcElementAssembly");
     for (const inst of instances) containIn(t.levelId, null, inst);
   };
   for (const [groupId, t] of [...typicalMembers].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {

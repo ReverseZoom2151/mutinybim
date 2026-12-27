@@ -103,6 +103,7 @@ export const IFC_EXPORT_TARGET: ExportTargetDef<IfcTargetOutput> = {
       summary: `${summary}${result.report.warnings.length > 0 ? `; ${result.report.warnings.length} things to look at` : ""}`,
       warnings: result.report.warnings,
       counts: { ...c },
+      byEntity: { ...result.report.byEntity },
       skipped: skippedKinds(result.report.skipped),
       report: result.report,
       ...(result.report.recordEvidence ? { recordEvidence: result.report.recordEvidence } : {}),
