@@ -41,7 +41,7 @@ export function showcaseSharedOnlySheet(m: ModelState): Command[] {
         { runs: [{ text: "WHAT THE SHARED VIEW LEAVES OUT", bold: true }] },
         { runs: [{ text: `${notes}. A script that reads the decisions can count them with documents.audienceWithheld. It never sees their text.` }] },
         { runs: [{ text: "" }] },
-        { runs: [{ text: "Run the shared-only-draft example to draft for an outside reader. Its report lists each decision's public note and the number of private notes it could not see." }] },
+        { runs: [{ text: "Run the shared-only-draft example to draft for an outside reader. Its report lists public notes by page. For the next page pass next as start. The private-note count covers all decisions." }] },
       ],
     },
   ];
