@@ -104,7 +104,7 @@ export default defineScript({
 
 ## ctx.model.linkedModels
 
-Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. On an open proposal in MutinyBIM Web, made from Main or from another open proposal, reads.linked reads the linked models Main registers, for edits and reports alike (example branch-linked-register). The preview returns linked_revisions, apply_with.args carries them, and bim_apply_output refuses and names the current revisions once a link, version or placement changes. Requires edit access to the copy and current Main access. To pin a run to one registration, collect every host revision on Main (example branch-ifc-revisions) and supply that complete array in reads.linkedRevisions on the copy. documents.renderSheet proofs and sheet PDF exports on a copy need those pins. Run other exports separately. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.
+Compact summaries of every linked IFC/architectural reference model attached by the host or referenced by the model's levels/views (`id`, `name`, `format`, `source`, `revision?`, `elementCount`, `wallCount`, `openingCount`, `spaceCount`, `levelCount`). Calling `ctx.model.linkedModels()` automatically hydrates linked sources. On an open proposal in MutinyBIM Web, made from Main or from another open proposal, reads.linked reads the linked models Main registers, for edits and reports alike (example branch-linked-register). The preview returns linked_revisions, apply_with.args carries them, and bim_apply_output refuses and names the current revisions once a link, version or placement changes. Requires edit access to the copy and current Main access. To pin a run to one registration, collect every host revision on Main (example branch-ifc-revisions) and supply that complete array in reads.linkedRevisions on the copy. Sheet pictures and sheet PDFs on the copy draw Main's linked plans without pins. With pins they draw only that registration. Run other exports of a pinned run separately. Use reads.all and checks.clashes(ctx, { scope: 'all', includeLinked: true }) to check saved copy geometry against those bounds.
 
 ```ts
 model.linkedModels(): readonly LinkedModelSummary[]
@@ -529,7 +529,7 @@ export default defineScript({
 
 ## ctx.edit
 
-One kernel command, applied at once to the script's working copy (later steps see it). Every command a person or the agent can send is accepted; bim_script_reference({ command }) shows a command's fields. In `set_element_placement`, `holes` replaces the whole list, so a script that sends only its own hole closes the others: add one with building.roofOpening or building.floorOpening.
+One kernel command, applied at once to the script's working copy (later steps see it). Every command a person or the agent can send is accepted; bim_script_reference({ command }) shows a command's fields. In `set_element_placement`, `holes` replaces the whole list, so a script that sends only its own hole closes the others: add one with building.roofOpening or building.floorOpening, close one with building.removeOpening.
 
 ```ts
 edit(command: EditCommand): void
@@ -783,7 +783,7 @@ export default defineScript({
 
 ## ctx.export
 
-Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). A read-only script can export the current saved revision directly. A script that changes the model or saves part types previews an `export_manifest`. Links or paths appear in `exported_files` only after explicit approval and the changes are saved. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`. The mesh writer reports effective coordinates, exact counts, and sampled IDs in `metadata.mesh_manifest`; the IFC writer, the kinds it left out with why in `metadata.skipped`, and for `recordEvidenceIds` (1–32 exact native IDs, full IFC only) each ID's emitted GlobalId or the reason it has none in `metadata.record_evidence`. `documents.exportModel` resolves level names and part marks.
+Queues up to 6 file exports (GLB, OBJ, STL, IFC, or registered format). A read-only script can export the current saved revision directly. A script that changes the model or saves part types previews an `export_manifest`. Links or paths appear in `exported_files` only after explicit approval and the changes are saved. Send `Authorization: Bearer` only to a GLB/IFC `download_url` on the tool server's origin when marked `download_auth`. The mesh writer reports effective coordinates, exact counts, and sampled IDs in `metadata.mesh_manifest`; the IFC writer, the kinds it left out with why in `metadata.skipped`, and for `recordEvidenceIds` (1–32 exact native IDs, full or selected IFC only) each ID's emitted GlobalId or the reason it has none in `metadata.record_evidence`. `documents.exportModel` resolves level names and part marks.
 
 ```ts
 export(request: ScriptExportRequest): void

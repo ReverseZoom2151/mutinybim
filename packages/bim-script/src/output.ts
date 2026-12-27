@@ -287,6 +287,11 @@ const exportScopeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("view"), viewId: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("sheet"), sheetId: z.string().min(1).max(200) }).strict(),
 ]);
+export const RECORD_EVIDENCE_SCOPE_ERROR = "Record evidence applies only to a full IFC export or an IFC element selection.";
+export function acceptsRecordEvidence(target: string, scope: string): boolean {
+  return target === "ifc" && (scope === "model" || scope === "elements");
+}
+
 const exportRequestSchema = z
   .object({
     target: z.string().trim().min(1).max(80),
@@ -312,8 +317,8 @@ const exportRequestSchema = z
     render: presentationRenderSchema.optional(),
   })
   .strict()
-  .refine((r) => r.recordEvidenceIds === undefined || (r.target === "ifc" && r.scope.kind === "model"), {
-    message: "Record evidence applies only to a full IFC export.", path: ["recordEvidenceIds"],
+  .refine((r) => r.recordEvidenceIds === undefined || acceptsRecordEvidence(r.target, r.scope.kind), {
+    message: RECORD_EVIDENCE_SCOPE_ERROR, path: ["recordEvidenceIds"],
   });
 const exportsSchema = z.array(exportRequestSchema).max(MAX_SCRIPT_EXPORTS).superRefine((requests, ctx) => {
   const issue = pdfExportIssue(requests);

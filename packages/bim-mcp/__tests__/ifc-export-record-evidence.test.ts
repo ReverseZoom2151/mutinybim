@@ -29,6 +29,7 @@ const points = [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 3200 }, { x: 0,
 
 function fixture(): ModelState {
   const m = twoLevels(modelId);
+  m.ok({ type: "create_element", elementId: "slab-a", kind: "slab", levelId: "L1", placement: { kind: "area", outline: points }, size: { thicknessMm: 200 } });
   m.ok({ type: "create_element", elementId: "wall-a", kind: "wall", levelId: "L1", placement: { kind: "line", start: points[0]!, end: points[1]! } });
   m.ok({ type: "create_element", elementId: "grid-a", kind: "grid", levelId: "L1", label: "A", placement: { kind: "line", start: points[0]!, end: points[1]! } });
   m.ok({ type: "create_element", elementId: "grid-1", kind: "grid", levelId: "L1", label: "1", placement: { kind: "line", start: points[0]!, end: points[3]! } });
@@ -139,6 +140,27 @@ describe("saved IFC native record evidence", () => {
       const globalId = checkPacket(file.metadata.record_evidence, c.model);
       readBack(bytes.toString("utf8"), globalId);
       expect(await c.models.head(modelId)).toEqual(before);
+    } finally { await c.clean(); }
+  });
+
+  test("reports only the emitted IDs of an IFC selection and keeps private records invisible", async () => {
+    const c = await connect();
+    try {
+      const result = await c.call(script('documents.exportModel(ctx, { format: "ifc", scope: { elements: ["slab-a"] }, recordEvidenceIds: ["slab-a", "wall-a", "private-decision", "absent"] });'));
+      expect(result).toMatchObject({ status: "reported", nothing_changed: true });
+      const file = result.exported_files[0];
+      const rows = file.metadata.record_evidence.rows;
+      expect(rows).toMatchObject([
+        { id: "slab-a", state: "checked", globalId: expect.any(String) },
+        { id: "wall-a", state: "not_checked", reason: expect.stringContaining("outside") },
+        { id: "private-decision", state: "not_found" },
+        { id: "absent", state: "not_found" },
+      ]);
+      expect(rows[2]).toEqual({ ...rows[3], id: "private-decision" });
+      const step = readStep(await readFile(file.file_path, "utf8"));
+      const entities = [...step.entities.values()];
+      expect(entities.some((e) => e.type === "IFCWALL")).toBe(false);
+      expect(entities.filter((e) => e.type === "IFCSLAB").map((e) => e.args[0])).toEqual([{ kind: "string", value: rows[0].globalId }]);
     } finally { await c.clean(); }
   });
 
