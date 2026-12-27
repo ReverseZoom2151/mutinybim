@@ -5,6 +5,7 @@ import { lockedRefusal } from "../elements/lock";
 import { round, roundVec } from "../geometry";
 import { lockRefusal } from "../organization/rules";
 import { partDefinition } from "../parts";
+import { elementsOfKind } from "../store";
 import { elementLevel } from "../surfaces/faces";
 import type { ModelState } from "../types";
 import { compareGeneratedAssetBases, type GeneratedAssetBasis } from "./asset-basis";
@@ -145,9 +146,14 @@ export function planAssetRegeneration(
       throw new Error(`Saved datum line ${row.id} no longer matches the previous basis. Review the current datum before regenerating.`);
     }
   }
-  const partsByType = new Map<string, number>();
-  for (const part of Object.values(model.elements)) if (part.kind === "part") {
-    partsByType.set(part.typeId, 1 + (partsByType.get(part.typeId) ?? 0));
+  // Only a regenerated body can reach another instance. Use the model's part
+  // index once for the batch and retain counts only for the candidate types.
+  const partsByType = new Map(bodies.map((member) => [typeIdFor(member.id), 0]));
+  if (partsByType.size > 0) {
+    for (const part of elementsOfKind(model.elements, "part")) {
+      const count = partsByType.get(part.typeId);
+      if (count !== undefined) partsByType.set(part.typeId, count + 1);
+    }
   }
   const staged = bodies.flatMap((member): EditStep[] => {
     const part = must(prior.get(member.id), member.id);
