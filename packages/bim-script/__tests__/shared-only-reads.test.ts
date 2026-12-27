@@ -34,6 +34,18 @@ describe("reads: { sharedOnly: true }", () => {
     await expect(runScript(script, { slice: inside, values: {}, scriptHash: "shared-only-inside" }))
       .rejects.toThrow("drafts from the shared view only (reads: { sharedOnly: true }), but its model slice included private notes. Nothing was run.");
   });
+  test("a shared-only read narrows the full slice even between two privileged reads on the same host", () => {
+    const options = { includePrivateNotes: true };
+    const privileged = () => sliceModel(model, { kinds }, [], [], {}, options).elements["det-rpz-selection"];
+    const before = privileged();
+    const outside = sliceModel(model, { all: true, sharedOnly: true }, [], [], {}, options);
+    expect(outside.includePrivateNotes).toBeUndefined();
+    expect(outside.elements["det-rpz-selection"]).not.toHaveProperty("determination.privateNote");
+    expect(outside.audienceWithheld?.outside.notes).toBeGreaterThan(0);
+    expect(before).toHaveProperty("determination.privateNote", expect.stringContaining("Internal QA"));
+    expect(privileged()).toEqual(before);
+  });
+
   test("still strips stored notes if a host supplies private fields without declaring a private slice", async () => {
     const inside = sliceModel(model, { kinds }, [], [], {}, { includePrivateNotes: true });
     expect(JSON.stringify(inside)).toContain("privateNote");
@@ -51,7 +63,9 @@ describe("reads: { sharedOnly: true }", () => {
     expect(JSON.stringify(report)).not.toContain("Internal QA");
     expect(report["Private notes this draft could not see"]).toBe(decisionNotes().notes);
     expect(report["Private notes in the draft"]).toBe(0);
-    await expect(runScript(example, { slice: sliceModel(model, reads, [], [], {}, { includePrivateNotes: true }), values: {}, scriptHash: "shared-only-draft" }))
+    // A host that ignores the declaration and sends a privileged slice is still refused.
+    const privateSlice = sliceModel(model, { ...reads, sharedOnly: false }, [], [], {}, { includePrivateNotes: true });
+    await expect(runScript(example, { slice: privateSlice, values: {}, scriptHash: "shared-only-draft" }))
       .rejects.toThrow("Nothing was run.");
   });
 
