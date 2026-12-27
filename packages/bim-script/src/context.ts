@@ -62,6 +62,7 @@ import {
   MAX_SCRIPT_EXPORTS,
   acceptsRecordEvidence,
   RECORD_EVIDENCE_SCOPE_ERROR,
+  cadZipIssue,
   MAX_SCRIPT_LAYOUT_POINTS,
   pdfExportIssue,
   MAX_SCRIPT_RENDERS,
@@ -905,6 +906,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const render = parsed?.data;
       const issue = renderExportIssue({ target, scope: cleanScope, ...(render ? { render } : {}) }, exportsList.filter((r) => r.render).length);
       if (issue) throw new ScriptRunError(issue);
+      const zipIssue = cadZipIssue({ ...request, target });
+      if (zipIssue) throw new ScriptRunError(zipIssue.message);
       if (request.points !== undefined) {
         const pts = request.points;
         if (!isReadonlyArray(pts) || pts.length === 0 || pts.length > MAX_SCRIPT_LAYOUT_POINTS) {
@@ -939,6 +942,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.upAxis !== undefined ? { upAxis: request.upAxis } : {}),
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
+        ...(request.zip === true ? { zip: true } : {}),
         ...(request.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: request.indoorRelativeHumidity } : {}),
         ...(request.points !== undefined ? { points: request.points.map(({ name, code, x, y, z }) => ({ name, code, x, y, z })) } : {}),
         ...(request.columns !== undefined ? { columns: request.columns } : {}),
