@@ -112,6 +112,25 @@ describe("whole-model identity in chosen exports", () => {
     });
   });
 
+  it("keeps the selected bridge part without rejecting overrides for another valid level", () => {
+    const { first, level } = twoSlabs();
+    const other = { ...level, id: asElementId("other"), elevationMm: level.elevationMm + 5000 };
+    const opts = {
+      model: { ...model, connections: [], elements: { [level.id]: level, other, first } },
+      project, timeStamp: TIME_STAMP,
+      facility: { kind: "bridge" as const, parts: [
+        { levelId: level.id, predefinedType: "SUPERSTRUCTURE" },
+        { levelId: other.id, predefinedType: "SUBSTRUCTURE" },
+      ] },
+    };
+    const chosenFile = readStep(exportIfcSelection(opts, [level, first]).text);
+    expect(danglingReferences(chosenFile)).toEqual([]);
+    const parts = rootedEntities(chosenFile).filter((e) => e.type === "IFCBRIDGEPART");
+    expect(parts.map((e) => e.globalId)).toEqual([exportIfc(opts).report.globalIds[level.id]]);
+    expect(chosenFile.entities.get(parts[0]?.id ?? -1)?.args.slice(9)).toEqual([{ kind: "enum", value: "LATERAL" }, { kind: "enum", value: "SUPERSTRUCTURE" }]);
+    expect(() => exportIfcSelection({ ...opts, facility: { kind: "bridge", parts: [{ levelId: "missing" }] } }, [level, first])).toThrow(/Unknown facility level/);
+  });
+
   it("keeps the ROOF type GlobalId when a FLOOR of the same type sorts first", () => {
     const { first, second, type, level } = twoSlabs();
     const registry = withPackClasses(activeClassRegistry(), [

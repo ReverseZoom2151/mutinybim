@@ -64,7 +64,12 @@ export function showcaseIfcChosenSheet(): Command[] {
       },
     },
     // Both buildings on Level 1, so a reader sees what each file leaves out.
-    { type: "create_view", viewId: PLAN, name: "IFC of chosen pieces: Level 1, both buildings", viewType: "floor_plan", crop: { min: { x: -2000, y: -3000 }, max: { x: 73000, y: 25000 } }, props: { level: "Level 1", viewTemplateId: "vt-arch-plan" } },
+    { type: "create_view", viewId: PLAN, name: "IFC of chosen pieces: Level 1, both buildings", viewType: "floor_plan", crop: { min: { x: -2000, y: -3000 }, max: { x: 73000, y: 25000 } }, props: {
+      level: "Level 1", discipline: "architecture", showReferenceDisciplines: [],
+      // At campus scale, room labels and section references hide the studio footprint.
+      hiddenCategories: ["tags", "dimensions", "opening_tags", "run_labels", "part_marks", "space_labels", "explicit_tags", "grids", "rooms",
+        "electrical_devices", "lighting_fixtures", "electrical_equipment", "air_terminal", "equipment", "pipe"],
+    } },
     { type: "create_sheet", sheetId: SHEET, number: "G-926", name: "IFC OF CHOSEN PIECES", discipline: "general", group: "General", sortOrder: 926, titleBlock: "ansi_b_mutinybim" },
     {
       type: "create_text_note", itemId: "note-g926-ifc-chosen", ownerId: SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
