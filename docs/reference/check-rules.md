@@ -61,7 +61,7 @@ From an add-on.
 | `civil.turf_slope_too_flat` | warning | 1 | `default`, `issue` | none | Turf or swale grading flatter than 2.0% minimum slope |
 | `civil.slope_too_steep` | warning | 1 | `default`, `issue` | none | Cut or fill grading slope steeper than 3:1 maximum |
 | `civil.ada_slope_violation` | error | 1 | `default`, `issue` | none | ADA accessible stall, route, or ramp exceeds maximum slope |
-| `civil.pad_drainage_toward_building` | error | 1 | `default`, `issue` | none | Proposed grade slopes toward building pad instead of away |
+| `civil.pad_drainage_toward_building` | error | 2 | `default`, `issue` | none | Proposed grade slopes toward building pad instead of away |
 | `civil.daylight_outside_parcel` | error | 1 | `default`, `issue` | none | Daylight grading extends outside the parcel boundary |
 | `civil.water_trapped` | warning | 1 | `default`, `issue` | [`minPondingDepthMm`](#civilwater_trapped) | Potential trapped surface water or incomplete ponding evidence |
 | `civil.terrain_wall_contact` | warning | 1 | `default`, `coordination`, `issue` | none | Terrain does not meet its designated wall face |
@@ -101,10 +101,11 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `planned-not-checked` | info | 1 | `default`, `coordination`, `issue` | none | A part that isn't placed yet, so nothing checks it for clashes |
-| `clash-hard` | error | 8 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-hard` | error | 9 | `default`, `coordination`, `issue` | none | Solids overlap by more than the tolerance (ours against ours, or a linked model) |
+| `clash-outline` | warning | 1 | `default`, `coordination`, `issue` | none | Something overlaps the outline box of a part whose real shape couldn't be measured |
 | `penetration` | info | 1 | `default`, `coordination`, `issue` | none | A run passes through a wall opening or a floor slab: it needs a sleeve and a seal |
-| `clash-self` | error | 1 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
-| `clash-soft` | warning | 7 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
+| `clash-self` | error | 2 | `default`, `coordination`, `issue` | none | A run crosses another run of the same system |
+| `clash-soft` | warning | 8 | `default`, `coordination`, `issue` | none | Closer than the clearance distance |
 | `duplicate-footprint` | warning | 1 | `default`, `coordination`, `issue` | none | Two slabs or same-category parts overlap more than 90% of the smaller footprint (generic parts must share a family) |
 | `off-linked-drawing` | warning | 1 | `default`, `coordination`, `issue` | none | A wall or column off the line a linked CAD or PDF drawing shows for it |
 | `envelope-non-convex-space` | warning | 1 | `default`, `coordination`, `issue` | none | A space footprint has non-convex (reflex) corners that require splitting or FullExterior solar distribution |
