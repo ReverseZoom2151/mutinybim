@@ -28,6 +28,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { prepareStarterTemplates } from "../src/models";
 import { outputHash, toolFamily } from "@permitzip/bim-mcp";
 import { KIT_EXAMPLE_SOURCES, parseScriptOutput, starterScriptItems } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
@@ -46,7 +47,6 @@ import { approvalStanding, type ApprovalPlanEvidence } from "../src/approval-pla
 import { webRest } from "../src/db-supabase";
 import { ifcReferences } from "../src/ifc-references";
 import { managedFiles } from "../src/managed-files";
-import { prepareStarterTemplates } from "../src/models";
 import { createUploads, type Upload } from "../src/uploads";
 import { createLocalWebStorage } from "../src/web-storage";
 import { hostedPlans } from "../src/ifc-plan-backgrounds";
@@ -1872,6 +1872,68 @@ test("a reconnected assistant can discover and follow namespace pages or open th
   } finally { await fresh.close(); }
 }, 120_000);
 
+test("concurrent first calls after a restart keep both tool families through the next restart", async () => {
+  const sam = await signUp("sam@example.com", "Sam Example");
+  const access = await signInAssistant(sam);
+  // Keep the MCP session across restarts without reusing a closed HTTP socket.
+  const client = new Client({ name: "test-assistant", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", base), {
+    requestInit: { headers: { authorization: `Bearer ${access}`, connection: "close" } },
+  }));
+  const tools = async () => {
+    const names: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await client.listTools({ cursor });
+      names.push(...page.tools.map((tool) => tool.name));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return names;
+  };
+  const restart = async () => {
+    await app?.close();
+    await start();
+    if (!app) throw new Error("no app");
+    return app;
+  };
+  try {
+    const expected = ["bim_list_view_annotations", "bim_schedule_read"];
+    const initial = await tools();
+    for (const name of expected) expect(initial).not.toContain(name);
+
+    const { db, server } = await restart();
+    // Hold the first SQLite read until both enable requests have arrived.
+    const bothPosted = new Promise<void>((resolve) => {
+      let posts = 0;
+      server.on("request", (req) => {
+        if (req.method === "POST" && req.url === "/mcp" && ++posts === 2) setImmediate(resolve);
+      });
+    });
+    const read = db.assistantSession;
+    const save = db.saveAssistantSession;
+    const reads = jest.fn(read).mockImplementationOnce(async (id) => {
+      const row = await read(id);
+      await bothPosted;
+      return row;
+    });
+    // A slower first write must not overwrite the combined list.
+    const saves = jest.fn(save).mockImplementationOnce(async (row) => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await save(row);
+    });
+    // Not with a spy: a file with one builds the whole Showcase for itself (tools/jest/shared-showcase.js).
+    Object.assign(db, { assistantSession: reads, saveAssistantSession: saves });
+    const replies = await Promise.all(["drafting", "model"].map((family) => call(client, "bim_enable_pack", { family })));
+    for (const reply of replies) expect(reply.message).toContain("Turned on");
+    expect(await tools()).toEqual(expect.arrayContaining(expected));
+    expect(reads).toHaveBeenCalledTimes(1);
+    await restart();
+    expect(await tools()).toEqual(expect.arrayContaining(expected));
+  } finally {
+    await client.close();
+  }
+}, 30_000);
+
 test("after a restart the assistant's session carries on, with its family on, and an approval still lands", async () => {
   const sam = await signUp("sam@example.com", "Sam Example");
   const modelId = await makeModel(sam, "Sample Warehouse");
@@ -2697,8 +2759,7 @@ async function cli(access: string | undefined, ...argv: string[]) {
 }
 
 describe("CLI sample export", () => {
-  // Like server.ts, prepare the starter before listening. Only the part with
-  // this test needs it. The model and both exports still go through the server.
+  // Follow server startup so the test uses the same ready-to-copy sample template.
   beforeAll(() => { prepareStarterTemplates(); });
 
   test("a read grant exports Showcase IFC and a sheet from the selected model", async () => {
