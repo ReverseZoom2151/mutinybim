@@ -9,6 +9,7 @@
  */
 import { IFC_CHOSEN_SAMPLES, createShowcaseDemoModel, showcaseIfcChosenRows } from "@permitzip/bim-first-party/seed";
 import { activeClassRegistry, asElementId, typicalOfGroup, withPackClasses, type BimElement, type ImportProduct, type ModelState } from "@permitzip/bim-kernel";
+import { modelInForce, withModelInForce } from "@permitzip/bim-kernel/packs";
 import { ExportTargetError, exportTo } from "@permitzip/bim-kernel/formats";
 import { IFC_EXPORT_TARGET, danglingReferences, entityCounts, exportIfc, exportIfcSelection, readIfcSource, readStep, rootedEntities } from "../src";
 
@@ -97,6 +98,19 @@ describe("whole-model identity in chosen exports", () => {
     const second = { ...source, id: asElementId("second"), typeId: type.id };
     return { first, second, type, level };
   }
+
+  it("uses the selected model for both identity planning and writing, then restores the caller", () => {
+    const { first, second, type, level } = twoSlabs();
+    const scopes = new Set<string | null>();
+    const elements = { [level.id]: level, shared: type, first, second };
+    const selected: ModelState = { ...model, connections: [], get elements() { scopes.add(modelInForce()); return elements; } };
+    withModelInForce("other-project", () => {
+      const out = exportIfcSelection({ model: selected, project, timeStamp: TIME_STAMP }, [level, second]);
+      expect(out.report.globalIds.second).toBeDefined();
+      expect(scopes).toEqual(new Set([model.modelId]));
+      expect(modelInForce()).toBe("other-project");
+    });
+  });
 
   it("keeps the ROOF type GlobalId when a FLOOR of the same type sorts first", () => {
     const { first, second, type, level } = twoSlabs();
