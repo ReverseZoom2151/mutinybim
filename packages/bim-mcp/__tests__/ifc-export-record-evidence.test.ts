@@ -11,6 +11,8 @@ import type { BimElement, ModelState } from "@permitzip/bim-kernel";
 import { exportRecordEvidenceIds, type ExportRecordEvidence } from "@permitzip/bim-kernel/formats";
 import { createBimToolServer, LOCAL_SCHEMAS } from "@permitzip/bim-mcp";
 import { createLocalHost, startInMemoryModelServer } from "@permitzip/bim-mcp/local";
+import { RUNNER_CONTRACT } from "@permitzip/bim-script";
+import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 
 test("validates every requested slot before removing duplicates", () => {
@@ -87,7 +89,13 @@ const exportLine = (selection: readonly string[], format = "ifc") =>
 
 describe("saved IFC native record evidence", () => {
   let errors: jest.SpyInstance;
-  beforeAll(() => installFirstPartyAddOns());
+  // Share only the compiled runner. Each export keeps its own host, model and output directory.
+  const runner = new LocalScriptRunner({ repoRoot, limits: RUNNER_CONTRACT });
+  beforeAll(async () => {
+    installFirstPartyAddOns();
+    expect(await runner.availability()).toMatchObject({ ok: true });
+  });
+  afterAll(() => runner.dispose());
   beforeEach(() => { errors = jest.spyOn(console, "error").mockImplementation(() => undefined); });
   afterEach(() => errors.mockRestore());
 
@@ -108,7 +116,7 @@ describe("saved IFC native record evidence", () => {
     const models = startInMemoryModelServer();
     await models.seed(model);
     const outDir = await mkdtemp(join(tmpdir(), "ifc-record-review-"));
-    const host = createLocalHost({ server: models, repoRoot, approve: "auto", exportsDir: outDir });
+    const host = createLocalHost({ runner, server: models, repoRoot, approve: "auto", exportsDir: outDir });
     const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS });
     const client = new Client({ name: "ifc-record-review-test", version: "1.0.0" });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -120,7 +128,7 @@ describe("saved IFC native record evidence", () => {
     };
     return {
       model, outDir, models, call,
-      async clean() { await client.close(); await server.close(); await models.close(); await rm(outDir, { recursive: true, force: true }); },
+      async clean() { await client.close(); await server.close(); host.dispose(); await models.close(); await rm(outDir, { recursive: true, force: true }); },
     };
   }
 
