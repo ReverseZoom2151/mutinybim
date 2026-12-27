@@ -174,6 +174,34 @@ const SAMPLE_COST_BOOK = `const ownerParty = { kind: "owner", id: "owner-1", lab
 
 const KIT_ENTRIES_ALL: readonly KitEntry[] = [
   {
+    name: "schedule.assetRegister",
+    summary: "Asset register for handover: one row per placed part the filter takes (categories, families, spaces; omitted takes all, an empty list none) with its stable id, type, level, the space found by location, the systems of joined runs, manufacturer, model, warranty end, expected life and maintenance tasks. Each value has a basis: type, instance, inferred or missing. missing counts each field; summary says what share of rows lacks it; problems lists stored values it can't read and parts whose type is gone. Nothing is guessed. Reads part, part_type, level, space, room, run_segment, run_fitting and mep_system.",
+    signature: "assetRegister(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetRegister",
+    topics: ["asset register", "handover", "closeout", "cobie", "warranty", "maintenance", "expected life", "equipment list", "o&m", "basis", "missing"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
+    name: "parts.setAssetCare",
+    summary: "Store handover care on a part type in the model: warrantyStart (YYYY-MM-DD), warrantyYears (whole months), expectedLifeYears and maintenance tasks ({ task, intervalMonths, reference }). Fields left out keep what is stored; an empty task list clears them. warrantyStartPerUnit: true keeps the start on each unit (parts.setWarrantyStart). Plain type values; geometry and every other value are kept.",
+    signature: "setAssetCare(ctx: ScriptContext, partTypeRef: string, input: AssetCareInput): { readonly typeId: string }",
+    topics: ["warranty", "maintenance", "expected life", "asset register", "handover", "part type"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
+    name: "parts.setWarrantyStart",
+    summary: "Set one placed unit's own warranty start (YYYY-MM-DD), by part id or mark. Its type must keep the start per unit (parts.setAssetCare with warrantyStartPerUnit: true); the register reads it as an instance value. null clears it.",
+    signature: "setWarrantyStart(ctx: ScriptContext, partRef: string, date: string | null): { readonly partId: string }",
+    topics: ["warranty", "warranty start", "asset register", "handover", "instance value"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
+    name: "documents.assetRegisterSchedule",
+    summary: "Create a live asset register schedule view: one row per placed part the filter takes, with mark, equipment, level, space by location, system, manufacturer, model, warranty end, life, maintenance and what each row lacks. A value the model doesn't hold prints MISSING; the grand total counts the gaps. Prints the same rows as schedule.assetRegister and reads back with documents.scheduleRows. Returns the view id.",
+    signature: "assetRegisterSchedule(ctx: ScriptContext, input?: AssetRegisterReadOptions & { name?: string; id?: string }): string",
+    topics: ["asset register", "schedule", "handover", "cobie", "warranty", "maintenance", "equipment list"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
     name: "schedule.billOfMaterials",
     summary: "Bill of materials by product type: one row per part type with placed parts, with its count, product (or \"Generic, not selected\"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. Nothing is guessed; reads part, part_type and submittal.",
     signature: "billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials",
@@ -1431,7 +1459,7 @@ export default defineScript({
   },
   {
     name: "PartBuilder.drive",
-    summary: "Lets a person get on the part and drive it while walking through the model in 3D: a forklift, a scissor lift, a cart, a digger. E gets on and off, W A S D drives it, Space brakes, and it stops at walls, columns, racking and edges. seat is the top of the seat, and its body names the moving body it is on, so the driver goes up with a platform and round with a cab. standing: true for someone who drives on their feet, with seat where the feet are: up high they get off onto a floor beside them at that height, or stay on the platform. onFoot: true for someone who walks with it, as with a pallet jack or a mower: their feet are on the floor at the seat's x and y (z is 0), and it goes only where their body fits too. topSpeed and acceleration are distances per second, turnDegPerSec is full lock, turnsInPlace is for tracks, and reverses: false goes only forward. controls move up to 8 instance parameters with keys (R and F, then T and G, or your own), each between that parameter's min and max: forks, a mast, a boom. A control's stroke is what goes round as it is raised, such as a handle that is pumped: param goes from its min to its max, where it looks the same, for each per the control rises, and rests at its min. Lowering leaves it still. rolled and steered name a length and an angle that the drive itself sets as it goes, for wheels that turn and steer: rolled goes round between its min and max, a whole number of turns apart, and steered runs from its min at full right to its max at full left. grips says what each of the driver's hands closes round until they get off, such as the two sides of a wheel ({ left, right }, each as an interaction's grip, in fixed sizes; its body names what that hand is on, so hands turn with a wheel whose joint follows steered). Call mechanism first, and give each control's parameter a min and a max. Each body meets the building as a box around it, so forks need a body apart from the carriage behind them. One person at a time drives it, and everyone else in the walk sees it move with them in the seat. Driving never edits the model, and leaving the walk puts the part back. See drivable-forklift.",
+    summary: "Lets a person get on the part and drive it while walking through the model in 3D: a forklift, a scissor lift, a cart, a digger. E gets on and off, W A S D drives it, Space brakes, and it stops at walls, columns, racking and edges. seat is the top of the seat, and its body names the moving body it is on, so the driver goes up with a platform and round with a cab. standing: true for someone who drives on their feet, with seat where the feet are: up high they get off onto a floor beside them at that height, or stay on the platform. onFoot: true for someone who walks with it, as with a pallet jack or a mower: their feet are on the floor at the seat's x and y (z is 0), and it goes only where their body fits too. topSpeed and acceleration are distances per second, turnDegPerSec is full lock, turnsInPlace is for tracks, and reverses: false goes only forward. For stationary cab controls, set topSpeed and acceleration to units.mm(0), turnDegPerSec to 0 and give at least one control. Only the joints move. A stationary base has no wheel followers. The controls move up to 8 instance parameters with keys (R and F, then T and G, or your own), each between that parameter's min and max: forks, a mast, a boom. A control's stroke is what goes round as it is raised, such as a handle that is pumped: param goes from its min to its max, where it looks the same, for each per the control rises, and rests at its min. Lowering leaves it still. rolled and steered name a length and an angle that the drive itself sets as it goes, for wheels that turn and steer: rolled goes round between its min and max, a whole number of turns apart, and steered runs from its min at full right to its max at full left. grips says what each of the driver's hands closes round until they get off, such as the two sides of a wheel ({ left, right }, each as an interaction's grip, in fixed sizes; its body names what that hand is on, so hands turn with a wheel whose joint follows steered). Call mechanism first, and give each control's parameter a min and a max. Each body meets the building as a box around it, so forks need a body apart from the carriage behind them. One person at a time drives it, and everyone else in the walk sees it move with them in the seat. Driving never edits the model, and leaving the walk puts the part back. See drivable-forklift.",
     signature: "drive(spec: PartDriveSpec): PartBuilder",
     example: part(`const b = parts.part("Lift table", { type: "1500 raised", category: "generic" });
     b.instanceParam("raise", { label: "Height raised", kind: "length", min: 0, max: 1500, default: 0 });
@@ -1442,9 +1470,9 @@ export default defineScript({
       joints: [{ kind: "prismatic", id: "lift", name: "Lift", parent: "ground", child: "deck", axis: { at: { x: 0, y: 0, z: 0 }, along: "z" }, value: { param: "raise" } }],
       closures: [],
     });
-    b.drive({ name: "Lift table", seat: { y: units.mm(-500), z: units.mm(730), body: "deck" }, standing: true, topSpeed: units.mm(1500), acceleration: units.mm(1200), turnDegPerSec: 60, turnsInPlace: true, controls: [{ name: "Deck", param: "raise", perSecond: units.mm(300) }] });
+    b.drive({ name: "Lift table", seat: { y: units.mm(-500), z: units.mm(730), body: "deck" }, standing: true, topSpeed: units.mm(0), acceleration: units.mm(0), turnDegPerSec: 0, controls: [{ name: "Deck", param: "raise", perSecond: units.mm(300) }] });
     ctx.parts.define("example.lift-table", b.build());`),
-    topics: ["drive", "drivable", "vehicle", "forklift", "truck", "scissor lift", "excavator", "crane", "cart", "forks", "boom", "platform", "seat", "standing", "wheels", "wheels turn", "steering", "tires", "game", "racing", "play", "walk", "interactive parts", "controls", "keys", "WASD", "pallet jack", "hand truck", "push", "pull", "tow", "walk behind", "on foot", "pump", "stroke", "crank"],
+    topics: ["drive", "stationary controls", "fixed base", "gantry crane", "cab controls", "drivable", "vehicle", "forklift", "truck", "scissor lift", "excavator", "crane", "cart", "forks", "boom", "platform", "seat", "standing", "wheels", "wheels turn", "steering", "tires", "game", "racing", "play", "walk", "interactive parts", "controls", "keys", "WASD", "pallet jack", "hand truck", "push", "pull", "tow", "walk behind", "on foot", "pump", "stroke", "crank"],
   },
   {
     name: "use.set",
@@ -3799,6 +3827,13 @@ export default defineScript({
     signature: "luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { refused: string }",
     example: layout(`    const evidence = electrical.luminaireSourceEvidence(ctx, { fixtureIds: ["placed-fixture-id"] });\n    ctx.report("Luminaire evidence", evidence);`, '{ ids: ["placed-fixture-id"], kinds: ["part_type", "service_catalog"] }'),
     topics: ["lighting", "IES", "LM-63", "fixture", "source", "aiming", "evidence"],
+  },
+  {
+    name: "electrical.deviceLoadVa",
+    summary: "Read a device's effective circuit load as a power_apparent Measure, including its connection type. Convert with units.in_ to VA or kVA. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. For motor table loads under a specific code edition, use the electrical.loads read. Read part, part_type, service_link and service_catalog.",
+    signature: "deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null",
+    example: kitExampleSource("effective-device-load"),
+    topics: ["device load", "circuit load", "effective load", "power connector load", "connection type", "receptacle", "VA", "Needs"],
   },
   {
     name: "electrical.setLuminaireIes",
