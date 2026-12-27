@@ -31401,7 +31401,7 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     const firstId = (kind: string) => ctx.model.ofKind(kind).map((e) => e.id).sort()[0];
-    const ids = [firstId("wall"), firstId("grid"), firstId("sheet")].filter((id): id is string => id !== undefined);
+    const ids = [firstId("wall"), firstId("grid"), firstId("sheet")].filter((id) => id !== undefined);
     if (ids.length === 0) {
       ctx.report("IFC record evidence", "Save a wall, a grid line or a sheet to try this example.");
       return;
