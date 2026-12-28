@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { addMoney, isUnitCode, money, multiplyMoney, zeroMoney, type MoneyAmount } from "@permitzip/bim-units";
 import { z } from "zod";
-import { readCostReport, reconcileCostReports, type CostReconciliation, type CostReport, type CostReportLine, type PinnedCostReport } from "./reconciliation";
+import { readCostReport, readCostTolerance, reconcileReportPair, type CostReconciliation, type CostReport, type CostReportLine, type PinnedCostReport } from "./reconciliation";
 
 /** A total the supplied sheet printed for one category, or for the whole report when `category` is omitted. Never a leaf row. */
 export interface PrintedCostSubtotal {
@@ -73,13 +73,12 @@ const rowOf = ({ sourceLine, category, line }: CostReportLine): FindingRow => ({
  * approves or fixes the report, and it reads no model, rate or price book.
  */
 export function checkCostReport(input: CostReport, options: CostReportCheckOptions): CostReportCheck {
-  const report = readCostReport(input);
+  return checkReadReport(readCostReport(input), options);
+}
+
+function checkReadReport(report: CostReport, options: CostReportCheckOptions): CostReportCheck {
   const currency = report.scope.currency;
-  const tolerance = options?.roundingTolerance;
-  if (!tolerance || tolerance.currency !== currency || !Number.isSafeInteger(tolerance.minor) || tolerance.minor < 0) {
-    throw new Error("Choose an explicit non-negative tolerance in whole minor units of the report's currency. Use zero for exact comparison.");
-  }
-  const roundingTolerance = money(tolerance.minor, currency);
+  const roundingTolerance = readCostTolerance(options?.roundingTolerance, currency, "report");
   const findings: CostReportFinding[] = [];
   const totals = new Map<string, bigint>();
   const byCategory = new Map<string, CostReportLine[]>();
@@ -208,7 +207,9 @@ export interface CheckedCostReconciliation extends CostReconciliation {
   };
 }
 
-const reportCheckOptionSchema = z.union([z.literal(true), z.strictObject({ budgetSubtotals: z.array(z.unknown()).optional(), estimateSubtotals: z.array(z.unknown()).optional() })]);
+// Validate each list in checkReadReport so a bad row still names its report.
+const printedList = z.custom<readonly PrintedCostSubtotal[]>(Array.isArray).optional();
+const reportCheckOptionSchema = z.union([z.literal(true), z.strictObject({ budgetSubtotals: printedList, estimateSubtotals: printedList })]);
 
 /**
  * Reconcile two pinned reports, and with `checkReport` also check each one's own arithmetic with the same tolerance.
@@ -218,23 +219,25 @@ export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: 
 export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: Omit<CostReconcileOptions, "checkReport">): CostReconciliation;
 export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation;
 export function reconcileCheckedCostReports(budget: PinnedCostReport, estimate: PinnedCostReport, options: CostReconcileOptions): CostReconciliation | CheckedCostReconciliation {
-  const { checkReport, ...rest } = options ?? ({} as CostReconcileOptions);
-  const reconciliation = reconcileCostReports(budget, estimate, rest);
+  const pair = reconcileReportPair(budget, estimate, options);
+  const { reconciliation } = pair;
+  const { checkReport } = options;
   if (checkReport === undefined) return reconciliation;
-  if (!reportCheckOptionSchema.safeParse(checkReport).success) {
+  const parsed = reportCheckOptionSchema.safeParse(checkReport);
+  if (!parsed.success) {
     throw new Error("Give checkReport as true, or as { budgetSubtotals, estimateSubtotals } with each report's printed subtotals.");
   }
-  const sides = checkReport === true ? {} : checkReport;
+  const sides = parsed.data === true ? {} : parsed.data;
   // Both reports were read and pinned by the reconciliation above, so each check reads the exact pinned copy.
-  const check = (pinned: PinnedCostReport, subtotals: readonly PrintedCostSubtotal[] | undefined, which: string) => {
+  const check = (report: CostReport, subtotals: readonly PrintedCostSubtotal[] | undefined, which: string) => {
     try {
-      return checkCostReport(pinned.report, { roundingTolerance: reconciliation.roundingTolerance, ...(subtotals ? { subtotals } : {}) });
+      return checkReadReport(report, { roundingTolerance: reconciliation.roundingTolerance, ...(subtotals ? { subtotals } : {}) });
     } catch (err) {
       throw new Error(`Checking the ${which}: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
-  const budgetCheck = check(budget, sides.budgetSubtotals, "approved budget");
-  const estimateCheck = check(estimate, sides.estimateSubtotals, "detailed estimate");
+  const budgetCheck = check(pair.budget, sides.budgetSubtotals, "approved budget");
+  const estimateCheck = check(pair.estimate, sides.estimateSubtotals, "detailed estimate");
   const status = budgetCheck.status === "clean" && estimateCheck.status === "clean" ? "clean" : "findings";
   return { ...reconciliation, reportChecks: { status, budget: budgetCheck, estimate: estimateCheck } };
 }

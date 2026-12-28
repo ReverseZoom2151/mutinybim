@@ -165,6 +165,21 @@ describe("checkReport on a reconciliation (#2302)", () => {
     expect(clean.reportChecks.status).toBe("clean");
   });
 
+  it("reads a caller's pinned report, digest and subtotal list only once", () => {
+    let reports = 0, pins = 0, lists = 0, amounts = 0;
+    const digest = costReportDigest(estimateReport);
+    const result = reconcileCheckedCostReports(pin(budgetReport), {
+      get report() { return ++reports === 1 ? estimateReport : estimate(budgetReport.lines); },
+      get digest() { return ++pins <= 2 ? digest : costReportDigest(budgetReport); },
+    }, { roundingTolerance: { currency: "USD", get minor() { return ++amounts === 1 ? 100 : 1_000_000; } }, checkReport: {
+      get estimateSubtotals() { return ++lists === 1 ? [{ sourceLine: "BOQ!F20", amount: usd(9_000_000) }] : []; },
+    } });
+    expect(result.reportChecks.estimate.findings.map((f) => f.kind)).toEqual(["amount_mismatch", "negative_not_deduction", "subtotal_mismatch"]);
+    expect(result.estimate.digest).toBe(digest);
+    expect(result.roundingTolerance).toEqual(tolerance);
+    expect([reports, pins, lists, amounts]).toEqual([1, 1, 1, 1]);
+  });
+
   it("refuses an unclear option, and says which report a check refused", () => {
     const bad = { roundingTolerance: tolerance, checkReport: "yes" } as unknown as Parameters<typeof reconcileCheckedCostReports>[2];
     expect(() => reconcileCheckedCostReports(pin(budgetReport), pin(estimateReport), bad)).toThrow(/Give checkReport as true/);
