@@ -356,6 +356,14 @@ const KIT_ENTRIES_ALL: readonly KitEntry[] = [
     example: kitExampleSource("procurement-only-ledger"),
   },
   {
+    name: "cost.reviewMilestones",
+    summary: "Which contract milestones have their documents and an accepted review on record (#2347). plan: { scopeId, contract, milestones: [{ id, trigger: advance | delivery | commissioning | acceptance, shareBasisPoints, decision, documents: [slot names] }] }. register: { entries: [{ milestoneId, slot, document, receivedOn, review?: { decision: accepted | rejected, on, source } }] }. Every document, decision and review is cited by id, revision and digest (sha384 or sha512 preferred). One row per milestone, first match wins: evidence_changed (an opts.observed digest for the same document revision differs from the pinned one), rejected, documents_missing (with the missing slots), awaiting_decision, accepted_evidence_recorded. shares says whether the shares add up to more than the whole scope. A document check, not a payment tool: every row says no invoice was created, no milestone was marked complete and no amount was worked out. Reads no model.",
+    signature: "reviewMilestones(plan: MilestonePlan, register: MilestoneRegister, opts?: { readonly observed?: readonly MilestoneObservedDocument[] }): MilestoneReview",
+    searchPhrases: ["which contract milestones have their documents", "do we have the delivery letter and an accepted review", "milestone document register", "contract milestone evidence", "payment milestone documents"],
+    topics: ["contract", "milestone", "delivery", "commissioning", "acceptance", "advance", "document register", "evidence", "cost", "G-901"],
+    example: kitExampleSource("contract-milestones"),
+  },
+  {
     name: "cost.reviewProcurementScopeSet",
     summary: "Review retained procurement ledgers side by side. Keep matching local item keys separate by project and scope. No cross-scope or BIM quantity totals.",
     signature: "reviewProcurementScopeSet(ledgers: readonly ProcurementLedger[]): ProcurementScopeSet",

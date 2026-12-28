@@ -322,6 +322,20 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect((report["Submittal coverage"] as { notInDesign: string[] }).notInDesign).toEqual([expect.stringMatching(/^Duct heater DH-1 names .*, which the model doesn't have$/)]);
   }, 120_000);
 
+  // #2347: milestones read from their documents and reviews; a changed digest outranks an accepted review.
+  it("contract-milestones lists each milestone's documents and reviews and never creates an invoice", async () => {
+    const result = await run("contract-milestones");
+    const report = Object.fromEntries((result.report ?? []).map((r) => [r.label, r.value]));
+    expect(report["Milestones"]).toEqual({ milestones: 4, evidence_changed: 1, rejected: 1, documents_missing: 1, awaiting_decision: 1, accepted_evidence_recorded: 0 });
+    expect(report["Rows"]).toEqual([
+      { id: "Advance", trigger: "advance", status: "evidence_changed", missing: [], invoiceCreated: false },
+      { id: "Delivery", trigger: "delivery", status: "documents_missing", missing: ["test report"], invoiceCreated: false },
+      { id: "Commissioning", trigger: "commissioning", status: "rejected", missing: [], invoiceCreated: false },
+      { id: "Acceptance", trigger: "acceptance", status: "awaiting_decision", missing: [], invoiceCreated: false },
+    ]);
+    expect(report["Shares"]).toBe("The shares add up to 100 % of pump-supply");
+  }, 120_000);
+
   // #2326: the preview's after is what routes.slope with the same options writes; the drainage end holds.
   it("pipe-grade-chain previews the inverts, then the grade it applies matches the preview", async () => {
     const result = await run("pipe-grade-chain");

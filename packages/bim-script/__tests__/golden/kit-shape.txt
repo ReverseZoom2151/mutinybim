@@ -446,6 +446,7 @@ cost.reopenCurrencyEvidence :: reopenCurrencyEvidence(input: unknown): CurrencyE
 cost.repeatingAssembly :: repeatingAssembly(ctx: ScriptContext, faceId: string, pattern: AssemblyPattern): AssemblyTakeoff
 cost.reportDigest :: reportDigest(report: CostReport): string
 cost.reviewFunding :: reviewFunding(ctx: ScriptContext, estimate: PinnedCostReport, map: PinnedFundingMap, approvedBudget?: PinnedCostReport): FundingReview
+cost.reviewMilestones :: reviewMilestones(plan: MilestonePlan, register: MilestoneRegister, opts?: { readonly observed?: readonly MilestoneObservedDocument[] }): MilestoneReview
 cost.reviewProcurement :: reviewProcurement(budget: PinnedCostReport, estimate: PinnedCostReport, map: PinnedProcurementPlan, previous?: ProcurementLedger): ProcurementLedger
 cost.reviewProcurementScopeSet :: reviewProcurementScopeSet(ledgers: readonly ProcurementLedger[]): ProcurementScopeSet
 cost.roofEdges :: roofEdges(ctx: ScriptContext, spec?: { readonly roofIds?: readonly string[] }): RoofEdgeTakeoff

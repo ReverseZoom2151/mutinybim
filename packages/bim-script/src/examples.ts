@@ -993,6 +993,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["spool", "spools", "prefab", "shop drawing", "spool sheet", "cut length", "cut list", "take-out", "pipe fabrication", "field joint", "sheets"],
   },
   {
+    name: "contract-milestones",
+    title: "Contract milestone documents",
+    builds: "Lists which advance, delivery, commissioning and acceptance milestones have their documents and an accepted review on record, and flags a document whose digest changed. Creates no invoice and marks nothing complete.",
+    topics: ["contract", "milestone", "delivery", "commissioning", "acceptance", "document register", "cost"],
+  },
+  {
     name: "procurement-only-ledger",
     title: "Procurement-only work and exclusions",
     builds: "Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.",

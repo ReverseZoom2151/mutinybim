@@ -1857,6 +1857,7 @@ describe("createShowcaseDemoModel", () => {
       "G-946",
       "G-947",
       "G-950",
+      "G-951",
       "G-955",
       "G-957",
       "G-962",
@@ -2857,6 +2858,10 @@ describe("createShowcaseDemoModel", () => {
         const printed = sceneToSvg(scene).replace(/\u00a0/g, " ");
         for (const text of ["2A, two bedrooms", "52.7", "Not calculated", "Not supported"]) expect(printed).toContain(text);
         expect(scene.textBlocks?.some((block) => block.itemId === "note-m408-basis")).toBe(true);
+      } else if (sh.number === "G-951") {
+        // One note: which chiller supply milestones have their documents and an accepted review (showcase-contract-milestones-g951.test.ts).
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("DOCUMENTS MISSING");
+        expect(scene.textBlocks?.some((block) => block.itemId === "note-g951-contract-milestones")).toBe(true);
       } else if (sh.number === "M-154") {
         // One note: the coverage read for the data hall's mechanical equipment (showcase-submittal-coverage-m154.test.ts).
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("1 not submitted");

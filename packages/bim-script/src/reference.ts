@@ -5364,6 +5364,40 @@ export interface ProcurementScopeSet {
       readonly eventId: string; readonly exclusion: ProcurementLedger["rows"][number]["scope"];
       readonly purchasedQuantity: ProcuredQuantity | null; readonly phaseStanding: ProcurementPhaseStanding }[] }[];
 }
+/** A document, decision or contract cited by id, revision and digest (sha256, sha384 or sha512). */
+export interface MilestoneCited { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine?: string }
+export type MilestoneTrigger = "advance" | "delivery" | "commissioning" | "acceptance";
+/** cost.reviewMilestones plan (#2347): per milestone its trigger, its share of the scope in basis points, the decision that set it and the document slots it needs. */
+export interface MilestonePlan {
+  readonly scopeId: string; readonly contract: MilestoneCited;
+  readonly milestones: readonly { readonly id: string; readonly trigger: MilestoneTrigger; readonly shareBasisPoints: number; readonly decision: MilestoneCited; readonly documents: readonly string[] }[];
+}
+/** The documents received per slot, each pinned, with an optional cited accept or reject review. Dates are YYYY-MM-DD. */
+export interface MilestoneRegister {
+  readonly entries: readonly { readonly milestoneId: string; readonly slot: string; readonly document: MilestoneCited; readonly receivedOn: string;
+    readonly review?: { readonly decision: "accepted" | "rejected"; readonly on: string; readonly source: MilestoneCited } }[];
+}
+/** A digest the script observed for a document revision. A difference from the pinned digest reads evidence_changed. */
+export interface MilestoneObservedDocument { readonly id: string; readonly revision: string; readonly digest: string }
+export type MilestoneStatus = "evidence_changed" | "rejected" | "documents_missing" | "awaiting_decision" | "accepted_evidence_recorded";
+export type MilestoneSlotStatus = "missing" | "received" | "accepted" | "rejected" | "changed";
+export interface MilestoneSlotRow {
+  readonly slot: string; readonly status: MilestoneSlotStatus; readonly document: MilestoneCited | null; readonly receivedOn: string | null;
+  readonly review: { readonly decision: "accepted" | "rejected"; readonly on: string; readonly source: MilestoneCited } | null; readonly changed: readonly string[];
+}
+/** One milestone. invoiceCreated, milestoneMarkedComplete and amountWorkedOut are always false: a document check, not a payment tool. */
+export interface MilestoneRow {
+  readonly id: string; readonly trigger: MilestoneTrigger; readonly shareBasisPoints: number; readonly decision: MilestoneCited;
+  readonly status: MilestoneStatus; readonly documents: readonly MilestoneSlotRow[]; readonly missing: readonly string[]; readonly words: string;
+  readonly invoiceCreated: false; readonly milestoneMarkedComplete: false; readonly amountWorkedOut: false;
+}
+/** cost.reviewMilestones: one row per milestone, the shares against the whole scope, and totals per status. Reads no model. */
+export interface MilestoneReview {
+  readonly scopeId: string; readonly contract: MilestoneCited; readonly rows: readonly MilestoneRow[];
+  readonly shares: { readonly totalBasisPoints: number; readonly overScope: boolean; readonly words: string };
+  readonly totals: { readonly milestones: number; readonly evidence_changed: number; readonly rejected: number; readonly documents_missing: number; readonly awaiting_decision: number; readonly accepted_evidence_recorded: number };
+  readonly observedNotCited: readonly string[]; readonly limits: readonly string[];
+}
 export type CostComparisonStatus = "match" | "within_rounding" | "material_difference";
 export interface CostLineComparison {
   readonly category: string; readonly line: string; readonly status: CostComparisonStatus | "missing_budget" | "missing_estimate";
