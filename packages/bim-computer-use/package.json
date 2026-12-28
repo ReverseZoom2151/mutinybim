@@ -1,0 +1,18 @@
+{
+  "name": "@permitzip/bim-computer-use",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "MutinyBIM computer use, slice 1: a read-only browser driver over the Chrome DevTools Protocol, looks with one-use capture ids, a policy checked outside any model, a redacted trace, and the light and dark visual QC run. Adds no MCP tool.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "qc": "node --import tsx src/cli.ts qc"
+  },
+  "peerDependencies": {
+    "ws": "^8.0.0",
+    "zod": "^4.0.0"
+  }
+}
