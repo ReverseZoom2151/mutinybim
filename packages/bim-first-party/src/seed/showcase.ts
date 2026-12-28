@@ -371,6 +371,7 @@ import { showcaseIfcRecordEvidenceSheet } from "./showcase-ifc-record-evidence";
 import { showcaseIfcWorkScheduleSheet } from "./showcase-ifc-work-schedule";
 import { showcaseRecordEvidenceDecision, showcaseRecordEvidenceSheet } from "./showcase-record-evidence";
 import { showcaseIfcExportCoverageSheet } from "./showcase-ifc-export-coverage";
+import { showcaseIdsCheckSheet } from "./showcase-ids-check";
 import { showcaseQuantityAllowanceSheet } from "./showcase-quantity-allowance";
 import { showcaseLinkedRoomDataSheet } from "./showcase-linked-rooms";
 import { showcaseScanToWallsSheet } from "./showcase-scan";
@@ -10646,6 +10647,9 @@ function buildShowcase(modelId: string): ModelState {
   // Sheet G-932 (#2155): which IFC classes an export gives their own property and quantity sets, as a read-only script
   // reads it with ifc.exportReport(ctx) before any file is written.
   m = runCmds(m, showcaseIfcExportCoverageSheet());
+  // Sheet G-944 (#2146): the IFC export checked against three IDS 1.0 documents, a pass, a fail and a not-checked, as a
+  // read-only script checks them with ifc.checkIds(ctx, idsXml).
+  m = runCmds(m, showcaseIdsCheckSheet());
   // Sheet A-1099: path of travel from each Level 1 room to its exterior doors, past every wall, desk and table placed above.
   m = runCmds(m, showcaseStudioBase(m));
   m = runCmds(m, showcasePathOfTravel(m));

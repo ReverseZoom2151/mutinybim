@@ -2603,6 +2603,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["ifc", "export ifc", "4d", "4d schedule", "include4d", "work schedule", "IfcWorkSchedule", "IfcTask", "IfcRelSequence", "construction stages", "gantt", "contractor", "sequence"],
   },
   {
+    name: "ifc-check-ids",
+    title: "Check the IFC export against IDS files",
+    builds: "Draws a wall with two doors and checks the IFC file an export would write against three buildingSMART IDS documents: one passes, one fails on a named door, and one asks for a classification this first step doesn't check yet. Showcase G-944 shows the same on its doors. Writes no file.",
+    topics: ["ifc", "ids", "IDS 1.0", "information delivery specification", "buildingSMART", "check ifc", "validate ifc", "door", "property set", "G-944"],
+  },
+  {
     name: "ifc-export-report",
     title: "Read what an IFC export would write",
     builds: "Runs the IFC writer without writing a file and reports its schema, counts, what it leaves out, and coverage by IFC class: which classes carry property and quantity sets of their own. Showcase G-932 shows it. Makes no edits.",

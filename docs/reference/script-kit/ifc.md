@@ -6,6 +6,7 @@ Data an imported IFC object kept when it became a native element: every property
 
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
+- [`ifc.checkIds`](#ifccheckids): Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`.
 - [`ifc.exportReport`](#ifcexportreport): What an IFC export of the whole model would write, skip and say, from the writer itself, with no file: `schema` ("IFC4X3_ADD2"), `summary`, `counts` (the export answer's: elements, openings, storeys, spaces, propertySets, quantitySets…), `byEntity` ("IfcWall": 12), `skipped` (each kind left out, how many and why), `coverage` by IFC class (`elements`, and how many have a property set and a quantity set of their own, not their type's), and the writer's `warnings` and `notes` unchanged.
 - [`ifc.importChoices`](#ifcimportchoices): What the person chose at import where an imported element's IFC file was unclear: `pipe_material`, the product chosen for pipes whose file names a material this model doesn't know ("Plastic"; `fileMaterial` null when it named none), and `pipe_size`, a listed size reviewed for a pipe the file draws at its nominal size (`drawnMm` across in the file, `outsideMm` now).
 - [`ifc.keptSets`](#ifckeptsets): Every property set and quantity set an element kept from the IFC file it was imported from, as the file wrote them: single values, lists, ranges (bounded values), choices with their enumeration, tables, groups of properties (complex properties) and quantities with the unit the file settles, its type's sets merged under its own.
@@ -18,6 +19,103 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ifc.profileRun`](#ifcprofilerun): Read a native tray or busway straight after IFC import.
 - [`ifc.importChecks`](#ifcimportchecks): Whether an element brought in from an IFC file kept what the file says of it.
 - [`ifc.roomBody`](#ifcroombody): A room's floor offset from its level and its height (`{ roomId, floorOffsetMm, heightMm }`, mm): the body an IFC export sweeps its IfcSpace to.
+
+## ifc.checkIds
+
+Check the IFC file an export of the whole model writes against a buildingSMART IDS 1.0 document, given as its XML text (a script can't open files): `ifc.checkIds(ctx, idsXml)`. It runs the same writer as documents.exportModel(ctx, { format: "ifc" }) on the model as the script has it now, its own edits included, reads the file back and checks it. Answers `status` pass, fail or not_checked; `specs` gives each specification's `applicable`, `passed`, `failedCount` and the first 100 `failed`, each with its `globalId`, the model `elementId` and a `reason` (missing-name, different-name, missing-property, different-data-type, different-value). This first step reads one specification for IFC4X3_ADD2 with required IFCDOOR applicability and one requirement: a literal Name, or one literal text property (IFCLABEL, IFCIDENTIFIER or IFCTEXT) in a named property set, the door's own set first, then its type's. Any other IDS (more specifications, other entities or facets, restrictions, optional cardinality) and any value it can't pin down is not_checked with the reason, never a pass. Writes no file and makes no edit. Needs reads: { all: true }. It writes the whole export once and reuses it for further checks until the script edits the model, so check several IDS documents before editing. Showcase sheet G-944 shows a pass, a fail and a not-checked IDS on its doors.
+
+```ts
+checkIds(ctx: ScriptContext, ids: string, options?: IfcCheckIdsOptions): IfcIdsCheckRead
+```
+
+Topics: ifc, ids, IDS 1.0, information delivery specification, buildingSMART, export, check, validation, requirements, property set, pset, IfcDoor, door, attribute, Name, GlobalId, not_checked, G-944
+
+Search phrases: check the model against an IDS file, check the IFC export against an IDS, buildingSMART IDS check in a script, information delivery specification check, does every door have the required property, client IDS requirements for the IFC, which doors fail the IDS, validate IFC against IDS 1.0
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check the model's IFC export against IDS files, the way a client's BIM
+ * manager would hand them over.
+ *
+ * `ifc.checkIds` runs the same IFC writer as an export, reads the file back
+ * and checks it against one buildingSMART IDS 1.0 document, given as text (a
+ * script can't open files). It answers pass, fail or not checked, and names
+ * each failing door by its GlobalId and by the model element it came from.
+ *
+ * This first step reads one specification on IFCDOOR with one requirement:
+ * a literal Name, or one literal text property in a named property set. Any
+ * other IDS is "not_checked" with the reason, never a pass.
+ *
+ * The script draws a wall with two doors, then checks three IDS documents:
+ * every door is new work (passes), every door is named D-1 (fails on D-2),
+ * and every door has a classification (not checked yet). Showcase sheet
+ * G-944 shows the same three on the Showcase's own doors. Run it:
+ * `npm run example -- ifc-check-ids`. Makes no file; the doors are the only edits.
+ */
+import { building, defineScript, ifc, units } from "@permitzip/bim-script";
+
+/** One IDS 1.0 document with one door specification and the requirement given. */
+function doorIds(name: string, requirement: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<ids xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>${name}</title></info>
+  <specifications>
+    <specification name="${name}" ifcVersion="IFC4X3_ADD2">
+      <applicability minOccurs="1" maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCDOOR</simpleValue></name></entity>
+      </applicability>
+      <requirements>${requirement}</requirements>
+    </specification>
+  </specifications>
+</ids>`;
+}
+
+const NEW_WORK = doorIds("Every door is new work", `
+        <property dataType="IFCLABEL">
+          <propertySet><simpleValue>MutinyBIM_Organization</simpleValue></propertySet>
+          <baseName><simpleValue>Status</simpleValue></baseName>
+          <value><simpleValue>NEW</simpleValue></value>
+        </property>`);
+const NAMED_D1 = doorIds("Every door is named D-1", `
+        <attribute>
+          <name><simpleValue>Name</simpleValue></name>
+          <value><simpleValue>D-1</simpleValue></value>
+        </attribute>`);
+const CLASSIFIED = doorIds("Every door is classified", `
+        <classification>
+          <system><simpleValue>Uniclass 2015</simpleValue></system>
+        </classification>`);
+
+export default defineScript({
+  kind: "layout",
+  // It checks the file an export of the whole model writes.
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Added two doors and checked them in the IFC export against three IDS files." },
+  run(ctx) {
+    const mm = units.mm;
+    const level = building.level(ctx, { name: "IDS check", elevation: mm(0) });
+    const wall = building.wall(ctx, { level, from: { x: mm(0), y: mm(0) }, to: { x: mm(6000), y: mm(0) }, thickness: mm(150), height: mm(2700) });
+    building.door(ctx, { wall, along: mm(1500), width: mm(914), height: mm(2134), mark: "D-1" });
+    building.door(ctx, { wall, along: mm(4500), width: mm(914), height: mm(2134), mark: "D-2" });
+
+    // The export is written once for the three checks: the script edits nothing in between.
+    for (const [name, ids] of [["New work", NEW_WORK], ["Named D-1", NAMED_D1], ["Classified", CLASSIFIED]] as const) {
+      const result = ifc.checkIds(ctx, ids);
+      const spec = result.specs[0];
+      ctx.report(name, spec
+        ? { status: spec.status, doors: spec.applicable, passed: spec.passed, failed: spec.failed.map((f) => `${f.elementId ?? f.globalId}: ${f.reason}`) }
+        : { status: result.status, reason: result.reason });
+    }
+    ctx.label("Check two doors against three IDS files");
+  },
+});
+```
+
+</details>
 
 ## ifc.exportReport
 
