@@ -16,6 +16,7 @@ import { GeometryReader, IDENTITY, boundsIn, boundsOf, compose, hostFrame, type 
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 import { buildAlignmentNestsIndex, readSemanticAlignment, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
+import { classificationRefsByObject } from "./classification-refs";
 import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 import { readOneMaterial } from "./material-style";
 import { revitNominalMm, revitPipeMaterialOf, revitSystemGroup, revitSystemKey, revitSystemOf, statedRunLengthMm } from "./revit-mep";
@@ -841,6 +842,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
       if (member) members.add(member);
     }
   }
+  /** Classification codes the file ties to each occurrence and type object (#2145). */
+  const codesOf = classificationRefsByObject(file, all("IFCRELASSOCIATESCLASSIFICATION"));
   const materialOf = new Map<number, string>();
   const conflictingMaterials = new Set<number>();
   /** Each object's associated material when it is a layer set or a usage of one (`material-layers.ts`). */
@@ -1854,6 +1857,8 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
     const typeSets = type ? typeValues(type) : null;
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
     const keptSets = keptSetsOf(type, psetsOf.get(e.id) ?? []);
+    const ownCodes = codesOf.get(e.id) ?? [];
+    const typeCodes = type ? (codesOf.get(type.id) ?? []) : [];
     const common = openingThermalPset(entity);
     const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
     const measuredProperties = opening?.measured ?? {};
@@ -2081,6 +2086,7 @@ export function readIfcStepSource(file: StepFile, opts: IfcReadOptions): ImportS
         { statedPart: { classId: partClass, category, connectorCount } } : {}),
       properties: sets,
       ...(keptSets.length > 0 ? { keptSets } : {}),
+      ...(ownCodes.length > 0 || typeCodes.length > 0 ? { classifications: { own: ownCodes, type: typeCodes } } : {}),
       ...(enumAttributes ? { enumAttributes } : {}),
       ...(sets[PLACEMENT_SET]?.OpensToward === "+Y" ? { opensTowardY: true } : {}),
       ...(entity === "IfcDoor" ? { turnedEnumAttributes: enumAttributes?.OperationType

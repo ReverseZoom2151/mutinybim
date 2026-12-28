@@ -3,6 +3,7 @@ import {
   IMPORT_RETRIES,
   canStoreDiscipline,
   checkImportFields,
+  classificationWritable,
   importObjectCheckRows,
   isObjectCheckProbe,
   disciplineLabel,
@@ -158,6 +159,9 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
   // before a chunk can commit a shared type on its own and leave the report claiming success.
   const reads = sequencer.upgradePolicy?.();
   if (reads) {
+    // Classification codes (#2145): a peer that doesn't store them yet would lose them, so the report says why they are left out.
+    const codesBlocked = (plan.report.classification?.stored ?? 0) > 0 && !withUpgradePolicy(reads, classificationWritable, thisServerReads)
+      ? `the server can't store classification codes yet. Try again once it is updated` : undefined;
     const checked = new Set<string>();
     const blockedPartDisciplines = new Map<string, string>();
     for (const record of plan.records) {
@@ -169,8 +173,8 @@ export async function landImportOnBranch(deps: ImportLandDeps, input: ImportLand
         blockedPartDisciplines.set(id, `the server cannot save parts under ${disciplineLabel(id)} yet. Try again once the server is updated`);
       }
     }
-    if (blockedPartDisciplines.size) {
-      plan = planIfcImport(input.source, { ...options, blockedPartDisciplines });
+    if (blockedPartDisciplines.size || codesBlocked) {
+      plan = planIfcImport(input.source, { ...options, ...(blockedPartDisciplines.size ? { blockedPartDisciplines } : {}), ...(codesBlocked ? { classificationBlocked: codesBlocked } : {}) });
       if (plan.report.converted === 0 || plan.records.length === 0) {
         await closeQuietly(deps, branch.modelId);
         return { status: "nothing", report: withObjectEvidence(plan, plan.report, [], false) };
