@@ -71,6 +71,13 @@ function checkEquipmentType(el: PartTypeElement): void {
   const def = el.definition;
   checkLabel(`${el.id} type name`, def.typeName);
   if (!EQUIPMENT_CLASSES.has(def.category)) reject(`${el.id} is a ${def.category} type. This profile writes air terminals and mechanical equipment only.`);
+  if (def.scheduleKey !== undefined || Object.keys(def.curves ?? {}).length) {
+    reject(`${el.id} has performance curves or an operating schedule outside this IFC4 profile.`);
+  }
+  if ((def.hosting !== undefined && def.hosting !== "free") || def.materials?.length || def.schematic
+    || def.datumFrames?.length || def.interactions?.length || def.behaviors?.length) {
+    reject(`${el.id} needs a freely placed box without custom materials, schematic, datum frames or interactive behavior.`);
+  }
   const [body] = def.geometry;
   if (def.model || def.visualAsset || def.geometry.length !== 1 || body?.kind !== "box" || def.typeParams.length || def.instanceParams.length
     || Object.keys(def.typeValues).length || def.positions?.length || def.clearances?.length || def.sections?.length || def.sectionLinks?.length) {
@@ -99,7 +106,9 @@ function checkEquipment(model: ModelState, el: PartInstance, onStorey: (name: st
     || Object.keys(el.served ?? {}).length || el.feeds?.length || ![el.position.x, el.position.y, el.offsetMm, el.rotationDeg].every(Number.isFinite)) {
     reject(`${el.id} is not freely placed equipment on a named storey, without mounting, hosts, values or served links.`);
   }
-  for (const [port, other] of linksOf(el)) checkJoint(model, el, port, other);
+  const joints = linksOf(el);
+  if (!joints.length) reject(`${el.id} has no joint with a supply duct, so its system membership cannot be established.`);
+  for (const [port, other] of joints) checkJoint(model, el, port, other);
 }
 
 /** One joint, from either side: reciprocal, coincident, opposed, on one storey, and the same size and service. */

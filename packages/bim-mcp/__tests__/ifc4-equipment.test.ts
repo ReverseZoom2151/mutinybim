@@ -63,10 +63,14 @@ it("writes the air handler and diffuser with their types, ports, joints and syst
 it("refuses equipment outside the profile and writes no file", async () => {
   // Each entry: what is wrong, the model, and the reason the export gives.
   const refusals: Array<[string, ModelState, RegExp]> = [
+    ["no service joint", { ...model, elements: { ...model.elements, "eq4-open": { ...model.elements["eq4-ahu"]!, id: "eq4-open", links: {}, mark: "SPARE" } as BimElement } }, /no joint with a supply duct/],
     ["mounted on its side", edit("eq4-diffuser", (el) => ({ ...el, mount: "on_side" }) as BimElement), /freely placed equipment/],
     ["with instance values", edit("eq4-ahu", (el) => ({ ...el, values: { note: "x" } }) as BimElement), /freely placed equipment/],
     ["an electrical equipment type", edit("eq4.air-handler", (el) => el.kind === "part_type" ? { ...el, definition: { ...el.definition, category: "electrical_equipment" } } : el), /air terminals and mechanical equipment only/],
     ["a modeled body", edit("eq4.diffuser", (el) => el.kind === "part_type" ? { ...el, definition: { ...el.definition, geometry: [...el.definition.geometry, ...el.definition.geometry] } } : el), /one plain box body/],
+    ["a type schedule", edit("eq4.air-handler", (el) => el.kind === "part_type" ? { ...el, definition: { ...el.definition, scheduleKey: "weekday" } } : el), /operating schedule/],
+    ["type performance data", edit("eq4.air-handler", (el) => el.kind === "part_type" ? { ...el, definition: { ...el.definition, curves: { fan: "supply-fan" } } } : el), /performance curves/],
+    ["wall hosting", edit("eq4.diffuser", (el) => el.kind === "part_type" ? { ...el, definition: { ...el.definition, hosting: "wall_face" } } : el), /freely placed box/],
     ["an electrical connector", edit("eq4.diffuser", (el) => el.kind === "part_type" ? { ...el, definition: { ...el.definition, connectors: el.definition.connectors.map((c) => ({ ...c, voltage: 120 })) } } : el), /fixed supply air duct opening/],
     ["an unused type", { ...model, elements: { ...model.elements, "eq4.spare": { ...model.elements["eq4.diffuser"]!, id: "eq4.spare" } as BimElement } }, /nothing in the model uses/],
     ["a one-sided joint", edit("eq4-supply-s1", (el) => el.kind === "run_segment" ? { ...el, links: { ...el.links, end: undefined } } : el), /reciprocal/],
@@ -76,7 +80,9 @@ it("refuses equipment outside the profile and writes no file", async () => {
     expect(() => write(bad)).toThrow(/No IFC4 file was written/);
   }
   const files: string[] = [];
-  await expect(exportScriptRequests(refusals[0]![1], requests, { ...options, persist: async ({ bytes }) => { files.push(new TextDecoder().decode(bytes)); } })).rejects.toThrow(/freely placed equipment/);
+  for (const [, bad, reason] of refusals) {
+    await expect(exportScriptRequests(bad, requests, { ...options, persist: async ({ bytes }) => { files.push(new TextDecoder().decode(bytes)); } })).rejects.toThrow(reason);
+  }
   expect(files).toEqual([]);
 });
 

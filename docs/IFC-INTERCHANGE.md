@@ -23,7 +23,7 @@ The optional IfcOpenShell check compares the six joints, 18 ports, service bodie
 
 ## Equipment on a supply duct
 
-The profile also writes air terminals and mechanical equipment joined to supply ducts. Each one is written with its own type, its duct ports nested in it, a port joint at each duct end, and membership in the duct's system. The type needs one plain box body and fixed supply air duct openings, with no parameters, positions, clearances or sections. The placed part must stand on its storey without mounting, hosts, values or served links. A joint between two parts, an unused type, or any other connector stops the export with the reason. Showcase G-943 describes the example.
+The profile also writes air terminals and mechanical equipment joined to supply ducts. Each one is written with its own type, its duct ports nested in it, a port joint at each duct end, and membership in the duct's system. The type needs one plain box body and fixed supply air duct openings, with no parameters, positions, clearances, sections, performance curves or operating schedule. Custom materials, schematics, datum frames and interactive behaviors are outside the profile. The placed part must stand on its storey without mounting, hosts, values or served links. A joint between two parts, an unused type, or any other connector stops the export with the reason. Showcase G-943 describes the example.
 
 ```sh
 node packages/bim-cli/bin/mutiny.mjs new equipment.model.json --example ifc-interchange-equipment
