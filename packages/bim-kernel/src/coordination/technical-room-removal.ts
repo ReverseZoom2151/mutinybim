@@ -2,7 +2,11 @@
 import { clipPolygonToConvex, clipSegmentToPolygon, pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
 import { levelOf } from "../fields/providers/level-room";
 import { pointSegmentDistanceMm } from "../geometry";
-import { partFootprint } from "../parts";
+import { isReadonlyArray } from "../is-readonly-array";
+import { segmentOutlineDistance } from "../circulation/path-of-travel";
+import { partFootprint, resolveDim } from "../parts";
+import { resolvePartModel } from "../part-model/resolve";
+import { isPlaced } from "../placement/types";
 import { elementsOfKind } from "../store";
 import type { ModelState, PartInstance, Vec2 } from "../types";
 
@@ -61,6 +65,21 @@ const ARC_STEPS = 8;
 const readable = (p: Vec2) => Number.isFinite(p.x) && Number.isFinite(p.y);
 const add = (a: Vec2, b: Vec2, k = 1): Vec2 => ({ x: a.x + b.x * k, y: a.y + b.y * k });
 
+/** Missing imported features can leave plausible partial bounds. Check availability
+ * before using the same plan envelope for equipment, obstructions and leaf sweeps. */
+export function roomPartFootprint(model: ModelState, part: PartInstance): readonly Vec2[] | null {
+  const type = model.elements[part.typeId];
+  if (!isPlaced(part) || type?.kind !== "part_type" || ("deleted" in type && type.deleted) ||
+      !readable(part.position) || !Number.isFinite(part.rotationDeg)) return null;
+  const def = type.definition;
+  if (def.model) {
+    const resolved = resolvePartModel(def.model, (dim) => resolveDim(def, part.values, dim));
+    if (resolved.issues.length || resolved.unloaded?.length) return null;
+  }
+  const poly = partFootprint(type, part);
+  return poly.every(readable) && Math.abs(signedPolygonArea(poly)) > 1e-6 ? poly : null;
+}
+
 /** Refuse a malformed declaration before anything is measured. */
 export function checkRemovalSpec(model: ModelState, removal: TechnicalRoomRemoval, levelId: string): void {
   const door = model.elements[removal.doorId];
@@ -69,7 +88,7 @@ export function checkRemovalSpec(model: ModelState, removal: TechnicalRoomRemova
       !host || ("deleted" in host && host.deleted) || host.kind !== "wall" || levelOf(model.elements, host)?.id !== levelId) {
     throw new Error("Choose a live door in a wall on the equipment's level for each way out.");
   }
-  if (!Array.isArray(removal.path) || removal.path.length < 2 || removal.path.length > 64 || !removal.path.every((p) => p && readable(p))) {
+  if (!isReadonlyArray(removal.path) || removal.path.length < 2 || removal.path.length > 64 || ![...removal.path].every((p) => p && readable(p))) {
     throw new Error("Declare each way out as 2 to 64 plan points from the equipment to the door.");
   }
   if (removal.hinge !== "start" && removal.hinge !== "end") throw new Error("Say which jamb holds the door's hinges: \"start\" or \"end\".");
@@ -97,33 +116,6 @@ function polylineInside(outline: readonly Vec2[], path: readonly Vec2[]): boolea
     const measured = clipSegmentToPolygon(a, b, outline).reduce((sum, [p, q]) => sum + Math.hypot(q.x - p.x, q.y - p.y), 0);
     return Math.hypot(b.x - a.x, b.y - a.y) - measured <= EPS_MM;
   });
-}
-
-function cross(o: Vec2, a: Vec2, b: Vec2): number {
-  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-}
-
-function segmentsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
-  const d1 = cross(c, d, a), d2 = cross(c, d, b), d3 = cross(a, b, c), d4 = cross(a, b, d);
-  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
-}
-
-/** Plan distance from an open path to a closed footprint; 0 when they touch or overlap. */
-function pathToFootprint(path: readonly Vec2[], poly: readonly Vec2[]): number {
-  if (path.some((p) => pointInPolygon(p, poly, EPS_MM))) return 0;
-  let best = Number.POSITIVE_INFINITY;
-  for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1], b = path[i];
-    if (!a || !b) continue;
-    for (let j = 0; j < poly.length; j++) {
-      const c = poly[j], d = poly[(j + 1) % poly.length];
-      if (!c || !d) continue;
-      if (segmentsCross(a, b, c, d)) return 0;
-      best = Math.min(best, pointSegmentDistanceMm(a, c, d), pointSegmentDistanceMm(b, c, d),
-        pointSegmentDistanceMm(c, a, b), pointSegmentDistanceMm(d, a, b));
-    }
-  }
-  return best;
 }
 
 function overlaps(poly: readonly Vec2[], convexCcw: readonly Vec2[]): boolean {
@@ -186,16 +178,25 @@ export function checkRemoval(model: ModelState, removal: TechnicalRoomRemoval, a
   const reachesDoor = outline ? doorFace !== null && pointSegmentDistanceMm(end, ...doorFace) <= FACE_TOL_MM : null;
   const doorWideEnough = width === null ? null : door.width + EPS_MM >= width;
 
-  const others = elementsOfKind(model.elements, "part").filter((row) => row.id !== equipment.id &&
-    !("deleted" in row && row.deleted) && row.levelId === equipment.levelId);
-  const placed = (part: PartInstance) => {
-    const type = model.elements[part.typeId];
-    return type?.kind === "part_type" && readable(part.position) && Number.isFinite(part.rotationDeg) ? partFootprint(type, part) : null;
-  };
-  const blockedBy = !partsRead || width === null ? "not_checked" as const
-    : others.filter((part) => { const poly = placed(part); return poly !== null && pathToFootprint(removal.path, poly) < width / 2 - EPS_MM; })
-      .map((part) => part.id).sort();
-  if (!partsRead) reasons.push("Not every part was read, so the aisle and the parts the leaf sweeps are not checked.");
+  // Planned parts only carry placeholders. Read each physical footprint once
+  // for both checks and treat an unread placement as incomplete evidence.
+  const others: { id: string; poly: readonly Vec2[] }[] = [];
+  let complete = partsRead;
+  if (partsRead) for (const part of elementsOfKind(model.elements, "part")) {
+    if (part.id === equipment.id || !isPlaced(part) || ("deleted" in part && part.deleted) || part.levelId !== equipment.levelId) continue;
+    const poly = roomPartFootprint(model, part);
+    if (poly) others.push({ id: part.id, poly });
+    else {
+      complete = false;
+      reasons.push(`The footprint of part ${part.id} was not readable.`);
+    }
+  }
+  const blockedBy = !complete || width === null ? "not_checked" as const
+    : others.filter(({ poly }) => removal.path.some((a, i) => {
+      const b = removal.path[i + 1];
+      return b !== undefined && segmentOutlineDistance(a, b, poly) < width / 2 - EPS_MM;
+    })).map((part) => part.id).sort();
+  if (!complete) reasons.push("Not every part was read, so the aisle and the parts the leaf sweeps are not checked.");
 
   const hingeEnd = removal.hinge === "start" ? -1 : 1;
   const swingSide = removal.swingsTo === "left" ? 1 : -1;
@@ -204,9 +205,8 @@ export function checkRemoval(model: ModelState, removal: TechnicalRoomRemoval, a
   const swing = leafSweep(hinge, { x: -hingeEnd * along.x, y: -hingeEnd * along.y }, { x: swingSide * left.x, y: swingSide * left.y }, door.width);
   const swingSweeps = {
     clearances: clearances.filter(({ envelope }) => envelope && overlaps(envelope, swing)).map(({ id }) => id),
-    parts: !partsRead ? "not_checked" as const : [equipment, ...others]
-      .filter((part) => { const poly = part === equipment ? footprint : placed(part); return poly !== null && overlaps(poly, swing); })
-      .map((part) => part.id).sort(),
+    parts: !complete || !footprint ? "not_checked" as const : [{ id: equipment.id, poly: footprint }, ...others]
+      .filter(({ poly }) => overlaps(poly, swing)).map((part) => part.id).sort(),
   };
 
   const checks = [startsAtEquipment, pathInRegion, reachesDoor, doorWideEnough];

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 // SPDX-License-Identifier: Apache-2.0
-import { asElementId, asRevision, DEFAULT_SETTINGS, exampleFoldingLeaves, isPartModel3, partBodyPoses, partClearances, setPartMeshProvider, technicalRoomFitSchedule, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Space } from "../src";
+import { ImportedBodyStore, setImportedBodySource, asElementId, asRevision, DEFAULT_SETTINGS, exampleFoldingLeaves, isPartModel3, partBodyPoses, partClearances, setPartMeshProvider, technicalRoomFitSchedule, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type Space } from "../src";
 import { applyMat4 } from "../src/part-model/mat4";
 import { boxCorners } from "../src/part-model/resolve-2";
 
@@ -213,6 +213,53 @@ describe("the way out for the equipment", () => {
     const state = { ...withDoors, elements: { ...withDoors.elements, near: pump("near", pt(2300, 3500)) } };
     // "near" is 150 mm from the path's line (x 2150–2450): inside the 400 mm half-width. "far" is 1450 mm away.
     expect(fit(state, straight).variants[0]?.removal).toMatchObject({ status: "blocked", blockedBy: ["near"] });
+  });
+
+  it("ignores an unplaced pump's placeholder, then finds its footprint in the aisle and swing once placed there", () => {
+    const located = pump("near", pt(0, 0));
+    const way = { ...straight, doorId: "origin", path: [pt(2000, 2000), pt(0, 0)] };
+    const check = (near: PartInstance) => fit({ ...withDoors, elements: { ...withDoors.elements, near,
+      roomy: space("roomy", [pt(-2000, 0), pt(4400, 0), pt(4400, 4500), pt(-2000, 4500)]),
+      front: wall("front", pt(-2000, -100), pt(4400, -100)),
+      origin: door("origin", "front", 2000, 1000),
+    } }, way).variants[0]?.removal;
+    expect(check({ ...located, planned: { levelHint: id("L1") } })).toMatchObject({
+      status: "clear", blockedBy: [], swingSweeps: { parts: [] },
+    });
+    expect(check(located)).toMatchObject({ status: "blocked", blockedBy: ["near"], swingSweeps: { parts: ["near"] } });
+  });
+
+  it("withholds the aisle and swing checks when a placed part has no readable type", () => {
+    const near = { ...pump("near", pt(2000, 3500)), typeId: id("missing") };
+    const state = { ...withDoors, elements: { ...withDoors.elements, near } };
+    expect(fit(state, straight).variants[0]?.removal).toMatchObject({
+      status: "not_checked", blockedBy: "not_checked", swingSweeps: { parts: "not_checked" },
+    });
+  });
+
+  it("withholds the verdict until an imported pump body loads, then measures that same instance", () => {
+    const store = new ImportedBodyStore();
+    setImportedBodySource(store);
+    try {
+      const body = { fileId: "file-1", format: "gltf" as const, contentHash: "sha256:pump", mmPerUnit: 1 };
+      const imported: PartTypeElement = { ...pumpType, definition: { ...pumpType.definition, geometry: [], model: {
+        schema: 3, id: "pump", referencePlanes: [], symbols: [], planDisplay: "model", types: [], sketches: [], profiles: [], joints: [], closures: [],
+        bodies: [{ id: "block", name: "Pump", features: ["housing"] }],
+        features: [{ kind: "imported", id: "housing", name: "Housing", operation: "join", body, at: { x: 0, y: 0, z: 0 } }],
+      } } };
+      const state: ModelState = { ...withDoors, elements: { ...withDoors.elements,
+        "pump-type": imported, near: pump("near", pt(1400, 3500)),
+      } };
+      expect(fit(state, straight).variants[0]?.removal).toMatchObject({
+        status: "not_checked", blockedBy: "not_checked", swingSweeps: { parts: "not_checked" },
+      });
+      const positions = new Float32Array([0, 0, 0, 300, 0, 0, 0, 300, 0, 0, 0, 300]);
+      store.put(body.contentHash, { fine: { positions, indices: new Uint32Array([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]),
+        triangleCount: 4, bounds: { min: [0, 0, 0], max: [300, 300, 300] } } });
+      expect(fit(state, straight).variants[0]?.removal).toMatchObject({ status: "blocked", blockedBy: ["near"] });
+    } finally {
+      setImportedBodySource(null);
+    }
   });
 
   it("reports what the declared leaf sweeps", () => {

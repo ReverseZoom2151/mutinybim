@@ -66,18 +66,16 @@ export const SHOWCASE_TECHNICAL_ROOM_FIT: TechnicalRoomFitSpec = {
 
 const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
 
-function optionView(viewId: string, name: string, regionX: number, path: readonly { x: number; y: number }[]): readonly Command[] {
+function optionView(viewId: string, name: string, option: number): readonly Command[] {
   return [
     {
       type: "create_view",
       viewId,
       name,
       viewType: "floor_plan",
-      crop: { min: at(-500, -900), max: at(3700, 3600) },
-      props: { level: "Level 2", scale: 50, discipline: "mechanical", groupDisplay: { [TECHNICAL_ROOM_GROUP]: "show" } },
+      crop: { min: at(-1300, -1850), max: at(4500, 3700) },
+      props: { level: "Level 2", scale: 50, discipline: "mechanical", technicalRoomFit: { spec: SHOWCASE_TECHNICAL_ROOM_FIT, option }, groupDisplay: { [TECHNICAL_ROOM_GROUP]: "show" } },
     },
-    { type: "add_drawing_item", itemId: `${viewId}-region`, ownerId: viewId, shape: "rect", points: [at(0, -500), at(regionX, 3000)], lineStyle: { pattern: "dashed", weight: "medium" } },
-    { type: "add_drawing_item", itemId: `${viewId}-path`, ownerId: viewId, shape: "polyline", points: [...path], lineStyle: { pattern: "dashed", weight: "wide" } },
   ];
 }
 
@@ -108,11 +106,8 @@ export function showcaseTechnicalRoomPlate(): readonly Command[] {
       sortOrder: 811,
       titleBlock: "ansi_b_mutinybim",
     },
-    ...optionView("view-q211-fit", "Option A: TF-A Wide alcove", 3200, WIDE_PATH),
-    ...optionView("view-q211-fit-b", "Option B: TF-B Tight alcove", 2450, TIGHT_PATH),
-    // Where option B's way out crosses the skid, and where its service clearance leaves the alcove.
-    { type: "add_drawing_item", itemId: "q211-b-blocked", ownerId: "view-q211-fit-b", shape: "cloud", points: [at(1100, 1500), at(1900, 2000)] },
-    { type: "add_drawing_item", itemId: "q211-b-clearance", ownerId: "view-q211-fit-b", shape: "cloud", points: [at(2300, 550), at(2900, 1450)] },
+    ...optionView("view-q211-fit", "Option A: TF-A Wide alcove", 0),
+    ...optionView("view-q211-fit-b", "Option B: TF-B Tight alcove", 1),
     { type: "place_viewport", viewportId: "vp-q211-fit", sheetId, viewId: "view-q211-fit", center: { x: 100, y: 118 } },
     { type: "place_viewport", viewportId: "vp-q211-fit-b", sheetId, viewId: "view-q211-fit-b", center: { x: 256, y: 118 } },
     {
@@ -124,34 +119,21 @@ export function showcaseTechnicalRoomPlate(): readonly Command[] {
       textSize: 3.5,
       paragraphs: [
         { runs: [{ text: "TWO PLAN REGIONS  ·  OPTION A vs OPTION B ON ONE FIXED EQUIPMENT BASIS (TF-Q211, LEVEL 2)", bold: true }] },
-        { runs: [{ text: "TF-A wide (3.2m × 3.5m) and TF-B tight (2.45m × 3.5m) are review regions with the same cabinet, orientation, inlet and plan. Each declares its way out through door D-Q211 (dashed path)." }] },
+        { runs: [{ text: "TF-A and TF-B are review regions with the same cabinet, orientation, inlet and plan. Each declares its way out through door D-Q211 (dashed path)." }] },
       ],
     },
     { type: "add_drawing_item", itemId: "q211-top-rule", ownerId: sheetId, shape: "line", points: [pt(20, 38), pt(336, 38)] },
-    { type: "add_drawing_item", itemId: "q211-table-frame", ownerId: sheetId, shape: "rect", points: [pt(20, 196), pt(336, 258)] },
-    { type: "add_drawing_item", itemId: "q211-table-hdr-rule", ownerId: sheetId, shape: "line", points: [pt(20, 208), pt(336, 208)] },
-    {
-      type: "create_text_note",
-      itemId: "note-q211-compare-hdr",
-      ownerId: sheetId,
-      at: { x: 25, y: 199 },
-      width: 306,
-      textSize: 3.3,
-      paragraphs: [
-        { runs: [{ text: "FIT COMPARISON SUMMARY  (PLAN EVIDENCE ONLY — DOES NOT APPROVE INSTALLATION OR CODE COMPLIANCE)", bold: true }] },
-      ],
-    },
     {
       type: "create_text_note",
       itemId: "note-q211-compare",
       ownerId: sheetId,
-      at: { x: 25, y: 212 },
-      width: 306,
+      at: { x: 20, y: 214 },
+      width: 316,
       textSize: 3.3,
       paragraphs: [
-        { runs: [{ text: "• OPTION A — TF-A WIDE:  ", bold: true }, { text: "footprint and service clearance INSIDE  ·  Way out CLEAR: the path stays in TF-A, goes round P-Q211 and ends on D-Q211, which at 1000 mm is wider than the cabinet's 700 mm narrow side." }] },
-        { runs: [{ text: "• OPTION B — TF-B TIGHT:  ", bold: true }, { text: "service clearance EXCEEDS the east boundary  ·  Way out BLOCKED: pump skid P-Q211 stands in the 700 mm aisle. There is no room round it." }] },
-        { runs: [{ text: "• Both: the door's leaf sweeps neither the cabinet, its clearance nor the skid. Headroom, door height, turning space, floor capacity and lifting points are not checked. Run the technical-room-fit script for the full report." }] },
+        { runs: [{ text: "PLAN EVIDENCE ONLY", bold: true }] },
+        { runs: [{ text: "The dashed lines show each region, the declared removal path and door sweep. The aisle check uses the cabinet’s narrow side. Leaf contacts are listed separately." }] },
+        { runs: [{ text: "Headroom, door height, turning space, floor capacity and lifting points are not checked. Run the technical-room-fit script for details. This comparison does not approve installation or code compliance." }] },
       ],
     },
   ];

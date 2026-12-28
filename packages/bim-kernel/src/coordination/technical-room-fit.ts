@@ -2,13 +2,13 @@
 import { isReadonlyArray } from "../is-readonly-array";
 import { canonicalize, sha256HexOf } from "../authorship/canonical";
 import { clipSegmentToPolygon, pointInPolygon, signedPolygonArea } from "../drawing/polygon-clip";
-import { partFootprint } from "../parts";
+import { isPlaced } from "../placement/types";
 import { portInfoIn } from "../routing/levels-across";
 import { outlineProblem, spaceLabel } from "../spaces/space-geometry";
 import { partBaseMm, partClearances, partFloorMm } from "../spatial";
 import { placeClearance, type PlacedClearance } from "../part-model/clearance";
 import type { BimElement, ModelState, PartInstance, Vec2 } from "../types";
-import { checkRemoval, checkRemovalSpec, type TechnicalRoomRemoval } from "./technical-room-removal";
+import { checkRemoval, checkRemovalSpec, roomPartFootprint, type TechnicalRoomRemoval } from "./technical-room-removal";
 
 export interface TechnicalRoomFitSpec {
   readonly equipmentId: string;
@@ -86,10 +86,10 @@ export function technicalRoomFitSchedule(model: ModelState, spec: TechnicalRoomF
   if (!live(equipment) || equipment?.kind !== "part") throw new Error("Choose one live placed equipment part for both regions.");
   const type = model.elements[equipment.typeId];
   const level = model.elements[equipment.levelId];
-  const placed = live(type) && type?.kind === "part_type" && level?.kind === "level" && equipment.planned === undefined &&
+  const placed = live(type) && type?.kind === "part_type" && level?.kind === "level" && isPlaced(equipment) &&
     readable(equipment.position) && Number.isFinite(equipment.rotationDeg);
   // The model's existing plan bounds are a conservative envelope, not a clash calculation against a solid.
-  const footprint = placed ? partFootprint(type, equipment) : null;
+  const footprint = placed ? roomPartFootprint(model, equipment) : null;
   const requiredClearances = placed ? partClearances(model, equipment) : [];
   const clearances = spec.clearanceIds.map((id) => {
     const native = requiredClearances.find((row) => row.id === id);
