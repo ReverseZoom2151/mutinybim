@@ -4805,6 +4805,30 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(String(report?.find((r) => r.label === "Point file")?.value)).toMatch(/no saved survey basis/);
   }, 120_000);
 
+  it("anchor-layout-points writes RS-1's two ceiling anchors and its insertion point into the CSV point file, as E-105 rings them", async () => {
+    const { exported, report, steps } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
+    expect(steps).toBe(0);
+    const [file] = exported ?? [];
+    expect([file?.target, file?.mime, file?.fileName]).toEqual(["layout-points-csv", "text/csv", "L1-anchors.csv"]);
+    const listed = report?.find((r) => r.label === "Drill points")?.value as { name: string; code: string; elevation: number }[];
+    expect(listed.map((p) => `${p.name}:${p.code}`)).toEqual(["RS-1:part", "RS-1-A1:anchor", "RS-1-A2:anchor"]);
+    expect(report?.find((r) => r.label === "Left out")?.value).toBe("none");
+    expect(file?.metadata).toMatchObject({ counts: { points: 3, part: 1, anchor: 2 } });
+    const lines = (await readFile(file!.filePath!, "utf8")).trim().split("\r\n");
+    expect(lines[0]).toBe("name,northing,easting,elevation,code");
+    expect(lines.slice(1).map((l) => l.split(",")[0])).toEqual(["RS-1", "RS-1-A1", "RS-1-A2"]);
+    // The holes are at the Level 2 slab underside, 3455 mm up, the same elevation routes.anchorPoints gives; the CSV is in US survey feet from the saved 102 ft.
+    const usFt = 1_200_000 / 3937;
+    const anchorElevation = Number(lines.find((l) => l.startsWith("RS-1-A1,"))?.split(",")[3]);
+    expect(anchorElevation).toBeCloseTo((102 * 304.8 + 3455) / usFt, 3);
+  }, 120_000);
+
+  it("anchor-layout-points on a model with no run supports says so and writes no file", async () => {
+    const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["anchor-layout-points"] ?? "", { repoRoot: REPO_ROOT, modelId: "anchors-none", start: "starter" });
+    expect(exported).toBeUndefined();
+    expect(String(report?.find((r) => r.label === "Point file")?.value)).toMatch(/No support on Level 1 declares the run it carries/);
+  }, 120_000);
+
   it("site-safety-zones writes Showcase's marked zones as GeoJSON in the saved survey system, as C-120 lists them", async () => {
     const { exported, report } = await runExample(KIT_EXAMPLE_SOURCES["site-safety-zones"] ?? "", { repoRoot: REPO_ROOT, start: freshShowcase() });
     const [file] = exported ?? [];

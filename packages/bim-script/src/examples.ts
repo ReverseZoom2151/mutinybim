@@ -2517,6 +2517,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["layout points", "point file", "total station", "robotic total station", "layout tool", "stakeout", "set out", "field layout", "northing easting", "site coordinates", "state plane", "grid intersections", "sleeves", "csv", "layout-points-csv", "survey basis", "documents.layoutPoints", "G-945"],
   },
   {
+    name: "anchor-layout-points",
+    title: "Ceiling anchor drill point file",
+    fixture: "showcase",
+    builds: "Writes the run supports' ceiling anchor holes on Level 1 (RS-1-A1, RS-1-A2 at the Level 2 slab underside) and each support's insertion point as the CSV layout point file, in the saved survey system, for a layout tool or drilling robot (E-105 and G-945 on Showcase). Holes with nothing above them, or inside a slab opening, are listed and left out. A model with no survey basis gets the points and what to set, with no file.",
+    topics: ["anchor points", "drill points", "drill point file", "ceiling anchors", "hanger anchors", "drilling robot", "layout points", "part insertion points", "total station", "point file", "layout-points-csv", "documents.layoutPoints", "routes.anchorPoints", "E-105", "G-945"],
+  },
+  {
     name: "site-safety-zones",
     title: "Site safety zones as GeoJSON for a tracking system",
     fixture: "showcase",

@@ -3247,7 +3247,8 @@ export const documents = {
 
   /**
    * Named layout points on one level for a total station or layout tool: grid intersections (`A-3`), both ends of named
-   * walls (`<wall>-S`, `<wall>-E`) and the centre of every wall sleeve, each with its model position and its site
+   * walls (`<wall>-S`, `<wall>-E`), the centre of every wall sleeve, named parts' insertion points (code `part`) and run
+   * supports' ceiling anchor drill points (`<support>-A1`, code `anchor`), each with its model position and its site
    * coordinates in the saved survey system (null, with `basisProblem`, when the model has none). Export them with
    * `documents.exportModel(ctx, { format: "layout-points-csv", points })`.
    */

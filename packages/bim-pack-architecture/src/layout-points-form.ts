@@ -20,14 +20,14 @@ const template: FormTemplate = {
 export const LAYOUT_POINTS_FORM: FormScheduleDef = {
   kind: "architecture.layout_points", label: template.name, template, boundTo: "level",
   subjects: model => elementsOfKind(model.elements, "level").map(({ id, name }) => ({ id, name })),
-  readOnlyHint: "Edit the grid, wall opening or survey basis to change its coordinates.",
+  readOnlyHint: "Edit the grid, wall opening, run support, slab above or survey basis to change its coordinates.",
   evaluate(model, def) {
     const level = def.elementId ? model.elements[def.elementId] : undefined;
     const problem = (reason: string) => formScheduleSupport.empty(def, "LAYOUT POINTS", reason);
     if (level?.kind !== "level") return problem("Select a level for the points.");
     const found = layoutBasisOf(model);
     if ("problem" in found) return problem(found.problem);
-    const { points } = readLayoutPoints(model, { levelId: level.id, gridIntersections: true, sleeves: true });
+    const { points } = readLayoutPoints(model, { levelId: level.id, gridIntersections: true, sleeves: true, anchors: true });
     const error = layoutPointProblems(points)[0];
     if (error) return problem(error);
     const rows = points.map(p => {

@@ -43748,6 +43748,65 @@ export default defineScript({
 });
 ```
 
+## Ceiling anchor drill point file
+
+Writes the run supports' ceiling anchor holes on Level 1 (RS-1-A1, RS-1-A2 at the Level 2 slab underside) and each support's insertion point as the CSV layout point file, in the saved survey system, for a layout tool or drilling robot (E-105 and G-945 on Showcase). Holes with nothing above them, or inside a slab opening, are listed and left out. A model with no survey basis gets the points and what to set, with no file.
+
+Run it: `npm run example -- anchor-layout-points --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/anchor-layout-points.ts`](../../packages/bim-script/examples/anchor-layout-points.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A drill point file for the ceiling anchors on Level 1: each run support's
+ * holes at the slab underside (RS-1-A1, RS-1-A2, code anchor) and the
+ * support's own insertion point (RS-1, code part), in the saved survey
+ * system, written as the same CSV point file (name, northing, easting,
+ * elevation, code) a total station, layout tool or drilling robot loads. On
+ * Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs from two rods; E-105
+ * rings the two holes and G-945 lists them with the grid and sleeve points.
+ *
+ * A rod with nothing above it, or a hole inside a slab opening, is listed and
+ * never written. A model with no saved survey basis gets the points and what
+ * to set, and no file. Nothing in the model changes.
+ *
+ * Run it: `npm run example -- anchor-layout-points --showcase`, or paste it to
+ * an assistant connected to the MutinyBIM tool server ("run this script").
+ */
+import { defineScript, documents, routes } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  // The anchor read needs the whole model, so a slab the script didn't read can't leave a hole out.
+  reads: { all: true },
+  parameters: {
+    withSupports: { type: "boolean", default: true, label: "Also write each support's insertion point (code part)" },
+  },
+  run(ctx, { withSupports }) {
+    const supports = [...new Set(routes.anchorPoints(ctx, { levels: ["Level 1"] }).points.map((p) => p.supportId))];
+    if (supports.length === 0) {
+      ctx.report("Point file", "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
+      return;
+    }
+    const pts = documents.layoutPoints(ctx, {
+      level: "Level 1",
+      include: withSupports ? ["anchors", { parts: supports }] : ["anchors"],
+    });
+    ctx.report("Drill points", pts.points.map((p) => ({ name: p.name, code: p.code, ...(p.site ?? {}) })));
+    ctx.report("Left out", pts.skipped.length ? pts.skipped : "none");
+    if (pts.basisProblem) {
+      ctx.report("Point file", pts.basisProblem);
+      return;
+    }
+    if (pts.points.length === 0) {
+      ctx.report("Point file", "Every anchor on Level 1 is left out above, so there is nothing to drill.");
+      return;
+    }
+    ctx.report("Survey basis", `${pts.basis} (${pts.unit})`);
+    documents.exportModel(ctx, { format: "layout-points-csv", points: pts, fileName: "L1-anchors.csv", label: "Level 1 ceiling anchor drill points (CSV)" });
+  },
+});
+```
+
 ## Site safety zones as GeoJSON for a tracking system
 
 Lists every restricted area, hazard, muster point and floor outline marked in the model with its floor range, time window and centre in the saved survey system, and writes them as GeoJSON in that system for a worker or equipment tracking system (C-120 on Showcase). A model with no survey basis gets the zones and what to set, with no file.
