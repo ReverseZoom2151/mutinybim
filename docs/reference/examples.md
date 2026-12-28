@@ -22145,7 +22145,7 @@ const at = (left: number, top: number) => ({ kind: "pdf_page", page: 1, region: 
 
 export default defineScript({
   kind: "layout",
-  reads: { ids: [programme] },
+  reads: { ids: ["underlay-g949-programme"] },
   parameters: {},
   run(ctx) {
     if (ctx.model.find(programme)?.kind !== "drawing_underlay") {
@@ -22155,13 +22155,13 @@ export default defineScript({
     const review = documents.reviewPdfGantt(ctx, {
       source: { underlayId: programme },
       rows: [
-        { id: "survey", label: "Survey", start: { state: "confirmed", locator: at(0.248, 0.356), date: "2026-02-02" },
-          endExclusive: { state: "confirmed", locator: at(0.422, 0.356), date: "2026-02-09" } },
-        { id: "slab-pour", label: "Slab pour", start: { state: "confirmed", locator: at(0.422, 0.512), date: "2026-02-09" },
-          endExclusive: { state: "confirmed", locator: at(0.77, 0.512), date: "2026-02-23" } },
+        { id: "survey", label: "Survey", start: { state: "confirmed", locator: at(0.237, 0.356), date: "2026-02-02" },
+          endExclusive: { state: "confirmed", locator: at(0.404, 0.356), date: "2026-02-09" } },
+        { id: "slab-pour", label: "Slab pour", start: { state: "confirmed", locator: at(0.404, 0.512), date: "2026-02-09" },
+          endExclusive: { state: "confirmed", locator: at(0.738, 0.512), date: "2026-02-23" } },
         // The bar runs past the last printed week: its end stays pending until someone confirms it.
-        { id: "equipment-delivery", label: "Equipment delivery", start: { state: "confirmed", locator: at(0.596, 0.669), date: "2026-02-16" },
-          endExclusive: { state: "pending", locator: at(0.965, 0.669) } },
+        { id: "equipment-delivery", label: "Equipment delivery", start: { state: "confirmed", locator: at(0.571, 0.669), date: "2026-02-16" },
+          endExclusive: { state: "pending", locator: at(0.925, 0.669) } },
       ],
     });
     ctx.report("Programme from a PDF Gantt", {

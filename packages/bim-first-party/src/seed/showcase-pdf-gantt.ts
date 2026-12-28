@@ -23,7 +23,7 @@ const AT = { x: 1_180_000, y: -760_000 } as const;
 const PT_MM = (25.4 / 72) * 50;
 
 /** The printed page, in PDF points with y up. */
-const PAGE = { width: 460, height: 160 } as const;
+const PAGE = { width: 480, height: 160 } as const;
 const WEEK_X = [120, 200, 280, 360, 440] as const;
 const WEEKS = ["02 FEB", "09 FEB", "16 FEB", "23 FEB", "02 MAR"] as const;
 const BANDS = [
@@ -131,16 +131,16 @@ export function showcasePdfGanttPlate(model: ModelState, run: (m: ModelState, co
         },
       },
     },
-    { type: "create_sheet", sheetId: PDF_GANTT_SHEET, number: "G-949", name: "PROGRAMME FROM A PDF GANTT", discipline: "general", group: "Coordination", sortOrder: 949 },
+    { type: "create_sheet", sheetId: PDF_GANTT_SHEET, number: "G-949", name: "PROGRAMME FROM A PDF GANTT", discipline: "general", group: "Coordination", sortOrder: 949, titleBlock: "ansi_b_mutinybim" },
     {
-      type: "create_text_note", itemId: "note-g949-pdf-gantt", ownerId: PDF_GANTT_SHEET, at: { x: 45, y: 55 }, width: 600,
+      type: "create_text_note", itemId: "note-g949-pdf-gantt", ownerId: PDF_GANTT_SHEET, at: { x: 19, y: 21 }, width: 320, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "A PROGRAMME FROM A PDF GANTT, BY DATES A PERSON CONFIRMED ON THE PAGE", bold: true }] },
         { runs: [{ text: "The contractor's programme came as a PDF (plan, below the table; synthetic). A person wrote one row per band: where on the page each end sits and the date read there, or pending when the page does not say. Equipment delivery runs past the last printed week, so its end is pending." }] },
         { runs: [{ text: "Run the pdf-gantt-anchors script example to get the same review. It reads no pixels, guesses no dates and edits nothing, so there is nothing to approve. Turning confirmed bands into construction stages is a later step." }] },
       ],
     },
-    { type: "place_viewport", viewportId: "vp-g949-pdf-gantt-page", sheetId: PDF_GANTT_SHEET, viewId: PDF_GANTT_PLAN, center: { x: 140, y: 255 }, scale: 48 },
-    { type: "place_viewport", viewportId: "vp-g949-pdf-gantt", sheetId: PDF_GANTT_SHEET, viewId: PDF_GANTT_TABLE, center: { x: 290, y: 150 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-g949-pdf-gantt-page", sheetId: PDF_GANTT_SHEET, viewId: PDF_GANTT_PLAN, center: { x: 128, y: 170 }, scale: 48 },
+    { type: "place_viewport", viewportId: "vp-g949-pdf-gantt", sheetId: PDF_GANTT_SHEET, viewId: PDF_GANTT_TABLE, center: { x: 175, y: 92 }, title: "none" },
   ] as Command[]);
 }
