@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+import { organizationOf, phaseCreatedOf } from "../organization/model";
+import { elementsAabb, type Aabb3 } from "../view3d";
+import { elementValues, isLiveElement } from "../store";
+import type { ModelState } from "../types";
+import { spoolMembers } from "./spools";
+
+/**
+ * The isometric on a spool sheet (#2293): a saved 3D view of the spool alone,
+ * drawn from the model like any other view, never lines drawn in its place.
+ *
+ * The view looks from the south-west, orthographic, at fine detail (pipe
+ * double-line with fitting bodies), as of the latest phase any of the spool
+ * is built in, so a spool in new work is not left out of the picture. Its 3D crop box is fitted round the
+ * spool's pipe and the fittings that go with it, with a little room. Anything
+ * else whose body reaches into that box (the next spool's pipe, a wall, a
+ * hanger) is hidden in this view only, so the shop sees the spool on its own.
+ *
+ * The spool's own pipe and fittings draw from the model at every print. The
+ * crop box and the hidden list are set when the sheet is drawn: a spool that
+ * later grows past its box, or something new placed inside it, shows when the
+ * sheet is drawn again.
+ */
+
+/** A 3D crop box as `create_3d_view` takes it, model mm. */
+export interface SpoolIsoCropBox {
+  readonly center: { readonly x: number; readonly y: number; readonly z: number };
+  readonly halfSize: { readonly x: number; readonly y: number; readonly z: number };
+  readonly rotationDeg: number;
+}
+
+/** Where on the sheet the picture goes: a cell in paper mm (x, y its top-left corner). */
+export interface SpoolIsoCell {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** One spool's isometric: the view to make and where it sits on the sheet. */
+export interface SpoolIsoPicture {
+  /** The view's name: the spool and the sheet number, so a second set of sheets does not collide. */
+  readonly name: string;
+  readonly cropBox: SpoolIsoCropBox;
+  /** Model units per paper unit: the largest usual scale at which the isometric fits the cell. */
+  readonly scale: number;
+  /** The viewport's centre on the sheet, paper mm. */
+  readonly center: { readonly x: number; readonly y: number };
+  /** The spool's pipe and fittings, by id. */
+  readonly memberIds: readonly string[];
+  /** Everything else with a body inside the crop box, hidden in this view only. */
+  readonly hiddenElementIds: readonly string[];
+  /** The phase the view shows the model as of: the latest any member is built in. Absent when the model has no phases. */
+  readonly phaseId?: string;
+}
+
+/** Room round the spool inside the crop box, model mm. */
+const PAD_MM = 300;
+const PICTURE_SCALES = [4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 192] as const;
+
+/**
+ * The cell a spool's isometric takes on a sheet with drawing area `area`: the
+ * right part of the sheet, beside the live block (which starts at the left).
+ */
+export function spoolIsoCell(area: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } }): SpoolIsoCell {
+  const width = area.max.x - area.min.x;
+  const x = area.min.x + width * 0.55;
+  return { x, y: area.min.y, width: area.max.x - x, height: area.max.y - area.min.y };
+}
+
+function overlaps(a: Aabb3, b: Aabb3): boolean {
+  return a.min.x <= b.max.x && a.max.x >= b.min.x && a.min.y <= b.max.y && a.max.y >= b.min.y && a.min.z <= b.max.z && a.max.z >= b.min.z;
+}
+
+/**
+ * The isometric for spool `number` on sheet `sheetNumber`, placed in `cell`,
+ * or null when no segment carries the number or nothing in it has a body to
+ * draw.
+ */
+export function spoolIsoPicture(model: ModelState, number: string, sheetNumber: string, cell: SpoolIsoCell): SpoolIsoPicture | null {
+  const { segments, fittings } = spoolMembers(model.elements, number);
+  return spoolIsoPictureOf(model, { number, segmentIds: segments.map((s) => s.id), fittingIds: fittings.map((f) => f.id) }, sheetNumber, cell);
+}
+
+/**
+ * The same picture for a spool given by its members (`proposeSpools` gives
+ * them), for a model where the number is not stored yet.
+ */
+export function spoolIsoPictureOf(
+  model: ModelState,
+  spool: { readonly number: string; readonly segmentIds: readonly string[]; readonly fittingIds: readonly string[] },
+  sheetNumber: string,
+  cell: SpoolIsoCell,
+): SpoolIsoPicture | null {
+  const { number } = spool;
+  const memberIds = [...new Set([...spool.segmentIds, ...spool.fittingIds])];
+  if (spool.segmentIds.length === 0) return null;
+  const box = elementsAabb(model, memberIds, { solidOnly: true });
+  if (!box) return null;
+  const crop: Aabb3 = {
+    min: { x: box.min.x - PAD_MM, y: box.min.y - PAD_MM, z: box.min.z - PAD_MM },
+    max: { x: box.max.x + PAD_MM, y: box.max.y + PAD_MM, z: box.max.z + PAD_MM },
+  };
+  const cropBox: SpoolIsoCropBox = {
+    center: { x: Math.round((crop.min.x + crop.max.x) / 2), y: Math.round((crop.min.y + crop.max.y) / 2), z: Math.round((crop.min.z + crop.max.z) / 2) },
+    halfSize: { x: Math.round((crop.max.x - crop.min.x) / 2), y: Math.round((crop.max.y - crop.min.y) / 2), z: Math.round((crop.max.z - crop.min.z) / 2) },
+    rotationDeg: 0,
+  };
+  // An isometric of the box: (x + y) across at cos 30°, (x + y) sin 30° plus z high.
+  const across = 2 * (cropBox.halfSize.x + cropBox.halfSize.y);
+  const width = across * Math.cos(Math.PI / 6);
+  const height = across * Math.sin(Math.PI / 6) + 2 * cropBox.halfSize.z;
+  const scale = PICTURE_SCALES.find((s) => width / s <= cell.width * 0.9 && height / s <= cell.height * 0.8) ?? 192;
+
+  const members = new Set(memberIds);
+  const hiddenElementIds: string[] = [];
+  for (const el of elementValues(model.elements)) {
+    if (members.has(el.id) || !isLiveElement(el)) continue;
+    const b = elementsAabb(model, [el.id], { solidOnly: true });
+    if (b && overlaps(b, crop)) hiddenElementIds.push(el.id);
+  }
+  hiddenElementIds.sort();
+
+  const org = organizationOf(model);
+  let phaseId: string | undefined;
+  for (const id of memberIds) {
+    const el = model.elements[id];
+    if (!el) continue;
+    const phase = phaseCreatedOf(org, el);
+    const at = org.phaseIndex.get(phase);
+    if (at !== undefined && (phaseId === undefined || at > (org.phaseIndex.get(phaseId) ?? -1))) phaseId = phase;
+  }
+
+  return {
+    name: `Spool ${number} isometric (${sheetNumber.trim()})`.slice(0, 120),
+    cropBox,
+    scale,
+    center: { x: Math.round(cell.x + cell.width / 2), y: Math.round(cell.y + cell.height / 2) },
+    memberIds: [...memberIds].sort(),
+    hiddenElementIds,
+    ...(phaseId !== undefined ? { phaseId } : {}),
+  };
+}
