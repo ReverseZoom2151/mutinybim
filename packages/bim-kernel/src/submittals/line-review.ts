@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { convert, isUnitCode, unitAllowed, type UnitCode } from "@permitzip/bim-units";
-import { COMPONENT_METRICS, reviewComponentRatings, type ComponentMetric, type PinnedComponentCatalog } from "../documents/component-catalog";
+import { isUnitCode, unitAllowed } from "@permitzip/bim-units";
+import { COMPONENT_METRICS, openComponentCatalog, type ComponentMetric, type PinnedComponentCatalog } from "../documents/component-catalog";
+import { inUnit } from "../documents/component-units";
+import { isReadonlyArray } from "../is-readonly-array";
 import type { BimElement } from "../types";
 import { submittalsIn } from "./records";
+import { labelOf, live, typeIdOf } from "./selection";
 import type { SubmittalReviewState } from "./types";
 
 /**
@@ -154,31 +157,15 @@ export interface SubmittalLineReview {
   readonly limits: readonly string[];
 }
 
-function live(elements: Elements, id: string): BimElement | undefined {
-  const el = elements[id];
-  return el && !("deleted" in el && el.deleted === true) ? el : undefined;
-}
-
-function typeIdOf(el: BimElement | undefined): string | null {
-  const raw: unknown = el ? (el as { readonly typeId?: unknown }).typeId : undefined;
-  return typeof raw === "string" && raw.length > 0 ? raw : null;
-}
-
-function text(v: unknown): string | null {
-  return typeof v === "string" && v.trim().length > 0 ? v.trim() : null;
-}
-
-function labelOf(el: BimElement | undefined, id: string): string {
-  if (!el) return id;
-  if (el.kind === "part_type") return text(el.definition.familyName) ?? text(el.definition.typeName) ?? id;
-  const field = (key: string): string | null => text(Reflect.get(el, key));
-  return field("mark") ?? field("name") ?? field("label") ?? id;
-}
-
 function idList(v: unknown, what: string): string[] {
   if (v === undefined) return [];
-  if (!Array.isArray(v) || !v.every((s) => typeof s === "string" && s.length > 0)) throw new Error(`${what} must be a list of ids`);
-  return [...new Set(v as string[])];
+  if (!isReadonlyArray(v)) throw new Error(`${what} must be a list of ids`);
+  const ids = new Set<string>();
+  for (const id of v) {
+    if (typeof id !== "string" || !id.trim()) throw new Error(`${what} must be a list of ids`);
+    ids.add(id);
+  }
+  return [...ids];
 }
 
 function inMetricUnit(amount: SubmittalAmount, metric: ComponentMetric, what: string): number {
@@ -186,24 +173,25 @@ function inMetricUnit(amount: SubmittalAmount, metric: ComponentMetric, what: st
   if (typeof amount?.value !== "number" || !Number.isFinite(amount.value) || !isUnitCode(amount.unit) || !unitAllowed(kind, amount.unit)) {
     throw new Error(`${what} needs a finite value in a ${kind} unit, such as ${unit}`);
   }
-  return convert(amount.value, amount.unit as UnitCode, unit);
+  return inUnit(amount.value, amount.unit, kind, unit);
 }
 
-const fmt = (n: number) => String(Math.round(n * 1000) / 1000);
+const fmt = (n: number) => String(n);
 
-function rateLine(line: SubmittalBillLine, input: SubmittalLineReviewInput, variants: ReadonlySet<string>): SubmittalLineRatingResult {
+function rateLine(line: SubmittalBillLine, input: SubmittalLineReviewInput, catalog: ReturnType<typeof openComponentCatalog> | null): SubmittalLineRatingResult {
   if (!line.variantId) return { status: "not_checked", words: "No catalog variant stated for this line" };
   if (!line.need) return { status: "not_checked", words: "No design need stated for this line" };
   const { metric } = line.need;
-  if (!(metric in COMPONENT_METRICS)) throw new Error(`Line ${line.id}: ${String(metric)} is not a catalog metric`);
+  if (!Object.hasOwn(COMPONENT_METRICS, metric)) throw new Error(`Line ${line.id}: ${String(metric)} is not a catalog metric`);
   if (line.need.atLeast === undefined && line.need.atMost === undefined) throw new Error(`Line ${line.id}: a need gives atLeast, atMost or both`);
   const unit = COMPONENT_METRICS[metric].unit;
   const atLeast = line.need.atLeast === undefined ? null : inMetricUnit(line.need.atLeast, metric, `Line ${line.id}'s atLeast`);
   const atMost = line.need.atMost === undefined ? null : inMetricUnit(line.need.atMost, metric, `Line ${line.id}'s atMost`);
+  if (atLeast !== null && atMost !== null && atLeast > atMost) throw new Error(`Line ${line.id}: atLeast exceeds atMost`);
   const need = { atLeast, atMost, unit };
-  if (!input.catalog || !input.condition) return { status: "not_checked", metric, need, words: "No catalog or design condition given" };
-  if (!variants.has(line.variantId)) return { status: "no_rating", metric, need, catalogStatus: "variant_not_in_catalog", words: `${line.variantId} is not in the catalog` };
-  const review = reviewComponentRatings(input.catalog, { variantId: line.variantId, metrics: [metric], conditions: input.condition, purpose: "design_comparison" });
+  if (!catalog || !input.condition) return { status: "not_checked", metric, need, words: "No catalog or design condition given" };
+  if (!catalog.hasVariant(line.variantId)) return { status: "no_rating", metric, need, catalogStatus: "variant_not_in_catalog", words: `${line.variantId} is not in the catalog` };
+  const review = catalog.review({ variantId: line.variantId, metrics: [metric], conditions: input.condition, purpose: "design_comparison" });
   const field = review.fields[0];
   if (!field) return { status: "no_rating", metric, need, catalogStatus: "missing", words: `No ${metric} rating for ${line.variantId}` };
   if (field.status === "outside_tested_extent") {
@@ -213,27 +201,31 @@ function rateLine(line: SubmittalBillLine, input: SubmittalLineReviewInput, vari
     return { status: "no_rating", metric, need, catalogStatus: field.status, words: `No comparable ${metric} rating for ${line.variantId} at the design condition (${field.status})` };
   }
   const rated = { minimum: field.range.minimum, typical: field.range.typical, maximum: field.range.maximum, unit: field.range.unit };
-  const low = rated.minimum ?? rated.typical ?? rated.maximum;
-  const high = rated.maximum ?? rated.typical ?? rated.minimum;
+  // Each direction requires its own bound. A known failure takes precedence
+  // over missing evidence for a second requirement.
+  const { minimum, maximum } = rated;
   const shortOf: string[] = [];
-  if (atLeast !== null && (low === null || low < atLeast)) shortOf.push(`rated ${low === null ? "?" : fmt(low)} ${unit}, needs at least ${fmt(atLeast)} ${unit}`);
-  if (atMost !== null && (high === null || high > atMost)) shortOf.push(`rated ${high === null ? "?" : fmt(high)} ${unit}, needs at most ${fmt(atMost)} ${unit}`);
+  if (atLeast !== null && minimum !== null && minimum < atLeast) shortOf.push(`rated ${fmt(minimum)} ${unit}, needs at least ${fmt(atLeast)} ${unit}`);
+  if (atMost !== null && maximum !== null && maximum > atMost) shortOf.push(`rated ${fmt(maximum)} ${unit}, needs at most ${fmt(atMost)} ${unit}`);
   if (shortOf.length > 0) return { status: "does_not_meet", metric, need, rated, words: shortOf.join("; ") };
+  const missing = [atLeast !== null && minimum === null ? "minimum" : null, atMost !== null && maximum === null ? "maximum" : null].filter(Boolean);
+  if (missing.length > 0) return { status: "no_rating", metric, need, rated, catalogStatus: "missing_bound", words: `The catalog gives no ${missing.join(" or ")} ${metric} at the design condition` };
   const shown = [atLeast !== null ? `at least ${fmt(atLeast)}` : null, atMost !== null ? `at most ${fmt(atMost)}` : null].filter(Boolean).join(" and ");
-  return { status: "meets", metric, need, rated, words: `Rated ${fmt((atLeast !== null ? low : high) ?? 0)} ${unit} at the design condition, needs ${shown} ${unit}` };
+  const bounds = [atLeast !== null && minimum !== null ? fmt(minimum) : null, atMost !== null && maximum !== null ? fmt(maximum) : null].filter(Boolean).join(" to ");
+  return { status: "meets", metric, need, rated, words: `Rated ${bounds} ${unit} at the design condition, needs ${shown} ${unit}` };
 }
 
 /** One submittal's bill lines against the selected parts and types, and each line's stated variant against its need. */
 export function submittalLineReview(elements: Elements, input: SubmittalLineReviewInput): SubmittalLineReview {
   const record = submittalsIn(elements).find((s) => s.id === input.submittalId);
   if (!record) throw new Error(`No submittal ${String(input.submittalId)} in the model`);
-  if (!Array.isArray(input.lines) || input.lines.length === 0) throw new Error("Give the submittal's bill lines");
+  if (!isReadonlyArray(input.lines) || input.lines.length === 0) throw new Error("Give the submittal's bill lines");
   const ids = new Set<string>();
   for (const line of input.lines) {
-    if (typeof line?.id !== "string" || line.id.length === 0) throw new Error("Each bill line needs an id");
+    if (typeof line?.id !== "string" || !line.id.trim()) throw new Error("Each bill line needs an id");
     if (ids.has(line.id)) throw new Error(`Two bill lines are both ${line.id}`);
     ids.add(line.id);
-    if (line.quantity !== undefined && (!Number.isInteger(line.quantity) || line.quantity < 0)) throw new Error(`Line ${line.id}'s quantity must be a whole number`);
+    if (line.quantity !== undefined && (!Number.isSafeInteger(line.quantity) || line.quantity < 0)) throw new Error(`Line ${line.id}'s quantity must be a whole number`);
   }
 
   // The selection: what the script says, or what the submittal and its items are offered for.
@@ -245,14 +237,40 @@ export function submittalLineReview(elements: Elements, input: SubmittalLineRevi
   const selectedTypes = fromRecord
     ? [...new Set([...(body.offeredFor.typeIds ?? []), ...body.items.flatMap((i) => i.offeredFor?.typeIds ?? [])].map(String))]
     : idList(input.selection?.typeIds, "selection.typeIds");
+  const selectedByType = new Map<string, number>();
+  for (const id of selectedParts) {
+    const typeId = typeIdOf(live(elements, id));
+    if (typeId) selectedByType.set(typeId, (selectedByType.get(typeId) ?? 0) + 1);
+  }
+  // Type-only rows can split a quantity across variants. Compare their sum
+  // with the selected instances left over after explicitly named parts.
+  const byType = new Map<string, number | null>();
+  const named = new Set<string>();
+  for (const line of input.lines) {
+    if (line.partIds?.length) {
+      for (const id of idList(line.partIds, `Line ${line.id}'s partIds`)) named.add(id);
+    } else if (line.typeId) {
+      const count = byType.get(line.typeId);
+      byType.set(line.typeId, count === null || line.quantity === undefined ? null : (count ?? 0) + line.quantity);
+    }
+  }
+  const remaining = new Map(selectedByType);
+  for (const id of selectedParts) {
+    if (!named.has(id)) continue;
+    const key = typeIdOf(live(elements, id));
+    if (key) remaining.set(key, (remaining.get(key) ?? 0) - 1);
+  }
   const partSet = new Set(selectedParts);
   const typeSet = new Set(selectedTypes);
-  const variants = new Set(input.catalog ? input.catalog.catalog.variants.map((v) => v.id) : []);
+  // Even a missing variant is a claim about the pinned revision.
+  const catalog = input.catalog ? openComponentCatalog(input.catalog) : null;
 
   const coverLines = input.cover?.lines;
   const coverById = new Map<string, SubmittalCoverLine>();
   for (const c of coverLines ?? []) {
-    if (typeof c?.lineId !== "string") throw new Error("Each cover line names the bill line it is about (lineId)");
+    if (typeof c?.lineId !== "string" || !c.lineId.trim()) throw new Error("Each cover line names the bill line it is about (lineId)");
+    if (coverById.has(c.lineId)) throw new Error(`Two cover rows name line ${c.lineId}`);
+    if (c.quantity !== undefined && (!Number.isSafeInteger(c.quantity) || c.quantity < 0)) throw new Error(`Cover line ${c.lineId}'s quantity must be a whole number`);
     coverById.set(c.lineId, c);
   }
   const coverDisagrees: SubmittalCoverDisagreement[] = [];
@@ -280,13 +298,18 @@ export function submittalLineReview(elements: Elements, input: SubmittalLineRevi
     if (typeId) {
       billedTypes.add(typeId);
       if (!live(elements, typeId)) { inSelection = false; notes.push(`${typeId} is not in the model`); }
-      else if (partIds.length === 0 && !typeSet.has(typeId) && !selectedParts.some((p) => typeIdOf(live(elements, p)) === typeId)) {
+      else if (partIds.length === 0 && !typeSet.has(typeId) && !selectedByType.has(typeId)) {
         inSelection = false;
         notes.push(`${labelOf(elements[typeId], typeId)} is not selected`);
       }
     }
-    if (line.quantity !== undefined && partIds.length > 0 && line.quantity !== partIds.length) notes.push(`Quantity ${line.quantity} for ${partIds.length} named part${partIds.length === 1 ? "" : "s"}`);
-    if (line.variantId && input.catalog && !variants.has(line.variantId)) notes.push(`Variant ${line.variantId} is not in the catalog`);
+    const expected = partIds.length || (typeId && !typeSet.has(typeId) ? remaining.get(typeId) : undefined);
+    const supplied = partIds.length || !typeId ? line.quantity : byType.get(typeId);
+    if (supplied != null && expected !== undefined && supplied !== expected) {
+      inSelection = false;
+      notes.push(`Quantity ${supplied} for ${expected} ${partIds.length ? "named" : "remaining selected"} part${expected === 1 ? "" : "s"}`);
+    }
+    if (line.variantId && catalog && !catalog.hasVariant(line.variantId)) notes.push(`Variant ${line.variantId} is not in the catalog`);
 
     let cover: SubmittalLineReviewRow["cover"] = null;
     if (coverLines) {
@@ -309,7 +332,7 @@ export function submittalLineReview(elements: Elements, input: SubmittalLineRevi
       quantity: line.quantity ?? null,
       selection: inSelection ? "matches_selection" : "not_in_selection",
       cover,
-      rating: rateLine(line, input, variants),
+      rating: rateLine(line, input, catalog),
       notes,
     };
   });

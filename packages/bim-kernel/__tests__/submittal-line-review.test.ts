@@ -139,6 +139,58 @@ describe("submittal line review (#2346)", () => {
     expect(() => review(m, { catalog: { catalog, digest: "sha384:" + "2".repeat(96) }, lines: [{ id: "1", partIds: ["W-12"], variantId: "std", need }] })).toThrow(/exact retained revision/);
   });
 
+  it("never substitutes the opposite endpoint or a typical rating for a missing bound", () => {
+    const line = { id: "1", partIds: ["W-12"], variantId: "std" };
+    const withBounds = (minimum: number | null, maximum: number | null) => {
+      const variant = catalog.variants[0]!;
+      const copy = { ...catalog, variants: [{ ...variant, ratings: [{ ...variant.ratings[0]!, range: { unit: "kW" as const, minimum, typical: 25, maximum } }] }] };
+      return { catalog: { catalog: copy, digest: componentCatalogDigest(copy) } };
+    };
+    const ceiling = { metric: "heating_output", atMost: { value: 26, unit: "kW" } } as const;
+    for (const [min, max, requirement] of [[null, 26, need], [24, null, ceiling], [null, null, need]] as const) {
+      const r = review(m, { ...withBounds(min, max), lines: [{ ...line, need: requirement }] });
+      expect(r.lines[0]?.rating).toMatchObject({ status: "no_rating", rated: { minimum: min, maximum: max } });
+    }
+    expect(review(m, { ...withBounds(null, 26), lines: [{ ...line, need: ceiling }] }).lines[0]?.rating.status).toBe("meets");
+    expect(review(m, { ...withBounds(24, null), lines: [{ ...line, need }] }).lines[0]?.rating.status).toBe("meets");
+    const target = { ...need, atMost: { value: 23, unit: "kW" } };
+    expect(review(m, { ...withBounds(null, 26), lines: [{ ...line, need: target }] }).lines[0]?.rating.status).toBe("does_not_meet");
+  });
+
+  it("normalizes both sides of an inclusive pressure limit in the same units", () => {
+    const condition = { ...design, mode: "delivery" as const, pressure: { value: 8.2, unit: "MPa" as const } };
+    const variant = catalog.variants[0]!;
+    const copy: ComponentCatalog = { ...catalog, variants: [{ ...variant, ratings: [{ ...variant.ratings[0]!, conditions: condition, metric: "pressure_drop", range: { unit: "MPa", minimum: null, typical: null, maximum: 8.2 } }] }] };
+    const values = [{ value: 8.2, unit: "MPa" }, { value: 8200000, unit: "Pa" }, { value: 8199999.999999999, unit: "Pa" }];
+    const r = review(m, {
+      condition, catalog: { catalog: copy, digest: componentCatalogDigest(copy) },
+      lines: values.map((atMost, i) => ({ id: String(i), typeId: "AH-1", variantId: "std", need: { metric: "pressure_drop", atMost } })),
+    });
+    expect(r.lines.map(l => l.rating.status)).toEqual(["meets", "meets", "does_not_meet"]);
+  });
+
+  it("checks the pinned catalog even when a variant has disappeared", () => {
+    const removed = { ...catalog, variants: catalog.variants.slice(1) };
+    expect(() => review(m, { catalog: { ...pinned, catalog: removed }, lines: [{ id: "1", typeId: "AH-1", variantId: "std", need }] })).toThrow(/exact retained revision/);
+  });
+
+  it("never claims a selection match for a short bill or overwrites conflicting covers", () => {
+    const line = { id: "1", partIds: ["W-12", "W-13"], quantity: 1 };
+    expect(review(m, { lines: [line] }).totals).toMatchObject({ matchesSelection: 0, notInSelection: 1 });
+    expect(review(m, { lines: [{ id: "1", typeId: "AH-1", quantity: 1 }] }).totals).toMatchObject({ matchesSelection: 0, notInSelection: 1 });
+    expect(review(m, { lines: [{ id: "1", typeId: "AH-1", quantity: 2 }] }).totals.matchesSelection).toBe(1);
+    expect(() => review(m, { lines: [line], cover: { lines: [{ lineId: "1", quantity: 3 }, { lineId: "1", quantity: 1 }] } })).toThrow(/cover.*1/i);
+    expect(() => review(m, { lines: [line], cover: { lines: [{ lineId: "1", quantity: -1 }] } })).toThrow(/quantity/);
+  });
+
+  it("combines type-only quantities and accounts for selected units named separately", () => {
+    const line = { id: "1", typeId: "AH-1", quantity: 1 };
+    const other = { ...line, id: "2" };
+    expect(review(m, { lines: [line, other] }).totals.matchesSelection).toBe(2);
+    expect(review(m, { lines: [line, { ...other, partIds: ["W-12"] }] }).totals.matchesSelection).toBe(2);
+    expect(review(m, { lines: [line, { ...other, quantity: 2 }] }).totals.notInSelection).toBe(2);
+  });
+
   it("never changes the model", () => {
     const before = JSON.stringify(m.elements);
     review(m, { lines: [{ id: "1", partIds: ["W-12"], variantId: "std", need }] });
