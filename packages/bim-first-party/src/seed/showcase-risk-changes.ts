@@ -69,7 +69,7 @@ export function showcaseRiskChangesSheet(): readonly Command[] {
       type: "create_text_note", itemId: "g947-label-level", ownerId: RISK_CHANGES_PLAN, at: at(35, 37), width: 38, textSize: 2.2,
       paragraphs: [{ runs: [{ text: "LEVEL 2, NO ROOM", bold: true }] }, { runs: [{ text: "1 FINDING, 2 CHANGED" }] }],
     },
-    { type: "create_sheet", sheetId: RISK_CHANGES_SHEET, number: "G-947", name: "DESIGN RISK AND WHERE ISSUE 2 CHANGED", discipline: "general", group: "General", sortOrder: 947, titleBlock: "ansi_b_mutinybim" },
+    { type: "create_sheet", sheetId: RISK_CHANGES_SHEET, number: "G-947", name: "DESIGN RISK AND ISSUE 2 CHANGES", discipline: "general", group: "General", sortOrder: 947, titleBlock: "ansi_b_mutinybim" },
     { type: "place_viewport", viewportId: "vp-g947-plan", sheetId: RISK_CHANGES_SHEET, viewId: RISK_CHANGES_PLAN, center: { x: 252, y: 165 } },
     {
       type: "create_text_note", itemId: "note-g947-risk-changes", ownerId: RISK_CHANGES_SHEET, at: { x: 19, y: 20 }, width: 150, textSize: 2.5,
