@@ -24,6 +24,11 @@ describe("Showcase G-951: contract milestone evidence", () => {
     expect(r.rows.every((row) => !row.invoiceCreated && !row.milestoneMarkedComplete && !row.amountWorkedOut)).toBe(true);
   });
 
+  it("keeps a fractional contract share on the printed line", () => {
+    const changed = { ...r, rows: [{ ...r.rows[0]!, shareBasisPoints: 1255 }] };
+    expect(contractMilestoneLines(changed).rows[0]).toContain("12.55 % of scope");
+  });
+
   it("prints the totals and every milestone on the sheet", () => {
     expect(m.elements[CONTRACT_MILESTONES_SHEET]?.kind).toBe("sheet");
     const printed = sceneToSvg(buildSheetSceneFor(m, CONTRACT_MILESTONES_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");

@@ -1098,7 +1098,7 @@ export const cost = {
    */
   reviewMilestones(plan: MilestonePlan, register: MilestoneRegister, opts?: { readonly observed?: readonly MilestoneObservedDocument[] }): MilestoneReview {
     try {
-      return reviewContractMilestones(structuredClone(plan), structuredClone(register), opts === undefined ? {} : structuredClone(opts));
+      return reviewContractMilestones(structuredClone(plan), structuredClone(register), opts);
     } catch (error) {
       throw new ScriptRunError(`cost.reviewMilestones: ${error instanceof Error ? error.message : String(error)}`);
     }

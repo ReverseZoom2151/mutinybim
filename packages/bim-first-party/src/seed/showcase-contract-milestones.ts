@@ -43,7 +43,7 @@ export function contractMilestoneLines(r: MilestoneReview): { readonly totals: s
   const t = r.totals;
   const rows = r.rows.map((row) => {
     const docs = row.documents.map((d) => `${d.slot}: ${d.status === "missing" ? "missing" : `${d.document?.id} ${d.document?.revision}${d.review ? `, ${d.review.decision} ${d.review.on}` : ", no review yet"}`}`).join("; ");
-    return `${row.id} (${row.trigger}, ${(row.shareBasisPoints / 100).toFixed(0)} % of scope): ${STATUS[row.status]}. ${docs}`;
+    return `${row.id} (${row.trigger}, ${row.shareBasisPoints / 100} % of scope): ${STATUS[row.status]}. ${docs}`;
   });
   return {
     totals: `${t.milestones} milestones · ${t.accepted_evidence_recorded} accepted evidence recorded · ${t.documents_missing} documents missing · ${t.rejected} rejected · ${t.awaiting_decision} awaiting decision · ${t.evidence_changed} evidence changed`,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
+import { copyPlainData } from "../plain-data";
 import { CONTENT_DIGEST_RE } from "../authorship/canonical";
 
 /**
@@ -23,33 +24,44 @@ import { CONTENT_DIGEST_RE } from "../authorship/canonical";
 
 const label = z.string().min(1).max(240).refine((value) => value === value.trim() && !/\p{Cc}/u.test(value), "Use trimmed text without control characters");
 const digest = z.string().regex(CONTENT_DIGEST_RE, "Pin a document by sha256, sha384 or sha512 digest");
-const cited = z.strictObject({ id: label, revision: label, digest, sourceLine: label.optional() });
+// Newer evidence producers can add metadata. Return only the published
+// citation and review fields, never unrelated fields from the register.
+const cited = z.looseObject({ id: label, revision: label, digest, sourceLine: label.optional() })
+  .transform(({ id, revision, digest, sourceLine }) => ({ id, revision, digest, ...(sourceLine === undefined ? {} : { sourceLine }) }));
+const MAX_MILESTONES = 60;
+const MAX_SLOTS = 12;
+const MAX_ENTRIES = MAX_MILESTONES * MAX_SLOTS;
+const MAX_OBSERVATIONS = 1 + MAX_MILESTONES + 2 * MAX_ENTRIES;
 const date = z.iso.date();
 
 export const MILESTONE_TRIGGERS = ["advance", "delivery", "commissioning", "acceptance"] as const;
 export type MilestoneTrigger = (typeof MILESTONE_TRIGGERS)[number];
 
-const milestoneSchema = z.strictObject({
+const milestoneSchema = z.looseObject({
   id: label,
   trigger: z.enum(MILESTONE_TRIGGERS),
   shareBasisPoints: z.number().int().min(0).max(10_000),
   decision: cited,
-  documents: z.array(label).min(1).max(12),
+  documents: z.array(label).min(1).max(MAX_SLOTS),
 });
-const planSchema = z.strictObject({
+const planSchema = z.looseObject({
   scopeId: label,
   contract: cited,
-  milestones: z.array(milestoneSchema).min(1).max(60),
+  milestones: z.array(milestoneSchema).min(1).max(MAX_MILESTONES),
 });
-const entrySchema = z.strictObject({
+const entrySchema = z.looseObject({
   milestoneId: label,
   slot: label,
   document: cited,
   receivedOn: date,
-  review: z.strictObject({ decision: z.enum(["accepted", "rejected"]), on: date, source: cited }).optional(),
+  review: z.looseObject({ decision: z.enum(["accepted", "rejected"]), on: date, source: cited })
+    .transform(({ decision, on, source }) => ({ decision, on, source })).optional(),
 });
-const registerSchema = z.strictObject({ entries: z.array(entrySchema).max(720) });
-const observedSchema = z.array(z.strictObject({ id: label, revision: label, digest })).max(1_440);
+const registerSchema = z.looseObject({ entries: z.array(entrySchema).max(MAX_ENTRIES) });
+const observedSchema = z.array(z.looseObject({ id: label, revision: label, digest })).max(MAX_OBSERVATIONS);
+// Unlike saved evidence records, the invocation has a closed set of options.
+// A typo here would silently skip the evidence comparison.
+const optionsSchema = z.strictObject({ observed: observedSchema.optional() });
 
 export type MilestonePlan = z.input<typeof planSchema>;
 export type MilestoneRegister = z.input<typeof registerSchema>;
@@ -118,7 +130,8 @@ function parsed<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
 export function reviewContractMilestones(planInput: MilestonePlan, registerInput: MilestoneRegister, opts: { readonly observed?: readonly MilestoneObservedDocument[] } = {}): MilestoneReview {
   const plan = parsed(planSchema, planInput, "milestone plan");
   const register = parsed(registerSchema, registerInput, "document register");
-  const observed = parsed(observedSchema, opts.observed ?? [], "observed document list");
+  const options = copyPlainData(opts, () => { throw new Error("Give milestone options as a plain record with an optional observed list"); });
+  const { observed = [] } = parsed(optionsSchema, options, "milestone options");
 
   const byId = new Map<string, z.output<typeof milestoneSchema>>();
   for (const m of plan.milestones) {
@@ -131,10 +144,13 @@ export function reviewContractMilestones(planInput: MilestonePlan, registerInput
     if (seenDigest.has(docKey(o))) throw new Error(`Document ${o.id} revision ${o.revision} is observed twice`);
     seenDigest.set(docKey(o), o.digest);
   }
-  const used = new Set<string>();
+  const recorded = new Map<string, string>();
   const changedFrom = (c: Cited, what: string): string[] => {
-    used.add(docKey(c));
-    const seen = seenDigest.get(docKey(c));
+    const key = docKey(c);
+    const previous = recorded.get(key);
+    if (previous !== undefined && previous !== c.digest) throw new Error(`Conflicting digests for ${c.id} revision ${c.revision}`);
+    recorded.set(key, c.digest);
+    const seen = seenDigest.get(key);
     return seen !== undefined && seen !== c.digest ? [`${what} ${c.id} revision ${c.revision} reads ${seen}, recorded as ${c.digest}`] : [];
   };
 
@@ -194,7 +210,7 @@ export function reviewContractMilestones(planInput: MilestonePlan, registerInput
       awaiting_decision: count("awaiting_decision"),
       accepted_evidence_recorded: count("accepted_evidence_recorded"),
     },
-    observedNotCited: observed.filter((o) => !used.has(docKey(o))).map((o) => `${o.id} revision ${o.revision}`),
+    observedNotCited: observed.filter((o) => !recorded.has(docKey(o))).map((o) => `${o.id} revision ${o.revision}`),
     limits: [
       "A document check, not a payment tool: no invoice is created, no milestone is marked complete and no amount is worked out.",
       "A cited decision or review is a record someone made. This read does not check a signature or approve anything.",

@@ -86,3 +86,40 @@ describe("contract milestones (#2347)", () => {
     expect(g).toEqual(register);
   });
 });
+
+it("reads newer record metadata without copying private extras into evidence", () => {
+  const extra = { memo: "supplier-only" };
+  const updated = { ...plan, ...extra, contract: { ...plan.contract, ...extra }, milestones: plan.milestones.map(m =>
+    ({ ...m, ...extra, decision: { ...m.decision, ...extra } })) };
+  const entry = register.entries[0]!;
+  const incoming = { ...register, ...extra, entries: [{ ...entry, ...extra,
+    document: { ...entry.document, ...extra }, review: { ...entry.review!, ...extra, source: { ...entry.review!.source, ...extra } } }] };
+  const seen = { ...entry.document, ...extra };
+  expect(reviewContractMilestones(updated, incoming, { observed: [seen] })).toEqual(reviewContractMilestones(plan, { entries: [entry] }));
+});
+
+it("checks all 1,501 pins at capacity including the last decision", () => {
+  const milestones = Array.from({ length: 60 }, (_, i) => ({
+    ...plan.milestones[0]!, id: String(i), decision: cite("decision-" + i, "1"),
+    shareBasisPoints: 100, documents: Array.from({ length: 12 }, (_, j) => String(j)),
+  }));
+  const entries = milestones.flatMap(m => m.documents.map(slot => ({
+    milestoneId: m.id, slot, receivedOn: "2026-03-01", document: cite("doc-" + m.id + "-" + slot, "2"),
+    review: { decision: "accepted" as const, on: "2026-03-02", source: cite("review-" + m.id + "-" + slot, "3") },
+  })));
+  const observed = [plan.contract, ...entries.flatMap(e => [e.document, e.review.source]),
+    ...milestones.map(m => m.decision)];
+  expect(observed).toHaveLength(1501);
+  observed[1500] = cite("decision-59", "4");
+  const result = reviewContractMilestones({ ...plan, milestones }, { entries }, { observed });
+  expect(result.totals.accepted_evidence_recorded).toBe(59);
+  expect(result.rows[59]!.status).toBe("evidence_changed");
+});
+
+it("refuses to treat conflicting pins for one document revision as accepted evidence", () => {
+  const entry = register.entries[0]!;
+  const mismatched = { ...entry, document: { ...plan.contract, digest: pin("e") } };
+  expect(() => reviewContractMilestones(plan, { entries: [mismatched] })).toThrow(/conflicting digests/i);
+  const distinct = { ...entry, document: { ...mismatched.document, revision: "B" } };
+  expect(reviewContractMilestones(plan, { entries: [distinct] }).rows[0]?.status).toBe("accepted_evidence_recorded");
+});
