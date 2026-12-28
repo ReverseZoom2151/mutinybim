@@ -2412,7 +2412,7 @@ export default defineScript({
       types:[{typeId,definition:type.build()},{typeId:skidTypeId,definition:skid.build()}]});
     const unit = equipment.place(ctx, {level,type:typeId,mark:"TF-SAMPLE-01",at:pt(1500,1000),height:units.mm(0),rotationDeg:0});
     // The skid spans x 300–2250 between the cabinet and the door: only the wide alcove has room to go round it.
-    equipment.place(ctx, {level,type:skidTypeId,mark:"P-SAMPLE-01",at:pt(1275,1750),height:units.mm(0),rotationDeg:0});
+    equipment.place(ctx, {level,type:skidTypeId,mark:"P-SAMPLE-01",at:pt(1275,1650),height:units.mm(0),rotationDeg:0});
     const generous = building.space(ctx,{level,number:"TF-A",name:"Wide alcove",outline:[pt(0,-500),pt(3200,-500),pt(3200,3000),pt(0,3000)]});
     const tight = building.space(ctx,{level,number:"TF-B",name:"Tight alcove",outline:[pt(0,-500),pt(2450,-500),pt(2450,3000),pt(0,3000)]});
     // The back wall's face toward the alcoves is y = 3000. Its 1000 mm door is at x 1000–2000.

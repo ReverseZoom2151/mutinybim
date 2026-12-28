@@ -91,8 +91,8 @@ export function showcaseTechnicalRoomPlate(): readonly Command[] {
     { type: "create_hosted", elementId: ids.door, kind: "opening", openingType: "door", hostId: ids.wall, s: 1700, side: -1,
       mark: "D-Q211", size: { widthMm: 1000, heightMm: 2100 } },
     { type: "place_part", partId: ids.unit, typeId: UNIT_TYPE, partType: UNIT, levelId: "L2", position: at(1500, 1000), mark: "TF-Q211", discipline: "mechanical" },
-    // x 300–2250, y 1550–1950: between the cabinet and the door.
-    { type: "place_part", partId: ids.skid, typeId: SKID_TYPE, partType: SKID, levelId: "L2", position: at(1275, 1750), mark: "P-Q211", discipline: "mechanical" },
+    // x 300–2250, y 1450–1850. Obstruct the straight path but leave 1150 mm clear at the door for its 44 in. landing.
+    { type: "place_part", partId: ids.skid, typeId: SKID_TYPE, partType: SKID, levelId: "L2", position: at(1275, 1650), mark: "P-Q211", discipline: "mechanical" },
     { type: "assign_elements_to_group", ids: [ids.wall, ids.door, ids.unit, ids.skid], groupId: TECHNICAL_ROOM_GROUP },
     { type: "create_zone", zoneId: ids.wide, name: "TF-A Wide alcove", purpose: "firm:fit_review_region", outline: { levelId: "L2", outline: rect(0, -500, 3200, 3000) } },
     { type: "create_zone", zoneId: ids.tight, name: "TF-B Tight alcove", purpose: "firm:fit_review_region", outline: { levelId: "L2", outline: rect(0, -500, 2450, 3000) } },

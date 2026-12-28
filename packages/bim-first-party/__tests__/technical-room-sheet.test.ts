@@ -4,6 +4,8 @@ import {
   asRevision, buildSheetSceneFor, DEFAULT_SETTINGS, executeCommand, sceneToSvg, sheetProof, technicalRoomFitSchedule,
   withUpgradePolicy, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
+import { DOOR_CLEARANCE_RULES } from "@permitzip/bim-pack-architecture";
 import { installFirstPartyAddOns } from "../src";
 import { showcaseTechnicalRoomPlate, SHOWCASE_TECHNICAL_ROOM_FIT, TECHNICAL_ROOM_IDS } from "../src/seed/showcase-technical-room";
 
@@ -22,6 +24,10 @@ it("redraws Q-211 from the live door and skid after an edit and reload", () => {
   const empty: ModelState = { modelId: "room-fit", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const level = apply(empty, { type: "create_level", levelId: "L2", name: "Level 2", elevationMm: 3000 });
   const model = showcaseTechnicalRoomPlate().reduce(apply, level);
+  // The skid blocks the direct removal path without obstructing the door landing itself.
+  const engine = new LintEngine();
+  engine.build(model);
+  expect(engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "coordination" }, onlyRules: DOOR_CLEARANCE_RULES })).toEqual([]);
   expect(render(model)).toContain("Way out CLEAR");
   expect(render(model)).toContain("Way out BLOCKED: pump skid P-Q211");
   expect(sheetProof(model, sheet, options).findings).toEqual([]);
