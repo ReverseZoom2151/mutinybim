@@ -1,37 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-import { activeCategoryRegistry, elementClass, elementLevel, type BimElement } from "@permitzip/bim-kernel";
-import { activePackSet } from "@permitzip/bim-kernel/packs";
-import { PARAMETER_SET_POINT } from "@permitzip/bim-pack/runtime";
-import { elementRatings, ratingKindRow, type ElementRatingRead } from "@permitzip/bim-kernel/rated-routes";
+import { elementLevel, type BimElement } from "@permitzip/bim-kernel";
+import { elementRatings, isDurationRating, ratingMayApply, ratingKindRow, type ElementRatingRead } from "@permitzip/bim-kernel/rated-routes";
 import { clip, feet, type RuleDef } from "@permitzip/bim-lint";
 
 export const OPENING_RATING_RULE = "architecture.opening_rating_below_wall";
+
+type Elements = Readonly<Record<string, BimElement>>;
 
 /**
  * Fire resistance is counted in time, and a code lets a door in a rated wall
  * be rated lower (a 90-minute door in a 2-hour wall); the Openings add-on
  * checks it against the rating table saved in the model. Any kind counted in
- * time is left to such a table.
+ * time is left to such a table. Compare other positive wall ratings to the opening.
  */
-const DURATION_UNIT = /^(h|hr|hrs|hours?|min|mins|minutes?)$/i;
-
-type Elements = Readonly<Record<string, BimElement>>;
-
-/** The opening's class or one of its ancestors takes one of the kind's parameters (a window takes no smoke barrier value). Keys no add-on lists are assumed to apply. */
-function carries(elements: Elements, opening: BimElement, kind: string): boolean {
-  const row = ratingKindRow(kind);
-  if (!row) return false;
-  const params = new Map(activePackSet().items(PARAMETER_SET_POINT).flatMap((set) => set.parameters.map((p) => [p.key, p] as const)));
-  const registry = activeCategoryRegistry();
-  const cls = elementClass(elements, opening, registry);
-  const lineage = cls ? new Set([cls, ...registry.classes.ancestors(cls)]) : new Set<string>();
-  return row.parameterKeys.some((key) => {
-    const param = params.get(key);
-    return !param || param.classes.some((c) => lineage.has(c));
-  });
-}
-
-/** Each kind the wall is rated in (above zero) where the opening is not rated, or rated lower. */
 export function openingRatingShortfalls(elements: Elements, opening: BimElement, wall: BimElement): { readonly wall: ElementRatingRead; readonly opening: ElementRatingRead }[] {
   const wallRead = elementRatings(elements, wall);
   const openingRead = elementRatings(elements, opening);
@@ -40,10 +21,10 @@ export function openingRatingShortfalls(elements: Elements, opening: BimElement,
   const out: { wall: ElementRatingRead; opening: ElementRatingRead }[] = [];
   for (const w of wallRead.ratings) {
     const row = ratingKindRow(w.kind);
-    if (!row || DURATION_UNIT.test(row.unit.trim()) || w.value === null || w.value <= 0) continue;
+    if (!row || isDurationRating(row) || w.value === null || w.value <= 0) continue;
     const o = openingRead.ratings.find((r) => r.kind === w.kind);
     if (!o || (o.value !== null && o.value >= w.value)) continue;
-    if (!carries(elements, opening, w.kind)) continue;
+    if (!ratingMayApply(elements, opening, row)) continue;
     out.push({ wall: w, opening: o });
   }
   return out;

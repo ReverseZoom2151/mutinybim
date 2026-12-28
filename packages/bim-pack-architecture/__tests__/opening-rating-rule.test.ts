@@ -13,7 +13,9 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { LintEngine, readLintConfig } from "@permitzip/bim-lint";
 import type { ModelState } from "@permitzip/bim-kernel";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { OPENING_RATING_RULE } from "../src/opening-rating-rule";
+import { contribute, definePack, PackSet, PACK_CONTRACT_VERSION, withPackSet } from "@permitzip/bim-kernel/packs";
+import { RATING_KIND_POINT, type RatingKindRow } from "@permitzip/bim-kernel/rated-routes";
+import { OPENING_RATING_RULE, openingRatingRule, openingRatingShortfalls } from "../src/opening-rating-rule";
 
 beforeAll(() => installFirstPartyAddOns());
 
@@ -72,4 +74,34 @@ describe("door or window rated below its wall", () => {
     m.ok({ type: "create_hosted", elementId: "d3", kind: "opening", openingType: "door", hostId: "plain", s: 1500, side: 1, size: { widthMm: 900 } });
     expect(check(m.head)).toEqual([]);
   });
+});
+
+it("compares a derived rating with no parameter keys, leaving durations to the rating table", () => {
+  const m = partition();
+  m.ok({ type: "create_hosted", elementId: "d1", kind: "opening", openingType: "door", hostId: "w", s: 1500, side: 1, size: { widthMm: 900 } });
+  const derived = (id: string, unit: string): RatingKindRow => ({
+    id, label: "Derived rating", unit, parameterKeys: [],
+    read: (el) => el.kind === "wall" ? 50 : el.kind === "opening" ? 30 : null,
+  });
+  const set = PackSet.create([definePack({ id: "zzr", name: "Derived ratings", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
+    contribute(RATING_KIND_POINT, [derived("zzr.sound", "dB"), derived("zzr.time", "minutes")]),
+  ])]);
+  const { elements } = m.head;
+  const short = withPackSet(set, () => openingRatingShortfalls(elements, elements.d1!, elements.w!));
+  expect(short.filter(({ wall }) => wall.kind.startsWith("zzr."))).toMatchObject([{ wall: { kind: "zzr.sound", value: 50 }, opening: { value: 30 } }]);
+});
+
+it("uses instance ratings over the type and withholds comparisons for unread types", () => {
+  const m = partition();
+  m.ok({ type: "create_hosted", elementId: "d1", kind: "opening", openingType: "door", hostId: "w", s: 1500, side: 1,
+    size: { widthMm: 900 }, typeId: "door-stc30", values: { "architecture.acoustic_rating": "STC 55", "architecture.smoke_barrier": true } });
+  expect(check(m.head)).toEqual([]);
+  m.ok({ type: "set_element_values", elementIds: ["d1"], values: { "architecture.acoustic_rating": "STC 20" } });
+  expect(check(m.head)[0]?.message).toContain("STC 20, wall STC 50");
+  for (const missing of ["door-stc30", "stc50"]) {
+    const elements = { ...m.head.elements };
+    delete elements[missing];
+    expect(openingRatingShortfalls(elements, elements.d1!, elements.w!)).toEqual([]);
+    expect(openingRatingRule.partialReadIssue?.({ ...m.head, elements }, elements.d1!, { holdsAll: () => false })).toContain(missing);
+  }
 });
