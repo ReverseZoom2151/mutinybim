@@ -363,6 +363,16 @@ An assistant that connected before a server update can send a new field as text
 This exact sequence runs in CI
 (`packages/bim-mcp/__tests__/oss-local-end-to-end.test.ts`).
 
+### From Python
+
+A notebook or data script can run the same sequence without an assistant.
+`clients/python/mutinybim_client.py` is a small client that uses only the
+Python standard library. It has one method per core tool, sends kit scripts
+as text and returns each tool's JSON as a dict. `run` only previews. `apply`
+sends the preview's `apply_with`, and the server's approval question goes to
+a function you give the client; without one, every change is declined. See
+`clients/python/README.md` and its worked example.
+
 ### Bring the editor selection to an assistant
 
 Select one or more native model elements and choose **Ask assistant about

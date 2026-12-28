@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The client against a stand-in server: no Node needed.
+
+Run from the repository root: python -m unittest discover -s clients/python/tests
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, HERE)
+
+import fake_server  # noqa: E402
+from mutinybim_client import Approval, CoreClient, ProtocolError, ToolError, tool_names  # noqa: E402
+
+
+class HttpClientTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.server = fake_server.HttpServer()
+        self.addCleanup(self.server.close)
+
+    def test_connects_and_lists_tools(self) -> None:
+        with CoreClient(self.server.url, headers={"authorization": "Bearer t0ken"}) as bim:
+            self.assertEqual(bim.server_info["serverInfo"]["name"], "fake")
+            self.assertIn("bim_run_script", tool_names(bim.list_tools()))
+        later = self.server.headers_seen[1:]
+        self.assertTrue(later and all(h.get("mcp-session-id") for h in later), "every request after initialize names the session")
+        self.assertTrue(all(h.get("mcp-protocol-version") == "2025-06-18" for h in later))
+        self.assertTrue(all(h.get("authorization") == "Bearer t0ken" for h in self.server.headers_seen), "the token header goes on every request")
+        self.assertEqual(len(self.server.deleted), 1, "closing ends the session")
+
+    def test_tool_answers_are_plain_dicts(self) -> None:
+        with CoreClient(self.server.url) as bim:
+            self.assertEqual(bim.model_summary(model_id="demo"), {"modelId": "demo", "revision": 0, "elementCount": 1})
+
+    def test_a_tool_error_raises_with_its_words(self) -> None:
+        with CoreClient(self.server.url) as bim:
+            with self.assertRaises(ToolError) as caught:
+                bim.model_summary()
+        self.assertEqual(caught.exception.tool, "bim_model_summary")
+        self.assertIn("model_id is required", caught.exception.text)
+
+    def test_run_sends_source_text_and_only_previews(self) -> None:
+        with CoreClient(self.server.url) as bim:
+            preview = bim.run("export default defineScript({});", values={"rooms": 2}, model_id="demo")
+            self.assertEqual(preview["status"], "previewed")
+            self.assertEqual(bim.model_summary(model_id="demo")["revision"], 0, "a preview saves nothing")
+        run = self.server.model.calls[0]
+        self.assertEqual(run["name"], "bim_run_script")
+        self.assertEqual(run["arguments"], {"model_id": "demo", "script": {"source": "export default defineScript({});"}, "values": {"rooms": 2}})
+        self.assertNotIn("bim_apply_output", [c["name"] for c in self.server.model.calls], "run never applies")
+
+    def test_apply_lands_only_when_the_person_approves(self) -> None:
+        asked = []
+
+        def approve(approval: Approval) -> bool:
+            asked.append(approval)
+            return True
+
+        with CoreClient(self.server.url, approve=approve) as bim:
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            landed = bim.apply(preview["apply_with"])
+            self.assertEqual(landed, {"status": "saved", "revision": 1, "message": "Saved as Rev 1."})
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(self.server.streams_opened, 1, "the question came on the session's own stream")
+        self.assertIn('land "Draw two rooms"', asked[0].message)
+        self.assertEqual(asked[0].requested_schema["required"], ["approve"])
+        apply = self.server.model.calls[-1]
+        self.assertEqual(apply["arguments"], preview["apply_with"]["args"], "apply sends the preview's own apply_with")
+
+    def test_without_an_approver_every_change_is_declined(self) -> None:
+        with CoreClient(self.server.url) as bim:
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            answer = bim.apply(preview["apply_with"])
+            self.assertEqual(answer["status"], "not_approved")
+            self.assertIn("declined", answer["message"])
+            self.assertEqual(bim.model_summary(model_id="demo")["revision"], 0)
+            self.assertEqual(len(bim.approvals), 1, "the question is kept for the record")
+
+    def test_an_unanswered_approval_lands_nothing_and_declines_nothing(self) -> None:
+        with CoreClient(self.server.url, approve=lambda _a: None) as bim:
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            answer = bim.apply(preview["apply_with"])
+        self.assertEqual(answer["status"], "not_approved")
+        self.assertIn("without an answer", answer["message"])
+        self.assertEqual(self.server.model.revision, 0)
+
+    def test_a_pending_apply_is_read_again_with_the_same_call(self) -> None:
+        self.server.model.slow_saves = 2
+        asked = []
+        with CoreClient(self.server.url, approve=lambda a: asked.append(a) or True, poll_s=0.01) as bim:
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            landed = bim.apply(preview["apply_with"])
+        self.assertEqual(landed["status"], "saved")
+        applies = [c for c in self.server.model.calls if c["name"] == "bim_apply_output"]
+        self.assertEqual(len(applies), 3, "asked once, then read twice")
+        self.assertTrue(all(c["arguments"] == preview["apply_with"]["args"] for c in applies), "every read sends exactly the same call")
+        self.assertEqual(len(asked), 1, "the person is asked once")
+        self.assertEqual(self.server.model.revision, 1, "it lands once")
+
+    def test_wait_false_returns_the_pending_answer(self) -> None:
+        self.server.model.slow_saves = 1
+        with CoreClient(self.server.url, approve=lambda _a: True) as bim:
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            self.assertEqual(bim.apply(preview["apply_with"], wait=False)["status"], "pending")
+
+    def test_apply_refuses_anything_but_a_preview(self) -> None:
+        with CoreClient(self.server.url, approve=lambda _a: True) as bim:
+            with self.assertRaises(ValueError):
+                bim.apply({"model_id": "demo"})
+            with self.assertRaises(ValueError):
+                bim.apply({"tool": "bim_save_part_type", "args": {}})
+        self.assertEqual(self.server.model.calls, [])
+
+    def test_plain_json_answers_work_too(self) -> None:
+        server = fake_server.HttpServer(json_responses=True)
+        self.addCleanup(server.close)
+        with CoreClient(server.url) as bim:
+            self.assertEqual(bim.reference(example="print-proof")["example"], "print-proof")
+
+    def test_an_unknown_address_says_so(self) -> None:
+        with self.assertRaises(ProtocolError) as caught:
+            CoreClient(self.server.url.replace("/mcp", "/nope"))
+        self.assertIn("/nope", str(caught.exception))
+
+    def test_url_or_command_not_both(self) -> None:
+        with self.assertRaises(ValueError):
+            CoreClient()
+        with self.assertRaises(ValueError):
+            CoreClient(self.server.url, command=["node"])
+
+
+class StdioClientTest(unittest.TestCase):
+    def test_starts_the_server_and_answers_its_approval(self) -> None:
+        command = [sys.executable, "-I", os.path.join(HERE, "fake_server.py")]
+        with CoreClient(command=command, approve=lambda _a: True, timeout=30) as bim:
+            self.assertEqual(bim.server_info["serverInfo"]["name"], "fake-stdio")
+            self.assertEqual(len(bim.list_tools()), len(fake_server.TOOLS))
+            preview = bim.run("export default defineScript({});", model_id="demo")
+            self.assertEqual(bim.apply(preview["apply_with"])["revision"], 1)
+            self.assertEqual(bim.model_summary(model_id="demo")["revision"], 1)
+            proc = bim._transport.proc  # type: ignore[attr-defined]
+        self.assertIsNotNone(proc.poll(), "closing stops the server it started")
+
+
+if __name__ == "__main__":
+    unittest.main()

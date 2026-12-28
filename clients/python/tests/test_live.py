@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The client against the real core tool server, started from this repository.
+
+Needs Node and the repository's install. Runs only with MUTINYBIM_LIVE=1:
+
+    MUTINYBIM_LIVE=1 python -m unittest discover -s clients/python/tests
+
+MUTINYBIM_LIVE_PORT picks the server's port (default: any free port).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import unittest
+from typing import List, Optional
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "..", "examples"))
+
+from mutinybim_client import CORE_TOOLS, Approval, CoreClient, tool_names  # noqa: E402
+from preview_print_proof import preview_print_proof  # noqa: E402
+
+LIVE = os.environ.get("MUTINYBIM_LIVE") == "1"
+MODEL = "demo"
+
+
+class Server:
+    """The core tool server on Streamable HTTP, with an in-memory model server."""
+
+    def __init__(self) -> None:
+        node = shutil.which("node")
+        if node is None:
+            raise unittest.SkipTest("Node is not on PATH.")
+        port = os.environ.get("MUTINYBIM_LIVE_PORT", "0")
+        self.proc = subprocess.Popen(
+            [node, "packages/bim-mcp/bin/mutinybim-mcp.mjs", "--http", "--port", port, "--model", MODEL],
+            cwd=REPO,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        self.log: List[str] = []
+        found = threading.Event()
+        self.url: Optional[str] = None
+
+        def read() -> None:
+            assert self.proc.stderr is not None
+            for raw in self.proc.stderr:
+                line = raw.decode("utf-8", "replace").rstrip()
+                self.log.append(line)
+                match = re.search(r"serving streamable HTTP at (http://\S+?);", line)
+                if match:
+                    self.url = match.group(1)
+                    found.set()
+            found.set()
+
+        threading.Thread(target=read, daemon=True).start()
+        if not found.wait(timeout=240) or self.url is None:
+            self.close()
+            raise RuntimeError("The tool server did not start:\n" + "\n".join(self.log[-20:]))
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        if self.proc.stderr is not None:
+            self.proc.stderr.close()
+
+
+@unittest.skipUnless(LIVE, "set MUTINYBIM_LIVE=1 to run against the real tool server")
+class LiveTest(unittest.TestCase):
+    server: Server
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.server = Server()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.server.close()
+
+    def url(self) -> str:
+        assert self.server.url is not None
+        return self.server.url
+
+    def test_1_every_core_tool_has_a_method(self) -> None:
+        with CoreClient(self.url()) as bim:
+            listed = tool_names(bim.list_tools())
+        self.assertLessEqual(len(listed), 10, "the core pack stays at ten tools or fewer")
+        for name in CORE_TOOLS:
+            self.assertIn(name, listed)
+
+    def test_2_a_declined_change_lands_nothing(self) -> None:
+        with CoreClient(self.url()) as bim:  # No approver: every question is answered no.
+            before = bim.model_summary(model_id=MODEL)["revision"]
+            source = bim.reference(example="print-proof")["source"]
+            preview = bim.run(source, model_id=MODEL)
+            answer = bim.apply(preview["apply_with"])
+            self.assertEqual(answer["status"], "not_approved")
+            self.assertTrue(answer["nothing_changed"])
+            self.assertEqual(len(bim.approvals), 1, "the server asked")
+        with CoreClient(self.url()) as fresh:
+            self.assertEqual(fresh.model_summary(model_id=MODEL)["revision"], before)
+
+    def test_3_check_preview_approve_and_read_back(self) -> None:
+        asked: List[Approval] = []
+
+        def approve(approval: Approval) -> bool:
+            asked.append(approval)
+            return True
+
+        with CoreClient(self.url(), approve=approve) as bim:
+            before = bim.model_summary(model_id=MODEL)
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                preview = preview_print_proof(bim, MODEL)
+            out = printed.getvalue()
+            self.assertIn("Would create 9, edit 0, delete 0", out)
+            self.assertIn("- Sheet A-901: 2 label collision(s), 2 note overhang(s)", out)
+            self.assertEqual(bim.model_summary(model_id=MODEL)["revision"], before["revision"], "a preview saves nothing")
+            self.assertEqual(asked, [], "nothing is asked before apply")
+            landed = bim.apply(preview["apply_with"])
+            self.assertEqual(landed["status"], "saved")
+            self.assertEqual(landed["verification"]["verdict"], "verified")
+            self.assertEqual(len(asked), 1)
+            self.assertIn("Print a plan on a sheet and proof it against the model", asked[0].message)
+        with CoreClient(self.url()) as fresh:
+            after = fresh.model_summary(model_id=MODEL)
+            self.assertEqual(after["revision"], landed["revision"])
+            self.assertEqual(after["countsByKind"].get("space", 0), before["countsByKind"].get("space", 0) + 2)
+            spaces = fresh.query_elements(model_id=MODEL, kinds=["space"])
+            self.assertIn("Storage", str(spaces))
+            self.assertIsInstance(fresh.validation_issues(model_id=MODEL), (dict, list))
+
+
+if __name__ == "__main__":
+    unittest.main()
