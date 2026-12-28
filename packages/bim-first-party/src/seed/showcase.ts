@@ -346,7 +346,7 @@ import { EXCLUDE_RATING_SWAP, showcaseRatingSwap } from "./showcase-rating-swap"
 import { showcaseLightingSheetCheck } from "./showcase-lighting-sheet-check";
 import { showcaseGroupedFindingsSheet } from "./showcase-grouped-findings";
 import { showcaseBuildingCodeGarage, showcaseBuildingCodeSheet } from "./showcase-building-code";
-import { showcaseFallHazardSheet } from "./showcase-fall-hazards";
+import { showcaseFallHazardSheet, showcaseFallHazardStages } from "./showcase-fall-hazards";
 import { showcaseDeckLoop, showcaseDeckLoopSheet } from "./showcase-deck-loop";
 import { MEDITERRANEAN_DRAIN_SYSTEM, showcaseMediterraneanFacade, showcaseMediterraneanFacadeDrain, showcaseMediterraneanFacadeSheet } from "./showcase-mediterranean-facade";
 import { showcaseWaterFeatures, showcaseWaterFeaturesSheet } from "./showcase-water-features";
@@ -9416,7 +9416,9 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseBuildingCodeSheet(m));
   m = runCmds(m, showcaseGivenStair());
   m = runCmds(m, showcaseGivenStairSheet(m));
-  // A-1081: unguarded edges and openings of the Level 2 floor, terrace and east roof, against a supplied guard height and drop.
+  // A-1081: unguarded edges and openings of the Level 2 floor, terrace and east roof, against a supplied guard height and drop,
+  // with the terrace guard in a later construction stage than the floors, so its edges show as open only during construction.
+  m = runCmds(m, showcaseFallHazardStages());
   m = runCmds(m, showcaseFallHazardSheet(m));
   m = runCmds(m, showcaseDeckLoop());
   m = runCmds(m, showcaseDeckLoopSheet());

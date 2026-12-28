@@ -1324,9 +1324,11 @@ describe("examples: every showcase script runs through the core tools", () => {
     const report = run.preview?.report as { label: string; value: unknown }[];
     const edges = report.find((r) => r.label === "Fall hazards: unguarded edges")?.value as { edges: string[]; note: string };
     // The roof and its deck have different holes. Keep both sets of measurements.
-    expect(edges.edges).toHaveLength(6);
-    expect(edges.edges.filter(e => e.includes("roof-east-flat") && e.includes("guard 25 in"))).toHaveLength(3);
-    expect(edges.edges.filter(e => e.includes("deck-roof-east") && e.includes("guard 36 in"))).toHaveLength(3);
+    expect(edges.edges).toHaveLength(9);
+    expect(edges.edges.filter(e => e.includes("roof-east-flat") && e.includes("guard 25 in") && e.endsWith("; permanent"))).toHaveLength(3);
+    expect(edges.edges.filter(e => e.includes("deck-roof-east") && e.includes("guard 36 in") && e.endsWith("; permanent"))).toHaveLength(3);
+    // The terrace guard goes up in a later stage than the terrace: its three edges are open only during construction.
+    expect(edges.edges.filter(e => e.includes("slab-l2-terrace") && e.includes("open during construction") && e.includes("(rail-l2-balcony)"))).toHaveLength(3);
     expect(edges.edges.some((e) => e.includes("rtu-1"))).toBe(true);
     expect(edges.note).toContain("not a code compliance check");
     const surfaces = report.find((r) => r.label === "Fall hazards: guarded length per surface")?.value as { surface: string; unguarded_ft: number; guards: string }[];

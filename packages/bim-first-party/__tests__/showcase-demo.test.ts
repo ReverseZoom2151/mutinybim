@@ -2462,6 +2462,8 @@ describe("createShowcaseDemoModel", () => {
         const text = sceneToSvg(scene).replace(/\u00a0/g, " ");
         expect(text).toContain("FALL-HAZARD DESIGN REVIEW");
         expect(text).toContain("FH-1");
+        // The terrace guard goes up in a later stage, so its edges are open only during construction.
+        expect(text).toContain("CONSTRUCTION ONLY");
         expect(text).toContain("not a code compliance check");
       } else if (sh.number === "A-501") {
         // A small sample pavilion in plan and in a realistic 3D view beside the assemblies' printed R and U.
@@ -3012,7 +3014,7 @@ describe("createShowcaseDemoModel", () => {
       } else if (sh.number === "C-116") {
         // This sheet contains one schedule. Verify all the tasks and both directions of lag.
         const cells = scene.primitives.flatMap((p) => p.kind === "text" ? [p.text] : []);
-        expect(cells.filter((v) => v === "Task")).toHaveLength(9);
+        expect(cells.filter((v) => v === "Task")).toHaveLength(11);
         expect(cells.filter((v) => v === "Milestone")).toHaveLength(2);
         for (const label of ["IFC WORK SCHEDULE", "esc-stage-1 FS +5 d", "stage-campus-b-shell FS -14 d", "stage-g908-phase-2", "224"]) {
           expect(cells).toContain(label);
