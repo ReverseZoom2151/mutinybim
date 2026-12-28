@@ -94,9 +94,9 @@ export function planAssetMembers(model: ModelState, proof: GeneratedAssetBasis, 
 }
 
 type Envelope = NonNullable<GeneratedAssetBasis["envelopes"]>[number];
-const ROOF_KIND = "architecture.roof";
+type CoverSpec = (cover: Extract<Envelope["body"], { kind: "cover" }>, levelElevationMm: number) => Pick<CreateElement, "kind" | "values">;
 
-function envelopeCommand(envelope: Envelope, levelId: string, levelElevationMm: number): CreateElement | null {
+function envelopeCommand(envelope: Envelope, levelId: string, levelElevationMm: number, coverSpec: CoverSpec): CreateElement | null {
   const { body } = envelope;
   if (!body) return null;
   const outline = envelope.outlineMm.map(({ x, y }) => ({ x, y }));
@@ -105,30 +105,23 @@ function envelopeCommand(envelope: Envelope, levelId: string, levelElevationMm: 
     return { type: "create_element", elementId: envelope.id, levelId, kind: "slab", label: envelope.label,
       placement: { kind: "area", outline }, baseOffsetMm: round(body.topMm - levelElevationMm), size };
   }
-  // A shed roof's underside is its base offset along its low edge and rises toward its slope direction.
-  const { grade } = body;
-  const directionDeg = grade ? (grade.axis === "x" ? 0 : 90) + (grade.toward === "positive" ? 0 : 180) : null;
-  return { type: "create_element", elementId: envelope.id, levelId, kind: ROOF_KIND, label: envelope.label,
-    placement: { kind: "area", outline }, size,
-    values: {
-      "architecture.roof_form": grade ? "shed" : "flat",
-      ...(grade && directionDeg !== null ? { "architecture.slope_rise": grade.rise, "architecture.slope_direction_deg": directionDeg } : {}),
-      "architecture.base_offset_mm": round(body.undersideMm - levelElevationMm),
-    } };
+  const { kind, values } = coverSpec(body, levelElevationMm);
+  return { type: "create_element", elementId: envelope.id, levelId, kind, label: envelope.label,
+    placement: { kind: "area", outline }, size, values };
 }
 
 /**
  * Fresh native slabs and flat or shed roofs for the envelopes a basis can place. Provisional envelopes
  * and concave covers stay reference only, with the reason. Callers preflight these with the datum lines.
  */
-export function planAssetEnvelopes(model: ModelState, proof: GeneratedAssetBasis, levelId: string) {
+export function planAssetEnvelopes(model: ModelState, proof: GeneratedAssetBasis, levelId: string, coverSpec: CoverSpec) {
   const level = model.elements[levelId];
   if (level?.kind !== "level") throw new Error("Choose one existing level for the envelope candidates.");
   const rows = proof.envelopes ?? [];
   const occupied = rows.find(({ id, body }) => body !== null && model.elements[id] !== undefined);
   if (occupied) throw new Error(`Envelope ${occupied.id} is already in the model. This only creates fresh candidates.`);
   const commands = rows.flatMap((row) => {
-    const command = envelopeCommand(row, levelId, level.elevationMm);
+    const command = envelopeCommand(row, levelId, level.elevationMm, coverSpec);
     return command ? [command] : [];
   });
   const referenceOnly = rows.flatMap(({ id, referenceOnly: why }) => why ? [{ id, reason: why.reason, detail: why.detail }] : []);

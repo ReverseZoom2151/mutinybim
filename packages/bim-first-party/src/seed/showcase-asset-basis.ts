@@ -3,6 +3,7 @@ import {
   assetDatumCommands, generateAssetBasis, planAssetEnvelopes, planAssetMembers, planAssetRegeneration,
   type AssetDesignBasis, type Command, type ModelState,
 } from "@permitzip/bim-kernel";
+import { assetCoverSpec } from "@permitzip/bim-pack-architecture";
 
 /** Put the two native versions through the same placement planner BIMScript uses. */
 export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, commands: readonly Command[]) => ModelState): ModelState {
@@ -43,7 +44,7 @@ export function showcaseAssetBasisPlate(model: ModelState, run: (m: ModelState, 
   const before = generateAssetBasis(hall);
   const levelId = "L1", groupId = "group-g057-hall";
   const { bodies } = planAssetMembers(model, before, levelId);
-  const covers = planAssetEnvelopes(model, before, levelId).commands;
+  const covers = planAssetEnvelopes(model, before, levelId, assetCoverSpec).commands;
   const placed = run(model, [...assetDatumCommands(before, levelId), ...bodies, ...covers]);
   const regraded = { ...hall, revision: "regraded",
     members: hall.members.map((m) => m.id === "axis" ? { ...m, b: { ...m.b, height: 3.05 } } : m) };

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { pointInPolygon } from "../drawing/polygon-clip";
 import { areaRingsProblem, simpleRingSignedAreaMm2 } from "../placement/area-holes";
+import { isConvexRing } from "../placement/area-pieces";
 import type { Vec2 } from "../types";
 
 type Axis = "x" | "y";
@@ -29,22 +30,11 @@ export interface GeneratedAssetEnvelope {
   readonly reference: Reference;
   /** Null when the envelope stays reference only; `referenceOnly` then says why. */
   readonly body: AssetEnvelopeBody | null;
-  readonly referenceOnly: { readonly reason: "provisional" | "concave_cover"; readonly detail: string } | null;
+  readonly referenceOnly: { readonly reason: "provisional" | "concave_cover"; readonly detail: string; readonly dimensions: AssetEnvelopeBody } | null;
 }
 
 const EPS = 1e-7;
 const rounded = (n: number) => Number(n.toFixed(7));
-
-function concave(outline: readonly Vec2[]): boolean {
-  const turns = new Set<number>();
-  for (const [i, b] of outline.entries()) {
-    const a = outline[(i + outline.length - 1) % outline.length], c = outline[(i + 1) % outline.length];
-    if (!a || !c) continue;
-    const side = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-    if (side !== 0) turns.add(Math.sign(side));
-  }
-  return turns.size > 1;
-}
 
 /**
  * One floor or cover outline from grid-station corners. A floor keeps a concave outline as drawn.
@@ -66,20 +56,22 @@ export function generateAssetEnvelope(assetKey: string, input: AssetEnvelopeInpu
     planAreaMm2: rounded(Math.abs(signedAreaMm2)), reference: input.reference };
   const thicknessMm = toMm(input.thickness);
   if (!(thicknessMm > 0)) throw new Error(`Envelope ${input.id} has a thickness too small to represent.`);
-  if (input.reference.state === "provisional") {
-    return { ...common, body: null, referenceOnly: { reason: "provisional", detail: input.reference.why } };
-  }
-  if (input.surface === "floor") {
-    return { ...common, body: { kind: "floor", topMm: toMm(input.top), thicknessMm }, referenceOnly: null };
-  }
-  if (concave(outlineMm)) {
-    return { ...common, body: null, referenceOnly: { reason: "concave_cover",
-      detail: "One roof plane would cover the notch. Declare the cover as convex pieces instead." } };
-  }
+  // Even when placement is provisional or unsupported, a changed declaration
+  // must count as a revision to this envelope (including when it is locked).
   const grade = input.surface === "shed_cover" ? input.grade : null;
   const along = grade ? outlineMm.map((p) => p[grade.axis]) : [];
-  return { ...common, referenceOnly: null, body: { kind: "cover", undersideMm: toMm(input.underside), thicknessMm,
-    grade: grade ? { ...grade, lowMm: grade.toward === "positive" ? Math.min(...along) : Math.max(...along) } : null } };
+  const dimensions: AssetEnvelopeBody = input.surface === "floor"
+    ? { kind: "floor", topMm: toMm(input.top), thicknessMm }
+    : { kind: "cover", undersideMm: toMm(input.underside), thicknessMm,
+      grade: grade ? { ...grade, lowMm: grade.toward === "positive" ? Math.min(...along) : Math.max(...along) } : null };
+  if (input.reference.state === "provisional") {
+    return { ...common, body: null, referenceOnly: { reason: "provisional", detail: input.reference.why, dimensions } };
+  }
+  if (dimensions.kind === "cover" && !isConvexRing(outlineMm)) {
+    return { ...common, body: null, referenceOnly: { reason: "concave_cover", dimensions,
+      detail: "One roof plane would cover the notch. Declare the cover as convex pieces instead." } };
+  }
+  return { ...common, referenceOnly: null, body: dimensions };
 }
 
 /** The underside and top of an envelope body above one plan point, from model zero. */

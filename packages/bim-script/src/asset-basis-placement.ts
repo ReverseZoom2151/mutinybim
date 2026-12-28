@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { commandIssueMessage, commandSchema, executeCommand, planAssetEnvelopes, planAssetMembers, planAssetRegeneration, type Command, type GeneratedAssetBasis } from "@permitzip/bim-kernel";
+import { assetCoverSpec, ROOF_KIND } from "@permitzip/bim-pack-architecture";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { chunkEdits, type EditStep } from "./output";
 import { markScriptRefusal } from "./refusal";
@@ -47,13 +48,13 @@ export function placeAssetMembers(ctx: ScriptContext, proof: GeneratedAssetBasis
   } {
   ctx.model.get(levelId);
   // A fresh floor or roof must not land on an id the script cannot see.
-  const needed = [...new Set((proof.envelopes ?? []).flatMap(({ body }) => body ? [body.kind === "floor" ? "slab" : "architecture.roof"] : []))];
+  const needed = [...new Set((proof.envelopes ?? []).flatMap(({ body }) => body ? [body.kind === "floor" ? "slab" : ROOF_KIND] : []))];
   const slice = sliceOf(ctx);
   const unread = slice && !slice.complete ? needed.filter((kind) => !slice.reads.kinds?.includes(kind)) : [];
   if (unread.length) throw new ScriptRunError(`Read all ${unread.map((kind) => `"${kind}"`).join(" and ")} records before placing floors and covers.`);
   const { bodies, referenceOnly, envelopes } = onWorking(ctx, "placeAssetMembers", (model) => {
     const fresh = plan(() => planAssetMembers(model, proof, levelId));
-    const covers = plan(() => planAssetEnvelopes(model, proof, levelId));
+    const covers = plan(() => planAssetEnvelopes(model, proof, levelId, assetCoverSpec));
     preflight(model, "Place asset basis", [...grids, ...fresh.bodies, ...covers.commands]);
     return { ...fresh, envelopes: covers };
   });

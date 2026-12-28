@@ -39,12 +39,12 @@ function base(): ModelState {
     { type: "create_level", levelId: LEVEL, name: "Raised level", elevationMm: LEVEL_Z });
 }
 
-function place(model: ModelState, input: AssetDesignBasis, previous?: AssetDesignBasis) {
+function place(model: ModelState, input: AssetDesignBasis, previous?: AssetDesignBasis, locked?: readonly string[]) {
   const script = defineScript({
     kind: "layout", reads: { levels: true, kinds: ["grid", "part", "part_type", "organization", "slab", "architecture.roof"] }, parameters: {},
     run(ctx) {
       try {
-        const out = building.placeAssetBasis(ctx, input, { level: LEVEL, reviewedSha256: building.previewAssetBasis(input).sha256, ...(previous ? { previous } : {}) });
+        const out = building.placeAssetBasis(ctx, input, { level: LEVEL, reviewedSha256: building.previewAssetBasis(input).sha256, ...(previous ? { previous } : {}), ...(locked ? { locked } : {}) });
         ctx.report("placed", { gridIds: out.gridIds, envelopes: out.envelopes, envelopeReferenceOnly: out.envelopeReferenceOnly });
       } catch (error) {
         ctx.report("refused", error instanceof Error ? error.message : String(error));
@@ -100,6 +100,30 @@ describe("asset basis floors and covers", () => {
     const after = basis([floor, { ...shed, grade: { ...shed.grade, rise: 0.04 } }], "r2");
     const out = await place(placed, after, before);
     expect(out).toMatchObject({ kind: "edits", steps: 0, report: [{ label: "refused", value: expect.stringMatching(/does not update floors or covers/) }] });
+  });
+
+  it("refuses a revised locked reference-only envelope without staging an edit", async () => {
+    const before = basis([later]);
+    const first = await place(base(), before);
+    if (first.kind !== "edits") throw new Error("expected an edit preview");
+    const placed = first.batches.reduce(apply, base());
+    const out = await place(placed, basis([{ ...later, top: 3.5 }], "r2"), before, ["cover-case-envelope-mezzanine"]);
+    expect(out).toMatchObject({ kind: "edits", steps: 0, batches: [],
+      report: [{ label: "refused", value: expect.stringMatching(/changes locked cover-case-envelope-mezzanine/) }] });
+  });
+
+  it("places a flat cover and a negative y grade using the Architecture roof adapter", async () => {
+    const flat = { ...notchedRoof, outline: shed.outline };
+    const negative = { ...shed, grade: { ...shed.grade, axis: "y" as const, toward: "negative" as const } };
+    for (const input of [flat, negative]) {
+      const out = await place(base(), basis([input]));
+      if (out.kind !== "edits") throw new Error("expected an edit preview");
+      const placed = out.batches.reduce(apply, base());
+      const roof = asRoof(placed.elements[`cover-case-envelope-${input.id}`]!);
+      expect(roof).toMatchObject({ baseOffsetMm: 4000 - LEVEL_Z, thicknessMm: 200 });
+      if (input.surface === "flat_cover") expect(roof?.form).toBe("flat");
+      else expect(roof?.slope).toEqual({ rise: 0.05, directionDeg: 270 });
+    }
   });
 
   it("lists the envelope cut on the section the preview returns", () => {

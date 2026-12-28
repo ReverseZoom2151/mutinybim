@@ -212,6 +212,20 @@ describe("floors and covers from grid-station outlines", () => {
     expect(() => generateAssetBasis(withEnvelopes([floor, floor]))).toThrow("repeats envelope deck");
   });
 
+  it("counts height, thickness and grade revisions on reference-only envelopes without placing them", () => {
+    const future = { ...floor, reference: provisional };
+    const notch = { ...shed, outline: notched };
+    for (const [before, after] of [
+      [future, { ...future, top: 2.1 }], [future, { ...future, thickness: 0.3 }],
+      [notch, { ...notch, underside: 3.9 }], [notch, { ...notch, thickness: 0.25 }],
+      [notch, { ...notch, grade: { ...notch.grade, rise: 0.15 } }],
+    ] as const) {
+      const revised = { ...withEnvelopes([after]), revision: "revised" };
+      expect(generateAssetBasis(revised).envelopes?.[0]?.body).toBeNull();
+      expect(compareAssetBases(withEnvelopes([before]), revised).changed).toContain(`covered-hall-envelope-${before.id}`);
+    }
+  });
+
   it("keeps a basis without envelopes byte-identical and lists envelope changes by id", () => {
     expect(generateAssetBasis(depot())).not.toHaveProperty("envelopes");
     expect(generateAssetBasis(depot()).sections[0]).not.toHaveProperty("envelopeCuts");
