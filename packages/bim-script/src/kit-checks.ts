@@ -90,9 +90,10 @@ export type { SteerSlewCheck };
 export type { SteerSlewInput } from "@permitzip/bim-moves";
 import { routedTension } from "./kit-routed-tension";
 export type { RoutedTensionFixture } from "@permitzip/bim-moves";
-import { articulatedYard, heldTrack, loadedHandover, drivenMotion, move, uses, scissorLift, momentBalance } from "./kit-move";
+export type { VehicleSteerInput } from "./kit-move";
+import { articulatedYard, heldTrack, loadedHandover, drivenMotion, move, uses, scissorLift, momentBalance, vehicleSteer } from "./kit-move";
 export type { ArticulatedYardCheck, HeldTrackCheck, LoadedHandoverCheck, DeclaredGraphCheck } from "./kit-move";
-export type { ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput } from "@permitzip/bim-moves";
+export type { ArticulatedYardInput, LoadHandoverInput, HeldTrackInput, TierCheck, TierFixture, ScissorLiftInput, ScissorLiftSectionRect, MomentBalanceInput, VehicleSteerWitnessCheck } from "@permitzip/bim-moves";
 import { trailerHitch, type TrailerHitchCheck } from "./kit-trailer-hitch";
 export type { TrailerHitchCheck };
 export type { TrailerHitchInput } from "@permitzip/bim-moves";
@@ -1696,6 +1697,7 @@ export const checks = {
   assemblyFireEvidence,
   steerSlew,
   heldTrack,
+  vehicleSteer,
   articulatedYard,
   loadedHandover,
   scissorLift,
