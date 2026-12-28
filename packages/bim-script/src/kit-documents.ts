@@ -307,6 +307,7 @@ import {
   readStyledGanttCells,
   readStyledGanttLayout,
   reviewStyledGantt as reviewWorkbookGantt,
+  reviewPdfGantt as reviewPdfGanttLayout,
   SCHEDULE_VARIES_TEXT,
   reviewNativeStageDateRebase,
   scheduleProfile,
@@ -328,6 +329,7 @@ import {
   type ScheduleBaselinePin,
   type ScheduleRebasePreview,
   type StyledGanttReview,
+  type PdfGanttReview,
 } from "@permitzip/bim-kernel/schedules";
 export type { ScheduleCsvCell, ScheduleCsvColumnMap, ScheduleCsvFillSpec, ScheduleCsvLine, ScheduleCsvLineStatus, ScheduleCsvReceipt } from "@permitzip/bim-kernel/schedules";
 export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffReceipt, PhaseParty, PhaseReadinessEvidence, PhaseReadinessPlan,
@@ -4745,6 +4747,28 @@ export const documents = {
   reviewStyledGantt(cells: unknown, layout: unknown): StyledGanttReview {
     try { return reviewWorkbookGantt(readStyledGanttCells(cells), readStyledGanttLayout(layout)); }
     catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+  },
+  /**
+   * Reads a programme from a linked PDF Gantt chart by dates a person confirmed on the page. `source.underlayId` is the
+   * linked PDF; each row is one band with an id, a label, a start and an exclusive end, and each endpoint is
+   * `{ state: "confirmed", locator, date }` or `{ state: "pending", locator }`, where `locator` is a region on the
+   * linked page. Each row comes back confirmed, pending or invalid with the reason. Read only: it reads no pixels,
+   * opens no file and guesses no dates.
+   */
+  reviewPdfGantt(ctx: ScriptContext, layout: { readonly source: { readonly underlayId: string }; readonly rows: readonly unknown[] }): PdfGanttReview {
+    return onWorking(ctx, "documents.reviewPdfGantt", (model) => {
+      const underlayId = layout?.source?.underlayId;
+      const underlay = typeof underlayId === "string" ? model.elements[underlayId] : undefined;
+      if (underlay?.kind !== "drawing_underlay") {
+        throw new ScriptRunError(`documents.reviewPdfGantt: "${String(underlayId)}" is no linked drawing this script read. Add "drawing_underlay" to reads.kinds and pass the PDF's id from documents.underlays.`);
+      }
+      if (underlay.source.format !== "pdf") {
+        throw new ScriptRunError(`documents.reviewPdfGantt: ${underlay.source.name} is a ${underlay.source.format.toUpperCase()} file. Link the programme as a PDF.`);
+      }
+      const source = { underlayId: underlay.id, name: underlay.source.name, page: underlay.source.page ?? 1, sourceDigest: underlay.source.sourceDigest ?? null };
+      try { return reviewPdfGanttLayout({ rows: layout.rows }, source); }
+      catch (error) { throw new ScriptRunError(`documents.reviewPdfGantt: ${error instanceof Error ? error.message : String(error)}`); }
+    });
   },
   /** Record a construction RFI, assumption, or field-verify question anchored to model elements or a plan point. */
   addQuestion(
