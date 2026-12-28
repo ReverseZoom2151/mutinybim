@@ -49,6 +49,21 @@ it('marks the signed review and each record chosen for acceptance', async () => 
   }
 })
 
+it('marks each review outcome while the menu is open outside the dialog', async () => {
+  HTMLElement.prototype.scrollIntoView ??= () => undefined
+  open(undefined)
+  const review = await screen.findByRole('tab', { name: 'Review' })
+  fireEvent.mouseDown(review, { button: 0 })
+  fireEvent.click(review)
+  fireEvent.keyDown(await screen.findByLabelText('Outcome'), { key: 'ArrowDown' })
+  const options = within(await screen.findByRole('listbox')).getAllByRole('option')
+  expect(options.length).toBeGreaterThan(0)
+  for (const option of options) {
+    expect(screen.getByRole('dialog', { hidden: true }).contains(option)).toBe(false)
+    expect(option.closest(APPROVAL_CONTROL_SELECTOR)?.getAttribute(APPROVAL_CONTROL_ATTRIBUTE)).toBe('copy-review')
+  }
+})
+
 it('lists changed records by name, with the id only where two share a name', async () => {
   const ask = open({ 'door-4': 'D-4', 'door-5': 'D-5', 'door-6': 'D-5', 'set-1': 'Lever set (deleted)' })
   const list = await acceptTab()
