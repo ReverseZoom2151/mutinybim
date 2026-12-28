@@ -148,3 +148,15 @@ it("refuses a CSV it can't read, as the fill does", async () => {
   const missing = await run(model, { ...SPEC, match: { csv: "Tag", column: "mark" } });
   expect(missing.error).toMatch(/no heading "Tag"/);
 });
+
+it("rejects out-of-range parameters before selecting lines and fills the valid row", async () => {
+  const { check, done, after, error } = await run(model, {
+    ...SPEC, csv: "Mark,Length,Unit,Note\nB-1,-2,m,refused\nB-3,2,m,ok",
+  }, true);
+  expect(error).toBeUndefined();
+  expect(check?.lines[0]?.status).toBe("invalid");
+  expect(check?.ready).toEqual([3]);
+  expect(done?.csv?.lines.filter((line) => line.status === "applied").map((line) => line.line)).toEqual([3]);
+  expect(values(after, "p1")).toEqual(values(model, "p1"));
+  expect(values(after, "p3")).toMatchObject({ run_length: 2000, note: "ok" });
+});

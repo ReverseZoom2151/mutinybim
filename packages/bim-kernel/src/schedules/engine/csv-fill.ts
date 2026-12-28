@@ -336,7 +336,12 @@ function evaluateScheduleCsv(session: ScheduleSession, spec: ScheduleCsvFillSpec
       const value = readValue(text, cell.unit, column);
       if (typeof value === "object") return { ...reviewed, status: "invalid", reason: value.reason };
       const plan = session.planEdit({ rowKey, columnId: column.id, value });
-      if (!plan.ok) return { ...reviewed, value, status: "invalid", reason: plan.reason };
+      if (!plan.ok) {
+        // A refused parameter in an explicit write still aborts the batch.
+        // During review, isolate the bad line so other lines can be selected.
+        if (mode === "stage" && chosen.has(r.line) && plan.parameterRefusal) fail(plan.reason);
+        return { ...reviewed, value, status: "invalid", reason: plan.reason };
+      }
       if (plan.scope !== "instance" || plan.confirm || plan.affectedElementIds.length !== 1 || plan.affectedElementIds[0] !== set.elementIds[match.index]) {
         return { ...reviewed, value, status: "invalid", reason: "This write changes more than this row's one element (a type or a grouped row). Edit it with typed cell edits instead." };
       }
