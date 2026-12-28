@@ -1136,6 +1136,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["fire evidence handoff for rated assemblies", "fire resistance", "assembly evidence", "missing evidence", "source pin"],
   },
   {
+    name: "electrical-load-basis",
+    title: "Electrical load basis for a handoff",
+    builds: "Lists three consumers for an electrical engineer on the Showcase: receptacle R-04 read from its part and connector (180 VA at 120 V), a pump declared on a schedule page that is not linked (its pin is missing, so nothing of it is counted) and a future line left out with its reason. Real power, apparent power, frequency, coincidence and inrush stay separate, and the connected subtotals say how many rows fed them. Nothing is edited.",
+    fixture: "showcase",
+    topics: ["electrical load basis handoff", "load list", "consumer list", "connected load", "apparent power", "real power", "coincidence", "inrush", "missing inputs", "source pin"],
+  },
+  {
     name: "power-scenario",
     title: "Power scenario",
     builds: "Reviews AC/DC interfaces, a native load and a separately named monthly energy scenario.",

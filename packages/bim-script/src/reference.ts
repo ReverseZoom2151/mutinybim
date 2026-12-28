@@ -5831,6 +5831,39 @@ export interface AssemblyFireEvidenceReport {
     readonly state: "unverified" | "ready_for_review"; readonly missing: readonly string[];
   }[];
 }
+type LoadBasisPhase = "single_phase" | "three_phase" | "dc";
+/** Facts a source declares for a consumer, each a typed measure (units.of("power_real", 2, "kW"), units.of("ratio", 0.8, "1")). */
+export interface LoadBasisFacts {
+  readonly connectedW?: Measure; readonly connectedVa?: Measure; readonly frequency?: Measure;
+  readonly coincidence?: Measure; readonly inrush?: Measure; readonly phase?: LoadBasisPhase;
+}
+export interface LoadBasisConsumerInput {
+  readonly id: string; readonly label: string;
+  /** The part and its electrical connector in the model. */
+  readonly native?: { readonly partId: string; readonly connectorId: string };
+  /** What a saved source says; counted only while its pin matches the saved page. */
+  readonly declared?: { readonly source: HandoffSourcePin; readonly facts: LoadBasisFacts };
+  /** Why it is listed but left out of the subtotals. */
+  readonly exclusion?: string;
+}
+export interface LoadBasisSpec { readonly expected?: HandoffSnapshot; readonly consumers: readonly LoadBasisConsumerInput[] }
+interface LoadBasisValues {
+  readonly connectedW?: HandoffValue<"power_real">; readonly connectedVa?: HandoffValue<"power_apparent">; readonly frequency?: HandoffValue<"frequency">;
+  readonly coincidence?: HandoffValue<"ratio">; readonly inrush?: HandoffValue<"current">; readonly phase?: LoadBasisPhase;
+}
+export interface LoadBasisRow {
+  readonly id: string; readonly label: string; readonly state: "excluded" | "unverified" | "ready_for_review"; readonly excluded: string | null;
+  readonly native: { readonly partId: string; readonly connectorId: string; readonly state: "read" | "not_in_model" | "not_electrical";
+    readonly voltage?: HandoffValue<"voltage">; readonly poles?: number } | null;
+  readonly source: HandoffSourceReceipt | null; readonly modeled: LoadBasisValues; readonly declared: LoadBasisValues;
+  readonly counted: { readonly connectedW?: HandoffValue<"power_real">; readonly connectedVa?: HandoffValue<"power_apparent"> };
+  readonly missing: readonly string[];
+}
+export interface LoadBasisReport {
+  readonly schema: "electrical-load-basis/1"; readonly purpose: "basis_only"; readonly snapshot: HandoffSnapshot; readonly rows: readonly LoadBasisRow[];
+  readonly connectedSubtotals: { readonly real: HandoffValue<"power_real"> | null; readonly realRows: number;
+    readonly apparent: HandoffValue<"power_apparent"> | null; readonly apparentRows: number; readonly includedRows: number };
+}
 type PowerScenarioRole = "pv_string" | "inverter" | "storage" | "generator" | "transfer" | "grid" | "load";
 type PowerScenarioMode = "normal" | "backup" | "island";
 interface PowerScenarioPort { readonly id: string; readonly side: "ac" | "dc"; readonly direction: "input" | "output" | "both" }

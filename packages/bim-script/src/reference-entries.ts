@@ -4623,6 +4623,13 @@ export default defineScript({
     topics: ["PV", "battery", "generator", "inverter", "DC", "backup", "energy", "scenario"],
   },
   {
+    name: "electrical.loadBasis",
+    summary: "An electrical load basis for an engineering handoff, one row per listed consumer: a part and its electrical connector in the model, a source that declares its facts, or both. Keeps real power (W), apparent power (VA), frequency (Hz), coincidence (a ratio) and inrush (A) as separate typed values and never derives one from another. A connector gives its apparent power and voltage; a part's nameplate value counts only when the part has one electrical connector. Declared values count only while their pin matches the digest saved on a drawing underlay (sha256, sha384 or sha512); a disagreement between the source and the model is listed, not resolved. The connected subtotals say how many rows fed them. Phase comes only from a pinned source. Runs on a saved revision and edits nothing. A row with anything missing stays unverified and lists it; the result is not a demand, a service size or a utility answer. Include the parts, their part types and the source underlays in reads.",
+    signature: "loadBasis(ctx: ScriptContext, spec: LoadBasisSpec): LoadBasisReport",
+    example: kitExampleSource("electrical-load-basis"),
+    topics: ["load basis", "electrical load list", "consumer list", "connected load", "real power", "apparent power", "VA", "watts", "coincidence", "inrush", "engineering handoff", "source pin", "missing inputs"],
+  },
+  {
     name: "electrical.schoolLightingMinimum2020",
     summary: "Check the NEC 2020 Table 220.12 general lighting minimum for a school or university. Give positive area served by the supply under this row. Uses the US customary rate of 3 VA/ft² including continuous loading, converting the input to ft². Verify the adopted table before permit use. Compare against lighting used for sizing without summing the two or adding 25% again. Leaves panel schedules, demand and connected loads unchanged.",
     signature: "schoolLightingMinimum2020(area: Measure): SchoolLightingMinimum",
